@@ -7,8 +7,9 @@
 //!
 //! The shortcut state machine is deliberately narrow: it only handles key
 //! presses when no modal or popup owns input, it anchors unset reasoning to the
-//! current model preset's default, and it walks only efforts advertised by the
-//! active model. Unsupported efforts anchor to the model default, or the first
+//! current model preset's default, and walks its advertised efforts when known.
+//! Before the preset arrives, it uses the standard ladder around the configured effort.
+//! Unsupported efforts anchor to the model default, or the first
 //! advertised effort when the default is absent, before stepping through the
 //! advertised order. Raising into Ultra requires the explicit
 //! advanced-reasoning picker.

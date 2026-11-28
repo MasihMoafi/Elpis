@@ -39,6 +39,10 @@ fn effort_events(
         match event {
             AppEvent::UpdateModel(model) => models.push(model),
             AppEvent::UpdateReasoningEffort(effort) => efforts.push(effort),
+            AppEvent::Elpis(ElpisAppEvent::Provider(ElpisProviderEvent::PrefetchPresets {
+                offer: false,
+                ..
+            })) => {}
             AppEvent::Elpis(ElpisAppEvent::Provider(event)) => {
                 panic!("/effort changed the provider: {event:?}")
             }
@@ -69,6 +73,15 @@ async fn missing_catalog_uses_configured_effort_for_shortcuts_and_effort() {
         let _ = history(&mut rx);
         chat.handle_key_event(KeyEvent::new(KeyCode::Char(key), KeyModifiers::ALT));
         let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                AppEvent::Elpis(ElpisAppEvent::Provider(
+                    ElpisProviderEvent::PrefetchPresets { offer: false, .. }
+                ))
+            )),
+            "{events:?}"
+        );
         assert!(events.iter().any(|event| matches!(event, AppEvent::UpdateReasoningEffort(Some(effort)) if effort == &expected)), "{events:?}");
         assert!(
             !events

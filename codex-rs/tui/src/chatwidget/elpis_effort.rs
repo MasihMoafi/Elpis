@@ -238,9 +238,11 @@ impl ChatWidget {
     /// A thread on a provider the app server does not list: fetch that provider's list once, so
     /// `/effort`, the reasoning shortcuts and the level picker know its models' levels.
     pub(super) fn prefetch_provider_presets(&mut self) {
-        if !self
-            .provider_presets
-            .contains_key(&self.config.model_provider_id)
+        if super::elpis_providers::elpis_catalog_provider()
+            .is_some_and(|catalog| catalog != self.config.model_provider_id)
+            && !self
+                .provider_presets
+                .contains_key(&self.config.model_provider_id)
         {
             self.request_provider_presets(/*offer*/ false);
         }
@@ -248,11 +250,6 @@ impl ChatWidget {
 
     pub(super) fn request_provider_presets(&mut self, offer: bool) {
         let provider_id = self.config.model_provider_id.clone();
-        if super::elpis_providers::elpis_catalog_provider()
-            .is_none_or(|catalog| catalog == provider_id)
-        {
-            return;
-        }
         self.app_event_tx.send(crate::app_event::AppEvent::Elpis(
             crate::elpis_app_event::ElpisAppEvent::Provider(
                 super::elpis_providers::ElpisProviderEvent::PrefetchPresets { provider_id, offer },
