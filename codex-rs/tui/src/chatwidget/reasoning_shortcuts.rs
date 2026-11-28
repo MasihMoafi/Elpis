@@ -87,27 +87,32 @@ impl ChatWidget {
         }
 
         let current_model = self.current_model().to_string();
-        let Some(preset) = self.current_model_preset() else {
-            self.add_info_message(
-                format!("Reasoning shortcuts are unavailable for {current_model}."),
-                /*hint*/ None,
-            );
-            return true;
-        };
-
-        let choices = reasoning_choices(&preset);
-        let configured_effort = self
-            .effective_reasoning_effort()
-            .unwrap_or_else(|| preset.default_reasoning_effort.clone());
-        let current_effort = if choices.contains(&configured_effort) {
-            configured_effort
-        } else if choices.contains(&preset.default_reasoning_effort) {
-            preset.default_reasoning_effort
+        let (choices, current_effort) = if let Some(preset) = self.current_model_preset() {
+            let choices = reasoning_choices(&preset);
+            let configured = self
+                .effective_reasoning_effort()
+                .unwrap_or_else(|| preset.default_reasoning_effort.clone());
+            let current = if choices.contains(&configured) {
+                configured
+            } else if choices.contains(&preset.default_reasoning_effort) {
+                preset.default_reasoning_effort
+            } else {
+                choices
+                    .first()
+                    .cloned()
+                    .unwrap_or(preset.default_reasoning_effort)
+            };
+            (choices, current)
         } else {
-            choices
-                .first()
-                .cloned()
-                .unwrap_or(preset.default_reasoning_effort)
+            self.request_provider_presets(/*offer*/ false);
+            let Some(configured) = self.effective_reasoning_effort() else {
+                self.add_info_message(
+                    format!("Reasoning shortcuts are unavailable for {current_model}."),
+                    /*hint*/ None,
+                );
+                return true;
+            };
+            (fallback_reasoning_choices(&configured), configured)
         };
         let Some(next_effort) =
             next_reasoning_effort(&choices, Some(current_effort.clone()), direction)
@@ -153,6 +158,22 @@ impl ChatWidget {
     }
 }
 
+pub(super) fn fallback_reasoning_choices(
+    configured: &ReasoningEffortConfig,
+) -> Vec<ReasoningEffortConfig> {
+    use ReasoningEffortConfig as Effort;
+    let mut choices = vec![Effort::Low, Effort::Medium, Effort::High, Effort::XHigh];
+    if !choices.contains(configured) {
+        let index = if matches!(configured, Effort::None | Effort::Minimal) {
+            0
+        } else {
+            choices.len()
+        };
+        choices.insert(index, configured.clone());
+    }
+    choices
+}
+
 fn reasoning_choices(preset: &ModelPreset) -> Vec<ReasoningEffortConfig> {
     let (mut choices, mut advanced_choices): (Vec<_>, Vec<_>) = preset
         .supported_reasoning_efforts
@@ -190,6 +211,38 @@ fn next_reasoning_effort(
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn fallback_ladder_keeps_nonstandard_configured_effort_in_order() {
+        use ReasoningEffortConfig as Effort;
+        assert_eq!(
+            fallback_reasoning_choices(&Effort::Minimal),
+            vec![
+                Effort::Minimal,
+                Effort::Low,
+                Effort::Medium,
+                Effort::High,
+                Effort::XHigh
+            ]
+        );
+        let choices = fallback_reasoning_choices(&Effort::Ultra);
+        assert_eq!(
+            next_reasoning_effort(
+                &choices,
+                Some(Effort::XHigh),
+                ReasoningShortcutDirection::Raise
+            ),
+            Some(Effort::Ultra)
+        );
+        assert_eq!(
+            next_reasoning_effort(
+                &choices,
+                Some(Effort::Ultra),
+                ReasoningShortcutDirection::Lower
+            ),
+            Some(Effort::XHigh)
+        );
+    }
 
     #[test]
     fn next_reasoning_effort_raises_from_default_anchor() {

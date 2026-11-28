@@ -45,7 +45,47 @@ impl ChatWidget {
                 Some(preset) if preset.supported_reasoning_efforts.len() > 1 => {
                     self.open_reasoning_popup(preset);
                 }
-                _ => self.say_no_effort_levels(),
+                Some(_) => self.say_no_effort_levels(),
+                None => {
+                    self.request_provider_presets(/*offer*/ false);
+                    let items: Vec<SelectionItem> = self
+                        .effort_choices()
+                        .into_iter()
+                        .map(|choice| {
+                            let current =
+                                self.effective_reasoning_effort() == Some(choice.effort.clone());
+                            let prompt = self.should_prompt_plan_mode_reasoning_scope(
+                                &choice.model,
+                                Some(choice.effort.clone()),
+                            );
+                            SelectionItem {
+                                name: Self::reasoning_effort_label(&choice.effort),
+                                is_current: current,
+                                actions: self.model_selection_actions(
+                                    choice.model,
+                                    Some(choice.effort),
+                                    prompt,
+                                ),
+                                dismiss_on_select: true,
+                                ..Default::default()
+                            }
+                        })
+                        .collect();
+                    if items.is_empty() {
+                        self.say_no_effort_levels();
+                    } else {
+                        let initial_selected_idx = items.iter().position(|item| item.is_current);
+                        self.bottom_pane.show_selection_view(SelectionViewParams {
+                            title: Some(format!(
+                                "Select Reasoning Level for {}",
+                                self.model_display_name()
+                            )),
+                            items,
+                            initial_selected_idx,
+                            ..SelectionViewParams::picker()
+                        });
+                    }
+                }
             }
             return;
         }
@@ -82,6 +122,9 @@ impl ChatWidget {
 
     /// `/effort <level>`: that level of the current model, if it has it.
     pub(super) fn dispatch_effort_with_args(&mut self, name: &str) {
+        if !is_antigravity(self.current_model()) && self.current_preset().is_none() {
+            self.request_provider_presets(/*offer*/ false);
+        }
         let choices = self.effort_choices();
         if choices.is_empty() {
             self.say_no_effort_levels();
@@ -132,13 +175,23 @@ impl ChatWidget {
                 .collect();
         }
         self.current_preset()
-            .map(|preset| preset.supported_reasoning_efforts)
-            .unwrap_or_default()
+            .map(|preset| {
+                preset
+                    .supported_reasoning_efforts
+                    .into_iter()
+                    .map(|option| option.effort)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_else(|| {
+                self.effective_reasoning_effort()
+                    .map(|effort| super::reasoning_shortcuts::fallback_reasoning_choices(&effort))
+                    .unwrap_or_default()
+            })
             .into_iter()
-            .map(|option| EffortChoice {
-                name: option.effort.as_str().to_string(),
+            .map(|effort| EffortChoice {
+                name: effort.as_str().to_string(),
                 model: model.to_string(),
-                effort: option.effort,
+                effort,
             })
             .collect()
     }
@@ -161,6 +214,13 @@ impl ChatWidget {
                     .get(&self.config.model_provider_id)
                     .cloned()
                     .and_then(find)
+            })
+            .or_else(|| {
+                self.provider_presets
+                    .values()
+                    .flatten()
+                    .find(|p| p.model == model)
+                    .cloned()
             })
     }
 
@@ -186,7 +246,7 @@ impl ChatWidget {
         }
     }
 
-    fn request_provider_presets(&mut self, offer: bool) {
+    pub(super) fn request_provider_presets(&mut self, offer: bool) {
         let provider_id = self.config.model_provider_id.clone();
         if super::elpis_providers::elpis_catalog_provider()
             .is_none_or(|catalog| catalog == provider_id)
