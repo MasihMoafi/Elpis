@@ -26,7 +26,12 @@ impl ChatWidget {
             }
             Some(_) => {}
             // The new provider's list has not arrived yet: offer the levels when it does.
-            None => self.request_provider_presets(/*offer*/ true),
+            None if super::elpis_providers::elpis_catalog_provider()
+                .is_some_and(|catalog| catalog != self.config.model_provider_id) =>
+            {
+                self.request_provider_presets(/*offer*/ true);
+            }
+            None => {}
         }
     }
 

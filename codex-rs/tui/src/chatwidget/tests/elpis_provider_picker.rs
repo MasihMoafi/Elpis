@@ -523,6 +523,7 @@ async fn openai_api_credits_picker_requires_a_bridged_model_and_identifies_its_r
     assert_eq!(preset.model, MODEL);
     assert_eq!(chat.config.model_provider_id, "openai");
     chat.set_model(MODEL);
+    chat.thread_id = Some(ThreadId::new());
     let status = lines_to_single_string(
         &chat
             .status_output_cell(
