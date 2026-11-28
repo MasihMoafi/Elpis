@@ -343,6 +343,7 @@ mod elpis_effort;
 #[cfg(test)]
 pub(crate) use self::elpis_providers::CLAUDE_SUBSCRIPTION_PROVIDER_ID;
 pub(crate) use self::elpis_providers::ElpisProviderEvent;
+pub(crate) use self::elpis_providers::OPENAI_CREDITS_PROVIDER_ID;
 pub(crate) use self::elpis_providers::bridged_provider;
 pub(crate) use self::elpis_providers::bridged_provider_of_model;
 pub(crate) use self::elpis_providers::elpis_catalog_provider;
@@ -598,6 +599,7 @@ pub(crate) struct ChatWidget {
     smart_prune: codex_app_server_protocol::ThreadSmartPruneSnapshot,
     smart_prune_synced: bool,
     smart_prune_log_request: Option<uuid::Uuid>,
+    smart_prune_detail_request: Option<uuid::Uuid>,
     last_prune_saved_tokens: Option<u64>,
     token_usage_pending: bool,
     // Status and polling use account usage reads; response streams may identify meters differently.

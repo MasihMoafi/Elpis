@@ -113,7 +113,7 @@ for (const response of ['rejected', 'empty']) test(`provider cards and key check
 });
 
 // Masih, 6 Nov: "optionally one key for everything; remember? we get to check and uncheck."
-for (const colorScheme of ['light', 'dark']) test(`ticking Read aloud on the OpenRouter key routes read aloud there and unticking returns it to Kokoro (${colorScheme})`, async () => {
+for (const colorScheme of ['light', 'dark']) test(`ticking Read aloud on the OpenRouter key routes read aloud there and unticking returns it to the local voice (${colorScheme})`, async () => {
  const app = await fixture({ colorScheme, height: 900, routes: keyRoutes() });
  try {
   await openAccounts(app.page);
@@ -142,7 +142,7 @@ for (const colorScheme of ['light', 'dark']) test(`ticking Read aloud on the Ope
   if (process.env.ELPIS_KEY_SCREENSHOTS) await router.locator('xpath=ancestor::section[@data-provider="openrouter"]').screenshot({ path: path.join(process.env.ELPIS_KEY_SCREENSHOTS, `key-checkboxes-${colorScheme}.png`) });
   // Unticking returns read aloud to its default.
   await box(router, 'OpenRouter', 'Read aloud').click();
-  await router.getByText('Read aloud is back on local Kokoro.', { exact: true }).waitFor();
+  await router.getByText('Read aloud is back on the local GPU voice.', { exact: true }).waitFor();
   assert.deepEqual(app.posts.filter((item: {path: string}) => item.path === '/api/read-aloud/settings').map((item: {body: unknown}) => item.body).at(-1), { source: 'local', model: null, voice: null });
   assert.equal(await box(router, 'OpenRouter', 'Read aloud').getAttribute('aria-checked'), 'false');
   // Dictation has its own picker: the key's speech-to-text models.
@@ -207,4 +207,93 @@ for (const connected of [0, 3]) for (const colorScheme of ['light']) test(`accou
   }
   assert.deepEqual(app.errors, []);
  } finally { reportAccounts.resolve?.(); await app.close(); }
+});
+
+test('saved provider routes remain checked when the key is unavailable', async () => {
+ const routes = keyRoutes({ speech: { source: 'openrouter', model: 'fish/voice', voice: null } });
+ const keyWithoutSecret = { ...ROUTER_KEY, auth: { ...ROUTER_KEY.auth, keySet: false } };
+ const settings = routes['/api/settings']();
+ const app = await fixture({ routes: {
+  ...routes,
+  '/api/settings': () => ({ ...settings, main: { provider: 'openrouter', model: 'sol' } }),
+  '/api/providers/settings': () => ({ version: 'v1', write: { available: true }, managed: {}, providers: [keyWithoutSecret, OTHER_KEY] }),
+ } });
+ try {
+  await openAccounts(app.page);
+  const group = app.page.getByRole('group', { name: 'Use OpenRouter for', exact: true });
+  await group.getByText('Add an API key first.').first().waitFor();
+  for (const feature of ['Chat', 'Read aloud']) {
+   const box = group.getByRole('checkbox', { name: `Use OpenRouter for ${feature}`, exact: true });
+   assert.equal(await box.getAttribute('aria-checked'), 'true', `${feature} still shows its saved provider`);
+   assert.equal(await box.getAttribute('aria-disabled') ?? await box.getAttribute('data-disabled'), 'true');
+  }
+  assert.deepEqual(app.posts.filter((post: { path: string }) => post.path !== '/api/session'), []);
+  assert.deepEqual(app.errors, []);
+ } finally { await app.close(); }
+});
+
+test('a model list completes after the user opens a different feature', async () => {
+ let release: (value: unknown) => void = () => {};
+ const held = new Promise(resolve => { release = resolve; });
+ const routes = keyRoutes();
+ const app = await fixture({ routes: {
+  ...routes,
+  '/api/models': (body: unknown, url: URL) => url.searchParams.get('outputModality') === 'speech' ? held : routes['/api/models'](body, url),
+ } });
+ try {
+  await openAccounts(app.page);
+  const group = app.page.getByRole('group', { name: 'Use OpenRouter for', exact: true });
+  await group.getByRole('checkbox', { name: 'Use OpenRouter for Read aloud', exact: true }).click();
+  await group.getByRole('combobox', { name: 'Read aloud model for OpenRouter', exact: true }).waitFor();
+  await group.getByRole('checkbox', { name: 'Use OpenRouter for Chat', exact: true }).click();
+  release({ data: [{ model: 'fish/voice', displayName: 'Fish Audio' }] });
+  await group.getByRole('checkbox', { name: 'Use OpenRouter for Read aloud', exact: true }).click();
+  await chooseOption(group.getByRole('combobox', { name: 'Read aloud model for OpenRouter', exact: true }), 'fish/voice');
+  assert.deepEqual(app.posts.filter((post: { path: string }) => post.path !== '/api/session'), []);
+  assert.deepEqual(app.errors, []);
+ } finally { release({ data: [] }); await app.close(); }
+});
+
+for (const change of ['key', 'endpoint']) test(`replacing a provider ${change} refreshes its models even when the old response arrives last`, async () => {
+ let releaseOld: (value: unknown) => void = () => {};
+ const old = new Promise(resolve => { releaseOld = resolve; });
+ let count = 0;
+ let config = { version: 'v1', write: { available: true }, managed: {}, providers: [ROUTER_KEY, OTHER_KEY] };
+ const routes = keyRoutes();
+ const settings = routes['/api/settings']();
+ const app = await fixture({ routes: {
+  ...routes,
+  '/api/settings': () => settings,
+  '/api/providers/settings': (body: Write | null) => {
+   if (body) config = { ...config, version: 'v2', providers: [ROUTER_KEY, { ...OTHER_KEY, baseUrl: body.baseUrl }] };
+   return config;
+  },
+  '/api/models': (body: unknown, url: URL) => {
+   if (url.searchParams.get('provider') !== 'api-other') return routes['/api/models'](body, url);
+   return ++count === 1 ? old : { data: [{ model: 'new/model', displayName: 'New model' }] };
+  },
+ } });
+ try {
+  await openAccounts(app.page);
+  const panel = app.page.getByRole('tabpanel', { name: 'Models & accounts', exact: true });
+  const group = panel.getByRole('group', { name: 'Use Other API for', exact: true });
+  await group.getByRole('checkbox', { name: 'Use Other API for Chat', exact: true }).click();
+  await group.getByRole('combobox', { name: 'Chat model for Other API', exact: true }).waitFor();
+  await panel.getByRole('button', { name: 'Edit Other API', exact: true }).click();
+  if (change === 'key') {
+   await chooseOption(panel.getByLabel('API key action', { exact: true }), 'replace');
+   await panel.getByLabel('Provider API key', { exact: true }).fill('fixture-only-new-key');
+  } else await panel.getByLabel('API endpoint', { exact: true }).fill('https://replacement.example.test/v1');
+  await panel.getByRole('button', { name: 'Save provider', exact: true }).click();
+  await panel.getByRole('status').filter({ hasText: 'Saved for new conversations' }).waitFor();
+  const model = group.getByRole('combobox', { name: 'Chat model for Other API', exact: true });
+  await chooseOption(model, 'new/model');
+  const oldResponse = app.page.waitForResponse((response: { url(): string }) => response.url().includes('/api/models?provider=api-other'));
+  releaseOld({ data: [{ model: 'old/model', displayName: 'Old model' }] });
+  await oldResponse;
+  await chooseOption(model, 'new/model');
+  assert.equal(await controlValue(model), 'new/model');
+  assert.equal(count, 2, 'the same provider id caused a fresh catalog request');
+  assert.deepEqual(app.errors, []);
+ } finally { releaseOld({ data: [] }); await app.close(); }
 });

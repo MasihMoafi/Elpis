@@ -1,7 +1,8 @@
-import { BridgeError } from "./validate.mts";
+import { BridgeError, object } from "./validate.mts";
 import { MAX_BRIDGE_MESSAGE_BYTES } from "./client-paths.mts";
 import { appIdentity } from "./app-identity.mts";
 import { body, json, pageQuery } from "./server-http.mts";
+import { availableDefault } from "../lib/default-model.mts";
 
 export async function handleSettingsRoutes(
   state: import("./server-http.mts").ServerState,
@@ -11,6 +12,18 @@ export async function handleSettingsRoutes(
   method: string,
 ) {
   const { client, settingsFiles } = state;
+  if (url.pathname === "/api/settings/default-model" && method === "POST") {
+    object(await body(request), []);
+    const [settings, models, providers] = await Promise.all([client.settings(), client.models(), client.providers()]);
+    const main = settings.managed?.modelProvider ? null : availableDefault(settings.main, models.data, providers);
+    json(response, 200, main ? await client.saveSettings({ version: settings.version, main }) : settings);
+    return true;
+  }
+  if (url.pathname === "/api/mother-agent/tidy" && method === "POST") {
+    object(await body(request), []);
+    json(response, 200, await state.mother.tidy());
+    return true;
+  }
   if (url.pathname === "/api/mother-agent") {
     json(response, 200, method === "GET" ? state.mother.snapshot() : await state.mother.save(await body(request)));
     return true;

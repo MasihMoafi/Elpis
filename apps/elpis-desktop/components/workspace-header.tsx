@@ -103,7 +103,7 @@ export function WorkspaceHeader({
     source = find(selected?.forkedFromId);
   return (
     <header className={`workspace-header${heading ? "" : " untitled"}`}>
-      <ImproveElpis {...(view === "chat" && selected ? { threadId: selected.id } : {})} onChat={loadThread} />
+      <ImproveElpis {...(view === "chat" && selected ? { threadId: selected.id } : {})} />
       {outsideChatApprovals.length > 0 && (
         <PendingInputTrigger
           approvals={outsideChatApprovals}
@@ -128,6 +128,7 @@ export function WorkspaceHeader({
         {view === "chat" && desktop && !split.pane ? (
           <TabStrip
             label="Chat tabs"
+            multiple
             activeKey={tabs.activeId}
             add={
               <Button

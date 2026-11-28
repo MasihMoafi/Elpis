@@ -13,6 +13,13 @@ use super::thread_input::ensure_direct_input_allowed;
 use super::*;
 use crate::error_code::method_not_found;
 use codex_app_server_protocol::SelectedCapabilityRoot;
+use codex_app_server_protocol::SmartPruneLogItem;
+use codex_app_server_protocol::SmartPruneLogListParams;
+use codex_app_server_protocol::SmartPruneLogListResponse;
+use codex_app_server_protocol::SmartPruneLogReadParams;
+use codex_app_server_protocol::SmartPruneLogReadResponse;
+use codex_app_server_protocol::SmartPruneLogRecord;
+use codex_app_server_protocol::SmartPruneLogSummary;
 use codex_app_server_protocol::ThreadHistoryMode as ApiThreadHistoryMode;
 use codex_app_server_protocol::ThreadItemsListAnchor;
 use codex_app_server_protocol::ThreadItemsListCursor;
@@ -26,6 +33,7 @@ use codex_app_server_protocol::ThreadSectionAppearance;
 use codex_app_server_protocol::ThreadSectionMoveParams;
 use codex_app_server_protocol::ThreadSectionMoveResponse;
 use codex_config::types::WindowsSandboxModeToml;
+use codex_core::smart_prune_log;
 use codex_extension_api::ExtensionDataInit;
 use codex_extension_api::ThreadIdleCause;
 use codex_protocol::SanitizedGitUrl;
@@ -38,6 +46,40 @@ use std::ops::ControlFlow;
 
 pub(super) const THREAD_LIST_DEFAULT_LIMIT: usize = 25;
 pub(super) const THREAD_LIST_MAX_LIMIT: usize = 100;
+
+fn smart_prune_summary(row: smart_prune_log::PruneLogSummary) -> SmartPruneLogSummary {
+    SmartPruneLogSummary {
+        attempt_id: row.attempt_id,
+        thread_id: row.thread_id,
+        timestamp: row.timestamp,
+        chat_title: row.chat_title,
+        turn_id: row.turn_id,
+        turn_number: row.turn_number.map(|n| n as u64),
+        model: row.model,
+        reasoning_effort: row.reasoning_effort,
+        estimated_source_tokens: row.estimated_source_tokens.map(|n| n as u64),
+        estimated_admitted_tokens: row.estimated_admitted_tokens.map(|n| n as u64),
+        estimated_saved_tokens: row.estimated_saved_tokens.map(|n| n as u64),
+        note: row.note,
+    }
+}
+
+fn smart_prune_error(error: anyhow::Error) -> JSONRPCErrorError {
+    match error.downcast_ref::<smart_prune_log::GlobalLogError>() {
+        Some(smart_prune_log::GlobalLogError::InvalidCursor) => {
+            invalid_params("Invalid Smart Prune cursor; reload the first page")
+        }
+        Some(smart_prune_log::GlobalLogError::InvalidScope) => {
+            invalid_params("Invalid Smart Prune record identity or chat")
+        }
+        Some(smart_prune_log::GlobalLogError::ScanLimit) => internal_error(
+            "Smart Prune log exceeds the listing scan limit; a large-history index is required",
+        ),
+        None => internal_error(
+            "Smart Prune evidence is unavailable, unreadable, or exceeds the size limit",
+        ),
+    }
+}
 const PAGINATED_FULL_HISTORY_DEPRECATION_SUMMARY: &str = "Full-history hydration is deprecated for paginated threads; use `excludeTurns: true`, then page with `thread/turns/list` and `thread/items/list`.";
 const PAGINATED_THREAD_READ_DEPRECATION_SUMMARY: &str = "Full-history hydration is deprecated for paginated threads; omit `includeTurns` or set it to `false`, then page with `thread/turns/list` and `thread/items/list`.";
 
@@ -849,6 +891,67 @@ impl ThreadRequestProcessor {
         self.thread_background_terminals_list_inner(params)
             .await
             .map(|response| Some(response.into()))
+    }
+
+    pub(crate) async fn smart_prune_log_list(
+        &self,
+        params: SmartPruneLogListParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        let limit = params.limit.unwrap_or(25) as usize;
+        if !(1..=100).contains(&limit) {
+            return Err(invalid_params(
+                "Smart Prune page limit must be between 1 and 100",
+            ));
+        }
+        let log_dir = smart_prune_log::audit_log_dir(&self.config.codex_home);
+        let page = tokio::task::spawn_blocking(move || {
+            smart_prune_log::load_page(&log_dir, params.cursor.as_deref(), limit)
+        })
+        .await
+        .map_err(|_| internal_error("Smart Prune log reader failed"))?
+        .map_err(smart_prune_error)?;
+        Ok(Some(
+            SmartPruneLogListResponse {
+                data: page.data.into_iter().map(smart_prune_summary).collect(),
+                next_cursor: page.next_cursor,
+                unreadable: page.unreadable as u64,
+            }
+            .into(),
+        ))
+    }
+
+    pub(crate) async fn smart_prune_log_read(
+        &self,
+        params: SmartPruneLogReadParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        let log_dir = smart_prune_log::audit_log_dir(&self.config.codex_home);
+        let response = tokio::task::spawn_blocking(move || {
+            let record =
+                smart_prune_log::read_scoped(&log_dir, &params.attempt_id, &params.thread_id)?;
+            let summary = smart_prune_summary((&record).into());
+            let items = record
+                .items
+                .into_iter()
+                .map(|item| SmartPruneLogItem {
+                    diff: item.diff(),
+                    call_id: item.call_id,
+                    kept: item.kept,
+                    description: item.description,
+                    estimated_source_tokens: item.source_tokens as u64,
+                    estimated_admitted_tokens: item.admitted_tokens as u64,
+                    decision: item.decision,
+                    original: item.original,
+                    compact: item.compact,
+                })
+                .collect();
+            Ok::<_, anyhow::Error>(SmartPruneLogReadResponse {
+                record: SmartPruneLogRecord { summary, items },
+            })
+        })
+        .await
+        .map_err(|_| internal_error("Smart Prune log reader failed"))?
+        .map_err(smart_prune_error)?;
+        Ok(Some(response.into()))
     }
 
     pub(crate) async fn thread_background_terminals_terminate(
@@ -3087,6 +3190,18 @@ impl ThreadRequestProcessor {
             thread_status,
             has_live_in_progress_turn,
         );
+        // A projected segment can be read without its rollout, but it cannot be
+        // safely resumed without the missing session metadata and lineage.
+        if loaded_thread.is_none()
+            && matches!(thread.history_mode, ApiThreadHistoryMode::Paginated)
+            && let Some(path) = thread.path.as_ref()
+            && codex_rollout::existing_rollout_path(path).await.is_none()
+        {
+            thread.can_accept_direct_input = Some(false);
+            thread.extra = Some(codex_app_server_protocol::ThreadExtra {
+                missing_source_rollout: true,
+            });
+        }
         Ok(thread)
     }
 
@@ -3912,6 +4027,24 @@ impl ThreadRequestProcessor {
             }
         };
         let (thread_history, resume_source_thread) = resume_result?;
+        // An explicit path must not bypass the selected missing paginated rollout.
+        // Supplied raw history takes the separate Forked path with a new identity.
+        if let InitialHistory::Resumed(resumed) = &thread_history
+            && let Some(stored) = self
+                .read_stored_thread_for_read(
+                    resumed.conversation_id,
+                    /*include_history*/ false,
+                )
+                .await
+                .map_err(thread_read_view_error)?
+            && matches!(stored.history_mode, ThreadHistoryMode::Paginated)
+            && let Some(path) = stored.rollout_path.as_ref()
+            && codex_rollout::existing_rollout_path(path).await.is_none()
+        {
+            return Err(invalid_request(
+                "the selected thread history source is missing; retained items are read-only",
+            ));
+        }
         // Path-based resume can use an empty request thread ID. Coordinate once its real
         // identity is known; unrelated loaded threads never wait for this cold startup.
         let _goal_resume_guard = if let InitialHistory::Resumed(resumed) = &thread_history {
@@ -5708,6 +5841,15 @@ impl ThreadRequestProcessor {
 
             let mut filtered = Vec::with_capacity(page.items.len());
             for it in page.items {
+                // The history picker offers resumable chats. Relationship queries
+                // also serve workflow bookkeeping, which outlives the transcript.
+                if relation_filter.is_none()
+                    && let Some(path) = it.rollout_path.as_ref()
+                    && codex_rollout::existing_rollout_path(path).await.is_none()
+                    && self.thread_manager.get_thread(it.thread_id).await.is_err()
+                {
+                    continue;
+                }
                 let source = with_thread_spawn_agent_metadata(
                     it.source.clone(),
                     it.agent_nickname.clone(),

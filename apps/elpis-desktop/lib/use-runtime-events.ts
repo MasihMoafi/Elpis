@@ -10,7 +10,7 @@ import {
   type Item,
   type Thread,
 } from "@/lib/api";
-import type { Attention } from "@/lib/attention";
+import type { Op } from "./attention-state.cts";
 import { changesModelCatalog } from "@/lib/account-events";
 import { activeTab, type ChatTabs } from "@/lib/chat-tabs";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
@@ -47,7 +47,7 @@ type RuntimeEvents = {
   openThread: (thread: Thread) => Promise<void>;
   viewRef: Ref<View>;
   planTurns: Ref<Map<string, string>>;
-  setAttention: Setter<Attention>;
+  attentionOp: (op: Op) => void;
   loveRef: Ref<ReturnType<typeof useLoveActivity>>;
   isLoveChatId: (id: string) => boolean;
   setRewindActions: Setter<Record<string, "undo" | "redo" | undefined>>;
@@ -76,7 +76,7 @@ export function useRuntimeEvents({
   openThread,
   viewRef,
   planTurns,
-  setAttention,
+  attentionOp,
   loveRef,
   isLoveChatId,
   setRewindActions,
@@ -157,7 +157,7 @@ export function useRuntimeEvents({
               ? (async () => {
                   const result = await api<HistoryPage & { thread: Thread }>(historyPath(id));
                   if (shown()) {
-                    applyHistoryPage(id, result, historyRevision);
+                    applyHistoryPage(id, result, historyRevision, true);
                   }
                   return !result.data.length && !result.nextCursor;
                 })()
@@ -175,7 +175,7 @@ export function useRuntimeEvents({
           if (results[0].status === "fulfilled" && results[0].value && results[1].status === "fulfilled" && shown()) {
             const again = await api<HistoryPage>(historyPath(id)).catch(() => null);
             if (again && Array.isArray(again.data) && shown()) {
-              applyHistoryPage(id, again, historyRevision);
+              applyHistoryPage(id, again, historyRevision, true);
             }
           }
           const failed = results.find(result => result.status === "rejected");
@@ -271,10 +271,7 @@ export function useRuntimeEvents({
           if (threadId && method === "turn/started" && !completedTurns.current.has(params.turn.id)) {
             turnRevisions.current[threadId] = (turnRevisions.current[threadId] ?? 0) + 1;
             planTurns.current.delete(threadId);
-            setAttention(previous => ({
-              unread: previous.unread.filter(id => id !== threadId),
-              plans: without(previous.plans, threadId),
-            }));
+            attentionOp({ kind: "clearPlan", id: threadId });
           }
           if (threadId && method === "item/completed" && params.item?.type === "plan")
             planTurns.current.set(threadId, params.turnId);
@@ -287,19 +284,12 @@ export function useRuntimeEvents({
             !isAgentRun(threadsRef.current.find(thread => thread.id === threadId) ?? {})
           ) {
             // A reply is read when it is on screen: in its open chat, or on the open Love Spot board for a Love Spot chat.
-            const unread =
-              viewRef.current === "loveSpot" || loveRef.current.chatShown
-                ? !isLoveChatId(threadId)
-                : selectedRef.current?.id !== threadId || viewRef.current !== "chat";
+            const shown = (viewRef.current === "loveSpot" || loveRef.current.chatShown) && isLoveChatId(threadId);
+            const visible = document.visibilityState === "visible" && document.hasFocus();
             const planReady =
               planTurns.current.get(threadId) === params.turn.id ||
               params.turn.items?.some((item: Item) => item.type === "plan");
-            setAttention(previous => ({
-              unread: unread
-                ? [...new Set([...previous.unread, threadId])]
-                : previous.unread.filter(id => id !== threadId),
-              plans: planReady ? { ...previous.plans, [threadId]: params.turn.id } : previous.plans,
-            }));
+            attentionOp({ kind: "complete", id: threadId, turn: params.turn.id, read: visible && shown, plan: !!planReady });
           }
           if (method === "turn/plan/updated" && Array.isArray(params.plan))
             setPlans(prev => ({

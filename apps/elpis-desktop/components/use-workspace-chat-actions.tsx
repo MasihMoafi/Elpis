@@ -101,6 +101,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     side,
     messageEdits,
     pendingDrafts,
+    editable,
     replaceable,
     replacementOptionsKey,
     newestPrompt,
@@ -198,6 +199,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     restoreComposerFocus: origin => restoreComposerFocus(origin),
   });
   const { rememberModes, setPlan, answerPlan, noteStartedMode, saveEffort } = conversationSettings;
+  const latestSend = useRef<ReturnType<typeof createChatSend> | null>(null);
   /** Sends the composer's message, or `own`: a command's message (such as /init's prompt), sent without the composer's files.
    * While a turn runs, `followUp` steers or queues this one message instead of following Settings (Ctrl+Enter). */
   const send = createChatSend({
@@ -210,6 +212,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     session,
     options,
     sendShell: () => sendShell(),
+    sendAfterFiles: followUp => latestSend.current!(undefined, followUp),
     askSideQuestion: question => askSideQuestion(question),
     restoreComposerFocus: origin => restoreComposerFocus(origin),
     readOnlyRun,
@@ -232,6 +235,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     pending,
     loadThread,
   });
+  latestSend.current = send;
   const sendShell = createShellSend({
     composer,
     attachments: attachmentState,
@@ -304,7 +308,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     else show(next);
   };
   const { openInTui, openSettings, focusComposer, restoreComposerFocus, openComposerControl, closePanel } =
-    createWorkspaceControls({ session, composer, panels, pages, workspacePanels, cwd, loadThread });
+    createWorkspaceControls({ session, composer, panels, pages, workspacePanels, cwd, openThread });
   const setDesktopPrompt = useDesktopEntryPoints({
     pages,
     composer,
@@ -367,6 +371,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     threads,
     messageEdits,
     pendingDrafts,
+    editable,
     replaceable,
     replacementOptions,
     replacementOptionsKey,

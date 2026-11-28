@@ -2,6 +2,8 @@ import { shouldMergeThreadList } from "./bridge-thread-list.mts";
 import type WebSocket from "ws";
 import { SIGNED_OUT_MESSAGE } from "./anthropic-signout.mts";
 import { redactSecrets } from "./log-redaction.mts";
+import { addSubscriptionModels } from "./bridge-model-list.mts";
+import { CREDIT_METADATA_PROVIDER } from "./runtime-process.mts";
 import { isStartRequest,isThreadRequest,readClientRequest } from "./bridge-client-protocol.mts";
 import { wireId,wireObject } from "./bridge-wire.mts";
 import type { GlobalRequest } from "./bridge-types.mts";
@@ -9,7 +11,7 @@ import type { GlobalRequest } from "./bridge-types.mts";
 import type { ClientRouterDependencies } from "./bridge-connection.mts";
 
 /** Route one frontend connection's requests to its owning provider or engine. */
-export function createClientRouter({ AGENTS, HOME, acpKey, acps, activeTurns, agentOf, answerChild, appMcpConfig, archiveProvider, archivingThreads, boundAccess, cancelClaudeSteers, cancelWaitingClaudeSteers, checkIdle, childIds, childThreads, claimProvider, claudeAccountsRequest, claudeEffort, claudeModel, claudeSubscriptionRequest, claudeTurn, context, contexts, deleteThread, deletedThreads, deletingThreads, dropThreadSession, enforceHelper, engine, engineCall, explicitChatChoices, forkProviderChat, goalRequest, helperConns, helperScope, isBridged, listProviderHistory, loadStore, loadStoreSnapshot, log, markHelpers, now, openingEnvironment, openingMcp, openingReplies, ownHelpers, pendingArchive, pendingChildList, pendingConfigRead, pendingHelperMark, pendingHelperTurns, pendingItemsList, pendingLimitsRead, pendingMirrors, pendingModelList, pendingNativeRoutes, pendingResume, pendingSteers, pendingThreadList, pendingTurnsList, permissionWrites, providerContextFiles, providerHistory, providerOwners, queueRequest, queues, recoverClaudeTurn, relayed, rememberStart, resumeOptions, resumeResults, resumeThread, revertThread, reviewClaude, runWorkGraph, sendClient, sessions, settleRelay, signedOutModel, startThread, steerClaude, storeChain, structured, structuredClaude, subscriptions, threadCollab, threadEnvironment, threadMcp, threadSeen, toTui, updateStore, viewers, workflowRequest, workflowToolConns, ws }: ClientRouterDependencies) {
+export function createClientRouter({ AGENTS, catalogFor, HOME, acps, activeTurns, agentOf, answerChild, appMcpConfig, assertSubscriptionAllowed, archiveProvider, archivingThreads, boundAccess, cancelClaudeSteers, cancelWaitingClaudeSteers, checkIdle, childIds, childThreads, claimProvider, claudeAccountsRequest, claudeEffort, claudeModel, claudeSubscriptionRequest, claudeTurn, context, contexts, deleteThread, deletedThreads, deletingThreads, dropThreadSession, enforceHelper, engine, engineCall, explicitChatChoices, forkProviderChat, goalRequest, helperConns, helperScope, isBridged, listProviderHistory, loadStore, loadStoreSnapshot, log, markHelpers, now, openingEnvironment, openingMcp, openingReplies, ownHelpers, pendingArchive, pendingChildList, pendingConfigRead, pendingHelperMark, pendingHelperTurns, pendingItemsList, pendingLimitsRead, pendingMirrors, pendingModelList, pendingNativeRoutes, pendingResume, pendingSteers, pendingThreadList, pendingTurnsList, permissionWrites, providerContextFiles, providerHistory, providerOwners, queueRequest, queues, recoverClaudeTurn, relayed, rememberStart, resumeOptions, resumeResults, resumeThread, revertThread, reviewClaude, runWorkGraph, sendClient, sessions, settleRelay, signedOutModel, startThread, steerClaude, storeChain, structured, structuredClaude, subscriptions, threadCollab, threadEnvironment, threadMcp, threadSeen, toTui, updateStore, viewers, workflowRequest, workflowToolConns, ws }: ClientRouterDependencies) {
   const stringRecord = (value: unknown): value is Record<string, string> => wireObject(value) && Object.values(value).every(v => typeof v === "string");
   const bridgedModel = (value: string) => isBridged(value);
   function prepareOpening(msg: GlobalRequest) {
@@ -23,8 +25,8 @@ export function createClientRouter({ AGENTS, HOME, acpKey, acps, activeTurns, ag
       else openingEnvironment.set(msg.id, environment);
     }
   }
-  function handleMessage(data: WebSocket.RawData | string, recovered = false) {
-    const line = data.toString();
+  function handleMessage(data: WebSocket.RawData | string, recovered = false, policyChecked = false) {
+    let line = data.toString();
     let value: unknown;
     try { value = JSON.parse(line); } catch { engine.stdin.write(line + "\n"); return; }
     if (wireObject(value) && wireId(value.id) && !value.method && String(value.id).startsWith("relay-")) {
@@ -35,8 +37,62 @@ export function createClientRouter({ AGENTS, HOME, acpKey, acps, activeTurns, ag
       return;
     }
     const request = readClientRequest(value);
-    if (!request) { engine.stdin.write(line + "\n"); return; }
+    if (!request) {
+      if (wireObject(value) && wireId(value.id) && value.method === "turn/start" && wireObject(value.params)) {
+        const { model, threadId } = value.params;
+        if (process.env.ELPIS_OPENAI_CREDITS_ONLY === "1" || isBridged(model) || (model == null && typeof threadId === "string" && claudeModel.has(threadId))) {
+          toTui({ id: value.id, error: { code: -32602, message: "The selected agent could not read this turn." } });
+          return;
+        }
+      }
+      engine.stdin.write(line + "\n"); return;
+    }
     const msg = request;
+    if (process.env.ELPIS_OPENAI_CREDITS_ONLY === "1") {
+      const provider = AGENTS.find(agent => agent.key === "openai-credits");
+      if (msg.method === "thread/list" && msg.params.modelProviders === undefined) {
+        msg.params.modelProviders = [];
+        line = JSON.stringify(msg);
+      }
+      // Existing credit threads may have the old native provider in their persisted metadata.
+      if (["thread/start", "thread/resume", "thread/fork"].includes(msg.method)) {
+        msg.params.modelProvider = CREDIT_METADATA_PROVIDER;
+        if (msg.method !== "thread/start" && provider && msg.params.model?.startsWith(provider.prefix)) delete msg.params.model;
+        line = JSON.stringify(msg);
+      }
+      if (msg.method === "account/read") {
+        toTui({ id: msg.id, result: { account: null, requiresOpenaiAuth: false } });
+        return;
+      }
+      if (msg.method === "model/list" && provider) {
+        const data: Record<string, unknown>[] = [];
+        void addSubscriptionModels(data, [provider], catalogFor, log)
+          .then(() => toTui({ id: msg.id, result: { data, nextCursor: null } }))
+          .catch(() => toTui({ id: msg.id, error: { code: -32603, message: "Could not read the OpenAI API credit models." } }));
+        return;
+      }
+      if (msg.method === "account/rateLimits/read") {
+        // The Responses API does not expose the organization's credit balance.
+        const rateLimits = { limitId: "openai-credits", limitName: provider?.label ?? null, normalModelSlug: null, primary: null,
+          secondary: null, credits: null, individualLimit: null, spendControlReached: null, planType: null, rateLimitReachedType: null };
+        toTui({ id: msg.id, result: { rateLimits, rateLimitsByLimitId: null, rateLimitResetCredits: null } });
+        return;
+      }
+      if (msg.method === "turn/start") {
+        const model = msg.params.model ?? (msg.params.threadId && claudeModel.get(msg.params.threadId));
+        if (!provider || typeof model !== "string" || !model.startsWith(provider.prefix)) {
+          toTui({ id: msg.id, error: { code: -32602, message: "Select an OpenAI API credit model for this chat." } });
+          return;
+        }
+      }
+    }
+    const subscriptionChange = (msg.method === "thread/settings/update" || msg.method === "turn/start") && isBridged(msg.params?.model)
+      || msg.method === "config/batchWrite" && msg.params.edits?.some(edit => edit.keyPath === "model" && isBridged(edit.value));
+    if (subscriptionChange && !policyChecked) {
+      void assertSubscriptionAllowed().then(() => handleMessage(data, recovered, true))
+        .catch((error: Error) => toTui({ id: msg.id, error: { code: -32600, message: error.message } }));
+      return;
+    }
     if (msg.method === "initialize" && msg.params?.clientInfo?.name === "elpis-agents") helperConns.add(ws);
     if (msg.method === "initialize" && msg.params?.clientInfo?.name === "elpis-workflow") workflowToolConns.add(ws);
     if (context.failed && msg.method && msg.id !== undefined) { toTui({ id: msg.id, error: { code: -32603, message: "The session backend disconnected; reopen this chat." } }); return; }
@@ -57,7 +113,12 @@ export function createClientRouter({ AGENTS, HOME, acpKey, acps, activeTurns, ag
     if (msg.method === "claudeAccounts/read" || msg.method === "claudeAccounts/write") { void claudeAccountsRequest(msg); return; }
     if (msg.method === "thread/start") {
       if (!isStartRequest(msg)) { engine.stdin.write(line + "\n"); return; }
-      prepareOpening(msg); startThread(msg); return;
+      prepareOpening(msg);
+      void startThread(msg).catch((error: Error) => {
+        openingReplies.delete(msg.id); openingMcp.delete(msg.id); openingEnvironment.delete(msg.id); permissionWrites.delete(msg.id);
+        toTui({ id: msg.id, error: { code: -32600, message: error.message } });
+      });
+      return;
     }
     if (msg.method === "thread/loaded/list") pendingChildList.set(msg.id, null);
     if (msg.method === "thread/list") {
@@ -71,13 +132,14 @@ export function createClientRouter({ AGENTS, HOME, acpKey, acps, activeTurns, ag
     if (msg.method === "config/batchWrite" && msg.params.edits) {
       const modelEdit = msg.params.edits.find(e => e.keyPath === "model");
       const claudePick = isBridged(modelEdit?.value);
-      if (modelEdit) {
-        const effort = msg.params.edits.find(e => e.keyPath === "model_reasoning_effort")?.value;
-        updateStore((st) => { if (claudePick && typeof modelEdit.value === "string") st._default = { model: modelEdit.value, effort: typeof effort === "string" && effort !== "default" ? effort : null }; else delete st._default; });
-      }
-      if (claudePick) msg.params.edits = msg.params.edits.filter(e => e.keyPath !== "model" && e.keyPath !== "model_reasoning_effort");
-      if (claudePick && msg.params.edits.length === 0) { toTui({ id: msg.id, result: { status: "ok", version: "elpis-claude", filePath: `${HOME}/.elpis-next/config.toml`, overriddenMetadata: null } }); return; }
-      engine.stdin.write(JSON.stringify(msg) + "\n");
+      const effort = msg.params.edits.find(e => e.keyPath === "model_reasoning_effort")?.value;
+      const saved = modelEdit ? updateStore((st) => { if (claudePick && typeof modelEdit.value === "string") st._default = { model: modelEdit.value, effort: typeof effort === "string" && effort !== "default" ? effort : null }; else delete st._default; }) : Promise.resolve(true);
+      void saved.then(ok => {
+        if (!ok) throw new Error("The default model could not be saved. Try again.");
+        if (claudePick) msg.params.edits = msg.params.edits.filter(e => e.keyPath !== "model" && e.keyPath !== "model_reasoning_effort");
+        if (claudePick && msg.params.edits.length === 0) { toTui({ id: msg.id, result: { status: "ok", version: "elpis-claude", filePath: `${HOME}/.elpis-next/config.toml`, overriddenMetadata: null } }); return; }
+        engine.stdin.write(JSON.stringify(msg) + "\n");
+      }).catch(error => toTui({ id: msg.id, error: { code: -32603, message: (error as Error).message } }));
       return;
     }
     if (process.env.ACP_BRIDGE_DEBUG && msg.method && (process.env.ACP_BRIDGE_DEBUG === "all" || !/^thread\/(read|turns\/list|list|loaded)/.test(msg.method))) log(`tui-> ${redactSecrets(line).slice(0, 600)}`);
@@ -286,8 +348,9 @@ export function createClientRouter({ AGENTS, HOME, acpKey, acps, activeTurns, ag
       return;
     }
     if (msg.method === "turn/interrupt" && structured.has(msg.params?.threadId)) {
-      const sessionId = structured.get(msg.params.threadId);
-      if (sessionId) acps.get(acpKey(AGENTS[0].key))?.send({ method: "session/cancel", params: { sessionId } });
+      const request = structured.get(msg.params.threadId);
+      if (request) request.cancelled = true;
+      if (request?.sessionId) acps.get(request.key)?.send({ method: "session/cancel", params: { sessionId: request.sessionId } });
       toTui({ id: msg.id, result: {} });
       return;
     }

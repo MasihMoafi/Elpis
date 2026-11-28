@@ -1,15 +1,17 @@
 import type React from "react";
-import { ChevronRight, EyeOff } from "lucide-react";
+import { CheckCheck, ChevronRight, EyeOff } from "lucide-react";
 import { MoreMenu, RightClickMenu } from "@/components/action-menu";
 import type { useBrowser } from "@/components/browser-panel";
 import { GroupAndSortMenu } from "@/components/chat-groups";
 import { AgentsIcon, BrowserIcon, PinIcon } from "@/components/elpis-icons";
 import { LoadOnScroll } from "@/components/load-on-scroll";
+import { PendingImprovements } from "@/components/improvement-activity";
 import type { useReorder } from "@/components/reorder";
 import { SidebarProjects } from "@/components/sidebar-projects";
 import { Button } from "@/components/ui/button";
 import type { Thread } from "@/lib/api";
 import type { useBrowserPins } from "@/lib/browser-pins";
+import { recordChatStep } from "@/lib/chat-undo";
 import { savePreferences, type useAppPreferences } from "@/lib/preferences";
 import type { createProjectActions } from "@/lib/project-actions";
 import type { useConversationList } from "@/lib/use-conversation-list";
@@ -28,7 +30,8 @@ type Props = {
   preferences: ReturnType<typeof useAppPreferences>;
   chatGroups: ReturnType<typeof useChatGroups>["chatGroups"];
   updateGroups: ReturnType<typeof useChatGroups>["updateGroups"];
-  setAttention: ReturnType<typeof useChatAttention>["setAttention"];
+  readChat: ReturnType<typeof useChatAttention>["markRead"];
+  unread: string[];
   conversations: ReturnType<typeof useConversationList>;
   threadList: React.RefObject<HTMLDivElement | null>;
   listKeys: React.KeyboardEventHandler<HTMLDivElement>;
@@ -39,7 +42,7 @@ type Props = {
   setCollapsedProjects: ReturnType<typeof useSidebarFolds>["setCollapsedProjects"];
   chatReorder: ReturnType<typeof useReorder>;
   projectReorder: ReturnType<typeof useReorder>;
-  foldable: (key: string, name: string) => React.ReactNode;
+  foldable: (key: string, name: string, count?: number) => React.ReactNode;
   addProject: ReturnType<typeof createProjectActions>["addProject"];
   removeProject: ReturnType<typeof createProjectActions>["removeProject"];
   selectProject: ReturnType<typeof createProjectActions>["selectProject"];
@@ -65,7 +68,8 @@ export function SidebarChatList({
   preferences,
   chatGroups,
   updateGroups,
-  setAttention,
+  readChat,
+  unread,
   conversations,
   threadList,
   listKeys,
@@ -102,7 +106,6 @@ export function SidebarChatList({
     loveChats,
     workflowChats,
     recentChats,
-    roots,
     ordinaryUnread,
     filtered,
     agentRuns,
@@ -113,8 +116,15 @@ export function SidebarChatList({
   } = model;
   const { nextCursor, moreLoading, loadMoreConversations } = conversations;
   const searchTerm = search.searchTerm;
+  const markRead = !searchTerm && ordinaryUnread.length > 0 && (
+    <Button variant="ghost" size="icon-xs" aria-label="Mark all as read" title="Mark all as read" onClick={() => unread.forEach(readChat)}>
+      <CheckCheck size={16} />
+    </Button>
+  );
   return (
-    <div className="thread-list" ref={threadList} onKeyDown={listKeys} {...chatListOrder.pointer}>
+    <div className="thread-list" ref={threadList} tabIndex={-1} onKeyDown={listKeys} {...chatListOrder.pointer}>
+      {!searchTerm && <PendingImprovements />}
+      {!recentChats.length && markRead && <div className="section-label-row justify-end">{markRead}</div>}
       {workflowCatalog.error && (
         <p role="alert" className="px-2 text-xs text-destructive">
           {workflowCatalog.error}
@@ -143,7 +153,7 @@ export function SidebarChatList({
       )}
       {!searchTerm && browserPins.pins.length > 0 && (
         <section aria-label="Pinned browser pages">
-          <div className="section-label-row">{foldable("browser", "Browser")}</div>
+          <div className="section-label-row">{foldable("browser", "Browser", browserPins.pins.length)}</div>
           {!collapsedSections.browser &&
             browserPins.pins.map(pin => (
               <div key={pin.url} className="thread-row">
@@ -174,13 +184,13 @@ export function SidebarChatList({
       )}
       {pinnedChats.length > 0 && (
         <section aria-label="Pinned">
-          <div className="section-label-row">{foldable("pinned", "Pinned")}</div>
+          <div className="section-label-row">{foldable("pinned", "Pinned", pinnedChats.length)}</div>
           {(searchTerm || !collapsedSections.pinned) && pinnedChats.map(chatRows)}
         </section>
       )}
       {loveChats.length > 0 && (
         <section role="group" aria-label="Love Spot">
-          <div className="section-label-row">{foldable("love", "Love Spot")}</div>
+          <div className="section-label-row">{foldable("love", "Love Spot", loveChats.length)}</div>
           {!collapsedSections.love &&
             loveChats.map(thread => (
               <div key={thread.id}>
@@ -193,7 +203,7 @@ export function SidebarChatList({
       {workflowChats.length > 0 && (
         <section role="group" aria-label="Workflows">
           <div className="section-label-row">
-            {foldable("workflows", "Workflows")}
+            {foldable("workflows", "Workflows", workflowChats.length)}
             <Button
               variant="ghost"
               size="icon-xs"
@@ -203,6 +213,13 @@ export function SidebarChatList({
               onClick={() => {
                 try {
                   savePreferences({ sidebarWorkflows: false });
+                  recordChatStep({
+                    kind: "visibility",
+                    label: "hid Workflows from the sidebar",
+                    undo: () => Promise.resolve(savePreferences({ sidebarWorkflows: true })),
+                    redo: () => Promise.resolve(savePreferences({ sidebarWorkflows: false })),
+                  });
+                  threadList.current?.focus();
                 } catch {
                   /* the section stays */
                 }
@@ -214,18 +231,14 @@ export function SidebarChatList({
           {!collapsedSections.workflows && workflowChats.map(thread => threadBranch(thread, 0, new Set(), true))}
         </section>
       )}
-      {(searchTerm ? recentChats.length > 0 : roots.length > 0 || ordinaryThreads.length > 0) && (
+      {recentChats.length > 0 && (
         <section
           aria-label={searchTerm ? "Results" : "Recents"}
           {...(!searchTerm ? chatReorder.targetProps("recents", true) : {})}
         >
           <div className="section-label-row" {...(grouped ? chatReorder.targetProps("recents", true) : {})}>
-            {searchTerm ? <div className="section-label">Results</div> : foldable("recents", "Recents")}
-            {!searchTerm && ordinaryUnread.length > 0 && (
-              <Button variant="ghost" size="xs" onClick={() => setAttention(previous => ({ ...previous, unread: [] }))}>
-                Mark all as read
-              </Button>
-            )}
+            {searchTerm ? <div className="section-label">Results</div> : foldable("recents", "Recents", recentChats.length)}
+            {markRead}
             {!searchTerm && (
               <GroupAndSortMenu
                 state={chatGroups}

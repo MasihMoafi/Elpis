@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { api, type Entry, type Thread } from "@/lib/api";
-import { historyPath, inReadingOrder, type HistoryPage } from "@/lib/chat-history";
+import { cachedHistoryPrefix, historyPath, inReadingOrder, type HistoryPage } from "@/lib/chat-history";
 import { mergeHistoryWithLive } from "@/lib/live-events";
 import { TranscriptCache } from "./transcript-cache.mts";
 import { recentRouterHistory } from "./router-history.mts";
@@ -36,7 +36,10 @@ export function useTranscriptHistory(
     if (selected && !loading)
       transcripts.current.set(
         selected.id,
-        selected.motherAgent ? recentRouterHistory(entries, itemCursor) : { entries, cursor: itemCursor },
+        {
+          ...(selected.motherAgent ? recentRouterHistory(entries, itemCursor) : { entries, cursor: itemCursor }),
+          liveKeys: new Set(liveVersions.current.keys()),
+        },
       );
   }, [selected, loading, entries, itemCursor]);
   // A hover reads recent history so a click can show it immediately.
@@ -81,11 +84,13 @@ export function useTranscriptHistory(
     (id: string, page: HistoryPage, revision: number, keepOlder = false) => {
       const fresh = inReadingOrder(page),
         cached = keepOlder ? transcripts.current.get(id) : undefined;
-      const keys = new Set(fresh.map(entry => `${entry.turnId}:${entry.item.id}`));
-      const overlap = cached?.entries.findIndex(entry => keys.has(`${entry.turnId}:${entry.item.id}`)) ?? -1;
-      const prefix = overlap > 0 ? cached!.entries.slice(0, overlap) : [];
+      const prefix = cachedHistoryPrefix(cached?.entries, fresh);
       const snapshot = !fresh.length && cached ? cached.entries : [...prefix, ...fresh];
-      setEntries(previous => mergeHistoryWithLive(previous, snapshot, liveKeysAfter(revision)));
+      // An oversized open chat is not cached. Its received items still survive reconnection.
+      const received = keepOlder
+        ? new Set([...(cached?.liveKeys ?? []), ...liveVersions.current.keys()])
+        : undefined;
+      setEntries(previous => mergeHistoryWithLive(previous, snapshot, liveKeysAfter(revision), received));
       setItemCursor(cached && (!fresh.length || prefix.length) ? cached.cursor : page.nextCursor);
       noteHistoryGap(id, page);
       if (!cached || (fresh.length && !prefix.length)) heldEarlier.current.delete(id);

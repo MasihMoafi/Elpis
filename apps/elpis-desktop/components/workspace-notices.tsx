@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { Hammer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useImprovementActivity } from "@/components/improvement-activity";
 import { plainMessage } from "@/lib/use-workspace-notices";
 
 /** One quiet line: the text and its close button. Every notice under the chat is this shape (globals.css .error-banner). */
@@ -92,7 +93,7 @@ const visible = (element: Element | null | undefined): element is HTMLElement =>
 
 /** Where the chat-action notices go (Masih, 13 Nov: they sat "on top of the last message of any conversation"): at the foot of
  * the sidebar, above its footer, where the row he acted on was; with the sidebar closed, small in the window's bottom left
- * corner; where that corner would touch the message box or the transcript (a narrow window), in the title bar's free middle. */
+ * corner; where that corner would touch the message box, project controls or transcript, in the title bar's free middle. */
 function place(stack: HTMLElement) {
   const shell = stack.closest(".app-shell"),
     sidebar = shell?.querySelector<HTMLElement>(":scope > .sidebar"),
@@ -111,7 +112,7 @@ function place(stack: HTMLElement) {
   const height = stack.offsetHeight,
     bottom = () => innerHeight - GAP - height;
   const corner = { left: GAP, right: GAP + CORNER_WIDTH, bottom: innerHeight - GAP, top: bottom() };
-  const keepClear = [...(shell?.querySelectorAll(".composer, .chat-scroll") ?? [])].filter(visible);
+  const keepClear = [...(shell?.querySelectorAll(".composer, .composer-meta, .chat-scroll") ?? [])].filter(visible);
   if (!keepClear.some(element => overlaps(corner, element.getBoundingClientRect())))
     return set("corner", corner.left, CORNER_WIDTH, bottom);
   const bar = shell?.querySelector<HTMLElement>(":scope > .title-bar");
@@ -148,7 +149,8 @@ export function ActionNotices({
   onDismissWorktree: () => void;
 }) {
   const stack = useRef<HTMLDivElement>(null);
-  const shown = !!(deleted || history || worktree);
+  const { announcement } = useImprovementActivity();
+  const shown = !!(announcement || deleted || history || worktree);
   // The sidebar opens, closes and resizes through the shell's own renders, so every render places the stack again.
   useLayoutEffect(() => {
     if (shown && stack.current) place(stack.current);
@@ -182,6 +184,14 @@ export function ActionNotices({
         <Notice tone="notice" className="worktree-notice" label="Dismiss worktree notice" onDismiss={onDismissWorktree}>
           {worktree}
         </Notice>
+      )}
+      {announcement && (
+        <div className="error-banner notice" role="status" title={announcement.request}>
+          <Hammer size={14} aria-hidden="true" className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">
+            {announcement.phase === "starting" ? "Starting change" : announcement.phase === "started" ? "Change started" : "Check change in sidebar"}: {announcement.request}
+          </span>
+        </div>
       )}
     </div>
   );

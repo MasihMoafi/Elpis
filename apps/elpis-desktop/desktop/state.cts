@@ -2,18 +2,19 @@
 
 import type { BrowserWindow, Dialog, IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import type { createWindowIpc } from "./window-ipc.cts";
-type Patch = { key: string; baseRevision: number; value?: string | null; changes?: Record<string, unknown> };
+type Patch = { key: string; baseRevision: number; value?: string | null; changes?: Record<string, unknown>; attention?: unknown };
 type Change = { key: string; value: string | null; revision: number; rebased: boolean };
 type Version = { revision: number; writer: number | null | undefined };
 type Listener = (change: Change) => void;
 const { PREFERENCE_CHOICES }: typeof import("../lib/preference-choices.cts") = require("../lib/preference-choices.cts");
+const attentionState: typeof import("../lib/attention-state.cts") = require("../lib/attention-state.cts");
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 
 /** The keys the renderer may keep in the desktop store; anything else is refused (tests/controls.cts guards stubs with it). */
 const storeKeys =
-  /^(elpis-theme|elpis-chat-tabs-v1|elpis-browser-sessions-v1|elpis-browser-pins-v1|elpis-sidebar-width|elpis-matilda-persona|elpis-matilda-pending-v1|elpis-matilda-model|elpis-matilda-replies|elpis-matilda-float-v1|elpis-preferences-v1|elpis-projects-v1|elpis-codebase-project-v1|elpis-project-chats-v1|elpis-pinned-chats-v1|elpis-bookmarked-chats-v1|elpis-terminal-height|elpis-last-chat|elpis-session-manager-v1|elpis-session-manager-actions-v1|elpis-follow-ups-v1|elpis-workflow-draft-v1|elpis-workflow-identities-v1|elpis-workflows-view-v1|elpis-sidebar-told-v1|elpis-editor-v1|elpis-chat-attention-v1|elpis-chat-groups-v1|elpis-conversation-colours-v1|elpis-sidebar-folds-v1|elpis-canvas-panel|elpis-canvas-auto|(?:elpis-draft-v1|elpis-attachments-v1):[A-Za-z0-9_-]{1,200}|elpis:prompt-rail-bookmarks:[A-Za-z0-9_-]{1,200})$/;
+  /^(elpis-theme|elpis-chat-tabs-v1|elpis-browser-sessions-v1|elpis-browser-pins-v1|elpis-sidebar-width|elpis-matilda-persona|elpis-matilda-pending-v1|elpis-matilda-unfinished-v1|elpis-matilda-model|elpis-matilda-replies|elpis-matilda-float-v1|elpis-preferences-v1|elpis-projects-v1|elpis-codebase-project-v1|elpis-project-chats-v1|elpis-pinned-chats-v1|elpis-bookmarked-chats-v1|elpis-terminal-height|elpis-last-chat|elpis-session-manager-v1|elpis-session-manager-actions-v1|elpis-follow-ups-v1|elpis-workflow-draft-v1|elpis-workflow-identities-v1|elpis-workflows-view-v1|elpis-sidebar-told-v1|elpis-editor-v1|elpis-chat-attention-v1|elpis-chat-groups-v1|elpis-conversation-colours-v1|elpis-sidebar-folds-v1|elpis-read-aloud-speed|elpis-canvas-panel|elpis-canvas-auto|(?:elpis-draft-v1|elpis-attachments-v1):[A-Za-z0-9_-]{1,200}|elpis:prompt-rail-bookmarks:[A-Za-z0-9_-]{1,200})$/;
 const allowed = (key: unknown): key is string => typeof key === "string" && storeKeys.test(key);
 const PREFERENCES_KEY = "elpis-preferences-v1";
 const TEXT_JOURNAL_KEY = "elpis-draft-v1:love-spot-text-journal";
@@ -122,13 +123,16 @@ function createStateStoreImpl(file: string) {
       if (error) throw Error(error);
       const { key, baseRevision, changes } = (input ?? {}) as Partial<Patch>;
       let value = input?.value;
+      const attention = input?.attention;
       if (
         !allowed(key) ||
         typeof baseRevision !== "number" ||
         !Number.isSafeInteger(baseRevision) ||
         baseRevision < 0 ||
         baseRevision > revision ||
-        (changes !== undefined
+        (attention !== undefined
+          ? key !== "elpis-chat-attention-v1" || value !== undefined || changes !== undefined || !attentionState.operation(attention)
+          : changes !== undefined
           ? value !== undefined ||
             !(key === PREFERENCES_KEY
               ? preferencePatch(changes)
@@ -137,7 +141,9 @@ function createStateStoreImpl(file: string) {
       )
         throw Error("Unsupported workspace patch");
       let changedFields: string[] | undefined;
-      if (changes !== undefined) {
+      if (attention !== undefined) {
+        value = attentionState.apply(values[key] ?? null, attention as import("../lib/attention-state.cts").Op);
+      } else if (changes !== undefined) {
         let current: Record<string, unknown> = {};
         try {
           const parsed = JSON.parse(values[key] || "{}");
@@ -158,7 +164,7 @@ function createStateStoreImpl(file: string) {
       const stale = (version: Version | undefined) =>
         version && version.revision > baseRevision && (writer === undefined || version.writer !== writer);
       const conflict =
-        changes !== undefined
+        attention !== undefined ? false : changes !== undefined
           ? stale(replacements.get(key)) || changedFields!.some(field => stale(fields.get(field)))
           : stale(versions.get(key));
       if (conflict)

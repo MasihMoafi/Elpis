@@ -12,7 +12,7 @@ export type ResumeResult = { thread: EngineThread; model?: string | undefined; [
 export type HelperScope = SavedHelper & { requested: string; ceiling: Ceiling; owners: Set<(id: string) => Promise<boolean>>; activeOwner?: ((id: string) => Promise<boolean>) | null; lastTurn?: TranscriptTurn };
 export type ProviderOwner = { ws: BridgeClient; nativeHelper?: boolean; model: () => string | null | undefined; effort: () => string | null; status: () => { type: string; activeFlags?: string[] }; decorate: (thread: EngineThread) => void; lastTurn?: () => TranscriptTurn | undefined; dispatch: (message: BridgeMessage & { id: RequestId }, client: BridgeClient) => void };
 export type StartPick = { model?: string | undefined; effort?: string | null; forkOf?: ForkLink; forkTurns?: TranscriptTurn[] };
-export type LiveSession = { id: string; mode: string; subagents: boolean; agent: string; accountId: string | null; prune: boolean; instructions: string; mcp: string; environment: string };
+export type LiveSession = { id: string; mode: string; sandbox?: Ceiling; subagents: boolean; agent: string; accountId: string | null; prune: boolean; instructions: string; mcp: string; environment: string };
 export type RelayReply = { result?: unknown; error?: unknown };
 export type Relay = { answer: (reply: RelayReply) => void; origin: BridgeClient; upstreamId: RequestId | undefined; toolPermission: boolean; clients: Set<BridgeClient>; message: BridgeMessage & { params: { threadId: string; turnId?: string; [key: string]: unknown } }; threadId: string };
 export type BridgeContext = {
@@ -49,7 +49,7 @@ export type AgyBucket = { window: string; remaining_fraction?: number; reset_tim
 export type AgyGroup = { name: string; buckets?: AgyBucket[] };
 export type LimitWindow = { usedPercent: number; windowDurationMins: number; resetsAt: number | null };
 export type RateLimit = { limitId: string; limitName: string; normalModelSlug: null; primary: LimitWindow | null; secondary: LimitWindow | null; credits: null; individualLimit: null; spendControlReached: null; planType: null; rateLimitReachedType: null };
-export type ProviderAgent = { key: string; speaker: string; prefix: string; label: string; description: string; adapter: string; env: NodeJS.ProcessEnv; catalogFile: string; signedOut?: () => boolean; limits: () => Promise<RateLimit[]> };
+export type ProviderAgent = { key: string; speaker: string; prefix: string; label: string; description: string; adapter: string; env: NodeJS.ProcessEnv; catalogFile: string; available?: () => boolean; signedOut?: () => boolean; limits: () => Promise<RateLimit[]> };
 
 export type EngineThread = { id: string; model?: string | null | undefined; parentThreadId?: string | null; status?: { type?: string; activeFlags?: string[] }; source?: string | { subAgent?: unknown; custom?: string }; turns?: TranscriptTurn[]; cwd?: string; ephemeral?: boolean; name?: string | null; preview?: string; path?: string | null; modelProvider?: string; createdAt?: number; updatedAt?: number; recencyAt?: number | null; reasoningEffort?: string | null; workflowRunId?: string; workflowAgentId?: string | null; [key: string]: unknown };
 export type AccessSettings = { approvalPolicy?: AskForApproval; approvalsReviewer?: string; permissions?: string; activePermissionProfile?: { id?: string } | null; sandboxPolicy?: { type?: string } | null; sandbox?: { type?: string } | null; [key: string]: unknown };

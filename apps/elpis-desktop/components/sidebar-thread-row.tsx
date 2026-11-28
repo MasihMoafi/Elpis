@@ -4,6 +4,8 @@ import { AgentIdentity, type agentColourSlots } from "@/components/agent-identit
 import { ReorderItem, type useReorder } from "@/components/reorder";
 import { ThreadActions } from "@/components/thread-actions";
 import { Button } from "@/components/ui/button";
+import { WorkingMark } from "@/components/working-mark";
+import { ImprovementMark } from "@/components/improvement-activity";
 import { agentState, attentionLine, stateLabels } from "@/lib/agents";
 import { isAgent, isAgentRun, title, type Thread } from "@/lib/api";
 import { chatOrigin, originLabel } from "@/lib/love-activity";
@@ -57,7 +59,7 @@ type Inputs = {
   markRead: ReturnType<typeof useChatAttention>["markRead"];
   prefetchThread: (thread: Thread) => void;
   openInNewTab: (thread: Thread) => void;
-  clickRow: (thread: Thread, event: React.MouseEvent<HTMLButtonElement>) => void;
+  clickRow: (thread: Thread, event: React.MouseEvent<HTMLButtonElement>, onOpen?: () => void) => void;
 };
 
 export function createSidebarThreadRow({
@@ -119,6 +121,7 @@ export function createSidebarThreadRow({
     const run = recordedRun ?? workflowRoots.get(thread.id),
       identity = run ? workflowCatalog.identities[run.id] : undefined,
       name = identity?.name ?? sidebarTitle(thread);
+    const active = selected?.id === thread.id && view === "chat" && (!run || model.selectedWorkflow?.id === run.id);
     const expandId = run ? `workflow:${run.id}` : thread.id,
       open = run ? workflowOpen(run) : branchOpen(thread.id);
     const state = run
@@ -178,7 +181,7 @@ export function createSidebarThreadRow({
             enabled={!searchTerm}
             render={
               <div
-                className={`thread-row${origin === "Love Spot" ? " love-chat accent-scope" : ""}${depth ? " child" : ""}${selected?.id === thread.id && view === "chat" ? " active" : ""}${marked.includes(thread.id) ? " selected" : ""}`}
+                className={`thread-row${origin === "Love Spot" ? " love-chat accent-scope" : ""}${depth ? " child" : ""}${active ? " active" : ""}${marked.includes(thread.id) ? " selected" : ""}`}
                 data-thread-id={thread.id}
                 data-workflow-run={run?.id}
                 data-depth={depth}
@@ -232,8 +235,10 @@ export function createSidebarThreadRow({
                   role="img"
                   data-state={state}
                   aria-label={stateLabels[state]}
-                  title={stateLabels[state]}
-                />
+                  title={state === "working" ? undefined : stateLabels[state]}
+                >
+                  {state === "working" && <WorkingMark threadId={thread.id} animatedEdges={false} />}
+                </span>
               )}
             </span>
             <button
@@ -250,9 +255,10 @@ export function createSidebarThreadRow({
                   openInNewTab(thread);
                 }
               }}
-              onClick={event => clickRow(thread, event)}
+              onClick={event => clickRow(thread, event, () => model.setOpenedRunId(run?.id))}
               title={name}
             >
+              <ImprovementMark threadId={thread.id} />
               <>
                 {isAgent(thread) || workflowSteps.has(thread.id) || run ? (
                   <AgentIdentity

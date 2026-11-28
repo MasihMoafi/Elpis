@@ -225,6 +225,7 @@ jobs:
           bash scripts/restore-cargo-cache-source-times.sh "$CACHE_KEY"
       - name: Installer checks
         run: |
+          node --test scripts/check-engine-openssl.test.mts
           bash tests/install/test_install.sh
           bash tests/install/test_cache_source_times.sh
           node --test --test-concurrency=1 tests/install/install-engine.test.mts tests/install/prune-versions.test.mts
@@ -251,6 +252,15 @@ jobs:
           node scripts/bridge-launcher.test.cts
           node scripts/agy-steering.test.cts
           node scripts/build-elpis-local.test.cts
+      - name: Direct IPv4 HTTP and WebSocket regressions
+        working-directory: codex-rs
+        run: |
+          cargo test --profile dev-small --locked -p codex-http-client --lib ipv4_only
+          cargo test --profile dev-small --locked -p codex-websocket-client --lib ipv4_only
+          cargo test --profile dev-small --locked -p codex-model-provider-info --lib
+      - name: Account model catalog survives a restart during an outage
+        working-directory: codex-rs
+        run: cargo test --profile dev-small --locked -p codex-models-manager --lib picker_retains_account_models
       - name: Build the runtime, Code Mode host, and sandbox
         id: runtime_build
         if: ${{ !cancelled() && inputs.verification != 'ui' }}
@@ -584,7 +594,7 @@ jobs:
         working-directory: codex-rs
         run: |
           cargo test --profile dev-small --locked -p codex-core --lib -- \
-            elpis_ memory_save save_memory smart_prune compact_instructions world_state build_agent_spawn_config \
+            elpis_ memory_save save_memory smart_prune compact_instructions world_state build_agent_spawn_config work_graphs \
             refresh_runtime_config_follows_the_subagent_switch_in_the_same_chat \
             subagent_switch_off_overrides_explicit_v2 enabling_subagents_does_not_enable_an_internal_reviewer \
             enabling_subagents_does_not_enable_an_isolated_root \
@@ -596,7 +606,9 @@ jobs:
             recompute_token_usage record_initial_history_seeds_token_info_from_rollout
           # A chat whose earlier rollout is gone still opens (24 Oct, his rust-obsidian chat).
           cargo test --profile dev-small --locked -p codex-thread-store --lib -- \
-            rollout_lineage model_context list_items_reads_what_remains list_items_pages_whole_thread
+            rollout_lineage model_context list_items_reads_what_remains list_items_pages_whole_thread missing_source_recovers
+          cargo test --profile dev-small --locked -p codex-rollout --lib -- list_threads_db_keeps_missing_paginated_metadata_for_search
+          cargo test --profile dev-small --locked -p codex-state --lib -- list_threads_searches_name_and_first_message_without_ascii_case
           # Its history pages say the earliest part is missing (the desktop's note).
           cargo test --profile dev-small --locked -p codex-app-server-protocol --lib -- thread_items_list_round_trips
       - name: Context and session integration tests
@@ -612,7 +624,7 @@ jobs:
             deferred_executor_loads_agents_md_when_environment_becomes_ready \
             auto_compact_accounts_for_encrypted_reasoning 2>&1 | tee "$RUNNER_TEMP/elpis-integration-checks.log"
           cargo test --profile dev-small --locked -p codex-app-server --test all -- \
-            elpis_instructions_read turn_settings_update thread_read_paginated_carrier_persists_before_first_turn \
+            elpis_instructions_read turn_settings_update smart_prune_log thread_missing_source thread_read_paginated_carrier_persists_before_first_turn \
             thread_register_copied_codex_rollout_lists_reads_resumes_and_forks_idempotently \
             thread_register_rejects_external_and_malformed_rollouts \
             list_models_refresh \

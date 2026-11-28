@@ -318,6 +318,71 @@ test("opening a completed parent-owned child reads history without resuming it",
   }
 });
 
+test("history and search omit a missing source while its readable child remains visible", async t => {
+  const { client, threads } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  Object.assign(required(threads.get(ROOT)), {
+    extra: { missingSourceRollout: true }, canAcceptDirectInput: false, status: { type: "notLoaded" },
+  });
+  for (const options of [{}, { searchTerm: required(threads.get(ROOT)).name || ROOT }, { includeAgentRuns: true }]) {
+    const page = await client.listThreads(options);
+    assert.ok(!page.data.some(thread => thread.id === ROOT), "normal history must omit a chat with no source");
+  }
+  assert.ok((await client.listThreads({ includeAgentRuns: true })).data.some(thread => thread.id === CHILD),
+    "a readable child stays discoverable when the parent transcript is missing");
+});
+
+test("missing source history is readable but cannot resume, send, fork, rewind, compact or run commands", async t => {
+  const { client, socket, threads } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  Object.assign(required(threads.get(ROOT)), {
+    extra: { missingSourceRollout: true }, canAcceptDirectInput: false, status: { type: "notLoaded" },
+  });
+  const opened = await client.readThread(ROOT);
+  assert.equal(opened.thread.desktopAccess.mode, "unavailable");
+  assert.equal(opened.thread.desktopAccess.canContinue, false);
+  assert.match(opened.thread.desktopAccess.reason!, /gaps, including recent messages/);
+  assert.ok(opened.data.length);
+  assert.equal((await client.resume(ROOT, {})).thread.desktopAccess.writable, false);
+  for (const operation of [
+    () => client.send(ROOT, { text: "continue" }),
+    () => client.send(ROOT, { text: "continue", continueAs: "New chat" }),
+    () => client.continueThread(ROOT, {}),
+    () => client.forkThread(ROOT, {}),
+    () => client.revert(ROOT, { beforeTurnId: "turn-1" }),
+    () => client.compact(ROOT, {}),
+    () => client.shellCommand(ROOT, { command: "pwd" }),
+  ]) await assert.rejects(operation, /source file is missing/);
+  const mutations = ["thread/resume", "thread/subscribe", "thread/fork", "turn/start", "thread/revert", "thread/compact/start", "thread/shellCommand"];
+  assert.equal(socket.sent.some(row => mutations.includes(row.method ?? "")), false);
+});
+
+test("missing source without readable projection retains metadata and reports unavailable history", async t => {
+  const { client, socket, threads } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  Object.assign(required(threads.get(ROOT)), {
+    extra: { missingSourceRollout: true }, canAcceptDirectInput: false, status: { type: "notLoaded" },
+  });
+  const send = socket.send;
+  socket.send = raw => {
+    const request = JSON.parse(raw);
+    if (request.method !== "thread/items/list") return send(raw);
+    queueMicrotask(() => socket.emit("message", JSON.stringify({ id: request.id, error: { code: -32600, message: "No matching projection" } })));
+  };
+  const opened = await client.readThread(ROOT);
+  assert.equal(opened.thread.id, ROOT);
+  assert.deepEqual(opened.data, []);
+  assert.equal(opened.earliestHistoryMissing, true);
+  assert.match(opened.thread.desktopAccess.reason!, /could not be recovered/);
+  assert.equal(opened.thread.desktopAccess.canContinue, false);
+  await assert.rejects(client.readThread(ROOT, { cursor: "previous-projection" }), /Elpis/);
+  delete required(threads.get(ROOT)).extra;
+  await assert.rejects(client.readThread(ROOT), /Elpis/);
+});
+
 test("a child in a legacy drain reports history-only until its viewer reconnects", async () => {
   const { client, socket, threads } = fixture();
   await client.initialize();
@@ -436,4 +501,30 @@ test("a temporary side conversation is never listed as a chat, in the list or in
   } finally {
     client.close();
   }
+});
+
+test("the desktop lists, searches and opens router chats under readable names without renaming their transcripts", async t => {
+  const { client, threads } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  const saved = required(threads.get(ROOT));
+  const marker = '<elpis-router-message id="router%3Aassignment%3Aexample">';
+  const ticket = marker + '\n' + JSON.stringify({ ticket_id: "ticket", title: "Repair history", trigger: { text: "My chat jumps" } });
+  saved.preview = ticket;
+  saved.name = ticket;
+  const listed = (await client.listThreads({ searchTerm: "Repair history" })).data.find(row => row.id === ROOT);
+  assert.equal(listed?.name, "Repair history");
+  assert.equal((await client.readThread(ROOT)).thread.name, "Repair history");
+  assert.equal(saved.name, ticket);
+  saved.name = marker;
+  assert.equal((await client.readThread(ROOT)).thread.name, "Repair history", "the preview fills in a clipped name");
+  saved.name = "My own chat name";
+  assert.equal((await client.readThread(ROOT)).thread.name, saved.name, "a real rename wins");
+  saved.name = marker;
+  saved.preview = marker + '\n' + JSON.stringify({ kind: "candidate", from: "local-user", text: "Check my files\nSecond line" });
+  assert.equal((await client.readThread(ROOT)).thread.name, "Check my files");
+  saved.preview = marker + '\n{"ticket_id":';
+  assert.equal((await client.readThread(ROOT)).thread.name, "Message from Elpis");
+  saved.name = "Notes on " + marker;
+  assert.equal((await client.readThread(ROOT)).thread.name, saved.name, "quoting a marker in an ordinary name is literal");
 });

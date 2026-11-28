@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { SmartPruneLogListResponse, SmartPruneLogRecord } from "../lib/smart-prune.ts";
 import { BridgeError } from "./validate.mts";
 import type { DecoratedInput, EngineItem } from "./client-thread-list.mts";
 import type { WorkGraphListResponse } from "../../../codex-rs/app-server-protocol/schema/typescript/v2/WorkGraphListResponse.ts";
@@ -70,8 +71,11 @@ type ItemPage = {
   }[];
   nextCursor?: string | null;
   backwardsCursor?: string | null;
+  earliestHistoryMissing?: boolean;
 };
 export type RpcResponses = {
+  "smartPrune/log/list": SmartPruneLogListResponse;
+  "smartPrune/log/read": { record: SmartPruneLogRecord };
   "config/read": ConfigRead;
   "configRequirements/read": ConfigRequirements;
   "thread/read": ThreadResponse;
@@ -83,6 +87,7 @@ export type RpcResponses = {
   "thread/list": ThreadPage;
   "thread/turns/list": TurnPage;
   "thread/items/list": ItemPage;
+  "thread/backgroundTerminals/list": { data: { itemId: string; processId: string; command: string; cwd: string }[]; nextCursor?: string | null };
   "turn/start": {
     turn: {
       id: string;
@@ -184,6 +189,18 @@ const text = z.string();
 const strings = z.array(text);
 const record = z.record(text, z.unknown());
 const nullableText = text.nullish();
+const pruneSummary = z.object({
+  attemptId: text, threadId: text, timestamp: text, chatTitle: text, turnId: text,
+  turnNumber: z.number().int().nonnegative().nullable(), model: text, reasoningEffort: text,
+  estimatedSourceTokens: z.number().nonnegative().nullable(),
+  estimatedAdmittedTokens: z.number().nonnegative().nullable(),
+  estimatedSavedTokens: z.number().nonnegative().nullable(), note: text.nullable(),
+});
+const pruneItem = z.object({
+  callId: text, description: text, estimatedSourceTokens: z.number().nonnegative(),
+  estimatedAdmittedTokens: z.number().nonnegative(), decision: text, kept: text.nullable(),
+  original: text, compact: text.nullable(), diff: text.nullable(),
+});
 const item = z
   .looseObject({
     id: text,
@@ -230,6 +247,7 @@ const thread = z.looseObject({
   archived: z.boolean().optional(),
   workflowTaskTitle: text.optional(),
   canAcceptDirectInput: z.boolean().nullish(),
+  extra: z.looseObject({ missingSourceRollout: z.boolean().nullish() }).nullish(),
 });
 const threadResponse = z.looseObject({
   thread,
@@ -276,6 +294,8 @@ const page = <T extends z.ZodType>(row: T) =>
   z.looseObject({ data: z.array(row), nextCursor: nullableText, backwardsCursor: nullableText });
 const results = {
   // Layers contain raw JSON, not the effective Config projection (ConfigLayer.config).
+  "smartPrune/log/list": z.object({ data: z.array(pruneSummary), nextCursor: text.nullable(), unreadable: z.number().int().nonnegative() }),
+  "smartPrune/log/read": z.object({ record: pruneSummary.extend({ items: z.array(pruneItem) }) }),
   "config/read": z.looseObject({
     config: config.optional(),
     layers: z.array(z.looseObject({ config: z.json().optional() })).nullish(),
@@ -299,6 +319,7 @@ const results = {
   "thread/list": page(thread),
   "thread/turns/list": page(summaryTurn),
   "thread/items/list": page(z.looseObject({ turnId: text, item })),
+  "thread/backgroundTerminals/list": page(z.looseObject({ itemId: text, processId: text, command: text, cwd: text })),
   "turn/start": z.looseObject({ turn: z.looseObject({ id: text }) }),
   "review/start": z.looseObject({ turn: z.looseObject({ id: text }), reviewThreadId: text }),
   "turn/settings/update": z.looseObject({ status: text }),

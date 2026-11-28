@@ -107,6 +107,24 @@ test('engine bundle takes tracked ACP tools from the selected source', (t) => {
   assert.ok(!existsSync(`${tools}/untracked.mjs`));
 });
 
+test('a changed bridge lock installs the new dependency and credit launcher without altering the previous bundle', t => {
+  const f = fixture(t);
+  const bridge = `${f.source}/tools/elpis-claude`;
+  mkdirSync(`${bridge}/fixture-dep`);
+  writeFileSync(`${bridge}/fixture-dep/package.json`, JSON.stringify({ name: 'fixture-dep', version: '1.0.0' }));
+  writeFileSync(`${bridge}/package.json`, JSON.stringify({ name: 'bridge', version: '1.0.0', dependencies: { 'fixture-dep': 'file:fixture-dep' } }));
+  execFileSync('npm', ['install', '--package-lock-only', '--offline', '--ignore-scripts', '--no-fund', '--no-audit'], { cwd: bridge });
+  writeFileSync(`${bridge}/elpis-credits`, '#!/bin/sh\necho fixture\n', { mode: 0o755 });
+  f.git('add', 'tools/elpis-claude/package.json', 'tools/elpis-claude/package-lock.json', 'tools/elpis-claude/fixture-dep/package.json', 'tools/elpis-claude/elpis-credits');
+  const result = f.run('credit-dependencies');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readlinkSync(`${f.old}/tools/elpis-claude/node_modules`), f.source);
+  assert.ok(existsSync(`${f.bundle()}/tools/elpis-claude/node_modules/fixture-dep/package.json`));
+  assert.equal(execFileSync(`${f.bin}/elpis-credits`, { encoding: 'utf8' }).trim(), 'fixture');
+  execFileSync('bash', [`${f.bundle()}/rollback.sh`], { env: { ...process.env, HOME: f.home } });
+  assert.equal(lstatSync(`${f.bin}/elpis-credits`, { throwIfNoEntry: false }), undefined);
+});
+
 test('the live launcher is kept, with only its engine and bridge paths moved to the new bundle', (t) => {
   const f = fixture(t);
   // 21 Oct: the bundle's own wrapper copy was older than the live launcher and lacked its pinned TUI frontend.
@@ -149,6 +167,33 @@ test('explicit frontend installs move forward from legacy and new receipts, with
   assert.deepEqual(readFileSync(`${f.bin}/elpis`), before);
   assert.equal(readlinkSync(`${f.bin}/elpis-next`), `${f.old}/elpis-next`);
   assert.equal(execFileSync(`${f.bin}/elpis`, [], { encoding: 'utf8' }).trim(), 'old-frontend');
+});
+
+test('frontend promotion accepts preserved cherry-picks but refuses an omitted installed patch', async (t) => {
+  for (const preserve of [true, false]) await t.test(preserve ? 'preserved' : 'omitted', (t) => {
+    const f = fixture(t);
+    writeFileSync(`${f.source}/codex-rs/prompts/fixture.md`, 'installed frontend fix\n');
+    f.git('add', 'codex-rs/prompts/fixture.md');
+    f.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'frontend fix');
+    const installed = f.git('rev-parse', 'HEAD').toString().trim();
+    writeFileSync(`${f.frontend}/verification.json`, JSON.stringify({ head: installed }));
+    f.git('checkout', '--detach', f.head);
+    writeFileSync(`${f.source}/tools/elpis-claude/runtime.mts`, 'new runtime\n');
+    f.git('add', 'tools/elpis-claude/runtime.mts');
+    f.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'runtime update');
+    if (preserve) f.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'cherry-pick', installed);
+    const before = readFileSync(`${f.bin}/elpis`);
+    const result = f.run('--with-frontend', 'cherry-pick');
+    if (preserve) {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(execFileSync(`${f.bin}/elpis`, [], { encoding: 'utf8' }).trim(), 'elpis 0.4.1');
+      execFileSync('bash', [`${f.bundle()}/rollback.sh`], { env: { ...process.env, HOME: f.home } });
+    } else {
+      assert.notEqual(result.status, 0, result.stdout);
+    }
+    assert.deepEqual(readFileSync(`${f.bin}/elpis`), before);
+    assert.equal(readlinkSync(`${f.bin}/elpis-next`), `${f.old}/elpis-next`);
+  });
 });
 
 test('frontend promotion refuses missing, malformed, unknown, and divergent source provenance before activation', async (t) => {
@@ -196,6 +241,18 @@ test('incomplete prerequisites fail before activation', (t) => {
   assert.notEqual(result.status, 0);
   assert.deepEqual(readFileSync(`${f.bin}/elpis`), before);
   assert.equal(readlinkSync(`${f.bin}/elpis-next`), `${f.old}/elpis-next`);
+});
+
+test('the sandbox built with the engine is installed even when the old bundle lacks one', (t) => {
+  const f = fixture(t, true);
+  const resources = `${f.source}/codex-rs/target/release/codex-resources`;
+  mkdirSync(resources);
+  const sandbox = '#!/bin/sh\necho sandbox-built-with-engine\n';
+  writeFileSync(`${resources}/bwrap`, sandbox, { mode: 0o755 });
+  execFileSync('gio', ['trash', `${f.old}/codex-resources/bwrap`]);
+  const result = f.run('sandbox');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(`${f.bundle()}/package/codex-resources/bwrap`, 'utf8'), sandbox);
 });
 
 test('invalid bundle names cannot escape the versions directory', (t) => {

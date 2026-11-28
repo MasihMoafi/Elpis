@@ -102,7 +102,7 @@ async function launch(
     sessions,
     openers,
     testStore: { get: () => null, flush: async () => calls.push("workspace-flush") },
-    testServer: { canRestart, close: async () => calls.push("board-close") },
+    testServer: { restartBlocker: async () => await canRestart() ? null : "End the voice call to restart.", close: async () => calls.push("board-close") },
     require: (name: string) =>
       name === "./app-updates.cts"
         ? { executableLauncher: (file: string) => file, createAppUpdates: () => ({ setRunningEngine() {} }) }
@@ -250,6 +250,7 @@ function sessionFixture({ loveSpotApp = false } = {}) {
   vm.runInNewContext(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, "session-windows.cts"), "utf8")), {
     __dirname,
     module,
+    process: { platform: process.platform },
     console: { ...console, error: noop },
     URL,
     require: (name: string) => (stubs as Record<string, unknown>)[name] ?? require(name),

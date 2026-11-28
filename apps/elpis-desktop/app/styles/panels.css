@@ -1,7 +1,8 @@
 /* Every chat reserves the same chevron column, including chats without agents. */
 /* Activity is separate from the manually chosen conversation colour. */
 .thread-dot { flex-shrink:0; box-sizing:border-box; width:9px; height:9px; margin:0 2px 0 26px; border:1.5px solid var(--subtle-foreground); border-radius:50%; background:transparent; }
-.thread-dot[data-state="working"] { border-color:var(--primary); background:transparent; }
+.thread-dot[data-state="working"] { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; border:0; background:transparent; border-radius:0; }
+.thread-row:has(.thread-dot[data-state="working"]) .thread-title { font-weight:600; }
 .thread-dot[data-state="waiting"] { border-color:var(--warning); background:var(--warning); }
 .thread-dot[data-state="unread"] { border-color:var(--primary); background:var(--primary); padding:0; cursor:pointer; }
 .thread-row:has(.thread-dot[data-state="unread"]) .thread-title { font-weight:600; }
@@ -13,17 +14,19 @@
 .conversation-colour-swatch { display:inline-block; flex-shrink:0; box-sizing:border-box; width:9px; height:9px; border:1.5px solid var(--workflow-colour, var(--subtle-foreground)); border-radius:50%; background:var(--workflow-colour, transparent); }
 .thread-row > .conversation-status { margin:0 2px; }
 
-:is(.workflow-mark, .conversation-colour-swatch)[data-colour="blue"], .thread-row[data-conversation-colour="blue"] { --workflow-colour:light-dark(#2458b8,#8bb7ff); }
-:is(.workflow-mark, .conversation-colour-swatch)[data-colour="teal"], .thread-row[data-conversation-colour="teal"] { --workflow-colour:light-dark(#146b67,#68d4c7); }
-:is(.workflow-mark, .conversation-colour-swatch)[data-colour="violet"], .thread-row[data-conversation-colour="violet"] { --workflow-colour:light-dark(#6b44ac,#c1a0fa); }
-:is(.workflow-mark, .conversation-colour-swatch)[data-colour="rose"], .thread-row[data-conversation-colour="rose"] { --workflow-colour:light-dark(#a73459,#f39cbb); }
-:is(.workflow-mark, .conversation-colour-swatch)[data-colour="green"], .thread-row[data-conversation-colour="green"] { --workflow-colour:light-dark(#29683f,#8bd49f); }
-:is(.workflow-mark, .conversation-colour-swatch)[data-colour="amber"], .thread-row[data-conversation-colour="amber"] { --workflow-colour:var(--brand-accent); }
-/* A chat's colour fills its circle only; the row keeps the plain sidebar look. A live status (working, unread,
- * waiting, error) shows in the circle instead, so the colour never hides it. */
-/* 4 Nov: an unread chat kept its amber circle, so choosing a colour seemed to do nothing. A coloured chat shows its colour
-   read or unread (unread stays bold); working, waiting and error keep their status colours. */
-.thread-row[data-conversation-colour] .conversation-state-slot .thread-dot:is([data-state="idle"], [data-state="unread"]) { border-color:var(--workflow-colour); background:var(--workflow-colour); }
+:is(.workflow-mark, .conversation-colour-swatch)[data-colour="blue"], [data-conversation-colour="blue"] { --workflow-colour:light-dark(#2458b8,#8bb7ff); }
+:is(.workflow-mark, .conversation-colour-swatch)[data-colour="teal"], [data-conversation-colour="teal"] { --workflow-colour:light-dark(#146b67,#68d4c7); }
+:is(.workflow-mark, .conversation-colour-swatch)[data-colour="violet"], [data-conversation-colour="violet"] { --workflow-colour:light-dark(#6b44ac,#c1a0fa); }
+:is(.workflow-mark, .conversation-colour-swatch)[data-colour="rose"], [data-conversation-colour="rose"] { --workflow-colour:light-dark(#a73459,#f39cbb); }
+:is(.workflow-mark, .conversation-colour-swatch)[data-colour="green"], [data-conversation-colour="green"] { --workflow-colour:light-dark(#29683f,#8bd49f); }
+:is(.workflow-mark, .conversation-colour-swatch)[data-colour="amber"], [data-conversation-colour="amber"] { --workflow-colour:var(--brand-accent); }
+/* The mark retains its status shape while using the conversation's chosen colour. */
+.thread-row[data-conversation-colour] .conversation-state-slot .thread-dot[data-state="idle"] { border-color:var(--workflow-colour); background:transparent; }
+.thread-row[data-conversation-colour] .conversation-state-slot .thread-dot:not([data-state="working"]):not([data-state="idle"]) { border-color:var(--workflow-colour); background:var(--workflow-colour); }
+.thread-row[data-conversation-colour] .conversation-state-slot .elpis-working-mark { color:var(--workflow-colour); }
+[data-conversation-colour] .turn-working .elpis-working-mark { color:var(--workflow-colour); }
+.thread-row.active[data-conversation-colour]::before, .task-tab.chat-tab.active[data-conversation-colour]::before { --active-edge:var(--workflow-colour); }
+.task-tab.chat-tab[data-conversation-colour] > button[role="tab"] svg { color:var(--workflow-colour); }
 /* A collapsible group of chats (components/sidebar-group.tsx): a project, or a group the person made. */
 .sidebar-group { margin-bottom:2px; }
 .sidebar-group-row { display:flex; align-items:center; min-height:var(--row-h); padding-inline-end:8px; }  /* the "+" lines up with the Projects header's */
@@ -41,6 +44,9 @@
 .sidebar-group-chevron, .section-chevron { width:14px; height:14px; transition:transform .15s; }
 .sidebar-group-toggle[aria-expanded="true"] .sidebar-group-chevron, .section-toggle[aria-expanded="true"] .section-chevron { transform:rotate(90deg); }
 .section-toggle { display:flex; align-items:center; gap:4px; border:0; background:none; padding:0; cursor:pointer; text-align:left; font:inherit; letter-spacing:inherit; text-transform:inherit; color:inherit; }
+.thread-list .section-label { color:var(--primary); font-weight:500; }
+.section-count { color:var(--muted-foreground); font-weight:400; margin-left:4px; }
+.section-label-row > button:only-child { width:auto; padding-inline:8px; gap:6px; }
 .sidebar-group-row.active .sidebar-group-toggle svg:not(.sidebar-group-chevron) { color:var(--primary); }
 .sidebar-group-items { padding-left:0; }
 .sidebar-group-empty { margin:0; padding:3px 8px 6px 26px; font-size:var(--text-xs); color:var(--subtle-foreground); }
@@ -223,13 +229,12 @@
   .session-split .workspace-header > .mobile-menu { display:inline-flex; }
 }
 
-/* Context file groups follow the TUI Ledger: teal sections and olive admission states. */
-.context-files { --source-heading:#007c78; --source-included:#6e7d00; margin-top:8px; border-top:1px solid var(--hairline); }
+/* Context files follow the selected theme in both the popover and side panel. */
+.context-files { --source-heading:var(--primary); --source-included:var(--primary); margin-top:8px; border-top:1px solid var(--hairline); }
 .context-panel { flex:1; min-height:0; min-width:0; overflow:auto; padding-bottom:16px; }
 .context-panel .context-files { margin-top:0; border-top:0; }
 .context-goal-objective { margin:0 0 8px; overflow-wrap:anywhere; }
 .context-goal-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.dark .context-files { --source-heading:#5bc8c0; --source-included:#bdce55; }
 .context-files section { padding:10px 16px 4px; }
 .context-files-heading { margin:0 0 8px; color:var(--source-heading); font-size:var(--text-small); font-weight:600; }
 .context-files ul { display:grid; gap:8px; margin:0; padding:0; list-style:none; }

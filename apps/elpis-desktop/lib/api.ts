@@ -1,6 +1,8 @@
 import { agentParentId } from "./agent-runs.mts";
+import { BRIDGED_PROVIDERS as SUBSCRIPTIONS, bridgedProviderOf as subscriptionOf } from "./bridged-models.mts";
 import { errorText } from "./error-text.mts";
 export { isAgentRun, AGENT_RUN_NOTICE } from "./agent-runs.mts";
+export { SUBSCRIPTIONS, subscriptionOf };
 export type Thread = {
   motherAgent?: boolean;
   id: string;
@@ -24,7 +26,7 @@ export type Thread = {
   canAcceptDirectInput?: boolean | null;
   source?: string | { subAgent?: unknown; custom?: string };
   status?: { type: string; activeFlags?: string[] } | undefined;
-  desktopAccess?: { writable: boolean; mode?: "direct" | "continue"; canContinue?: boolean; reason: string | null };
+  desktopAccess?: { writable: boolean; mode?: "direct" | "continue" | "unavailable"; canContinue?: boolean; reason: string | null };
 };
 export type Item = {
   id: string;
@@ -119,15 +121,15 @@ class SessionError extends Error {
   }
 }
 export const retryableSessionError = (error: unknown) => error instanceof SessionError && error.retryable;
+export const retryableReadError = (error: unknown) => retryableSessionError(error) ||
+  (error instanceof RequestError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500));
 async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let response: Response;
   try {
     response = await fetch(
       `/api${path}`,
       body === undefined
-        ? signal
-          ? { signal }
-          : undefined
+        ? { cache: "no-store", ...(signal ? { signal } : {}) }
         : {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -179,7 +181,7 @@ function exchangeSession(): Promise<void> {
         .then(() => history.replaceState(null, "", location.pathname + location.search))
         .catch(error => {
           const status = error instanceof RequestError ? error.status : undefined;
-          mayRetrySession = status === 0 || status === 408 || status === 429 || (status !== undefined && status >= 500);
+          mayRetrySession = retryableReadError(error);
           throw new SessionError(
             status === 401 || status === 403
               ? "Could not sign in to Elpis. Reopen this window to refresh its connection token."
@@ -285,14 +287,6 @@ export const isUnlinkedAgent = (thread: Thread, threads: Thread[]) =>
   agentParentId(thread) ? !threads.some(parent => parent.id === agentParentId(thread)) : subAgentSource(thread);
 export const isAgent = (thread: Thread) => !!agentParentId(thread) || subAgentSource(thread);
 
-// Subscription models reach Elpis through its bridge by a model-ID prefix while the engine still
-// reports its own provider, so the model is the truthful source of the provider.
-export const SUBSCRIPTIONS = [
-  { prefix: "claude/", id: "claude", label: "Anthropic" },
-  { prefix: "agy/", id: "gemini", label: "Antigravity" },
-] as const;
-export const subscriptionOf = (model?: string | null) =>
-  SUBSCRIPTIONS.find(item => model?.startsWith(item.prefix)) ?? null;
 const providerNames: Record<string, string> = {
   openai: "OpenAI",
   lmstudio: "LM Studio",
@@ -378,7 +372,7 @@ export type ProviderChoice = {
 /** Engine providers the model list leaves out: the local gpt-oss servers and Amazon Bedrock. */
 const UNLISTED = new Set(["ollama", "lmstudio", "amazon-bedrock", "amazon-bedrock-runtime"]);
 /** Where each connection sits in every list, by what Masih has: the OpenAI and subscription connections, then OpenRouter, then API-key providers; any other after them, by name. */
-const ORDER = ["claude/", "openai", "agy/", "openrouter", "anthropic", "anthropic-credits", "google-gemini"];
+const ORDER = ["claude/", "openai", "openai-credits/", "agy/", "openrouter", "anthropic", "anthropic-credits", "google-gemini"];
 const rank = (id: string) => {
   const index = ORDER.indexOf(id);
   return index < 0 ? ORDER.length : index;
@@ -399,7 +393,7 @@ export function providerChoices(models: Model[], settings: ProviderSettings | nu
     ...(settings?.providers?.find(item => item.id === provider)?.needsKey ? { needsKey: true } : {}),
   });
   const others: ProviderChoice[] = [
-    ...SUBSCRIPTIONS.map(item => ({
+    ...(settings?.managed?.modelProvider ? [] : SUBSCRIPTIONS).map(item => ({
       id: item.prefix,
       label: item.label,
       models: models.filter(model => model.model.startsWith(item.prefix)),

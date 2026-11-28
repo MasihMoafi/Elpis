@@ -159,6 +159,16 @@ const graph: WorkGraphListResponse = {
   ],
 };
 const cases = {
+  "smartPrune/log/list": {
+    valid: { data: [], nextCursor: null, unreadable: 0 },
+    invalid: { data: [], nextCursor: null, unreadable: -1 },
+  },
+  "smartPrune/log/read": {
+    valid: { record: { attemptId: "a", threadId: CHAT, timestamp: "time", chatTitle: "Chat", turnId: "t", turnNumber: null,
+      model: "local", reasoningEffort: "low", estimatedSourceTokens: null, estimatedAdmittedTokens: null, estimatedSavedTokens: null,
+      note: "Evidence unavailable", items: [] } },
+    invalid: { record: { items: [] } },
+  },
   "config/read": { valid: { config: { features: { multi_agent: false } } }, invalid: { config: [] } },
   "configRequirements/read": { valid: { requirements: null }, invalid: { requirements: "invalid" } },
   "thread/read": threadReply,
@@ -169,6 +179,10 @@ const cases = {
   "thread/unarchive": threadReply,
   "thread/register": threadReply,
   "thread/list": { valid: { data: [{ id: CHAT }], nextCursor: null }, invalid: { data: [{ id: 42 }] } },
+  "thread/backgroundTerminals/list": {
+    valid: { data: [{ itemId: "item", processId: "42", command: "sleep 10", cwd: "/tmp" }], nextCursor: null },
+    invalid: { data: [{ processId: "42" }] },
+  },
   "thread/turns/list": { valid: { data: [{ id: "turn" }], nextCursor: null }, invalid: { data: [{ id: 42 }] } },
   "thread/items/list": {
     valid: {

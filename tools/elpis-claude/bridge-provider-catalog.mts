@@ -3,6 +3,7 @@ import type { ClaudeWindow, AgyBucket, AgyGroup, RateLimit, ProviderAgent, Catal
 import { isSignedOut, SIGNED_OUT_MESSAGE } from "./anthropic-signout.mts";
 import { ClaudeAccounts } from "./claude-accounts.mts";
 import { execFile } from "node:child_process";
+import { hasCreditKey } from "./openai-credits.mts";
 import { existsSync } from "node:fs";
 export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claudeAccounts, log }: {
     HOME: string;
@@ -16,7 +17,16 @@ export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claude
     // Elpis's own sign-out of the Claude subscription (anthropic-signout.mts), read whenever it matters, so
     // the terminal and the desktop follow it at once. While it is on, Claude's models, usage and turns are
     // gone from Elpis; Claude Code's own login (~/.claude) is never touched.
+    const rejectedTokens = new Map<string, { token: string; until: number }>();
     const claudeSignedOut = () => isSignedOut(STATE_DIR);
+    const claudeUnavailable = () => {
+        const rejected = rejectedTokens.get(claudeAccounts.activeId());
+        return !!(rejected && rejected.until > Date.now() && rejected.token === claudeAccounts.credentials()?.accessToken);
+    };
+    const rejectClaudeAccount = () => {
+        const token = claudeAccounts.credentials()?.accessToken;
+        if (token) rejectedTokens.set(claudeAccounts.activeId(), { token, until: Date.now() + 60_000 });
+    };
     // The subscriptions Elpis reaches through ACP, each by a model-id prefix. Antigravity (Gemini on
     // the Google sign-in) runs through agy-acp.mts and is offered only when `agy` is installed.
     const AGY_BIN = process.env.AGY_BIN ?? `${HOME}/.local/bin/agy`;
@@ -24,7 +34,12 @@ export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claude
         ProviderAgent,
         ...ProviderAgent[]
     ] = [
-        { key: "claude", speaker: "Claude", prefix: "claude/", label: "Claude subscription", description: "Claude Code on your Pro/Max plan", adapter: ADAPTER, get env() { return { CLAUDE_CODE_EXECUTABLE: CLAUDE, ...claudeAccounts.environment() }; }, catalogFile: CATALOG, signedOut: claudeSignedOut, limits: () => (claudeSignedOut() ? Promise.resolve([]) : claudeLimitsCached().then((one) => [one])) },
+        { key: "claude", speaker: "Claude", prefix: "claude/", label: "Claude subscription", description: "Claude Code on your Pro/Max plan", adapter: ADAPTER, get env() { return { CLAUDE_CODE_EXECUTABLE: CLAUDE, ...claudeAccounts.environment() }; }, catalogFile: CATALOG, signedOut: () => claudeSignedOut() || claudeUnavailable(), limits: () => (claudeSignedOut() ? Promise.resolve([]) : claudeLimitsCached().then((one) => [one])) },
+        {
+            key: "openai-credits", prefix: "openai-credits/", speaker: "OpenAI", label: "OpenAI API credits",
+            description: "Elpis using the OpenAI API", adapter: new URL("./openai-credits-acp.mts", import.meta.url).pathname,
+            env: {}, available: hasCreditKey, catalogFile: CATALOG.replace(/catalog\.json$/, "catalog-openai-credits.json"), limits: async () => [],
+        },
         ...(!process.env.ELPIS_NO_AGY && existsSync(AGY_BIN)
             ? [{ key: "agy", speaker: "Gemini", prefix: "agy/", label: "Antigravity", description: "Antigravity, your Google sign-in", adapter: new URL("./agy-acp.mts", import.meta.url).pathname, env: { AGY_BIN }, catalogFile: CATALOG.replace(/catalog\.json$/, "catalog-agy.json"), limits: () => agyLimitsCached() }]
             : []),
@@ -33,11 +48,15 @@ export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claude
     // Whether a model (or agent) is one Elpis has signed out of, and the error that refuses its turn.
     const signedOutModel = (model: unknown) => agentOf(model)?.signedOut?.() === true;
     const refuseSignedOut = (agent: ProviderAgent | undefined) => { if (agent?.signedOut?.())
-        throw Object.assign(new Error(SIGNED_OUT_MESSAGE), { signedOut: true }); };
+        throw Object.assign(new Error(claudeUnavailable() ? "The Claude account is unavailable. Check its account access in Models & accounts, or choose another model." : SIGNED_OUT_MESSAGE), { signedOut: true }); };
     const acpErrorMessage = (e: {
         signedOut?: boolean;
         message?: string;
-    } | null | undefined, agent = AGENTS[0]) => (e?.signedOut ? e.message : `${agent.speaker} (ACP) error: ${e?.message ?? JSON.stringify(e)}`);
+    } | null | undefined, agent = AGENTS[0]) => {
+        if (agent.key === "claude" && /account (?:can't|cannot) receive replies|portal\.anthropic\.com\/verify|(?:account|organization).{0,60}(?:disabled|suspended|banned)/i.test(e?.message ?? ""))
+            rejectClaudeAccount();
+        return e?.signedOut ? e.message : `${agent.speaker} (ACP) error: ${e?.message ?? JSON.stringify(e)}`;
+    };
     // A dropped or timed-out connection is no error to show: the chat retries on its own (any message retries at once).
     const RECONNECT_MS = Number(process.env.ELPIS_RECONNECT_MS) || 180000;
     const connectionDropped = (e: {
@@ -62,6 +81,7 @@ export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claude
             headers: { Authorization: `Bearer ${creds.accessToken}`, "anthropic-beta": "oauth-2025-04-20", Accept: "application/json" },
             signal: AbortSignal.timeout(15000),
         });
+        if (r.status === 403) rejectClaudeAccount();
         if (!r.ok)
             throw new Error(`Claude usage request failed (HTTP ${r.status})`);
         const u = await r.json() as {

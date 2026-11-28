@@ -10,6 +10,71 @@ import { WebSocketServer } from "ws";
 import { CHAT, panel, fixture, roles } from "./mother-agent.fixtures.mts";
 import { elpisChatRefusal } from "./mother-agent.mts";
 
+test("restart guard follows real router sessions and delivery", async () => {
+  const h = fixture(), mother = h.create();
+  try {
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const app = (mother as unknown as { app: import("./app.mts").MotherApp }).app;
+    const sessions = app.workers.sessions, agent = sessions.agents.get(app.masterId)!;
+    assert.equal(mother.busy(), false);
+    agent.state("held-turn");
+    assert.equal(mother.busy(), true, "an active router session prevents restart");
+    agent.state(null);
+    assert.equal(mother.busy(), false, "a completed turn permits restart");
+    sessions.sending.set(app.masterId, Promise.resolve());
+    assert.equal(mother.busy(), true, "an in-flight delivery prevents restart");
+    sessions.sending.delete(app.masterId);
+    assert.equal(mother.busy(), false);
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
+test("restart guard holds through appended message intake", async () => {
+  const h = fixture(), mother = h.create();
+  let releaseRead!: () => void, reachedRead!: () => void;
+  try {
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const originalRead = h.client.readThread.bind(h.client), originalAppend = h.client.appendUser.bind(h.client);
+    let armed = false;
+    const held = new Promise<void>(resolve => { releaseRead = resolve; });
+    const reached = new Promise<void>(resolve => { reachedRead = resolve; });
+    h.client.appendUser = async (...args) => { const entry = await originalAppend(...args); armed = true; return entry; };
+    h.client.readThread = async (...args) => { if (armed) { reachedRead(); await held; } return originalRead(...args); };
+    await mother.send(CHAT, { text: "Inspect this project" });
+    await reached;
+    assert.equal(mother.busy(), true, "the accepted message is still waiting for its history read");
+    armed = false; releaseRead();
+    await waitFor(() => assert.ok([...h.workers.threads.values()][0]?.turns.length));
+    assert.equal(mother.busy(), true, "routing remains protected after intake");
+  } finally {
+    releaseRead?.(); await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
+test("restart guard holds while resend reads the original message", async () => {
+  const h = fixture(), mother = h.create();
+  let release!: () => void, reached!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const reading = new Promise<void>(resolve => { reached = resolve; });
+  try {
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const originalRead = h.client.readThread.bind(h.client);
+    h.client.readThread = async (...args) => { reached(); await held; return originalRead(...args); };
+    const resend = mother.resend(CHAT, { beforeTurnId: "missing", text: "Try again" });
+    await reading;
+    assert.equal(mother.busy(), true);
+    release();
+    await assert.rejects(resend, /no longer/);
+    assert.equal(mother.busy(), false);
+  } finally {
+    release(); await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
 test("an offline executor remains paused until Elpis is enabled, independently of the saved processing pause", async () => {
   const h = fixture(),
     mother = h.create();
@@ -204,6 +269,44 @@ test("changing the router model replaces its session and the sidebar never lists
   } finally {
     await elpis.close();
     client.close();
+    rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
+test("Tidy goes to the configured Elpis chat and can be retried after enabling it", async () => {
+  const h = fixture(), mother = h.create();
+  try {
+    await h.client.initialize();
+    await mother.start();
+    await assert.rejects(mother.tidy(), /Turn Elpis on/);
+    assert.equal(h.adapterStarts, 0);
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    assert.equal((await mother.tidy()).routed, true);
+    const main = [...h.workers.threads.keys()][0]!;
+    await waitFor(() => assert.ok(h.workers.threads.get(main)?.turns.length));
+    const input = h.workers.threads.get(main)!.turns[0]!.items[0] as { content: { text: string }[] };
+    assert.match(input.content[0]!.text, /Tidy my chats/);
+  } finally {
+    await mother.close();
+    h.client.close();
+    rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
+test("Tidy during startup waits for the enabled Elpis router and delivers once", async () => {
+  const h = fixture({ fresh: true }), mother = h.create();
+  try {
+    await assert.rejects(mother.tidy(), /reconnect/i);
+    assert.equal(h.adapterStarts, 0);
+    await h.client.initialize();
+    const [, result] = await Promise.all([mother.start(), mother.tidy()]);
+    assert.equal(result.routed, true);
+    assert.equal(h.calls.filter(call => call.method === "thread/start").length, 1);
+    const main = [...h.workers.threads.keys()][0]!;
+    await waitFor(() => assert.equal(h.workers.threads.get(main)?.turns.length, 1));
+  } finally {
+    await mother.close();
+    h.client.close();
     rmSync(h.home, { recursive: true, force: true });
   }
 });

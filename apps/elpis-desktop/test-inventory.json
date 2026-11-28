@@ -1,5 +1,7 @@
 {
   "fast": [
+    "tests/working-shapes.test.mts",
+    "tests/love-spot-leave.test.cts",
     "tests/router-history.test.mts",
     "lib/router-message-text.test.mts",
     "lib/imported-tools.test.mts",
@@ -41,6 +43,8 @@
     "tests/reading.test.mts",
     "tests/slash-helpers.test.mts",
     "tests/steps.test.mts",
+    "tests/attention-state.test.cts",
+    "tests/background-processes.test.mts",
     "tests/run-card.test.mts",
     "tests/submitted-messages.test.mts",
     "tests/test-inventory.test.mts",
@@ -137,7 +141,10 @@
     "bridge/codebase.test.mts",
     "bridge/codebase-projects.test.mts",
     "tests/workflows-view.test.mts",
-    "tests/sidebar-fill.test.mts"
+    "tests/sidebar-fill.test.mts",
+    "bridge/default-model.test.mts",
+    "tests/account-plan.test.mts",
+    "bridge/provider-availability.test.mts"
   ],
   "bridge": [
     "bridge/custom-characters.test.mts",
@@ -189,6 +196,7 @@
     "bridge/customize.test.mts",
     "bridge/dev-servers.test.mts",
     "bridge/experiment-lab-model.test.mts",
+    "bridge/docx.test.mts",
     "bridge/file-view.test.mts",
     "bridge/files.test.mts",
     "bridge/folders.test.mts",
@@ -272,7 +280,8 @@
     "components/mother/marks.test.mts",
     "bridge/provider-keys.test.mts",
     "bridge/file-paging.test.mts",
-    "bridge/rollout-performance.test.mts"
+    "bridge/rollout-performance.test.mts",
+    "bridge/local-speech.test.mts"
   ],
   "desktop": [
     "desktop/app-menu.test.cts",
@@ -311,11 +320,16 @@
     "desktop/main-error-guard.test.cts"
   ],
   "ui": [
+    "tests/palette-teal-surfaces.test.cts",
     "tests/router-history.test.cts",
     "tests/sessions-map.test.cts",
     "tests/page-frame.test.cts",
     "tests/codebase-page.test.cts",
     "tests/chat-scroll-follow.test.cts",
+    "tests/chat-working-layout.test.cts",
+    "tests/chat-switch-rendering.test.cts",
+    "tests/sidebar-working-mark.test.cts",
+    "tests/sidebar-move.test.cts",
     "tests/automations.test.cts",
     "tests/memory-count.test.cts",
     "tests/audio-file-links.test.cts",
@@ -332,6 +346,7 @@
     "tests/send-feedback-ui.test.cts",
     "tests/experiment-lab.test.cts",
     "tests/love-spot-screenshots.test.cts",
+    "tests/love-spot-theme.test.cts",
     "tests/view-boundaries.test.cts",
     "tests/night-themes.test.cts",
     "tests/custom-themes.test.cts",
@@ -389,6 +404,7 @@
     "tests/settings-rows.test.cts",
     "tests/side-panel-fit.test.cts",
     "tests/sidebar-attention.test.cts",
+    "tests/unread-visibility.test.cts",
     "tests/sidebar-focus.test.cts",
     "tests/sidebar-groups.test.cts",
     "tests/sidebar-creators.test.cts",
@@ -482,6 +498,7 @@
     "tests/context-menu.test.cts",
     "tests/desktop-small-fixes.test.cts",
     "tests/failed-turn.test.cts",
+    "tests/docx-preview.test.cts",
     "tests/files-pane.test.cts",
     "tests/fullview.test.cts",
     "tests/github-connector.test.cts",
@@ -495,6 +512,7 @@
     "tests/canvas-editing.test.cts",
     "tests/love-spot-saving.test.cts",
     "tests/browser-sessions-electron.test.cts",
+    "tests/conversation-colour-render.test.cts",
     "tests/conversation-colors.test.cts",
     "tests/message-replies.test.cts",
     "tests/love-spot-voice.test.cts",
@@ -505,7 +523,8 @@
     "tests/matilda-live-voice.test.cts",
     "tests/file-opening-performance.test.cts",
     "tests/rendering-performance.test.cts",
-    "tests/elpis-single-entry.test.cts"
+    "tests/elpis-single-entry.test.cts",
+    "tests/sidebar-default-speech.test.cts"
   ],
   "opt-in": [
     "tests/screen-capture-electron.test.cts",

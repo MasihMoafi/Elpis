@@ -14,6 +14,50 @@ type Frame = { popup: Box | null; app: Box | null; composer: Box | null };
 type TraceWindow = typeof window & { __contextOpeningFrames: Frame[]; __traceContextOpening: boolean };
 const popupOf = (page: Page) => page.getByRole('dialog', { name: 'Context window usage', exact: true });
 async function open(f: Fixture) { await f.open('chat-a'); await f.page.locator('.composer .context-ring').click(); await popupOf(f.page).getByRole('switch', { name: 'Include ES.md', exact: true }).waitFor(); }
+for (const colorScheme of ['light', 'dark'] as const) test(`the ledger keeps bright distinct category colours with custom accents (${colorScheme})`, async () => {
+  const categories = ['userMessages', 'agentMessages', 'reasoning', 'toolCalls', 'toolResults',
+    'systemInstructions', 'developerMessages', 'toolDefinitions', 'unrecognizedItems'].map(id => ({ id, label: id, tokens: 5000 }));
+  const f = await fixture({ colorScheme, routes: { ...contextRoutes(),
+    '/api/threads/chat-a/context': () => ({ threadId: 'chat-a', ledger: { used: 45000, window: 200000, categories } }),
+  } });
+  try {
+    await open(f);
+    if (process.env.ELPIS_REVIEW_SHOTS) {
+      await f.page.screenshot({ path: `${process.env.ELPIS_REVIEW_SHOTS}/context-ledger-${colorScheme}.png` });
+    }
+    let previous: string[] | undefined;
+    for (const accent of ['rgb(150, 40, 110)', 'rgb(30, 110, 180)']) {
+      const colors = await popupOf(f.page).evaluate((element, accent) => {
+        element.style.setProperty('--primary', accent);
+        return ['.context-files-heading', '[data-included="true"] .context-file-state'].map(selector => {
+          const node = element.querySelector(selector)!;
+          const style = getComputedStyle(node);
+          return style.color;
+        });
+      }, accent);
+      assert.deepEqual(colors, [accent, accent]);
+      const swatches = await popupOf(f.page).evaluate(element => [...element.querySelectorAll('.context-bar-segment[data-category]')].map(segment => {
+        const row = element.querySelector(`.context-ledger-row[data-category="${segment.getAttribute('data-category')}"]`)!;
+        return [getComputedStyle(segment).backgroundColor, getComputedStyle(row, '::before').backgroundColor];
+      }));
+      assert.equal(new Set(swatches.map(([bar]) => bar)).size, categories.length, 'every category is visually distinct');
+      for (const [bar, swatch] of swatches) assert.equal(bar, swatch, 'legend and bar use the same category colour');
+      const current = swatches.map(([bar]) => bar!);
+      if (previous) assert.deepEqual(current, previous, 'chart categories retain their identity when the accent changes');
+      const rgb = current.map(color => color.match(/[\d.]+/g)!.map(Number));
+      for (const [index, channels] of rgb.entries()) {
+        const linear = channels.map(value => { const s = value / 255; return s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4; });
+        const luminance = linear[0]! * .2126 + linear[1]! * .7152 + linear[2]! * .0722;
+        assert.ok(luminance >= .18, `${categories[index]!.id}: the swatch must not collapse into a dark accent shade`);
+        for (const other of rgb.slice(index + 1)) assert.ok(
+          Math.hypot(...channels.map((value, channel) => value - other[channel]!)) >= 60,
+          'categories need separated colours, not barely different shades');
+      }
+      previous = current;
+    }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 const animationFrames = (page: Page, count = 12) => page.evaluate(count => new Promise<void>(resolve => {
   const tick = () => --count > 0 ? requestAnimationFrame(tick) : resolve(); requestAnimationFrame(tick);
 }), count);
@@ -115,7 +159,14 @@ for (const colorScheme of colorSchemes) for (const [width, height] of [[900, 700
     try {
       await open(f); const popup = popupOf(f.page);
       assert.deepEqual(await popup.locator('.context-files-heading').allTextContents(), ['SESSION CONTINUITY', 'DURABLE MEMORY', 'INSTRUCTIONS']);
-      assert.equal(await popup.locator('.context-files-heading').first().evaluate(el => getComputedStyle(el).color), colorScheme === 'dark' ? 'rgb(91, 200, 192)' : 'rgb(0, 124, 120)');
+      const colors = await popup.evaluate(el => {
+        const probe = document.createElement('span'); probe.style.color = 'var(--primary)'; el.append(probe);
+        const expected = getComputedStyle(probe).color; probe.remove();
+        return { expected, heading: getComputedStyle(el.querySelector('.context-files-heading')!).color,
+          included: getComputedStyle(el.querySelector('[data-included="true"] .context-file-state')!).color };
+      });
+      assert.equal(colors.heading, colors.expected, 'headings follow the selected theme');
+      assert.equal(colors.included, colors.expected, 'included file states follow the same theme');
       assert.match(await popup.innerText(), /≈1.3k est. tokens/);
       const toggle = popup.getByRole('switch', { name: 'Include ES.md', exact: true });
       assert.equal(await toggle.getAttribute('aria-checked'), 'true');

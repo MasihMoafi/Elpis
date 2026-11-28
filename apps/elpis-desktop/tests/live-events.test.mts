@@ -1,10 +1,65 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { cachedHistoryPrefix } from '../lib/chat-history.ts';
+
+test('reopening after a whole page advances keeps cached prompts before newer replies', () => {
+  const entry = (id: string, text: string): Entry => ({ turnId: 'active', item: { id, type: 'agentMessage', text } });
+  const cached = [entry('older', 'Working'), entry('follow-up', 'When do I go?')];
+  const fresh = [entry('reply', 'Leave at 15:46'), entry('latest', 'Latest update')];
+  const snapshot = [...cachedHistoryPrefix(cached, fresh), ...fresh];
+  const merged = mergeHistoryWithLive(cached, snapshot, new Set(), new Set(['active:follow-up']));
+  assert.deepEqual(merged, [...cached, ...fresh], 'a cached follow-up cannot reappear after the latest reply');
+  assert.deepEqual(cachedHistoryPrefix(cached, [cached[1]!, ...fresh]), [cached[0]]);
+  assert.deepEqual(cachedHistoryPrefix(undefined, fresh), [], 'a rewind invalidates the cache');
+  const arriving = entry('arriving', 'Arrived during the read');
+  assert.deepEqual(mergeHistoryWithLive([...cached, arriving], snapshot,
+    new Set(['active:arriving']), new Set(['active:follow-up', 'active:arriving'])),
+  [...cached, ...fresh, arriving], 'a new live update still follows the fresh page');
+});
 import { liveEventItemKey, mergeHistoryWithLive, mergeLiveItem, retryRecovered, runtimeErrorNotice } from '../lib/live-events.ts';
 import { createHeartDeduper, nativeHeartReaction, talkHeartReaction } from '../lib/heart-reactions.ts';
 import type { Entry } from '../lib/api.ts';
 
 function at<T>(items: T[], index: number): T { const item = items[index]; assert.ok(item); return item; }
+
+test('compaction start and completion carry distinct lifecycle evidence', () => {
+  const params = { threadId: 'chat', turnId: 'turn', item: { id: 'compact', type: 'contextCompaction' } };
+  const started = mergeLiveItem([], 'item/started', params, 'chat');
+  assert.ok(at(started, 0).startedAtMs);
+  assert.equal(at(started, 0).completedAtMs, undefined);
+  const completed = mergeLiveItem(started, 'item/completed', params, 'chat');
+  assert.equal(at(completed, 0).startedAtMs, at(started, 0).startedAtMs);
+  assert.ok(at(completed, 0).completedAtMs);
+  assert.equal(completed.length, 1);
+});
+
+test('reopened cached live output survives an older page, in order before newer saved work', () => {
+  const entry = (id: string, text: string): Entry => ({ turnId: 'turn', item: { id, type: 'agentMessage', text }, completedAtMs: 50 });
+  const before = entry('before', 'Earlier'), latest = entry('latest', 'Completed live reply'), extra = entry('extra', 'Live commentary');
+  const advanced = entry('advanced', 'Saved while hidden');
+  const current = [before, latest, extra];
+  const old = { ...latest, item: { ...latest.item, text: 'Completed' } };
+  const result = mergeHistoryWithLive(current, [before, old, advanced], new Set(), new Set(['turn:latest', 'turn:extra']));
+  assert.deepEqual(result, [before, latest, extra, advanced]);
+});
+
+test('reopened history can advance an incomplete cached stream and complete its command', () => {
+  const current: Entry[] = [
+    { turnId: 'turn', item: { id: 'reply', type: 'agentMessage', text: 'Partial' } },
+    { turnId: 'turn', item: { id: 'cmd', type: 'commandExecution', status: 'inProgress', aggregatedOutput: 'Start' } },
+  ];
+  const snapshot: Entry[] = [
+    { turnId: 'turn', item: { id: 'reply', type: 'agentMessage', text: 'Partial reply completed while away.' } },
+    { turnId: 'turn', item: { id: 'cmd', type: 'commandExecution', status: 'completed', aggregatedOutput: 'Start\nDone' } },
+  ];
+  assert.deepEqual(mergeHistoryWithLive(current, snapshot, new Set(), new Set(['turn:reply', 'turn:cmd'])), snapshot);
+});
+
+test('an invalidated rewind cache allows authoritative removals and replacements', () => {
+  const current: Entry[] = [{ turnId: 'removed', item: { id: 'reply', type: 'agentMessage', text: 'Removed reply' }, completedAtMs: 50 }];
+  const snapshot: Entry[] = [{ turnId: 'retained', item: { id: 'reply', type: 'agentMessage', text: 'Rewound history' } }];
+  assert.deepEqual(mergeHistoryWithLive(current, snapshot, new Set()), snapshot);
+});
 
 test('fresh affectionate commentary reacts once per assistant item, never from history or emoji in code', () => {
   const item = (id: string, text: string, phase = 'commentary') => ({ threadId: 'chat', turnId: 'long-turn', item: { id, type: 'agentMessage', phase, text } });

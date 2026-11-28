@@ -99,7 +99,7 @@ export function useWorkspaceState() {
     setResumeOpen,
   } = dialogs;
   const { error, setError, setDeletedNotice, noteKept } = notices;
-  const { attention, setAttention, planTurns, markRead } = attentionState;
+  const { attention, attentionRef, attentionOp, planTurns, markRead, autoRead } = attentionState;
   const { marked, setMarked, threadList, rowLinks, clickRow } = selection;
   const { foldsRef, changeFolds, setCollapsedProjects } = foldsState;
   const rewindState = useRewindState(),
@@ -169,10 +169,22 @@ export function useWorkspaceState() {
     () => threadsRef.current,
   );
   const { finishReplay, workflowSandbox, workflowFolder } = useWorkflowWorkspace(view, projectState, runtime, setError);
-  useReadLoveNotifications(loveActivity.chatShown, setAttention, isLoveChatId);
+  useReadLoveNotifications(loveActivity.chatShown, attention.unread, autoRead, isLoveChatId);
   useEffect(() => {
-    if (view === "chat" && selected) markRead(selected.id);
-  }, [view, selected?.id, markRead]);
+    const readVisible = () => {
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+      for (const id of attentionRef.current.unread) {
+        if ((view === "loveSpot" || loveActivity.chatShown) && isLoveChatId(id)) autoRead(id);
+      }
+    };
+    window.addEventListener("focus", readVisible);
+    document.addEventListener("visibilitychange", readVisible);
+    readVisible();
+    return () => {
+      window.removeEventListener("focus", readVisible);
+      document.removeEventListener("visibilitychange", readVisible);
+    };
+  }, [view, loveActivity.chatShown, autoRead, attention.unread]);
   const { desktop, windowAvailable, hasTerminal } = useDesktopCapabilities();
   const workspacePanels = useWorkspacePanels({
     selected,
@@ -319,9 +331,10 @@ export function useWorkspaceState() {
     setDeletedNotice,
     noteKept,
     attention,
-    setAttention,
+    attentionOp,
     planTurns,
     markRead,
+    autoRead,
     marked,
     setMarked,
     threadList,

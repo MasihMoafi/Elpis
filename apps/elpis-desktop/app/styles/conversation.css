@@ -80,8 +80,8 @@
 .message.user .message-fold { display:flex; margin:2px -8px -6px auto; }
 .message.user.editing { width:min(100%, 680px); max-width:100%; display:flex; flex-direction:column; gap:8px; white-space:normal; }
 .code-block { position:relative; margin:0 0 14px; }
-.code-block > pre { margin:0; padding-right:44px; }
-.code-block-bar { position:absolute; top:6px; right:6px; display:flex; align-items:center; gap:4px; color:var(--muted-foreground); }
+.code-block > pre { margin:0; }
+.code-block-bar { display:flex; align-items:center; justify-content:flex-end; gap:4px; min-height:28px; margin-bottom:4px; color:var(--muted-foreground); }
 .code-block-bar .copy-status { font-size:var(--text-small); }
 .code-block-bar .copy-status:empty { display:none; }
 .code-block-language { font:var(--text-xs)/1 var(--mono); color:var(--muted-foreground); }
@@ -206,7 +206,8 @@
 /* Long chats: a turn off screen skips style, layout and paint until it nears the view (the browser's own
  * virtualisation, so find, selection and scroll position keep working); the size it last had holds its place. */
 /* A reply's last line sits 44px above the next prompt, as in ChatGPT: its final reply's 40px (components/message-actions.css) and 4px here. */
-.turn { margin-bottom:4px; content-visibility:auto; contain-intrinsic-size:auto 320px; }
+/* Transcript defers old turns in large histories. Mounted turns need their real height on the first frame. */
+.turn { margin-bottom:4px; }
 .turn-time { text-align:center; color:var(--muted-foreground); font-size:var(--text-small, 13px); margin:28px 0 20px; }
 .turn .user-turn { margin-bottom:24px; }
 .message.agent { position:relative; margin-bottom:18px; }
@@ -245,7 +246,7 @@
 .live-label { color:var(--foreground); }
 .live-timer { flex-shrink:0; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
 .elpis-working-mark { width:18px; height:18px; flex-shrink:0; vertical-align:middle; color:var(--primary-action, var(--primary)); }
-.elpis-working-mark path { fill:none; stroke:currentColor; stroke-width:4; stroke-linejoin:round; }
+.elpis-working-rotor > path, .elpis-working-rotor > circle, .elpis-working-rotor > rect { fill:none; stroke:currentColor; stroke-width:4; stroke-linejoin:round; }
 .elpis-working-rotor { transform-origin:32px 32px; animation:spin 4s linear infinite; }
 .elpis-working-dot { fill:currentColor; animation:elpis-blink 2s ease-in-out infinite; }
 .elpis-working-edge { animation:elpis-working-edge-opacity 4s ease-in-out infinite; }
@@ -254,9 +255,13 @@
 @media(prefers-reduced-motion:reduce) { .elpis-working-edge { animation:none; opacity:1; } }
 .turn-stopped, .context-event { margin:6px 0 18px; font-size:var(--text-sm); color:var(--muted-foreground); }
 .turn-working { display:flex; align-items:center; gap:8px; width:fit-content; max-width:100%; margin-top:7px; padding:3px 0; font-size:var(--text-base); color:var(--muted-foreground); }
-.composer-working { width:100%; max-width:var(--transcript-width,740px); margin-inline:auto; }
-.composer-working:empty { display:none; }
-.composer-working > .turn-working { margin:0 0 18px; }
+.background-processes, .composer-working { width:100%; max-width:var(--transcript-width,740px); margin-inline:auto; }
+/* Keep the transcript viewport the same height when the working status starts or finishes. */
+.composer-working, .composer-working:empty { display:block; position:relative; height:0; overflow:visible; }
+.composer-wrap > :not(.composer-working):not(.composer-tray) ~ .composer-working:not(:empty) { height:44px; }
+.composer-tray + .composer-working:empty { display:none; }
+.composer-working > .turn-working { position:absolute; left:0; right:0; bottom:8px; z-index:1; box-sizing:border-box; width:100%; height:36px; margin:0; padding:6px 0 8px; background:var(--background); pointer-events:none; }
+.composer-working > .turn-working::before { content:""; position:absolute; left:0; right:0; bottom:100%; height:14px; background:linear-gradient(to top, var(--background), transparent); pointer-events:none; }
 /* Raised about 1 mm after the 31 October preview; the composer remains its anchor. */
 .turn:has(> .turn-working) { margin-bottom:0; }
 .chat-scroll:has(.turn-working) { padding-bottom:8px; }
@@ -369,12 +374,22 @@
 .context-ledger-head:hover:not(:disabled) .context-ledger-caret { color:var(--foreground); }
 .context-ledger-note { padding:0 16px; line-height:1.35; color:var(--muted-foreground); }
 .context-bar { display:flex; height:4px; margin:2px 16px; border-radius:999px; overflow:hidden; background:var(--muted); }
-.context-bar-segment { flex:none; height:100%; background:var(--category, var(--context)); }
+/* Stable chart colours: category identity stays recognisable across themes and accents. */
+.context-ledger [data-category="userMessages"] { --context-category:#3b82f6; }
+.context-ledger [data-category="agentMessages"] { --context-category:#22c55e; }
+.context-ledger [data-category="reasoning"] { --context-category:#a855f7; }
+.context-ledger [data-category="toolCalls"] { --context-category:#f97316; }
+.context-ledger [data-category="toolResults"] { --context-category:#06b6d4; }
+.context-ledger [data-category="systemInstructions"] { --context-category:#ef4444; }
+.context-ledger [data-category="developerMessages"] { --context-category:#ec4899; }
+.context-ledger [data-category="toolDefinitions"] { --context-category:#eab308; }
+.context-ledger [data-category="unrecognizedItems"] { --context-category:#94a3b8; }
+.context-bar-segment { flex:none; height:100%; background:var(--context-category, var(--primary)); }
 .context-bar-segment:not(:first-child) { box-shadow:-1px 0 0 var(--card); }
 .context-bar-segment:only-child:not([data-category]) { min-width:4px; }
 .context-ledger-rows { display:grid; gap:4px; margin:2px 0 0; padding:0 16px; list-style:none; }
 .context-ledger-row { display:flex; align-items:center; gap:8px; }
-.context-ledger-row::before { content:""; flex:none; width:10px; height:10px; border-radius:2px; background:var(--category, var(--context)); }
+.context-ledger-row::before { content:""; flex:none; width:10px; height:10px; border-radius:2px; background:var(--context-category, var(--primary)); }
 .context-ledger-row-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .context-ledger-row-value { color:var(--muted-foreground); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .context-ledger-row-share { width:44px; text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -382,14 +397,9 @@
 .context-ledger-row[data-category="free"] .context-ledger-row-share { color:inherit; }
 .context-ledger-row[data-category="free"]::before { background:var(--muted); box-shadow:inset 0 0 0 1px var(--border); }
 .context-ledger-compact { display:flex; justify-content:flex-end; padding:4px 16px 0; }
-/* Category colours are the TUI's (context_usage.rs): its paper palette in light, its charcoal palette in dark. */
-[data-category="userMessages"] { --category:#006cce; } [data-category="agentMessages"] { --category:#00875c; } [data-category="reasoning"] { --category:#7143d6; }
-[data-category="toolCalls"] { --category:#7d5b3a; } [data-category="toolResults"] { --category:#74841b; } [data-category="systemInstructions"] { --category:#8c2d3c; }
-[data-category="developerMessages"] { --category:#ce478f; } [data-category="toolDefinitions"] { --category:#646464; } [data-category="unrecognizedItems"] { --category:#008395; }
-.dark [data-category="userMessages"] { --category:#53b1ff; } .dark [data-category="agentMessages"] { --category:#3fd394; } .dark [data-category="reasoning"] { --category:#ab84ff; }
-.dark [data-category="toolCalls"] { --category:#ffa13a; } .dark [data-category="toolResults"] { --category:#d9db75; } .dark [data-category="systemInstructions"] { --category:#f0445d; }
-.dark [data-category="developerMessages"] { --category:#ff99c2; } .dark [data-category="toolDefinitions"] { --category:#a0a0a0; } .dark [data-category="unrecognizedItems"] { --category:#1dd1e2; }
-.message.agent p, .message.agent li { white-space:pre-line; }
+/* Markdown adds newlines around a loose list's paragraphs. Preserving them on the list item
+ * creates a blank line before its first paragraph and strands the marker above the text. */
+.message.agent p { white-space:pre-line; }
 /* Matilda's full Love Spot conversation and floating chat share one reading rhythm: compact lines and half a line between blocks. */
 .message.agent.matilda-message { line-height:var(--reply-line-height); }
 .message.agent.matilda-message .markdown > :is(p, ul, ol, pre) { margin-block:0; }
@@ -435,35 +445,35 @@
 .thread-row > button[aria-expanded]:first-child svg { width:14px; height:14px; }
 .thread-row > span[aria-hidden="true"]:first-child { display:none; }
 .thread-row > button[aria-expanded]:first-child:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
-.thread-row.active { background:var(--selected); }
 /* Keep the chat list's native drag image and solid source row. Reordering a button is not a button press. */
 [data-reorder] { transition:none; translate:none; }
 [data-reorder][data-drop="before"] { box-shadow:inset 0 2px 0 0 var(--primary); }
 [data-reorder][data-drop="after"] { box-shadow:inset 0 -2px 0 0 var(--primary); }
 [data-reorder][data-drop="into"] { background:var(--selected); box-shadow:inset 0 0 0 1px var(--primary); }
-/* The angular edge (Masih's drawing on the Love Spot board, 31 Oct): ONE unbroken line in the theme colour that runs the whole
- * length of one side and carries on round that side's cut corner. Every surface that shows it uses this rule and only chooses
- * its side through --edge-paint, so a change to the line (width, colour, glow) is made here once.
- *   selected sidebar row: the whole left side, bending into the top-left cut;
- *   selected chat tab:    the whole bottom side, bending into the bottom-right cut;
- *   your message box:     the whole right side, bending into the bottom-right cut. */
+/* Both navigation surfaces identify the current chat with the same line. */
 :root { --edge-line:2px; }
-.thread-row.active::before, .task-tab.chat-tab.active::before, .message.user::after {
+.thread-row.active::before, .task-tab.chat-tab.active::before {
+  content:""; position:absolute; inset:0;
+  border:1px solid color-mix(in srgb, var(--active-edge, var(--primary)) 45%, var(--composer-edge));
+  box-shadow:0 0 4px color-mix(in srgb, var(--active-edge, var(--primary)) 65%, transparent);
+  border-radius:inherit; corner-shape:inherit; pointer-events:none;
+}
+.task-tab.chat-tab.active { border-color:transparent; }
+.task-tab.chat-tab.active::after { content:none; }
+.thread-row.active:has(.thread-dot[data-state="working"])::before, .task-tab.chat-tab.active[data-working]::before { animation:elpis-selection-pulse 2s ease-in-out infinite; }
+@keyframes elpis-selection-pulse { 0%,100% { opacity:1; } 50% { opacity:.4; } }
+@media(prefers-reduced-motion:reduce) { .thread-row.active::before, .task-tab.chat-tab.active::before { animation:none!important; } }
+.message.user::after {
   content:""; position:absolute; inset:0; pointer-events:none; border:var(--edge-line) solid transparent;
   border-radius:inherit; corner-shape:inherit; background:var(--edge-paint);
   mask:linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0) border-box; mask-composite:exclude;
 }
-.thread-row.active, .task-tab.chat-tab.active, .message.user {
+.message.user {
   --edge-color:var(--primary); --edge-ink:linear-gradient(var(--edge-color), var(--edge-color));
-  --edge-corner:calc(var(--edge-cut, var(--cut)) + var(--edge-line));
+  --edge-corner:var(--edge-cut, var(--cut));
 }
-.thread-row.active { --edge-paint:var(--edge-ink) left top / var(--edge-line) 100% no-repeat border-box, var(--edge-ink) left top / var(--edge-corner) var(--edge-corner) no-repeat border-box; }
-.task-tab.chat-tab.active { --edge-paint:var(--edge-ink) left bottom / 100% var(--edge-line) no-repeat border-box, var(--edge-ink) right bottom / var(--edge-corner) var(--edge-corner) no-repeat border-box; }
 .message.user { position:relative; --edge-cut:var(--cut-lg); --edge-color:color-mix(in oklch, var(--gold, var(--primary)) 70%, transparent);
   --edge-paint:var(--edge-ink) right top / var(--edge-line) 100% no-repeat border-box, var(--edge-ink) right bottom / var(--edge-corner) var(--edge-corner) no-repeat border-box; }
-/* The glow follows the straight part of the line. */
-.thread-row.active::after { content:""; position:absolute; left:0; top:var(--edge-cut, var(--cut)); bottom:0; width:var(--edge-line); pointer-events:none; box-shadow:var(--edge-glow); }
-.task-tab.chat-tab.active::after { left:0; right:var(--edge-cut, var(--cut)); bottom:0; height:var(--edge-line); background:none; box-shadow:var(--edge-glow); }
 /* One focus ring, round the whole row, and only for the keyboard (a click only highlights the row, as in Claude). */
 .thread-link:focus-visible { outline:none; }
 .thread-row:has(.thread-link:focus-visible) { outline:1px solid color-mix(in oklch, var(--primary) 40%, transparent); outline-offset:-1px; }

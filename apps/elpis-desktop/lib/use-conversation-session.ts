@@ -8,6 +8,8 @@ export function useConversationSession() {
   const [selected, setSelected] = useState<Thread | null>(null);
   const selectedRef = useRef<Thread | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [displayedThreadId, setDisplayedThreadId] = useState<string | null>(null);
+  const [readIntent, setReadIntent] = useState<{ id: string; request: number } | null>(null);
   const [submissions, setSubmissions] = useState<SubmittedMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const sending = useRef(0);
@@ -24,7 +26,7 @@ export function useConversationSession() {
       element = scroll.current;
     if (!id || !element) return;
     // The turn at the top of the view, counted from the end, and how far down it sits. Pixels alone drift: turns off screen
-    // render at an estimated height until seen (content-visibility), and a chat reloads only its latest page (C5; 10 Nov).
+    // can be virtualized in long histories, and a chat reloads only its latest page.
     const box = element.getBoundingClientRect(),
       turns = [...element.querySelectorAll(".turn")],
       index = turns.findIndex(turn => turn.getBoundingClientRect().bottom > box.top),
@@ -50,6 +52,10 @@ export function useConversationSession() {
     selectedRef,
     entries,
     setEntries,
+    displayedThreadId,
+    setDisplayedThreadId,
+    readIntent,
+    setReadIntent,
     submissions,
     setSubmissions,
     busy,

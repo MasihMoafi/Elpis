@@ -46,8 +46,9 @@ if [ -d "$OLD/package" ]; then
     HOST=$OLD/package/bin/codex-code-mode-host
     RESOURCES=$OLD/package/codex-resources
 fi
-# A host built with the engine (cargo's target dir, or a CI runtime laid out like one) matches it.
+# Prefer the host and sandbox built with the engine, including a staged CI runtime.
 [ -x "$(dirname "$BIN")/codex-code-mode-host" ] && HOST=$(dirname "$BIN")/codex-code-mode-host
+[ -x "$(dirname "$BIN")/codex-resources/bwrap" ] && RESOURCES=$(dirname "$BIN")/codex-resources
 RG=$(command -v rg)
 if [ -n "$SRC" ]; then
     HOST=$SRC/package/bin/codex-code-mode-host
@@ -116,6 +117,12 @@ while IFS= read -r -d '' file; do
     mkdir -p "$(dirname "$NEW/$file")"
     cp -a "$R/$file" "$NEW/$file"
 done < <(git -C "$R" ls-files -z tools/elpis-claude)
+BRIDGE=tools/elpis-claude
+if [ -f "$NEW/$BRIDGE/package-lock.json" ] && ! cmp -s "$OLD/$BRIDGE/package-lock.json" "$NEW/$BRIDGE/package-lock.json"; then
+    # A copied symlink still points into the previous installation.
+    if [ -L "$NEW/$BRIDGE/node_modules" ]; then unlink "$NEW/$BRIDGE/node_modules"; fi
+    npm ci --prefix "$NEW/$BRIDGE" --omit=dev --ignore-scripts --no-fund --no-audit
+fi
 mkdir -p "$NEW/tools/elpis-claude/matilda"
 cp "$R/apps/elpis-desktop/bridge/matilda-goals.mts" "$NEW/tools/elpis-claude/matilda/"
 cp "$R/apps/elpis-desktop/bridge/router/executor/discovery.mts" "$NEW/tools/elpis-claude/matilda/matilda-sessions.mts"
@@ -147,10 +154,21 @@ if (process.argv[7] === 'true') {
     const source = fs.existsSync(sourceReceipt) ? receipt.source_head : receipt.head;
     if (typeof source !== 'string' || !/^[a-f0-9]{7,40}$/i.test(source)) throw new Error('The installed frontend source commit is unknown');
     try {
-        const commit = execFileSync('git', ['-C', process.argv[8], 'rev-parse', '--verify', `${source}^{commit}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-        execFileSync('git', ['-C', process.argv[8], 'merge-base', '--is-ancestor', commit, process.argv[9]], { stdio: 'pipe' });
+        const git = (...args) => execFileSync('git', ['-C', process.argv[8], ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+        const commit = git('rev-parse', '--verify', `${source}^{commit}`);
+        try { git('merge-base', '--is-ancestor', commit, process.argv[9]); }
+        catch {
+            // Work branches are integrated by cherry-pick. Every installed patch must survive;
+            // unrelated roots and merge commits without a patch-equivalence proof stay blocked.
+            git('merge-base', commit, process.argv[9]);
+            const merges = git('rev-list', '--merges', `${process.argv[9]}..${commit}`);
+            const patches = git('cherry', process.argv[9], commit);
+            if (merges || patches.split('\n').some(line => line && !/^- [a-f0-9]{40}$/.test(line))) {
+                throw new Error('Installed frontend changes are missing');
+            }
+        }
     } catch {
-        throw new Error('The installed frontend source must be a known ancestor of the new source');
+        throw new Error('The new source must contain the installed frontend history or all of its cherry-picked changes');
     }
     frontendLine = `FRONTEND='${`${process.argv[5]}/elpis-next`.replace(/'/g, "'\\''")}'`;
 }
@@ -200,6 +218,13 @@ fi
     printf 'mv "$HOME/.local/bin/elpis.new" "$HOME/.local/bin/elpis"\n'
     # shellcheck disable=SC2016
     printf 'ln -sfn %q "$HOME/.local/bin/elpis-next"\n' "$OLD/elpis-next"
+    if [ -x "$OLD/tools/elpis-claude/elpis-credits" ]; then
+        printf 'ln -sfn %q "$HOME/.local/bin/elpis-credits"\n' "$OLD/tools/elpis-claude/elpis-credits"
+    elif [ -L "$HOME/.local/bin/elpis-credits" ]; then
+        printf 'ln -sfn %q "$HOME/.local/bin/elpis-credits"\n' "$(readlink "$HOME/.local/bin/elpis-credits")"
+    else
+        printf 'if [ "$(readlink "$HOME/.local/bin/elpis-credits")" = %q ]; then unlink "$HOME/.local/bin/elpis-credits"; fi\n' "$NEW/$BRIDGE/elpis-credits"
+    fi
     # shellcheck disable=SC2016
     printf 'readlink "$HOME/.local/bin/elpis-next"\n'
 } > "$NEW/rollback.sh"
@@ -210,6 +235,14 @@ activated=true
 cp "$NEW/elpis-wrapper" "$HOME/.local/bin/elpis.new"
 mv "$HOME/.local/bin/elpis.new" "$HOME/.local/bin/elpis"
 ln -sfn "$NEW/elpis-next" "$HOME/.local/bin/elpis-next"
+if [ -x "$NEW/$BRIDGE/elpis-credits" ] && { [ -L "$HOME/.local/bin/elpis-credits" ] || [ ! -e "$HOME/.local/bin/elpis-credits" ]; }; then
+    ln -sfn "$NEW/$BRIDGE/elpis-credits" "$HOME/.local/bin/elpis-credits"
+fi
+if [ -z "${ELPIS_SKIP_HANDOVER:-}" ] && [ -f "$NEW/$BRIDGE/shared-runtime.mts" ] && [ -f "$NEW/$BRIDGE/acp-bridge.mts" ] && command -v node >/dev/null; then
+    for target_home in "${ELPIS_HOME:-$HOME/.elpis-next}" "${ELPIS_CREDITS_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/elpis/openai-api-credits}"; do
+        ELPIS_HOME="$target_home" ELPIS_ENGINE_BIN="$NEW/elpis-next" node "$NEW/$BRIDGE/shared-runtime.mts" --handover "$NEW/$BRIDGE/acp-bridge.mts" || true
+    done
+fi
 # Old bundles go to the trash: the newest five stay, with this one, its rollback and any the live launcher names.
 node "$HERE/prune-versions.mts" "$V" --keep "$NEW" --keep "$OLD" ${SRC:+--keep "$SRC"} --named-in "$HOME/.local/bin/elpis" ||
     printf 'could not move old engine bundles to the trash\n' >&2

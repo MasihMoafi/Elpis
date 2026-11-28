@@ -5,6 +5,39 @@ const { chooseTheme, openSettings, leaveSettings } = require('./controls.cts');
 import type { Run } from "./workflow-identity.fixtures.cts";
 const { runs, base, graph, open, sidebar, workflows, row, markColor, eventually, shot }: import("./workflow-identity.fixtures.cts").Fixtures = require("./workflow-identity.fixtures.cts");
 
+test('a chat hosting native work graphs keeps its name, children and search result', async () => {
+  const hosted = { ...runs[0], chatHosted: true };
+  const f = await open('light', [hosted, runs[2]], {}, { 'chat-a': 'mother' });
+  const { page } = f;
+  try {
+    await row(page, 'chat-a').getByRole('button', { name: 'mother', exact: true }).waitFor();
+    assert.equal(await workflows(page).locator('[data-thread-id="chat-a"]').count(), 0);
+    await workflows(page).getByText('Research pricing', { exact: true }).waitFor();
+    await row(page, 'chat-a').getByRole('button', { name: 'Expand agents in mother' }).click();
+    await row(page, 'step-0-0').waitFor();
+    await page.getByRole('textbox', { name: 'Search conversations' }).fill('mother');
+    await row(page, 'chat-a').getByRole('button', { name: 'mother', exact: true }).waitFor();
+    assert.equal(await row(page, 'chat-a').count(), 1);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('selecting a workflow row opens that run when two runs share a conversation', async () => {
+  const saved = [runs[0], { ...runs[2], rootThreadId: runs[0].rootThreadId }];
+  const f = await open('light', saved, {}, {}, { '/api/workflows': () => ({ data: saved }) });
+  try {
+    const report = f.page.getByRole('region', { name: 'Workflow run', exact: true });
+    for (const run of [saved[0]!, saved[1]!, saved[0]!]) {
+      const item = workflows(f.page).locator(`[data-workflow-run="${run.id}"]`);
+      await item.locator('.thread-link').click();
+      await report.getByRole('heading').filter({ hasText: run.name }).waitFor();
+      assert.equal(await workflows(f.page).locator('.thread-row.active').count(), 1);
+      assert.equal(await item.evaluate(el => el.classList.contains('active')), true);
+    }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 for (const colorScheme of ['light']) test(`workflow history keeps running work visible, reports a failed Remove and restores with Undo (${colorScheme})`, async () => {
   const saved = [{ ...runs[0], removable: false, removalReason: 'Finish this workflow before removing it from history.' }, { ...runs[2], removable: true }];
   const removed: string[] = []; let refuse = true;
@@ -138,6 +171,87 @@ test('the Workflows section hides from the sidebar, stays hidden, and comes back
     await show.click();
     await leaveSettings(page);
     await workflows(page).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('hiding Workflows supports immediate Undo and both Redo shortcuts without changing any chats', async () => {
+  const f = await open('light'), { page } = f;
+  try {
+    const names = await workflows(page).locator('.thread-row:not(.child) .thread-title').allTextContents();
+    await workflows(page).getByRole('button', { name: 'Hide Workflows from the sidebar', exact: true }).click();
+    await workflows(page).waitFor({ state: 'detached' });
+    await page.keyboard.press('Control+z');
+    await workflows(page).waitFor();
+    assert.deepEqual(await workflows(page).locator('.thread-row:not(.child) .thread-title').allTextContents(), names);
+    await page.keyboard.press('Control+Shift+z');
+    await workflows(page).waitFor({ state: 'detached' });
+    await page.keyboard.press('Control+z');
+    await workflows(page).waitFor();
+    await page.keyboard.press('Control+y');
+    await workflows(page).waitFor({ state: 'detached' });
+    assert.equal(f.posts.some(post => /\/(?:trash|undo|archive|delete|interrupt|stop)$/.test(post.path)), false,
+      'visibility history never changes chats or restores unrelated trash');
+    await page.reload(); await sidebar(page).waitFor();
+    assert.equal(await workflows(page).count(), 0, 'redo persists the hidden setting');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('hiding Workflows can be undone after visiting Settings with the Persian keyboard layout', async () => {
+  const f = await open('light'), { page } = f;
+  try {
+    await workflows(page).getByRole('button', { name: 'Hide Workflows from the sidebar', exact: true }).click();
+    await workflows(page).waitFor({ state: 'detached' });
+    await openSettings(page, 'General');
+    await leaveSettings(page);
+    await page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ظ', code: 'KeyZ', ctrlKey: true, bubbles: true }));
+    });
+    await workflows(page).waitFor();
+    await page.reload(); await sidebar(page).waitFor();
+    await workflows(page).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Undo in the composer keeps Workflows hidden and restores typing before sidebar history', async () => {
+  const f = await open('light'), { page, composer } = f;
+  try {
+    await workflows(page).getByRole('button', { name: 'Hide Workflows from the sidebar', exact: true }).click();
+    await workflows(page).waitFor({ state: 'detached' });
+    await composer.click();
+    await page.keyboard.type('keep this draft');
+    await page.keyboard.press('Control+z');
+    await eventually(async () => assert.notEqual(await composer.inputValue(), 'keep this draft'));
+    assert.equal(await workflows(page).count(), 0, 'typing undo does not undo hiding');
+    await page.keyboard.press('Control+Shift+z');
+    await eventually(async () => assert.equal(await composer.inputValue(), 'keep this draft'));
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press('Control+z');
+    await workflows(page).waitFor();
+    assert.equal(await composer.inputValue(), 'keep this draft', 'sidebar undo keeps the draft');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('hiding Workflows keeps Undo in the sidebar while the workflow Board is open', async () => {
+  const f = await open('light'), { page } = f;
+  try {
+    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    await page.getByRole('radio', { name: 'Board', exact: true }).click();
+    await page.locator('.agents-canvas').waitFor();
+    const draft = () => page.evaluate(() => localStorage.getItem('elpis-workflow-draft-v1'));
+    const before = await draft();
+    await workflows(page).getByRole('button', { name: 'Hide Workflows from the sidebar', exact: true }).click();
+    await workflows(page).waitFor({ state: 'detached' });
+    await page.keyboard.press('Control+z');
+    await workflows(page).waitFor();
+    assert.equal(await draft(), before, 'sidebar Undo does not change the board');
+    await page.keyboard.press('Control+Shift+z');
+    await workflows(page).waitFor({ state: 'detached' });
+    assert.equal(await draft(), before, 'sidebar Redo does not change the board');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

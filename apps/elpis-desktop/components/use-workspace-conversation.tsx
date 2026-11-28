@@ -32,6 +32,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     updateTabs,
     session,
     newDraftKey,
+    attention,
     markRead,
     setView,
     setSidebar,
@@ -46,7 +47,8 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     initialRestoration,
     restoredTabs,
     planTurns,
-    setAttention,
+    attentionOp,
+    autoRead,
     loveRef,
     isLoveChatId,
     setRewindActions,
@@ -113,7 +115,6 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     updateTabs,
     session,
     newDraftKey,
-    markRead,
     setView,
     setSidebar,
     setError,
@@ -147,7 +148,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     openThread,
     viewRef,
     planTurns,
-    setAttention,
+    attentionOp,
     loveRef,
     isLoveChatId,
     setRewindActions,
@@ -167,6 +168,9 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     showAgentRuns: preferences.showAgentRuns,
     agentRunsOpen,
     newDraftKey,
+    autoRead,
+    markRead,
+    pending: attention.pending,
   });
   const { activeTurn, permissionMode, planMode, proposedPlan, outsideChatApprovals, readOnlyRun, continues } =
     conversationStatus(session, options, runtime, providerSettings, view);
@@ -221,7 +225,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     loading,
     itemCursor,
   });
-  const { replaceable, turnEntries, replacementOptions, replacementOptionsKey, regenerate } = replacement;
+  const { editable, replaceable, turnEntries, replacementOptions, replacementOptionsKey, regenerate } = replacement;
   const { writePrompt, editLastMessage } = createPromptEditing({
     composer,
     session,
@@ -358,6 +362,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     find,
     navHistory,
     replacement,
+    editable,
     replaceable,
     turnEntries,
     replacementOptions,

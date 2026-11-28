@@ -83,6 +83,7 @@ html { font-size:var(--interface-size, 16px); }
 :root[data-custom-palette] { --canvas:var(--palette-light-background); --ink:var(--palette-light-foreground); --background:var(--canvas); --foreground:var(--palette-light-foreground); --card:var(--palette-light-surface); --composer:var(--palette-light-surface); --sidebar:var(--palette-light-sidebar); --muted-foreground:var(--palette-light-muted); --subtle-foreground:var(--palette-light-muted); --accent-light:var(--palette-light-accent); --primary-foreground:var(--palette-light-accent-foreground); --destructive:var(--palette-light-critical); --warning:var(--palette-light-warning); --success:var(--palette-light-success); --context:var(--palette-light-context); }
 :root.dark[data-custom-palette] { --canvas:var(--palette-dark-background); --ink:var(--palette-dark-foreground); --background:var(--canvas); --foreground:var(--palette-dark-foreground); --card:var(--palette-dark-surface); --composer:var(--palette-dark-surface); --sidebar:var(--palette-dark-sidebar); --muted-foreground:var(--palette-dark-muted); --subtle-foreground:var(--palette-dark-muted); --accent-dark:var(--palette-dark-accent); --primary-foreground:var(--palette-dark-accent-foreground); --destructive:var(--palette-dark-critical); --warning:var(--palette-dark-warning); --success:var(--palette-dark-success); --context:var(--palette-dark-context); --gold-deep:var(--palette-dark-accent); }
 :root[data-custom-palette] .dark { --canvas:var(--palette-dark-background); --ink:var(--palette-dark-foreground); --background:var(--canvas); --foreground:var(--palette-dark-foreground); --card:var(--palette-dark-surface); --composer:var(--palette-dark-surface); --sidebar:var(--palette-dark-sidebar); --muted-foreground:var(--palette-dark-muted); --subtle-foreground:var(--palette-dark-muted); --accent-dark:var(--palette-dark-accent); --primary-foreground:var(--palette-dark-accent-foreground); --destructive:var(--palette-dark-critical); --warning:var(--palette-dark-warning); --success:var(--palette-dark-success); --context:var(--palette-dark-context); --gold-deep:var(--palette-dark-accent); }
+:root.dark[data-custom-palette], :root[data-custom-palette] .dark { --muted:color-mix(in oklab, var(--ink) 9%, var(--canvas)); --secondary:var(--muted); --recessed:color-mix(in oklab, var(--ink) 5%, var(--canvas)); }
 /* The HUD language, taken from the isometric lab (.iso-*, components/agents-iso.tsx), for every surface: chamfers cut the
  * top-left and bottom-right corners (border-radius + corner-shape:var(--corner-shape, bevel), so borders, outlines and shadows follow the
  * cut); --hud-edge and --hud-face are the lab key's edge and face; one label type; one motion scale.
@@ -128,6 +129,8 @@ html { font-size:var(--interface-size, 16px); }
 *::-webkit-scrollbar-track { background:transparent; }
 *::-webkit-scrollbar-thumb { border:2px solid transparent; border-radius:999px; background:color-mix(in oklch, var(--foreground) 22%, transparent); background-clip:content-box; }
 *::-webkit-scrollbar-button { display:none; width:0; height:0; }
+/* Keep scrollbars inside beveled corners (bottom-right --cut-lg chamfer) on floating/scrollable HUD surfaces. */
+:is(.hud-menu, .hud-popover, .hud-dialog, .slash-menu, .side-chat, .pending-input-panel, .context-ledger, .settings-rows, .settings-card, .customize-list, .task-list)::-webkit-scrollbar-track { margin-top:4px; margin-bottom:var(--cut-lg); }
 /* The app fills the window and scrolls only inside its panes; the page itself never scrolls (27 Oct). */
 html, body { overflow:hidden; }
 body { margin:0; background:var(--background); color:var(--foreground); font:var(--text-sm)/1.5 var(--ui-font, Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif); font-feature-settings:"cv11","ss01"; -webkit-font-smoothing:antialiased; }
@@ -421,7 +424,8 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .model-picker-content { width:440px; max-width:calc(100vw - 24px); }
 .model-provider-tabs { display:flex; flex-wrap:wrap; gap:4px; padding:7px 4px; border-bottom:1px solid var(--border); }
 .model-provider-tabs button { padding:4px 9px; color:var(--muted-foreground); white-space:nowrap; font-size:var(--text-xs); }
-.model-provider-tabs button[data-active] { background:var(--muted); color:var(--foreground); }
+.model-provider-tabs button:hover { background:var(--hover); color:var(--foreground); }
+.model-provider-tabs button[data-active] { background:var(--selected); color:var(--foreground); }
 .model-option-name { display:grid; gap:2px; min-width:0; flex:1; font-weight:500; }
 .model-option-name small { max-width:280px; font-size:var(--text-small); font-weight:400; color:var(--muted-foreground); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .model-option-provider { flex-shrink:0; max-width:160px; overflow:hidden; text-overflow:ellipsis; border:1px solid var(--hairline); background:var(--recessed); padding:2px 6px; font-size:var(--text-small); color:var(--muted-foreground); }
@@ -440,7 +444,7 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .activity-heading > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 /* The action buttons hang in the room their message keeps under it (components/message-actions.css). */
 .message-actions { display:flex; align-items:center; gap:2px; position:absolute; top:100%; left:0; color:var(--subtle-foreground); }
-.message-model { padding-inline:4px; font-size:var(--text-xs); line-height:var(--control-sm); white-space:nowrap; }
+.message-model { padding-inline:4px; font-size:var(--text-xs); line-height:var(--control-h); white-space:nowrap; }
 
 .activity-title { flex-shrink:0; font-weight:500; color:var(--foreground); }
 .activity-preview { flex:1; color:var(--muted-foreground); white-space:nowrap; font:var(--text-xs) var(--mono); }
@@ -479,7 +483,6 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .brand .brand-home:hover, .brand .brand-home:active, .brand .brand-home[aria-expanded="true"] { background:transparent; }
 .thread-row { display:flex; align-items:center; gap:2px; min-width:0; padding-right:2px; min-height:var(--row-h); }
 .thread-row:hover, .thread-row[data-popup-open] { background:var(--hover); }
-.thread-row.active { background:var(--selected); }
 .thread-row.child .thread-link { color:var(--muted-foreground); }
 .thread-row.child.active .thread-link, .thread-row.child:hover .thread-link { color:var(--foreground); }
 .thread-row .thread-actions { opacity:0; flex-shrink:0; transition:opacity .15s; }

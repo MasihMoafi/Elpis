@@ -10,11 +10,10 @@ import { createSchedule } from "./schedule.mts";
 import { createTools } from "./tools.mts";
 import { createTranscription } from "./transcription.mts";
 import { createVoice } from "./voice.mts";
-import { createKokoro } from "./kokoro.mts";
+import { createLocalSpeech } from "./local-speech.mts";
 import { createReadAloudProvider } from "./read-aloud-provider.mts";
 import { createImportChats } from "./import-chats.mts";
 import { createCharacters } from "./custom-characters.mts";
-import { createCharacterGeneration } from "./character-generation.mts";
 import { handleCharacterRoutes } from "./server-characters.mts";
 import { createTrash } from "./trash.mts";
 import { createLoveSpot } from "./love-spot-store.cts";
@@ -46,6 +45,7 @@ import { createHistoryCursors, handleThreadRoutes } from "./server-threads.mts";
 import { MotherAgent } from "./router/mother-agent.mts";
 
 type DesktopServerOptions = {
+  workspaceStore?: import("./router/chats.mts").ChatWorkspace;
   client?: DesktopClient;
   socketPath?: string;
   elpisHome?: string;
@@ -78,6 +78,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     }));
   const mother = new MotherAgent({
     client,
+    ...(options.workspaceStore ? { workspace: options.workspaceStore } : {}),
     home: options.elpisHome ?? elpisHome(),
     ...(options.socketPath ? { socketPath: options.socketPath } : {}),
   });
@@ -150,6 +151,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
         file: automationsFile,
         dispatchWorkflow: (job: object) =>
           workflowDispatcher.dispatch(job as import("./server-workflows.mts").ScheduledWorkflowJob),
+        cancelWorkflow: (taskId: string) => workflowDispatcher.cancel(taskId),
       })
     : null;
   /** @type {Set<import('node:http').ServerResponse>} */
@@ -174,7 +176,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     environment: () => client.transcriptionEnvironment(),
   });
   const voice = createVoice(client);
-  const kokoro = options.kokoro ?? createKokoro();
+  const kokoro = options.kokoro ?? createLocalSpeech();
   const readAloud = createReadAloudProvider({
     home: options.elpisHome ?? elpisHome(),
     kokoro,
@@ -187,7 +189,6 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     ...(options.codexHome ? { codexHome: options.codexHome } : {}),
   });
   const characters = createCharacters(options.elpisHome ?? elpisHome());
-  const characterGeneration = createCharacterGeneration(client);
   const shown = (value: Parameters<typeof event>[0]) => {
     if (!mother.hides(value)) event(value);
   };
@@ -224,7 +225,6 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     readAloud,
     importChats,
     characters,
-    characterGeneration,
   };
   let origin = "";
   /** @param {import('node:http').IncomingMessage} request @param {import('node:http').ServerResponse} response */
@@ -323,25 +323,26 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     for (const response of listeners) response.write(": heartbeat\n\n");
   }, 15000);
   heartbeat.unref();
+  // Chat turns live in the shared service. Only work owned by this desktop process holds a restart.
+  function restartBlocker() {
+    if (voice.busy()) return "End the voice call to restart.";
+    if (loveTalk.busy()) return "Finish the Love Spot conversation to restart.";
+    if (loveAgents.busy()) return "Wait for the Love Spot agents to finish.";
+    if (experimentLab.busy()) return "Wait for the Lab run to finish.";
+    if (automations?.busy()) return "Wait for the scheduled task to finish.";
+    if (mother.busy()) return "Wait for the Elpis router task to finish.";
+    if (client.hasLocalActivity?.()) return "Wait for the desktop operation to finish.";
+    return null;
+  }
   return {
     url: `${origin}/#token=${capability}`,
     /** What bridge/schedule-mcp.mts needs to reach Automations, or null when they are off. */
     get automationAccess() {
       return automations ? { url: origin, key: automationKey } : null;
     },
-    /** Chats and their agents run in the background service, which outlives this window, so they keep running across
-     * an update restart; only work this process runs itself (voice, Love Spot, Lab, local workflow runs) waits. */
+    restartBlocker,
     canRestart() {
-      return Promise.resolve(
-        !(
-          voice.busy() ||
-          loveTalk.busy() ||
-          loveAgents.busy() ||
-          experimentLab.busy() ||
-          automations?.busy() ||
-          client.hasLocalActivity?.()
-        ),
-      );
+      return restartBlocker() === null;
     },
     async close() {
       if (closed) return;

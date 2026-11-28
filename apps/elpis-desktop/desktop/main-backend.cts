@@ -14,7 +14,7 @@ const { createSleepBlocker }: typeof import("./sleep-blocker.cts") = require("./
 export type MainServer = {
   url: string;
   automationAccess?: unknown;
-  canRestart?: () => Promise<boolean> | boolean;
+  restartBlocker?: () => Promise<string | null> | string | null;
   close: () => Promise<void> | void;
 };
 export type BrowserAgentSocket = {
@@ -180,6 +180,7 @@ function createMainBackendImpl({
             await startDesktopServer({
               client,
               staticDir: path.join(appDir, "../out"),
+              workspaceStore: store,
               trashFile: path.join(app.getPath("userData"), "deleted-chats.json"),
               automations: true,
             }),

@@ -11,6 +11,64 @@ const { MOTHER_SETTINGS } = require('./parity-fixture.cts');
 
 const limit = (limitId: string, limitName: string, usedPercent: number) => ({ limitId, limitName, planType: null, primary: { usedPercent, windowDurationMins: 300, resetsAt: null }, secondary: null, reached: null });
 
+test('usage stays available in the sidebar without a duplicate in the chat box', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  const threads = [
+    { id: 'chat-a', name: 'ChatGPT work', model: 'sol', modelProvider: 'openai' },
+    { id: 'chat-b', name: 'Claude work', model: 'claude/opus', modelProvider: 'openai' },
+    { id: 'chat-c', name: 'API work', model: 'claude-sonnet', modelProvider: 'anthropic' },
+  ].map(thread => ({ ...thread, cwd: '/tmp/parity-fixture', preview: thread.name, status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } }));
+  const f = await fixture({ threads, routes: {
+    '/api/providers': () => ({
+      openai: { auth: { state: 'signedIn', method: 'ChatGPT' }, usage: [limit('codex', 'Codex', 42)], usageError: null },
+      claude: { state: 'connected', models: ['Opus'], usage: [limit('claude', 'Claude', 97)] },
+      gemini: { state: 'notConnected', models: [], usage: [] }, openrouter: [],
+    }),
+  } });
+  try {
+    for (const id of ['chat-a', 'chat-b', 'chat-c']) {
+      await f.open(id);
+      assert.equal(await f.page.locator('.composer-account-usage').count(), 0);
+    }
+    const usage = f.page.getByRole('button', { name: 'Usage and limits', exact: true });
+    await usage.getByText('58% left', { exact: true }).waitFor();
+    await usage.click();
+    await f.page.getByRole('tabpanel', { name: 'Usage & limits', exact: true }).waitFor();
+    await leaveSettings(f.page);
+    if (process.env.ELPIS_REVIEW_SHOTS)
+      await f.page.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, 'usage-sidebar-only.png') });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a usage refresh cannot show the previous ChatGPT account’s quota after a failed account switch', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  let account = 'first', available = true;
+  const f = await fixture({ routes: {
+    '/api/providers': () => ({
+      openai: { auth: { state: 'signedIn', method: 'ChatGPT', email: account + '@example.org' },
+        usage: available ? [limit('codex', 'Codex', account === 'first' ? 42 : 13)] : [],
+        usageError: available ? null : 'GET https://chatgpt.com/backend-api/wham/usage failed: 404 Not Found' },
+      claude: { state: 'notConnected', models: [], usage: [] }, gemini: { state: 'notConnected', models: [], usage: [] }, openrouter: [],
+    }),
+  } });
+  try {
+    await f.page.getByRole('button', { name: 'Usage and limits' }).click();
+    const panel = f.page.getByRole('tabpanel', { name: 'Usage & limits' });
+    const card = panel.locator('[data-provider="openai"]');
+    await card.getByText('42% used').waitFor();
+    account = 'second'; available = false;
+    await panel.getByRole('button', { name: 'Refresh' }).click();
+    await card.getByRole('alert').waitFor();
+    assert.doesNotMatch(await card.innerText(), /42%|wham|https:/);
+    assert.equal(await f.page.getByRole('button', { name: 'Usage and limits' }).getByText('58% left').count(), 0);
+    available = true;
+    await panel.getByRole('button', { name: 'Refresh' }).click();
+    await card.getByText('13% used').waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('usage is one shared store whose reported values stay until sign-out; gateways are not listed as servers', async () => {
   const clients = new Set<import('node:http').ServerResponse>(); let requests = 0, active = 0, busiest = 0, claudeSignedOut = false, modelListUnread = false;
   // The first answer reports Antigravity's usage; later ones omit it, as the subscription bridge does while it rereads.

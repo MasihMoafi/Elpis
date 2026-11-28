@@ -53,7 +53,7 @@ const load = (name: string) => {
   return localRequire(name);
 };
 const context = vm.createContext({ __dirname: fakeDirectory, console, process, require: load,
-  testServer: { url: process.env.SESSION_WINDOW_URL, canRestart: async () => control.canRestart,
+  testServer: { url: process.env.SESSION_WINDOW_URL, restartBlocker: async () => control.canRestart ? null : "End the voice call to restart.",
     close: async () => { if (!control.store) throw Error('State store missing'); log({ type: 'server-close', values: control.store.read() }); } },
 });
 vm.runInContext(stripTypeScriptTypes(fs.readFileSync(mainFile, 'utf8')), context, { filename: mainFile });
@@ -82,7 +82,13 @@ electron.app.whenReady().then(async () => {
   const settled = () => !document.querySelector('.startup-splash') && !!document.querySelector('.excalidraw canvas, textarea[aria-label="Message Elpis"]');
   const readComposer = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Elpis"]')?.value ?? null;
   await until(() => host.webContents.executeJavaScript(`(${settled.toString()})()`));
-  const composer = await host.webContents.executeJavaScript(`(${readComposer.toString()})()`);
+  const draft = control.store?.snapshot().values?.["elpis-draft-v1:new"];
+  const composer = draft && !process.argv.includes('--love-spot-app')
+    ? await until(async () => {
+      const value = await host.webContents.executeJavaScript(`(${readComposer.toString()})()`);
+      return value === draft ? value : null;
+    })
+    : await host.webContents.executeJavaScript(`(${readComposer.toString()})()`);
   let quickEntry = null;
   if (!process.argv.includes('--love-spot-app')) await until(() => control.trayMenu);
   if (control.trayMenu) {

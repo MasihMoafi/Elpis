@@ -51,6 +51,7 @@ if (process.argv.includes("app-server")) {
     switch (msg.method) {
       case "initialize": return ok({ userAgent: "workflow-fixture" });
       case "config/read": return ok({ config: { model: "fake-model", features: { multi_agent: false } } });
+      case "configRequirements/read": return ok({ requirements: null });
       case "model/list": return ok({ data: [] });
       case "thread/start": {
         const thread: Thread = { id: randomUUID(), cwd: p.cwd ?? home, model: p.model ?? "fake-model", modelProvider: p.modelProvider ?? "fake", status: { type: "idle" }, turns: [], preview: "", createdAt: 1, updatedAt: 1, config: p.config ?? null };
@@ -113,6 +114,7 @@ if (process.argv.includes("app-server")) {
       ACP_ADAPTER: path.join(source, "test/fake-acp-agent.mts"), FAKE_ACP_LOG: acpLog, FAKE_ACP_MODELS: "default,haiku", ACP_BRIDGE_STORE: path.join(root, "sessions.json"), ACP_BRIDGE_LOG: path.join(root, "bridge.log"),
       ELPIS_WORKFLOW_RETRY_MS: "20" };
     const bridge = spawn(process.execPath, [path.join(source, "acp-bridge.mts")], { env, cwd: root, detached: true, stdio: ["ignore", "ignore", "pipe"] });
+    const bridgeClosed = new Promise<void>(resolve => bridge.once("close", () => resolve()));
     let stderr = "";
     bridge.stderr.on("data", (d) => { stderr += d; });
     const mcps: Client[] = [];
@@ -122,7 +124,11 @@ if (process.argv.includes("app-server")) {
       await sse?.cancel().catch(() => {}); await app?.close(); desktop?.close();
       for (const m of mcps) await m.close().catch(() => {});
       ws?.close();
-      try { process.kill(-bridgePid, "SIGKILL"); } catch {}
+      // Graceful shutdown flushes stores and stops engines in their own process groups.
+      // Killing only the bridge group left those engines writing into the removed fixture.
+      const killTimer = setTimeout(() => { try { process.kill(-bridgePid, "SIGKILL"); } catch {} }, 10_000);
+      try { bridge.kill("SIGTERM"); await bridgeClosed; }
+      finally { clearTimeout(killTimer); }
       if (!process.env.WF_KEEP) removeTestTempDir(root);
     });
     const until = async <T,>(what: string, check: () => T | Promise<T>, ms = 20_000): Promise<Exclude<T, false | 0 | "" | null | undefined>> => {

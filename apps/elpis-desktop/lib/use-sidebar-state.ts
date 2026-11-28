@@ -1,49 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { readAttention, saveAttention, type Attention } from "@/lib/attention";
+import { applyAttention, readAttention, subscribeAttention, type Attention } from "@/lib/attention";
+import type { Op } from "./attention-state.cts";
 import { readPins, savePins } from "@/lib/pins";
 import { readBookmarks, saveBookmarks } from "@/lib/bookmarks";
 import { appStorage } from "@/lib/projects";
 import { defaultFolds, readFolds, writeFolds, type SidebarFolds } from "@/lib/sidebar-folds";
-import { emptyGroups, readGroups, writeGroups, type ChatGroups } from "@/lib/chat-groups";
+import { GROUPS_KEY, emptyGroups, readGroups, writeGroups, type ChatGroups } from "@/lib/chat-groups";
 
 /** Which chats have an answer not yet read and which wait on a plan, kept on this computer. A plan the person has answered stops waiting.
  * `planTurns` remembers each chat's latest plan turn while the window is open. */
 export function useChatAttention(planAnswered: Record<string, string>, onError: (message: string) => void) {
-  const [attention, setAttention] = useState<Attention>({ unread: [], plans: {} });
-  const [loaded, setLoaded] = useState(false);
+  const [attention, setAttention] = useState<Attention>({ unread: [], plans: {}, pending: {} });
+  const attentionRef = useRef(attention);
+  attentionRef.current = attention;
   const planTurns = useRef(new Map<string, string>());
   useEffect(() => {
-    setAttention(readAttention());
-    setLoaded(true);
+    const refresh = () => setAttention(readAttention());
+    const off = subscribeAttention(refresh);
+    refresh();
+    return off;
   }, []);
-  useEffect(() => {
-    if (loaded)
-      try {
-        saveAttention(attention);
-      } catch {
-        onError("Could not save chat attention on this device.");
-      }
-  }, [attention, loaded, onError]);
+  const attentionOp = useCallback((op: Op) => {
+    void applyAttention(op).catch(() => onError("Could not save chat attention on this device."));
+  }, [onError]);
   const markRead = useCallback(
-    (id: string) =>
-      setAttention(previous =>
-        previous.unread.includes(id)
-          ? { ...previous, unread: previous.unread.filter(value => value !== id) }
-          : previous,
-      ),
-    [],
+    (id: string) => attentionOp({ kind: "read", id, manual: true }), [attentionOp],
   );
+  const autoRead = useCallback((id: string, turn?: string) => attentionOp({ kind: "read", id, manual: false, ...(turn ? { turn } : {}) }), [attentionOp]);
   useEffect(() => {
-    setAttention(previous => {
-      const answered = Object.keys(previous.plans).filter(id => previous.plans[id] === planAnswered[id]);
-      if (!answered.length) return previous;
-      return {
-        ...previous,
-        plans: Object.fromEntries(Object.entries(previous.plans).filter(([id]) => !answered.includes(id))),
-      };
-    });
-  }, [planAnswered]);
-  return { attention, setAttention, planTurns, markRead };
+    for (const [id, turn] of Object.entries(attention.plans))
+      if (turn === planAnswered[id]) attentionOp({ kind: "clearPlan", id, turn });
+  }, [planAnswered, attention.plans, attentionOp]);
+  return { attention, attentionRef, attentionOp, planTurns, markRead, autoRead };
 }
 
 function useChatMarks(read: () => string[], save: (ids: string[]) => void) {
@@ -97,7 +85,15 @@ export function useChatGroups(onError: (message: string) => void, releaseOrder: 
   const chatGroupsRef = useRef(chatGroups);
   chatGroupsRef.current = chatGroups;
   useEffect(() => {
-    setChatGroups(readGroups(appStorage()));
+    const reload = () => {
+      const groups = readGroups(appStorage());
+      chatGroupsRef.current = groups;
+      setChatGroups(groups);
+    };
+    reload();
+    return window.elpisDesktop?.storage?.onChange?.(key => {
+      if (key === GROUPS_KEY) reload();
+    });
   }, []);
   const commitGroups = (next: ChatGroups) => {
     releaseOrder();

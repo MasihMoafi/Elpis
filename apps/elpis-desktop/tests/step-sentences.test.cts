@@ -30,7 +30,14 @@ type Bounds = { x: number; y: number; width: number; height: number };
 type Locator = { locator(selector: string): Locator; filter(options: object): Locator; getByText(text: string, options: object): Locator; all(): Promise<Locator[]>; allInnerTexts(): Promise<string[]>; click(): Promise<void>; waitFor(): Promise<void>; innerText(): Promise<string>; count(): Promise<number>; evaluate<T>(fn: (node: HTMLElement) => T): Promise<T>; boundingBox(): Promise<Bounds | null>; last(): Locator };
 type Page = { locator(selector: string): Locator; waitForTimeout(ms: number): Promise<void>; emulateMedia(options: object): Promise<void>; screenshot(options: object): Promise<void> };
 async function using(run: (f: { page: Page }) => Promise<void>) {
-  const f = await fixture({ running: true, chat: CHAT, height: 760 });
+  const threads = [
+    {
+      id: 'chat-a', name: 'Fix the parser', preview: 'Fix the parser', cwd: CWD,
+      model: 'sol', modelProvider: 'openai', status: { type: 'active' },
+      desktopAccess: { writable: true, mode: 'direct' },
+    },
+  ];
+  const f = await fixture({ running: true, chat: CHAT, threads, height: 760 });
   try { await f.open('chat-a'); await run(f); assert.deepEqual(f.errors, []); } finally { await f.close(); }
 }
 
@@ -76,6 +83,9 @@ test('a running step has its sentence, ticking timer and filled rotor, in both t
   assert.ok(later >= first + 2, `the timer ticks (${first}s, then ${later}s)`);
   // The working mark has one place, the turn's foot (29 Oct, Masih: "you can see the working animation changes its place!").
   assert.equal(await live.locator('.elpis-working-mark').count(), 0, 'the running row has no mark of its own');
+  assert.equal(await page.locator('.turn-working .elpis-working-mark').evaluate(node => node.getAttribute('data-shape')),
+    await page.locator('[data-thread-id="chat-a"] .elpis-working-mark').evaluate(node => node.getAttribute('data-shape')),
+    'the chat and sidebar show the same working shape');
   const rotor = page.locator('.turn-working .elpis-working-rotor');
   const rotation = () => rotor.evaluate(node => getComputedStyle(node).transform);
   assert.notEqual(await rotor.evaluate(node => getComputedStyle(node).animationName), 'none');

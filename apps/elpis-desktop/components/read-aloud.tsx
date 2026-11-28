@@ -9,6 +9,8 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { api, sessionReady } from "@/lib/api";
 import { READ_ALOUD_AUDIO } from "@/lib/love-spot-audio";
 import { errorText } from "@/lib/error-text.mts";
+import { playStreamingAudio } from "@/lib/streaming-audio";
+import { appStorage } from "@/lib/projects";
 const SpeechContext = createContext<Speech | null>(null);
 export const useReadAloud = () => useContext(SpeechContext);
 
@@ -27,21 +29,59 @@ export function ReadAloud({
   children: ReactNode;
 }) {
   const [active, setActive] = useState<string | null>(null);
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
   const [error, setError] = useState<Speech["error"]>(null);
+  const source = useReadAloudSource();
+  const speedKey = "elpis-read-aloud-speed";
+  const [chosenSpeed, updateSpeed] = useState<number | null>(() => {
+    try {
+      const value = Number(appStorage().getItem(speedKey) ?? localStorage.getItem(speedKey));
+      return value >= 0.5 && value <= 2 ? value : null;
+    } catch { return null; }
+  });
+  const speed = chosenSpeed ?? source.preferredSpeed ?? 1;
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
+  function setSpeed(value: number) {
+    if (!Number.isFinite(value) || value < 0.5 || value > 2) return;
+    speedRef.current = value;
+    updateSpeed(value);
+    if (local.current) local.current.audio.playbackRate = value / local.current.generatedSpeed;
+    if (call.current?.audio) call.current.audio.playbackRate = value;
+    try { appStorage().setItem(speedKey, String(value)); } catch { /* Applies for this session. */ }
+  }
   const call = useRef<Playback | null>(null);
-  const source = useReadAloudSource(),
-    local = useRef<{ controller: AbortController; audio: HTMLAudioElement } | null>(null);
+  const local = useRef<{ controller: AbortController; audio: HTMLAudioElement; generatedSpeed: number } | null>(null);
   /** One live reading: text may keep arriving while earlier pieces play; the next pieces are voiced ahead of playback. */
   function openLive(id: string, literal = false): LiveSpeech {
     stop();
     setError(null);
     const controller = new AbortController(),
       audio = new Audio(),
-      mine = { controller, audio };
+      mine = { controller, audio, generatedSpeed: 1 };
     local.current = mine;
     setActive(id);
-    const voice = (piece: string) =>
-      fetch("/api/read-aloud", {
+    audio.preservesPitch = true;
+    audio.playbackRate = speedRef.current;
+    const streams = new Map<string, Promise<Response>>();
+    const generatedSpeeds = new Map<string, number>();
+    const voice = async (piece: string) => {
+      if (source.streaming) {
+        const generatedSpeed = source.nativeTempo ? speedRef.current : 1;
+        const result = await api<{ url: string }>("/read-aloud/prepare", {
+          text: piece, ...(source.revision ? { revision: source.revision } : {}), ...(source.nativeTempo ? { speed: generatedSpeed } : {}),
+        });
+        if (!/^\/api\/read-aloud\/audio\/[a-f0-9-]{36}$/.test(result.url)) throw new Error("The local reader returned an invalid audio address.");
+        if (!controller.signal.aborted) {
+          const stream = fetch(result.url, { signal: controller.signal });
+          stream.catch(() => {});
+          streams.set(result.url, stream);
+          generatedSpeeds.set(result.url, generatedSpeed);
+        }
+        return result.url;
+      }
+      return fetch("/api/read-aloud", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: piece, ...(source.revision ? { revision: source.revision } : {}) }),
@@ -51,8 +91,11 @@ export function ReadAloud({
           const result = await response.json().catch(() => ({}));
           throw new Error(typeof result?.error === "string" ? result.error : "Read aloud could not voice this reply.");
         }
-        return URL.createObjectURL(await response.blob());
+        const url = URL.createObjectURL(await response.blob());
+        if (controller.signal.aborted) URL.revokeObjectURL(url);
+        return url;
       });
+    };
     const pieces: string[] = [],
       voiced: Promise<string>[] = [];
     let played = 0,
@@ -78,20 +121,41 @@ export function ReadAloud({
           }
           prepare();
           const url = await voiced[played]!;
-          audio.src = url;
-          await new Promise<void>((resolve, reject) => {
-            audio.onended = () => resolve();
-            audio.onerror = () => reject(new Error("This reply could not be played."));
-            controller.signal.addEventListener("abort", () => resolve(), { once: true });
-            void audio.play().catch(reject);
-          });
-          URL.revokeObjectURL(url);
+          if (controller.signal.aborted || local.current !== mine) { if (url.startsWith("blob:")) URL.revokeObjectURL(url); break; }
+          mine.generatedSpeed = generatedSpeeds.get(url) ?? 1;
+          audio.playbackRate = speedRef.current / mine.generatedSpeed;
+          if (source.streaming) {
+            await playStreamingAudio(audio, url, controller.signal, streams.get(url), () => !pausedRef.current);
+            streams.delete(url);
+            generatedSpeeds.delete(url);
+          }
+          else {
+            audio.src = url;
+            audio.playbackRate = speedRef.current;
+            await new Promise<void>((resolve, reject) => {
+              audio.onended = () => resolve();
+              audio.onerror = () => reject(new Error("This reply could not be played."));
+              controller.signal.addEventListener("abort", () => resolve(), { once: true });
+              if (!pausedRef.current) void audio.play().catch(error => {
+                if (error?.name !== "AbortError") reject(error instanceof Error ? error : new Error("This reply could not be played."));
+              });
+            });
+          }
+          audio.removeAttribute("src");
+          if (url.startsWith("blob:")) URL.revokeObjectURL(url);
           played++;
         }
       } catch (cause) {
         if (local.current === mine && !controller.signal.aborted)
           setError({ id, message: errorText(cause, "Read aloud could not voice this reply.") });
       } finally {
+        controller.abort();
+        for (const stream of streams.values()) void stream.then(response => response.body?.cancel().catch(() => {}), () => {});
+        streams.clear();
+        for (const unused of voiced.slice(played)) void unused.then(url => {
+          if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+          else if (source.streaming) void fetch(url, { method: "DELETE" }).catch(() => {});
+        }, () => {});
         if (local.current === mine) {
           local.current = null;
           setActive(null);
@@ -120,6 +184,8 @@ export function ReadAloud({
   /** The selected file source warms itself when its status is read. */
   function warm() {}
   function stop() {
+    pausedRef.current = false;
+    setPaused(false);
     const spoken = local.current;
     local.current = null;
     if (spoken) {
@@ -147,6 +213,24 @@ export function ReadAloud({
       if (current.soundTimeout) clearTimeout(current.soundTimeout);
     }
     setActive(null);
+  }
+  function pause() {
+    if (!local.current) return;
+    pausedRef.current = true;
+    setPaused(true);
+    local.current.audio.pause();
+  }
+  function resume() {
+    const reading = local.current;
+    if (!reading) return;
+    pausedRef.current = false;
+    setPaused(false);
+    if (reading.audio.getAttribute("src")) void reading.audio.play().catch(cause => {
+      if (cause?.name === "AbortError" || local.current !== reading) return;
+      const id = active;
+      stop();
+      if (id) setError({ id, message: errorText(cause, "Read aloud could not resume.") });
+    });
   }
   useEffect(() => {
     setError(null);
@@ -424,6 +508,8 @@ export function ReadAloud({
           ? null
           : {
               active,
+              paused,
+              canPause: !!local.current,
               error,
               play: (id, text, literal) => play(id, text, literal),
               stream: id => void play(id),
@@ -433,7 +519,11 @@ export function ReadAloud({
                 return null;
               },
               stop,
+              pause,
+              resume,
               warm,
+              speed,
+              setSpeed,
             }
       }
     >
