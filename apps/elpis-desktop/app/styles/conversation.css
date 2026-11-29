@@ -79,7 +79,7 @@
 .message.user .message-body[data-clamped] { max-height:288px; overflow:hidden; mask-image:linear-gradient(to bottom, #000 75%, transparent); }
 .message.user .message-fold { display:flex; margin:2px -8px -6px auto; }
 .message.user.editing { width:min(100%, 680px); max-width:100%; display:flex; flex-direction:column; gap:8px; white-space:normal; }
-.code-block { position:relative; margin:0 0 14px; }
+.code-block { position:relative; margin:0 0 14px; min-width:0; max-width:100%; }
 .code-block > pre { margin:0; }
 .code-block-bar { display:flex; align-items:center; justify-content:flex-end; gap:4px; min-height:28px; margin-bottom:4px; color:var(--muted-foreground); }
 .code-block-bar .copy-status { font-size:var(--text-small); }
@@ -207,7 +207,7 @@
  * virtualisation, so find, selection and scroll position keep working); the size it last had holds its place. */
 /* A reply's last line sits 44px above the next prompt, as in ChatGPT: its final reply's 40px (components/message-actions.css) and 4px here. */
 /* Transcript defers old turns in large histories. Mounted turns need their real height on the first frame. */
-.turn { margin-bottom:4px; }
+.turn { margin-bottom:4px; min-width:0; }
 .turn-time { text-align:center; color:var(--muted-foreground); font-size:var(--text-small, 13px); margin:28px 0 20px; }
 .turn .user-turn { margin-bottom:24px; }
 .message.agent { position:relative; margin-bottom:18px; }
