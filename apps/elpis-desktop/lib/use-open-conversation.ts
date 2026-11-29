@@ -132,7 +132,6 @@ export function useOpenConversation({
             setEntries(prefetched.entries);
             setDisplayedThreadId(thread.id);
             setItemCursor(prefetched.cursor);
-            setLoading(false);
           }
         }
         const result = await api<HistoryPage & { thread: Thread }>(historyPath(thread.id));
