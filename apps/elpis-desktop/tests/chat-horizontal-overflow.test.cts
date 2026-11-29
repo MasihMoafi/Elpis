@@ -1,4 +1,4 @@
-import type { Page } from 'playwright-core';
+import type { Locator, Page } from 'playwright-core';
 
 type Turn = [string, string, string, unknown[]?, (number | null)?];
 type Options = {
@@ -10,7 +10,13 @@ type Options = {
   chat?: Turn[];
   routes?: Record<string, () => object>;
 };
-type Fixture = { page: Page; errors: string[]; open(id: string): Promise<void>; close(): Promise<void> };
+type Fixture = {
+  page: Page;
+  composer: Locator;
+  errors: string[];
+  open(id: string): Promise<void>;
+  close(): Promise<void>;
+};
 const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const { fixture, CWD }: { fixture(options: Options): Promise<Fixture>; CWD: string } = require('./parity-fixture.cts');
@@ -161,9 +167,12 @@ test('wide tables, long code, long model names, side chat, and scrollbar corner 
         }),
       },
     },
-    async ({ page }) => {
+    async ({ page, composer }) => {
       await page.locator('.markdown-table').waitFor();
       await page.locator('.message-model').waitFor();
+      await composer.click();
+      await page.keyboard.press('Control+;');
+      await page.locator('.side-chat-content').waitFor();
       const metrics = await page.evaluate(() => {
         const scroller = document.querySelector('.chat-scroll') as HTMLElement;
         const content = document.querySelector('.chat-content') as HTMLElement;
