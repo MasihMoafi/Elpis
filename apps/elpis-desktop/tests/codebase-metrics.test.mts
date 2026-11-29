@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { codebaseReport, runLinters, type LinterRunner } from "../bridge/codebase.mts";
+
+function initTempRepo(files: Record<string, string>) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "elpis-codebase-test-"));
+  const home = mkdtempSync(path.join(os.tmpdir(), "elpis-home-test-"));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(dir, rel);
+    mkdirSync(path.dirname(full), { recursive: true });
+    writeFileSync(full, content, "utf8");
+  }
+  execFileSync("git", ["add", "-A"], { cwd: dir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
+  return {
+    dir,
+    home,
+    cleanup: () => {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    },
+  };
+}
+
+function qualityMap(report: Awaited<ReturnType<typeof codebaseReport>>) {
+  const pillar = report.pillars.find(([name]) => name === "Code quality");
+  assert.ok(pillar, "Code quality pillar should exist");
+  return new Map(pillar[1].map(([name, met, evidence]) => [name, { met, evidence }]));
+}
+
+test("Clean Code metrics pass on a clean repo and ignore test files", async () => {
+  const repo = initTempRepo({
+    "src/alpha-one.ts": "export function add(a: number, b: number) {\n  return a + b;\n}\n",
+    "src/beta-two.ts": "export function mul(a: number, b: number) {\n  return a * b;\n}\n",
+    "src/noisy.test.ts": "// const ignored = 1;\nexport function tooMany(a: number, b: number, c: number, d: number, e: number) {\n  return a + b + c + d + e;\n}\n",
+  });
+  try {
+    const report = await codebaseReport(repo.dir, repo.home);
+    const checks = qualityMap(report);
+    assert.equal(checks.get("DRY: no duplicate 8-line code blocks")?.met, 1);
+    assert.equal(checks.get("Small functions (under 60 lines)")?.met, 1);
+    assert.equal(checks.get("Few function arguments (at most 4)")?.met, 1);
+    assert.equal(checks.get("No commented-out code")?.met, 1);
+    assert.equal(checks.get("Consistent file naming per folder")?.met, 1);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("Clean Code metrics flag duplicate blocks, long functions, too many args, commented code, and mixed naming", async () => {
+  const dupBlock = [
+    "  const stepOne = input.trim().toLowerCase();",
+    "  const stepTwo = stepOne.replace(/\\s+/g, '-');",
+    "  const stepThree = stepTwo.slice(0, 64);",
+    "  const stepFour = `${stepThree}-normalized`;",
+    "  const stepFive = stepFour.split('-').filter(Boolean);",
+    "  const stepSix = stepFive.map(part => part.toUpperCase());",
+    "  const stepSeven = stepSix.join('_');",
+    "  return stepSeven.length > 0 ? stepSeven : 'EMPTY';",
+  ].join("\n");
+  const longBody = Array.from({ length: 65 }, (_, i) => `  const v${i} = ${i};`).join("\n");
+  const repo = initTempRepo({
+    "src/first-file.ts": `// const stale = 42;\nexport function buildOne(input: string) {\n${dupBlock}\n}\nexport function giant(x: number) {\n${longBody}\n  return x;\n}\n`,
+    "src/second_file.ts": `export function buildTwo(input: string) {\n${dupBlock}\n}\nexport function wide(a: number, b: number, c: number, d: number, e: number) {\n  return a + b + c + d + e;\n}\n`,
+  });
+  try {
+    const report = await codebaseReport(repo.dir, repo.home);
+    const checks = qualityMap(report);
+    assert.equal(checks.get("DRY: no duplicate 8-line code blocks")?.met, 0);
+    assert.equal(checks.get("Small functions (under 60 lines)")?.met, 0);
+    assert.match(checks.get("Small functions (under 60 lines)")?.evidence ?? "", /giant/);
+    assert.equal(checks.get("Few function arguments (at most 4)")?.met, 0);
+    assert.match(checks.get("Few function arguments (at most 4)")?.evidence ?? "", /wide/);
+    assert.equal(checks.get("No commented-out code")?.met, 0);
+    assert.equal(checks.get("Consistent file naming per folder")?.met, 0);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("runLinters reports pass, findings, and gracefully skips missing binaries", async () => {
+  const files = ["app.py", "ruff.toml", "biome.json", "src/index.ts"];
+  const passing: LinterRunner = async () => ({ ok: true, stdout: "", stderr: "" });
+  const passCheck = await runLinters("/tmp", files, passing);
+  assert.deepEqual(passCheck, ["Linters pass", 1, "ruff: clean, biome: clean"]);
+
+  const failing: LinterRunner = async cmd =>
+    cmd === "ruff"
+      ? { ok: false, stdout: "app.py:1:1: F401 unused\napp.py:2:1: E501 long\n", stderr: "" }
+      : { ok: true, stdout: "", stderr: "" };
+  const failCheck = await runLinters("/tmp", files, failing);
+  assert.deepEqual(failCheck, ["Linters pass", 0, "ruff: 2 issues; biome: clean"]);
+
+  const missing: LinterRunner = async () => {
+    const err = new Error("not found") as NodeJS.ErrnoException;
+    err.code = "ENOENT";
+    throw err;
+  };
+  assert.equal(await runLinters("/tmp", files, missing), null);
+});

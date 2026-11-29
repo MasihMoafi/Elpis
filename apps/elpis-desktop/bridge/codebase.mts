@@ -218,6 +218,7 @@ async function readiness(root: string, files: string[], lines: Map<string, numbe
     .sort((a, b) => b[1] - a[1]);
   const codeCopies = dups.filter(dup => dup.kind === "other" && !dup.files.some(built));
   const clean = await cleanCodeMetrics(root, files);
+  const linterCheck = await runLinters(root, files);
   const pillars: CodebaseReport["pillars"] = [
     [
       "Style and validation",
@@ -227,6 +228,7 @@ async function readiness(root: string, files: string[], lines: Map<string, numbe
           found(LINT_SETTINGS),
           "no linter or formatter settings in Git",
         ),
+        ...(linterCheck ? [linterCheck] : []),
         check(
           "Types are checked",
           [...strict, ...found(/(^|\/)(mypy\.ini|pyrightconfig\.json|Cargo\.toml|go\.mod)$/)],
@@ -467,6 +469,53 @@ async function cleanCodeMetrics(root: string, files: string[]): Promise<CleanCod
   manyArgs.sort((a, b) => b[2] - a[2]);
   const mixedDirs = [...dirStyles.entries()].filter(([, styles]) => styles.size > 1).map(([dir]) => dir);
   return { dupPairs, longFns, manyArgs, commentedCode, mixedDirs };
+}
+
+export type LinterRunner = (cmd: string, args: string[], cwd: string) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
+
+const defaultLinterRunner: LinterRunner = async (cmd, args, cwd) => {
+  try {
+    const { stdout, stderr } = await run(cmd, args, { cwd, timeout: 8_000, maxBuffer: 4 * 1024 * 1024 });
+    return { ok: true, stdout, stderr };
+  } catch (err) {
+    const failure = err as NodeJS.ErrnoException & { stdout?: string; stderr?: string; killed?: boolean };
+    if (failure.code === "ENOENT" || failure.killed) throw err;
+    return { ok: false, stdout: failure.stdout ?? "", stderr: failure.stderr ?? "" };
+  }
+};
+
+/** Runs installed, read-only linters matching the repo's files/configs with a tight timeout. */
+export async function runLinters(root: string, files: string[], runner: LinterRunner = defaultLinterRunner): Promise<Check | null> {
+  const has = (re: RegExp) => files.some(file => re.test(file) && !built(file));
+  const specs: [name: string, cmd: string, args: string[], match: boolean][] = [
+    ["ruff", "ruff", ["check", "--quiet", "--output-format", "concise", "."], has(/\.py$/)],
+    ["biome", "biome", ["check", "--no-errors-on-unmatched", "."], has(/(^|\/)biome\.json$/)],
+    ["oxlint", "oxlint", ["--format", "compact", "."], has(/(^|\/)\.oxlintrc\.json$/)],
+    [
+      "eslint",
+      path.join(root, "node_modules/.bin/eslint"),
+      ["--quiet", "--no-error-on-unmatched-pattern", "."],
+      has(/(^|\/)(\.eslintrc[^/]*|eslint\.config\.[a-z]+)$/),
+    ],
+  ];
+  const passed: string[] = [];
+  const failed: string[] = [];
+  for (const [name, cmd, args, match] of specs) {
+    if (!match) continue;
+    try {
+      const res = await runner(cmd, args, root);
+      if (res.ok) passed.push(`${name}: clean`);
+      else {
+        const count = res.stdout.split("\n").filter(line => line.trim()).length;
+        failed.push(`${name}: ${count ? `${count} issues` : "failed"}`);
+      }
+    } catch {
+      // Linter binary not installed or timed out: skip without false failure.
+    }
+  }
+  if (!passed.length && !failed.length) return null;
+  if (!failed.length) return ["Linters pass", 1, passed.join(", ")];
+  return ["Linters pass", 0, [...failed, ...passed].join("; ")];
 }
 
 /** Keeps this report's checks beside the earlier ones and says what moved since the report before it. */
