@@ -217,6 +217,7 @@ async function readiness(root: string, files: string[], lines: Map<string, numbe
     .filter(([file, count]) => count > LARGE_FILE && !lock(file) && !built(file) && ![".md", ".json", ".html", ".svg", ".csv"].includes(ext(file)))
     .sort((a, b) => b[1] - a[1]);
   const codeCopies = dups.filter(dup => dup.kind === "other" && !dup.files.some(built));
+  const clean = await cleanCodeMetrics(root, files);
   const pillars: CodebaseReport["pillars"] = [
     [
       "Style and validation",
@@ -313,6 +314,42 @@ async function readiness(root: string, files: string[], lines: Map<string, numbe
         codeCopies.length
           ? ["No exact copies of code or data", 0, `${codeCopies.length} sets; the largest: ${codeCopies[0]!.files.slice(0, 2).join(" = ")}`]
           : ["No exact copies of code or data", 1, "no two tracked code or data files are the same"],
+        clean.dupPairs.length
+          ? [
+              `DRY: no duplicate ${DUP_WINDOW}-line code blocks`,
+              0,
+              `${clean.dupPairs.length} file pairs; e.g. ${clean.dupPairs
+                .slice(0, 2)
+                .map(([a, b]) => `${a} ↔ ${b}`)
+                .join(", ")}`,
+            ]
+          : [`DRY: no duplicate ${DUP_WINDOW}-line code blocks`, 1, "no cross-file duplicate code blocks found"],
+        clean.longFns.length
+          ? [
+              `Small functions (under ${LONG_FN_LINES} lines)`,
+              0,
+              `${clean.longFns.length} over the limit; longest: ${clean.longFns
+                .slice(0, 3)
+                .map(([file, name, count]) => `${name} in ${file} (${count})`)
+                .join(", ")}`,
+            ]
+          : [`Small functions (under ${LONG_FN_LINES} lines)`, 1, "no function exceeds the limit"],
+        clean.manyArgs.length
+          ? [
+              `Few function arguments (at most ${MAX_FN_ARGS})`,
+              0,
+              `${clean.manyArgs.length} over the limit; e.g. ${clean.manyArgs
+                .slice(0, 3)
+                .map(([file, name, count]) => `${name} in ${file} (${count})`)
+                .join(", ")}`,
+            ]
+          : [`Few function arguments (at most ${MAX_FN_ARGS})`, 1, "no function takes too many arguments"],
+        clean.commentedCode
+          ? ["No commented-out code", 0, `${clean.commentedCode} commented-out code lines found`]
+          : ["No commented-out code", 1, "no commented-out code blocks found"],
+        clean.mixedDirs.length
+          ? ["Consistent file naming per folder", 0, `mixed styles in ${clean.mixedDirs.slice(0, 3).join(", ")}`]
+          : ["Consistent file naming per folder", 1, "naming is consistent across folders"],
       ],
     ],
     [
@@ -333,6 +370,105 @@ async function readiness(root: string, files: string[], lines: Map<string, numbe
 }
 
 type Stored = { at: string; commit: string; pillars: CodebaseReport["pillars"] };
+const SOURCE_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".rs", ".py", ".go"]);
+const LONG_FN_LINES = 60;
+const MAX_FN_ARGS = 4;
+const DUP_WINDOW = 8;
+
+type CleanCodeSummary = {
+  dupPairs: [string, string][];
+  longFns: [string, string, number][];
+  manyArgs: [string, string, number][];
+  commentedCode: number;
+  mixedDirs: string[];
+};
+
+/** Clean Code checks (DRY blocks, function length/args, commented-out code, naming consistency) on tracked source files. */
+async function cleanCodeMetrics(root: string, files: string[]): Promise<CleanCodeSummary> {
+  const sourceFiles = files.filter(
+    file => !built(file) && !lock(file) && SOURCE_EXTS.has(ext(file)) && !/\.(test|spec)\.[^/]+$/i.test(file),
+  );
+  const blocks = new Map<string, string>();
+  const dupPairSet = new Set<string>();
+  const dupPairs: [string, string][] = [];
+  const longFns: [string, string, number][] = [];
+  const manyArgs: [string, string, number][] = [];
+  const dirStyles = new Map<string, Set<string>>();
+  let commentedCode = 0;
+
+  const fnRe = /^\s*(?:export\s+)?(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:function|fn|def)\s+(\w+)\s*\(([^)]*)\)/;
+  const commentedRe = /^\s*(?:\/\/|#)\s*(?:const|let|var|if|for|while|return|function|fn|def|await|import)\b/;
+
+  let next = 0;
+  const worker = async () => {
+    for (let file = sourceFiles[next++]; file !== undefined; file = sourceFiles[next++]) {
+      const dir = path.dirname(file);
+      const stem = path.basename(file).split(".")[0] ?? "";
+      const style = stem.includes("-") ? "kebab" : stem.includes("_") ? "snake" : /[A-Z]/.test(stem) ? "camel" : "";
+      if (style) {
+        const set = dirStyles.get(dir) ?? new Set<string>();
+        set.add(style);
+        dirStyles.set(dir, set);
+      }
+      let text: string;
+      try {
+        const info = await stat(path.join(root, file));
+        if (!info.isFile() || info.size > MAX_BYTES) continue;
+        text = await readFile(path.join(root, file), "utf8");
+      } catch {
+        continue;
+      }
+      const lines = text.split("\n");
+      const norm = lines.map(line => line.trim().replace(/\s+/g, " "));
+      for (let i = 0; i <= norm.length - DUP_WINDOW; i++) {
+        const win = norm.slice(i, i + DUP_WINDOW);
+        if (win.some(line => line.length < 6 || /^(?:import|use|from)\s/.test(line))) continue;
+        const hash = createHash("md5").update(win.join("\n")).digest("hex");
+        const first = blocks.get(hash);
+        if (!first) blocks.set(hash, file);
+        else if (first !== file) {
+          const key = first < file ? `${first}\0${file}` : `${file}\0${first}`;
+          if (!dupPairSet.has(key)) {
+            dupPairSet.add(key);
+            dupPairs.push([first, file]);
+          }
+        }
+      }
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!;
+        if (commentedRe.test(line)) commentedCode++;
+        const match = fnRe.exec(line);
+        if (!match) continue;
+        const name = match[1]!;
+        const rawArgs = match[2]!.trim();
+        const argc = rawArgs ? rawArgs.split(",").filter(part => part.trim()).length : 0;
+        if (argc > MAX_FN_ARGS) manyArgs.push([file, name, argc]);
+        if (line.includes("{")) {
+          let depth = 0;
+          let end = i;
+          const limit = Math.min(lines.length, i + 400);
+          for (let j = i; j < limit; j++) {
+            for (const ch of lines[j]!) {
+              if (ch === "{") depth++;
+              else if (ch === "}") depth--;
+            }
+            if (j > i && depth <= 0) {
+              end = j;
+              break;
+            }
+          }
+          if (end - i > LONG_FN_LINES) longFns.push([file, name, end - i]);
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 16 }, worker));
+  longFns.sort((a, b) => b[2] - a[2]);
+  manyArgs.sort((a, b) => b[2] - a[2]);
+  const mixedDirs = [...dirStyles.entries()].filter(([, styles]) => styles.size > 1).map(([dir]) => dir);
+  return { dupPairs, longFns, manyArgs, commentedCode, mixedDirs };
+}
+
 /** Keeps this report's checks beside the earlier ones and says what moved since the report before it. */
 async function remember(home: string, root: string, commit: string, pillars: CodebaseReport["pillars"]) {
   const folder = path.join(home, "readiness", createHash("sha256").update(root).digest("hex").slice(0, 16));
