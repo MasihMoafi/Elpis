@@ -55,11 +55,34 @@ export function useConversationView({
     request,
   } = session;
   const { ready, liveError } = runtime,
-    { loadChildren } = children;
+    { loadChildren } = children,
+    { prefetchThread, transcripts } = history;
   const selectedTeamId = selected?.parentThreadId ?? selected?.id;
   useEffect(() => {
     if (ready && selectedTeamId) void loadChildren(selectedTeamId);
   }, [ready, selectedTeamId, loadChildren]);
+  // Warm the top recent chats in the background so switching in the sidebar is instant.
+  useEffect(() => {
+    if (!ready || loading || !threads.length) return;
+    const candidates = threads
+      .filter(thread => !thread.parentThreadId && thread.id !== selected?.id && !transcripts.current.has(thread.id))
+      .slice(0, 6);
+    if (!candidates.length) return;
+    let index = 0;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = () => {
+      if (cancelled || index >= candidates.length) return;
+      const thread = candidates[index++];
+      if (thread && !transcripts.current.has(thread.id)) prefetchThread(thread);
+      timer = setTimeout(next, 250);
+    };
+    timer = setTimeout(next, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [ready, loading, threads, selected?.id, prefetchThread, transcripts]);
   // Chats this app could not subscribe to are refreshed by reading them instead.
   const selectedLiveError = selected ? liveError[selected.id] : undefined;
   useHistoryFallback({ session, selectedLiveError, view, history, conversations });
@@ -75,6 +98,7 @@ export function useConversationView({
     pendingPosition,
     stickToBottom,
     loading,
+    displayedThreadId,
     view,
   });
   useEffect(() => {

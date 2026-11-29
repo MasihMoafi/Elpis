@@ -103,18 +103,36 @@ export function useOpenConversation({
       // Remember which cached items came from the live stream across subsequent reopenings.
       for (const key of shown?.liveKeys ?? []) liveVersions.current.set(key, 0);
       const position = switching ? scrollPositions.current.get(thread.id) : undefined;
-      pendingPosition.current = position && shown ? { id: thread.id, ...position } : null;
+      pendingPosition.current = position ? { id: thread.id, ...position } : null;
       if (switching) stickToBottom.current = position?.atBottom ?? true;
       select(thread);
       setView("chat");
       setSidebar(false);
-      setEntries(shown?.entries ?? []);
-      setDisplayedThreadId(shown ? thread.id : null);
-      setItemCursor(shown?.cursor ?? null);
+      if (shown) {
+        setEntries(shown.entries);
+        setDisplayedThreadId(thread.id);
+        setItemCursor(shown.cursor);
+      } else if (!switching) {
+        setEntries([]);
+        setDisplayedThreadId(null);
+        setItemCursor(null);
+      }
       setLoading(!shown);
       setError("");
       restoreAttachments(thread.id);
       try {
+        // Reuse an in-flight hover/warm prefetch so clicking a hovered chat paints as soon as that read lands.
+        if (!shown && prefetching.current.has(thread.id)) {
+          await prefetching.current.get(thread.id);
+          if (request.current !== id) return;
+          const prefetched = transcripts.current.get(thread.id);
+          if (prefetched) {
+            setEntries(prefetched.entries);
+            setDisplayedThreadId(thread.id);
+            setItemCursor(prefetched.cursor);
+            setLoading(false);
+          }
+        }
         const result = await api<HistoryPage & { thread: Thread }>(historyPath(thread.id));
         if (!Array.isArray(result.data)) throw unreadable("conversations");
         if (!result.thread || result.thread.id !== thread.id) throw unreadable("conversation");
@@ -149,6 +167,9 @@ export function useOpenConversation({
         }
         if (request.current !== id) return;
         if (!shown && !landed) {
+          setEntries([]);
+          setDisplayedThreadId(null);
+          setItemCursor(null);
           if (!retryableSessionError(e)) setError(String(e));
           return;
         }

@@ -135,6 +135,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     conversations,
     runtime,
     selectedRef,
+    displayedThreadIdRef: session.displayedThreadIdRef,
     request,
     tabsRef,
     refreshModels,

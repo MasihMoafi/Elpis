@@ -18,7 +18,13 @@ function textSize(value: unknown, remaining: number): number {
 /** Recently viewed transcripts are an optional accelerator; disk history owns older or oversized chats. */
 export class TranscriptCache {
   private readonly values = new Map<string, { transcript: Transcript; chars: number }>();
+  private readonly maxChats: number;
+  private readonly maxChars: number;
   private chars = 0;
+  constructor(options?: { maxChats?: number; maxChars?: number }) {
+    this.maxChats = options?.maxChats ?? MAX_CHATS;
+    this.maxChars = options?.maxChars ?? MAX_CHARS;
+  }
   has(id: string) {
     return this.values.has(id);
   }
@@ -40,11 +46,11 @@ export class TranscriptCache {
   set(id: string, transcript: Transcript) {
     this.delete(id);
     if (transcript.entries.length > 2000) return;
-    const chars = textSize(transcript.entries, MAX_CHARS);
-    if (chars > MAX_CHARS) return;
+    const chars = textSize(transcript.entries, this.maxChars);
+    if (chars > this.maxChars) return;
     this.values.set(id, { transcript, chars });
     this.chars += chars;
-    while (this.values.size > MAX_CHATS || this.chars > MAX_CHARS) {
+    while (this.values.size > this.maxChats || this.chars > this.maxChars) {
       const oldest = this.values.keys().next().value;
       if (oldest === undefined) break;
       this.delete(oldest);

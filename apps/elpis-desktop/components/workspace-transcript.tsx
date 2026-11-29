@@ -99,6 +99,7 @@ export function WorkspaceTranscript({
 }: Props) {
   const {
     selected,
+    displayedThreadId,
     threads,
     loading,
     busy,
@@ -134,7 +135,8 @@ export function WorkspaceTranscript({
     <div className="chat-scroll-wrap">
       <div
         className="chat-scroll"
-        data-thread={selected?.id ?? ""}
+        data-thread={displayedThreadId ?? ""}
+        data-switching={loading && selected && displayedThreadId && displayedThreadId !== selected.id ? "" : undefined}
         aria-busy={awaitingTeam || undefined}
         ref={scroll}
         onClickCapture={event => {

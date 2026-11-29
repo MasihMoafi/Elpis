@@ -34,6 +34,7 @@ type RuntimeEvents = {
   conversations: ReturnType<typeof useConversationList>;
   history: ReturnType<typeof useTranscriptHistory>;
   selectedRef: Ref<Thread | null>;
+  displayedThreadIdRef: Ref<string | null>;
   request: Ref<number>;
   tabsRef: Ref<ChatTabs>;
   refreshModels: () => Promise<void>;
@@ -63,6 +64,7 @@ export function useRuntimeEvents({
   conversations,
   runtime,
   selectedRef,
+  displayedThreadIdRef,
   request,
   tabsRef,
   refreshModels,
@@ -399,6 +401,7 @@ export function useRuntimeEvents({
           if (!threadId || threadId !== selectedRef.current?.id) return;
           const itemKey = liveEventItemKey(method, params);
           if (itemKey) liveVersions.current.set(itemKey, ++liveRevision.current);
+          if (displayedThreadIdRef.current !== threadId) return;
           setEntries(prev => {
             const merged = mergeLiveItem(prev, method, params, threadId);
             return method === "item/completed" && params.item?.type === "agentMessage"
