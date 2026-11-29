@@ -241,20 +241,36 @@ export function internal_decorate<T>(this: DesktopClient, clientState: ClientSta
   };
 }
 
+const SETTLE_CACHE_MS = 4000;
+const settledWorkingCache = new WeakMap<ClientState, Map<string, { at: number; status: ListedThread["status"] }>>();
+
 /** 3 Nov: after an engine hand-over a chat stayed listed as working with no turn in progress, which hid Edit and
  * Rewind until it was stopped by hand. A chat listed as working counts as working only while a turn is in progress. */
 export async function internal_settleWorking(this: DesktopClient, clientState: ClientState, threads: ListedThread[]) {
+  const now = Date.now();
+  let cache = settledWorkingCache.get(clientState);
+  if (!cache) {
+    cache = new Map();
+    settledWorkingCache.set(clientState, cache);
+  }
   await Promise.all(
     threads
       .filter(thread => thread.status?.type === "active")
       .map(async thread => {
+        const hit = cache.get(thread.id);
+        if (hit && now - hit.at < SETTLE_CACHE_MS) {
+          thread.status = hit.status;
+          return;
+        }
         const page = await internal_rpc(this, clientState, "thread/turns/list", {
           threadId: thread.id,
           limit: 1,
           sortDirection: "desc",
           itemsView: "notLoaded",
         }).catch(() => null);
-        thread.status = settledStatus(thread.status, page?.data);
+        const settled = settledStatus(thread.status, page?.data);
+        cache.set(thread.id, { at: now, status: settled });
+        thread.status = settled;
       }),
   );
 }
