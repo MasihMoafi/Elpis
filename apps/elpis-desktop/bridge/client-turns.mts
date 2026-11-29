@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { archivedSession } from "./client-protocol.mts";
 import { collaborationMode, modeOf, permissionMode, permissionSetting, reviewTarget } from "./client-permissions.mts";
 import { internal_attach, internal_decorate } from "./client-thread-list.mts";
-import { internal_rpc, internal_forkOwned } from "./client-rpc.mts";
+import { internal_browserOptions, internal_rpc, internal_forkOwned } from "./client-rpc.mts";
 import { internal_chatModel } from "./client-context.mts";
 import { internal_current, internal_effort, internal_startTurn } from "./client-rewind.mts";
 import { internal_mutate } from "./client-mutation.mts";
@@ -126,7 +126,11 @@ export async function impl_setServiceTier(this: DesktopClient, clientState: Clie
   return internal_mutate(clientState, id, async () => {
     const thread = await internal_current.call(this, clientState, id);
     if (!thread.desktopAccess.writable) throw new BridgeError("Only this agent's parent can change its speed.", 409);
-    const current = await internal_rpc(this, clientState, "thread/resume", { threadId: id, excludeTurns: true });
+    const current = await internal_rpc(this, clientState, "thread/resume", {
+      threadId: id,
+      excludeTurns: true,
+      ...internal_browserOptions.call(this, clientState, id as string),
+    });
     if (current.modelProvider !== "openai") throw new BridgeError("/fast is available for OpenAI models.", 409);
     const enabled = body.enabled ?? !["fast", "priority"].includes(current.serviceTier as string);
     let fastTier;
@@ -150,7 +154,11 @@ export async function impl_setServiceTier(this: DesktopClient, clientState: Clie
           ).data?.find((turn: { status?: string }) => turn.status === "inProgress")?.id
         : null;
     await internal_rpc(this, clientState, "thread/settings/update", { threadId: id, serviceTier });
-    const applied = await internal_rpc(this, clientState, "thread/resume", { threadId: id, excludeTurns: true });
+    const applied = await internal_rpc(this, clientState, "thread/resume", {
+      threadId: id,
+      excludeTurns: true,
+      ...internal_browserOptions.call(this, clientState, id as string),
+    });
     if (applied.serviceTier !== serviceTier)
       throw new BridgeError("Elpis did not apply the requested speed. Try again.", 409);
     if (turnId) {
@@ -250,7 +258,12 @@ export async function impl_setPermissions(this: DesktopClient, clientState: Clie
         threadId: id,
         ...permissionSetting(mode),
         elpisPermissionSource: "chat",
-      })) ?? (await internal_rpc(this, clientState, "thread/resume", { threadId: id, excludeTurns: true }));
+      })) ??
+      (await internal_rpc(this, clientState, "thread/resume", {
+        threadId: id,
+        excludeTurns: true,
+        ...internal_browserOptions.call(this, clientState, id as string),
+      }));
     const now = modeOf(settings as Parameters<typeof modeOf>[0]);
     if (now !== mode)
       throw new BridgeError(

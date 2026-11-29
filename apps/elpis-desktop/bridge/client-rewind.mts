@@ -13,7 +13,7 @@ import {
 } from "./client-thread-list.mts";
 import { internal_chatModel } from "./client-context.mts";
 import { internal_mutate } from "./client-mutation.mts";
-import { internal_rpc } from "./client-rpc.mts";
+import { internal_browserOptions, internal_rpc } from "./client-rpc.mts";
 import type { DesktopClient } from "./client.mts";
 import type { ClientState } from "./client-state.mts";
 import type { MessageVersions } from "./message-versions.mts";
@@ -352,6 +352,7 @@ export async function impl_resume(this: DesktopClient, clientState: ClientState,
           threadId: id,
           excludeTurns: true,
           initialTurnsPage: { limit: 1, sortDirection: "desc", itemsView: "summary" },
+          ...internal_browserOptions.call(this, clientState, id as string),
         }).catch(() => null));
   clientState.opened = id as string;
   void internal_releaseLeft.call(this, clientState, id);
