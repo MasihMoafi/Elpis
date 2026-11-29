@@ -10,7 +10,6 @@ import json
 import math
 from statistics import NormalDist
 
-
 SOURCE = "https://doi.org/10.1186/s12874-025-02497-2"
 
 

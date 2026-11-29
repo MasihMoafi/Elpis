@@ -4,14 +4,18 @@
 Scope is deliberately narrow: one message, one model, context and tokens. No cost,
 no vendors whose caching behaviour we have not measured, nothing modelled.
 """
-import json, os, statistics as st
+import json
+import os
+import statistics as st
+
 import charts as ch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEAL, GRN, RED, AMB = "#17a398", "#7fc44a", "#c8442c", "#d98026"
 
 def load(n):
-    return json.load(open(os.path.join(HERE, "runs", f"{n}.json")))
+    with open(os.path.join(HERE, "runs", f"{n}.json")) as f:
+        return json.load(f)
 
 def cliffs(run, drop=25):
     o = run["occupancy"]
@@ -21,7 +25,8 @@ def stats(run):
     rem = [100 - x for x in run["occupancy"]]
     inp = [r["i"] for r in run["requests"]]
     out = [r["o"] for r in run["requests"]]
-    cac = sum(r["c"] for r in run["requests"]); tin = sum(inp)
+    cac = sum(r["c"] for r in run["requests"])
+    tin = sum(inp)
     return dict(
         n=len(inp), rem=rem, inp=inp, cached=cac, fresh=tin - cac,
         floor=min(rem), rmed=st.median(rem), rmean=st.mean(rem), sd=st.pstdev(rem),
@@ -218,5 +223,6 @@ html = ("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
         f"<style>{CSS}</style></head><body>\n<div class='wrap'>\n"
         + "\n".join(S) + "\n</div></body></html>\n")
 out = os.path.join(HERE, "dashboard.html")
-open(out, "w").write(html)
+with open(out, "w") as f:
+    f.write(html)
 print(f"wrote {out}  ({len(html):,} bytes, {html.count('<svg')} charts)")

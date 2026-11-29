@@ -1,8 +1,8 @@
 """Read official grades and durable pruning evidence; never invoke a model."""
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -114,7 +114,7 @@ for task in plan['tasks']:
     assert off['prompt_sha256'] == on['prompt_sha256']
     assert off['runtime_controls_sha256'] == on['runtime_controls_sha256']
     assert len(off['argv']) == len(on['argv'])
-    differences = [(a, b) for a, b in zip(off['argv'], on['argv']) if a != b]
+    differences = [(a, b) for a, b in zip(off['argv'], on['argv'], strict=True) if a != b]
     assert differences == [('features.automatic_context_pruning=false',
                             'features.automatic_context_pruning=true')]
     pairs.append({'task': task['name'], 'off_reward': off['reward'], 'on_reward': on['reward'],
@@ -149,7 +149,7 @@ for incident in plan['setup_incidents']:
         setup_usage.append(usage)
 
 output = {'scope': 'three-task feasibility pilot; excluded from confirmatory inference',
-          'generated_at': datetime.now(timezone.utc).isoformat(),
+          'generated_at': datetime.now(UTC).isoformat(),
           'plan_sha256': sha(args.plan),
           'main': plan['main'], 'pruner': plan['pruner'],
           'recorded_arms': sum(r['attempt_recorded'] for r in rows),

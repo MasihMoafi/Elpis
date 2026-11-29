@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { codebaseReport, runLinters, type LinterRunner } from "../bridge/codebase.mts";
+import { codebaseReport, countTopLevelArgs, runLinters, type LinterRunner } from "../bridge/codebase.mts";
 
 function initTempRepo(files: Record<string, string>) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "elpis-codebase-test-"));
@@ -118,4 +118,41 @@ test("runLinters reports pass, findings, and gracefully skips missing binaries",
     throw err;
   };
   assert.equal(await runLinters("/tmp", files, missing), null);
+});
+
+test("Clean Code ignores English prose comments and single destructured options objects", async () => {
+  assert.equal(countTopLevelArgs(""), 0);
+  assert.equal(countTopLevelArgs("{ a, b, c, d, e }: Options"), 1);
+  assert.equal(countTopLevelArgs("opts: Map<string, number>, list: [string, number], cb: (a: number, b: number) => void,"), 3);
+  assert.equal(countTopLevelArgs("a, b, c, d, e"), 5);
+
+  const repo = initTempRepo({
+    "src/clean.ts": [
+      "// for each request we refresh the cache",
+      "// if the bridge is already connected, reuse it",
+      "// while streaming output, keep the viewport pinned",
+      "# let the caller override defaults when needed",
+      "export function configure({ alpha, beta, gamma, delta, epsilon, zeta }: Record<string, string>) {",
+      "  return alpha + beta + gamma + delta + epsilon + zeta;",
+      "}",
+    ].join("\n"),
+    "src/dirty.ts": [
+      "// const deadFlag = true;",
+      "// if (shouldRetry) {",
+      "export function tooWide(a: number, b: number, c: number, d: number, e: number, f: number) {",
+      "  return a + b + c + d + e + f;",
+      "}",
+    ].join("\n"),
+  });
+  try {
+    const report = await codebaseReport(repo.dir, repo.home);
+    const checks = qualityMap(report);
+    const argsCheck = checks.get("Few function arguments (at most 4)");
+    assert.equal(argsCheck?.met, 0);
+    assert.match(argsCheck?.evidence ?? "", /tooWide/);
+    assert.doesNotMatch(argsCheck?.evidence ?? "", /configure/);
+    assert.equal(checks.get("No commented-out code")?.evidence, "2 commented-out code lines found");
+  } finally {
+    repo.cleanup();
+  }
 });

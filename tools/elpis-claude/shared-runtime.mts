@@ -101,9 +101,14 @@ async function retireUnattachedBridge(rt: Runtime, state: BridgeState) {
   return true;
 }
 
-async function ensureBridge(rt: Runtime, bridgeScript: string, identity: CodeIdentity): Promise<{ engine: string; running: string; deferred?: boolean } | undefined> {
+async function ensureBridge(
+  rt: Runtime,
+  bridgeScript: string,
+  identity: CodeIdentity,
+  preProbe?: ReturnType<typeof probe>,
+): Promise<{ engine: string; running: string; deferred?: boolean } | undefined> {
   const state = readJson<BridgeState>(rt.state);
-  const reachable = await probe(rt.sock);
+  const reachable = await (preProbe ?? probe(rt.sock));
   if (state && alive(state.pid, state.token)) {
     if (reachable.ok) {
       const config = differingNames(state, process.env);
@@ -231,8 +236,9 @@ async function handoverBridge(bridgeScript: string) {
       await reapOrphans(rt);
       return;
     }
+    const probePromise = probe(rt.sock);
     identity = codeIdentity(bridgeScript);
-    const reachable = await probe(rt.sock);
+    const reachable = await probePromise;
     if (!reachable.ok) {
       const drain = readJson<Pick<BridgeState, "pid" | "token">>(path.join(rt.dir, "drain.json"));
       if (drain?.pid === state.pid && alive(drain.pid, drain.token)) {
@@ -294,8 +300,9 @@ async function launcherMain(args: string[]) {
   let joined, identity;
   try {
     await selectSuccessorEngine(rt, bridgeScript);
+    const probePromise = probe(rt.sock);
     identity = codeIdentity(bridgeScript);
-    joined = await ensureBridge(rt, bridgeScript, identity);
+    joined = await ensureBridge(rt, bridgeScript, identity, probePromise);
   } finally { release(); }
   // A new credit terminal must bootstrap on the successor. It cannot recover a
   // disconnect during its initial config read, before the TUI reconnect loop starts.

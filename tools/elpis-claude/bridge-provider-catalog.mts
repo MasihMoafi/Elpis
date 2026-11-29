@@ -30,6 +30,7 @@ export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claude
     // The subscriptions Elpis reaches through ACP, each by a model-id prefix. Antigravity (Gemini on
     // the Google sign-in) runs through agy-acp.mts and is offered only when `agy` is installed.
     const AGY_BIN = process.env.AGY_BIN ?? `${HOME}/.local/bin/agy`;
+    const AGY_CATALOG = CATALOG.replace(/catalog\.json$/, "catalog-agy.json");
     const AGENTS: [
         ProviderAgent,
         ...ProviderAgent[]
@@ -41,7 +42,17 @@ export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claude
             env: {}, available: hasCreditKey, catalogFile: CATALOG.replace(/catalog\.json$/, "catalog-openai-credits.json"), limits: async () => [],
         },
         ...(!process.env.ELPIS_NO_AGY && existsSync(AGY_BIN)
-            ? [{ key: "agy", speaker: "Gemini", prefix: "agy/", label: "Antigravity", description: "Antigravity, your Google sign-in", adapter: new URL("./agy-acp.mts", import.meta.url).pathname, env: { AGY_BIN }, catalogFile: CATALOG.replace(/catalog\.json$/, "catalog-agy.json"), limits: () => agyLimitsCached() }]
+            ? [{
+                key: "agy",
+                speaker: "Gemini",
+                prefix: "agy/",
+                label: "Antigravity",
+                description: "Antigravity, your Google sign-in",
+                adapter: new URL("./agy-acp.mts", import.meta.url).pathname,
+                env: { AGY_BIN, AGY_CATALOG_FILE: AGY_CATALOG },
+                catalogFile: AGY_CATALOG,
+                limits: () => agyLimitsCached(),
+            }]
             : []),
     ];
     const agentOf = (model: unknown) => (typeof model === "string" ? AGENTS.find((a) => model.startsWith(a.prefix)) : undefined);

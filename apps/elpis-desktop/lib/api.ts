@@ -461,5 +461,19 @@ export const chatProvider = (
   provider: string | null | undefined,
   main: string | null | undefined,
 ) => subscriptionOf(model)?.id ?? (provider || main || "openai");
+const AGY_EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh|max)$/i;
+
+/** Strips legacy trailing effort suffixes from `agy/` model IDs so older chats map to their grouped family entry. */
+export const agyFamilyModel = (model: string) =>
+  model.startsWith("agy/") ? model.replace(AGY_EFFORT_SUFFIX, "") : model;
+
+export const findCatalogModel = (models: Model[], model: string | null | undefined) => {
+  if (!model) return undefined;
+  return (
+    models.find(item => item.model === model) ??
+    (model.startsWith("agy/") ? models.find(item => item.model === agyFamilyModel(model)) : undefined)
+  );
+};
+
 export const effortsOf = (model: string | null | undefined, models: Model[]) =>
-  models.find(item => item.model === model)?.supportedReasoningEfforts?.map(item => item.reasoningEffort) ?? [];
+  findCatalogModel(models, model)?.supportedReasoningEfforts?.map(item => item.reasoningEffort) ?? [];

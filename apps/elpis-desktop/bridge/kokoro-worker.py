@@ -1,9 +1,13 @@
 """Read aloud's local voice (Kokoro, the af_heart voice Masih chose). One JSON request per line on stdin:
 {"id": ..., "text": ..., "out": "/path.wav"}; one JSON reply per line on stdout: {"id": ..., "ok": true} or an error."""
-import json, os, sys
+import json
+import os
+import sys
 
 try:
-    import kokoro_onnx, onnxruntime, soundfile
+    import kokoro_onnx
+    import onnxruntime
+    import soundfile
 
     if "CUDAExecutionProvider" not in onnxruntime.get_available_providers():
         raise RuntimeError("CUDA is unavailable")

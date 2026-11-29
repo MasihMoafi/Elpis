@@ -147,18 +147,16 @@ async function internal_turnIdsFrom(this: DesktopClient, clientState: ClientStat
   return at < 0 ? [fromTurnId] : ids.slice(at);
 }
 
+export type ForkableThread = {
+  id: string;
+  model?: unknown;
+  modelProvider?: unknown;
+  name?: string | null | undefined;
+  preview?: string | null | undefined;
+};
+
 /** An archived copy of the whole chat, under the same name; its ID. */
-async function internal_keepVersion(
-  this: DesktopClient,
-  clientState: ClientState,
-  thread: {
-    id: string;
-    model?: unknown;
-    modelProvider?: unknown;
-    name?: string | null | undefined;
-    preview?: string | null | undefined;
-  },
-) {
+async function internal_keepVersion(this: DesktopClient, clientState: ClientState, thread: ForkableThread) {
   const fork = await internal_rpc(this, clientState, "thread/fork", {
     threadId: thread.id,
     ...(thread.model ? { model: thread.model } : {}),

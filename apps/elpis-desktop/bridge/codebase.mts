@@ -385,6 +385,73 @@ type CleanCodeSummary = {
   mixedDirs: string[];
 };
 
+/** Matches commented-out code rather than English prose starting with words like `for`, `if`, or `while`. */
+const COMMENTED_CODE_RE = new RegExp(
+  [
+    String.raw`^\s*(?:\/\/|#)\s*(?:`,
+    String.raw`(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?:=|:(?!\s))`,
+    String.raw`|(?:if|for|while)\s*\(`,
+    String.raw`|(?:async\s+)?(?:function|fn|def)\s+[A-Za-z_$][\w$]*\s*\(`,
+    String.raw`|return\s+(?:[{[\]()]|null\b|true\b|false\b|[^;\n]*;)`,
+    String.raw`|import\s+(?:\{|[A-Za-z_$][\w$]*\s+from\b)`,
+    String.raw`|from\s+["'][^"']+["']\s+import\b`,
+    String.raw`|await\s+[A-Za-z_$][\w$.]*\s*\(`,
+    String.raw`)`,
+  ].join(""),
+);
+
+/** Counts top-level parameters in a signature string without splitting inside nested braces/brackets/generics. */
+export function countTopLevelArgs(rawArgs: string): number {
+  const trimmed = rawArgs.trim();
+  if (!trimmed) return 0;
+  let count = 0;
+  let depth = 0;
+  let hasToken = false;
+  let quote: string | null = null;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]!;
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+    if (ch === "(" || ch === "{" || ch === "[" || ch === "<") {
+      depth++;
+      hasToken = true;
+    } else if (ch === ")" || ch === "}" || ch === "]" || (ch === ">" && trimmed[i - 1] !== "=")) {
+      if (depth > 0) depth--;
+    } else if (ch === "," && depth === 0) {
+      if (hasToken) count++;
+      hasToken = false;
+    } else if (!/\s/.test(ch)) {
+      hasToken = true;
+    }
+  }
+  return hasToken ? count + 1 : count;
+}
+
+/** Allocation-free 64-bit dual FNV-1a digest over `DUP_WINDOW` normalized lines. */
+function windowDigest(norm: string[], start: number): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let offset = 0; offset < DUP_WINDOW; offset++) {
+    const line = norm[start + offset]!;
+    for (let i = 0; i < line.length; i++) {
+      const code = line.charCodeAt(i);
+      h1 = Math.imul(h1 ^ code, 0x01000193);
+      h2 = Math.imul(h2 ^ ((code << 5) | offset), 0x85ebca6b);
+    }
+    h1 = Math.imul(h1 ^ 10, 0x01000193);
+    h2 = Math.imul(h2 ^ (offset + 1), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+
 /** Clean Code checks (DRY blocks, function length/args, commented-out code, naming consistency) on tracked source files. */
 async function cleanCodeMetrics(root: string, files: string[]): Promise<CleanCodeSummary> {
   const sourceFiles = files.filter(
@@ -399,7 +466,6 @@ async function cleanCodeMetrics(root: string, files: string[]): Promise<CleanCod
   let commentedCode = 0;
 
   const fnRe = /^\s*(?:export\s+)?(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:function|fn|def)\s+(\w+)\s*\(([^)]*)\)/;
-  const commentedRe = /^\s*(?:\/\/|#)\s*(?:const|let|var|if|for|while|return|function|fn|def|await|import)\b/;
 
   let next = 0;
   const worker = async () => {
@@ -421,11 +487,18 @@ async function cleanCodeMetrics(root: string, files: string[]): Promise<CleanCod
         continue;
       }
       const lines = text.split("\n");
-      const norm = lines.map(line => line.trim().replace(/\s+/g, " "));
-      for (let i = 0; i <= norm.length - DUP_WINDOW; i++) {
-        const win = norm.slice(i, i + DUP_WINDOW);
-        if (win.some(line => line.length < 6 || /^(?:import|use|from)\s/.test(line))) continue;
-        const hash = createHash("md5").update(win.join("\n")).digest("hex");
+      const norm = new Array<string>(lines.length);
+      let run = 0;
+      for (let i = 0; i < lines.length; i++) {
+        const cleaned = lines[i]!.trim().replace(/\s+/g, " ");
+        norm[i] = cleaned;
+        if (cleaned.length < 6 || /^(?:import|use|from)\s/.test(cleaned)) {
+          run = 0;
+          continue;
+        }
+        run++;
+        if (run < DUP_WINDOW) continue;
+        const hash = windowDigest(norm, i - DUP_WINDOW + 1);
         const first = blocks.get(hash);
         if (!first) blocks.set(hash, file);
         else if (first !== file) {
@@ -438,12 +511,11 @@ async function cleanCodeMetrics(root: string, files: string[]): Promise<CleanCod
       }
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i]!;
-        if (commentedRe.test(line)) commentedCode++;
+        if (COMMENTED_CODE_RE.test(line)) commentedCode++;
         const match = fnRe.exec(line);
         if (!match) continue;
         const name = match[1]!;
-        const rawArgs = match[2]!.trim();
-        const argc = rawArgs ? rawArgs.split(",").filter(part => part.trim()).length : 0;
+        const argc = countTopLevelArgs(match[2]!);
         if (argc > MAX_FN_ARGS) manyArgs.push([file, name, argc]);
         if (line.includes("{")) {
           let depth = 0;

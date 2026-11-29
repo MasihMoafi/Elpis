@@ -12,25 +12,25 @@ Extracts and calculates canonical evaluation metrics:
 """
 import argparse
 import collections
+import contextlib
 import datetime
 import json
-import math
 import os
 import statistics as st
 import sys
-from typing import Dict, List, Any, Optional, Tuple
+from typing import Any
 
 PRUNE_PREFIX = "elpis.context-prune.v1:"
 
-def extract_rollout_metrics(path: str, system: str = "elpis") -> Dict[str, Any]:
+def extract_rollout_metrics(path: str, system: str = "elpis") -> dict[str, Any]:
     """Parse a rollout JSONL transcript and extract comprehensive context metrics."""
     if not os.path.exists(path):
         raise FileNotFoundError(f"Rollout transcript not found: {path}")
 
-    requests: List[Dict[str, int]] = []
-    occupancy_pcts: List[float] = []
-    used_context_tokens: List[int] = []
-    timestamps: List[str] = []
+    requests: list[dict[str, int]] = []
+    occupancy_pcts: list[float] = []
+    used_context_tokens: list[int] = []
+    timestamps: list[str] = []
     tool_counter = collections.Counter()
     
     compactions = 0
@@ -62,10 +62,8 @@ def extract_rollout_metrics(path: str, system: str = "elpis") -> Dict[str, Any]:
                 msg = payload.get("message") or ""
                 if msg.startswith(PRUNE_PREFIX):
                     prune_checkpoints += 1
-                    try:
+                    with contextlib.suppress(ValueError):
                         prune_saved_reported = max(prune_saved_reported, int(msg[len(PRUNE_PREFIX):]))
-                    except ValueError:
-                        pass
                 else:
                     compactions += 1
                 continue
@@ -193,7 +191,7 @@ def extract_rollout_metrics(path: str, system: str = "elpis") -> Dict[str, Any]:
         "remaining_trajectory": remaining_pcts
     }
 
-def compare_rollouts(elpis_path: str, codex_path: str) -> Dict[str, Any]:
+def compare_rollouts(elpis_path: str, codex_path: str) -> dict[str, Any]:
     """Perform a paired comparative context analysis between Elpis and Codex runs."""
     m_elpis = extract_rollout_metrics(elpis_path, system="elpis")
     m_codex = extract_rollout_metrics(codex_path, system="codex")
@@ -221,7 +219,7 @@ def compare_rollouts(elpis_path: str, codex_path: str) -> Dict[str, Any]:
         }
     }
 
-def format_terminal_comparison(cmp_data: Dict[str, Any]) -> str:
+def format_terminal_comparison(cmp_data: dict[str, Any]) -> str:
     e = cmp_data["elpis"]
     c = cmp_data["codex"]
     diff = cmp_data["comparison"]
@@ -252,7 +250,7 @@ def format_terminal_comparison(cmp_data: Dict[str, Any]) -> str:
     ]
     return "\n".join(lines)
 
-def format_markdown_table(cmp_data: Dict[str, Any]) -> str:
+def format_markdown_table(cmp_data: dict[str, Any]) -> str:
     e = cmp_data["elpis"]
     c = cmp_data["codex"]
     diff = cmp_data["comparison"]

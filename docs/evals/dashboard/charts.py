@@ -2,8 +2,11 @@
 with no network, and a chart that needs a CDN is a chart that renders blank."""
 import statistics as st
 
+
 def q(v, p):
-    v = sorted(v); k = (len(v) - 1) * p; f = int(k)
+    v = sorted(v)
+    k = (len(v) - 1) * p
+    f = int(k)
     return v[f] if f + 1 >= len(v) else v[f] + (v[f + 1] - v[f]) * (k - f)
 
 def fmt(n):
@@ -30,9 +33,10 @@ def occupancy_lines(series, w=1020, h=360, trigger=30, mark_compactions=True, sa
     """series: list of (label, occupancy[], low_colour, compaction_steps[])"""
     pt, pr, pb, pl = 28, 24, 40, 56
     iw, ih = w - pl - pr, h - pt - pb
-    Y = lambda p: pt + ih * (1 - min(p, 100) / 100)
+    def Y(p):
+        return pt + ih * (1 - min(p, 100) / 100)
     o = ['<defs>']
-    for i, (lab, occ, low, comps) in enumerate(series):
+    for i, (_lab, _occ, low, _comps) in enumerate(series):
         o.append(pressure_gradient(f"g{i}", Y(0), Y(100), low))
     o.append(f'<linearGradient id="gband" gradientUnits="userSpaceOnUse" x1="0" y1="{Y(0):.1f}" x2="0" y2="{Y(trigger):.1f}">'
              '<stop offset="0" stop-color="#17a398" stop-opacity=".15"/><stop offset="1" stop-color="#17a398" stop-opacity=".02"/></linearGradient></defs>')
@@ -43,12 +47,13 @@ def occupancy_lines(series, w=1020, h=360, trigger=30, mark_compactions=True, sa
         o.append(f'<text x="{pl-10}" y="{y+4:.1f}" class="ax" text-anchor="end">{p}%</text>')
     o.append(f'<line x1="{pl}" y1="{Y(trigger):.1f}" x2="{pl+iw}" y2="{Y(trigger):.1f}" class="trig"/>')
     o.append(f'<text x="{pl+8}" y="{Y(trigger)-8:.1f}" class="trigmark">pruning threshold — {trigger}% used</text>')
-    for i, (lab, occ, low, comps) in enumerate(series):
+    for i, (_lab, occ, _low, comps) in enumerate(series):
         n = len(occ)
         step = max(1, n // (sample or n))
         pts = occ[::step]
         m = len(pts)
-        X = lambda j: pl + iw * (j / (m - 1)) if m > 1 else pl
+        def X(j, m=m):
+            return pl + iw * (j / (m - 1)) if m > 1 else pl
         d = " ".join(("M" if j == 0 else "L") + f"{X(j):.1f},{Y(v):.1f}" for j, v in enumerate(pts))
         o.append(f'<path d="{d}" fill="none" stroke="url(#g{i})" stroke-width="{2.4 if m<200 else 1.3}" '
                  f'stroke-linejoin="round" opacity="{1 if m<200 else .92}"/>')
@@ -65,9 +70,10 @@ def remaining_lines(series, w=1020, h=380, trigger=70, floor=65, marks=True):
     runs the other way: teal at the top, red at the floor."""
     pt, pr, pb, pl = 30, 26, 42, 58
     iw, ih = w - pl - pr, h - pt - pb
-    Y = lambda p: pt + ih * (1 - min(max(p, 0), 100) / 100)
+    def Y(p):
+        return pt + ih * (1 - min(max(p, 0), 100) / 100)
     o = ['<defs>']
-    for i, (lab, rem, low, comps) in enumerate(series):
+    for i, (_lab, _rem, low, _comps) in enumerate(series):
         # reversed: offset 0 of the ramp (teal) sits at 100% remaining
         o.append(pressure_gradient(f"r{i}", Y(100), Y(0), low))
     o.append(f'<linearGradient id="rband" gradientUnits="userSpaceOnUse" x1="0" y1="{Y(100):.1f}" x2="0" y2="{Y(trigger):.1f}">'
@@ -84,10 +90,12 @@ def remaining_lines(series, w=1020, h=380, trigger=70, floor=65, marks=True):
     o.append(f'<text x="{pl+iw-6}" y="{Y(floor)+16:.1f}" class="anno" fill="#c8442c" text-anchor="end">your floor — {floor}% remaining</text>')
     for i, (lab, rem, low, comps) in enumerate(series):
         n = len(rem)
-        X = lambda j: pl + iw * (j / (n - 1)) if n > 1 else pl
+        def X(j, n=n):
+            return pl + iw * (j / (n - 1)) if n > 1 else pl
         d = " ".join(("M" if j == 0 else "L") + f"{X(j):.1f},{Y(v):.1f}" for j, v in enumerate(rem))
         o.append(f'<path d="{d}" fill="none" stroke="url(#r{i})" stroke-width="2.4" stroke-linejoin="round"/>')
-        lo = min(rem); li = rem.index(lo)
+        lo = min(rem)
+        li = rem.index(lo)
         o.append(f'<circle cx="{X(li):.1f}" cy="{Y(lo):.1f}" r="4" fill="{"#c8442c" if lo<floor else low}"/>')
         o.append(f'<text x="{X(li)+8:.1f}" y="{Y(lo)+4:.1f}" class="anno" fill="{"#c8442c" if lo<floor else low}">{lab} floor {lo:.1f}%</text>')
         if marks:
@@ -104,8 +112,10 @@ def box(groups, w=1020, h=300, unit="%", vmax=None, fmtf=None):
     pt, pr, pb, pl = 22, 90, 46, 168
     iw, ih = w - pl - pr, h - pt - pb
     vmax = vmax or max(max(v) for _, v, _ in groups) * 1.06
-    X = lambda v: pl + iw * v / vmax
-    gap = ih / len(groups); bh = min(gap * 0.44, 30)
+    def X(v):
+        return pl + iw * v / vmax
+    gap = ih / len(groups)
+    bh = min(gap * 0.44, 30)
     o = []
     for gx in range(0, int(vmax) + 1, max(1, int(vmax // 5))):
         o.append(f'<line x1="{X(gx):.1f}" y1="{pt}" x2="{X(gx):.1f}" y2="{pt+ih:.1f}" class="grid"/>')
@@ -140,11 +150,13 @@ def grouped(cats, series, w=1020, h=330, fmtf=None, log=False):
         yv = vmax * f
         o.append(f'<line x1="{pl}" y1="{Y(yv):.1f}" x2="{pl+iw}" y2="{Y(yv):.1f}" class="grid"/>')
         o.append(f'<text x="{pl-9}" y="{Y(yv)+4:.1f}" class="ax" text-anchor="end">{fmtf(yv)}</text>')
-    cw = iw / len(cats); bw = cw * 0.74 / len(series)
+    cw = iw / len(cats)
+    bw = cw * 0.74 / len(series)
     for ci, c in enumerate(cats):
         for si, (nm, vals, col) in enumerate(series):
             x = pl + ci * cw + cw * 0.13 + si * bw
-            yv = Y(vals[ci]); hh = pt + ih - yv
+            yv = Y(vals[ci])
+            hh = pt + ih - yv
             o.append(f'<rect x="{x:.1f}" y="{yv:.1f}" width="{bw*0.86:.1f}" height="{max(hh,1):.1f}" rx="3" fill="{col}"><title>{nm} · {c}: {fmtf(vals[ci])}</title></rect>')
             o.append(f'<text x="{x+bw*0.43:.1f}" y="{yv-6:.1f}" class="ax" text-anchor="middle">{fmtf(vals[ci])}</text>')
         o.append(f'<text x="{pl+ci*cw+cw/2:.1f}" y="{pt+ih+20:.1f}" class="blab" text-anchor="middle">{c}</text>')
@@ -156,7 +168,8 @@ def hbars(rows, w=1020, h=None, pl=250, fmtf=None, vmax=None):
     pt, pr, pb = 16, 96, 20
     iw, ih = w - pl - pr, h - pt - pb
     vmax = vmax or max(v for _, v, _ in rows) * 1.05 or 1
-    gap = ih / len(rows); bh = min(gap * 0.6, 24)
+    gap = ih / len(rows)
+    bh = min(gap * 0.6, 24)
     o = []
     for i, (lab, val, col) in enumerate(rows):
         y = pt + i * gap + (gap - bh) / 2
@@ -191,10 +204,14 @@ def curve(points, w=1020, h=300, xlab="", ylab="", marks=(), col="#17a398", ref=
     """points: [(x,y)] ; ref: (y, label) horizontal reference line"""
     pt, pr, pb, pl = 26, 30, 46, 66
     iw, ih = w - pl - pr, h - pt - pb
-    xs = [p[0] for p in points]; ys = [p[1] for p in points]
-    x0, x1 = min(xs), max(xs); y0, y1 = 0, max(ys + ([ref[0]] if ref else [])) * 1.14
-    X = lambda v: pl + iw * (v - x0) / max(x1 - x0, 1e-9)
-    Y = lambda v: pt + ih * (1 - v / max(y1, 1e-9))
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    x0, x1 = min(xs), max(xs)
+    y1 = max(ys + ([ref[0]] if ref else [])) * 1.14
+    def X(v):
+        return pl + iw * (v - x0) / max(x1 - x0, 1e-9)
+    def Y(v):
+        return pt + ih * (1 - v / max(y1, 1e-9))
     o = []
     for f in (0, .25, .5, .75, 1):
         o.append(f'<line x1="{pl}" y1="{Y(y1*f):.1f}" x2="{pl+iw}" y2="{Y(y1*f):.1f}" class="grid"/>')

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Build the maintained technical article and its local evidence links."""
-from pathlib import Path
-import re
 import hashlib
+import re
 import shutil
 import subprocess
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / 'website'
@@ -25,8 +25,10 @@ def main():
     ]
     # Since 5 Nov (b1bbd7381) the website holds the only copy of most media and evidence; copy only what docs/ still has.
     def bring(name, folder):
-        if (ROOT / name).exists(): shutil.copyfile(ROOT / name, folder / Path(name).name)
-        elif not (folder / Path(name).name).exists(): raise SystemExit(f'{name}: in neither docs/ nor {folder.relative_to(ROOT)}')
+        if (ROOT / name).exists():
+            shutil.copyfile(ROOT / name, folder / Path(name).name)
+        elif not (folder / Path(name).name).exists():
+            raise SystemExit(f'{name}: in neither docs/ nor {folder.relative_to(ROOT)}')
     for name in local_docs:
         bring(name, evidence)
     source = (SITE / 'technical.md').read_text()

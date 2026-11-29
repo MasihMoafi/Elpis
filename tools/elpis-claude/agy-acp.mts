@@ -11,7 +11,7 @@
 // only explicit Bypass passes --dangerously-skip-permissions. Plan mode uses --mode plan.
 import { spawn, execFile } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { readFile, writeFile, mkdtemp } from "node:fs/promises";
@@ -35,9 +35,11 @@ type AgyEvent = {
 };
 type PromptContent = { type: string; text?: string; data?: string; uri?: string; mimeType?: string };
 type PromptResult = { stopReason: string; usage?: { inputTokens: number; outputTokens: number; cachedReadTokens: number; cachedWriteTokens: number; totalTokens: number } };
+type ElpisMeta = { catalogOnly?: boolean; initialModel?: string; initialMode?: string; initialEffort?: string | null };
+type ProcSpec = { rawModel: string; rawEffort: string | null; concreteModel: string; effort: string | null; mode: string };
 type Session = {
-  id: string; cwd: string; model: string; mode: string; conversationId: string | null | undefined;
-  proc: ChildProcessWithoutNullStreams | null; flags?: string; gate?: { path: string; close: () => void };
+  id: string; cwd: string; model: string; effort: string | null; mode: string; conversationId: string | null | undefined;
+  proc: ChildProcessWithoutNullStreams | null; procSpec?: ProcSpec; gate?: { path: string; close: () => void };
   imageDir?: string; instructions: string | null; instructionsSent: boolean; pendingSteers: string[];
   initWaiters: ((conversationId: string | null | undefined) => void)[];
   turn: { resolve: (result: PromptResult) => void; reject: (reason: unknown) => void; cancelled: boolean;
@@ -45,11 +47,11 @@ type Session = {
 };
 type RequestParams = {
   sessionId?: string; cwd?: string; configId?: string; value?: string; modeId?: string; prompt?: PromptContent[];
-  _meta?: { systemPrompt?: { append?: string } };
+  _meta?: { systemPrompt?: { append?: string }; elpis?: ElpisMeta };
 };
 type ClientMessage = { id?: string | number; method?: string; params?: RequestParams; error?: unknown; result?: PermissionReply };
 type PermissionReply = { outcome?: { outcome?: string; optionId?: string } };
-type Model = { value: string; name: string; description: string };
+type Model = { value: string; name: string; description: string; efforts?: string[]; defaultEffort?: string | null };
 
 const AGY = process.env.AGY_BIN ?? `${process.env.HOME}/.local/bin/agy`;
 const DEFAULT_MODEL = process.env.AGY_DEFAULT_MODEL ?? "gemini-3.8-flash-medium";
@@ -67,11 +69,17 @@ const request = (method: string, params: object) => new Promise<PermissionReply 
 // The tools Elpis asks about: commands and file edits; reading and searching run unasked.
 const GATED_TOOLS = "run_command|send_command_input|write_to_file|replace_file_content|multi_replace_file_content|sed_file|notebook_edit|notebook_execution";
 const HOOKS_DIR = join(process.env.ELPIS_HOME || join(process.env.HOME as string, ".elpis-next"), "elpis-claude", "agy-approvals");
+let hooksWritten = false;
 function writeHooks() {
+  if (hooksWritten) return;
   mkdirSync(join(HOOKS_DIR, ".agents"), { recursive: true });
   const gate = fileURLToPath(new URL("./agy-gate.mts", import.meta.url));
   const hook = { command: `"${process.execPath}" "${gate}"`, timeout: 86400 };
-  writeFileSync(join(HOOKS_DIR, ".agents", "hooks.json"), JSON.stringify({ "elpis-approvals": { PreToolUse: [{ matcher: GATED_TOOLS, hooks: [hook] }] } }, null, 1));
+  writeFileSync(
+    join(HOOKS_DIR, ".agents", "hooks.json"),
+    JSON.stringify({ "elpis-approvals": { PreToolUse: [{ matcher: GATED_TOOLS, hooks: [hook] }] } }, null, 1),
+  );
+  hooksWritten = true;
 }
 // One socket per session: the hook sends the tool call, Elpis's answer goes back.
 function approvalSocket(s: Session) {
@@ -96,27 +104,221 @@ function approvalSocket(s: Session) {
   return { path, close: () => { server.close(); try { rmSync(path, { force: true }); } catch {} } };
 }
 
+const EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const EFFORT_SUFFIX = /-(minimal|low|medium|high|xhigh|max)$/i;
+const EFFORT_NAME_SUFFIX = /\s+(?:\((Minimal|Low|Medium|High|XHigh|Max)\)|(Minimal|Low|Medium|High|XHigh|Max))$/i;
+const EFFORT_LABELS: Record<string, string> = {
+  minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max",
+};
+const AGY_DESC = "Antigravity, your Google sign-in";
+const CATALOG_TTL_MS = 86_400_000;
+
+let familyVariants = new Map<string, Map<string, string>>();
+let familyDefaults = new Map<string, string>();
+let legacyAlias = new Map<string, { family: string; effort: string }>();
 let modelList: Promise<Model[]> | null = null;
-function models() {
+let catalogFromDisk = false;
+
+function rankEffort(effort: string) {
+  const idx = EFFORT_ORDER.indexOf(effort as (typeof EFFORT_ORDER)[number]);
+  return idx >= 0 ? idx : 99;
+}
+
+function buildGroupedModels(rawList: Model[]): Model[] {
+  const byBase = new Map<string, { effort: string; raw: Model }[]>();
+  for (const raw of rawList) {
+    const match = EFFORT_SUFFIX.exec(raw.value);
+    if (!match) continue;
+    const base = raw.value.slice(0, match.index);
+    const effort = match[1]!.toLowerCase();
+    const list = byBase.get(base) ?? [];
+    list.push({ effort, raw });
+    byBase.set(base, list);
+  }
+  const nextFamilies = new Map<string, Map<string, string>>();
+  const nextDefaults = new Map<string, string>();
+  const nextLegacy = new Map<string, { family: string; effort: string }>();
+  const emitted = new Set<string>();
+  const grouped: Model[] = [];
+  for (const raw of rawList) {
+    const match = EFFORT_SUFFIX.exec(raw.value);
+    const base = match ? raw.value.slice(0, match.index) : null;
+    const variants = base ? byBase.get(base) : undefined;
+    if (base && variants && new Set(variants.map((v) => v.effort)).size >= 2) {
+      if (emitted.has(base)) continue;
+      emitted.add(base);
+      const variantMap = new Map<string, string>();
+      const efforts: string[] = [];
+      for (const item of [...variants].sort((a, b) => rankEffort(a.effort) - rankEffort(b.effort))) {
+        if (!variantMap.has(item.effort)) {
+          variantMap.set(item.effort, item.raw.value);
+          efforts.push(item.effort);
+        }
+        nextLegacy.set(item.raw.value, { family: base, effort: item.effort });
+      }
+      const def = efforts.includes("medium") ? "medium" : efforts[0]!;
+      nextFamilies.set(base, variantMap);
+      nextDefaults.set(base, def);
+      const cleanName = raw.name.replace(EFFORT_NAME_SUFFIX, "").trim() || raw.name;
+      grouped.push({ value: base, name: cleanName, description: raw.description || AGY_DESC, efforts, defaultEffort: def });
+    } else {
+      grouped.push({ ...raw, efforts: [], defaultEffort: null });
+    }
+  }
+  familyVariants = nextFamilies;
+  familyDefaults = nextDefaults;
+  legacyAlias = nextLegacy;
+  return grouped;
+}
+
+function hydrateFromDiskCatalog(): Model[] | null {
+  const file = process.env.AGY_CATALOG_FILE;
+  if (!file) return null;
+  try {
+    const saved = JSON.parse(readFileSync(file, "utf8")) as {
+      at?: number;
+      models?: { value: string; name: string; description?: string }[];
+      efforts?: Record<string, { levels?: { reasoningEffort: string }[]; current?: string | null }>;
+    };
+    if (!saved?.models?.length || typeof saved.at !== "number" || Date.now() - saved.at > CATALOG_TTL_MS) return null;
+    const effortsMap = saved.efforts ?? {};
+    const flatCounts = new Map<string, number>();
+    if (!Object.keys(effortsMap).length) {
+      for (const m of saved.models) {
+        const match = EFFORT_SUFFIX.exec(m.value);
+        if (!match) continue;
+        const base = m.value.slice(0, match.index);
+        const next = (flatCounts.get(base) ?? 0) + 1;
+        if (next >= 2) return null;
+        flatCounts.set(base, next);
+      }
+    }
+    const nextFamilies = new Map<string, Map<string, string>>();
+    const nextDefaults = new Map<string, string>();
+    const nextLegacy = new Map<string, { family: string; effort: string }>();
+    const hydrated: Model[] = saved.models.map((m) => {
+      const entry = effortsMap[m.value];
+      const levels = (entry?.levels ?? []).map((l) => l.reasoningEffort).filter(Boolean);
+      if (levels.length >= 2) {
+        const variantMap = new Map<string, string>();
+        for (const lvl of levels) {
+          const rawId = `${m.value}-${lvl}`;
+          variantMap.set(lvl, rawId);
+          nextLegacy.set(rawId, { family: m.value, effort: lvl });
+        }
+        const def = entry?.current && levels.includes(entry.current) ? entry.current : (levels.includes("medium") ? "medium" : levels[0]!);
+        nextFamilies.set(m.value, variantMap);
+        nextDefaults.set(m.value, def);
+        return { value: m.value, name: m.name, description: m.description ?? AGY_DESC, efforts: levels, defaultEffort: def };
+      }
+      return { value: m.value, name: m.name, description: m.description ?? AGY_DESC, efforts: [], defaultEffort: null };
+    });
+    familyVariants = nextFamilies;
+    familyDefaults = nextDefaults;
+    legacyAlias = nextLegacy;
+    catalogFromDisk = true;
+    return hydrated;
+  } catch {
+    return null;
+  }
+}
+
+function models(forceLive = false) {
+  if (forceLive && catalogFromDisk) {
+    modelList = null;
+    catalogFromDisk = false;
+  }
+  if (!forceLive && !modelList) {
+    const cached = hydrateFromDiskCatalog();
+    if (cached) {
+      modelList = Promise.resolve(cached);
+      return modelList;
+    }
+  }
   // `agy models` prints "id<TAB>name" lines (and a progress line without a tab).
   modelList ??= new Promise<Model[]>((resolve) => execFile(AGY, ["models"], { timeout: 60_000 }, (err, out) => {
     if (err) process.stderr.write(`agy models: ${err.message}\n`);
-    const list = String(out ?? "").split("\n").map((l) => l.split("\t")).filter((p): p is [string, string] => p.length === 2 && Boolean(p[0]?.trim()))
-      .map(([value, name]) => ({ value: value.trim(), name: name.trim(), description: "Antigravity, your Google sign-in" }));
+    const rawList = String(out ?? "").split("\n").map((l) => l.split("\t"))
+      .filter((p): p is [string, string] => p.length === 2 && Boolean(p[0]?.trim()))
+      .map(([value, name]) => ({ value: value.trim(), name: name.trim(), description: AGY_DESC }));
+    const list = buildGroupedModels(rawList);
     if (!list.length) modelList = null;
+    catalogFromDisk = false;
     resolve(list);
   }));
   return modelList;
 }
-// Antigravity's ids carry the effort (gemini-3.8-flash-high); a bare family id, as a delegating
-// agent may write it, takes its medium version, else the first one listed.
-async function resolveModel(value: string) {
-  const list = await models();
-  if (list.some((m) => m.value === value)) return value;
-  const family = list.filter((m) => m.value.startsWith(`${value}-`));
-  return (family.find((m) => m.value === `${value}-medium`) ?? family[0])?.value ?? value;
+
+function resolveSelection(modelId: string, requestedEffort: string | null) {
+  const variants = familyVariants.get(modelId);
+  if (variants) {
+    const eff = requestedEffort && variants.has(requestedEffort)
+      ? requestedEffort
+      : (familyDefaults.get(modelId) ?? variants.keys().next().value ?? null);
+    return { concreteModel: (eff && variants.get(eff)) ?? modelId, effort: eff };
+  }
+  const alias = legacyAlias.get(modelId);
+  if (alias) {
+    const famVariants = familyVariants.get(alias.family);
+    const eff = requestedEffort && famVariants?.has(requestedEffort) ? requestedEffort : alias.effort;
+    return { concreteModel: famVariants?.get(eff) ?? modelId, effort: eff };
+  }
+  return { concreteModel: modelId, effort: requestedEffort || null };
 }
-const configOptions = async (s: Session) => [{ id: "model", name: "Model", type: "select", currentValue: s.model, options: await models() }];
+
+function matchesProcSpec(s: Session) {
+  if (!s.procSpec || s.procSpec.mode !== s.mode) return false;
+  const target = resolveSelection(s.model, s.effort);
+  if (s.procSpec.concreteModel === target.concreteModel && s.procSpec.effort === target.effort) return true;
+  return s.procSpec.rawModel === s.model && s.procSpec.rawEffort === s.effort;
+}
+
+async function resolveModelInput(value: string, currentEffort: string | null) {
+  const list = await models();
+  if (list.some((m) => m.value === value)) {
+    const entry = list.find((m) => m.value === value);
+    const efforts = entry?.efforts ?? [];
+    const nextEffort = efforts.length
+      ? (currentEffort && efforts.includes(currentEffort) ? currentEffort : (entry?.defaultEffort ?? efforts[0]!))
+      : null;
+    return { model: value, effort: nextEffort };
+  }
+  const alias = legacyAlias.get(value);
+  if (alias) return { model: alias.family, effort: alias.effort };
+  const family = list.filter((m) => m.value.startsWith(`${value}-`));
+  const matched = (family.find((m) => m.value === `${value}-medium`) ?? family[0])?.value ?? value;
+  return { model: matched, effort: currentEffort };
+}
+
+async function configOptions(s: Session) {
+  const list = await models();
+  const alias = legacyAlias.get(s.model);
+  const currentId = alias?.family ?? s.model;
+  const entry = list.find((m) => m.value === currentId);
+  const efforts = entry?.efforts ?? [];
+  const rawEffort = s.effort ?? alias?.effort ?? null;
+  const currentEffort = efforts.length
+    ? (rawEffort && efforts.includes(rawEffort) ? rawEffort : (entry?.defaultEffort ?? efforts[0]!))
+    : null;
+  const options: object[] = [{
+    id: "model",
+    name: "Model",
+    type: "select",
+    currentValue: entry?.value ?? s.model,
+    options: list.map(({ value, name, description }) => ({ value, name, description })),
+  }];
+  if (efforts.length) {
+    options.push({
+      id: "effort",
+      name: "Reasoning effort",
+      category: "thought_level",
+      type: "select",
+      currentValue: currentEffort,
+      options: efforts.map((value) => ({ value, name: EFFORT_LABELS[value] ?? value })),
+    });
+  }
+  return options;
+}
 
 // Smallest one-hunk diff (common head and tail kept as context) in Claude Code's structuredPatch form.
 function patch(oldText: string, newText: string) {
@@ -156,7 +358,9 @@ function describe(tool: AgyTool): { name: string; input: ToolParameters; title: 
 const sessions = new Map<string, Session>();
 
 function startProcess(s: Session) {
-  const args = ["--input-format", "stream-json", "--output-format", "stream-json", "--model", s.model];
+  const target = resolveSelection(s.model, s.effort);
+  const args = ["--input-format", "stream-json", "--output-format", "stream-json", "--model", target.concreteModel];
+  if (target.effort) args.push("--effort", target.effort);
   if (s.mode === "bypassPermissions") args.push("--dangerously-skip-permissions");
   if (s.mode === "plan") args.push("--mode", "plan");
   if (s.conversationId) args.push("--conversation", s.conversationId);
@@ -166,7 +370,14 @@ function startProcess(s: Session) {
   args.push("--print=");
   const env = gated ? { ...process.env, ELPIS_AGY_GATE: (s.gate as { path: string }).path, ELPIS_AGY_CWD: s.cwd, ELPIS_AGY_HOOKS: HOOKS_DIR } : process.env;
   const proc = trackWorker(spawn(AGY, args, { cwd: s.cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] }));
-  s.proc = proc; s.flags = `${s.model}|${s.mode}`;
+  s.proc = proc;
+  s.procSpec = {
+    rawModel: s.model,
+    rawEffort: s.effort,
+    concreteModel: target.concreteModel,
+    effort: target.effort,
+    mode: s.mode,
+  };
   let buf = "";
   proc.stdout.on("data", (d) => {
     if (s.proc !== proc) return;
@@ -276,27 +487,77 @@ async function handle(msg: ClientMessage) {
     case "session/new":
     case "session/load": {
       const id = (msg.method === "session/load" ? p.sessionId : randomUUID()) as string;
-      const sess: Session = sessions.get(id) ?? { id, cwd: p.cwd ?? process.cwd(), model: DEFAULT_MODEL, mode: "default", conversationId: msg.method === "session/load" ? id : null, proc: null, turn: null, pendingSteers: [], initWaiters: [], instructions: null, instructionsSent: msg.method === "session/load" };
+      const elpisMeta = p._meta?.elpis;
+      const sess: Session = sessions.get(id) ?? {
+        id,
+        cwd: p.cwd ?? process.cwd(),
+        model: DEFAULT_MODEL,
+        effort: null,
+        mode: "default",
+        conversationId: msg.method === "session/load" ? id : null,
+        proc: null,
+        turn: null,
+        pendingSteers: [],
+        initWaiters: [],
+        instructions: null,
+        instructionsSent: msg.method === "session/load",
+      };
       sess.cwd = p.cwd ?? sess.cwd;
+      if (elpisMeta?.initialModel) sess.model = elpisMeta.initialModel;
+      if (elpisMeta?.initialMode) sess.mode = elpisMeta.initialMode;
+      if (elpisMeta?.initialEffort !== undefined) sess.effort = elpisMeta.initialEffort ?? null;
       const instructions = p._meta?.systemPrompt?.append;
       if (typeof instructions === "string" && instructions !== sess.instructions) {
         sess.instructions = instructions;
         sess.instructionsSent = false;
       }
       sessions.set(id, sess);
-      // The Antigravity conversation id is the ACP session id, so the bridge can reload it later.
+      const modes = {
+        currentModeId: sess.mode,
+        availableModes: [
+          { id: "default", name: "Default" },
+          { id: "plan", name: "Plan" },
+          { id: "bypassPermissions", name: "Bypass permissions" },
+        ],
+      };
       if (msg.method === "session/new") {
-        const conv = await startProcess(sess);
+        if (elpisMeta?.catalogOnly) {
+          await models(true);
+          return { sessionId: id, configOptions: await configOptions(sess), modes };
+        }
+        // Hydrate from AGY_CATALOG_FILE if fresh so startProcess() sees family variants immediately,
+        // otherwise run `agy models` alongside `startProcess()` so cold startup pays one wait, not two.
+        hydrateFromDiskCatalog();
+        const [conv] = await Promise.all([startProcess(sess), models()]);
         if (!conv) throw { code: -32603, message: "Antigravity did not start (is `agy` installed and signed in?)" };
         sessions.delete(id); sess.id = conv; sessions.set(conv, sess);
-        return { sessionId: conv, configOptions: await configOptions(sess), modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "plan", name: "Plan" }, { id: "bypassPermissions", name: "Bypass permissions" }] } };
+        return {
+          sessionId: conv,
+          configOptions: await configOptions(sess),
+          modes,
+          _meta: {
+            elpisApplied: {
+              model: elpisMeta?.initialModel ?? null,
+              mode: sess.mode,
+              effort: sess.effort,
+            },
+          },
+        };
       }
       return { configOptions: await configOptions(sess) };
     }
     case "session/set_config_option":
       if (!s) throw { code: -32602, message: "unknown session" };
-      if (p.configId === "model") s.model = await resolveModel(p.value as string);
-      else throw { code: -32602, message: `Antigravity has no ${p.configId} option` };
+      if (p.configId === "model") {
+        const resolved = await resolveModelInput(p.value as string, s.effort);
+        s.model = resolved.model;
+        s.effort = resolved.effort;
+      } else if (p.configId === "effort") {
+        const val = typeof p.value === "string" ? p.value.trim() : "";
+        s.effort = val || null;
+      } else {
+        throw { code: -32602, message: `Antigravity has no ${p.configId} option` };
+      }
       return { configOptions: await configOptions(s) };
     case "session/set_mode":
       if (!s) throw { code: -32602, message: "unknown session" };
@@ -305,7 +566,13 @@ async function handle(msg: ClientMessage) {
     case "session/prompt": {
       if (!s) throw { code: -32602, message: "unknown session" };
       if (s.turn) throw { code: -32603, message: "a turn is already running" };
-      if (s.proc && s.flags !== `${s.model}|${s.mode}`) { const old = s.proc; s.proc = null; if (old.pid) void endGroup(old.pid); else old.kill("SIGTERM"); }
+      hydrateFromDiskCatalog();
+      if (s.proc && !matchesProcSpec(s)) {
+        const old = s.proc;
+        s.proc = null;
+        if (old.pid) void endGroup(old.pid);
+        else old.kill("SIGTERM");
+      }
       if (!s.proc) await startProcess(s);
       if (!s.proc) throw { code: -32603, message: "Antigravity did not start" };
       const text = await promptText(s, p.prompt);

@@ -4,15 +4,15 @@ import argparse
 import json
 import os
 import sys
-from typing import Dict, List, Any, Optional
+from typing import Any
 
 PRUNE_PREFIX = "elpis.context-prune.v1:"
 EPOCH_PREFIX = "[elpis.context-prune.epoch"
 
-def parse_rollout_for_cache(path: str, split_by_turn: bool = True) -> Dict[str, Any]:
+def parse_rollout_for_cache(path: str, split_by_turn: bool = True) -> dict[str, Any]:
     """Parse rollout JSONL and extract token counts, cache metrics, and epoch checkpoints."""
-    turns: List[Dict[str, Any]] = []
-    all_requests: List[Dict[str, Any]] = []
+    turns: list[dict[str, Any]] = []
+    all_requests: list[dict[str, Any]] = []
     
     current_turn = {
         "turn_index": 1,
@@ -146,7 +146,7 @@ def parse_rollout_for_cache(path: str, split_by_turn: bool = True) -> Dict[str, 
         "turns": turns
     }
 
-def verify_cache_persistence(rollout_data: Dict[str, Any], thresholds: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def verify_cache_persistence(rollout_data: dict[str, Any], thresholds: dict[str, Any] | None = None) -> dict[str, Any]:
     """Verify cache invariants and score rollout against thresholds."""
     if thresholds is None:
         thresholds = {
@@ -250,7 +250,8 @@ def main():
     thresholds = None
     if os.path.exists(args.scenario):
         try:
-            sc_data = json.load(open(args.scenario))
+            with open(args.scenario) as f:
+                sc_data = json.load(f)
             thresholds = sc_data.get("acceptance_thresholds")
         except Exception:
             pass

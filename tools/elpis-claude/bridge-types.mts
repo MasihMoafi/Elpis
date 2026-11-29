@@ -76,7 +76,12 @@ export type EffortLevels = { levels: { reasoningEffort: string; description: str
 export type Catalog = { at?: number; models?: { value: string; name: string }[]; efforts?: Record<string, EffortLevels>; fallback?: EffortLevels; modes?: string[] | null };
 export type CatalogResult = { models: { value: string; name: string; description?: string }[]; efforts: Record<string, EffortLevels>; fallback: EffortLevels; modes: string[] | null };
 export type AcpOption = { id: string; currentValue?: unknown; options?: unknown; [key: string]: unknown };
-export type AcpSession = { sessionId: string; configOptions?: AcpOption[] | null; modes?: { availableModes?: { id: string }[] } | null };
+export type AcpSession = {
+  sessionId: string;
+  configOptions?: AcpOption[] | null;
+  modes?: { availableModes?: { id: string }[]; currentModeId?: string } | null;
+  _meta?: { elpisApplied?: { model?: string | null; mode?: string | null; effort?: string | null } } | null;
+};
 export type AcpResponses = {
   "session/new": AcpSession;
   "session/fork": { sessionId: string };

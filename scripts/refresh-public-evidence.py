@@ -77,7 +77,7 @@ def chart(rows, title, caption, name):
                                "xtick.color": "#b9b8b0", "ytick.color": "#e5e4dc"})
     fig, axes = plt.subplots(1, 2, figsize=(12, 5.5), sharey=True, facecolor="#111214")
     for ax, metric, color, heading in zip(axes, ["cost", "tokens"], ["#e7a33b", "#ebd56e"],
-                                        ["Estimated cost change", "Total token change"]):
+                                        ["Estimated cost change", "Total token change"], strict=True):
         ax.set_facecolor("#111214")
         values = [r[metric]["change_percent"] for r in rows]
         ax.barh(range(len(rows)), values, color=color, height=.5)

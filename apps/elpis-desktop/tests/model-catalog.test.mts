@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { agyFamilyModel, effortsOf } from '../lib/api.ts';
 import { modelCatalogSnapshot, refreshModelCatalog, subscribeModelCatalog } from '../lib/model-catalog.ts';
 
 // The one live model list every desktop model menu reads (lib/model-catalog.ts).
@@ -47,4 +48,26 @@ test('a failed refresh tries again by itself and recovers; a newer refresh repla
   await new Promise(resolve => setTimeout(resolve, 80));
   assert.equal(stale, 1, 'a newer refresh cancelled the pending retry');
   assert.deepEqual(slugs(), ['gpt-6.1-luna']);
+});
+
+test('effortsOf resolves grouped agy/ families and legacy effort-suffixed agy/ model IDs', () => {
+  const catalog = [
+    {
+      id: 'agy/gemini-4-neon',
+      model: 'agy/gemini-4-neon',
+      displayName: 'Gemini 4 Neon',
+      supportedReasoningEfforts: [
+        { reasoningEffort: 'low' },
+        { reasoningEffort: 'medium' },
+        { reasoningEffort: 'high' },
+        { reasoningEffort: 'xhigh' },
+      ],
+    },
+    { id: 'gpt-6.1-sol', model: 'gpt-6.1-sol', displayName: 'GPT Sol', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] },
+  ];
+  assert.equal(agyFamilyModel('agy/gemini-4-neon-high'), 'agy/gemini-4-neon');
+  assert.equal(agyFamilyModel('gpt-6.1-sol'), 'gpt-6.1-sol');
+  assert.deepEqual(effortsOf('agy/gemini-4-neon', catalog), ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(effortsOf('agy/gemini-4-neon-high', catalog), ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(effortsOf('gpt-6.1-sol', catalog), ['high']);
 });
