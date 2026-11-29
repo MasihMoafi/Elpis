@@ -100,6 +100,7 @@ export function useOpenConversation({
       const historyRevision = liveRevision.current;
       let unread = false;
       const shown = transcripts.current.get(thread.id);
+      let hasShown = !!shown;
       // Remember which cached items came from the live stream across subsequent reopenings.
       for (const key of shown?.liveKeys ?? []) liveVersions.current.set(key, 0);
       const position = switching ? scrollPositions.current.get(thread.id) : undefined;
@@ -127,6 +128,7 @@ export function useOpenConversation({
           if (request.current !== id) return;
           const prefetched = transcripts.current.get(thread.id);
           if (prefetched) {
+            hasShown = true;
             setEntries(prefetched.entries);
             setDisplayedThreadId(thread.id);
             setItemCursor(prefetched.cursor);
@@ -144,7 +146,7 @@ export function useOpenConversation({
         select(remember(result.thread));
         const recovered = result.thread.desktopAccess?.mode === "unavailable";
         if (recovered) liveVersions.current.clear();
-        applyHistoryPage(thread.id, result, historyRevision, !recovered && switching && !!shown);
+        applyHistoryPage(thread.id, result, historyRevision, !recovered && switching && hasShown);
         setDisplayedThreadId(thread.id);
         if (recovered) {
           setActiveTurns(previous => without(previous, thread.id));
@@ -159,14 +161,15 @@ export function useOpenConversation({
         // on screen from its saved copy stays as it is; only a chat with nothing to show reports the failure.
         // The hover's early read may have landed while this one failed: show its copy instead of an error.
         await prefetching.current.get(thread.id);
-        const landed = !shown && request.current === id ? transcripts.current.get(thread.id) : undefined;
+        const landed = !hasShown && request.current === id ? transcripts.current.get(thread.id) : undefined;
         if (landed) {
+          hasShown = true;
           setEntries(previous => mergeHistoryWithLive(previous, landed.entries, liveKeysAfter(historyRevision)));
           setItemCursor(landed.cursor);
           setDisplayedThreadId(thread.id);
         }
         if (request.current !== id) return;
-        if (!shown && !landed) {
+        if (!hasShown) {
           setEntries([]);
           setDisplayedThreadId(null);
           setItemCursor(null);
@@ -189,7 +192,7 @@ export function useOpenConversation({
         if (unread || live.thread?.canAcceptDirectInput === false) {
           const again = await api<HistoryPage>(historyPath(thread.id));
           if (request.current === id && Array.isArray(again.data)) {
-            applyHistoryPage(thread.id, again, historyRevision, switching && !!shown);
+            applyHistoryPage(thread.id, again, historyRevision, switching && hasShown);
             setDisplayedThreadId(thread.id);
           }
         }
