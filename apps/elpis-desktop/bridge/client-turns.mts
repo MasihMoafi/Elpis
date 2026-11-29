@@ -268,10 +268,34 @@ export async function impl_setFolder(this: DesktopClient, clientState: ClientSta
   }
   return internal_mutate(clientState, id, async () => {
     await internal_current.call(this, clientState, id);
-    await internal_rpc(this, clientState, "thread/settings/update", { threadId: id, cwd });
-    const { thread: now } = await internal_rpc(this, clientState, "thread/read", { threadId: id, includeTurns: false });
-    if (now?.cwd !== cwd) throw new BridgeError(`Elpis did not move this chat to ${cwd}.`, 409);
-    return { cwd };
+    let resolveApplied!: (value: unknown) => void;
+    const applied = new Promise(resolve => {
+      resolveApplied = resolve;
+    });
+    const waiters = clientState.settingsWaiters.get(id) ?? new Set();
+    waiters.add(resolveApplied);
+    clientState.settingsWaiters.set(id, waiters);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await internal_rpc(this, clientState, "thread/settings/update", { threadId: id, cwd });
+      // The engine applies Op::ThreadSettings asynchronously and emits ThreadSettingsUpdated once flushed.
+      await Promise.race([
+        applied,
+        new Promise(resolve => {
+          timer = setTimeout(resolve, clientState.settingsConfirmMs, null);
+        }),
+      ]);
+      const { thread: now } = await internal_rpc(this, clientState, "thread/read", {
+        threadId: id,
+        includeTurns: false,
+      });
+      if (now?.cwd !== cwd) throw new BridgeError(`Elpis did not move this chat to ${cwd}.`, 409);
+      return { cwd };
+    } finally {
+      clearTimeout(timer);
+      waiters.delete(resolveApplied);
+      if (!waiters.size) clientState.settingsWaiters.delete(id);
+    }
   });
 }
 
