@@ -5,7 +5,7 @@ export type Attachment =
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 /** What the one "Add files or photos" chooser shows: pictures, PDFs and text. */
 export const ATTACHMENT_ACCEPT =
-  "image/png,image/jpeg,image/webp,image/gif,application/pdf,application/zip,.zip,text/*,.txt,.md,.csv,.json,.yaml,.yml,.toml,.log,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.rs,.sh,.sql";
+  "image/png,image/jpeg,image/webp,image/gif,application/pdf,application/zip,.zip,.xlsx,.docx,.pptx,.ods,.odt,text/*,.txt,.md,.csv,.json,.yaml,.yml,.toml,.log,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.rs,.sh,.sql";
 const PREFIX = "elpis-attachments-v1:";
 const MiB = 1024 * 1024;
 /** What one message carries, the same numbers as bridge/attachments.mts (a test compares them).
@@ -245,7 +245,11 @@ export async function attachmentFromFile(
     });
     return validatedAttachment(result.attachment);
   }
-  if (file.type === "application/zip" || file.type === "application/x-zip-compressed" || /\.zip$/i.test(file.name)) {
+  if (
+    file.type === "application/zip" ||
+    file.type === "application/x-zip-compressed" ||
+    /\.(zip|xlsx|docx|pptx|ods|odt)$/i.test(file.name)
+  ) {
     if (!extract) throw Error("Zip files can\u2019t be unpacked here.");
     const result = await extract({
       name: file.name,
