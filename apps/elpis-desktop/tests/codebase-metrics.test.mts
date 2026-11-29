@@ -39,7 +39,12 @@ test("Clean Code metrics pass on a clean repo and ignore test files", async () =
   const repo = initTempRepo({
     "src/alpha-one.ts": "export function add(a: number, b: number) {\n  return a + b;\n}\n",
     "src/beta-two.ts": "export function mul(a: number, b: number) {\n  return a * b;\n}\n",
-    "src/noisy.test.ts": "// const ignored = 1;\nexport function tooMany(a: number, b: number, c: number, d: number, e: number) {\n  return a + b + c + d + e;\n}\n",
+    "src/noisy.test.ts": [
+      "// const ignored = 1;",
+      "export function tooMany(a: number, b: number, c: number, d: number, e: number) {",
+      "  return a + b + c + d + e;",
+      "}",
+    ].join("\n"),
   });
   try {
     const report = await codebaseReport(repo.dir, repo.home);
@@ -67,8 +72,17 @@ test("Clean Code metrics flag duplicate blocks, long functions, too many args, c
   ].join("\n");
   const longBody = Array.from({ length: 65 }, (_, i) => `  const v${i} = ${i};`).join("\n");
   const repo = initTempRepo({
-    "src/first-file.ts": `// const stale = 42;\nexport function buildOne(input: string) {\n${dupBlock}\n}\nexport function giant(x: number) {\n${longBody}\n  return x;\n}\n`,
-    "src/second_file.ts": `export function buildTwo(input: string) {\n${dupBlock}\n}\nexport function wide(a: number, b: number, c: number, d: number, e: number) {\n  return a + b + c + d + e;\n}\n`,
+    "src/first-file.ts": [
+      "// const stale = 42;",
+      `export function buildOne(input: string) {\n${dupBlock}\n}`,
+      `export function giant(x: number) {\n${longBody}\n  return x;\n}`,
+    ].join("\n"),
+    "src/second_file.ts": [
+      `export function buildTwo(input: string) {\n${dupBlock}\n}`,
+      "export function wide(a: number, b: number, c: number, d: number, e: number) {",
+      "  return a + b + c + d + e;",
+      "}",
+    ].join("\n"),
   });
   try {
     const report = await codebaseReport(repo.dir, repo.home);
