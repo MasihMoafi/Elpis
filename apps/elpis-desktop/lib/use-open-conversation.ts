@@ -121,17 +121,6 @@ export function useOpenConversation({
       setLoading(!shown);
       setError("");
       restoreAttachments(thread.id);
-      // Start `/threads/:id/resume` in parallel only when this chat is already cached/shown;
-      // cold uncached opens inspect history first so unavailable/missing-source chats never call `/resume`.
-      const turnRevision = turnRevisions.current[thread.id];
-      const modeRevision = modeRevisions.current[thread.id];
-      const resumePromise =
-        shown && thread.desktopAccess?.mode !== "unavailable"
-          ? api<Live>(`/threads/${encodeURIComponent(thread.id)}/resume`, {}).then(
-              live => ({ ok: true as const, live }),
-              error => ({ ok: false as const, error }),
-            )
-          : null;
       try {
         // Reuse an in-flight hover/warm prefetch so clicking a hovered chat paints as soon as that read lands.
         if (!shown && prefetching.current.has(thread.id)) {
@@ -191,32 +180,23 @@ export function useOpenConversation({
         if (request.current === id) setLoading(false);
       }
       // Follow it live in this app: subscribe, and learn the turn it is running now.
-      const resumed = resumePromise
-        ? await resumePromise
-        : await api<Live>(`/threads/${encodeURIComponent(thread.id)}/resume`, {}).then(
-            live => ({ ok: true as const, live }),
-            error => ({ ok: false as const, error }),
-          );
-      if (request.current !== id) return;
-      if (!resumed.ok) {
-        setLiveError(prev => ({ ...prev, [thread.id]: errorText(resumed.error) }));
-        return;
-      }
-      const { live } = resumed;
-      if (live.thread?.id !== thread.id) return;
-      rememberFollowing(thread.id, live);
-      if (modeRevisions.current[thread.id] === modeRevision) rememberModes(thread.id, live);
-      if (turnRevisions.current[thread.id] === turnRevision) reconcileLiveThread(thread.id, live);
-      if (unread || live.thread?.canAcceptDirectInput === false) {
-        try {
+      try {
+        const turnRevision = turnRevisions.current[thread.id],
+          modeRevision = modeRevisions.current[thread.id];
+        const live = await api<Live>(`/threads/${encodeURIComponent(thread.id)}/resume`, {});
+        if (request.current !== id || live.thread?.id !== thread.id) return;
+        rememberFollowing(thread.id, live);
+        if (modeRevisions.current[thread.id] === modeRevision) rememberModes(thread.id, live);
+        if (turnRevisions.current[thread.id] === turnRevision) reconcileLiveThread(thread.id, live);
+        if (unread || live.thread?.canAcceptDirectInput === false) {
           const again = await api<HistoryPage>(historyPath(thread.id));
           if (request.current === id && Array.isArray(again.data)) {
             applyHistoryPage(thread.id, again, historyRevision, switching && hasShown);
             setDisplayedThreadId(thread.id);
           }
-        } catch (e) {
-          if (request.current === id) setLiveError(prev => ({ ...prev, [thread.id]: errorText(e) }));
         }
+      } catch (e) {
+        if (request.current === id) setLiveError(prev => ({ ...prev, [thread.id]: errorText(e) }));
       }
     },
     [
