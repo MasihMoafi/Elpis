@@ -33,7 +33,7 @@ export function createProviderCatalog({ readJson, ensureAcp, releaseAcp, catalog
   const isFresh = (agent: ProviderAgent, saved: Catalog | null | undefined) => {
     if (!saved?.models?.length || typeof saved.at !== "number" || now() - saved.at > CATALOG_TTL_MS) return false;
     if (agent.key === "openai-credits" && saved.models.some((m) => !(saved.efforts?.[m.value]?.levels?.length))) return false;
-    if (agent.key === "agy" && !Object.keys(saved.efforts ?? {}).length && hasUngroupedAgyFamilies(saved.models)) return false;
+    if (agent.key === "agy" && hasUngroupedAgyFamilies(saved.models)) return false;
     return true;
   };
   // Each agent's models and each model's effort levels (Claude's Haiku has none; Antigravity
@@ -90,7 +90,11 @@ export function createProviderCatalog({ readJson, ensureAcp, releaseAcp, catalog
     try {
       a = await ensureAcp(agent);
       a.discovering++;
-      const s = await a.call("session/new", { cwd: process.cwd(), mcpServers: [], _meta: { elpis: { catalogOnly: true } } });
+      const s = await a.call("session/new", {
+        cwd: process.cwd(),
+        mcpServers: [],
+        ...(agent.key === "agy" ? { _meta: { elpis: { catalogOnly: true } } } : {}),
+      });
       sessionId = s.sessionId;
       const opt = (opts: AcpOption[] | null | undefined, id: string) => (opts ?? []).find((o) => o.id === id);
       const values = (option: AcpOption | undefined) => {

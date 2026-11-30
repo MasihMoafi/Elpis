@@ -121,17 +121,17 @@ export function useOpenConversation({
       setLoading(!shown);
       setError("");
       restoreAttachments(thread.id);
-      // Start `/threads/:id/resume` at click time in parallel with history loading instead of
-      // waiting sequentially for history first; keep history display & recovered guard first.
+      // Start `/threads/:id/resume` in parallel only when this chat is already cached/shown;
+      // cold uncached opens inspect history first so unavailable/missing-source chats never call `/resume`.
       const turnRevision = turnRevisions.current[thread.id];
       const modeRevision = modeRevisions.current[thread.id];
       const resumePromise =
-        thread.desktopAccess?.mode === "unavailable"
-          ? null
-          : api<Live>(`/threads/${encodeURIComponent(thread.id)}/resume`, {}).then(
+        shown && thread.desktopAccess?.mode !== "unavailable"
+          ? api<Live>(`/threads/${encodeURIComponent(thread.id)}/resume`, {}).then(
               live => ({ ok: true as const, live }),
               error => ({ ok: false as const, error }),
-            );
+            )
+          : null;
       try {
         // Reuse an in-flight hover/warm prefetch so clicking a hovered chat paints as soon as that read lands.
         if (!shown && prefetching.current.has(thread.id)) {

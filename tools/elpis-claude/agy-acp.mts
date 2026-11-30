@@ -183,15 +183,13 @@ function hydrateFromDiskCatalog(): Model[] | null {
     if (!saved?.models?.length || typeof saved.at !== "number" || Date.now() - saved.at > CATALOG_TTL_MS) return null;
     const effortsMap = saved.efforts ?? {};
     const flatCounts = new Map<string, number>();
-    if (!Object.keys(effortsMap).length) {
-      for (const m of saved.models) {
-        const match = EFFORT_SUFFIX.exec(m.value);
-        if (!match) continue;
-        const base = m.value.slice(0, match.index);
-        const next = (flatCounts.get(base) ?? 0) + 1;
-        if (next >= 2) return null;
-        flatCounts.set(base, next);
-      }
+    for (const m of saved.models) {
+      const match = EFFORT_SUFFIX.exec(m.value);
+      if (!match) continue;
+      const base = m.value.slice(0, match.index);
+      const next = (flatCounts.get(base) ?? 0) + 1;
+      if (next >= 2) return null;
+      flatCounts.set(base, next);
     }
     const nextFamilies = new Map<string, Map<string, string>>();
     const nextDefaults = new Map<string, string>();

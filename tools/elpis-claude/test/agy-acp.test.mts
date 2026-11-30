@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createProviderCatalog } from "../bridge-catalog.mts";
+import { recoveredProviderActiveTurn } from "../claude-turn-record.mts";
 
 const AGY_ACP = fileURLToPath(new URL("../agy-acp.mts", import.meta.url));
 
@@ -198,7 +199,7 @@ test("agy-acp uses fresh AGY_CATALOG_FILE without calling agy models", async (t)
   assert.ok(spawns[0]!.argv.includes("gemini-4-neon-high"), "concrete variant resolved synchronously from disk cache");
 });
 
-test("bridge-catalog invalidates ungrouped multi-variant catalog-agy.json and refreshes efforts", async () => {
+test("bridge-catalog invalidates ungrouped multi-variant catalog-agy.json even with partial efforts", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "elpis-cat-stale-"));
   const catalogFile = path.join(dir, "catalog-agy.json");
   try {
@@ -208,7 +209,7 @@ test("bridge-catalog invalidates ungrouped multi-variant catalog-agy.json and re
         { value: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
         { value: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
       ],
-      efforts: {},
+      efforts: { "gemini-4-neon-low": { levels: [], current: null } },
       modes: ["default"],
     }));
     const calls: string[] = [];
@@ -255,4 +256,43 @@ test("bridge-catalog invalidates ungrouped multi-variant catalog-agy.json and re
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("recoveredProviderActiveTurn restores interrupted non-Claude turns from checkpointed items", () => {
+  const savedReply = recoveredProviderActiveTurn(
+    {
+      agent: "agy",
+      active: {
+        turnId: "t1",
+        startedAt: 100,
+        startedAtMs: 100_000,
+        pid: 999999,
+        userItems: [{ type: "userMessage", id: "u1", content: [{ type: "text", text: "hi" }] }],
+        items: [{ type: "agentMessage", id: "a1", text: "Working answer" }],
+      },
+    },
+    () => false,
+    125,
+  );
+  assert.equal(savedReply?.id, "t1");
+  assert.equal(savedReply?.status, "completed");
+  assert.deepEqual(savedReply?.items.map((i) => i.id), ["u1", "a1"]);
+
+  const partial = recoveredProviderActiveTurn(
+    {
+      agent: "agy",
+      active: {
+        turnId: "t2",
+        startedAt: 200,
+        pid: 999999,
+        userItems: [{ type: "userMessage", id: "u2", content: [{ type: "text", text: "prompt only" }] }],
+      },
+    },
+    () => false,
+    210,
+  );
+  assert.equal(partial?.status, "interrupted");
+  assert.deepEqual(partial?.items.map((i) => i.id), ["u2"]);
+  assert.equal(recoveredProviderActiveTurn({ agent: "agy", active: { turnId: "t3", startedAt: 1, pid: 123 } }, () => true, 2), null);
+  assert.equal(recoveredProviderActiveTurn({ agent: "claude", active: { turnId: "t4", startedAt: 1, pid: 999 } }, () => false, 2), null);
 });

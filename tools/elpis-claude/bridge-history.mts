@@ -1,4 +1,6 @@
 import { isPromptInput,plainCommand } from "./bridge-transcript.mts";
+import { recoveredProviderActiveTurn } from "./claude-turn-record.mts";
+import { processAlive } from "./bridge-thread-list.mts";
 import { wireObject } from "./bridge-wire.mts";
 import type { EngineCall,BridgeResponses,RequestId,BridgeClient,BridgeError,BridgeMessage,EngineThread,ForkLink,HistoryOptions,HistoryRequest,ProviderOwner,ProviderTurn,ResumeResult,Store,ThreadRequest,TranscriptItem,TranscriptTurn,TurnPage,ItemPage,ItemRow } from "./bridge-types.mts";
 
@@ -23,8 +25,11 @@ type Dependencies = {
 /** Merge native and provider history without losing pagination or fork ancestry. */
 export function createProviderHistory({ forkParent, engineCall, resumeResults, activeTurns, childIds, storedChildren, threadSeen, providerOwners, forwarded, ws, toTui, storeChain, loadStore, textOf, log }: Dependencies) {
   function claudeTurnsOf(store: Store, threadId: string, depth = 0): TranscriptTurn[] {
-    const own = store[threadId]?.turns ?? [];
-    const link = forkParent.get(threadId) ?? store[threadId]?.forkOf;
+    const saved = store[threadId];
+    const own = [...(saved?.turns ?? [])];
+    const orphan = !activeTurns.has(threadId) ? recoveredProviderActiveTurn(saved, processAlive, Math.floor(Date.now() / 1000)) : null;
+    if (orphan && !own.some((t) => t.id === orphan.id)) own.push(orphan);
+    const link = forkParent.get(threadId) ?? saved?.forkOf;
     if (!link || link.copied || depth > 8) return own;
     const parent = claudeTurnsOf(store, link.threadId, depth + 1);
     const at = (id: string | null | undefined) => (id ? parent.find((t) => t.id === id)?.startedAt : undefined);

@@ -104,6 +104,21 @@ export function createProviderTurn({
       sessionReady(sessionId);
       // The chat's updates draw into this turn; a subagent's come under its own ACP session and
       // draw into its child thread (see spawnSubagent). The turn hears only its own sessions.
+      let lastCheckpointCount = 0;
+      let lastCheckpointAt = 0;
+      const checkpointActiveItems = () => {
+        const liveItems = [...items, ...(lane.message ? [lane.message] : [])];
+        if (!liveItems.length) return;
+        const t = now();
+        const completedMsg = items.length > lastCheckpointCount && items.at(-1)?.type === "agentMessage";
+        if (!completedMsg && t - lastCheckpointAt < 3000) return;
+        lastCheckpointCount = items.length;
+        lastCheckpointAt = t;
+        const snapshot = clipTurn({ id: turnId, items: liveItems }).items;
+        updateStore((st) => {
+          if (st[threadId]?.active?.turnId === turnId) st[threadId].active.items = snapshot;
+        });
+      };
       const own: AcpHandlers = turnState.own = {};
       const drawUpdate = ({ sessionId: sid, update: u }: AcpUpdate) => {
         // A subagent's start and each change of its work state, on its parent's session (the subagents RFD form).
@@ -125,6 +140,7 @@ export function createProviderTurn({
           if (typeof u.messageId === "string" && u.messageId) lastClaudeMessageId = u.messageId;
         }
         into.update(u);
+        if (into === lane) checkpointActiveItems();
         if (followup && into === lane) {
           const origin = u.sessionUpdate === "usage_update" ? u._meta?.["_claude/origin"] : undefined;
           if (u.sessionUpdate === "usage_update" && wireObject(origin) && typeof origin.kind === "string" && AUTONOMOUS_ORIGINS.has(origin.kind)) (turnState.endFollowup as (result: { stopReason: string }) => void)({ stopReason: "end_turn" });
