@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { codebaseReport, countTopLevelArgs, runLinters, type LinterRunner } from "../bridge/codebase.mts";
+import { codebaseReport, countTopLevelArgs, runLinters, workflowRunsOnPush, type LinterRunner } from "../bridge/codebase.mts";
 
 function initTempRepo(files: Record<string, string>) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "elpis-codebase-test-"));
@@ -152,6 +152,59 @@ test("Clean Code ignores English prose comments and single destructured options 
     assert.match(argsCheck?.evidence ?? "", /tooWide/);
     assert.doesNotMatch(argsCheck?.evidence ?? "", /configure/);
     assert.equal(checks.get("No commented-out code")?.evidence, "2 commented-out code lines found");
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("churn keeps filenames containing @ intact", async () => {
+  const repo = initTempRepo({
+    "src/snap@fixture.ts": "export const fixture = 1;\n",
+  });
+  try {
+    const report = await codebaseReport(repo.dir, repo.home);
+    assert.deepEqual(report.churnFiles.map(([file]) => file), ["src/snap@fixture.ts"]);
+    assert.equal(report.churnLog.length, 1);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("push test evidence requires the test command and push trigger in one workflow", async () => {
+  assert.equal(workflowRunsOnPush("on: push\njobs:\n"), true);
+  assert.equal(workflowRunsOnPush("on: [push, pull_request]\njobs:\n"), true);
+  assert.equal(workflowRunsOnPush("on:\n  push:\njobs:\n"), true);
+  assert.equal(workflowRunsOnPush("on: pull_request\njobs:\n"), false);
+
+  const repo = initTempRepo({
+    "package.json": JSON.stringify({ scripts: { test: "node --test" } }),
+    "tests/example.test.js": "require('node:test')('x', () => {});\n",
+    ".github/workflows/tests.yml": "on: pull_request\njobs:\n  test:\n    steps:\n      - run: npm test\n",
+    ".github/workflows/push-tests.yml": "on:\n  push:\njobs:\n  test:\n    steps:\n      - run: npm test\n",
+  });
+  try {
+    const report = await codebaseReport(repo.dir, repo.home);
+    const testing = report.pillars.find(([name]) => name === "Testing");
+    const check = testing?.[1].find(([name]) => name === "Tests run on every push");
+    assert.equal(check?.[1], 1);
+    assert.equal(check?.[2], ".github/workflows/push-tests.yml");
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("a test command in another non-push workflow does not count as push coverage", async () => {
+  const repo = initTempRepo({
+    "package.json": JSON.stringify({ scripts: { test: "node --test" } }),
+    "tests/example.test.js": "require('node:test')('x', () => {});\n",
+    ".github/workflows/tests.yml": "on: pull_request\njobs:\n  test:\n    steps:\n      - run: npm test\n",
+  });
+  try {
+    const report = await codebaseReport(repo.dir, repo.home);
+    const testing = report.pillars.find(([name]) => name === "Testing");
+    const check = testing?.[1].find(([name]) => name === "Tests run on every push");
+    assert.equal(check?.[1], 0);
+    assert.equal(check?.[2], "no push-triggered workflow runs a test command");
   } finally {
     repo.cleanup();
   }

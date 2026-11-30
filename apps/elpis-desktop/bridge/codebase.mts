@@ -123,28 +123,55 @@ function docsByFolder(lines: Map<string, number>): CodebaseReport["docs"] {
     .slice(0, 12);
 }
 
+/** True when a workflow file itself enables the push trigger, not merely when some workflow does. */
+export function workflowRunsOnPush(text: string): boolean {
+  const rows = text.split("\n");
+  for (let i = 0; i < rows.length; i++) {
+    const match = /^\s*["']?on["']?\s*:\s*(.*)$/.exec(rows[i]!);
+    if (!match) continue;
+    const inline = match[1]!.trim();
+    if (/^\[.*\bpush\b.*\]/.test(inline) || /^push\b/.test(inline)) return true;
+    for (let j = i + 1; j < rows.length; j++) {
+      const row = rows[j]!;
+      if (!row.trim()) continue;
+      if (/^\S/.test(row)) break;
+      if (/^\s+push\s*:/.test(row) || /^\s*-\s*push\b/.test(row)) return true;
+    }
+  }
+  return false;
+}
+
 /** Lines added plus removed in each commit, by the date it was written; the page sums any two dates. */
 async function churn(root: string, lines: Map<string, number>) {
   const churnFiles: CodebaseReport["churnFiles"] = [];
   const churnLog: CodebaseReport["churnLog"] = [];
   const index = new Map<string, number>();
   const log = await git(root, "log", "--numstat", "--format=@%as", "--no-renames");
-  for (const block of log.split("@").slice(1)) {
-    const [date = "", ...rows] = block.trim().split("\n");
-    const changes: [number, number][] = [];
-    for (const row of rows) {
-      const [added = "", removed = "", file = ""] = row.split("\t");
-      const size = lines.get(file);
-      if (!/^\d+$/.test(added) || !/^\d+$/.test(removed) || !size) continue;
-      if ([".md", ".json", ".html"].includes(ext(file)) || lock(file) || built(file)) continue;
-      if (!index.has(file)) {
-        index.set(file, churnFiles.length);
-        churnFiles.push([file, size]);
-      }
-      changes.push([index.get(file)!, Number(added) + Number(removed)]);
+  let date = "";
+  let changes: [number, number][] = [];
+  const finish = () => {
+    if (date && changes.length) churnLog.push([date, changes]);
+    changes = [];
+  };
+  for (const row of log.split("\n")) {
+    const dateMatch = /^@(\d{4}-\d{2}-\d{2})$/.exec(row.trim());
+    if (dateMatch) {
+      finish();
+      date = dateMatch[1]!;
+      continue;
     }
-    if (changes.length) churnLog.push([date, changes]);
+    if (!row.includes("\t")) continue;
+    const [added = "", removed = "", file = ""] = row.split("\t");
+    const size = lines.get(file);
+    if (!/^\d+$/.test(added) || !/^\d+$/.test(removed) || !size) continue;
+    if ([".md", ".json", ".html"].includes(ext(file)) || lock(file) || built(file)) continue;
+    if (!index.has(file)) {
+      index.set(file, churnFiles.length);
+      churnFiles.push([file, size]);
+    }
+    changes.push([index.get(file)!, Number(added) + Number(removed)]);
   }
+  finish();
   return { churnFiles, churnLog };
 }
 
@@ -209,7 +236,11 @@ async function readiness(root: string, files: string[], lines: Map<string, numbe
   }
   const withScript = (name: string) => [...scripts].filter(([, all]) => all[name]).map(([file]) => `${file}: npm run ${name}`);
   const workflows = found(/^\.github\/workflows\/[^/]+\.ya?ml$/);
-  const workflowText = (await Promise.all(workflows.map(text))).join("\n");
+  const workflowReports = await Promise.all(workflows.map(async file => ({ file, text: await text(file) })));
+  const testCommand = /\b(npm (run )?test|node --test|pytest|cargo (nextest|test)|vitest|jest|go test)\b/;
+  const testWorkflows = workflowReports
+    .filter(({ text: body }) => testCommand.test(body) && workflowRunsOnPush(body))
+    .map(({ file }) => file);
   const strict = [];
   for (const file of found(/(^|\/)tsconfig[^/]*\.json$/).slice(0, 12)) if (/"strict"\s*:\s*true/.test(await text(file))) strict.push(file);
   const tests = found(/(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[a-z]+$|_test\.(go|py|rs)$|(^|\/)test_[^/]+\.py$/);
@@ -268,8 +299,8 @@ async function readiness(root: string, files: string[], lines: Map<string, numbe
         ),
         check(
           "Tests run on every push",
-          /\b(npm (run )?test|node --test|pytest|cargo (nextest|test)|vitest|jest|go test)\b/.test(workflowText) ? workflows : [],
-          workflows.length ? "the workflows run no test command" : "no workflows in .github/workflows",
+          testWorkflows,
+          workflows.length ? "no push-triggered workflow runs a test command" : "no workflows in .github/workflows",
         ),
       ],
     ],
