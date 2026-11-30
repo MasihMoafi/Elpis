@@ -30,7 +30,16 @@ type AgyTool = { name?: string | undefined; parameters?: ToolParameters | undefi
 type AgyEvent = {
   event?: string; conversation_id?: string; init?: { conversation_id?: string };
   agent_state?: { context_window_usage?: { estimated_tokens_used?: number; max_context_tokens?: number } };
-  step_update?: { step_type?: string; text_delta?: string; step_index?: number; tool_info?: AgyTool; tool_name?: string; state?: string; error?: unknown };
+  step_update?: {
+    step_type?: string;
+    text_delta?: string;
+    thinking_delta?: string;
+    step_index?: number;
+    tool_info?: AgyTool;
+    tool_name?: string;
+    state?: string;
+    error?: unknown;
+  };
   result?: { status?: string; error?: string; usage?: { input_tokens?: number; output_tokens?: number; cache_read_tokens?: number } };
 };
 type PromptContent = { type: string; text?: string; data?: string; uri?: string; mimeType?: string };
@@ -415,6 +424,7 @@ async function onEvent(s: Session, m: AgyEvent) {
       notify(s.id, { sessionUpdate: "usage_update", used: context.estimated_tokens_used, size: context.max_context_tokens,
         _meta: { "elpis/contextWindow": { actual: true } } });
     }
+    if (u.thinking_delta) notify(s.id, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: u.thinking_delta } });
     if (u.step_type === "agent_response") {
       if (u.text_delta) notify(s.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: u.text_delta } });
     } else if (u.step_type === "tool") {

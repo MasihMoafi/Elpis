@@ -11,9 +11,24 @@ export function createLaneBuilder({ notify, addChars, lastContext, sendUsage, no
   // subagent Claude started, in that subagent's child thread. Only the chat's own lane counts
   // toward the chat's context and usage.
   function newLane(threadId: string, turnId: string, cwd: string, root: boolean) {
-    const seed: Pick<Lane, "threadId" | "turnId" | "items" | "tools" | "message" | "lastPlan" | "done" | "onIdle"> = { threadId, turnId, items: [], tools: new Map(), message: null, lastPlan: null, done: false, onIdle: () => {} };
+    const seed: Pick<
+      Lane,
+      "threadId" | "turnId" | "items" | "tools" | "message" | "reasoning" | "lastPlan" | "done" | "onIdle"
+    > = { threadId, turnId, items: [], tools: new Map(), message: null, reasoning: null, lastPlan: null, done: false, onIdle: () => {} };
     const lane = seed as Lane;
     const chars = (part: keyof ContextChars, n: number) => { if (root) addChars(threadId, part, n); };
+    const closeOnlyMessage = () => {
+      if (!lane.message) return;
+      notify("item/completed", { item: lane.message, threadId, turnId, completedAtMs: now() });
+      lane.items.push(lane.message);
+      lane.message = null;
+    };
+    const closeReasoning = () => {
+      if (!lane.reasoning) return;
+      notify("item/completed", { item: lane.reasoning, threadId, turnId, completedAtMs: now() });
+      lane.items.push(lane.reasoning);
+      lane.reasoning = null;
+    };
     lane.say = (item) => {
       lane.closeMessage();
       notify("item/started", { item, threadId, turnId, startedAtMs: now() });
@@ -28,14 +43,13 @@ export function createLaneBuilder({ notify, addChars, lastContext, sendUsage, no
       lane.items.push(item);
     };
     lane.closeMessage = () => {
-      if (!lane.message) return;
-      notify("item/completed", { item: lane.message, threadId, turnId, completedAtMs: now() });
-      lane.items.push(lane.message);
-      lane.message = null;
+      closeReasoning();
+      closeOnlyMessage();
     };
     lane.turn = () => ({ id: turnId, items: [...lane.items], itemsView: "full", status: lane.done ? "completed" : "inProgress", error: null, startedAt: lane.startedAt ?? null, completedAt: null, durationMs: null });
     lane.update = (u) => {
       if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") {
+        closeReasoning();
         if (!lane.message) {
           lane.message = { type: "agentMessage", id: `msg_${randomUUID()}`, text: "", phase: null, memoryCitation: null, delivery: null, questions: null };
           notify("item/started", { item: lane.message, threadId, turnId, startedAtMs: now() });
@@ -44,7 +58,15 @@ export function createLaneBuilder({ notify, addChars, lastContext, sendUsage, no
         chars("agent", u.content.text.length);
         notify("item/agentMessage/delta", { threadId, turnId, itemId: lane.message.id, delta: u.content.text });
       } else if (u.sessionUpdate === "agent_thought_chunk" && u.content?.type === "text") {
+        if (!u.content.text) return;
+        closeOnlyMessage();
+        if (!lane.reasoning) {
+          lane.reasoning = { type: "reasoning", id: `rsn_${randomUUID()}`, summary: [""] };
+          notify("item/started", { item: lane.reasoning, threadId, turnId, startedAtMs: now() });
+        }
+        lane.reasoning.summary[0] = (lane.reasoning.summary[0] ?? "") + u.content.text;
         chars("reasoning", u.content.text.length);
+        notify("item/reasoning/summaryTextDelta", { threadId, turnId, itemId: lane.reasoning.id, delta: u.content.text, summaryIndex: 0 });
       } else if (u.sessionUpdate === "usage_update" && typeof u.used === "number") {
         if (!root) return;
         // Claude reports a guessed 200k window until a turn result carries a cost. Antigravity's

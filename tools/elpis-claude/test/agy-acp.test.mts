@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createProviderCatalog } from "../bridge-catalog.mts";
+import { createLaneBuilder } from "../bridge-lane.mts";
 import { recoveredProviderActiveTurn } from "../claude-turn-record.mts";
 
 const AGY_ACP = fileURLToPath(new URL("../agy-acp.mts", import.meta.url));
@@ -45,6 +46,9 @@ process.stdin.on("data", chunk => {
     buf = buf.slice(idx + 1);
     if (!line) continue;
     fs.appendFileSync(log, JSON.stringify({ kind: "prompt", argv: process.argv.slice(2) }) + "\\n");
+    if (process.env.TEST_AGY_THINKING) {
+      console.log(JSON.stringify({ event: "step_update", step_update: { step_type: "agent_thought", thinking_delta: "Checking plan. " } }));
+    }
     console.log(JSON.stringify({ event: "step_update", step_update: { step_type: "agent_response", text_delta: "ok" } }));
     console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", usage: { input_tokens: 10, output_tokens: 2, cache_read_tokens: 0 } } }));
   }
@@ -65,6 +69,7 @@ process.stdin.on("data", chunk => {
   });
 
   const pending = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+  const updates: Record<string, unknown>[] = [];
   let nextId = 1;
   let buf = "";
   proc.stdout.on("data", (chunk) => {
@@ -75,7 +80,9 @@ process.stdin.on("data", chunk => {
       buf = buf.slice(i + 1);
       if (!line) continue;
       const msg = JSON.parse(line) as JsonMsg;
-      if (msg.id !== undefined && !msg.method) {
+      if (msg.method === "session/update" && msg.params?.update) {
+        updates.push(msg.params.update as Record<string, unknown>);
+      } else if (msg.id !== undefined && !msg.method) {
         const slot = pending.get(Number(msg.id));
         if (!slot) continue;
         pending.delete(Number(msg.id));
@@ -101,7 +108,7 @@ process.stdin.on("data", chunk => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  return { dir, call, calls };
+  return { dir, call, calls, updates };
 }
 
 test("agy-acp groups effort families, supports effort changes, skips spawn on catalogOnly, and spawns once with initial choices", async (t) => {
@@ -295,4 +302,49 @@ test("recoveredProviderActiveTurn restores interrupted non-Claude turns from che
   assert.deepEqual(partial?.items.map((i) => i.id), ["u2"]);
   assert.equal(recoveredProviderActiveTurn({ agent: "agy", active: { turnId: "t3", startedAt: 1, pid: 123 } }, () => true, 2), null);
   assert.equal(recoveredProviderActiveTurn({ agent: "claude", active: { turnId: "t4", startedAt: 1, pid: 999 } }, () => false, 2), null);
+});
+
+test("agy-acp forwards thinking_delta as agent_thought_chunk updates", async (t) => {
+  const { call, updates } = startAgyAcp(t, { TEST_AGY_THINKING: "1" });
+  await call("initialize", { protocolVersion: 1 });
+  const created = await call("session/new", { cwd: process.cwd() });
+  await call("session/prompt", { sessionId: created.sessionId, prompt: [{ type: "text", text: "think" }] });
+  const kinds = updates.map((u) => u.sessionUpdate);
+  assert.ok(kinds.includes("agent_thought_chunk"), `expected agent_thought_chunk in ${kinds.join(", ")}`);
+  const thought = updates.find((u) => u.sessionUpdate === "agent_thought_chunk") as { content?: { text?: string } };
+  assert.equal(thought.content?.text, "Checking plan. ");
+  assert.ok(kinds.indexOf("agent_thought_chunk") < kinds.indexOf("agent_message_chunk"));
+});
+
+test("createLaneBuilder streams reasoning summary deltas and persists reasoning items", () => {
+  const events: { method: string; params: Record<string, unknown> }[] = [];
+  const charTotals = new Map<string, number>();
+  const newLane = createLaneBuilder({
+    notify: (method, params) => events.push({ method, params: params as Record<string, unknown> }),
+    addChars: (_id, part, n) => charTotals.set(part, (charTotals.get(part) ?? 0) + n),
+    lastContext: new Map(),
+    sendUsage: () => {},
+    now: () => 1000,
+  });
+  const lane = newLane("th-1", "turn-1", "/tmp", true);
+  lane.update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Step A. " } });
+  lane.update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Step B." } });
+  lane.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } });
+  lane.closeMessage();
+  assert.equal(charTotals.get("reasoning"), 15);
+  assert.deepEqual(events.map((e) => e.method), [
+    "item/started",
+    "item/reasoning/summaryTextDelta",
+    "item/reasoning/summaryTextDelta",
+    "item/completed",
+    "item/started",
+    "item/agentMessage/delta",
+    "item/completed",
+  ]);
+  const deltas = events.filter((e) => e.method === "item/reasoning/summaryTextDelta");
+  assert.equal(deltas[0]?.params.summaryIndex, 0);
+  assert.equal(lane.items.length, 2);
+  assert.equal(lane.items[0]?.type, "reasoning");
+  assert.deepEqual(lane.items[0]?.summary, ["Step A. Step B."]);
+  assert.equal(lane.items[1]?.type, "agentMessage");
 });

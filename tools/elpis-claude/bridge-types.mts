@@ -104,8 +104,17 @@ export type AcpUpdate = { sessionId: string; update: AcpEvent };
 export type AcpPermission = { sessionId: string; toolCall?: { toolCallId?: string; title?: string | null }; options: { optionId: string; kind: string }[] };
 export type AcpHandlers = { onUpdate?: (params: AcpUpdate) => void; onPermission?: (params: AcpPermission) => Promise<string | null | undefined> };
 export type AgentMessageItem = TranscriptItem & { type: "agentMessage"; text: string };
+export type ReasoningItem = TranscriptItem & { type: "reasoning"; summary: string[] };
 export type Lane = {
-  threadId: string; turnId: string; items: TranscriptItem[]; tools: Map<string, ToolState>; message: AgentMessageItem | null; lastPlan: string | null; done: boolean; onIdle: () => void;
+  threadId: string;
+  turnId: string;
+  items: TranscriptItem[];
+  tools: Map<string, ToolState>;
+  message: AgentMessageItem | null;
+  reasoning: ReasoningItem | null;
+  lastPlan: string | null;
+  done: boolean;
+  onIdle: () => void;
   say: (item: TranscriptItem) => void; activity: (kind: string, agentThreadId: string, name: string) => void; closeMessage: () => void;
   turn: () => TranscriptTurn; update: (event: AcpEvent) => void; end: () => void; depth?: number; startedAt?: number;
 };
