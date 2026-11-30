@@ -209,3 +209,61 @@ test("a test command in another non-push workflow does not count as push coverag
     repo.cleanup();
   }
 });
+
+test("runLinters resolves a package-local eslint binary and runs in the package folder", async () => {
+  const repo = initTempRepo({
+    "apps/web/package.json": JSON.stringify({ name: "web" }),
+    "apps/web/eslint.config.mjs": "export default [];\n",
+    "apps/web/src/index.ts": "export const x = 1;\n",
+    "apps/web/node_modules/.bin/eslint": "#!/bin/sh\n",
+  });
+  try {
+    const files = ["apps/web/package.json", "apps/web/eslint.config.mjs", "apps/web/src/index.ts"];
+    const calls: { cmd: string; cwd: string }[] = [];
+    const recording: LinterRunner = async (cmd, _args, cwd) => {
+      calls.push({ cmd, cwd });
+      return { ok: true, stdout: "", stderr: "" };
+    };
+    const check = await runLinters(repo.dir, files, recording);
+    assert.deepEqual(check, ["Linters pass", 1, "eslint: clean"]);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.cmd, path.join(repo.dir, "apps/web/node_modules/.bin/eslint"));
+    assert.equal(calls[0]!.cwd, path.join(repo.dir, "apps/web"));
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("runLinters walks up to a root eslint binary and falls back to PATH when absent", async () => {
+  const repo = initTempRepo({
+    "package.json": JSON.stringify({ name: "root" }),
+    "node_modules/.bin/eslint": "#!/bin/sh\n",
+    "apps/web/eslint.config.mjs": "export default [];\n",
+  });
+  try {
+    const files = ["package.json", "apps/web/eslint.config.mjs"];
+    const calls: { cmd: string; cwd: string }[] = [];
+    const recording: LinterRunner = async (cmd, _args, cwd) => {
+      calls.push({ cmd, cwd });
+      return { ok: true, stdout: "", stderr: "" };
+    };
+    await runLinters(repo.dir, files, recording);
+    assert.equal(calls[0]!.cmd, path.join(repo.dir, "node_modules/.bin/eslint"));
+    assert.equal(calls[0]!.cwd, path.join(repo.dir, "apps/web"));
+
+    const bare: string[] = [];
+    const bareRunner: LinterRunner = async cmd => {
+      bare.push(cmd);
+      return { ok: true, stdout: "", stderr: "" };
+    };
+    const absent = initTempRepo({ "apps/web/eslint.config.mjs": "export default [];\n" });
+    try {
+      await runLinters(absent.dir, ["apps/web/eslint.config.mjs"], bareRunner);
+      assert.deepEqual(bare, ["eslint"]);
+    } finally {
+      absent.cleanup();
+    }
+  } finally {
+    repo.cleanup();
+  }
+});

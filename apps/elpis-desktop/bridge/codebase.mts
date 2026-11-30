@@ -5,7 +5,7 @@
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -587,34 +587,67 @@ const defaultLinterRunner: LinterRunner = async (cmd, args, cwd) => {
   }
 };
 
+/** The package-local binary of a JS linter, walking up from the config's folder the way node resolution does. */
+async function resolveJsLinter(root: string, configDir: string, bin: string): Promise<string> {
+  let dir = configDir;
+  for (;;) {
+    const candidate = path.join(root, dir, "node_modules/.bin", bin);
+    try {
+      await access(candidate);
+      return candidate;
+    } catch {
+      // Not installed at this level: keep walking toward the root.
+    }
+    if (dir === ".") return bin;
+    dir = path.dirname(dir);
+  }
+}
+
 /** Runs installed, read-only linters matching the repo's files/configs with a tight timeout. */
 export async function runLinters(root: string, files: string[], runner: LinterRunner = defaultLinterRunner): Promise<Check | null> {
   const has = (re: RegExp) => files.some(file => re.test(file) && !built(file));
-  const specs: [name: string, cmd: string, args: string[], match: boolean][] = [
-    ["ruff", "ruff", ["check", "--quiet", "--output-format", "concise", "."], has(/\.py$/)],
-    ["biome", "biome", ["check", "--no-errors-on-unmatched", "."], has(/(^|\/)biome\.json$/)],
-    ["oxlint", "oxlint", ["--format", "compact", "."], has(/(^|\/)\.oxlintrc\.json$/)],
-    [
-      "eslint",
-      path.join(root, "node_modules/.bin/eslint"),
-      ["--quiet", "--no-error-on-unmatched-pattern", "."],
-      has(/(^|\/)(\.eslintrc[^/]*|eslint\.config\.[a-z]+)$/),
-    ],
+  /** Config folders of one JS linter, deduped and capped so a big monorepo stays cheap. */
+  const configDirs = (re: RegExp) => [
+    ...new Set(files.filter(file => re.test(file) && !built(file)).map(file => path.dirname(file))),
+  ].slice(0, 4);
+  const jsSpecs: [name: string, bin: string, args: string[], dirs: string[]][] = [
+    ["biome", "biome", ["check", "--no-errors-on-unmatched", "."], configDirs(/(^|\/)biome\.json$/)],
+    ["oxlint", "oxlint", ["--format", "compact", "."], configDirs(/(^|\/)\.oxlintrc\.json$/)],
+    ["eslint", "eslint", ["--quiet", "--no-error-on-unmatched-pattern", "."], configDirs(/(^|\/)(\.eslintrc[^/]*|eslint\.config\.[a-z]+)$/)],
   ];
-  const passed: string[] = [];
-  const failed: string[] = [];
-  for (const [name, cmd, args, match] of specs) {
-    if (!match) continue;
+  const runs: [name: string, cmd: string, args: string[], cwd: string][] = [];
+  if (has(/\.py$/)) runs.push(["ruff", "ruff", ["check", "--quiet", "--output-format", "concise", "."], root]);
+  for (const [name, bin, args, dirs] of jsSpecs) {
+    for (const dir of dirs) runs.push([name, await resolveJsLinter(root, dir, bin), args, path.join(root, dir)]);
+  }
+  const order: string[] = [];
+  const tally = new Map<string, { issues: number; broken: number; ran: boolean }>();
+  for (const [name, cmd, args, cwd] of runs) {
+    if (!tally.has(name)) {
+      tally.set(name, { issues: 0, broken: 0, ran: false });
+      order.push(name);
+    }
     try {
-      const res = await runner(cmd, args, root);
-      if (res.ok) passed.push(`${name}: clean`);
-      else {
-        const count = res.stdout.split("\n").filter(line => line.trim()).length;
-        failed.push(`${name}: ${count ? `${count} issues` : "failed"}`);
+      const res = await runner(cmd, args, cwd);
+      const entry = tally.get(name)!;
+      entry.ran = true;
+      if (!res.ok) {
+        const lines = res.stdout.split("\n").filter(line => line.trim()).length;
+        if (lines) entry.issues += lines;
+        else entry.broken += 1;
       }
     } catch {
       // Linter binary not installed or timed out: skip without false failure.
     }
+  }
+  const passed: string[] = [];
+  const failed: string[] = [];
+  for (const name of order) {
+    const entry = tally.get(name)!;
+    if (!entry.ran) continue;
+    if (entry.issues) failed.push(`${name}: ${entry.issues} issues`);
+    else if (entry.broken) failed.push(`${name}: failed`);
+    else passed.push(`${name}: clean`);
   }
   if (!passed.length && !failed.length) return null;
   if (!failed.length) return ["Linters pass", 1, passed.join(", ")];
