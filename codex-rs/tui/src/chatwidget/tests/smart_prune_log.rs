@@ -222,7 +222,7 @@ async fn smart_prune_log_list_and_open_record_snapshots() {
         let crate::pager_overlay::Overlay::Static(mut pager) =
             super::super::smart_prune_log::record_overlay(
                 &opened,
-                opened.items.iter().map(|item| item.diff()).collect(),
+                opened.items.iter().map(PruneLogItem::diff).collect(),
                 &crate::keymap::RuntimeKeymap::defaults().pager,
             )
         else {
@@ -462,7 +462,7 @@ fn smart_prune_record_opens_at_the_start_of_a_long_original() {
         let crate::pager_overlay::Overlay::Static(mut pager) =
             super::super::smart_prune_log::record_overlay(
                 &evidence,
-                evidence.items.iter().map(|item| item.diff()).collect(),
+                evidence.items.iter().map(PruneLogItem::diff).collect(),
                 &crate::keymap::RuntimeKeymap::defaults().pager,
             )
         else {

@@ -115,19 +115,18 @@ async fn read(mcp: &mut TestAppServer, id: ThreadId) -> Result<ThreadReadRespons
             include_turns: false,
         })
         .await?;
-    Ok(timeout(TIMEOUT, mcp.read_response(request)).await??)
+    timeout(TIMEOUT, mcp.read_response(request)).await?
 }
 
 async fn items_request(mcp: &mut TestAppServer, id: ThreadId) -> Result<i64> {
-    Ok(mcp
-        .send_thread_items_list_request(ThreadItemsListParams {
-            thread_id: id.to_string(),
-            turn_id: None,
-            cursor: None,
-            limit: Some(20),
-            sort_direction: Some(SortDirection::Desc),
-        })
-        .await?)
+    mcp.send_thread_items_list_request(ThreadItemsListParams {
+        thread_id: id.to_string(),
+        turn_id: None,
+        cursor: None,
+        limit: Some(20),
+        sort_direction: Some(SortDirection::Desc),
+    })
+    .await
 }
 
 #[tokio::test]

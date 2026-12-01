@@ -37,7 +37,7 @@ pub(crate) fn record_lines(record: &PruneLogRecord) -> Vec<Line<'static>> {
     let diffs = record
         .items
         .iter()
-        .map(|item| item.diff())
+        .map(crate::legacy_core::smart_prune_log::PruneLogItem::diff)
         .collect::<Vec<_>>();
     record_lines_with_diffs(record, &diffs)
 }
