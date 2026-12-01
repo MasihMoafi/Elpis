@@ -191,7 +191,7 @@ export async function impl_savePruner(this: DesktopClient, clientState: ClientSt
 
 export async function impl_providers(this: DesktopClient, clientState: ClientState) {
   const [account, limits, read, models] = await Promise.all([
-    internal_rpc(this, clientState, "account/read", { refreshToken: false }).catch(error => ({ error: error.message })),
+    internal_rpc(this, clientState, "account/read", { refreshToken: false, skipWorkspaceRouting: true }).catch(error => ({ error: error.message })),
     internal_rpc(this, clientState, "account/rateLimits/read", {}).catch(error => ({ error: error.message })),
     internal_rpc(this, clientState, "config/read", { includeLayers: true }),
     internal_modelList.call(this, clientState, { limit: 100, includeHidden: false }).catch(() => null),

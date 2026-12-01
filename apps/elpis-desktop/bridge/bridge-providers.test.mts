@@ -136,6 +136,29 @@ test("providers report separate sign-in and usage per provider; MCP shows creden
   client.close();
 });
 
+test("providers keep the local ChatGPT sign-in when workspace routing is unavailable", async () => {
+  const { client, socket } = fixture({ accountRoutingUnavailable: true });
+  await client.initialize();
+  const providers = await client.providers();
+  assert.deepEqual(providers.openai.auth, {
+    state: "signedIn",
+    method: "ChatGPT",
+    email: "person@example.com",
+    plan: "pro",
+  });
+  const read = required(socket.sent.find(message => message.method === "account/read"));
+  assert.equal(required(read.params).skipWorkspaceRouting, true);
+  client.close();
+});
+
+test("providers still report signed out when no local account exists and workspace routing is unavailable", async () => {
+  const { client } = fixture({ accountRoutingUnavailable: true, account: null });
+  await client.initialize();
+  const providers = await client.providers();
+  assert.deepEqual(providers.openai.auth, { state: "signedOut" });
+  client.close();
+});
+
 test("settings expose supported fields; providers require configured identity and respect managed restrictions", async () => {
   const { client, socket, configRead, requirementsRead } = fixture();
   await client.initialize();
