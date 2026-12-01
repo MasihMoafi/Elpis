@@ -635,15 +635,16 @@ impl OpenAiModelsManager {
                     && request_identity.is_some()
                     && request_identity == self.endpoint_client.identity()
                 {
-                    let current = self.remote_models.read().await;
-                    if current.client_version.as_ref() == Some(&client_version)
-                        && current.identity == request_identity
-                        && current.fetched_at != DateTime::<Utc>::MIN_UTC
-                        && !current.models.is_empty()
-                    {
+                    let has_fresh_models = {
+                        let current = self.remote_models.read().await;
+                        current.client_version.as_ref() == Some(&client_version)
+                            && current.identity == request_identity
+                            && current.fetched_at != DateTime::<Utc>::MIN_UTC
+                            && !current.models.is_empty()
+                    };
+                    if has_fresh_models {
                         return Ok(());
                     }
-                    drop(current);
                     if self.try_load_cache(true).await {
                         return Ok(());
                     }
