@@ -74,6 +74,7 @@ use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolSpec;
 use futures::StreamExt;
+use http::StatusCode;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -815,6 +816,25 @@ fn responses_request_preserves_result_metadata_above_previous_aggregate_budget()
     assert!(metadata_bytes > 128 * 1024);
     assert_eq!(serde_json::to_value(&history)?, original_history);
     Ok(())
+}
+
+#[test]
+fn websocket_missing_endpoint_falls_back_but_auth_errors_do_not() {
+    for status in [
+        StatusCode::UPGRADE_REQUIRED,
+        StatusCode::NOT_FOUND,
+        StatusCode::GONE,
+    ] {
+        assert!(super::websocket_transport_unsupported(status));
+    }
+    for status in [
+        StatusCode::BAD_REQUEST,
+        StatusCode::UNAUTHORIZED,
+        StatusCode::FORBIDDEN,
+        StatusCode::INTERNAL_SERVER_ERROR,
+    ] {
+        assert!(!super::websocket_transport_unsupported(status));
+    }
 }
 
 #[test]
