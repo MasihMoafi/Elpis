@@ -35,6 +35,12 @@ async function mixed({ continueError = false, restoredRun = false, pagedChildren
 }
 const row = (page: Awaited<ReturnType<typeof fixture>>['page'], id: string) => page.locator(`aside.sidebar .thread-row[data-thread-id="${id}"]`).first();
 const expandParent = (page: Awaited<ReturnType<typeof fixture>>['page']) => row(page, 'chat-a').getByRole('button', { name: 'Expand agents in Fix the parser', exact: true }).click();
+const headerGap = (page: Awaited<ReturnType<typeof fixture>>['page']) => page.evaluate(() => {
+  const tab = document.querySelector('.workspace-header .tab-strip');
+  const model = document.querySelector('.workspace-header .thread-meta.basis-full');
+  if (!tab || !model) throw new Error('Agent header is missing its tab or model');
+  return model.getBoundingClientRect().top - tab.getBoundingClientRect().bottom;
+});
 
 for (const colorScheme of ['light', 'dark']) test(`agent model remains visible in the panel and its chat (${colorScheme})`, async () => {
   const f = await mixed({ colorScheme, width: 1500 }), { page } = f;
@@ -50,14 +56,20 @@ for (const colorScheme of ['light', 'dark']) test(`agent model remains visible i
     await known.click();
     await page.getByText(notice, { exact: true }).waitFor();
     await page.locator('.workspace-header').getByText('GPT-6.1-Sol · high', { exact: true }).waitFor();
-    const gap = await page.evaluate(() => {
-      const tab = document.querySelector('.workspace-header .tab-strip');
-      const model = document.querySelector('.workspace-header .thread-meta.basis-full');
-      if (!tab || !model) throw new Error('Agent header is missing its tab or model');
-      return model.getBoundingClientRect().top - tab.getBoundingClientRect().bottom;
-    });
+    const gap = await headerGap(page);
     assert.ok(gap >= 4, `the model has room below the chat tab: ${gap}px`);
     assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('model label has room below the tab in a narrow window', async () => {
+  const f = await mixed({ width: 800 }), { page } = f;
+  try {
+    await expandParent(page);
+    await row(page, 'child-run').locator('.thread-link').click();
+    await page.locator('.workspace-header').getByText('GPT-6.1-Sol · high', { exact: true }).waitFor();
+    const gap = await headerGap(page);
+    assert.ok(gap >= 4, `the model has room below the chat tab: ${gap}px`);
   } finally { await f.close(); }
 });
 
