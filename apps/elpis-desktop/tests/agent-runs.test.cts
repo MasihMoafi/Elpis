@@ -50,6 +50,13 @@ for (const colorScheme of ['light', 'dark']) test(`agent model remains visible i
     await known.click();
     await page.getByText(notice, { exact: true }).waitFor();
     await page.locator('.workspace-header').getByText('GPT-6.1-Sol · high', { exact: true }).waitFor();
+    const gap = await page.evaluate(() => {
+      const tab = document.querySelector('.workspace-header .tab-strip');
+      const model = document.querySelector('.workspace-header .thread-meta.basis-full');
+      if (!tab || !model) throw new Error('Agent header is missing its tab or model');
+      return model.getBoundingClientRect().top - tab.getBoundingClientRect().bottom;
+    });
+    assert.ok(gap >= 4, `the model has room below the chat tab: ${gap}px`);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
