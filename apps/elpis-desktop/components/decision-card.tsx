@@ -16,7 +16,7 @@ export type Choice = {
   escape?: boolean;
   choose?: () => unknown;
   /** The choice opens a text box first, as "Deny, and tell Elpis what to do instead" and "Keep planning" do. */
-  ask?: { label: string; placeholder: string; submit: string; send: (text: string) => unknown };
+  ask?: { label: string; placeholder: string; submit: string; initial?: string; send: (text: string) => unknown };
 };
 export type DecisionKeys = { count: number; pick: (index: number) => void; enter?: () => void; escape?: () => void };
 
@@ -178,7 +178,7 @@ export function DecisionCard({
     if (!choice || choice.disabled || busy) return;
     if (choice.ask) {
       setAsking(index);
-      setText("");
+      setText(choice.ask.initial ?? "");
     } else void choice.choose?.();
   }
   const escape = choices?.findIndex(choice => choice.escape) ?? -1;

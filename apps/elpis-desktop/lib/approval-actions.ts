@@ -11,9 +11,18 @@ type Inputs = {
   request: RefObject<number>;
   restoreComposerFocus: (origin: Element | null) => void;
   setError: (message: string) => void;
+  insteadRecoveries: { current: Record<string, string> };
 };
 
-export function createApprovalActions({ approvals, submissions, runtime, request, restoreComposerFocus, setError }: Inputs) {
+export function createApprovalActions({
+  approvals,
+  submissions,
+  runtime,
+  request,
+  restoreComposerFocus,
+  setError,
+  insteadRecoveries,
+}: Inputs) {
   const { answersFor, draftAnswer, clearApprovalDraft } = approvals;
   const { pending: pendingDrafts, submit: submitDraft } = submissions;
   const { setApprovals } = runtime;
@@ -24,13 +33,14 @@ export function createApprovalActions({ approvals, submissions, runtime, request
     return {
       approval,
       answer: (id: string, body: unknown) => answer(approval, id, body, key),
-      deny: (id: string, text: string) => answer(approval, id, { text }, key, true),
+      deny: (id: string, text: string) => answer(approval, id, { text }, key, true, text),
       busy: !!pendingDrafts[key],
       answers: answersFor(approval),
+      ...(insteadRecoveries.current[key] ? { insteadRecovery: insteadRecoveries.current[key] } : {}),
       onAnswerChange: (id: string, value: string[]) => draftAnswer(approval, id, value),
     };
   };
-  async function answer(approval: Approval, id: string, body: unknown, key: string, instead = false) {
+  async function answer(approval: Approval, id: string, body: unknown, key: string, instead = false, insteadText = "") {
     const originalFocus = document.activeElement,
       originalRequest = request.current;
     const at = runtime.approvals.findIndex(item => item.id === id);
@@ -40,6 +50,7 @@ export function createApprovalActions({ approvals, submissions, runtime, request
     });
     try {
       await submitDraft(key, () => api(`/approvals/${encodeURIComponent(id)}${instead ? "/instead" : ""}`, body));
+      delete insteadRecoveries.current[key];
       clearApprovalDraft(id);
       if (request.current === originalRequest) restoreComposerFocus(originalFocus);
     } catch (error) {
@@ -49,6 +60,7 @@ export function createApprovalActions({ approvals, submissions, runtime, request
         next.splice(Math.min(at < 0 ? next.length : at, next.length), 0, approval);
         return next;
       });
+      if (insteadText) insteadRecoveries.current[key] = insteadText;
       setError(`Could not answer the request: ${errorText(error)}`);
     }
   }

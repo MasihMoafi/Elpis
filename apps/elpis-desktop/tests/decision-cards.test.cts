@@ -108,6 +108,34 @@ for (const colorScheme of ['light']) {
     } finally { release(); await f.close(); }
   });
 
+  test(`a refused denial instruction restores the card with the instruction kept (${colorScheme})`, async () => {
+    let release: () => void = () => { throw Error('Release resolver missing'); };
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const f = await fixture({ colorScheme, height: 900, routes: {
+      '/api/approvals/refused-instead/instead': async () => {
+        await held;
+        return { __http: 503, error: 'Instruction refused for test.' };
+      },
+    } }), { page, composer, emit } = f;
+    try {
+      await f.open('chat-a'); await composer.click();
+      emit('approval', command('refused-instead', { availableDecisions: DECISIONS }));
+      const card = page.getByRole('group', { name: 'Allow Elpis to run this command?' });
+      await card.waitFor();
+      await card.getByRole('button', { name: 'Deny, and tell Elpis what to do instead', exact: true }).click();
+      await card.getByRole('textbox', { name: 'What should Elpis do instead?', exact: true }).fill('Keep lexer.ts.');
+      await card.getByRole('textbox', { name: 'What should Elpis do instead?', exact: true }).press('Enter');
+      await card.waitFor({ state: 'detached', timeout: 800 });
+      release();
+      await page.getByText('Instruction refused for test.').waitFor();
+      await card.waitFor();
+      await card.getByRole('button', { name: 'Deny, and tell Elpis what to do instead', exact: true }).click();
+      const recovered = card.getByRole('textbox', { name: 'What should Elpis do instead?', exact: true });
+      assert.equal(await recovered.inputValue(), 'Keep lexer.ts.');
+      assert.deepEqual(f.errors, []);
+    } finally { release(); await f.close(); }
+  });
+
   test(`"Deny, and tell Elpis what to do instead" sends the instruction with the denial (${colorScheme})`, async () => {
     const f = await fixture({ colorScheme, height: 900 }), { page, composer, posts, emit } = f;
     try {
