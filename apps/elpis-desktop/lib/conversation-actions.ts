@@ -159,6 +159,7 @@ export function createConversationActions({
       if (!alreadyGone) {
         for (const id of ids) hidden.current.delete(id);
         for (const item of removed) upsertThread(item);
+        await refreshThreads().catch(() => {});
         if (wasSelected) await loadThread(thread).catch(() => {});
         if (!strict) setError(`Could not archive “${title(thread)}”: ${errorText(e)}`);
       }
