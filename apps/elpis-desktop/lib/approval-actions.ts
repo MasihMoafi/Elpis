@@ -12,6 +12,7 @@ type Inputs = {
   restoreComposerFocus: (origin: Element | null) => void;
   setError: (message: string) => void;
   insteadRecoveries: { current: Record<string, string> };
+  failures: { current: Record<string, string> };
 };
 
 export function createApprovalActions({
@@ -22,6 +23,7 @@ export function createApprovalActions({
   restoreComposerFocus,
   setError,
   insteadRecoveries,
+  failures,
 }: Inputs) {
   const { answersFor, draftAnswer, clearApprovalDraft } = approvals;
   const { pending: pendingDrafts, submit: submitDraft } = submissions;
@@ -37,13 +39,18 @@ export function createApprovalActions({
       busy: !!pendingDrafts[key],
       answers: answersFor(approval),
       ...(insteadRecoveries.current[key] ? { insteadRecovery: insteadRecoveries.current[key] } : {}),
-      onAnswerChange: (id: string, value: string[]) => draftAnswer(approval, id, value),
+      ...(failures.current[key] ? { failure: failures.current[key] } : {}),
+      onAnswerChange: (id: string, value: string[]) => {
+        delete failures.current[key];
+        draftAnswer(approval, id, value);
+      },
     };
   };
   async function answer(approval: Approval, id: string, body: unknown, key: string, instead = false, insteadText = "") {
     const originalFocus = document.activeElement,
       originalRequest = request.current;
     const at = runtime.approvals.findIndex(item => item.id === id);
+    delete failures.current[key];
     setApprovals(prev => {
       const current = prev.findIndex(item => item.id === id);
       return current < 0 ? prev : [...prev.slice(0, current), ...prev.slice(current + 1)];
@@ -61,7 +68,9 @@ export function createApprovalActions({
         return next;
       });
       if (insteadText) insteadRecoveries.current[key] = insteadText;
-      setError(`Could not answer the request: ${errorText(error)}`);
+      const message = errorText(error);
+      failures.current[key] = message;
+      setError(`Could not answer the request: ${message}`);
     }
   }
   return { approvalCardProps };
