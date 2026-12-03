@@ -22,6 +22,7 @@ type Locator = {
   evaluate<T>(fn: (element: HTMLTextAreaElement) => T): Promise<T>;
 };
 type Page = {
+  locator(selector: string): Locator;
   getByRole(role: string, options?: object): Locator;
   getByText(text: string, options?: object): Locator;
   getByLabel(text: string, options?: object): Locator;
