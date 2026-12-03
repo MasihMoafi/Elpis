@@ -29,6 +29,7 @@ import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useSidebarThreads } from "@/lib/use-sidebar-threads";
 import type { useTranscriptHistory } from "@/lib/use-transcript-history";
 import type { useTurnReplacementView } from "@/lib/use-turn-replacement-view";
+import { isReplacementPendingKey } from "@/lib/turn-replacement";
 import type { useWorkspacePagesState } from "@/lib/use-workspace-pages-state";
 import type { View } from "@/lib/workspace-types";
 
@@ -44,6 +45,7 @@ type Props = {
   earlier: ReturnType<typeof createEarlierMessages>;
   personal: ReturnType<typeof usePersonal>;
   shownEntries: Entry[];
+  pendingDrafts: Record<string, boolean>;
   models: Model[];
   chatConversation: React.ReactNode;
   workingHost: HTMLDivElement | null;
@@ -77,6 +79,7 @@ export function WorkspaceTranscript({
   earlier,
   personal,
   shownEntries,
+  pendingDrafts,
   models,
   chatConversation,
   workingHost,
@@ -120,6 +123,8 @@ export function WorkspaceTranscript({
   const { earlierHeld, older } = earlier;
   const workflowIdentity = selectedWorkflow ? workflowCatalog.identities[selectedWorkflow.id] : undefined;
   const failedTurn = selected ? failedTurns[selected.id] : undefined;
+  const replacementPending =
+    !!selected && Object.keys(pendingDrafts).some(key => isReplacementPendingKey(key, selected.id));
   const failedInput = failedTurn ? replacementOptions.get(failedTurn.turnId) : undefined;
   useChatPageKeys(
     scroll,
@@ -258,6 +263,11 @@ export function WorkspaceTranscript({
             </div>
           )}
           <WorkingPlacement.Provider value={workingHost}>{chatConversation}</WorkingPlacement.Provider>
+          {replacementPending && !activeTurn && (
+            <p className="turn-stopped" role="status">
+              Replacing the conversation…
+            </p>
+          )}
           {selected && stoppedTurns[selected.id] && !activeTurn && (
             <p className="turn-stopped" role="status">
               Stopped. The reply above is where it was when the turn was stopped.

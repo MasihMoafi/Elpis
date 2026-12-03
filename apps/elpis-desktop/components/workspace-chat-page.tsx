@@ -60,6 +60,7 @@ export function WorkspaceChatPage({
     pages,
     panel,
     panelShown,
+    pendingDrafts,
     permissionMode,
     personal,
     planMode,
@@ -130,6 +131,7 @@ export function WorkspaceChatPage({
             earlier={earlier}
             personal={personal}
             shownEntries={shownEntries}
+            pendingDrafts={pendingDrafts}
             models={models}
             chatConversation={chatConversation}
             workingHost={workingHost}

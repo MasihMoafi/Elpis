@@ -70,6 +70,10 @@ export function editBlocked(option: ReplacementEligibility | undefined, messageI
     : "This follow-up went into the turn above it. Edit that turn's first message to replace both.";
 }
 
+/** Renderer-only key for a replacement whose acknowledgement is still in flight. */
+export const replacementPendingKey = (threadId: string, turnId: string) => `replace:${threadId}:${turnId}`;
+export const isReplacementPendingKey = (key: string, threadId: string) => key.startsWith(`replace:${threadId}:`);
+
 /** One edited message's place among its versions (bridge/message-versions.mts); `previous`/`next` are their chats. */
 export type MessageVersion = { turnId: string; index: number; count: number; previous?: string; next?: string };
 export type VersionControl = { index: number; count: number; onPrevious?: () => void; onNext?: () => void };

@@ -8,7 +8,7 @@ const { assertUiFit } = require('./ui-fit.cts');
 type Locator = { click(options?: object): Promise<void>; press(key: string): Promise<void>; innerText(): Promise<string>; inputValue(): Promise<string>; getAttribute(name: string): Promise<string | null>; count(): Promise<number>; waitFor(options?: object): Promise<void>; allInnerTexts(): Promise<string[]>; locator(selector: string, options?: object): Locator; getByRole(role: string, options?: object): Locator; getByText(text: string | RegExp, options?: object): Locator; getByLabel(text: string, options?: object): Locator; page(): Page };
 type Page = { locator(selector: string, options?: object): Locator; getByRole(role: string, options?: object): Locator; getByText(text: string, options?: object): Locator; keyboard: { press(key: string): Promise<void> }; screenshot(options: object): Promise<void> };
 type Body = { action: string; mode: string };
-type Fixture = { page: Page; composer: Locator & { fill(text: string): Promise<void> }; turns: string[][]; posts: { body: Body }[]; errors: unknown[]; open(id: string): Promise<void>; close(): Promise<void>; emit(name: string, data: object): void };
+type Fixture = { page: Page; composer: Locator & { fill(text: string): Promise<void> }; turns: string[][]; posts: { path: string; body: Body }[]; errors: unknown[]; open(id: string): Promise<void>; close(): Promise<void>; emit(name: string, data: object): void };
 type Mode = 'both' | 'conversation' | 'code';
 
 const preview = { available: true, version: 'checked', files: ['src/parser.ts'], added: 1, removed: 1, diff: 'diff --git a/src/parser.ts b/src/parser.ts\n--- a/src/parser.ts\n+++ b/src/parser.ts\n@@ -1 +1 @@\n-after\n+before\n' };
@@ -121,4 +121,56 @@ test('Delete message removes the newest exchange (conversation only), leaves the
     assert.equal(await f.composer.inputValue(), '', 'a deleted message does not come back as a draft');
     await f.page.getByRole('button', { name: 'Undo rewind', exact: true }).click(); await f.page.getByText('All green.', { exact: true }).waitFor();
   } finally { await f?.close(); }
+});
+
+test('Delete message is optimistic while its undoable conversation rewind is confirmed', async () => {
+  let releaseRestore!: () => void; const held = new Promise<void>(resolve => { releaseRestore = resolve });
+  const f: Fixture = await fixture({ routes: { '/api/threads/chat-a/rewind': async (body: Body) => {
+    if (body.action === 'status') return { action: undefined };
+    if (body.action === 'restore') { await held; f.turns.length = 3; return { rewound: true, mode: body.mode, undo: 'undo' }; }
+  } } });
+  try {
+    await f.open('chat-a');
+    await f.page.locator('.message.user', { hasText: 'Run them.' }).click({ button: 'right' });
+    await f.page.getByRole('menuitem', { name: 'Delete message', exact: true }).click();
+    await f.page.getByText('All green.', { exact: true }).waitFor({ state: 'hidden', timeout: 800 });
+    assert.equal(f.posts.filter(p => p.body.action === 'restore').length, 1);
+    releaseRestore();
+    await f.page.getByRole('button', { name: 'Undo rewind', exact: true }).waitFor();
+    assert.equal(await f.composer.inputValue(), '');
+  } finally { releaseRestore(); await f.close(); }
+});
+
+test('a refused optimistic Delete message restores the exchange and reports the refusal', async () => {
+  let releaseRestore!: () => void; const held = new Promise<void>(resolve => { releaseRestore = resolve });
+  const f: Fixture = await fixture({ routes: { '/api/threads/chat-a/rewind': async (body: Body) => {
+    if (body.action === 'status') return { action: undefined };
+    if (body.action === 'restore') { await held; return { __http: 409, error: 'Delete refused for test.' }; }
+  } } });
+  try {
+    await f.open('chat-a');
+    await f.page.locator('.message.user', { hasText: 'Run them.' }).click({ button: 'right' });
+    await f.page.getByRole('menuitem', { name: 'Delete message', exact: true }).click();
+    await f.page.getByText('All green.', { exact: true }).waitFor({ state: 'hidden', timeout: 800 });
+    releaseRestore();
+    await f.page.getByText('All green.', { exact: true }).waitFor();
+    await f.page.getByRole('alert').getByText('Delete refused for test.', { exact: false }).waitFor();
+    assert.deepEqual(f.posts.filter(p => p.body.action === 'restore').length, 1);
+  } finally { releaseRestore(); await f.close(); }
+});
+
+test('Regenerate reply acknowledges immediately without claiming the replacement finished', async () => {
+  let releaseRevert!: () => void; const held = new Promise<void>(resolve => { releaseRevert = resolve });
+  const f: Fixture = await fixture({ routes: { '/api/threads/chat-a/revert': async () => {
+    await held; f.turns.length = 3; return { rewound: true, beforeTurnId: 't4', turn: { id: 't-new' } };
+  } } });
+  try {
+    await f.open('chat-a');
+    await f.page.getByRole('button', { name: 'Regenerate reply', exact: true }).click();
+    await f.page.getByRole('status').getByText('Replacing the conversation…', { exact: true }).waitFor();
+    await f.page.getByText('All green.', { exact: true }).waitFor();
+    releaseRevert();
+    await f.page.getByText('All green.', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(f.posts.filter(p => p.path === '/api/threads/chat-a/revert').length, 1);
+  } finally { releaseRevert(); await f.close(); }
 });
