@@ -77,7 +77,7 @@ test('failed thread creation removes the unsent transcript entry and preserves i
 test('rename changes the row and closes before the engine acknowledges it', async t => {
   let release: () => void = () => { throw Error('Release resolver missing'); };
   const held = new Promise<void>(resolve => { release = resolve; });
-  const f = await fixture({ routes: { '/api/threads/chat-a/rename': async () => { await held; return {}; } } });
+  const f = await fixture({ routes: { '/api/threads/chat-a/rename': async () => { await held; return { thread: { name: 'Renamed parser' } }; } } });
   t.after(async () => { release(); await f.close(); assert.deepEqual(f.errors, []); });
   const row = f.page.locator('.thread-row[data-thread-id="chat-a"]');
   await row.getByRole('button', { name: /^Actions for / }).click();
