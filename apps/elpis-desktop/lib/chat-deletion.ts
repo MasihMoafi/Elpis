@@ -117,6 +117,7 @@ export function createChatDeletion({
     } catch (error) {
       for (const id of ids) hidden.current.delete(id);
       for (const item of removed) upsertThread(remember(item));
+      await refreshThreads().catch(() => {});
       if (selected) {
         shownWhenDeleted.current.delete(selected.id);
         await loadThread(selected).catch(() => {});
