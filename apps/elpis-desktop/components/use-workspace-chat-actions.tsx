@@ -289,7 +289,6 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     runtime,
     request,
     restoreComposerFocus: origin => restoreComposerFocus(origin),
-    setError,
     insteadRecoveries: approvalInsteadRecoveries,
     failures: approvalFailures,
   });

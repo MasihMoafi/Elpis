@@ -10,7 +10,6 @@ type Inputs = {
   runtime: ReturnType<typeof useRuntimeState>;
   request: RefObject<number>;
   restoreComposerFocus: (origin: Element | null) => void;
-  setError: (message: string) => void;
   insteadRecoveries: { current: Record<string, string> };
   failures: { current: Record<string, string> };
 };
@@ -21,7 +20,6 @@ export function createApprovalActions({
   runtime,
   request,
   restoreComposerFocus,
-  setError,
   insteadRecoveries,
   failures,
 }: Inputs) {
@@ -70,7 +68,6 @@ export function createApprovalActions({
       if (insteadText) insteadRecoveries.current[key] = insteadText;
       const message = errorText(error);
       failures.current[key] = message;
-      setError(`Could not answer the request: ${message}`);
     }
   }
   return { approvalCardProps };
