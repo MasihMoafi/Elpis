@@ -46,7 +46,7 @@ export function createChatDeletion({
   removeThreads,
   loadThread,
 }: Inputs) {
-  const { hidden, upsertThread, remember, refreshThreads } = conversations;
+  const { hidden, upsertThread, remember, refreshThreads, threadsRef } = conversations;
   /** Archive, from a row's button, the menus, Ctrl+Shift+A and /archive: these chats with the chats put under them. An agent
    * whose chat is archived too is left to go with it (bridge archiveThread), so it is not archived twice. */
   function archiveChats(chats: Thread[]) {
@@ -96,20 +96,33 @@ export function createChatDeletion({
     });
   }
   async function trash(targets: Thread[]) {
-    const ids = targets.map(thread => thread.id);
-    if (selectedRef.current && ids.includes(selectedRef.current.id))
-      shownWhenDeleted.current.add(selectedRef.current.id);
-    const { trashed, worktrees } = await api<{
-      trashed: string[];
-      worktrees?: { threadId: string; worktree: WorktreeOutcome }[];
-    }>("/trash", { threadIds: ids });
-    for (const { threadId, worktree } of worktrees ?? []) {
-      const thread = targets.find(item => item.id === threadId);
-      if (thread) noteKept(keptNotice(title(thread), "deleted", worktree));
+    const requestIds = targets.map(thread => thread.id);
+    const selected = selectedRef.current && requestIds.includes(selectedRef.current.id) ? selectedRef.current : null;
+    if (selected) shownWhenDeleted.current.add(selected.id);
+    const ids = new Set(requestIds);
+    removeThreads(ids, false);
+    const removed = threadsRef.current.filter(item => ids.has(item.id));
+    try {
+      const { trashed, worktrees } = await api<{
+        trashed: string[];
+        worktrees?: { threadId: string; worktree: WorktreeOutcome }[];
+      }>("/trash", { threadIds: requestIds });
+      for (const { threadId, worktree } of worktrees ?? []) {
+        const thread = targets.find(item => item.id === threadId);
+        if (thread) noteKept(keptNotice(title(thread), "deleted", worktree));
+      }
+      // An agent deleted with its chat is not listed as trashed itself (bridge/trash.mts); it leaves the list all the same.
+      removeThreads(new Set([...trashed, ...requestIds]), false);
+      setDeletedNotice(targets.length === 1 ? `Deleted “${title(targets[0]!)}”` : `Deleted ${targets.length} chats`);
+    } catch (error) {
+      for (const id of ids) hidden.current.delete(id);
+      for (const item of removed) upsertThread(remember(item));
+      if (selected) {
+        shownWhenDeleted.current.delete(selected.id);
+        await loadThread(selected).catch(() => {});
+      }
+      throw error;
     }
-    // An agent deleted with its chat is not listed as trashed itself (bridge/trash.mts); it leaves the list all the same.
-    removeThreads(new Set([...trashed, ...ids]), false);
-    setDeletedNotice(targets.length === 1 ? `Deleted “${title(targets[0]!)}”` : `Deleted ${targets.length} chats`);
   }
   /** The bridge's newest deletion comes back, with the chat that was open opened again. */
   async function restoreDeleted() {

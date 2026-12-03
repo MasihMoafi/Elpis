@@ -105,14 +105,17 @@ export function ThreadActions({
     if (!onRename) return;
     setBusy(true);
     setError("");
-    try {
-      await onRename(thread, value);
-      setRenaming(false);
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setBusy(false);
-    }
+    let failure: unknown;
+    Promise.resolve(onRename(thread, value)).then(
+      () => {},
+      error => {
+        failure = error;
+      },
+    );
+    await Promise.resolve();
+    if (failure) setError(message(failure));
+    else setRenaming(false);
+    setBusy(false);
   }
   /** F2 on the focused row renames that row's chat; text fields, and the menu and dialog (portals), keep F2 to themselves. */
   const renameKey = (event: KeyboardEvent<HTMLElement>) => {
