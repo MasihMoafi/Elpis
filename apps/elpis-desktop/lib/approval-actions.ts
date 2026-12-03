@@ -59,15 +59,14 @@ export function createApprovalActions({
       clearApprovalDraft(id);
       if (request.current === originalRequest) restoreComposerFocus(originalFocus);
     } catch (error) {
+      if (insteadText) insteadRecoveries.current[key] = insteadText;
+      failures.current[key] = errorText(error);
       setApprovals(prev => {
         if (prev.some(item => item.id === id)) return prev;
         const next = [...prev];
         next.splice(Math.min(at < 0 ? next.length : at, next.length), 0, approval);
         return next;
       });
-      if (insteadText) insteadRecoveries.current[key] = insteadText;
-      const message = errorText(error);
-      failures.current[key] = message;
     }
   }
   return { approvalCardProps };
