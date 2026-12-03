@@ -55,6 +55,7 @@ export function createApprovalActions({
     });
     try {
       await submitDraft(key, () => api(`/approvals/${encodeURIComponent(id)}${instead ? "/instead" : ""}`, body));
+      setApprovals(prev => prev.filter(item => item.id !== id));
       delete insteadRecoveries.current[key];
       clearApprovalDraft(id);
       if (request.current === originalRequest) restoreComposerFocus(originalFocus);

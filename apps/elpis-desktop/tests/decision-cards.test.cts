@@ -83,7 +83,10 @@ for (const colorScheme of ['light']) {
       await card.waitFor();
       await card.getByRole('button', { name: 'Allow once', exact: true }).click();
       await card.waitFor({ state: 'detached', timeout: 800 });
+      emit('approval', command('optimistic', { availableDecisions: DECISIONS }));
+      await card.waitFor();
       release();
+      await card.waitFor({ state: 'detached' });
       assert.deepEqual(f.errors, []);
     } finally { release(); await f.close(); }
   });
