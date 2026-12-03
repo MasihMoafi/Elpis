@@ -118,6 +118,7 @@ test('long unspaced tokens inside plan, reasoning, and context-event wrap withou
     const workedFor = page.locator('.worked-for > summary');
     if (await workedFor.count()) await workedFor.click();
     const groups = page.locator('.activity-group > summary');
+    await groups.first().waitFor();
     const groupCount = await groups.count();
     for (let i = 0; i < groupCount; i++) await groups.nth(i).click();
     await page.locator('.step-card').first().waitFor();
