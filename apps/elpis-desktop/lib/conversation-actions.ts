@@ -37,7 +37,7 @@ export function createConversationActions({
   removeThreads,
   noteKept,
 }: Inputs) {
-  const { upsertThread, patchThread, hidden, refreshThreads } = conversations;
+  const { upsertThread, patchThread, hidden, refreshThreads, threadsRef } = conversations;
   const { ready, connected, activeTurns } = runtime;
   /** ChatGPT's "Fork chat from here": a new chat with the history through that turn, opened at once. */
   async function forkFrom(thread: Thread, lastTurnId: string, lastItemId?: string) {
@@ -114,18 +114,25 @@ export function createConversationActions({
    * the engine cannot clear a name. */
   async function renameThread(thread: Thread, name: string) {
     const before = thread.name?.trim() || title(thread),
-      after = await setName(thread.id, name);
-    if (before !== after)
-      recordChatStep({
-        kind: "rename",
-        label: `renamed “${before}” to “${after}”`,
-        undo: () => setName(thread.id, before),
-        redo: () => setName(thread.id, after),
-      });
+      previous = thread.name ?? null;
+    patchThread(thread.id, { name });
+    try {
+      const after = await setName(thread.id, name);
+      if (before !== after)
+        recordChatStep({
+          kind: "rename",
+          label: `renamed “${before}” to “${after}”`,
+          undo: () => setName(thread.id, before),
+          redo: () => setName(thread.id, after),
+        });
+    } catch (error) {
+      patchThread(thread.id, { name: previous });
+      setError(`Could not rename “${before}”: ${errorText(error)}`);
+    }
   }
   // Elpis archives the chat with the agents it spawned; hide every loaded one. A chat with many agents takes the engine a
-  // minute (10 Nov: "Pointt: book OCR", 58 sub-chats); a second Archive meanwhile found it gone and reported a failure,
-  // so it says at once that it is archiving, ignores a repeat, and a chat already archived just leaves the list.
+  // minute (10 Nov: "Pointt: book OCR", 58 sub-chats); hide it at once, ignore a repeat while that request is in flight,
+  // and put it back when the archive is refused. A chat already archived just leaves the list.
   async function archiveThread(thread: Thread) {
     if (await archive(thread))
       recordChatStep({
@@ -139,19 +146,25 @@ export function createConversationActions({
   async function archive(thread: Thread, strict = false) {
     if (archiving.has(thread.id)) return false;
     archiving.add(thread.id);
-    const slow = setTimeout(() => noteKept(`Archiving “${title(thread)}” and its agents…`), 800);
+    const wasSelected = selectedRef.current?.id === thread.id;
+    const ids = new Set([thread.id]);
+    removeThreads(ids, false);
+    const removed = threadsRef.current.filter(item => ids.has(item.id));
     try {
       const result = await api<{ worktree?: WorktreeOutcome }>(`/threads/${encodeURIComponent(thread.id)}/archive`, {});
-      removeThreads(new Set([thread.id]), false);
       noteKept(keptNotice(title(thread), "archived", result.worktree));
       return true;
     } catch (e) {
+      const alreadyGone = /no rollout found for thread id/.test(errorText(e));
+      if (!alreadyGone) {
+        for (const id of ids) hidden.current.delete(id);
+        for (const item of removed) upsertThread(item);
+        if (wasSelected) await loadThread(thread).catch(() => {});
+        if (!strict) setError(`Could not archive “${title(thread)}”: ${errorText(e)}`);
+      }
       if (strict) throw e;
-      if (/no rollout found for thread id/.test(errorText(e))) removeThreads(new Set([thread.id]), false);
-      else setError(`Could not archive “${title(thread)}”: ${errorText(e)}`);
       return false;
     } finally {
-      clearTimeout(slow);
       archiving.delete(thread.id);
     }
   }
