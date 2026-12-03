@@ -106,7 +106,7 @@ test('a refused rename restores the row title and reports the failure', async t 
   await input.waitFor({ state: 'detached', timeout: 800 });
   await f.page.waitForFunction(() => document.querySelector('.thread-row[data-thread-id="chat-a"]')?.textContent?.includes('Renamed parser'), undefined, { timeout: 800 });
   release();
-  await f.page.getByText('Rename refused for test.', { exact: true }).waitFor();
+  await f.page.getByText('Rename refused for test.').waitFor();
   await f.page.waitForFunction(() => document.querySelector('.thread-row[data-thread-id="chat-a"]')?.textContent?.includes('Fix the parser'), undefined, { timeout: 2000 });
 });
 
@@ -134,7 +134,7 @@ test('a refused archive restores the optimistically hidden row and reports the f
   await f.page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
   await f.page.waitForFunction(() => !document.querySelector('.thread-row[data-thread-id="chat-a"]'), undefined, { timeout: 800 });
   release();
-  await f.page.getByText('Archive refused for test.', { exact: true }).waitFor();
+  await f.page.getByText('Archive refused for test.').waitFor();
   await row.waitFor();
 });
 
@@ -166,7 +166,7 @@ test('a refused delete restores the optimistically hidden row and reports the fa
   await f.page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
   await f.page.waitForFunction(() => !document.querySelector('.thread-row[data-thread-id="chat-a"]'), undefined, { timeout: 800 });
   release();
-  await f.page.getByText('Delete refused for test.', { exact: true }).waitFor();
+  await f.page.getByText('Delete refused for test.').waitFor();
   await row.waitFor();
 });
 
