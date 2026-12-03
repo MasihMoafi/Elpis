@@ -189,9 +189,9 @@ test('Stop response acknowledges the request immediately and waits honestly for 
   return using({ running: true, routes: { '/api/threads/chat-a/interrupt': async () => { await held; return {}; } } }, async f => {
     const { page } = f;
     await page.getByRole('button', { name: 'Stop response', exact: true }).click();
-    const stopping = page.getByRole('button', { name: 'Stopping response', exact: true });
+    const stopping = page.getByText('Stopping…', { exact: true });
     await stopping.waitFor({ timeout: 800 });
-    assert.equal(await page.getByRole('button', { name: 'Stop response', exact: true }).count(), 0);
+    assert.equal(await page.evaluate(() => (document.querySelector('.stop-button') as HTMLButtonElement | null)?.disabled), true);
     await page.keyboard.press('Escape');
     await sleep(200);
     assert.equal(interrupts(f).length, 1, 'a repeat while the stop is in flight does not send another interrupt');
@@ -216,14 +216,15 @@ test('a refused stop request brings back Stop response, reports the failure, and
     const { page } = f;
     const stop = page.getByRole('button', { name: 'Stop response', exact: true });
     await stop.click();
-    await page.getByRole('button', { name: 'Stopping response', exact: true }).waitFor({ timeout: 800 });
+    const stopping = page.getByText('Stopping…', { exact: true });
+    await stopping.waitFor({ timeout: 800 });
     release();
-    await stop.waitFor();
+    await stopping.waitFor({ state: 'detached' });
     await page.getByRole('alert').filter({ hasText: 'Stop refused for test.' }).waitFor();
 
     await stop.click();
     await eventually(() => assert.equal(interrupts(f).length, 2));
-    await stop.waitFor();
+    await stopping.waitFor({ state: 'detached' });
   });
 });
 

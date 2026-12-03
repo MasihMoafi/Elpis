@@ -249,7 +249,8 @@ export function ComposerControls({
               size="sm"
               variant="secondary"
               className="stop-button shrink-0 gap-1.5"
-              aria-label={stopping ? "Stopping response" : "Stop response"}
+              aria-label="Stop response"
+              data-stopping={stopping ? "" : undefined}
               title={
                 stopping
                   ? "Stop requested. Waiting for the agent’s current turn to stop."
@@ -261,7 +262,7 @@ export function ComposerControls({
               }}
             >
               <StopIcon size={16} aria-hidden="true" />
-              <span className="composer-action-label">{stopping ? "Stopping…" : "Stop response"}</span>
+              <span className="composer-action-label" aria-live="polite">{stopping ? "Stopping…" : "Stop response"}</span>
             </Button>
           )}
           <Button
