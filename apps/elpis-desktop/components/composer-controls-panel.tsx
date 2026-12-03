@@ -1,5 +1,5 @@
 import type React from "react";
-import { Zap } from "lucide-react";
+import { LoaderCircle, Zap } from "lucide-react";
 import { PermissionsMenu, PlanPill, PlusMenu, type PermissionMode } from "@/components/composer-controls";
 import { ContextUsage } from "@/components/context-usage";
 import { Dictation } from "@/components/dictation";
@@ -261,7 +261,7 @@ export function ComposerControls({
                 if (selected) void stop(selected);
               }}
             >
-              <StopIcon size={16} aria-hidden="true" />
+              {stopping ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> : <StopIcon size={16} aria-hidden="true" />}
               <span className="composer-action-label" aria-live="polite">{stopping ? "Stopping…" : "Stop response"}</span>
             </Button>
           )}

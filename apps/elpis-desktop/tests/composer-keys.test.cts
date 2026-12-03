@@ -189,7 +189,7 @@ test('Stop response acknowledges the request immediately and waits honestly for 
   return using({ running: true, routes: { '/api/threads/chat-a/interrupt': async () => { await held; return {}; } } }, async f => {
     const { page } = f;
     await page.getByRole('button', { name: 'Stop response', exact: true }).click();
-    const stopping = page.getByText('Stopping…', { exact: true });
+    const stopping = page.locator('.stop-button[data-stopping]');
     await stopping.waitFor({ timeout: 800 });
     assert.equal(await page.evaluate(() => (document.querySelector('.stop-button') as HTMLButtonElement | null)?.disabled), true);
     await page.keyboard.press('Escape');
@@ -216,7 +216,7 @@ test('a refused stop request brings back Stop response, reports the failure, and
     const { page } = f;
     const stop = page.getByRole('button', { name: 'Stop response', exact: true });
     await stop.click();
-    const stopping = page.getByText('Stopping…', { exact: true });
+    const stopping = page.locator('.stop-button[data-stopping]');
     await stopping.waitFor({ timeout: 800 });
     release();
     await stopping.waitFor({ state: 'detached' });
