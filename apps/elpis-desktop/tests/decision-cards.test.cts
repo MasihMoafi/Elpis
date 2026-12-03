@@ -70,6 +70,44 @@ for (const colorScheme of ['light']) {
     } finally { await f.close(); }
   });
 
+  test(`an approval leaves as soon as it is answered, before the bridge acknowledges it (${colorScheme})`, async () => {
+    let release: () => void = () => { throw Error('Release resolver missing'); };
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const f = await fixture({ colorScheme, height: 900, routes: {
+      '/api/approvals/optimistic': async () => { await held; return {}; },
+    } }), { page, composer, emit } = f;
+    try {
+      await f.open('chat-a'); await composer.click();
+      emit('approval', command('optimistic', { availableDecisions: DECISIONS }));
+      const card = page.getByRole('group', { name: 'Allow Elpis to run this command?' });
+      await card.waitFor();
+      await card.getByRole('button', { name: 'Allow once', exact: true }).click();
+      await card.waitFor({ state: 'detached', timeout: 800 });
+      release();
+      assert.deepEqual(f.errors, []);
+    } finally { release(); await f.close(); }
+  });
+
+  test(`a refused approval answer restores the card and reports the failure (${colorScheme})`, async () => {
+    let release: () => void = () => { throw Error('Release resolver missing'); };
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const f = await fixture({ colorScheme, height: 900, routes: {
+      '/api/approvals/refused': async () => { await held; return { __http: 503, error: 'Approval refused for test.' }; },
+    } }), { page, composer, emit } = f;
+    try {
+      await f.open('chat-a'); await composer.click();
+      emit('approval', command('refused', { availableDecisions: DECISIONS }));
+      const card = page.getByRole('group', { name: 'Allow Elpis to run this command?' });
+      await card.waitFor();
+      await card.getByRole('button', { name: 'Allow once', exact: true }).click();
+      await card.waitFor({ state: 'detached', timeout: 800 });
+      release();
+      await page.getByText('Approval refused for test.').waitFor();
+      await card.waitFor();
+      assert.deepEqual(f.errors, []);
+    } finally { release(); await f.close(); }
+  });
+
   test(`"Deny, and tell Elpis what to do instead" sends the instruction with the denial (${colorScheme})`, async () => {
     const f = await fixture({ colorScheme, height: 900 }), { page, composer, posts, emit } = f;
     try {

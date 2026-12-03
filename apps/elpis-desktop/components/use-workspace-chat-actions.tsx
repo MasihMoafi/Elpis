@@ -287,6 +287,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     runtime,
     request,
     restoreComposerFocus: origin => restoreComposerFocus(origin),
+    setError,
   });
   const earlier = createEarlierMessages({
     history,
