@@ -10,6 +10,24 @@ export function useRuntimeState() {
   const [ready, setReady] = useState(false);
   const [runtimeNotices, setRuntimeNotices] = useState<Record<string, string>>({});
   const [activeTurns, setActiveTurns] = useState<Record<string, string>>({});
+  const [stoppingTurns, setStoppingTurns] = useState<Record<string, string>>({});
+  const stoppingTurnsRef = useRef<Record<string, string>>({});
+  const markTurnStopping = (threadId: string, turnId: string) => {
+    if (stoppingTurnsRef.current[threadId]) return false;
+    stoppingTurnsRef.current[threadId] = turnId;
+    setStoppingTurns(previous => ({ ...previous, [threadId]: turnId }));
+    return true;
+  };
+  const clearTurnStopping = (threadId: string, turnId?: string) => {
+    if (turnId && stoppingTurnsRef.current[threadId] !== turnId) return;
+    delete stoppingTurnsRef.current[threadId];
+    setStoppingTurns(previous => {
+      if (!(threadId in previous)) return previous;
+      const next = { ...previous };
+      delete next[threadId];
+      return next;
+    });
+  };
   const [plans, setPlans] = useState<Record<string, TaskPlan>>({});
   // A fast turn can finish over SSE before its HTTP start response arrives.
   const completedTurns = useRef(new Set<string>());
@@ -38,6 +56,10 @@ export function useRuntimeState() {
     setRuntimeNotices,
     activeTurns,
     setActiveTurns,
+    stoppingTurns,
+    stoppingTurnsRef,
+    markTurnStopping,
+    clearTurnStopping,
     plans,
     setPlans,
     completedTurns,

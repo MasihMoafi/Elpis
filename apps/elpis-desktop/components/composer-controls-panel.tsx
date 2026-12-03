@@ -108,6 +108,7 @@ export function ComposerControls({
   const { setPlan, permissionsLocked, choosePermissions, setOverride, saveEffort } = settings;
   const { chooseFast } = commands;
   const { ready, connected, setFailedTurns } = runtime;
+  const stopping = !!selected && !!activeTurn && runtime.stoppingTurns[selected.id] === activeTurn;
   const { text, textRef, shellMode, setShellMode, composerRef, dictating, setDictating, voiceBusy, setVoiceBusy } =
     composer;
   const { attachments, attaching } = attachmentsState;
@@ -248,15 +249,19 @@ export function ComposerControls({
               size="sm"
               variant="secondary"
               className="stop-button shrink-0 gap-1.5"
-              aria-label="Stop response"
-              title="Stop response: stops the agent’s current turn."
-              disabled={!ready || !connected}
+              aria-label={stopping ? "Stopping response" : "Stop response"}
+              title={
+                stopping
+                  ? "Stop requested. Waiting for the agent’s current turn to stop."
+                  : "Stop response: stops the agent’s current turn."
+              }
+              disabled={!ready || !connected || stopping}
               onClick={() => {
                 if (selected) void stop(selected);
               }}
             >
               <StopIcon size={16} aria-hidden="true" />
-              <span className="composer-action-label">Stop response</span>
+              <span className="composer-action-label">{stopping ? "Stopping…" : "Stop response"}</span>
             </Button>
           )}
           <Button

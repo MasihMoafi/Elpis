@@ -38,7 +38,7 @@ type Fixture = {
   listening(): number;
   emit(event: string, data: object): void;
 };
-type Options = { running?: boolean; chat?: [string, string, string][] };
+type Options = { running?: boolean; chat?: [string, string, string][]; routes?: Record<string, (body: unknown) => unknown> };
 
 async function using(options: Options, run: (fixture: Fixture) => Promise<void>) {
   const f: Fixture = await fixture(options);
@@ -180,6 +180,51 @@ async function eventually(check: () => void | Promise<void>) {
   const end = Date.now() + 4000;
   for (;;) { try { return await check(); } catch (error) { if (Date.now() > end) throw error; await sleep(50); } }
 }
+
+
+test('Stop response acknowledges the request immediately and waits honestly for the engine', () => {
+  let release: () => void = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  return using({ running: true, routes: { '/api/threads/chat-a/interrupt': async () => { await held; return {}; } } }, async f => {
+    const { page } = f;
+    await page.getByRole('button', { name: 'Stop response', exact: true }).click();
+    const stopping = page.getByRole('button', { name: 'Stopping response', exact: true });
+    await stopping.waitFor({ timeout: 800 });
+    assert.equal(await page.getByRole('button', { name: 'Stop response', exact: true }).count(), 0);
+    await page.keyboard.press('Escape');
+    await sleep(200);
+    assert.equal(interrupts(f).length, 1, 'a repeat while the stop is in flight does not send another interrupt');
+
+    release();
+    for (let tries = 0; f.listening() < 1 && tries < 100; tries++) await sleep(50);
+    f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'interrupted' } } });
+    await stopping.waitFor({ state: 'detached' });
+    await status(page, 'Stopped').waitFor();
+  });
+});
+
+test('a refused stop request brings back Stop response, reports the failure, and can be retried', () => {
+  let release: () => void = () => {}, calls = 0;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const route = async () => {
+    calls++;
+    if (calls === 1) await held;
+    return { __http: 503, error: 'Stop refused for test.' };
+  };
+  return using({ running: true, routes: { '/api/threads/chat-a/interrupt': route } }, async f => {
+    const { page } = f;
+    const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+    await stop.click();
+    await page.getByRole('button', { name: 'Stopping response', exact: true }).waitFor({ timeout: 800 });
+    release();
+    await stop.waitFor();
+    await page.getByRole('alert').filter({ hasText: 'Stop refused for test.' }).waitFor();
+
+    await stop.click();
+    await eventually(() => assert.equal(interrupts(f).length, 2));
+    await stop.waitFor();
+  });
+});
 
 test('a stopped turn says so in the chat, whoever stopped it, so a stop is never silent', () => using({ running: true }, async f => {
   const { page } = f;

@@ -50,7 +50,16 @@ export function useOpenConversation({
     setReadIntent,
   } = session;
   const { textRef, setText } = composer;
-  const { setHistoryOnly, turnRevisions, modeRevisions, setActiveTurns, completedTurns, setLiveError } = runtime;
+  const {
+    setHistoryOnly,
+    turnRevisions,
+    modeRevisions,
+    setActiveTurns,
+    stoppingTurnsRef,
+    clearTurnStopping,
+    completedTurns,
+    setLiveError,
+  } = runtime;
   const { select, remember, upsertThread, statusRevisions } = conversations;
   const {
     liveRevision,
@@ -74,6 +83,7 @@ export function useOpenConversation({
       if (selectedRef.current?.id === id) select({ ...selectedRef.current, ...live.thread });
       if (live.thread.status) statusRevisions.current[id] = (statusRevisions.current[id] ?? 0) + 1;
       turnRevisions.current[id] = (turnRevisions.current[id] ?? 0) + 1;
+      if (stoppingTurnsRef.current[id] !== live.activeTurnId) clearTurnStopping(id);
       setActiveTurns(previous =>
         live.activeTurnId && !completedTurns.current.has(live.activeTurnId)
           ? { ...previous, [id]: live.activeTurnId }

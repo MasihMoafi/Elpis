@@ -38,7 +38,7 @@ export function createConversationActions({
   noteKept,
 }: Inputs) {
   const { upsertThread, patchThread, hidden, refreshThreads, threadsRef } = conversations;
-  const { ready, connected, activeTurns } = runtime;
+  const { ready, connected, activeTurns, completedTurns, markTurnStopping, clearTurnStopping } = runtime;
   /** ChatGPT's "Fork chat from here": a new chat with the history through that turn, opened at once. */
   async function forkFrom(thread: Thread, lastTurnId: string, lastItemId?: string) {
     const originalFocus = document.activeElement,
@@ -74,14 +74,14 @@ export function createConversationActions({
   }
   async function stop(thread: Thread) {
     if (!ready || !connected) return;
+    const turnId = activeTurns[thread.id];
+    if (!turnId || completedTurns.current.has(turnId) || !markTurnStopping(thread.id, turnId)) return;
     const originalFocus = document.activeElement,
       originalRequest = request.current;
     try {
-      await api(
-        `/threads/${encodeURIComponent(thread.id)}/interrupt`,
-        activeTurns[thread.id] ? { turnId: activeTurns[thread.id] } : {},
-      );
+      await api(`/threads/${encodeURIComponent(thread.id)}/interrupt`, { turnId });
     } catch (e) {
+      clearTurnStopping(thread.id, turnId);
       setError(String(errorText(e)));
     } finally {
       if (request.current === originalRequest && selectedRef.current?.id === thread.id)

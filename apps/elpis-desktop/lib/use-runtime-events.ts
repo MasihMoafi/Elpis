@@ -104,6 +104,7 @@ export function useRuntimeEvents({
     completedTurns,
     setPlans,
     setActiveTurns,
+    clearTurnStopping,
     setRuntimeNotices,
     setFailedTurns,
     setStoppedTurns,
@@ -313,7 +314,10 @@ export function useRuntimeEvents({
             setFailedTurns(prev => without(prev, params.threadId));
             patchThread(params.threadId, { status: { type: "active" } });
           }
-          if (method === "turn/started") setStoppedTurns(prev => without(prev, params.threadId));
+          if (method === "turn/started") {
+            setStoppedTurns(prev => without(prev, params.threadId));
+            clearTurnStopping(params.threadId);
+          }
           if (method === "turn/completed") {
             turnRevisions.current[params.threadId] = (turnRevisions.current[params.threadId] ?? 0) + 1;
             statusRevisions.current[params.threadId] = (statusRevisions.current[params.threadId] ?? 0) + 1;
@@ -324,6 +328,7 @@ export function useRuntimeEvents({
                 : without(prev, params.threadId),
             );
             setActiveTurns(prev => (prev[params.threadId] !== params.turn.id ? prev : without(prev, params.threadId)));
+            clearTurnStopping(params.threadId, params.turn.id);
             refreshThreads().catch(e => setError(String(e)));
             if (params.turn?.error) {
               setFailedTurns(prev => ({
@@ -359,6 +364,7 @@ export function useRuntimeEvents({
           if (method === "thread/status/changed" && params.status && params.status.type !== "active") {
             turnRevisions.current[params.threadId] = (turnRevisions.current[params.threadId] ?? 0) + 1;
             setActiveTurns(prev => without(prev, params.threadId));
+            clearTurnStopping(params.threadId);
           }
           // The engine's applied permission mode, from this or any other client.
           if (method === "thread/settings/updated" && params.permissions) {
