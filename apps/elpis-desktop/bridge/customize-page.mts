@@ -179,8 +179,12 @@ export class CustomizePage {
     for (const plugin of snapshot.plugins)
       if (shown.filter(name => name === plugin.name).length > 1 && plugin.pluginName !== plugin.name)
         plugin.name = `${plugin.name} (${plugin.pluginName})`;
+    // A settings read failure must not hide already available plugin catalogs.
+    const settings = await this.#settings().catch(() => null);
+    const pluginsFeature = settings?.features?.data?.find(feature => feature.key === "plugins");
     return {
       ...snapshot,
+      officialCatalog: { available: !!pluginsFeature, pluginsEnabled: pluginsFeature?.enabled === true },
       appCatalogs: appCatalogs(this.#appHome).map(({ app, label, name }) => ({
         app,
         label,
@@ -263,6 +267,13 @@ export class CustomizePage {
     const input = object(raw, ["action", "source", "name", "cwd", "app"]) as Input;
     // Validate the project folder before any engine mutation.
     projectFolder(input.cwd);
+    if (input.action === "enable-official") {
+      const { features } = await this.#settings();
+      if (!features?.data?.some(feature => feature.key === "plugins"))
+        throw new BridgeError("Plugin support is unavailable in this engine");
+      await this.#enablePlugins();
+      return {};
+    }
     if (input.action === "add") {
       const source = text(input.source, "marketplace source", 4096).trim();
       await this.#enablePlugins();

@@ -67,6 +67,9 @@ export async function impl_saveMcp(this: DesktopClient, clientState: ClientState
     "name",
     "command",
     "args",
+    "transport",
+    "url",
+    "bearerTokenEnvVar",
     "enabled",
     "backend",
     "model",
@@ -84,13 +87,34 @@ export async function impl_saveMcp(this: DesktopClient, clientState: ClientState
   let edits;
   if (input.action === "add") {
     if (exists) throw new BridgeError("A server with this name already exists", 409);
-    const command = text(input.command, "command", 4096).trim();
-    const args = input.args === undefined ? [] : input.args;
-    if (!Array.isArray(args) || args.length > 64) throw new BridgeError("Give at most 64 arguments");
+    if (input.transport !== undefined && input.transport !== "stdio" && input.transport !== "http")
+      throw new BridgeError("Choose a supported transport");
+    let value;
+    if (input.transport === "http") {
+      if (input.command !== undefined || input.args !== undefined) throw new BridgeError("Invalid HTTP server fields");
+      const url = text(input.url, "server URL", 4096).trim();
+      try {
+        const parsed = new URL(url);
+        if (!(["http:", "https:"].includes(parsed.protocol)) || parsed.username || parsed.password || /[\0\r\n]/.test(url))
+          throw Error();
+      } catch {
+        throw new BridgeError("Enter a valid HTTP or HTTPS server URL without embedded credentials");
+      }
+      const token = input.bearerTokenEnvVar;
+      if (token !== undefined && (typeof token !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(token)))
+        throw new BridgeError("Enter a valid bearer token environment variable name");
+      value = { url, ...(token === undefined ? {} : { bearer_token_env_var: token }) };
+    } else {
+      if (input.url !== undefined || input.bearerTokenEnvVar !== undefined) throw new BridgeError("Invalid local server fields");
+      const command = text(input.command, "command", 4096).trim();
+      const args = input.args === undefined ? [] : input.args;
+      if (!Array.isArray(args) || args.length > 64) throw new BridgeError("Give at most 64 arguments");
+      value = { command, args: args.map(arg => text(arg, "argument", 4096)) };
+    }
     edits = [
       {
         keyPath: key,
-        value: { command, args: args.map(arg => text(arg, "argument", 4096)) },
+        value,
         mergeStrategy: "replace",
       },
     ];
