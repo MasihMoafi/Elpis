@@ -351,6 +351,30 @@ function createBrowserImpl({
         await openExternal(url);
         break;
       }
+      case "mcp-oauth": {
+        // Fetch the one-time address from the authenticated bridge; do not accept an address from the renderer.
+        const name = input.value;
+        const loginId = input.id;
+        if (typeof name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(name) ||
+            typeof loginId !== "string" || !loginId || loginId.length > 200 || !openExternal)
+          throw Error("Invalid connector sign-in.");
+        const response = await host.webContents.session.fetch(`${origin}/api/mcp/oauth/open`, {
+          method: "POST", credentials: "include", redirect: "error",
+          headers: { "Content-Type": "application/json", Origin: origin },
+          body: JSON.stringify({ name, loginId }),
+        });
+        if (!response.ok) throw Error("Connector sign-in expired. Start again.");
+        const reply: unknown = await response.json();
+        const raw = reply && typeof reply === "object" && "url" in reply ? reply.url : null;
+        if (typeof raw !== "string" || raw.length > 16384) throw Error("Invalid connector sign-in address.");
+        let url: URL;
+        try {
+          url = new URL(raw);
+          if (!(["http:", "https:"].includes(url.protocol)) || url.username || url.password) throw Error();
+        } catch { throw Error("Invalid connector sign-in address."); }
+        await openExternal(url.href);
+        break;
+      }
       case "external":
         if (tab && /^https?:/.test(tab.url) && openExternal) void openExternal(tab.url);
         break;

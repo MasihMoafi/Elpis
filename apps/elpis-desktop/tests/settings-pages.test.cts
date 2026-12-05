@@ -4,6 +4,34 @@ const test = require('node:test'), assert = require('node:assert/strict');
 
 // ChatGPT's order (27 Oct): Personal, Integrations, Coding, Archived.
 
+test('hosted connector sign-in opens the provider and reports success or failure', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  let state = 'completed';
+  const mcp = { version: 'm1', write: { available: true }, servers: [
+    { name: 'remote', enabled: true, transport: 'http', url: 'https://example.test/mcp', command: null, credentials: [] },
+    { name: 'local', enabled: true, transport: 'stdio', command: 'node', url: null, credentials: [] },
+  ] };
+  const f = await fixture({ routes: {
+    '/api/mcp': () => mcp,
+    '/api/mcp/oauth/start': () => ({ loginId: 'login-1' }),
+    '/api/mcp/oauth/status': () => ({ state }),
+  } });
+  try {
+    const { page } = f; await openSettings(page, 'MCP servers');
+    const remote = page.getByRole('region', { name: 'remote' });
+    assert.equal(await page.getByRole('region', { name: 'local' }).getByRole('button', { name: 'Sign in' }).count(), 0);
+    await remote.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByText('Sign-in completed for remote. Start a new chat to use this connector.').waitFor();
+    assert.deepEqual(f.posts.filter((post: { path: string }) => post.path === '/api/mcp/oauth/start').at(-1).body, { name: 'remote' });
+    await page.waitForFunction(() => (window as unknown as { __commands: { action: string; id: string; value: string }[] })
+      .__commands.some(x => x.action === 'mcp-oauth' && x.id === 'login-1' && x.value === 'remote'));
+    state = 'failed';
+    await remote.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('alert').filter({ hasText: 'Sign-in to remote did not complete' }).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('adding hosted and local MCP servers sends the chosen connection and keeps rejected input', async () => {
   const { fixture } = require('./parity-fixture.cts');
   const mcp = { version: 'm1', write: { available: true }, servers: [] };

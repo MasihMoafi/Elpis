@@ -135,6 +135,8 @@ export class ClientState {
   opened: string | null = null;
   checkingApprovals = new Map<unknown, object>();
   settingsWaiters = new Map<unknown, Set<(settings: unknown) => void>>();
+  mcpOauth = new Map<string, { started: number; loginId?: string; url?: string;
+    state: "starting" | "pending" | "completed" | "failed"; early: { loginId: string; success: boolean }[] }>();
   turnRevisions = new Map<unknown, number>();
   disposed = false;
   reconnecting = false;

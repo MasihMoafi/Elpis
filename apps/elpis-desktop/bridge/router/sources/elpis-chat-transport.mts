@@ -61,6 +61,8 @@ export function createElpisChatTransport(client: ChatClient): ElpisChatTransport
                       ? [block.text ?? ""]
                       : block.type === "mention"
                         ? [`${block.name}: ${block.path}`]
+                        : block.type === "skill"
+                          ? [`Skill reference (not activated): ${block.name}: ${block.path}`]
                         : [],
                   ),
                   ...images.map(image => `[image:${image.id}]`),

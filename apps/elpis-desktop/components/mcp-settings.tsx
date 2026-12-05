@@ -62,6 +62,8 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState({ name: "", transport: "stdio", command: "", args: "", url: "", bearerTokenEnvVar: "" });
   const [removing, setRemoving] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState<{ name: string; loginId: string } | null>(null);
+  const [startingSignIn, setStartingSignIn] = useState(false);
   const load = useCallback(async () => {
     try {
       setData(readMcp(await api<Mcp>("/mcp")));
@@ -72,6 +74,38 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (!signingIn) return;
+    let active = true;
+    const check = async () => {
+      try {
+        const result = await api<{ state: string }>("/mcp/oauth/status", signingIn);
+        if (!active || result.state === "pending" || result.state === "starting") return;
+        setSigningIn(null);
+        if (result.state === "completed") {
+          setNotice(`Sign-in completed for ${signingIn.name}. Start a new chat to use this connector.`);
+          await load();
+        } else setError(`Sign-in to ${signingIn.name} did not complete. Try again.`);
+      } catch (e) {
+        if (active) { setSigningIn(null); setError(message(e)); }
+      }
+    };
+    void check();
+    const timer = setInterval(() => void check(), 2000);
+    return () => { active = false; clearInterval(timer); };
+  }, [signingIn, load]);
+  async function signIn(name: string) {
+    setError("");
+    setNotice("");
+    setStartingSignIn(true);
+    try {
+      if (!window.elpisDesktop?.browser) throw Error("Open Elpis desktop to sign in to this connector.");
+      const { loginId } = await api<{ loginId: string }>("/mcp/oauth/start", { name });
+      await window.elpisDesktop.browser.command("mcp-oauth", { id: loginId, value: name });
+      setSigningIn({ name, loginId });
+    } catch (e) { setError(message(e)); }
+    finally { setStartingSignIn(false); }
+  }
   async function save(name: string, body: Record<string, unknown>) {
     setError("");
     try {
@@ -311,6 +345,16 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
                 <Trash2 size={14} />
               </Button>
             </header>
+            {server.transport === "http" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" disabled={!server.enabled || startingSignIn || !!signingIn}
+                  onClick={() => void signIn(server.name)}>Sign in</Button>
+                {signingIn?.name === server.name && <>
+                  <span className="text-sm">Complete sign-in in your browser.</span>
+                  <Button variant="link" onClick={() => setSigningIn(null)}>Stop waiting</Button>
+                </>}
+              </div>
+            )}
             {server.credentials.some(item => !keyNames(server).includes(item.name)) && (
               <ul className="grid gap-1 text-sm">
                 {server.credentials.filter(item => !keyNames(server).includes(item.name)).map(item => (

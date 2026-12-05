@@ -5,17 +5,21 @@ import { useCallback, useRef, useState } from "react";
 import type { QuestionAnswers } from "@/components/approval-card";
 import type { Approval } from "./api";
 import { readAttachmentDraft, writeAttachmentDraft, type Attachment } from "./attachments";
-import { readDraft, writeDraft } from "./drafts";
+import { readDraft, readDraftMentions, writeDraft } from "./drafts";
+import { usedMentions, type Mention } from "./mentions";
 import { without } from "./utils";
 
 /** Message text and attachments per chat (or new-chat key), read once from the store and written through. */
 export function useDraftStore(onError: (message: string) => void) {
   const drafts = useRef<Record<string, string>>({});
+  const mentions = useRef<Record<string, Mention[]>>({});
   const attachmentDrafts = useRef<Record<string, Attachment[]>>({});
   const savedDraft = useCallback((id: string) => drafts.current[id] ?? readDraft(id), []);
-  const saveDraft = useCallback((id: string, value: string) => {
+  const savedMentions = useCallback((id: string) => mentions.current[id] ?? (mentions.current[id] = readDraftMentions(id)), []);
+  const saveDraft = useCallback((id: string, value: string, picked?: Mention[]) => {
     drafts.current[id] = value;
-    if (!writeDraft(id, value))
+    mentions.current[id] = usedMentions(value, picked ?? savedMentions(id));
+    if (!writeDraft(id, value, undefined, mentions.current[id]))
       onError("Draft recovery is unavailable. Your text is kept in this window; copy it before reloading.");
   }, []);
   const savedAttachments = useCallback(
@@ -34,12 +38,13 @@ export function useDraftStore(onError: (message: string) => void) {
     for (const id of ids)
       for (const key of [id, `recovery-${id}`]) {
         delete drafts.current[key];
+        delete mentions.current[key];
         writeDraft(key, "");
         delete attachmentDrafts.current[key];
         writeAttachmentDraft(key, []);
       }
   }, []);
-  return { savedDraft, saveDraft, savedAttachments, saveAttachments, heldAttachments, forget };
+  return { savedDraft, saveDraft, savedMentions, savedAttachments, saveAttachments, heldAttachments, forget };
 }
 
 /** Each request key goes out once at a time; `pending[key]` is true while it does. */

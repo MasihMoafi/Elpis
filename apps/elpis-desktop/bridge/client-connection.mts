@@ -74,6 +74,10 @@ function internal_disconnect(this: DesktopClient, clientState: ClientState) {
   if (clientState.closed) return;
   clientState.closed = true;
   clientState.ready = false;
+  for (const attempt of clientState.mcpOauth.values()) {
+    if (attempt.state === "starting" || attempt.state === "pending") attempt.state = "failed";
+    delete attempt.url;
+  }
   clientState.socket.terminate?.();
   for (const pending of clientState.pending.values()) {
     clearTimeout(pending.timer);
@@ -236,6 +240,18 @@ function internal_receive(this: DesktopClient, clientState: ClientState, raw: un
     return;
   }
   if (!message.method) return;
+  if (message.method === "mcpServer/oauthLogin/completed") {
+    const { name, loginId, success } = message.params;
+    if (typeof name !== "string" || typeof loginId !== "string" || typeof success !== "boolean") return;
+    const attempt = clientState.mcpOauth.get(name);
+    if (!attempt) return;
+    if (attempt.state === "starting") {
+      if (attempt.early.length < 16) attempt.early.push({ loginId, success });
+    } else if (attempt.loginId === loginId && attempt.state === "pending") {
+      attempt.state = success ? "completed" : "failed";
+    }
+    return;
+  }
   const id = message.params?.threadId ?? message.params?.thread?.id;
   if (id && ["turn/started", "turn/completed", "thread/status/changed"].includes(message.method))
     clientState.turnRevisions.set(id, (clientState.turnRevisions.get(id) ?? 0) + 1);

@@ -49,7 +49,7 @@ export function useOpenConversation({
     setDisplayedThreadId,
     setReadIntent,
   } = session;
-  const { textRef, setText } = composer;
+  const { textRef, setText, pickedMentions } = composer;
   const {
     setHistoryOnly,
     turnRevisions,
@@ -71,7 +71,7 @@ export function useOpenConversation({
     prefetching,
     setItemCursor,
   } = history;
-  const { saveDraft, savedDraft } = drafts;
+  const { saveDraft, savedDraft, savedMentions } = drafts;
   const { restoreAttachments } = attachments;
   const rememberFollowing = useCallback((id: string, live: Live) => {
     setHistoryOnly(previous => (live.followingLive === false ? { ...previous, [id]: true } : without(previous, id)));
@@ -99,8 +99,9 @@ export function useOpenConversation({
       // A chat that is already open in another tab brings that tab forward instead of opening twice.
       const owner = tabFor(tabsRef.current, thread.id);
       if (owner && owner.id !== tabsRef.current.activeId) updateTabs(activate(tabsRef.current, owner.id));
-      saveDraft(selectedRef.current?.id || newDraftKey.current, textRef.current);
+      saveDraft(selectedRef.current?.id || newDraftKey.current, textRef.current, [...pickedMentions.current.values()]);
       setText(savedDraft(thread.id));
+      pickedMentions.current = new Map(savedMentions(thread.id).map(mention => [mention.path, mention]));
       const switching = selectedRef.current?.id !== thread.id;
       // The place was recorded as he scrolled (workspace-transcript.tsx); measured now it is already the next chat's.
       const id = ++request.current;

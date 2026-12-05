@@ -180,7 +180,7 @@ export class CustomizePage {
       if (shown.filter(name => name === plugin.name).length > 1 && plugin.pluginName !== plugin.name)
         plugin.name = `${plugin.name} (${plugin.pluginName})`;
     // A settings read failure must not hide already available plugin catalogs.
-    const settings = await this.#settings().catch(() => null);
+    const settings = await Promise.resolve().then(() => this.#settings()).catch(() => null);
     const pluginsFeature = settings?.features?.data?.find(feature => feature.key === "plugins");
     return {
       ...snapshot,

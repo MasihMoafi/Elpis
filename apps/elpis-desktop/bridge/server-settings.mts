@@ -91,6 +91,18 @@ export async function handleSettingsRoutes(
     );
     return true;
   }
+  if (url.pathname === "/api/mcp/oauth/start" && method === "POST") {
+    json(response, 200, await client.startMcpOauth(await body(request)));
+    return true;
+  }
+  if (url.pathname === "/api/mcp/oauth/status" && method === "POST") {
+    json(response, 200, await client.mcpOauthStatus(await body(request)));
+    return true;
+  }
+  if (url.pathname === "/api/mcp/oauth/open" && method === "POST") {
+    json(response, 200, await client.mcpOauthUrl(await body(request)));
+    return true;
+  }
   if (url.pathname === "/api/mcp") {
     json(response, 200, method === "GET" ? await client.mcp() : await client.saveMcp(await body(request)));
     return true;
