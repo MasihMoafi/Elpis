@@ -105,6 +105,10 @@ if (process.argv.includes("app-server")) {
 } else {
   test("a chat's workflow tool runs a script through the bridge to the end, only when the person asked (WR1, WR5, WR6)", { timeout: 60_000 }, async (t) => {
     const root = createTestTempDir(path.join(os.tmpdir(), "wf-bridge-"));
+    // This fixture tests workflow tools, not the independently starting Elpis router. Keep its sessions out of the
+    // shared fake ACP log, where they would otherwise be mistaken for the Claude chat exercised below.
+    fs.mkdirSync(path.join(root, "router"), { recursive: true });
+    fs.writeFileSync(path.join(root, "router", "mother.json"), JSON.stringify({ enabled: false }));
     const socketPath = path.join(root, "bridge.sock");
     const engine = path.join(root, "engine.mjs");
     fs.writeFileSync(engine, `#!${process.execPath}\nawait import(${JSON.stringify(self)});\n`, { mode: 0o755 });
