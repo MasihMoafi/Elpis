@@ -1,4 +1,5 @@
 import { BridgeError, object, projectFolder, text } from "./validate.mts";
+import { appDirectory, callableApps } from "./app-directory.mts";
 import { appCatalogs, linkBundledCatalog } from "./app-catalogs.mts";
 import { pluginCatalogSnapshot, pluginsSnapshot, skillsSnapshot } from "./customize.mts";
 import { skillRoots } from "./skill-trash.mts";
@@ -63,6 +64,12 @@ export class CustomizePage {
     this.#trash = skillTrash;
     this.#appHome = appHome;
     this.#home = home;
+  }
+  appDirectory(input?: unknown) {
+    return appDirectory(this.#rpc, input);
+  }
+  async appMentions(thread: unknown) {
+    return { apps: await callableApps(this.#rpc, thread) };
   }
   /** Claude's Customize page: the skills found for a project, the installed plugins and the connectors (gh and MCP).
    * A part the engine can't give says why, and the others still show. */

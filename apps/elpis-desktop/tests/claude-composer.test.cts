@@ -8,7 +8,9 @@ type Page = Locator & { reload(): Promise<unknown>; keyboard: { type(text: strin
 type Post = { path: string; body: { text: string; mentions?: { name: string; path: string; kind?: string }[] } };
 type Fixture = { page: Page; composer: Locator; errors: string[]; posts: Post[]; open(id: string): Promise<void>; close(): Promise<void> };
 const { fixture, CWD } = require('./parity-fixture.cts') as {
-  fixture(options: { running?: boolean; colorScheme?: string; routes?: Record<string, () => unknown> }): Promise<Fixture>; CWD: string };
+  fixture(options: {
+    running?: boolean; colorScheme?: string; routes?: Record<string, () => unknown>; threads?: object[]; readyThreadId?: string;
+  }): Promise<Fixture>; CWD: string };
 
 async function using(options: { running?: boolean; colorScheme?: string }, run: (f: Fixture) => Promise<void>) {
   const f = await fixture(options);
@@ -20,6 +22,29 @@ const chosen = (list: Locator) => list.getByRole('option', { selected: true }).l
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
 const sent = (f: Fixture, suffix: string) => f.posts.filter(post => post.path === `/api/threads/chat-a/${suffix}`);
 const eventually = async <T,>(check: () => Promise<T>): Promise<T> => { const end = Date.now() + 4000; for (;;) { try { return await check(); } catch (error) { if (Date.now() > end) throw error; await new Promise(resolve => setTimeout(resolve, 50)); } } };
+
+test('a callable ChatGPT app is selected and sent as a native app mention', async () => {
+  const id = 'e4f07a20-21fa-4f13-a041-693c3fbfd287';
+  const f = await fixture({
+    readyThreadId: id,
+    threads: [{ id, name: 'Chat', cwd: CWD, model: 'gpt-test', modelProvider: 'openai', status: { type: 'idle' } }],
+    routes: {
+      '/api/customize': () => ({ skills: { data: [] }, plugins: { data: [] }, connectors: { data: [] } }),
+      '/api/customize/apps/mentions': () => ({ apps: [{ id: 'slack', name: 'Slack' }] }),
+    },
+  });
+  try {
+    await f.composer.click(); await f.page.keyboard.type('use @Slack');
+    await picker(f.page).getByRole('option', { name: /Slack/ }).waitFor(); await f.page.keyboard.press('Enter');
+    await f.page.keyboard.press('Enter');
+    await eventually(async () => {
+      const sent = f.posts.filter(post => post.path === `/api/threads/${id}/turns`);
+      assert.equal(sent.length, 1);
+      assert.deepEqual(sent[0]?.body.mentions, [{ name: 'Slack', path: 'app://slack' }]);
+    });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 test('a selected skill survives switching chats, reload, and a refused send', async () => {
   let attempts = 0;

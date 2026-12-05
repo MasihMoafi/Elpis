@@ -4,7 +4,7 @@
 /** What a message carries for a mention: the engine's native `mention` input (name and path). */
 export type Mention = { name: string; path: string; kind?: "skill" };
 /** One line of the picker: a file or a chat, `detail` being the words shown beside its name. */
-export type MentionItem = { kind: "file" | "chat" | "skill" | "plugin" | "connector"; name: string; detail: string; path: string };
+export type MentionItem = { kind: "file" | "chat" | "skill" | "plugin" | "connector" | "app"; name: string; detail: string; path: string };
 
 /** Only configured, enabled integrations have a runtime identity suitable for an explicit mention. */
 export function integrationMentions(snapshot: {
@@ -76,7 +76,7 @@ export function rankMentions(items: MentionItem[], typed: string): MentionItem[]
   if (!query) {
     if (items.some(item => item.kind !== "file" && item.kind !== "chat")) {
       const selected: MentionItem[] = [];
-      for (const [kind, limit] of [["file", 3], ["skill", 2], ["plugin", 1], ["connector", 1], ["chat", 1]] as const)
+      for (const [kind, limit] of [["file", 2], ["skill", 2], ["plugin", 1], ["app", 1], ["connector", 1], ["chat", 1]] as const)
         selected.push(...items.filter(item => item.kind === kind).slice(0, limit));
       return [...selected, ...items.filter(item => !selected.includes(item))].slice(0, SHOWN);
     }

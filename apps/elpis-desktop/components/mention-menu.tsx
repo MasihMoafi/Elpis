@@ -17,6 +17,7 @@ export function useMentionMenu({
   threads,
   currentId,
   integrationsEnabled = true,
+  appsEnabled = true,
   onPick,
 }: {
   text: string;
@@ -25,6 +26,7 @@ export function useMentionMenu({
   threads: Thread[];
   currentId?: string | undefined;
   integrationsEnabled?: boolean;
+  appsEnabled?: boolean;
   onPick: (result: { text: string; caret: number; mention: Mention }) => void;
 }) {
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -32,9 +34,23 @@ export function useMentionMenu({
   const [listing, setListing] = useState<{ cwd: string; files: string[]; error?: boolean } | null>(null);
   const [integrations, setIntegrations] = useState<{ cwd: string | undefined; items: MentionItem[] }>({ cwd: undefined, items: [] });
   const [status, setStatus] = useState("");
+  const [apps, setApps] = useState<{ thread: string; items: MentionItem[]; error?: string } | null>(null);
   if (dismissed !== null && dismissed !== text) setDismissed(null);
   const at = mentionAt(text, Math.min(caret, text.length));
   const asking = at !== null;
+  useEffect(() => {
+    if (!asking || !integrationsEnabled || !appsEnabled || !currentId || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(currentId)) return;
+    let active = true;
+    setApps(null);
+    api<{ apps: { id: string; name: string }[] }>(`/customize/apps/mentions?threadId=${encodeURIComponent(currentId)}`).then(
+      result => { if (active) {
+        if (!Array.isArray(result.apps)) { setApps({ thread: currentId, items: [], error: "ChatGPT apps could not be loaded." }); return; }
+        setApps({ thread: currentId, items: result.apps.map(app => ({ kind: "app", name: app.name, detail: "ChatGPT app", path: `app://${app.id}` })) });
+      } },
+      () => { if (active) setApps({ thread: currentId, items: [], error: "ChatGPT apps could not be loaded." }); },
+    );
+    return () => { active = false; };
+  }, [asking, currentId, integrationsEnabled, appsEnabled]);
   useEffect(() => {
     if (!asking || !integrationsEnabled) return;
     let current = true;
@@ -74,7 +90,11 @@ export function useMentionMenu({
   const chats: MentionItem[] = threads
     .filter(thread => thread.id !== currentId && !thread.parentThreadId)
     .map(thread => ({ kind: "chat", name: title(thread), detail: "Chat", path: `thread://${thread.id}` }));
-  const matches = at && dismissed !== text ? rankMentions([...files, ...chats, ...(integrationsEnabled && integrations.cwd === cwd ? integrations.items : [])], at.query) : [];
+  const matches = at && dismissed !== text ? rankMentions([
+    ...files, ...chats,
+    ...(integrationsEnabled && integrations.cwd === cwd ? integrations.items : []),
+    ...(integrationsEnabled && appsEnabled && apps && apps.thread === currentId ? apps.items : []),
+  ], at.query) : [];
   const open = !!at && dismissed !== text;
   const active = cursor.query === at?.query ? Math.min(cursor.index, matches.length - 1) : 0;
   const select = (index: number) => setCursor({ query: at?.query ?? "", index });
@@ -104,6 +124,7 @@ export function useMentionMenu({
     open,
     status: [listing && listing.cwd === cwd && listing.error ? "Project files could not be loaded." : "",
       integrationsEnabled ? status : "Skill, plugin, and connector mentions are available in regular chats.",
+      integrationsEnabled && appsEnabled && apps && apps.thread === currentId ? apps.error : "",
       !matches.length && (!integrationsEnabled || !status) ? "No matching mentions." : ""].filter(Boolean).join(" "),
     matches,
     active,

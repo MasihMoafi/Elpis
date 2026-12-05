@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Description, CustomizeRow } from "@/components/customize-row";
 import { CustomizePlugins, type ConfigWrite, type Plugin, type PluginChange } from "@/components/customize-plugins";
+import { CustomizeApps } from "@/components/customize-apps";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { Segmented, SettingsEmpty, SettingsNotice } from "@/components/settings/rows";
 import { api, unreadable } from "@/lib/api";
@@ -379,6 +380,7 @@ export function CustomizeView({
             </span>
           </div>
           <p className="customize-note">Connectors give Elpis access to other apps and services.</p>
+          <CustomizeApps />
           {data.connectors.error && <SettingsNotice tone="alert">{data.connectors.error}</SettingsNotice>}
           {!data.connectors.error && !connectors.length && (
             <SettingsEmpty title="No connectors yet">Add an MCP server under Manage connectors.</SettingsEmpty>

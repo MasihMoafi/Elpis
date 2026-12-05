@@ -1,4 +1,7 @@
-export { impl_customize, impl_pluginCatalog, impl_changePlugin, impl_changeMarketplace, impl_setGithubConnector, impl_setSkill, impl_deleteSkill, impl_undoSkillDelete, impl_hooks, impl_saveHook } from "./client-customize.mts";
+export {
+  impl_customize, impl_appDirectory, impl_appMentions, impl_pluginCatalog, impl_changePlugin, impl_changeMarketplace,
+  impl_setGithubConnector, impl_setSkill, impl_deleteSkill, impl_undoSkillDelete, impl_hooks, impl_saveHook,
+} from "./client-customize.mts";
 import { BridgeError, object, text } from "./validate.mts";
 import { BUILT_IN_KEY_PROVIDERS, acceptsPastedKey, configHome, privateConfigFile, providerDefinition, providerEdits, providerSettingsSnapshot } from "./provider-settings.mts";
 import { mcpSnapshot, optionEdits, providersSnapshot, settingsSnapshot } from "./elpis-features.mts";

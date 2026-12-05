@@ -111,6 +111,19 @@ export async function handleSettingsRoutes(
     json(response, 200, await client.customize(url.searchParams.get("cwd") || undefined));
     return true;
   }
+  if (url.pathname === "/api/customize/apps" && method === "GET") {
+    const cursor = url.searchParams.get("cursor");
+    const refresh = url.searchParams.get("refresh");
+    if ([...url.searchParams.keys()].some(key => key !== "cursor" && key !== "refresh") || (refresh !== null && refresh !== "true"))
+      throw new BridgeError("Invalid app catalog request");
+    json(response, 200, await client.appDirectory({ ...(cursor !== null ? { cursor } : {}), ...(refresh ? { refresh: true } : {}) }));
+    return true;
+  }
+  if (url.pathname === "/api/customize/apps/mentions" && method === "GET") {
+    if ([...url.searchParams.keys()].some(key => key !== "threadId")) throw new BridgeError("Invalid app mentions request");
+    json(response, 200, await client.appMentions(url.searchParams.get("threadId")));
+    return true;
+  }
   if (url.pathname === "/api/customize/skill" && method === "POST") {
     json(response, 200, await client.setSkill(await body(request)));
     return true;
