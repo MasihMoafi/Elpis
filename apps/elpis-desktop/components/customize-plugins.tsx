@@ -316,31 +316,35 @@ function PluginCatalog({
         <div className="customize-title">
           <h2>Marketplaces</h2>
         </div>
-        <Disclosure className="grid gap-3">
+        <Disclosure>
           <DisclosureSummary className="cursor-pointer">Advanced: add from Git URL or folder</DisclosureSummary>
-          <p className="customize-note">
-            A Git URL (or owner/repo) or a folder on this computer that holds a Codex or Claude Code marketplace.
-          </p>
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={event => {
-              event.preventDefault();
-              if (source.trim() && !busy) void marketplace("add", { action: "add", source: source.trim() });
-            }}
-          >
-            <Input
-              className="flex-1"
-              aria-label="Marketplace source"
-              placeholder="https://github.com/heygen-com/hyperframes"
-              value={source}
-              maxLength={4096}
-              onChange={event => setSource(event.target.value)}
-            />
-            <Button type="submit" size="sm" variant="outline" disabled={busy || !source.trim()}>
-              Add marketplace
-            </Button>
-          </form>
-          {!source.trim() && <SettingsNotice>Enter a Git URL or folder to add a marketplace.</SettingsNotice>}
+          <div className="mt-3">
+            <div className="grid gap-3">
+              <p className="customize-note">
+                A Git URL (or owner/repo) or a folder on this computer that holds a Codex or Claude Code marketplace.
+              </p>
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={event => {
+                  event.preventDefault();
+                  if (source.trim() && !busy) void marketplace("add", { action: "add", source: source.trim() });
+                }}
+              >
+                <Input
+                  className="flex-1"
+                  aria-label="Marketplace source"
+                  placeholder="https://github.com/heygen-com/hyperframes"
+                  value={source}
+                  maxLength={4096}
+                  onChange={event => setSource(event.target.value)}
+                />
+                <Button type="submit" size="sm" variant="outline" disabled={busy || !source.trim()}>
+                  Add marketplace
+                </Button>
+              </form>
+            </div>
+            {!source.trim() && <SettingsNotice>Enter a Git URL or folder to add a marketplace.</SettingsNotice>}
+          </div>
         </Disclosure>
         {changing && <SettingsNotice>Updating marketplaces…</SettingsNotice>}
         {actionErrors.add && <SettingsNotice tone="alert">{actionErrors.add}</SettingsNotice>}
