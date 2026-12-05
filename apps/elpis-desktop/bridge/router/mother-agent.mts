@@ -350,7 +350,7 @@ export class MotherAgent {
     if (needsDefault && !defaultModel) {
       const catalog = await client.models();
       const defaults = catalog.data.filter(model => (model as { isDefault?: boolean }).isDefault === true);
-      if (defaults.length === 1) defaultModel = defaults[0].model;
+      if (defaults.length === 1) defaultModel = defaults[0]?.model ?? null;
     }
     const fallback: RoleModel = {
       provider: settings.managed.modelProvider ?? inherited.provider ?? "openai",
