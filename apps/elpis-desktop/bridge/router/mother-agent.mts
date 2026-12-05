@@ -341,11 +341,21 @@ export class MotherAgent {
       settings = await client.settings();
     // The router decides what every worker does, so it follows the main model, never the cheap background one.
     const inherited = settings.main;
-    const fallback: RoleModel = {
-      provider: inherited.provider ?? settings.main.provider ?? "",
-      model: inherited.model ?? "",
-    };
     const saved = this.app?.store.settings() ?? readSettings(home);
+    const needsDefault = (!saved.eval.model && !config.roles.dispatch) ||
+      (!saved.executor.model && !config.roles.worker);
+    // config/read can omit the native defaults. model/list marks the default chosen by the engine; never guess a
+    // model from catalog order when no default is marked. Explicitly saved router roles remain authoritative.
+    let defaultModel = inherited.model;
+    if (needsDefault && !defaultModel) {
+      const catalog = await client.models();
+      const defaults = catalog.data.filter(model => (model as { isDefault?: boolean }).isDefault === true);
+      if (defaults.length === 1) defaultModel = defaults[0]?.model ?? null;
+    }
+    const fallback: RoleModel = {
+      provider: settings.managed.modelProvider ?? inherited.provider ?? "openai",
+      model: defaultModel ?? "",
+    };
     const roles = {
       dispatch: saved.eval.model ?? config.roles.dispatch ?? fallback,
       worker: saved.executor.model ?? config.roles.worker ?? fallback,
@@ -369,7 +379,10 @@ export class MotherAgent {
       this.file.write({ ...config, creating: true });
       const created = await client.createThread({
         model: this.roles.dispatch.model,
-        provider: this.roles.dispatch.provider,
+        // Omitting the implicit provider lets the engine apply its native default; the settings provider catalog can
+        // be empty even though the built-in OpenAI provider is available.
+        ...(this.roles.dispatch.provider === "openai" && !settings.providers.some(p => p.id === "openai") &&
+        !settings.managed.modelProvider && !inherited.provider ? {} : { provider: this.roles.dispatch.provider }),
       });
       config = this.file.write({ ...config, creating: false, threadId: created.thread.id });
     }
