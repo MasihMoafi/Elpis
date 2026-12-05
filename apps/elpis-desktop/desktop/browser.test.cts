@@ -345,6 +345,13 @@ test("external-url opens Claude and OpenAI sign-in URLs and refuses unrelated UR
     handlers = new Map<string, (event: unknown, input: unknown) => Promise<unknown>>();
   const root = Object.assign(new EventEmitter(), {
     mainFrame: { url: origin },
+    session: { fetch: async (_url: string, options: { body: string }) => {
+      const body = JSON.parse(options.body);
+      if (body.loginId === "unsafe") return { ok: true, json: async () => ({ url: "file:///etc/passwd" }) };
+      return body.loginId === "login-1"
+        ? { ok: true, json: async () => ({ url: "https://identity.test/authorize?state=secret" }) }
+        : { ok: false };
+    } },
     isDestroyed: () => false,
     focus() {},
     send() {},
@@ -404,5 +411,15 @@ test("external-url opens Claude and OpenAI sign-in URLs and refuses unrelated UR
   const refused = (await invoke("https://example.com/phishing")) as { error?: string };
   assert.match(refused.error ?? "", /Claude or OpenAI/);
   assert.equal(opened.length, 2);
+  const command = (input: unknown, sender = root) => handlers.get("elpis:browser")!({ sender, senderFrame: root.mainFrame }, input);
+  await command({ action: "mcp-oauth", id: "login-1", value: "remote", url: "https://evil.test" });
+  assert.equal(opened.at(-1), "https://identity.test/authorize?state=secret", "opens only the bridge-provided URL");
+  const bad = await command({ action: "mcp-oauth", id: "bad", value: "remote" }) as { error?: string };
+  assert.match(bad.error ?? "", /sign-in/);
+  const unsafe = await command({ action: "mcp-oauth", id: "unsafe", value: "remote" }) as { error?: string };
+  assert.match(unsafe.error ?? "", /address/);
+  const untrusted = await command({ action: "mcp-oauth", id: "login-1", value: "remote" }, {} as typeof root) as { error?: string };
+  assert.match(untrusted.error ?? "", /only to Elpis/);
+  assert.equal(opened.length, 3);
   browser.dispose();
 });

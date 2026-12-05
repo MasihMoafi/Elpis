@@ -189,7 +189,10 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
     cwd: chatFolder || undefined,
     threads,
     currentId: selected?.id,
+    integrationsEnabled: !selected?.motherAgent,
     onPick: result => {
+      for (const [path, mention] of pickedMentions.current)
+        if (mention.name === result.mention.name && path !== result.mention.path) pickedMentions.current.delete(path);
       pickedMentions.current.set(result.mention.path, result.mention);
       flushSync(() => editDraft(result.text));
       setCaret(result.caret);

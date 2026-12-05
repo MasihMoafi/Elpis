@@ -679,6 +679,31 @@ test("an edited message of the Elpis chat is sent again as a new message with wh
   }
 });
 
+test("the router refuses integrations it cannot activate, before saving a message", async () => {
+  const h = fixture(), mother = h.create();
+  try {
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const before = (await h.client.readThread(CHAT)).data.length;
+    for (const mention of [
+      { name: "writer", path: "/skills/writer/SKILL.md", kind: "skill" },
+      { name: "plugin", path: "plugin://plugin@catalog" },
+      { name: "server", path: "mcp://server" },
+      { name: "app", path: "app://app-id" },
+    ]) await assert.rejects(mother.send(CHAT, { text: "Use it", mentions: [mention] }), /cannot activate.*regular chat/i);
+    assert.equal((await h.client.readThread(CHAT)).data.length, before);
+    const stored = await h.client.appendUser(CHAT, { id: "old-skill", text: "Use writer", content: [
+      { type: "text", text: "Use writer" }, { type: "skill", name: "writer", path: "/skills/writer/SKILL.md" },
+    ] });
+    await assert.rejects(mother.resend(CHAT, { beforeTurnId: stored.turnId, text: "Use it again" }), /cannot activate.*regular chat/i);
+    assert.equal((await h.client.readThread(CHAT)).data.length, before + 1, "resend cannot silently flatten a stored skill");
+    const accepted = await mother.send(CHAT, { text: "Look at the file", mentions: [{ name: "file", path: "/project/file" }] });
+    assert.equal(accepted.routed, true);
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
 test("what the Elpis chat does not do is refused in words, and a request it has never heard of is refused too", () => {
   for (const done of ["turns", "steer", "interrupt", "effort", "revert", "rename", "archive", "unarchive", "delete"])
     assert.equal(elpisChatRefusal(done), undefined, done);

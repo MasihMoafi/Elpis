@@ -146,6 +146,7 @@ export type RpcResponses = {
     authUrl?: string;
     loginId?: string;
   };
+  "mcpServer/oauth/login": { authorizationUrl: string; loginId: string };
   "workGraph/list": {
     data: (WorkGraphListResponse["data"][number] & {
       startedAt?: number;
@@ -348,6 +349,7 @@ const results = {
     }),
   ),
   "account/login/start": z.looseObject({ authUrl: text.optional(), loginId: text.optional() }),
+  "mcpServer/oauth/login": z.looseObject({ authorizationUrl: text, loginId: text }),
   "workGraph/list": z.looseObject({
     data: z.array(
       z.looseObject({
@@ -395,7 +397,7 @@ function isRpcResult<M extends string>(method: M, value: unknown): value is RpcR
   return !schema || schema.safeParse(value).success;
 }
 const params = z.looseObject({
-  threadId: text.optional(),
+  threadId: text.nullish(),
   turnId: text.optional(),
   requestId: z.union([text, z.number()]).optional(),
   thread: thread.optional(),

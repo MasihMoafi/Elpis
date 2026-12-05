@@ -551,11 +551,16 @@ export class MotherAgent {
     blocks: () => NonNullable<ChatMessage["content"]>,
   ) {
     this.writable(id);
+    const content = blocks();
+    // The router stores user content then creates a text-only trigger for a different worker. It cannot activate
+    // explicit native integration references, so refuse them before storing or dispatching the message.
+    if (content.some(block => block.type === "skill" ||
+      (block.type === "mention" && /^(?:plugin|mcp|app):\/\//.test(block.path))))
+      throw new BridgeError("Elpis router chat cannot activate selected skills, plugins, or connectors yet. Use a regular chat, or remove the integration mention.", 400);
     await this.chooseRouter(input);
     await this.start();
     const app = this.app;
     if (!app) throw new BridgeError(this.error ?? "Elpis is unavailable", 503);
-    const content = blocks();
     const message =
       content
         .flatMap(block =>

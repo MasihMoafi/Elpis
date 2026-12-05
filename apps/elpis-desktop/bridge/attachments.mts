@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 type NativeInput =
   | { type: "text"; text: string; text_elements: { byteRange: { start: number; end: number }; placeholder: string }[] }
   | { type: "image"; url: string }
-  | { type: "mention"; name: string; path: string };
+  | { type: "mention" | "skill"; name: string; path: string };
 
 const MiB = 1024 * 1024;
 /** What one message carries, the same numbers as lib/attachments.ts (a test compares them; see the reasons there).
@@ -79,10 +79,11 @@ function mentionInput(mentions: unknown): NativeInput[] {
       !mention ||
       typeof mention !== "object" ||
       Array.isArray(mention) ||
-      Object.keys(mention).some(key => !["name", "path"].includes(key))
+      Object.keys(mention).some(key => !["name", "path", "kind"].includes(key))
     )
       throw new AttachmentError("Invalid mention fields");
     const item = mention as Record<string, unknown>;
+    if (item.kind !== undefined && item.kind !== "skill") throw new AttachmentError("Invalid mention kind");
     if (
       typeof item.name !== "string" ||
       !item.name.trim() ||
@@ -97,7 +98,9 @@ function mentionInput(mentions: unknown): NativeInput[] {
       /[\x00-\x1f\x7f]/.test(item.path)
     )
       throw new AttachmentError("Invalid mention path");
-    return { type: "mention", name: item.name, path: item.path };
+    if (item.kind === "skill" && !/(?:^|[\\/])SKILL\.md$/i.test(item.path))
+      throw new AttachmentError("Invalid skill mention path");
+    return { type: item.kind === "skill" ? "skill" : "mention", name: item.name, path: item.path };
   });
 }
 /** Construct native input only after validating the entire attachment batch. */

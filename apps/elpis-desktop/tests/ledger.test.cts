@@ -93,8 +93,8 @@ test('the official catalog can be enabled without entering a source and failures
     await page.getByText('Plugins enabled. The official catalog loads when the engine starts;', { exact: false }).waitFor();
     assert.deepEqual(f.posts.filter((item: { path: string }) => item.path === '/api/customize/marketplace')
       .map((item: { body: unknown }) => item.body), [
-      { action: 'enable-official', cwd: '/tmp/parity-fixture' },
-      { action: 'enable-official', cwd: '/tmp/parity-fixture' },
+      { action: 'enable-official' },
+      { action: 'enable-official' },
     ]);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }

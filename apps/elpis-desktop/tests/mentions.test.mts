@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { insertMention, mentionAt, rankMentions, usedMentions } from '../lib/mentions.ts';
+import { insertMention, mentionAt, rankMentions, usedMentions, integrationMentions } from '../lib/mentions.ts';
 import type { MentionItem } from '../lib/mentions.ts';
 
 const file = (name: string): MentionItem => ({ kind: 'file', name, detail: 'File', path: `/work/${name}` });
@@ -49,4 +49,24 @@ test('only mentions whose @name is still in the text are sent', () => {
   const first = known[0];
   assert.ok(first);
   assert.deepEqual(usedMentions('@src/app.ts @src/app.ts', [first, first]).length, 1, 'a file is mentioned once');
+});
+
+test('enabled integrations are offered with runtime identities; unavailable entries are excluded', () => {
+  const result = integrationMentions({
+    skills: { data: [{ id: 'writer', name: 'Writer', path: '/skills/writer/SKILL.md', enabled: true }, { id: 'off', name: 'Off', path: '/off/SKILL.md', enabled: false }] },
+    plugins: { data: [{ id: 'art@catalog', name: 'Art', enabled: true }, { id: 'off@catalog', name: 'Off', enabled: false }] },
+    connectors: { data: [{ name: 'docs', enabled: true, transport: 'http' },
+      { name: 'off', enabled: false, transport: 'stdio' }, { name: 'GitHub', enabled: true, transport: 'gh' }] },
+  });
+  assert.deepEqual(result.map(item => [item.kind, item.name, item.path]), [
+    ['skill', 'writer', '/skills/writer/SKILL.md'], ['plugin', 'Art', 'plugin://art@catalog'], ['connector', 'docs', 'mcp://docs'],
+  ]);
+  assert.ok(rankMentions([...Array.from({ length: 10 }, (_, i) => file(`f${i}`)), ...result], '').some(item => item.kind === 'skill'));
+});
+
+test('edited mention names do not accidentally select a prefix or an email address', () => {
+  const skill = { name: 'writer', path: '/skills/writer/SKILL.md', kind: 'skill' as const };
+  assert.deepEqual(usedMentions('@writerly', [skill]), []);
+  assert.deepEqual(usedMentions('mail@writer', [skill]), []);
+  assert.deepEqual(usedMentions('@writer, please', [skill]), [skill]);
 });

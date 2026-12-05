@@ -68,13 +68,13 @@ export function createChatNavigation({
     setLoading,
   } = session;
   const { setProjectId, setCwd } = projectState;
-  const { textRef, setText, composerRef } = composer;
+  const { textRef, setText, composerRef, pickedMentions } = composer;
   const { select, upsertThread, hidden } = conversations;
   const { setItemCursor } = history;
-  const { saveDraft, savedDraft } = drafts;
+  const { saveDraft, savedDraft, savedMentions } = drafts;
   const { restoreAttachments } = attachments;
   function openNewChat(draftKey = newDraftKey.current) {
-    saveDraft(selectedRef.current?.id || newDraftKey.current, textRef.current);
+    saveDraft(selectedRef.current?.id || newDraftKey.current, textRef.current, [...pickedMentions.current.values()]);
     newDraftKey.current = draftKey;
     request.current++;
     stickToBottom.current = true;
@@ -87,6 +87,7 @@ export function createChatNavigation({
     setReadIntent(null);
     setItemCursor(null);
     setText(savedDraft(draftKey));
+    pickedMentions.current = new Map(savedMentions(draftKey).map(mention => [mention.path, mention]));
     setError("");
     restoreAttachments(draftKey);
     setLoading(false);

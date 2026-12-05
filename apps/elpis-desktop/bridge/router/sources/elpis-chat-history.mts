@@ -10,6 +10,7 @@ const ContentSchema = z.array(
     z.object({ type: z.literal("text"), text: z.string(), text_elements: z.array(z.unknown()).optional() }),
     z.object({ type: z.literal("image"), url: z.string() }),
     z.object({ type: z.literal("mention"), name: z.string(), path: z.string() }),
+    z.object({ type: z.literal("skill"), name: z.string(), path: z.string() }),
   ]),
 );
 export interface ChatMessage {

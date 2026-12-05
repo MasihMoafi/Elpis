@@ -6,6 +6,49 @@ import path from "node:path";
 import { createTestTempDir, removeTestTempDir } from "../tests/temp-root.cts";
 import { required, ROOT, CHILD, CREATED, fixture } from "./bridge.fixtures.mts";
 
+test("hosted MCP sign-in matches an early completion by login ID and never opens an unconfigured server", async t => {
+  const { client, socket } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  const send = socket.send;
+  socket.send = raw => {
+    const request = JSON.parse(raw);
+    if (request.method !== "mcpServer/oauth/login") return send(raw);
+    socket.sent.push(request);
+    socket.emit("message", JSON.stringify({ method: "mcpServer/oauthLogin/completed", params: { name: "remote", loginId: "old-login", success: false } }));
+    socket.emit("message", JSON.stringify({ method: "mcpServer/oauthLogin/completed", params: { name: "remote", threadId: null, loginId: "new-login", success: true } }));
+    socket.emit("message", JSON.stringify({ id: request.id, result: { authorizationUrl: "https://identity.test/authorize?state=secret", loginId: "new-login" } }));
+  };
+  await assert.rejects(client.startMcpOauth({ name: "missing" }), /hosted/);
+  await assert.rejects(client.startMcpOauth({ name: "rag" }), /hosted/);
+  const started = await client.startMcpOauth({ name: "remote" });
+  assert.deepEqual(started, { loginId: "new-login" });
+  assert.deepEqual(await client.mcpOauthStatus({ name: "remote", loginId: "new-login" }), { state: "completed" });
+  await assert.rejects(client.mcpOauthUrl({ name: "remote", loginId: "wrong" }), /sign-in/);
+  assert.equal((await client.mcpOauthUrl({ name: "remote", loginId: "new-login" })).url, "https://identity.test/authorize?state=secret");
+  await assert.rejects(client.mcpOauthUrl({ name: "remote", loginId: "new-login" }), /sign-in/);
+});
+
+test("hosted MCP sign-in reports failure and rejects invalid authorization URLs", async t => {
+  const { client, socket } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  let url = "https://identity.test/authorize";
+  const send = socket.send;
+  socket.send = raw => {
+    const request = JSON.parse(raw);
+    if (request.method !== "mcpServer/oauth/login") return send(raw);
+    socket.sent.push(request);
+    socket.emit("message", JSON.stringify({ id: request.id, result: { authorizationUrl: url, loginId: "login-1" } }));
+  };
+  await client.startMcpOauth({ name: "remote" });
+  socket.emit("message", JSON.stringify({ method: "mcpServer/oauthLogin/completed",
+    params: { name: "remote", loginId: "login-1", success: false, error: "private provider token" } }));
+  assert.deepEqual(await client.mcpOauthStatus({ name: "remote", loginId: "login-1" }), { state: "failed" });
+  url = "javascript:alert(1)";
+  await assert.rejects(client.startMcpOauth({ name: "remote" }), /authorization/);
+});
+
 test("MCP additions accept hosted URLs and preserve local commands, rejecting invalid definitions without writing", async t => {
   const { client, socket } = fixture();
   t.after(() => client.close());

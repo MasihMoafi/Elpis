@@ -250,7 +250,7 @@ export function PlusMenu({
           disabled: Boolean(attachDisabled),
           onClick: onAttach,
         })}
-        {item(AtSign, "Mention", "A file in this project or another chat", {
+        {item(AtSign, "Mention", "A file, chat, skill, plugin, or connector", {
           onClick: () => {
             afterClose.current = onMention;
           },

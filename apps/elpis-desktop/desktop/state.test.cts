@@ -423,6 +423,7 @@ test("desktop state survives a new process store, preserves exact drafts and use
   const draft = "Review this\n\nمتن فارسی";
   await Promise.all([
     store.set("elpis-draft-v1:chat-1", draft),
+    store.set("elpis-draft-v2:chat-2", '{"text":"@writer","mentions":[{"name":"writer","path":"/tmp/SKILL.md","kind":"skill"}]}'),
     store.set("elpis-draft-v1:recovery-chat-1", "Unsent edited message"),
     store.set("elpis-theme", "light"),
     store.set("elpis-theme", "dark"),
@@ -430,6 +431,7 @@ test("desktop state survives a new process store, preserves exact drafts and use
   ]);
   const reopened = createStateStore(file);
   assert.equal(reopened.read()["elpis-draft-v1:chat-1"], draft);
+  assert.match(reopened.read()["elpis-draft-v2:chat-2"], /"kind":"skill"/);
   assert.equal(
     reopened.read()["elpis-draft-v1:recovery-chat-1"],
     "Unsent edited message",

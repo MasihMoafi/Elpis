@@ -224,6 +224,8 @@ const cases = {
     invalid: { data: [{ stage: "stable", name: "multi_agent", enabled: "yes" }] },
   },
   "account/login/start": { valid: { type: "apiKey" }, invalid: { authUrl: 42 } },
+  "mcpServer/oauth/login": { valid: { authorizationUrl: "https://example.test/auth", loginId: "login" },
+    invalid: { authorizationUrl: "https://example.test/auth", loginId: 42 } },
   "workGraph/list": { valid: graph, invalid: { data: [{ ...graph.data[0], tasks: [null] }] } },
   "account/read": { valid: { account: null }, invalid: { account: { type: 42 } } },
   "thread/realtime/listVoices": {

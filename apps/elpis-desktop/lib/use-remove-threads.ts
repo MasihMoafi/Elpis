@@ -43,9 +43,9 @@ export function useRemoveThreads({
   const { selectedRef, request, setThreads, setEntries } = session;
   const { select, threadsRef, hidden } = conversations,
     { transcripts, setItemCursor } = history;
-  const { setText } = composer,
+  const { setText, pickedMentions } = composer,
     { restoreAttachments } = attachments,
-    { savedDraft } = drafts;
+    { savedDraft, savedMentions } = drafts;
   const { setMarked } = selection,
     { setApprovals } = runtime,
     { tabsRef, updateTabs } = tabs;
@@ -80,6 +80,7 @@ export function useRemoveThreads({
         request.current++;
         select(null);
         setText(savedDraft(newDraftKey.current));
+        pickedMentions.current = new Map(savedMentions(newDraftKey.current).map(mention => [mention.path, mention]));
         restoreAttachments(newDraftKey.current);
         setEntries([]);
         setItemCursor(null);
