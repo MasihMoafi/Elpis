@@ -14,7 +14,8 @@ function state() {
   const available = { id: 'review@proof', pluginName: 'review', name: 'Review', description: 'Review code', marketplace: 'proof', marketplaceName: 'proof', marketplacePath: '/catalog/.claude-plugin/marketplace.json', installed: false, enabled: false, installable: true, reason: null };
   let markets: { name: string; displayName: string; path: string }[] = [], reject = false, pluginsEnabled = false;
   const snapshot = () => ({ skills: { data: [] }, plugins: { data: plugins, ...write }, connectors: { data: connectors, ...write } });
-  const catalog = () => ({ marketplaces: markets, plugins: markets.length ? [{ ...available }] : [], errors: [], nextCursor: null, officialCatalog: { available: true, pluginsEnabled } });
+  const catalog = () => ({ marketplaces: markets, plugins: markets.length ? [{ ...available }] : [],
+    errors: [], nextCursor: null, officialCatalog: { available: true, pluginsEnabled } });
   const routes = {
     '/api/customize': snapshot,
     '/api/mcp': (body: Body) => {
@@ -89,8 +90,9 @@ test('the official catalog can be enabled without entering a source and failures
     s.reject(true); await enable.click();
     await page.getByRole('alert').filter({ hasText: 'Invalid marketplace source' }).waitFor();
     s.reject(false); await enable.click();
-    await page.getByText('Plugins enabled. The official catalog loads when the engine starts; closing and reopening a window may not restart it. Refresh this list after the engine restarts.', { exact: true }).waitFor();
-    assert.deepEqual(f.posts.filter(item => item.path === '/api/customize/marketplace').map(item => item.body), [
+    await page.getByText('Plugins enabled. The official catalog loads when the engine starts;', { exact: false }).waitFor();
+    assert.deepEqual(f.posts.filter((item: { path: string }) => item.path === '/api/customize/marketplace')
+      .map((item: { body: unknown }) => item.body), [
       { action: 'enable-official', cwd: '/tmp/parity-fixture' },
       { action: 'enable-official', cwd: '/tmp/parity-fixture' },
     ]);

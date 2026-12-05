@@ -22,7 +22,10 @@ test("MCP additions accept hosted URLs and preserve local commands, rejecting in
   for (const url of ["not a url", "file:///tmp/server", "https://user:pass@example.test/mcp", "https://example.test/\npath"]) {
     await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "http", url }), /URL/);
   }
-  await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "http", url: "https://example.test", bearerTokenEnvVar: "BAD-NAME" }), /environment variable/);
+  await assert.rejects(
+    client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "http",
+      url: "https://example.test", bearerTokenEnvVar: "BAD-NAME" }), /environment variable/,
+  );
   await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "other", command: "node" }), /transport/);
   await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "remote", transport: "http", url: "https://example.test" }), /already exists/);
   await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "http", url: "https://example.test", command: "node" }), /fields/);

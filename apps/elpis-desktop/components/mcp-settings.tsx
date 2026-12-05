@@ -248,7 +248,8 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
                 Bearer token environment variable (optional)
                 <Input value={draft.bearerTokenEnvVar} onChange={e => setDraft({ ...draft, bearerTokenEnvVar: e.target.value })} placeholder="MCP_TOKEN" />
               </label>
-              <p className="text-xs text-muted-foreground">For token authentication, set this environment variable before starting Elpis. Some servers use a separate sign-in flow.</p>
+              <p className="text-xs text-muted-foreground">For token authentication, set this environment variable
+                before starting Elpis. Some servers use a separate sign-in flow.</p>
             </> : <>
               <label className="field">
                 Command
