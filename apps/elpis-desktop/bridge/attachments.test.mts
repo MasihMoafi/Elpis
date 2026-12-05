@@ -257,11 +257,13 @@ test("selected integrations carry their native types and malformed kinds fail", 
     { name: "writer", path: "/skills/writer/SKILL.md", kind: "skill" },
     { name: "Art", path: "plugin://art@catalog" },
     { name: "docs", path: "mcp://docs" },
+    { name: "Slack", path: "app://slack" },
   ];
   assert.deepEqual(attachmentInput("use them", [], mentions).slice(1), [
     { type: "skill", name: "writer", path: "/skills/writer/SKILL.md" },
     { type: "mention", name: "Art", path: "plugin://art@catalog" },
     { type: "mention", name: "docs", path: "mcp://docs" },
+    { type: "mention", name: "Slack", path: "app://slack" },
   ]);
   for (const bad of [
     { name: "writer", path: "/work/file.txt", kind: "skill" },

@@ -117,3 +117,33 @@ test('LEDGER installed plugins switch, retain saved state on failure, reload and
     assert.equal(s.plugins.length, 0); assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('ChatGPT app setup opens the provided URL and only refresh marks tools available', async () => {
+  const s = state(); let callable = false, fail = false;
+  const app = () => ({ id: 'slack', name: 'Slack', description: 'Messages',
+    installUrl: 'https://chatgpt.com/apps/slack/slack', isAccessible: callable, isEnabled: true, callable });
+  const f = await fixture({ routes: { ...s.routes, '/api/customize/apps': (_body: unknown, url: URL) => {
+    if (fail) return { __http: 503, error: 'Apps unavailable' };
+    return { signedIn: true, apps: url.searchParams.has('cursor') ? [{ ...app(), id: 'other', name: 'Other' }] : [
+      app(), { ...app(), id: 'no-link', name: 'Unavailable', installUrl: null },
+    ],
+      nextCursor: url.searchParams.has('cursor') ? null : 'next' };
+  } } });
+  try {
+    const { page } = f; await ledger(page, 'Connectors');
+    await page.getByRole('button', { name: 'Browse apps', exact: true }).click();
+    await page.getByText('Not available in Elpis', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Connect Unavailable', exact: true }).isDisabled(), true);
+    await page.getByText('Not available in Elpis. No supported ChatGPT setup link is available.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Connect Slack', exact: true }).click();
+    await page.waitForFunction(() => window.__commands.some(command => command.action === 'external-url' && command.url === 'https://chatgpt.com/apps/slack/slack'));
+    await page.getByText('Not available in Elpis', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Load more apps', exact: true }).click();
+    await page.getByText('Other', { exact: true }).waitFor();
+    fail = true; await page.getByRole('button', { name: 'Refresh app status', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: 'Apps unavailable' }).waitFor();
+    fail = false; callable = true; await page.getByRole('button', { name: 'Refresh app status', exact: true }).click();
+    await page.getByText('Available in Elpis (last reported status)', { exact: true }).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

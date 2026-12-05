@@ -5,6 +5,13 @@ import type { DesktopClient } from "./client.mts";
 import type { ClientState } from "./client-state.mts";
 import type { CustomizePage } from "./customize-page.mts";
 
+export function impl_appDirectory(this: DesktopClient, state: ClientState, input?: unknown) {
+  return state.customize.appDirectory(input);
+}
+export function impl_appMentions(this: DesktopClient, state: ClientState, thread: unknown) {
+  return state.customize.appMentions(thread);
+}
+
 // The Customize page (skills, plugins, connectors): bridge/customize-page.mts.
 export function impl_customize(
   this: DesktopClient,

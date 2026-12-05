@@ -224,6 +224,12 @@ export class DesktopClient extends EventEmitter {
   customize(cwd?: Parameters<typeof clientSettings.impl_customize>[1]) {
     return clientSettings.impl_customize.call(this, this.#state, cwd);
   }
+  appDirectory(input?: unknown) {
+    return clientSettings.impl_appDirectory.call(this, this.#state, input);
+  }
+  appMentions(thread: unknown) {
+    return clientSettings.impl_appMentions.call(this, this.#state, thread);
+  }
   pluginCatalog(input?: Parameters<typeof clientSettings.impl_pluginCatalog>[1]) {
     return clientSettings.impl_pluginCatalog.call(this, this.#state, input);
   }
