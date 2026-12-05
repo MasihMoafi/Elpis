@@ -248,9 +248,11 @@ function PluginCatalog({
         </div>
       )}
       {actionErrors.official && <SettingsNotice tone="alert">{actionErrors.official}</SettingsNotice>}
-      {officialEnabled && <SettingsNotice>Plugins enabled. The official catalog loads when the engine starts; closing and reopening a window may not restart it. Refresh this list after the engine restarts.</SettingsNotice>}
+      {officialEnabled && <SettingsNotice>Plugins enabled. The official catalog loads when the engine starts;
+        closing and reopening a window may not restart it. Refresh this list after the engine restarts.</SettingsNotice>}
       {catalog?.officialCatalog?.pluginsEnabled && !catalog.marketplaces.some(market => official(market.name)) && (
-        <p className="customize-note">The official catalog is not available yet. It loads when the engine starts, and can take time or depend on your network and account. Refresh to check again.</p>
+        <p className="customize-note">The official catalog is not available yet. It loads when the engine starts,
+          and can take time or depend on your network and account. Refresh to check again.</p>
       )}
       {!!catalog?.appCatalogs?.some(item => !item.added) && (
         <div className="flex flex-wrap items-center gap-2">
