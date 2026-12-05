@@ -39,6 +39,10 @@ fn effort_events(
         match event {
             AppEvent::UpdateModel(model) => models.push(model),
             AppEvent::UpdateReasoningEffort(effort) => efforts.push(effort),
+            AppEvent::Elpis(ElpisAppEvent::Provider(ElpisProviderEvent::PrefetchPresets {
+                offer: false,
+                ..
+            })) => {}
             AppEvent::Elpis(ElpisAppEvent::Provider(event)) => {
                 panic!("/effort changed the provider: {event:?}")
             }
@@ -53,6 +57,82 @@ fn history(rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) -> String {
         .iter()
         .map(|lines| lines_to_single_string(lines))
         .collect()
+}
+
+#[tokio::test]
+async fn missing_catalog_uses_configured_effort_for_shortcuts_and_effort() {
+    for (key, expected) in [
+        (',', ReasoningEffortConfig::Medium),
+        ('.', ReasoningEffortConfig::XHigh),
+    ] {
+        let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
+        chat.thread_id = Some(ThreadId::new());
+        chat.set_model("gpt-6.1-terra");
+        chat.set_reasoning_effort(Some(ReasoningEffortConfig::High));
+        assert!(chat.preset_for_current_model().is_none());
+        let _ = history(&mut rx);
+        chat.handle_key_event(KeyEvent::new(KeyCode::Char(key), KeyModifiers::ALT));
+        let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                AppEvent::Elpis(ElpisAppEvent::Provider(
+                    ElpisProviderEvent::PrefetchPresets { offer: false, .. }
+                ))
+            )),
+            "{events:?}"
+        );
+        assert!(events.iter().any(|event| matches!(event, AppEvent::UpdateReasoningEffort(Some(effort)) if effort == &expected)), "{events:?}");
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, AppEvent::InsertHistoryCell(_))),
+            "{events:?}"
+        );
+    }
+
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.set_model("gpt-6.1-terra");
+    chat.set_reasoning_effort(Some(ReasoningEffortConfig::High));
+    chat.dispatch_command(SlashCommand::Effort);
+    let popup = render_bottom_popup(&chat, 120);
+    assert!(
+        popup.contains("High") && popup.contains("Extra high"),
+        "{popup}"
+    );
+    chat.handle_key_event(KeyEvent::from(KeyCode::Esc));
+    chat.dispatch_command_with_args(SlashCommand::Effort, "medium".to_string(), Vec::new());
+    assert_eq!(
+        effort_events(&mut rx),
+        (
+            vec!["gpt-6.1-terra".to_string()],
+            vec![Some(ReasoningEffortConfig::Medium)]
+        )
+    );
+}
+
+#[tokio::test]
+async fn missing_catalog_and_effort_reports_unavailable() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.set_model("unknown-model");
+    chat.set_reasoning_effort(None);
+    let _ = history(&mut rx);
+    chat.handle_key_event(KeyEvent::new(KeyCode::Char(','), KeyModifiers::ALT));
+    assert!(history(&mut rx).contains("Reasoning shortcuts are unavailable for unknown-model."));
+    chat.dispatch_command(SlashCommand::Effort);
+    assert!(history(&mut rx).contains("has no effort levels"));
+}
+
+#[tokio::test]
+async fn missing_active_provider_list_uses_other_cached_preset() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    let mut preset = get_available_model(&chat, "gpt-5.5");
+    preset.model = "gpt-6.1-terra".to_string();
+    chat.remember_provider_presets("other-provider".to_string(), vec![preset.clone()]);
+    chat.set_model("gpt-6.1-terra");
+    assert_eq!(chat.preset_for_current_model(), Some(preset));
 }
 
 /// Positive: on a GPT model, `/effort` lists its levels and `/effort high` uses High on the same

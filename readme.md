@@ -63,7 +63,8 @@ Elpis keeps Codex's Rust engine, its tools and its sandbox, and adds its control
 
   ![Workflows: the Mother agent designs a team, runs it and checks each agent's work](website/assets/technical/workflows.gif)
 
-- **Observability.** Every request, tool call, token and cache hit of a chat sits on one timeline: in the desktop app's Observability page, and in the terminal's `/dashboard` (next release).
+- **Observability & Codebase Health.** Every request, tool call, token and cache hit sits on one Trajectory timeline (desktop Observability page and terminal `/dashboard`), alongside a **Codebase** dashboard for any Git project: size, churn, duplicates, worktrees, Clean Code metrics (DRY blocks, function length/args, commented-out code, naming), bounded linter checks (`ruff`, `biome`, `oxlint`, `eslint`), and agent-readiness history.
+- **Read Aloud, Automations & Skills.** Hear replies with local Kokoro or supported API voices, schedule recurring prompts/workflows, and manage reusable `SKILL.md` skills and MCP servers directly in the desktop app.
 - **One app for every model.** GPT, Claude, Gemini and OpenRouter, through your ChatGPT or Claude subscription or an API key. You can switch models without losing the thread, and import chats from Claude Code and Codex.
 - **Two apps, one engine.** A desktop app (four themes, light and dark) and a terminal app share sessions and state. In the terminal, the Agent command center shows each helper under its parent chat.
 

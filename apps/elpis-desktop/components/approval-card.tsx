@@ -68,6 +68,8 @@ export function ApprovalCard({
   onAnswerChange,
   busy,
   globalKeys,
+  insteadRecovery,
+  failure,
 }: {
   approval: Approval;
   answer: (id: string, body: unknown) => Promise<void>;
@@ -77,8 +79,13 @@ export function ApprovalCard({
   onAnswerChange: (id: string, value: string[]) => void;
   busy: boolean;
   globalKeys?: boolean;
+  /** A denied instruction recovered after the bridge refused it. */
+  insteadRecovery?: string;
+  /** The bridge's refusal, shown again when its card returns. */
+  failure?: string;
 }) {
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""),
+    shownError = error || failure || "";
   function changeAnswer(id: string, value: string[]) {
     setError("");
     onAnswerChange(id, value);
@@ -103,7 +110,7 @@ export function ApprovalCard({
   const form = !!schema && Object.keys(schema.properties).length > 0;
   const toolName = typeof params._meta?.tool_title === "string" ? params._meta.tool_title : params._meta?.tool_name;
   const toolParams = params._meta?.tool_params_display ?? params._meta?.tool_params;
-  const card = { busy, error, ...(globalKeys === undefined ? {} : { globalKeys }), className: "approval" };
+  const card = { busy, error: shownError, ...(globalKeys === undefined ? {} : { globalKeys }), className: "approval" };
 
   if (questions)
     return (
@@ -175,6 +182,7 @@ export function ApprovalCard({
                 label: "What should Elpis do instead?",
                 placeholder: "Tell Elpis what to do instead",
                 submit: "Deny and send",
+                ...(insteadRecovery ? { initial: insteadRecovery } : {}),
                 send: (text: string) => (text ? submit(() => deny(approval.id, text)) : decline.choose()),
               },
             },

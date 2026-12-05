@@ -59,18 +59,16 @@ function typeCounts(config: string) {
   });
   if (!parsed) throw new Error(`Cannot read ${configPath}`);
   const host = ts.createCompilerHost(parsed.options);
-  const moduleRoots = [path.join(app, 'node_modules')];
-  const bridgeModules = path.resolve(app, '../../tools/elpis-claude/node_modules');
-  if (fs.existsSync(bridgeModules)) moduleRoots.push(bridgeModules);
-  const realModuleRoots = moduleRoots.map(root => fs.realpathSync(root));
+  const appModules = path.join(app, 'node_modules');
+  const allowedRoots = [appModules, path.resolve(app, '../../tools/elpis-claude/node_modules')]
+    .flatMap(dir => { try { return [dir, fs.realpathSync(dir)]; } catch { return [dir]; } });
   const allowed = (name: string) => {
     const absolute = path.resolve(name);
     const parts = absolute.split(path.sep);
     const index = parts.indexOf('node_modules');
     if (index < 0) return true;
     const root = parts.slice(0, index + 1).join(path.sep);
-    return moduleRoots.includes(root)
-      || realModuleRoots.some(modules => absolute === modules || absolute.startsWith(`${modules}${path.sep}`));
+    return allowedRoots.some(dir => root === dir || absolute === dir || absolute.startsWith(`${dir}${path.sep}`));
   };
   const fileExists = host.fileExists.bind(host), directoryExists = host.directoryExists?.bind(host);
   host.fileExists = name => allowed(name) && fileExists(name);

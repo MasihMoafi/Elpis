@@ -72,10 +72,17 @@ impl App {
             } => match result {
                 Ok(presets) => {
                     let current = provider_id == self.chat_widget.config_ref().model_provider_id;
+                    let has_current_model = presets
+                        .iter()
+                        .any(|preset| preset.model == self.chat_widget.current_model());
                     self.chat_widget
                         .remember_provider_presets(provider_id, presets);
                     // Only for the provider still in use, and only while nothing else is open.
-                    if offer && current && self.chat_widget.no_modal_or_popup_active() {
+                    if offer
+                        && current
+                        && has_current_model
+                        && self.chat_widget.no_modal_or_popup_active()
+                    {
                         self.chat_widget.offer_effort_levels();
                     }
                 }

@@ -16,3 +16,10 @@ test('transcript cache evicts least recently read chats by count and text budget
   cache.set('i', transcript('x'.repeat(3 * 1024 * 1024)));
   assert.equal(cache.has('i'), false, 'an oversized active transcript must not survive navigation');
 });
+
+test('transcript cache honours custom chat and text budgets for desktop switching', () => {
+  const cache = new TranscriptCache({ maxChats: 24, maxChars: 16 * 1024 * 1024 });
+  for (let i = 0; i < 12; i++) cache.set(`t-${i}`, transcript('x'.repeat(500_000)));
+  assert.equal(cache.has('t-0'), true);
+  assert.equal(cache.has('t-11'), true);
+});

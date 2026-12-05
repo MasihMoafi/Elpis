@@ -1,5 +1,5 @@
 import type { Locator, Page } from 'playwright-core';
-type RouteOptions = { colorScheme?: string; height?: number; storage?: Record<string, string>; routes?: { '/api/settings'?: () => object; '/api/threads'?: (body: object | null, url: URL) => object | Promise<object>; '/api/threads/fresh/turns'?: () => Promise<object>; '/api/threads/chat-a/turns'?: () => Promise<object>; '/api/trash'?: (body: { threadIds: string[] }) => object; '/api/trash/undo'?: () => object } };
+type RouteOptions = { colorScheme?: string; height?: number; storage?: Record<string, string>; routes?: { '/api/settings'?: () => object; '/api/threads'?: (body: object | null, url: URL) => object | Promise<object>; '/api/threads/fresh/turns'?: () => Promise<object>; '/api/threads/chat-a/turns'?: () => Promise<object>; '/api/threads/chat-a/archive'?: () => Promise<object>; '/api/threads/chat-a/rename'?: () => Promise<object>; '/api/trash'?: (body: { threadIds: string[] }) => object | Promise<object>; '/api/trash/undo'?: () => object } };
 type Fixture = { page: Page; composer: Locator; errors: string[]; posts: { path: string; body: { threadIds: string[] } }[]; open(id: string): Promise<void>; close(): Promise<void>; emit(event: string, data: object): void; listening(): boolean };
 type TestWindow = typeof window & { __sentNode: Element | undefined; __loadingLines: number };
 const { test }: typeof import('node:test') = require('node:test');
@@ -72,6 +72,102 @@ test('failed thread creation removes the unsent transcript entry and preserves i
   await f.page.getByText('Could not create this chat.', { exact: true }).waitFor();
   assert.equal(await user(f.page).count(), 0);
   assert.equal(await f.composer.inputValue(), 'Show this immediately.');
+});
+
+test('rename changes the row and closes before the engine acknowledges it', async t => {
+  let release: () => void = () => { throw Error('Release resolver missing'); };
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ routes: { '/api/threads/chat-a/rename': async () => { await held; return { thread: { name: 'Renamed parser' } }; } } });
+  t.after(async () => { release(); await f.close(); assert.deepEqual(f.errors, []); });
+  const row = f.page.locator('.thread-row[data-thread-id="chat-a"]');
+  await row.getByRole('button', { name: /^Actions for / }).click();
+  await f.page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+  const input = f.page.getByRole('textbox', { name: 'Conversation name' });
+  await input.fill('Renamed parser');
+  await f.page.getByRole('button', { name: 'Save', exact: true }).click();
+  await input.waitFor({ state: 'detached', timeout: 800 });
+  await f.page.waitForFunction(() => document.querySelector('.thread-row[data-thread-id="chat-a"]')?.textContent?.includes('Renamed parser'), undefined, { timeout: 800 });
+  release();
+  await f.page.waitForTimeout(100);
+  assert.match((await row.textContent()) ?? '', /Renamed parser/);
+});
+
+test('a refused rename restores the row title and reports the failure', async t => {
+  let release: () => void = () => { throw Error('Release resolver missing'); };
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ routes: { '/api/threads/chat-a/rename': async () => { await held; return { __http: 503, error: 'Rename refused for test.' }; } } });
+  t.after(async () => { release(); await f.close(); assert.deepEqual(f.errors, []); });
+  const row = f.page.locator('.thread-row[data-thread-id="chat-a"]');
+  await row.getByRole('button', { name: /^Actions for / }).click();
+  await f.page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+  const input = f.page.getByRole('textbox', { name: 'Conversation name' });
+  await input.fill('Renamed parser');
+  await f.page.getByRole('button', { name: 'Save', exact: true }).click();
+  await input.waitFor({ state: 'detached', timeout: 800 });
+  await f.page.waitForFunction(() => document.querySelector('.thread-row[data-thread-id="chat-a"]')?.textContent?.includes('Renamed parser'), undefined, { timeout: 800 });
+  release();
+  await f.page.getByText('Rename refused for test.').waitFor();
+  await f.page.waitForFunction(() => document.querySelector('.thread-row[data-thread-id="chat-a"]')?.textContent?.includes('Fix the parser'), undefined, { timeout: 2000 });
+});
+
+test('archive hides the row before the engine acknowledges it', async t => {
+  let release: () => void = () => { throw Error('Release resolver missing'); };
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ routes: { '/api/threads/chat-a/archive': async () => { await held; return {}; } } });
+  t.after(async () => { release(); await f.close(); assert.deepEqual(f.errors, []); });
+  const row = f.page.locator('.thread-row[data-thread-id="chat-a"]');
+  await row.getByRole('button', { name: /^Actions for / }).click();
+  await f.page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+  await f.page.waitForFunction(() => !document.querySelector('.thread-row[data-thread-id="chat-a"]'), undefined, { timeout: 800 });
+  release();
+  await f.page.waitForTimeout(100);
+  assert.equal(await row.count(), 0);
+});
+
+test('a refused archive restores the optimistically hidden row and reports the failure', async t => {
+  let release: () => void = () => { throw Error('Release resolver missing'); };
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ routes: { '/api/threads/chat-a/archive': async () => { await held; return { __http: 503, error: 'Archive refused for test.' }; } } });
+  t.after(async () => { release(); await f.close(); assert.deepEqual(f.errors, []); });
+  const row = f.page.locator('.thread-row[data-thread-id="chat-a"]');
+  await row.getByRole('button', { name: /^Actions for / }).click();
+  await f.page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+  await f.page.waitForFunction(() => !document.querySelector('.thread-row[data-thread-id="chat-a"]'), undefined, { timeout: 800 });
+  release();
+  await f.page.getByText('Archive refused for test.').waitFor();
+  await row.waitFor();
+});
+
+test('delete hides the row before the bridge acknowledges it', async t => {
+  let release: () => void = () => { throw Error('Release resolver missing'); };
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({ confirmDeleteChats: false }) }, routes: {
+    '/api/trash': async body => { await held; return { trashed: body.threadIds }; },
+  } });
+  t.after(async () => { release(); await f.close(); assert.deepEqual(f.errors, []); });
+  const row = f.page.locator('.thread-row[data-thread-id="chat-a"]');
+  await row.getByRole('button', { name: /^Actions for / }).click();
+  await f.page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await f.page.waitForFunction(() => !document.querySelector('.thread-row[data-thread-id="chat-a"]'), undefined, { timeout: 800 });
+  release();
+  await f.page.getByRole('button', { name: 'Undo', exact: true }).waitFor();
+  assert.equal(await row.count(), 0);
+});
+
+test('a refused delete restores the optimistically hidden row and reports the failure', async t => {
+  let release: () => void = () => { throw Error('Release resolver missing'); };
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({ confirmDeleteChats: false }) }, routes: {
+    '/api/trash': async () => { await held; return { __http: 503, error: 'Delete refused for test.' }; },
+  } });
+  t.after(async () => { release(); await f.close(); assert.deepEqual(f.errors, []); });
+  const row = f.page.locator('.thread-row[data-thread-id="chat-a"]');
+  await row.getByRole('button', { name: /^Actions for / }).click();
+  await f.page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await f.page.waitForFunction(() => !document.querySelector('.thread-row[data-thread-id="chat-a"]'), undefined, { timeout: 800 });
+  release();
+  await f.page.getByText('Delete refused for test.').waitFor();
+  await row.waitFor();
 });
 
 for (const colorScheme of ['light']) test(`sidebar arrows cover navigation, Search, projects and Recents with Enter activation (${colorScheme})`, async t => {

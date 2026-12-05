@@ -25,6 +25,7 @@ type Inputs = {
   } | null>;
   stickToBottom: RefObject<boolean>;
   loading: boolean;
+  displayedThreadId: string | null;
   view: View;
 };
 
@@ -39,6 +40,7 @@ export function useTranscriptPresentation({
   pendingPosition,
   stickToBottom,
   loading,
+  displayedThreadId,
   view,
 }: Inputs) {
   // Keep the restored message in place while a long history fills in nearby virtualized turns.
@@ -69,6 +71,8 @@ export function useTranscriptPresentation({
   useLayoutEffect(() => {
     const element = scroll.current;
     if (!element) return;
+    // While holding the outgoing chat during a cold switch, leave its scroll untouched until the new chat paints.
+    if (selected && displayedThreadId !== selected.id && loading) return;
     const position = pendingPosition.current;
     if (position && position.id === selected?.id && entries.length) {
       // Kept until the fresh copy has loaded: the cached copy shows first, and the fresh one rebuilds the turns (C5).
@@ -92,7 +96,7 @@ export function useTranscriptPresentation({
         pin(element, previous.anchor, previous.offset);
       else element.scrollTop = previous.top + element.scrollHeight - previous.height;
     } else if (stickToBottom.current) element.scrollTo({ top: element.scrollHeight });
-  }, [entries, submissions, selected?.id, loading]);
+  }, [entries, submissions, selected?.id, displayedThreadId, loading]);
 
   // A chat that was at its end stays there when its box changes size (full view turns the column into a card).
   useEffect(() => {

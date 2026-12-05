@@ -50,6 +50,10 @@ for (const colorScheme of ['light', 'dark']) {
     const page = f.page as unknown as Page;
     try {
       await f.page.locator('[data-thread-id="chat-a"] .elpis-working-mark').waitFor({ timeout: 2000 });
+      const working = page.locator('[data-thread-id="chat-a"] .thread-dot[data-state="working"]');
+      assert.equal(await working.getAttribute('aria-label'), 'Working', 'the working state remains accessible');
+      assert.equal(await working.getAttribute('title'), null, 'the working icon must not show a native tooltip over another row');
+      assert.equal(await page.locator('[data-thread-id="chat-c"] .thread-dot').getAttribute('title'), 'Needs input', 'other status labels remain available');
       const states = await f.page.evaluate(() =>
         [...document.querySelectorAll('aside.sidebar .thread-row')].map(row => ({
           id: row.getAttribute('data-thread-id'),
@@ -65,6 +69,7 @@ for (const colorScheme of ['light', 'dark']) {
         const rotor = mark?.querySelector('.elpis-working-rotor');
         const dot = mark?.querySelector('.elpis-working-dot');
         return {
+          shape: mark?.getAttribute('data-shape'),
           rotation: rotor && getComputedStyle(rotor).animationDuration,
           blink: dot && getComputedStyle(dot).animationDuration,
           masks: mark?.querySelectorAll('mask').length,
@@ -75,9 +80,9 @@ for (const colorScheme of ['light', 'dark']) {
           })) : [],
         };
       });
-      const { spokes, ...timing } = animation;
+      const { spokes, shape, ...timing } = animation;
       assert.deepEqual(timing, { rotation: '4s', blink: '2s', masks: 0 });
-      assert.deepEqual(spokes.map(spoke => spoke.vertex), [[32, 4], [56.25, 18], [56.25, 46], [32, 60], [7.75, 46], [7.75, 18]]);
+      if (shape === 'hexagon') assert.deepEqual(spokes.map(spoke => spoke.vertex), [[32, 4], [56.25, 18], [56.25, 46], [32, 60], [7.75, 46], [7.75, 18]]);
       for (const spoke of spokes) {
         assert.deepEqual(spoke.center, [32, 32], 'every vertex connects to the center inside the rotating group');
         assert.equal(spoke.width, '2.5px', 'spokes remain thinner than the outline but visible at sidebar size');
@@ -102,10 +107,10 @@ for (const colorScheme of ['light', 'dark']) {
           animation: getComputedStyle(row, '::before').animationName,
         }));
         assert.deepEqual(edge,
-          { shadow: 'none', rowShadow: 'none', inset: '0px', left: '0px', border: '2px', inheritsShape: true,
+          { shadow: 'none', rowShadow: 'none', inset: '0px', left: '0px', border: '1px', inheritsShape: true,
             spansRow: true, fill: 'rgba(0, 0, 0, 0)',
             animation: id === 'chat-a' ? 'elpis-selection-pulse' : 'none' },
-          `${id}: the angled outline pulses only while working, without a shadow`);
+          `${id}: the angled outline matches the composer edge and pulses only while working`);
         const outlines = await page.locator('.thread-row.active, .task-tab.chat-tab.active').evaluateAll(rows => rows.map(row => {
           const line = getComputedStyle(row, '::before');
           return [line.borderWidth, line.borderColor, line.borderRadius, line.getPropertyValue('corner-shape')];

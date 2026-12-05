@@ -418,7 +418,7 @@ impl ChatWidget {
         })]
     }
 
-    fn should_prompt_plan_mode_reasoning_scope(
+    pub(super) fn should_prompt_plan_mode_reasoning_scope(
         &self,
         selected_model: &str,
         selected_effort: Option<ReasoningEffortConfig>,

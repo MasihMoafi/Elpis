@@ -79,7 +79,7 @@
 .message.user .message-body[data-clamped] { max-height:288px; overflow:hidden; mask-image:linear-gradient(to bottom, #000 75%, transparent); }
 .message.user .message-fold { display:flex; margin:2px -8px -6px auto; }
 .message.user.editing { width:min(100%, 680px); max-width:100%; display:flex; flex-direction:column; gap:8px; white-space:normal; }
-.code-block { position:relative; margin:0 0 14px; }
+.code-block { position:relative; margin:0 0 14px; min-width:0; max-width:100%; }
 .code-block > pre { margin:0; }
 .code-block-bar { display:flex; align-items:center; justify-content:flex-end; gap:4px; min-height:28px; margin-bottom:4px; color:var(--muted-foreground); }
 .code-block-bar .copy-status { font-size:var(--text-small); }
@@ -207,7 +207,7 @@
  * virtualisation, so find, selection and scroll position keep working); the size it last had holds its place. */
 /* A reply's last line sits 44px above the next prompt, as in ChatGPT: its final reply's 40px (components/message-actions.css) and 4px here. */
 /* Transcript defers old turns in large histories. Mounted turns need their real height on the first frame. */
-.turn { margin-bottom:4px; }
+.turn { margin-bottom:4px; min-width:0; }
 .turn-time { text-align:center; color:var(--muted-foreground); font-size:var(--text-small, 13px); margin:28px 0 20px; }
 .turn .user-turn { margin-bottom:24px; }
 .message.agent { position:relative; margin-bottom:18px; }
@@ -246,7 +246,7 @@
 .live-label { color:var(--foreground); }
 .live-timer { flex-shrink:0; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
 .elpis-working-mark { width:18px; height:18px; flex-shrink:0; vertical-align:middle; color:var(--primary-action, var(--primary)); }
-.elpis-working-mark path { fill:none; stroke:currentColor; stroke-width:4; stroke-linejoin:round; }
+.elpis-working-rotor > path, .elpis-working-rotor > circle, .elpis-working-rotor > rect { fill:none; stroke:currentColor; stroke-width:4; stroke-linejoin:round; }
 .elpis-working-rotor { transform-origin:32px 32px; animation:spin 4s linear infinite; }
 .elpis-working-dot { fill:currentColor; animation:elpis-blink 2s ease-in-out infinite; }
 .elpis-working-edge { animation:elpis-working-edge-opacity 4s ease-in-out infinite; }
@@ -255,9 +255,23 @@
 @media(prefers-reduced-motion:reduce) { .elpis-working-edge { animation:none; opacity:1; } }
 .turn-stopped, .context-event { margin:6px 0 18px; font-size:var(--text-sm); color:var(--muted-foreground); }
 .turn-working { display:flex; align-items:center; gap:8px; width:fit-content; max-width:100%; margin-top:7px; padding:3px 0; font-size:var(--text-base); color:var(--muted-foreground); }
-.background-processes, .composer-working { width:100%; max-width:var(--transcript-width,740px); margin-inline:auto; }
-.composer-working:empty { display:none; }
-.composer-working > .turn-working { margin:0 0 18px; }
+.composer-background-dock, .composer-working { width:100%; max-width:var(--transcript-width,740px); margin-inline:auto; }
+/* Keep the transcript viewport the same height when working status or background processes appear/finish. */
+.composer-working, .composer-working:empty, .composer-background-dock { display:block; position:relative; height:0; overflow:visible; }
+.composer-wrap > :not(.composer-working):not(.composer-tray):not(.composer-background-dock) ~ .composer-working:not(:empty) { height:44px; }
+.composer-tray + .composer-working:empty { display:none; }
+.composer-working > .turn-working { position:absolute; left:0; right:0; bottom:8px; z-index:1; box-sizing:border-box; width:100%; height:36px; margin:0; padding:6px 0 8px; background:var(--background); pointer-events:none; }
+.composer-working > .turn-working::before { content:""; position:absolute; left:0; right:0; bottom:100%; height:14px; background:linear-gradient(to top, var(--background), transparent); pointer-events:none; }
+.composer-background-dock > .background-processes { position:absolute; left:0; right:0; bottom:8px; z-index:2; width:100%; margin:0; pointer-events:none; }
+.composer-background-dock > .background-processes:not([open]) { display:flex; align-items:center; height:36px; }
+.composer-background-dock > .background-processes > summary { pointer-events:auto; }
+.composer-working:empty + .composer-background-dock > .background-processes:not([open]) { background:var(--background); }
+.composer-working:empty + .composer-background-dock > .background-processes:not([open])::before { content:""; position:absolute; left:0; right:0; bottom:100%; height:14px; background:linear-gradient(to top, var(--background), transparent); pointer-events:none; }
+.composer-working:not(:empty) + .composer-background-dock > .background-processes:not([open]) > summary { margin-left:auto; }
+.composer-background-dock > .background-processes[open] { pointer-events:auto; padding:6px 10px 8px; border:1px solid var(--border); border-radius:var(--corner-radius, var(--cut) 0); corner-shape:var(--corner-shape, bevel); background:var(--background); box-shadow:var(--shadow); }
+.composer-background-dock > .background-processes[open] > summary { position:static; }
+/* Subtle dim only when a cold chat switch takes noticeable time, never a blank white flash. */
+.chat-scroll[data-switching] .chat-content { opacity:.76; transition:opacity .15s ease .12s; }
 /* Raised about 1 mm after the 31 October preview; the composer remains its anchor. */
 .turn:has(> .turn-working) { margin-bottom:0; }
 .chat-scroll:has(.turn-working) { padding-bottom:8px; }
@@ -449,7 +463,9 @@
 /* Both navigation surfaces identify the current chat with the same line. */
 :root { --edge-line:2px; }
 .thread-row.active::before, .task-tab.chat-tab.active::before {
-  content:""; position:absolute; inset:0; border:var(--edge-line) solid var(--primary);
+  content:""; position:absolute; inset:0;
+  border:1px solid color-mix(in srgb, var(--active-edge, var(--primary)) 45%, var(--composer-edge));
+  box-shadow:0 0 4px color-mix(in srgb, var(--active-edge, var(--primary)) 65%, transparent);
   border-radius:inherit; corner-shape:inherit; pointer-events:none;
 }
 .task-tab.chat-tab.active { border-color:transparent; }

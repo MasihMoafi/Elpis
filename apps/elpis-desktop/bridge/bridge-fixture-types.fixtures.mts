@@ -106,4 +106,6 @@ export type FixtureOptions = {
   threadListPaging?: boolean;
   archiveDirectory?: string;
   clientOptions?: DesktopClientOptions;
+  accountRoutingUnavailable?: boolean;
+  account?: { type: string; email?: string; planType?: string } | null;
 };

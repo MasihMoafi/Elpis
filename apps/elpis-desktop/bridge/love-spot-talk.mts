@@ -49,7 +49,8 @@ export function createLoveSpotTalk({
     stale: string | null | undefined;
   let work = Promise.resolve(),
     loading: Promise<void> | null | undefined,
-    sendingPage: Page | undefined;
+    sendingPage: Page | undefined,
+    sendingPortrait: string | undefined;
   let matilda: {
     replies: boolean;
     model: string | null;
@@ -108,12 +109,13 @@ export function createLoveSpotTalk({
     threadId: () => threadId,
     publish,
   });
+  const portraitOptions = () => sendingPortrait === undefined ? {} : { characterPortrait: sendingPortrait };
   const writer = createTalkWriting({
     voice: talkVoice,
     finished,
     page: () => sendingPage,
     preview: (turnId, note, page) => {
-      queueReply([turnId, note, agentColor, page ?? turnPages.get(turnId), [], { preview: true }]);
+      queueReply([turnId, note, agentColor, page ?? turnPages.get(turnId), [], { preview: true, ...portraitOptions() }]);
     },
   });
   function upsert(turnId: string, item: Item) {
@@ -241,10 +243,10 @@ export function createLoveSpotTalk({
       const { note, shapes } = splitPainting(final);
       if (turn.status === "completed" && !turn.error && (note || shapes.length)) {
         const page = turnPages.get(turn.id) ?? sendingPage;
-        queueReply([turn.id, note, agentColor, page, shapes], "The reply could not be added to the board.");
+        queueReply([turn.id, note, agentColor, page, shapes, portraitOptions()], "The reply could not be added to the board.");
       } else if (!completed && partial) {
         const page = turnPages.get(turn.id) ?? sendingPage;
-        queueReply([turn.id, partial, agentColor, page]);
+        queueReply([turn.id, partial, agentColor, page, [], portraitOptions()]);
       }
       turnPages.delete(turn.id);
     }
@@ -448,6 +450,7 @@ export function createLoveSpotTalk({
             .catch(cause => console.warn(`Love Spot stays at normal speed: ${cause.message}`));
         }
         sendingPage = board.scene.page;
+        sendingPortrait = body.portrait;
         writer.begin(null);
         const result = (await client.send(threadId, {
           text: body.text,

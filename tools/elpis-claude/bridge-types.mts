@@ -35,7 +35,7 @@ export type TranscriptItem = { type: string; id?: string; status?: string; comma
 export type TranscriptTurn = { id?: string; items: TranscriptItem[]; startedAt?: number | null; startedAtMs?: number | null; completedAt?: number | null; status?: string | undefined; claudeMessageId?: string | null; [key: string]: unknown };
 export type ContextFile = { name: string; path: string; estimatedTokens?: number | undefined; group: string; included: boolean; selectable: boolean; reason?: string };
 export type Goal = { threadId: string; objective: string; status: string; tokenBudget: number | null; tokensUsed: number; timeUsedSeconds: number; createdAt: number; updatedAt: number };
-export type ActiveRecord = { turnId: string; startedAt: number; startedAtMs?: number; pid: number; cwd?: string; userItems?: TranscriptItem[]; preview?: string; transcriptOffset?: number; inputs?: string[] | undefined };
+export type ActiveRecord = { turnId: string; startedAt: number; startedAtMs?: number; pid: number; cwd?: string; userItems?: TranscriptItem[]; items?: TranscriptItem[]; preview?: string; transcriptOffset?: number; inputs?: string[] | undefined };
 export type ForkLink = { threadId: string; at?: number; beforeTurnId?: string | null; lastTurnId?: string | null; copied?: boolean };
 export type SavedSession = { model?: string | null | undefined; nativeModel?: string; effort?: string | null; agent?: string; mode?: string; session?: string; sessions?: Record<string, string>; claudeAccountId?: string | null; turns?: TranscriptTurn[]; active?: ActiveRecord; parentThreadId?: string; rootThreadId?: string; thread?: EngineThread; cwd?: string; contextFiles?: ContextFile[]; contextSessionId?: string | undefined; forkOf?: ForkLink; goal?: Goal | null; plan?: { turnId: string; explanation: string | null; plan: { step: string; status: string }[] }; providerHistory?: boolean };
 export type SavedHelper = { parentThreadId: string; model?: string | null | undefined; requested?: string; ceiling?: Ceiling; startedAt?: number; workflowRunId?: string; workflowAgentId?: string | null };
@@ -76,7 +76,12 @@ export type EffortLevels = { levels: { reasoningEffort: string; description: str
 export type Catalog = { at?: number; models?: { value: string; name: string }[]; efforts?: Record<string, EffortLevels>; fallback?: EffortLevels; modes?: string[] | null };
 export type CatalogResult = { models: { value: string; name: string; description?: string }[]; efforts: Record<string, EffortLevels>; fallback: EffortLevels; modes: string[] | null };
 export type AcpOption = { id: string; currentValue?: unknown; options?: unknown; [key: string]: unknown };
-export type AcpSession = { sessionId: string; configOptions?: AcpOption[] | null; modes?: { availableModes?: { id: string }[] } | null };
+export type AcpSession = {
+  sessionId: string;
+  configOptions?: AcpOption[] | null;
+  modes?: { availableModes?: { id: string }[]; currentModeId?: string } | null;
+  _meta?: { elpisApplied?: { model?: string | null; mode?: string | null; effort?: string | null } } | null;
+};
 export type AcpResponses = {
   "session/new": AcpSession;
   "session/fork": { sessionId: string };
@@ -99,8 +104,17 @@ export type AcpUpdate = { sessionId: string; update: AcpEvent };
 export type AcpPermission = { sessionId: string; toolCall?: { toolCallId?: string; title?: string | null }; options: { optionId: string; kind: string }[] };
 export type AcpHandlers = { onUpdate?: (params: AcpUpdate) => void; onPermission?: (params: AcpPermission) => Promise<string | null | undefined> };
 export type AgentMessageItem = TranscriptItem & { type: "agentMessage"; text: string };
+export type ReasoningItem = TranscriptItem & { type: "reasoning"; summary: string[] };
 export type Lane = {
-  threadId: string; turnId: string; items: TranscriptItem[]; tools: Map<string, ToolState>; message: AgentMessageItem | null; lastPlan: string | null; done: boolean; onIdle: () => void;
+  threadId: string;
+  turnId: string;
+  items: TranscriptItem[];
+  tools: Map<string, ToolState>;
+  message: AgentMessageItem | null;
+  reasoning: ReasoningItem | null;
+  lastPlan: string | null;
+  done: boolean;
+  onIdle: () => void;
   say: (item: TranscriptItem) => void; activity: (kind: string, agentThreadId: string, name: string) => void; closeMessage: () => void;
   turn: () => TranscriptTurn; update: (event: AcpEvent) => void; end: () => void; depth?: number; startedAt?: number;
 };

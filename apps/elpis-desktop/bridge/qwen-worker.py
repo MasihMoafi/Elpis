@@ -4,9 +4,9 @@ import contextlib
 import ctypes
 import json
 import os
+import queue
 import signal
 import sys
-import queue
 import threading
 
 owner = os.getppid()
@@ -17,9 +17,9 @@ engine = sys.argv[2] if len(sys.argv) > 2 else "qwen"
 sys.argv = [sys.argv[0], engine]
 try:
     with contextlib.redirect_stdout(sys.stderr):
+        import numpy as np
         from speech_mp3 import Mp3, library
         from synthesis import load
-        import numpy as np
         library()
         if engine == "kokoro":
             import onnxruntime

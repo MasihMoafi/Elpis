@@ -22,6 +22,7 @@ type Locator = {
   evaluate<T>(fn: (element: HTMLTextAreaElement) => T): Promise<T>;
 };
 type Page = {
+  locator(selector: string): Locator;
   getByRole(role: string, options?: object): Locator;
   getByText(text: string, options?: object): Locator;
   getByLabel(text: string, options?: object): Locator;
@@ -38,7 +39,7 @@ type Fixture = {
   listening(): number;
   emit(event: string, data: object): void;
 };
-type Options = { running?: boolean; chat?: [string, string, string][] };
+type Options = { running?: boolean; chat?: [string, string, string][]; routes?: Record<string, (body: unknown) => unknown> };
 
 async function using(options: Options, run: (fixture: Fixture) => Promise<void>) {
   const f: Fixture = await fixture(options);
@@ -65,18 +66,19 @@ test('Esc stops the running reply from the message box and from the chat, and le
 
   await page.getByText('Detail 3 of the explanation, in a sentence of its own.').first().click(); // focus in the chat, not the box
   await page.keyboard.press('Escape');
-  await eventually(() => assert.equal(interrupts(f).length, 2));
+  await sleep(300);
+  assert.equal(interrupts(f).length, 1, 'Esc in the chat is heard, but the in-flight stop is not duplicated');
 
   await page.getByRole('button', { name: 'Add files and more', exact: true }).click();
   await page.getByRole('menu').waitFor();
   await page.keyboard.press('Escape');
   await page.getByRole('menu').waitFor({ state: 'detached' });
   await sleep(300);
-  assert.equal(interrupts(f).length, 2, 'Esc closed the menu and did not stop the reply');
+  assert.equal(interrupts(f).length, 1, 'Esc closed the menu and did not stop the reply');
 
   await page.getByLabel('Search conversations', { exact: true }).click(); await page.keyboard.press('Escape');
   await sleep(300);
-  assert.equal(interrupts(f).length, 2, 'Esc in the sidebar search is the search\'s own');
+  assert.equal(interrupts(f).length, 1, 'Esc in the sidebar search is the search\'s own');
 }));
 
 test('Esc Esc in an empty message box opens your last message for editing; other keys, a pause or a draft stop it', () => using({}, async f => {
@@ -180,6 +182,52 @@ async function eventually(check: () => void | Promise<void>) {
   const end = Date.now() + 4000;
   for (;;) { try { return await check(); } catch (error) { if (Date.now() > end) throw error; await sleep(50); } }
 }
+
+
+test('Stop response acknowledges the request immediately and waits honestly for the engine', () => {
+  let release: () => void = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  return using({ running: true, routes: { '/api/threads/chat-a/interrupt': async () => { await held; return {}; } } }, async f => {
+    const { page } = f;
+    await page.getByRole('button', { name: 'Stop response', exact: true }).click();
+    const stopping = page.locator('.stop-button[data-stopping]');
+    await stopping.waitFor({ timeout: 800 });
+    assert.equal(await page.evaluate(() => (document.querySelector('.stop-button') as HTMLButtonElement | null)?.disabled), true);
+    await page.keyboard.press('Escape');
+    await sleep(200);
+    assert.equal(interrupts(f).length, 1, 'a repeat while the stop is in flight does not send another interrupt');
+
+    release();
+    for (let tries = 0; f.listening() < 1 && tries < 100; tries++) await sleep(50);
+    f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'interrupted' } } });
+    await stopping.waitFor({ state: 'detached' });
+    await status(page, 'Stopped').waitFor();
+  });
+});
+
+test('a refused stop request brings back Stop response, reports the failure, and can be retried', () => {
+  let release: () => void = () => {}, calls = 0;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const route = async () => {
+    calls++;
+    if (calls === 1) await held;
+    return { __http: 503, error: 'Stop refused for test.' };
+  };
+  return using({ running: true, routes: { '/api/threads/chat-a/interrupt': route } }, async f => {
+    const { page } = f;
+    const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+    await stop.click();
+    const stopping = page.locator('.stop-button[data-stopping]');
+    await stopping.waitFor({ timeout: 800 });
+    release();
+    await stopping.waitFor({ state: 'detached' });
+    await page.getByRole('alert').filter({ hasText: 'Stop refused for test.' }).waitFor();
+
+    await stop.click();
+    await eventually(() => assert.equal(interrupts(f).length, 2));
+    await stopping.waitFor({ state: 'detached' });
+  });
+});
 
 test('a stopped turn says so in the chat, whoever stopped it, so a stop is never silent', () => using({ running: true }, async f => {
   const { page } = f;

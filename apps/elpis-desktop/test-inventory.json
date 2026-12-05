@@ -1,5 +1,8 @@
 {
   "fast": [
+    "tests/codebase-metrics.test.mts",
+    "tests/working-shapes.test.mts",
+    "tests/love-spot-leave.test.cts",
     "tests/router-history.test.mts",
     "lib/router-message-text.test.mts",
     "lib/imported-tools.test.mts",
@@ -318,13 +321,16 @@
     "desktop/main-error-guard.test.cts"
   ],
   "ui": [
+    "tests/palette-teal-surfaces.test.cts",
     "tests/router-history.test.cts",
     "tests/sessions-map.test.cts",
     "tests/page-frame.test.cts",
     "tests/codebase-page.test.cts",
     "tests/chat-scroll-follow.test.cts",
+    "tests/chat-working-layout.test.cts",
     "tests/chat-switch-rendering.test.cts",
     "tests/sidebar-working-mark.test.cts",
+    "tests/sidebar-move.test.cts",
     "tests/automations.test.cts",
     "tests/memory-count.test.cts",
     "tests/audio-file-links.test.cts",
@@ -341,6 +347,7 @@
     "tests/send-feedback-ui.test.cts",
     "tests/experiment-lab.test.cts",
     "tests/love-spot-screenshots.test.cts",
+    "tests/love-spot-theme.test.cts",
     "tests/view-boundaries.test.cts",
     "tests/night-themes.test.cts",
     "tests/custom-themes.test.cts",
@@ -506,6 +513,7 @@
     "tests/canvas-editing.test.cts",
     "tests/love-spot-saving.test.cts",
     "tests/browser-sessions-electron.test.cts",
+    "tests/conversation-colour-render.test.cts",
     "tests/conversation-colors.test.cts",
     "tests/message-replies.test.cts",
     "tests/love-spot-voice.test.cts",
@@ -517,7 +525,8 @@
     "tests/file-opening-performance.test.cts",
     "tests/rendering-performance.test.cts",
     "tests/elpis-single-entry.test.cts",
-    "tests/sidebar-default-speech.test.cts"
+    "tests/sidebar-default-speech.test.cts",
+    "tests/chat-horizontal-overflow.test.cts"
   ],
   "opt-in": [
     "tests/screen-capture-electron.test.cts",

@@ -5,7 +5,12 @@ Every chart in the dashboard reads these records and nothing else, so adding a n
 experiment is: run `collect.py <transcript> --id <name> --system <elpis|codex>`, then
 rebuild. Nothing downstream needs to know where a run came from or how it was produced.
 """
-import argparse, datetime, json, os, sys, collections
+import argparse
+import collections
+import contextlib
+import datetime
+import json
+import os
 
 PRUNE_PREFIX = "elpis.context-prune.v1:"
 
@@ -24,7 +29,9 @@ def parse(path, split=False):
     segs = [blank()]
     window = None
     prev = None
-    for line in open(path, errors="replace"):
+    with open(path, errors="replace") as f:
+        lines = list(f)
+    for line in lines:
         try:
             o = json.loads(line)
         except Exception:
@@ -54,11 +61,9 @@ def parse(path, split=False):
             msg = p0.get("message") or ""
             if msg.startswith(PRUNE_PREFIX):
                 cur["prune_checkpoints"] += 1
-                try:
+                with contextlib.suppress(ValueError):
                     cur["prune_saved_reported"] = max(cur["prune_saved_reported"],
                                                       int(msg[len(PRUNE_PREFIX):]))
-                except ValueError:
-                    pass
             else:
                 cur["compactions"] += 1
             continue
@@ -97,7 +102,8 @@ def parse(path, split=False):
     for s in segs:
         if not s["requests"]:
             continue
-        ts = s.pop("_ts"); tools = s.pop("_tools")
+        ts = s.pop("_ts")
+        tools = s.pop("_tools")
         dur = None
         if len(ts) >= 2:
             a = datetime.datetime.fromisoformat(ts[0].replace("Z", "+00:00"))
@@ -119,7 +125,8 @@ def prune_stats(pass_dir, t_from, t_to):
         if not os.path.exists(mf):
             continue
         try:
-            m = json.load(open(mf))
+            with open(mf) as f:
+                m = json.load(f)
         except Exception:
             continue
         stamp = (m.get("timestamp") or "")[:19]
@@ -128,7 +135,8 @@ def prune_stats(pass_dir, t_from, t_to):
         u = {}
         if os.path.exists(af):
             try:
-                u = json.load(open(af)).get("usage") or {}
+                with open(af) as f:
+                    u = json.load(f).get("usage") or {}
             except Exception:
                 u = {}
         saved = round((m.get("saved_chars") or 0) / 4)
@@ -161,7 +169,8 @@ def main():
                                    rec["t_from"], rec["t_to"]) if a.system == "elpis" else \
             dict(passes=0, input=0, output=0, saved_tokens=0, per_pass=[])
         dst = os.path.join(a.out, f"{rid}.json")
-        json.dump(rec, open(dst, "w"))
+        with open(dst, "w") as f:
+            json.dump(rec, f)
         print(f"{rid}: {len(rec['requests'])} requests, {rec['compactions']} compactions, "
               f"{rec['prune']['passes']} prune passes, {rec['tool_calls']} tools, "
               f"{rec['duration_min']} min -> {dst}")

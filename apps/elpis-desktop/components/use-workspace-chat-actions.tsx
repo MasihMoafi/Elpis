@@ -21,6 +21,8 @@ import { createWorkspaceControls } from "@/lib/workspace-controls";
 import type { WorkspaceConversation } from "./use-workspace-conversation";
 
 export function useWorkspaceChatActions(previous: WorkspaceConversation) {
+  const approvalInsteadRecoveries = useRef<Record<string, string>>({}),
+    approvalFailures = useRef<Record<string, string>>({});
   const {
     setError,
     projectState,
@@ -101,6 +103,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     side,
     messageEdits,
     pendingDrafts,
+    editable,
     replaceable,
     replacementOptionsKey,
     newestPrompt,
@@ -286,6 +289,8 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     runtime,
     request,
     restoreComposerFocus: origin => restoreComposerFocus(origin),
+    insteadRecoveries: approvalInsteadRecoveries,
+    failures: approvalFailures,
   });
   const earlier = createEarlierMessages({
     history,
@@ -370,6 +375,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     threads,
     messageEdits,
     pendingDrafts,
+    editable,
     replaceable,
     replacementOptions,
     replacementOptionsKey,

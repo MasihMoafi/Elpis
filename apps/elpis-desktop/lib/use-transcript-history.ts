@@ -28,7 +28,7 @@ export function useTranscriptHistory(
   const heldEarlier = useRef(new Map<string, Entry[]>());
   const [heldCount, setHeldCount] = useState(0);
   /** Reopening a chat draws its last read transcript at once while it rereads. */
-  const transcripts = useRef(new TranscriptCache());
+  const transcripts = useRef(new TranscriptCache({ maxChats: 24, maxChars: 16 * 1024 * 1024 }));
   useEffect(() => {
     heldEarlier.current.clear();
   }, [selected?.id]);
@@ -42,10 +42,10 @@ export function useTranscriptHistory(
         },
       );
   }, [selected, loading, entries, itemCursor]);
-  // A hover reads recent history so a click can show it immediately.
+  // A hover or idle warm-up reads recent history so a click can show it immediately.
   const prefetching = useRef(new Map<string, Promise<void>>());
   const prefetchThread = useCallback((thread: Thread) => {
-    if (transcripts.current.has(thread.id) || prefetching.current.size) return;
+    if (transcripts.current.has(thread.id) || prefetching.current.has(thread.id) || prefetching.current.size >= 3) return;
     prefetching.current.set(
       thread.id,
       api<{ data: Entry[]; nextCursor: string | null }>(historyPath(thread.id))

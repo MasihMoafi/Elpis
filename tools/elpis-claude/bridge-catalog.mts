@@ -13,6 +13,19 @@ type Dependencies = {
 };
 
 const CATALOG_TTL_MS = 86_400_000;
+const AGY_EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh|max)$/i;
+
+function hasUngroupedAgyFamilies(models: { value: string }[]) {
+  const counts = new Map<string, number>();
+  for (const m of models) {
+    if (!AGY_EFFORT_SUFFIX.test(m.value)) continue;
+    const base = m.value.replace(AGY_EFFORT_SUFFIX, "");
+    const next = (counts.get(base) ?? 0) + 1;
+    if (next >= 2) return true;
+    counts.set(base, next);
+  }
+  return false;
+}
 
 /** Cache each provider's models and refresh effort levels without delaying warm starts. */
 export function createProviderCatalog({ readJson, ensureAcp, releaseAcp, catalogs = new Map<string, Promise<CatalogResult>>(), now, log }: Dependencies) {
@@ -20,6 +33,7 @@ export function createProviderCatalog({ readJson, ensureAcp, releaseAcp, catalog
   const isFresh = (agent: ProviderAgent, saved: Catalog | null | undefined) => {
     if (!saved?.models?.length || typeof saved.at !== "number" || now() - saved.at > CATALOG_TTL_MS) return false;
     if (agent.key === "openai-credits" && saved.models.some((m) => !(saved.efforts?.[m.value]?.levels?.length))) return false;
+    if (agent.key === "agy" && hasUngroupedAgyFamilies(saved.models)) return false;
     return true;
   };
   // Each agent's models and each model's effort levels (Claude's Haiku has none; Antigravity
@@ -76,7 +90,11 @@ export function createProviderCatalog({ readJson, ensureAcp, releaseAcp, catalog
     try {
       a = await ensureAcp(agent);
       a.discovering++;
-      const s = await a.call("session/new", { cwd: process.cwd(), mcpServers: [] });
+      const s = await a.call("session/new", {
+        cwd: process.cwd(),
+        mcpServers: [],
+        ...(agent.key === "agy" ? { _meta: { elpis: { catalogOnly: true } } } : {}),
+      });
       sessionId = s.sessionId;
       const opt = (opts: AcpOption[] | null | undefined, id: string) => (opts ?? []).find((o) => o.id === id);
       const values = (option: AcpOption | undefined) => {
@@ -94,7 +112,7 @@ export function createProviderCatalog({ readJson, ensureAcp, releaseAcp, catalog
       const first = typeof modelOption?.currentValue === "string" ? modelOption.currentValue : undefined;
       if (first) efforts[first] = levelsOf(s.configOptions);
       const fallback = first ? efforts[first] as EffortLevels : { levels: [], current: null };
-      const probeEfforts = agent.key === "claude" || agent.key === "openai-credits";
+      const probeEfforts = agent.key === "claude" || agent.key === "openai-credits" || agent.key === "agy";
       const stale = !saved?.at || now() - saved.at > CATALOG_TTL_MS || models.some((m) => !efforts[m.value] || (agent.key === "openai-credits" && !efforts[m.value]?.levels?.length));
       // The permission modes the agent's own settings allow (Claude's can turn Bypass off), so a
       // refused switch can say why.

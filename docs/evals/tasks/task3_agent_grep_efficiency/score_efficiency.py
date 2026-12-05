@@ -5,7 +5,8 @@ import json
 import os
 import re
 import sys
-from typing import Dict, List, Any, Tuple
+from typing import Any
+
 
 def estimate_tokens(text: str) -> int:
     """Estimate token count using standard subword approximation (~4 chars/token)."""
@@ -13,7 +14,7 @@ def estimate_tokens(text: str) -> int:
         return 0
     return max(1, round(len(text) / 4.0))
 
-def run_standard_ripgrep(corpus_dir: str, pattern: str, is_regex: bool, context_lines: int = 2) -> Tuple[str, List[Tuple[str, int, str]]]:
+def run_standard_ripgrep(corpus_dir: str, pattern: str, is_regex: bool, context_lines: int = 2) -> tuple[str, list[tuple[str, int, str]]]:
     """Simulate standard ripgrep with 2-line context window as used by standard coding agents."""
     matches = []
     output_blocks = []
@@ -50,7 +51,7 @@ def run_standard_ripgrep(corpus_dir: str, pattern: str, is_regex: bool, context_
     output_text = "\n".join(output_blocks)
     return output_text, matches
 
-def run_agent_grep(corpus_dir: str, pattern: str, is_regex: bool) -> Tuple[str, List[Tuple[str, int, str]]]:
+def run_agent_grep(corpus_dir: str, pattern: str, is_regex: bool) -> tuple[str, list[tuple[str, int, str]]]:
     """Simulate Agent-Grep (RTK shell filter + noise filter + compact symbol citations)."""
     matches = []
     compact_records = []
@@ -90,13 +91,13 @@ def run_agent_grep(corpus_dir: str, pattern: str, is_regex: bool) -> Tuple[str, 
     output_text = "\n".join(compact_records)
     return output_text, matches
 
-def evaluate_query(query: Dict[str, Any], corpus_dir: str) -> Dict[str, Any]:
+def evaluate_query(query: dict[str, Any], corpus_dir: str) -> dict[str, Any]:
     qid = query["id"]
     pattern = query["pattern"]
     is_regex = query.get("is_regex", False)
     targets = query.get("targets", [])
 
-    rg_out, rg_matches = run_standard_ripgrep(corpus_dir, pattern, is_regex, context_lines=2)
+    rg_out, _rg_matches = run_standard_ripgrep(corpus_dir, pattern, is_regex, context_lines=2)
     ag_out, ag_matches = run_agent_grep(corpus_dir, pattern, is_regex)
 
     rg_tokens = estimate_tokens(rg_out)
@@ -142,7 +143,7 @@ def evaluate_query(query: Dict[str, Any], corpus_dir: str) -> Dict[str, Any]:
         "snr_multiplier": round(ag_snr / max(rg_snr, 0.0001), 2)
     }
 
-def run_scorer(queries_path: str, corpus_dir: str) -> Dict[str, Any]:
+def run_scorer(queries_path: str, corpus_dir: str) -> dict[str, Any]:
     with open(queries_path) as f:
         queries = json.load(f)
 

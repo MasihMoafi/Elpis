@@ -322,6 +322,46 @@ async fn bootstrap_gets_keep_default_responses_without_proxy_retry() {
 }
 
 #[tokio::test]
+async fn bootstrap_gets_retry_edge_statuses_through_system_proxy() {
+    if run_without_environment_proxies(
+        "client::request_tests::bootstrap_gets_retry_edge_statuses_through_system_proxy",
+    ) {
+        return;
+    }
+    for status in [403, 404, 500] {
+        let issuer = MockServer::start().await;
+        let proxy = MockServer::start().await;
+        for endpoint in ["config/bundle", "accounts/check"] {
+            cache_system_proxy_route_for_test(
+                &format!("{}/api/codex/{endpoint}", issuer.uri()),
+                proxy.uri(),
+            );
+        }
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(serde_json::json!({})))
+            .expect(2)
+            .mount(&issuer)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(2)
+            .mount(&proxy)
+            .await;
+        let client = fallback_client(&issuer.uri());
+        client
+            .get_config_bundle()
+            .await
+            .expect("proxied cloud bundle");
+        client
+            .get_accounts_check()
+            .await
+            .expect("proxied accounts check");
+        issuer.verify().await;
+        proxy.verify().await;
+    }
+}
+
+#[tokio::test]
 async fn bootstrap_gets_honor_disabled_fallback() {
     if run_without_environment_proxies(
         "client::request_tests::bootstrap_gets_honor_disabled_fallback",

@@ -1,0 +1,210 @@
+import type { Locator, Page } from 'playwright-core';
+
+type Turn = [string, string, string, unknown[]?, (number | null)?];
+type Options = {
+  staticDir?: string | undefined;
+  width?: number;
+  height?: number;
+  colorScheme?: string;
+  showScrollbars?: boolean;
+  chat?: Turn[];
+  routes?: Record<string, () => object>;
+};
+type Fixture = {
+  page: Page;
+  composer: Locator;
+  errors: string[];
+  open(id: string): Promise<void>;
+  close(): Promise<void>;
+};
+const { test }: typeof import('node:test') = require('node:test');
+const assert: typeof import('node:assert/strict') = require('node:assert/strict');
+const { fixture, CWD }: { fixture(options: Options): Promise<Fixture>; CWD: string } = require('./parity-fixture.cts');
+
+const envStaticDir = process.env.ELPIS_RENDERER_OUT || undefined;
+
+async function using(options: Options, run: (f: Fixture) => Promise<void>) {
+  const f = await fixture({
+    staticDir: envStaticDir,
+    width: 820,
+    height: 750,
+    colorScheme: 'dark',
+    showScrollbars: true,
+    ...options,
+  });
+  try {
+    await f.open('chat-a');
+    await run(f);
+    assert.deepEqual(f.errors, []);
+  } finally {
+    await f.close();
+  }
+}
+
+test('wide display KaTeX stays contained and never scrolls .chat-scroll sideways', async () => {
+  const rtlQuote = '> آرش، کاورلتر JISA و جدول مقایسه رو اصلاح کردم و فایل‌ها رو برات می‌فرستم.';
+  const longMath =
+    '$$\\mathcal{L}_{\\text{total}}(\\theta) = \\sum_{i=1}^{N} \\left(' +
+    '\\alpha_i \\cdot \\text{CrossEntropy}(y_i, \\hat{y}_i) + ' +
+    '\\beta_i \\cdot \\text{KL}(q_\\phi(z|x_i) \\| p(z)) + ' +
+    '\\gamma_i \\cdot \\|\\nabla_x f_\\theta(x_i)\\|_2^2\\right)$$';
+  const filler = Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1} with normal prose.`).join('\n\n');
+  const chat: Turn[] = [
+    ['t1', 'Check equation layout', `${rtlQuote}\n\n${longMath}\n\n${filler}`],
+    ['t2', 'Final status?', 'Done.'],
+  ];
+  await using({ chat }, async ({ page }) => {
+    const katex = page.locator('.markdown .katex-display').first();
+    await katex.waitFor();
+    const box = await page.locator('.chat-scroll').boundingBox();
+    assert.ok(box, 'chat-scroll bounding box');
+    const before = await page.evaluate(() => {
+      const scroller = document.querySelector('.chat-scroll') as HTMLElement;
+      const content = document.querySelector('.chat-content') as HTMLElement;
+      const kd = document.querySelector('.markdown .katex-display') as HTMLElement;
+      const para = document.querySelector('.markdown p') as HTMLElement;
+      const sc = getComputedStyle(scroller);
+      const kdc = getComputedStyle(kd);
+      return {
+        overflowX: sc.overflowX,
+        overflowY: sc.overflowY,
+        sw: scroller.scrollWidth,
+        cw: scroller.clientWidth,
+        kdW: kd.clientWidth,
+        kdSw: kd.scrollWidth,
+        kdOverflowX: kdc.overflowX,
+        contentW: content.clientWidth,
+        paraLeft: para.getBoundingClientRect().left,
+      };
+    });
+    assert.equal(before.overflowX, 'hidden');
+    assert.equal(before.overflowY, 'auto');
+    assert.ok(before.sw <= before.cw + 1, `chat-scroll overflows: ${before.sw} > ${before.cw}`);
+    assert.ok(before.kdW <= before.contentW + 1, `katex-display widens chat-content: ${before.kdW} > ${before.contentW}`);
+    assert.ok(before.kdSw > before.kdW, `expected display math to require local scroll: ${before.kdSw} <= ${before.kdW}`);
+    assert.equal(before.kdOverflowX, 'auto');
+
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(180, 0);
+    await page.waitForTimeout(150);
+    const after = await page.evaluate(() => {
+      const scroller = document.querySelector('.chat-scroll') as HTMLElement;
+      scroller.scrollLeft = 200;
+      const para = document.querySelector('.markdown p') as HTMLElement;
+      return { scrollLeft: scroller.scrollLeft, paraLeft: para.getBoundingClientRect().left };
+    });
+    assert.equal(after.scrollLeft, 0, 'chat-scroll must not scroll horizontally');
+    assert.ok(Math.abs(after.paraLeft - before.paraLeft) <= 1, 'message left edge shifted horizontally');
+  });
+});
+
+test('long unspaced tokens inside plan, reasoning, and context-event wrap without overflowing', async () => {
+  const longToken = `token_${'x'.repeat(180)}`;
+  const chat: Turn[] = [
+    [
+      't1',
+      'Inspect non-message blocks',
+      'Summary ready.',
+      [
+        { id: 'r1', type: 'reasoning', summary: [longToken] },
+        { id: 'p1', type: 'plan', text: longToken },
+        { id: 'n1', type: 'routerNote', text: longToken },
+      ],
+    ],
+    ['t2', 'Final status?', 'Done.'],
+  ];
+  await using({ chat }, async ({ page }) => {
+    await page.locator('.plan-card').waitFor();
+    const workedFor = page.locator('.worked-for > summary');
+    if (await workedFor.count()) await workedFor.click();
+    const groups = page.locator('.activity-group > summary');
+    await groups.first().waitFor();
+    const groupCount = await groups.count();
+    for (let i = 0; i < groupCount; i++) await groups.nth(i).click();
+    await page.locator('.step-card').first().waitFor();
+    await page.locator('.context-event').first().waitFor();
+    const metrics = await page.evaluate(() => {
+      const scroller = document.querySelector('.chat-scroll') as HTMLElement;
+      const sr = scroller.getBoundingClientRect();
+      const blocks = ['.plan-card', '.step-card', '.context-event'].map(selector => {
+        const el = document.querySelector(selector) as HTMLElement | null;
+        return el ? { selector, right: el.getBoundingClientRect().right, srRight: sr.right } : null;
+      });
+      return { sw: scroller.scrollWidth, cw: scroller.clientWidth, blocks };
+    });
+    assert.ok(metrics.sw <= metrics.cw + 1, `chat-scroll overflows with unspaced URLs: ${metrics.sw} > ${metrics.cw}`);
+    for (const block of metrics.blocks) {
+      assert.ok(block, 'expected block to be rendered');
+      assert.ok(block.right <= block.srRight + 1, `${block.selector} overflows right: ${block.right} > ${block.srRight}`);
+    }
+  });
+});
+
+test('wide tables, long code, long model names, side chat, and scrollbar corner stay contained', async () => {
+  const wideTable =
+    '| Col1 | Col2 | Col3 | Col4 | Col5 | Col6 | Col7 | Col8 |\n' +
+    '|---|---|---|---|---|---|---|---|\n' +
+    '| alpha_v | beta_v | gamma_v | delta_v | epsilon_v | zeta_v | eta_v | theta_v |';
+  const wideCode = `\`\`\`ts\nconst line = "${'sample-word-'.repeat(16)}";\n\`\`\``;
+  const filler = Array.from({ length: 12 }, (_, i) => `Filler line ${i + 1}`).join('\n\n');
+  const longModel = 'claude-opus-4-6-very-long-model-identifier-with-extra-suffix-20261129-release';
+  await using(
+    {
+      chat: [['t2', 'Done?', 'Done.']],
+      routes: {
+        '/api/threads/chat-a': () => ({
+          thread: { id: 'chat-a', name: 'Overflow check', cwd: CWD, status: { type: 'idle' } },
+          nextCursor: null,
+          data: [
+            { turnId: 't2', item: { id: 'a-t2', type: 'agentMessage', text: 'Done.' } },
+            { turnId: 't2', item: { id: 'u-t2', type: 'userMessage', content: [{ type: 'text', text: 'Done?' }] } },
+            {
+              turnId: 't1',
+              model: longModel,
+              item: { id: 'a-t1', type: 'agentMessage', text: `${wideTable}\n\n${wideCode}\n\n${filler}` },
+            },
+            { turnId: 't1', item: { id: 'u-t1', type: 'userMessage', content: [{ type: 'text', text: 'Show wide' }] } },
+          ],
+        }),
+      },
+    },
+    async ({ page, composer }) => {
+      await page.locator('.markdown-table').waitFor();
+      await page.locator('.message-model').waitFor();
+      await composer.click();
+      await page.keyboard.press('Control+;');
+      await page.locator('.side-chat-content').waitFor();
+      const metrics = await page.evaluate(() => {
+        const scroller = document.querySelector('.chat-scroll') as HTMLElement;
+        const content = document.querySelector('.chat-content') as HTMLElement;
+        const tableWrap = document.querySelector('.markdown-table') as HTMLElement;
+        const pre = document.querySelector('.markdown pre') as HTMLElement;
+        const actions = document.querySelector('.message-actions') as HTMLElement;
+        const sideChatContent = document.querySelector('.side-chat-content') as HTMLElement | null;
+        const sr = scroller.getBoundingClientRect();
+        const cornerBg = getComputedStyle(scroller, '::-webkit-scrollbar-corner').backgroundColor;
+        return {
+          sw: scroller.scrollWidth,
+          cw: scroller.clientWidth,
+          contentW: content.clientWidth,
+          tableW: tableWrap.clientWidth,
+          tableSw: tableWrap.scrollWidth,
+          preW: pre.clientWidth,
+          preSw: pre.scrollWidth,
+          actionsRight: actions.getBoundingClientRect().right,
+          srRight: sr.right,
+          cornerBg,
+          sideChatOverflowX: sideChatContent ? getComputedStyle(sideChatContent).overflowX : null,
+        };
+      });
+      assert.ok(metrics.sw <= metrics.cw + 1, `chat-scroll overflows: ${metrics.sw} > ${metrics.cw}`);
+      assert.ok(metrics.tableW <= metrics.contentW + 1, `table wrapper widened: ${metrics.tableW} > ${metrics.contentW}`);
+      assert.ok(metrics.tableSw > metrics.tableW, `expected wide table to scroll locally: ${metrics.tableSw} <= ${metrics.tableW}`);
+      assert.ok(metrics.preW <= metrics.contentW + 1, `code block widened: ${metrics.preW} > ${metrics.contentW}`);
+      assert.ok(metrics.preSw > metrics.preW, `expected wide code to scroll locally: ${metrics.preSw} <= ${metrics.preW}`);
+      assert.ok(metrics.actionsRight <= metrics.srRight + 1, `message-actions overflows: ${metrics.actionsRight} > ${metrics.srRight}`);
+      assert.equal(metrics.cornerBg, 'rgba(0, 0, 0, 0)', `expected transparent scrollbar corner, got ${metrics.cornerBg}`);
+      assert.equal(metrics.sideChatOverflowX, 'hidden', 'side-chat-content should hide horizontal overflow');
+    },
+  );
+});

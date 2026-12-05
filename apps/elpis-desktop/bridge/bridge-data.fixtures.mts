@@ -20,6 +20,8 @@ export function fixtureData({
   threadListPaging = false,
   archiveDirectory = path.join(os.tmpdir(), `bridge-archives-${randomUUID()}`),
   clientOptions = {},
+  accountRoutingUnavailable = false,
+  account,
 }: FixtureOptions = {}) {
   const workflowRecords: FixtureGraph[] = [];
   const pruner: {
@@ -183,6 +185,8 @@ export function fixtureData({
     threadListPaging,
     archiveDirectory,
     clientOptions,
+    accountRoutingUnavailable,
+    account,
   };
 }
 
