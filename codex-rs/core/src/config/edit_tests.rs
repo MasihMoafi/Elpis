@@ -136,27 +136,24 @@ fn multi_agent_v2_feature_toggle_preserves_nested_configuration() {
     );
 }
 
-#[test]
-fn sleep_tool_feature_toggle_preserves_mode() {
+#[test_case::test_case("sleep_tool", "enabled", "mode = \"always_on\""; "sleep mode")]
+#[test_case::test_case("send_message_to_user_async", "root_agent", "subagents = true"; "subagent messages")]
+fn feature_toggle_preserves_nested_setting(key: &str, toggle: &str, setting: &str) {
     let tmp = tempdir().expect("tmpdir");
     let codex_home = tmp.path();
     let config_path = codex_home.join(CONFIG_TOML_FILE);
-    std::fs::write(
-        &config_path,
-        "[features.sleep_tool]\nmode = \"always_on\"\n",
-    )
-    .expect("write config");
+    std::fs::write(&config_path, format!("[features.{key}]\n{setting}\n")).expect("write config");
 
     for enabled in [false, true] {
         ConfigEditsBuilder::new(codex_home)
-            .set_feature_enabled("sleep_tool", enabled)
+            .set_feature_enabled(key, enabled)
             .apply_blocking()
             .expect("toggle feature");
         let actual: TomlValue =
             toml::from_str(&std::fs::read_to_string(&config_path).expect("read config"))
                 .expect("parse config");
         let expected: TomlValue = toml::from_str(&format!(
-            "[features.sleep_tool]\nenabled = {enabled}\nmode = \"always_on\"\n",
+            "[features.{key}]\n{toggle} = {enabled}\n{setting}\n",
         ))
         .expect("parse expected config");
         assert_eq!(actual, expected);
@@ -1119,7 +1116,10 @@ fn blocking_replace_mcp_servers_round_trips() {
                         .collect(),
                 ),
                 env_http_headers: None,
-                http_headers_helper: Some("auth-cli headers".to_string()),
+                http_headers_helper_env_vars: None,
+                http_headers_helper: Some(codex_config::McpHttpHeadersHelper::new(
+                    "auth-cli headers",
+                )),
             },
             environment_id: codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
             enabled: false,
@@ -1197,6 +1197,28 @@ A = \"1\"
 B = \"2\"
 ";
     assert_eq!(raw, expected);
+}
+
+#[test_case::test_case(vec!["HTTPS_PROXY"]; "grant")]
+#[test_case::test_case(vec![]; "revocation")]
+#[tokio::test]
+async fn replace_mcp_servers_preserves_user_helper_environment_grant(names: Vec<&str>) {
+    let temp = tempdir().unwrap();
+    let path = temp.path().join("header helper");
+    let file = temp.path().join(CONFIG_TOML_FILE);
+    let config = toml::toml! {
+        [mcp_servers.gateway]
+        url = "https://example.com/mcp"
+        http_headers_helper = (path.to_str().unwrap())
+        http_headers_helper_env_vars = (names)
+    };
+    std::fs::write(&file, toml::to_string(&config).unwrap()).unwrap();
+    let servers = codex_config::load_global_mcp_servers(temp.path())
+        .await
+        .unwrap();
+    apply_blocking(temp.path(), &[ConfigEdit::ReplaceMcpServers(servers)]).unwrap();
+    let written: toml::Table = toml::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    assert_eq!(written, config);
 }
 
 #[test_case::test_case(30_000; "positive limit")]

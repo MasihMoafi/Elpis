@@ -7,15 +7,15 @@ use codex_protocol::models::local_image_label_text;
 
 use crate::bottom_pane::ComposerDraftSnapshot;
 use crate::bottom_pane::KillBufferSnapshot;
-use crate::bottom_pane::MentionUsage;
+use crate::bottom_pane::PickerUsage;
 use crate::bottom_pane::ShellPrefixHandling;
 
 use super::user_messages::remap_colliding_paste_placeholders;
 use super::*;
 
 impl ChatWidget {
-    pub(crate) fn mention_usage_mut(&mut self) -> &mut MentionUsage {
-        self.bottom_pane.mention_usage_mut()
+    pub(crate) fn picker_usage_mut(&mut self) -> &mut PickerUsage {
+        self.bottom_pane.picker_usage_mut()
     }
 
     pub(crate) fn take_kill_buffer_snapshot(&mut self) -> KillBufferSnapshot {
@@ -27,7 +27,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn composer_draft_snapshot(&mut self) -> ComposerDraftSnapshot {
-        self.bottom_pane.flush_pending_composer_input();
+        self.flush_pending_composer_input();
         let mut draft = self.bottom_pane.composer_draft_snapshot();
         // This snapshot comes from an active host, where disabled shell commands
         // also mean a leading bang was entered literally.
@@ -135,9 +135,9 @@ impl ChatWidget {
         crate::startup_recovery::handed_off(|| self.bottom_pane.composer_recovery_snapshot());
     }
 
-    /// Includes protected prompts deferred by streaming or the approval idle timer.
+    /// Includes protected prompts deferred by streaming or the typing idle timer.
     pub(crate) fn has_pending_protected_request(&self) -> bool {
-        self.bottom_pane.has_pending_approval() || self.interrupts.has_pending_prompt()
+        self.bottom_pane.has_delayed_prompt() || self.interrupts.has_pending_prompt()
     }
 
     /// Transfer startup input only after protected views and required sandbox setup finish.
@@ -543,7 +543,7 @@ impl ChatWidget {
             return;
         }
         if self.interrupted_turn_notice_mode != InterruptedTurnNoticeMode::Suppress {
-            if send_pending_steers_immediately {
+            if send_pending_steers_immediately && !self.thread_stream_disconnected {
                 self.add_to_history(history_cell::new_info_event(
                     "Model interrupted to submit steer instructions.".to_owned(),
                     /*hint*/ None,
@@ -570,7 +570,25 @@ impl ChatWidget {
         // The server has already discarded pending input by the time the
         // interrupted turn reaches the UI, so any unacknowledged steers still
         // tracked here must be restored locally instead of waiting for a later commit.
-        if send_pending_steers_immediately {
+        if self.thread_stream_disconnected && self.thread_usage.replaying_turn_completion {
+            // Input queued during the outage belongs to the next turn.
+            return;
+        }
+        if self.thread_stream_disconnected {
+            // A live interruption in the catch-up stream only settles steers for its
+            // turn. Leave outage-queued follow-ups for the reconnect marker.
+            if !self.input_queue.pending_steers.is_empty() {
+                let interrupted = self
+                    .input_queue
+                    .pending_steers
+                    .drain(..)
+                    .map(|steer| {
+                        user_message_for_restore(steer.user_message, &steer.history_record)
+                    })
+                    .collect();
+                self.restore_user_message_to_composer(merge_user_messages(interrupted));
+            }
+        } else if send_pending_steers_immediately {
             let resume_handoff = self.input_queue.resume_handoff.strong_count() > 0;
             let pending_steers = self
                 .input_queue
@@ -785,6 +803,7 @@ impl ChatWidget {
         let ThreadComposerState {
             text,
             shell_mode: _,
+            disconnected_command,
             local_images,
             remote_image_urls,
             text_elements,
@@ -805,6 +824,9 @@ impl ChatWidget {
             },
         );
         self.bottom_pane.set_composer_pending_pastes(pending_pastes);
+        if let Some(command) = disconnected_command {
+            self.bottom_pane.restore_disconnected_command(command);
+        }
     }
 
     fn composer_state_from_user_message(
@@ -821,6 +843,7 @@ impl ChatWidget {
         ThreadComposerState {
             text,
             shell_mode: None,
+            disconnected_command: None,
             local_images,
             remote_image_urls,
             text_elements,
@@ -834,6 +857,7 @@ impl ChatWidget {
         let draft = self.bottom_pane.composer_recovery_snapshot();
         let composer = ThreadComposerState {
             text: draft.text,
+            disconnected_command: self.bottom_pane.disconnected_command_state(),
             // A disabled shell composer also treats a leading bang literally.
             shell_mode: Some(draft.shell_mode.unwrap_or(false)),
             text_elements: draft.text_elements,
@@ -866,6 +890,7 @@ impl ChatWidget {
                 .queued_user_message_history_records
                 .clone(),
             recovered_queue: self.input_queue.recovered_queue,
+            recovered_answers: self.input_queue.recovered_answers,
             reconnect_pending: false,
             user_turn_pending_start: self.input_queue.user_turn_pending_start,
             pending_user_message_client_id: self.input_queue.pending_user_message_client_id.clone(),
@@ -928,6 +953,7 @@ impl ChatWidget {
                 ]));
             }
             self.input_queue.recovered_queue = input_state.recovered_queue;
+            self.input_queue.recovered_answers = input_state.recovered_answers;
             self.current_collaboration_mode = input_state.current_collaboration_mode;
             self.active_collaboration_mask = input_state.active_collaboration_mask;
             self.config.plan_mode_reasoning_effort = input_state.plan_mode_reasoning_effort;

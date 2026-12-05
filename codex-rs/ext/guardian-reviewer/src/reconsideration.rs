@@ -45,9 +45,9 @@ impl DenialResample {
     pub fn finish(
         &self,
         mut result: ReviewTurnResult,
-        telemetry: &SessionTelemetry,
+        telemetry: Option<&SessionTelemetry>,
     ) -> ReviewTurnResult {
-        let Some(first) = self
+        let Some(mut first) = self
             .denial
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -67,32 +67,35 @@ impl DenialResample {
             | GuardianReviewSessionOutcome::TimedOut
             | GuardianReviewSessionOutcome::Aborted => None,
         };
-        let outcome = match assessment.map(|assessment| assessment.outcome) {
-            Some(GuardianAssessmentOutcome::Allow) => "allow",
-            Some(GuardianAssessmentOutcome::Deny) => "deny",
-            None => match &result.outcome {
-                GuardianReviewSessionOutcome::TimedOut => "timed_out",
-                GuardianReviewSessionOutcome::Aborted => "cancelled",
-                GuardianReviewSessionOutcome::Completed(_)
-                | GuardianReviewSessionOutcome::PromptBuildFailed(_)
-                | GuardianReviewSessionOutcome::InputBudgetExceeded
-                | GuardianReviewSessionOutcome::SessionFailed { .. }
-                | GuardianReviewSessionOutcome::StaleAuthorization => "failed",
-            },
-        };
-        let tags = [("outcome", outcome)];
-        telemetry.counter(
-            "codex.guardian.review.reconsideration",
-            /*inc*/ 1,
-            &tags,
-        );
-        telemetry.record_duration(
-            "codex.guardian.review.reconsideration_duration_ms",
-            first.started.elapsed(),
-            &tags,
-        );
+        if let Some(telemetry) = telemetry {
+            let outcome = match assessment.map(|assessment| assessment.outcome) {
+                Some(GuardianAssessmentOutcome::Allow) => "allow",
+                Some(GuardianAssessmentOutcome::Deny) => "deny",
+                None => match &result.outcome {
+                    GuardianReviewSessionOutcome::TimedOut => "timed_out",
+                    GuardianReviewSessionOutcome::Aborted => "cancelled",
+                    GuardianReviewSessionOutcome::Completed(_)
+                    | GuardianReviewSessionOutcome::PromptBuildFailed(_)
+                    | GuardianReviewSessionOutcome::InputBudgetExceeded
+                    | GuardianReviewSessionOutcome::SessionFailed { .. }
+                    | GuardianReviewSessionOutcome::StaleAuthorization => "failed",
+                },
+            };
+            let tags = [("outcome", outcome)];
+            telemetry.counter(
+                "codex.guardian.review.reconsideration",
+                /*inc*/ 1,
+                &tags,
+            );
+            telemetry.record_duration(
+                "codex.guardian.review.reconsideration_duration_ms",
+                first.started.elapsed(),
+                &tags,
+            );
+        }
         if assessment.is_none() && !matches!(result.outcome, GuardianReviewSessionOutcome::Aborted)
         {
+            first.response.recovered_denial = !result.turn_completed;
             result.outcome = GuardianReviewSessionOutcome::Completed(Ok(Some(first.response)));
             // Preserve the last committed reviewer context, without retaining a failed retry.
             if result.disposition == SessionDisposition::Reusable {

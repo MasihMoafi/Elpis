@@ -34,6 +34,7 @@ pub enum SpawnProgramSource {
 
 #[derive(Clone, Debug, Default)]
 pub struct SpawnAgentOptions {
+    pub service_tier: Option<String>,
     pub request_country: codex_protocol::RequestCountry,
     pub fork_parent_spawn_call_id: Option<String>,
     pub fork_mode: Option<SpawnAgentForkMode>,
@@ -73,6 +74,8 @@ pub struct ResolvedMultiAgentV2UsageHints {
 pub enum MessageDeliveryMode {
     /// Deliver to the mailbox without starting an idle agent.
     QueueOnly,
+    /// Send an ordinary message, starting a turn for an idle worker.
+    WakeWorker,
     /// Deliver to the active turn or start work if the agent is idle.
     TriggerTurn,
 }

@@ -357,7 +357,10 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
                 .expect("server catalog model")
                 .model
                 .clone();
-            app.model_catalog = Arc::new(ModelCatalog::new(bootstrap.available_models));
+            app.model_catalog = Arc::new(ModelCatalog::new(
+                bootstrap.available_models,
+                bootstrap.catalog_provider,
+            ));
             default_model
         } else {
             expected_model.to_string()
@@ -404,13 +407,13 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
                 } else {
                     serde_json::json!(cwd)
                 },
-                &serde_json::json!(expected_model),
+                &serde_json::json!((mode == "local-cli-model").then_some(&expected_model)),
                 &if mode == "local-cli-provider" || (mode == "local" && explicit_cwd) {
                     serde_json::json!("openai")
                 } else {
                     serde_json::Value::Null
                 },
-                &serde_json::json!("high"),
+                &serde_json::Value::Null,
                 &serde_json::json!(if explicit_cwd { "flex" } else { "priority" }),
             ),
             "{mode} {expected_cwd}"
@@ -522,8 +525,8 @@ async fn command_center_new_preserves_explicit_choices_and_managed_defaults() ->
                 &starts[0]["config"]["model_reasoning_effort"]
             ),
             (
-                &serde_json::json!(expected_model),
-                &serde_json::json!(expected_effort)
+                &serde_json::json!((expected_model != "server-model").then_some(expected_model)),
+                &serde_json::json!((expected_effort != "high").then_some(expected_effort))
             ),
             "{choice}"
         );

@@ -16,11 +16,8 @@ use codex_extension_api::ExtensionWarning;
 use codex_extension_api::PromptFragment;
 use codex_extension_api::PromptSlot;
 use codex_extension_api::SkillInvocationContributor;
-use codex_extension_api::SkillInvocationInput;
-use codex_extension_api::SkillInvocationKind;
 use codex_extension_api::ThreadLifecycleContributor;
 use codex_extension_api::ThreadStartInput;
-use codex_extension_api::ToolCall;
 use codex_extension_api::ToolContributor;
 use codex_extension_api::ToolExecutor;
 use codex_extension_api::TurnInputContext;
@@ -28,14 +25,13 @@ use codex_extension_api::TurnInputContributor;
 use codex_extension_api::WorldStateContributionInput;
 use codex_extension_api::WorldStateSectionContribution;
 use codex_mcp::McpResourceClient;
-use codex_otel::MetricsClient;
 use codex_protocol::openai_models::ModelInfo;
 
 use crate::SkillsExtensionConfig;
 use crate::catalog::SkillCatalog;
-use crate::catalog::SkillCatalogEntry;
 use crate::catalog::SkillReadResult;
 use crate::catalog::SkillSourceKind;
+use crate::catalog::SkillSourceLocation;
 use crate::fragments::AvailableSkillsInstructions;
 use crate::fragments::SkillInstructions;
 use crate::fragments::SkillResourceAccess;
@@ -57,7 +53,6 @@ use crate::render::truncate_utf8_to_bytes;
 use crate::render_observability::CatalogSurface;
 use crate::render_observability::record_catalog_render;
 use crate::selection::collect_explicit_skill_mentions;
-use crate::shadow_selection_experiment::ShadowSelectionExperiment;
 use crate::sources::SkillProviders;
 use crate::state::HostSkillsCatalogInWorldState;
 use crate::state::SkillsSessionState;
@@ -77,7 +72,6 @@ struct SkillsExtension<C> {
     providers: SkillProviders,
     event_sink: Arc<dyn ExtensionEventSink>,
     config_from_host: Arc<dyn Fn(&C) -> SkillsExtensionConfig + Send + Sync>,
-    shadow_selection: Arc<ShadowSelectionExperiment>,
 }
 
 #[derive(Default)]
@@ -287,7 +281,7 @@ where
         session_store: &ExtensionData,
         thread_store: &ExtensionData,
         step_store: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         skill_tools(
             self.providers.clone(),
             session_store,
@@ -303,26 +297,6 @@ where
 {
     fn requires_host_skill_discovery(&self) -> bool {
         self.providers.has_host_provider()
-    }
-
-    fn on_skill_invocation<'a>(
-        &'a self,
-        input: SkillInvocationInput<'a>,
-    ) -> ExtensionFuture<'a, ()> {
-        Box::pin(async move {
-            match input.kind {
-                SkillInvocationKind::Implicit => {
-                    if let Some(state) = input
-                        .thread_store
-                        .get::<SkillsThreadState>()
-                        .and_then(|state| state.shadow_selection_turn(input.turn_id))
-                    {
-                        state.record_invocation(input.skill_resource);
-                    }
-                }
-                SkillInvocationKind::Explicit => {}
-            }
-        })
     }
 }
 
@@ -375,27 +349,7 @@ where
                 self.emit_warning(thread_store.level_id(), Some(&input.turn_id), warning);
             }
 
-            let selected_entries = collect_explicit_skill_mentions(&input.user_input, &catalog);
-            let shadow_selection_turn = if config.shadow_selection_enabled {
-                let mut shadow_catalog = catalog.clone();
-                if let Some(host_skills) = host_skills {
-                    shadow_catalog.extend(host_skills.clone());
-                }
-                let shadow_selected_entries =
-                    collect_explicit_skill_mentions(&input.user_input, &shadow_catalog);
-                Some(self.shadow_selection.start(
-                    &input,
-                    shadow_catalog,
-                    &shadow_selected_entries,
-                    host_snapshot.clone(),
-                    Arc::clone(&thread_state.recent_skill_invocations),
-                    Arc::clone(&thread_state.shadow_task_context),
-                ))
-            } else {
-                None
-            };
-            thread_state
-                .replace_shadow_selection_turn(input.turn_id.clone(), shadow_selection_turn);
+            let selected_entries = collect_explicit_skill_mentions(input.user_input, &catalog);
             let mut fragments: Vec<Box<dyn ContextualUserFragment + Send>> = Vec::new();
             if config.include_instructions && !host_catalog_in_world_state {
                 let mut turn_catalog = catalog.clone();
@@ -431,10 +385,10 @@ where
 
             let mut injected_host_skill_prompts = InjectedHostSkillPrompts::default();
             let analytics = SkillAnalytics::from_stores(session_store, thread_store);
-            for entry in &selected_entries {
+            for (entry, source) in &selected_entries {
                 match self
                     .read_main_prompt(
-                        entry,
+                        source,
                         host_snapshot.clone(),
                         mcp_resources.clone(),
                         &thread_state,
@@ -459,29 +413,32 @@ where
                         let fragment = SkillInstructions {
                             name: truncate_utf8_to_bytes(&entry.name, MAX_SKILL_NAME_BYTES).0,
                             path: truncate_utf8_to_bytes(
-                                entry.rendered_path(),
+                                source
+                                    .display_path
+                                    .as_deref()
+                                    .unwrap_or(source.main_prompt.as_str()),
                                 MAX_SKILL_PATH_BYTES,
                             )
                             .0,
                             contents,
-                            resource_access: (!entry.prompt_visible)
-                                .then_some(&entry.authority)
+                            resource_access: (!source.prompt_visible)
+                                .then_some(&source.authority)
                                 .and_then(SkillToolAuthority::from_authority)
                                 .map(|authority| SkillResourceAccess {
                                     authority,
-                                    package: entry.id.0.clone(),
-                                    main_resource: entry.main_prompt.as_str().to_string(),
+                                    package: source.package.0.clone(),
+                                    main_resource: source.main_prompt.as_str().to_string(),
                                 }),
                         };
                         fragments.push(Box::new(fragment));
-                        if entry.authority.kind == SkillSourceKind::Host {
-                            injected_host_skill_prompts.insert_path(entry.main_prompt.as_str());
+                        if source.authority.kind == SkillSourceKind::Host {
+                            injected_host_skill_prompts.insert_path(source.main_prompt.as_str());
                         } else if let Some(analytics) = analytics.as_ref()
                             && let Some(model_info) = thread_store.get::<ModelInfo>()
                         {
                             analytics.track_skill_invocation(
                                 entry,
-                                &entry.primary_source(),
+                                source,
                                 model_info.slug.clone(),
                                 input.turn_id.clone(),
                                 InvocationType::Explicit,
@@ -500,9 +457,9 @@ where
             }
 
             if let Some(host_snapshot) = &host_snapshot {
-                for entry in selected_entries
+                for (entry, _) in selected_entries
                     .iter()
-                    .filter(|entry| entry.authority.kind != SkillSourceKind::Host)
+                    .filter(|(_, source)| source.authority.kind != SkillSourceKind::Host)
                 {
                     for host_skill in host_snapshot
                         .outcome()
@@ -527,16 +484,16 @@ where
 }
 
 impl<C> SkillsExtension<C> {
-    #[tracing::instrument(level = "trace", skip_all, fields(skill = %entry.name))]
+    #[tracing::instrument(level = "trace", skip_all, fields(package = %source.package.0))]
     async fn read_main_prompt(
         &self,
-        entry: &SkillCatalogEntry,
+        source: &SkillSourceLocation,
         host_snapshot: Option<Arc<HostSkillsSnapshot>>,
         mcp_resources: Option<Arc<McpResourceClient>>,
         thread_state: &SkillsThreadState,
         input: &TurnInputContext<'_>,
     ) -> Result<SkillReadResult, String> {
-        let context = match entry.authority.kind {
+        let context = match source.authority.kind {
             SkillSourceKind::Cloud => SkillReadContext::Cloud { mcp_resources },
             SkillSourceKind::Custom(_) => SkillReadContext::Custom { mcp_resources },
             SkillSourceKind::Host => SkillReadContext::Host {
@@ -548,7 +505,7 @@ impl<C> SkillsExtension<C> {
                     .collect(),
             },
             SkillSourceKind::Executor => {
-                let fs = entry
+                let fs = source
                     .main_prompt
                     .environment_path()
                     .and_then(|(id, _)| {
@@ -568,9 +525,9 @@ impl<C> SkillsExtension<C> {
             .read_skill(
                 &self.providers,
                 SkillReadRequest {
-                    authority: entry.authority.clone(),
-                    package: entry.id.clone(),
-                    resource: entry.main_prompt.clone(),
+                    authority: source.authority.clone(),
+                    package: source.package.clone(),
+                    resource: source.main_prompt.clone(),
                     context,
                 },
             )
@@ -607,27 +564,10 @@ pub fn install_with_providers<C>(
 ) where
     C: Send + Sync + 'static,
 {
-    install_with_providers_and_metrics(
-        registry,
-        providers,
-        /*metrics_client*/ None,
-        config_from_host,
-    );
-}
-
-pub fn install_with_providers_and_metrics<C>(
-    registry: &mut ExtensionRegistryBuilder<C>,
-    providers: SkillProviders,
-    metrics_client: Option<MetricsClient>,
-    config_from_host: impl Fn(&C) -> SkillsExtensionConfig + Send + Sync + 'static,
-) where
-    C: Send + Sync + 'static,
-{
     let extension = Arc::new(SkillsExtension {
         providers,
         event_sink: registry.event_sink(),
         config_from_host: Arc::new(config_from_host),
-        shadow_selection: Arc::new(ShadowSelectionExperiment::new(metrics_client)),
     });
     registry.thread_lifecycle_contributor(extension.clone());
     registry.turn_lifecycle_contributor(Arc::new(SkillTelemetry));
@@ -635,6 +575,7 @@ pub fn install_with_providers_and_metrics<C>(
     registry.config_contributor(extension.clone());
     registry.prompt_contributor(extension.clone());
     registry.turn_input_contributor(extension.clone());
+    // Core consults invocation contributors to decide whether to discover host skills.
     registry.skill_invocation_contributor(extension.clone());
     registry.tool_contributor(extension);
 }

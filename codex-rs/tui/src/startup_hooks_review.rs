@@ -28,9 +28,10 @@ use crate::hooks_rpc::hook_needs_review;
 use crate::hooks_rpc::write_hook_trusts;
 use crate::keymap::ListAction;
 use crate::keymap::RuntimeKeymap;
-use crate::legacy_core::config::Config;
+use crate::local_settings::LocalSettings;
 use crate::render::renderable::ColumnRenderable;
 use crate::render::renderable::Renderable;
+use crate::terminal_program_status::StartupDialog;
 use crate::tui::Tui;
 use crate::tui::TuiEvent;
 use codex_app_server_client::AppServerRequestHandle;
@@ -70,7 +71,7 @@ pub(crate) async fn load_startup_hooks_review_entry(
 pub(crate) async fn maybe_run_startup_hooks_review(
     app_server: &mut AppServerSession,
     tui: &mut Tui,
-    config: &Config,
+    local_settings: &LocalSettings,
     bypass_hook_trust: bool,
     entry: HooksListEntry,
 ) -> Result<StartupHooksReviewOutcome> {
@@ -78,16 +79,15 @@ pub(crate) async fn maybe_run_startup_hooks_review(
         return Ok(StartupHooksReviewOutcome::Continue);
     }
 
-    run_startup_hooks_review_app(app_server, tui, config, entry).await
+    run_startup_hooks_review_app(app_server, tui, local_settings, entry).await
 }
 
 async fn run_startup_hooks_review_app(
     app_server: &mut AppServerSession,
     tui: &mut Tui,
-    config: &Config,
+    local_settings: &LocalSettings,
     entry: HooksListEntry,
 ) -> Result<StartupHooksReviewOutcome> {
-    let local_settings = crate::local_settings::LocalSettings::from(config);
     let keymap = RuntimeKeymap::from_config(&local_settings.tui.keymap)
         .map_err(|err| color_eyre::eyre::eyre!(err))?;
     let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
@@ -104,10 +104,10 @@ async fn run_startup_hooks_review_app(
     draw_view(tui, &view, &chord_matcher, &keymap)?;
 
     tui.discard_pending_input_before_interactive_screen()?;
-    let tui_events = tui.event_stream();
-    tokio::pin!(tui_events);
+    let mut tui_events = tui.input_stream();
 
     loop {
+        tui_events.dialog_status.set(Some(StartupDialog::Hooks));
         let Some(event) = tui_events.next().await else {
             return Ok(StartupHooksReviewOutcome::Continue);
         };
@@ -138,6 +138,7 @@ async fn run_startup_hooks_review_app(
                     draw_view(tui, &view, &chord_matcher, &keymap)?;
                     continue;
                 };
+                tui_events.dialog_status.clear();
                 match selection {
                     StartupHooksReviewSelection::ReviewHooks => {
                         return Ok(StartupHooksReviewOutcome::OpenHooksBrowser(entry));

@@ -273,11 +273,11 @@ fn terminal_app_ssh_fallback_renders_inline_startup() {
     let pump = startup_test_pump(std::iter::empty());
     let owned_layout = super::layout::OwnedStartupLayout::new(&pump);
     let mut frames = Vec::new();
-    for terminal_app_over_ssh in [false, true] {
+    for prefer_inline_screen in [false, true] {
         let owned = crate::determine_alt_screen_mode(
             /*no_alt_screen*/ false,
             codex_config::types::AltScreenMode::Auto,
-            terminal_app_over_ssh,
+            prefer_inline_screen,
         );
         let renderable = if owned {
             crate::render::renderable::RenderableItem::Borrowed(&owned_layout)
@@ -314,7 +314,7 @@ fn terminal_app_ssh_fallback_renders_inline_startup() {
             .collect::<Vec<_>>()
             .join("\n");
         frames.push(format!(
-            "terminal_app_over_ssh={terminal_app_over_ssh}, owned={owned}\n{frame}"
+            "terminal_app_over_ssh={prefer_inline_screen}, owned={owned}\n{frame}"
         ));
     }
     insta::assert_snapshot!(
@@ -432,7 +432,7 @@ async fn startup_draft_hydrates_its_header_without_moving_the_composer() {
 
     assert_eq!(pump.header.raw_lines()[2].to_string(), "directory: loading");
     pump.apply_settings(
-        &crate::local_settings::LocalSettings::from(&config),
+        &crate::test_support::client_settings(&config),
         config.cwd.as_path(),
     );
     let expected_directory = crate::history_cell::SessionHeaderHistoryCell::format_directory_inner(
@@ -559,18 +559,17 @@ fn startup_draft_preserves_multiline_editing_without_submitting() {
 
 #[tokio::test(start_paused = true)]
 async fn startup_draft_preserves_non_bracketed_multiline_pastes_without_submitting() {
-    let events = "first line\n\nsecond line\nthird line"
-        .chars()
-        .map(|character| {
-            TuiEvent::Key(KeyEvent::new(
-                if character == '\n' {
-                    KeyCode::Enter
-                } else {
-                    KeyCode::Char(character)
-                },
-                KeyModifiers::NONE,
-            ))
-        });
+    let payload = "有几个问题:\n问:\nfirst line\n\nsecond line\nthird line";
+    let events = payload.chars().map(|character| {
+        TuiEvent::Key(KeyEvent::new(
+            if character == '\n' {
+                KeyCode::Enter
+            } else {
+                KeyCode::Char(character)
+            },
+            KeyModifiers::NONE,
+        ))
+    });
     let mut pump = startup_test_pump(events);
     let mut tui = crate::tui::test_support::make_test_tui().expect("create test terminal");
 
@@ -579,10 +578,7 @@ async fn startup_draft_preserves_non_bracketed_multiline_pastes_without_submitti
         .expect("preserve multiline non-bracketed paste");
     assert!(!pump.submission_pending);
 
-    assert_eq!(
-        pump.bottom_pane.composer_text(),
-        "first line\n\nsecond line\nthird line"
-    );
+    assert_eq!(pump.bottom_pane.composer_text(), payload);
     assert!(pump.app_event_rx.try_recv().is_err());
 
     pump.handle_event(
@@ -590,10 +586,7 @@ async fn startup_draft_preserves_non_bracketed_multiline_pastes_without_submitti
         TuiEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
     )
     .expect("ignore standalone Enter after the paste finishes");
-    assert_eq!(
-        pump.bottom_pane.composer_text(),
-        "first line\n\nsecond line\nthird line"
-    );
+    assert_eq!(pump.bottom_pane.composer_text(), payload);
     assert!(pump.app_event_rx.try_recv().is_err());
 }
 
@@ -771,7 +764,7 @@ async fn startup_draft_applies_paste_burst_preferences_without_losing_buffered_i
         .build()
         .await
         .expect("build startup configuration");
-    let mut settings = crate::local_settings::LocalSettings::from(&config);
+    let mut settings = crate::test_support::client_settings(&config);
     let mut pump = startup_test_pump(std::iter::empty());
 
     handle_startup_draft_key(
@@ -820,7 +813,7 @@ async fn startup_draft_applies_super_editor_keymap_without_inserting_pending_new
         .build()
         .await
         .expect("build startup configuration");
-    let mut settings = crate::local_settings::LocalSettings::from(&config);
+    let mut settings = crate::test_support::client_settings(&config);
     settings.tui.vim_mode_default = true;
     settings.tui.keymap.editor.move_line_start = Some(codex_config::types::KeybindingsSpec::One(
         codex_config::types::KeybindingSpec("super-z".to_string()),

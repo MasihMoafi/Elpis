@@ -14,6 +14,27 @@ export type ApprovalPolicy = "untrusted" | "on-request" | "granular" | "never";
 
 export type ApprovalReviewer = "user" | "auto-review";
 
+export type BadgeChildren = [string] | [BadgeIcon] | [BadgeIcon, string] | [string, BadgeIcon];
+
+export type BadgeColor = "secondary" | "info" | "success" | "warning" | "danger";
+
+export type BadgeIcon = { "type": "icon" } & IconNode;
+
+export type BadgeProps = { color?: BadgeColor, };
+
+/**
+ * A box defaults to a column when direction is omitted.
+ * Horizontal boxes group adjacent strings even without justify. Use separate elements for a gap.
+ */
+export type BoxProps = DirectedBox | BoxColumnProps & { direction?: never };
+
+export type ColProps = {
+/**
+ * Blank terminal rows between flex items, as a non-negative JavaScript-safe integer.
+ * Adjacent strings form one item. Separate elements each take a slot, even when empty.
+ */
+gap: number, };
+
 export type Color = "primary" | "surface" | "accent" | "black" | "red" | "green" | "yellow" | "blue" | "magenta" | "cyan" | "white" | StatusColor | HexRgb;
 
 export type Config = { statusline_items: StatuslineItemId[], profile?: string, };
@@ -22,9 +43,11 @@ export type Context = { context_window_size?: number, used_tokens?: number, used
 
 export type Cost = { total_cost_usd?: number, total_credits?: number, };
 
+export type DirectedBox = { "direction": "row" } & RowProps | { "direction": "col" } & BoxColumnProps;
+
 export type DisplayMode = "standard" | "raw";
 
-export type Element = { "type": "text", props?: TextProps, children: Array<Element | null>, } | { "type": "link", props: LinkProps, children: Array<Element | null>, } | { "type": "row", props: RowProps, children: Array<Element | null>, } | { "type": "bold", children: Array<Element | null>, } | { "type": "italic", children: Array<Element | null>, } | { "type": "underline", children: Array<Element | null>, } | string;
+export type Element = { "type": "text", props?: TextProps, children: Array<Element | null>, } | { "type": "link", props: LinkProps, children: Array<Element | null>, } | { "type": "row", props: RowProps, children: Array<Element | null>, } | { "type": "list", props?: ListProps, children: Array<Element>, } | { "type": "list-item", children: Array<Element | null>, } | { "type": "spacer", children?: [], } | { "type": "icon" } & IconNode | { "type": "badge", props?: BadgeProps, children: BadgeChildren, } | { "type": "box", props: BoxProps, children: Array<Element | null>, } | { "type": "col", props: ColProps, children: Array<Element | null>, } | { "type": "bold", children: Array<Element | null>, } | { "type": "italic", children: Array<Element | null>, } | { "type": "underline", children: Array<Element | null>, } | { "type": "code", children: Array<Element | null>, } | string;
 
 export type FileSystem = { "type": "restricted" } | { "type": "unrestricted" };
 
@@ -33,6 +56,16 @@ export type FileSystem = { "type": "restricted" } | { "type": "unrestricted" };
  */
 export type HexRgb = `#${string}`;
 
+export type IconName = "check" | "x" | "error" | "warning" | "info" | "clock" | "circle" | "empty-circle" | "circle-dashed" | "arrow-up" | "arrow-down" | "arrow-left" | "arrow-right" | "timer" | "branch" | "code";
+
+export type IconNode = { props: IconProps, children?: [], };
+
+export type IconProps = { name: IconName,
+/**
+ * Terminal icons always align with surrounding text.
+ */
+inline?: boolean, };
+
 /**
  * An absolute HTTP(S) URL without control characters, at most 8 KiB in UTF-8.
  */
@@ -40,17 +73,34 @@ export type LinkHref = string;
 
 export type LinkProps = { href: LinkHref, title?: string | null, };
 
+export type ListMarker = "bullet" | "number" | "none";
+
+export type ListProps = { marker?: ListMarker, };
+
 export type Model = { access_program?: "standard" | "daybreak_blue" | "daybreak_red", display_name: string, id?: string, provider: string, reasoning_level?: string, service_tier?: string, service_tier_display_name?: string, };
 
 export type Permissions = { display_name: string, profile_id?: string, } & ({ "type": "managed", file_system: FileSystem, network: "restricted" | "enabled", } | { "type": "disabled" } | { "type": "external", network: "restricted" | "enabled", });
 
 export type RateLimitSnapshot = { limit_id: string, limit_name: string | null, primary_limit: RateLimitWindow | null, secondary_limit: RateLimitWindow | null, };
 
+export type RowJustify = "start" | "center" | "end" | "between";
+
+/**
+ * A root row receives the available footer width. A row inside another row takes up to its content width.
+ * An explicit `justify` groups adjacent bare strings into one item. Use separate `text` or `row`
+ * elements to position fields independently. Rows with a direct spacer also group adjacent strings. Other rows with omitted
+ * `justify` keep gaps between authored children.
+ */
 export type RowProps = {
 /**
  * Horizontal spacing in terminal columns, expressed as a non-negative JavaScript-safe integer.
  */
-gap: number, background?: Color | null, wrap?: RowWrap, };
+gap: number, background?: Color | null, wrap?: RowWrap,
+/**
+ * Position each line's items at the `start`, `center`, or `end`.
+ * `between` distributes spare columns across the gaps between children.
+ */
+justify?: RowJustify, };
 
 export type RowWrap = "nowrap" | "wrap";
 
@@ -60,7 +110,16 @@ export type StatusColor = "status-model" | "status-path" | "status-branch" | "st
 
 export type StatuslineState = { account: Account, app: App, config: Config, thread: Thread, };
 
-export type TextProps = { color?: Color | null, weight?: TextWeight | null, italic?: boolean | null, underline?: boolean | null, };
+export type TextProps = { color?: Color | null, weight?: TextWeight | null, italic?: boolean | null, underline?: boolean | null,
+/**
+ * Preserve spaces and tabs across styled children.
+ */
+preserveWhitespace?: boolean,
+/**
+ * Clamp this text block after wrapping. Must be a positive safe integer.
+ * If support is unknown for app.cli_version, return a literal string for the entire tree.
+ */
+maxLines?: number, };
 
 export type TextWeight = "normal" | "bold";
 
@@ -85,6 +144,16 @@ export type ItalicElement = Extract<Element, { type: "italic" }>;
 export type UnderlineElement = Extract<Element, { type: "underline" }>;
 export type LinkElement = Extract<Element, { type: "link" }>;
 export type RowElement = Extract<Element, { type: "row" }>;
+export type ColElement = Extract<Element, { type: "col" }>;
+export type BoxElement = Extract<Element, { type: "box" }>;
+export type ListElement = Extract<Element, { type: "list" }>;
+export type ListItemElement = Extract<Element, { type: "list-item" }>;
+export type BadgeElement = Extract<Element, { type: "badge" }>;
+export type IconElement = Extract<Element, { type: "icon" }>;
+/** If spacer support is unknown or absent for app.cli_version, return a literal string for the entire tree. */
+export type SpacerElement = Extract<Element, { type: "spacer" }>;
+export type CodeElement = Extract<Element, { type: "code" }>;
+type BoxColumnProps = ColProps & { [K in Exclude<keyof RowProps, keyof ColProps>]?: never };
 export type RateLimitWindow = {
 /**
  * Percentage of the allowance consumed during the window. Can exceed 100.

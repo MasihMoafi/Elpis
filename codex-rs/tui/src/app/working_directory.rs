@@ -339,17 +339,18 @@ impl App {
                 }
             },
         };
-        if config.active_project.trust_level.is_none() {
+        let refreshed = if config.active_project.trust_level.is_none() {
             if let Some(message) = check_background_terminals(
                 app_server,
                 &self.app_server_target,
+                &self.config.features,
                 tracked_ids.iter().copied(),
             )
             .await
             {
                 return self.working_directory_error(message);
             }
-            if self
+            match self
                 .confirm_directory_trust(
                     tui,
                     app_server,
@@ -362,11 +363,13 @@ impl App {
                     /*startup_draft*/ None,
                 )
                 .await
-                .is_err()
             {
-                return;
+                Ok(settings) => settings,
+                Err(_) => return,
             }
-        }
+        } else {
+            None
+        };
         if let Some((_, checkout, crate::app_event::ManagedWorktreeMode::Fork, _)) =
             managed_worktree.as_ref()
             && with_terminal_visualization_instructions(
@@ -400,6 +403,11 @@ impl App {
             .await
             {
                 Ok(Some(defaults)) => {
+                    super::new_session::overlay_reasoning_summary(
+                        &mut config,
+                        &defaults.config,
+                        &self.cli_kv_overrides,
+                    );
                     crate::projectless::apply_defaults(
                         &mut config,
                         &self.harness_overrides,
@@ -469,7 +477,13 @@ impl App {
         {
             return;
         }
-        let local_settings = self.local_settings.reloaded(&config);
+        let local_settings = match refreshed {
+            Some(settings) => settings,
+            None => match self.local_settings.reloaded(&config.config_layer_stack) {
+                Ok(settings) => settings,
+                Err(error) => return self.chat_widget.add_error_message(error.to_string()),
+            },
+        };
         let keymap = match RuntimeKeymap::for_session(
             &local_settings.tui.keymap,
             local_settings.workspace_enabled(&config),
@@ -522,8 +536,13 @@ impl App {
                 }
             }
         }
-        if let Some(message) =
-            check_background_terminals(app_server, &self.app_server_target, tracked_ids).await
+        if let Some(message) = check_background_terminals(
+            app_server,
+            &self.app_server_target,
+            &self.config.features,
+            tracked_ids,
+        )
+        .await
         {
             return self.working_directory_error(message);
         }

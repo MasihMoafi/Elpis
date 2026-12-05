@@ -1,6 +1,7 @@
-//! Child history survives interruption and pending mail survives eviction.
+//! Exercises retained child history and message delivery across interruption and eviction.
 
 use super::*;
+use crate::suite::abort_lifecycle::AbortGate;
 use crate::suite::settings_commits::COMMITTED_MODEL;
 use crate::suite::settings_commits::PauseAfterCommit;
 use codex_core::config::Config;
@@ -9,6 +10,8 @@ use codex_extension_api::MessageLifecycleContributor;
 use codex_extension_api::MessageLifecycleInput;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::AgentStatus;
+use codex_protocol::protocol::HookEventName;
+use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::TurnAbortReason;
 use core_test_support::ThreadIdle;
@@ -185,6 +188,300 @@ async fn interrupt_retains_one_sampled_item(mut done: serde_json::Value) -> Resu
             .any(|item| item.to_string().contains("Discard this."))
     );
     server.shutdown().await;
+    Ok(())
+}
+
+fn one_worker_slot(
+    extensions: ExtensionRegistryBuilder<Config>,
+) -> core_test_support::test_codex::TestCodexBuilder {
+    test_codex()
+        .with_extensions(Arc::new(extensions.build()))
+        .with_model_info_override("gpt-5.6-sol", |model| {
+            model.multi_agent_version = Some(MultiAgentVersion::V3);
+            model.tool_mode = Some(codex_protocol::openai_models::ToolMode::Direct);
+        })
+        .with_config(|config| {
+            config
+                .features
+                .enable(Feature::MultiAgentV2)
+                .expect("configure agent tools");
+            config
+                .features
+                .disable(Feature::WakeOnAgentMessages)
+                .expect("configure agent tools");
+            config.multi_agent_v2.max_concurrent_threads_per_session = 2;
+        })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v3_stop_then_spawn_with_one_worker_slot() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let chunk = |gate, events| StreamingSseChunk {
+        gate,
+        body: sse(events),
+    };
+    let spawn = |name: &str, gate| {
+        let args = json!({"task_name": name, "message": "Work", "fork_turns": "none"});
+        vec![
+            chunk(
+                None,
+                vec![ev_function_call_with_namespace(
+                    name,
+                    MULTI_AGENT_V2_NAMESPACE,
+                    "spawn_agent",
+                    &args.to_string(),
+                )],
+            ),
+            chunk(gate, vec![ev_completed(name)]),
+        ]
+    };
+    let complete = |id| vec![chunk(None, vec![ev_completed(id)])];
+    let (release_parent, parent_gate) = oneshot::channel();
+    let (release_item, item_gate) = oneshot::channel();
+    let (stream, _) = start_streaming_sse_server(vec![
+        spawn("first", Some(parent_gate)),
+        vec![
+            chunk(None, vec![ev_response_created("worker")]),
+            chunk(
+                Some(item_gate),
+                vec![
+                    ev_assistant_message("item", "First result."),
+                    ev_completed("worker"),
+                ],
+            ),
+        ],
+        complete("first-spawned"),
+        spawn("second", None),
+        complete("done-1"),
+        complete("done-2"),
+    ])
+    .await;
+    let server = start_mock_server().await;
+    let base_url = format!("{}/v1", stream.uri());
+    let abort_gate = Arc::new(AbortGate::default());
+    let mut extensions = ExtensionRegistryBuilder::new();
+    extensions.turn_lifecycle_contributor(abort_gate.clone());
+    let test = one_worker_slot(extensions)
+        .with_config(move |config| config.model_provider.base_url = Some(base_url))
+        .build_with_auto_env(&server)
+        .await?;
+    let mut created = test.thread_manager.subscribe_thread_created();
+    let (started, ()) = tokio::join!(test.submit_turn("Start the first worker."), async {
+        stream.wait_for_request_count(/*count*/ 2).await;
+        release_parent.send(()).expect("first worker is sampling");
+    });
+    started?;
+    let first_id = created.try_recv()?;
+    let first = test.thread_manager.get_thread(first_id).await?;
+    let stop = first.stop_worker();
+    tokio::pin!(stop);
+    assert!(futures::poll!(stop.as_mut()).is_pending());
+    // The settings reply confirms the interrupt was dispatched with the sample still held.
+    first
+        .update_thread_settings(ThreadSettingsOverrides::default())
+        .await?;
+    assert!(futures::poll!(stop.as_mut()).is_pending());
+    release_item.send(()).expect("release the sampled item");
+
+    // The worker still occupies the only resident slot while its abort callback runs.
+    abort_gate.entered.notified().await;
+    assert!(
+        futures::poll!(stop.as_mut()).is_pending(),
+        "stop must wait until the worker can be evicted"
+    );
+    abort_gate.release.notify_one();
+    stop.await?;
+
+    test.submit_turn("Start the second worker.").await?;
+    let second_id = created.try_recv().context("replacement worker")?;
+    assert_ne!(first_id, second_id);
+    let second = test.thread_manager.get_thread(second_id).await?;
+    core_test_support::wait_for_successful_turn(&second).await;
+    assert!(matches!(
+        wait_for_event(&first, |event| matches!(event, EventMsg::TurnAborted(_) | EventMsg::TurnComplete(_))).await,
+        EventMsg::TurnAborted(event) if event.reason == TurnAbortReason::Interrupted
+    ));
+    test.codex.shutdown_and_wait().await?;
+    stream.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v3_message_wakes_require_a_slot_only_for_idle_workers() -> Result<()> {
+    const BLOCKED: &str = "This attempt should be rejected";
+    const ACTIVE: &str = "Finish the current task";
+    const RETRY: &str = "Continue the original task";
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let mut extensions = ExtensionRegistryBuilder::new();
+    extensions.thread_lifecycle_contributor(Arc::new(ThreadIdle));
+    let test = one_worker_slot(extensions)
+        .with_pre_build_hook(|home| {
+            let hooks = json!({"hooks": {"SubagentStop": [{"hooks": [
+                {"type": "command", "command": "echo {}"}
+            ]}]}});
+            std::fs::write(home.join("hooks.json"), hooks.to_string()).unwrap();
+        })
+        .with_config(core_test_support::hooks::trust_discovered_hooks)
+        .build_with_auto_env(&server)
+        .await?;
+    let mut created = test.thread_manager.subscribe_thread_created();
+    let call = async |id, tool, args| {
+        let mock = mount_root_collaboration_call(&server, id, id, tool, args).await;
+        test.submit_turn(id).await?;
+        ThreadIdle::wait(&test.codex).await;
+        mock.function_call_output_text(id)
+            .context("parent tool output")
+    };
+    let spawn = async |id, name: &str, task: &str| {
+        call(
+            id,
+            "spawn_agent",
+            json!({"task_name": name, "message": task, "fork_turns": "none"}),
+        )
+        .await
+    };
+    let send = async |id, target: &str, message: &str| {
+        call(
+            id,
+            "send_message",
+            json!({"target": target, "message": message}),
+        )
+        .await
+    };
+
+    mount_completed_worker(&server, FIRST_TASK, "spawn-first").await;
+    spawn("spawn-first", "first", FIRST_TASK).await?;
+    let first = created.recv().await?;
+    ThreadIdle::wait(test.thread_manager.get_thread(first).await?.as_ref()).await;
+
+    let wait = async |task: &'static str, parent_call: &'static str| {
+        mount_sse_once_match(
+            &server,
+            move |r: &wiremock::Request| {
+                body_contains(r, task) && !has_function_call_output(r, parent_call)
+            },
+            sse(vec![
+                ev_function_call_with_namespace(
+                    "waiting",
+                    MULTI_AGENT_V2_NAMESPACE,
+                    "wait_agent",
+                    "{}",
+                ),
+                ev_completed("waiting"),
+            ]),
+        )
+        .await
+    };
+    wait(SECOND_TASK, "spawn-second").await;
+    spawn("spawn-second", "second", SECOND_TASK).await?;
+    let second = test
+        .thread_manager
+        .get_thread(created.recv().await?)
+        .await?;
+    wait_for_event(
+        &second,
+        |event| matches!(event, EventMsg::ItemStarted(item) if item.item.id() == "waiting"),
+    )
+    .await;
+    assert_eq!(
+        send("blocked-wake", "first", BLOCKED).await?,
+        "collab tool failed: agent thread limit reached"
+    );
+    let stop = |id| {
+        ev_function_call_with_namespace(
+            id,
+            MULTI_AGENT_V2_NAMESPACE,
+            "stop_agent",
+            r#"{"target":"/root/second"}"#,
+        )
+    };
+    // The stream closes after the stop call but before response.completed.
+    mount_sse_once_match(
+        &server,
+        |r: &wiremock::Request| has_function_call_output(r, "waiting") && body_contains(r, ACTIVE),
+        sse(vec![stop("cut-short")]),
+    )
+    .await;
+    // On retry, the failed send must reach the worker despite the same-batch stop.
+    mount_sse_once_match(
+        &server,
+        |r: &wiremock::Request| has_function_call_output(r, "cut-short"),
+        sse(vec![
+            ev_function_call_with_namespace(
+                "send-full",
+                MULTI_AGENT_V2_NAMESPACE,
+                "send_message",
+                &json!({"target": "/root/first", "message": BLOCKED}).to_string(),
+            ),
+            stop("stop-self"),
+            ev_completed("report-and-stop"),
+        ]),
+    )
+    .await;
+    let mut progress = ev_assistant_message("progress", "Checking the first worker.");
+    progress["item"]["phase"] = json!("commentary");
+    let correction = mount_sse_once_match(
+        &server,
+        |r: &wiremock::Request| has_function_call_output(r, "send-full"),
+        sse(vec![progress, stop("finish"), ev_completed("done")]),
+    )
+    .await;
+    assert_eq!(send("send-active", "second", ACTIVE).await?, "");
+    let mut stops = 0;
+    let end = wait_for_event(&second, |event| {
+        if let EventMsg::HookCompleted(hook) = event
+            && hook.run.event_name == HookEventName::SubagentStop
+        {
+            stops += 1;
+        }
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    assert!(
+        matches!(&end, EventMsg::TurnComplete(done) if done.error.is_none()),
+        "{end:?}"
+    );
+    assert_eq!(stops, 1);
+    ThreadIdle::wait(&second).await;
+    assert_eq!(second.agent_status().await, AgentStatus::Completed(None));
+    assert_eq!(
+        correction.function_call_output_text("send-full").as_deref(),
+        Some("collab tool failed: agent thread limit reached")
+    );
+    assert_eq!(
+        correction.function_call_output_text("stop-self").as_deref(),
+        Some("")
+    );
+    let requests = server.received_requests().await.unwrap();
+    assert!(
+        !requests
+            .iter()
+            .any(|r| has_function_call_output(r, "finish"))
+    );
+
+    // Self-stop freed the only slot. The parent can now wake and stop the first worker.
+    let retry = wait(RETRY, "retry-wake").await;
+    assert_eq!(send("retry-wake", "first", RETRY).await?, "");
+    let first = test.thread_manager.get_thread(first).await?;
+    wait_for_event(
+        &first,
+        |event| matches!(event, EventMsg::ItemStarted(item) if item.item.id() == "waiting"),
+    )
+    .await;
+    assert_eq!(
+        call("stop-first", "stop_agent", json!({"target":"first"})).await?,
+        ""
+    );
+    assert_eq!(first.agent_status().await, AgentStatus::Interrupted);
+    let request = retry
+        .requests()
+        .into_iter()
+        .find(|r| r.body_contains_text(RETRY) && !r.has_function_call("retry-wake"))
+        .context("retried worker request")?;
+    assert!(request.body_contains_text(FIRST_TASK));
+    assert!(!request.body_contains_text(BLOCKED));
+    test.codex.shutdown_and_wait().await?;
     Ok(())
 }
 

@@ -3,23 +3,37 @@
 
 use std::sync::Arc;
 
+use codex_analytics::GuardianApprovalRequestSource;
+use codex_app_server_protocol::GuardianRootEvidence;
+use codex_app_server_protocol::GuardianRootEvidenceMessage;
 use codex_features::Feature;
+use codex_guardian_context::GuardianRootMessage;
+use codex_guardian_reviewer::GuardianAssessment;
 use codex_guardian_reviewer::GuardianReviewError;
+use codex_guardian_reviewer::GuardianReviewOutcome;
 use codex_guardian_reviewer::ReviewDeadline;
+use codex_guardian_reviewer::ReviewHost;
+use codex_protocol::approvals::GuardianReviewReason;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::protocol::AskForApproval;
+use codex_protocol::protocol::ReviewDecision;
 use codex_tools::FunctionCallError;
 use codex_tools::ToolName;
 use tokio_util::sync::CancellationToken;
 
 use super::ApprovalRequestReasons;
 use super::GuardianReviewContext;
+use super::GuardianReviewOptions;
 use super::from_approval_action;
+use super::new_guardian_review_id;
+use super::review::PreparedApproval;
 use super::review::ReviewInput;
+use super::runtime::ReviewRuntime;
 use crate::context_manager::ContextManager;
+use crate::guardian_review::AttachedReviewer;
 use crate::guardian_review::GuardianReviewResult;
+use crate::guardian_review::RecordedReviewMode;
 use crate::mcp_tool_call;
 use crate::session::session::Session;
 use crate::tools::context::ToolInvocation;
@@ -41,6 +55,7 @@ pub(crate) async fn review_tool_call(
     session: &Arc<Session>,
     history: ContextManager,
     tool_call: &ResponseItem,
+    mode: RecordedReviewMode,
     cancellation: &CancellationToken,
 ) -> Result<GuardianReviewResult> {
     let is_supported_builtin = match tool_call {
@@ -77,7 +92,7 @@ pub(crate) async fn review_tool_call(
             ));
         }
     };
-    if history.raw_items().rev().skip(1).any(|item| {
+    if history.raw_items().any(|item| {
         matches!(item, ResponseItem::FunctionCall { name, namespace, .. }
             if name == "request_permissions"
                 && ToolName::new(namespace.clone(), name).is_default_namespace())
@@ -86,9 +101,16 @@ pub(crate) async fn review_tool_call(
             "direct review does not support replaying request_permissions".into(),
         ));
     }
+    if let Some(evidence) = mode.root_evidence()
+        && !evidence.messages.iter().any(
+            |entry| matches!(entry, GuardianRootEvidenceMessage::User(text) if !text.trim().is_empty()),
+        )
+    {
+        return Err(CodexErr::InvalidRequest("missing root user evidence".into()));
+    }
     let deadline = ReviewDeadline::from_timeout(session.get_config().await.guardian_review_timeout);
 
-    let review = async {
+    let resolve_recorded_call = async |root_evidence: Option<GuardianRootEvidence>| {
         let turn = session
             .new_turn_with_default_settings(uuid::Uuid::now_v7().to_string(), Default::default())
             .await;
@@ -144,19 +166,18 @@ pub(crate) async fn review_tool_call(
                 PreToolUseError::Cancelled(_) => CodexErr::TurnAborted,
             })?;
         let step = &invocation.step_context;
-        let (requirement, action) = if let Some(tool_info) = advertised_mcp_tool {
-            let prepared = mcp_tool_call::recorded::prepare_approval_action(&invocation, tool_info)
+        let context = GuardianReviewContext {
+            root_evidence: root_evidence.map(Arc::new),
+            ..GuardianReviewContext::from(step)
+        };
+        let (approval, request) = if let Some(tool_info) = advertised_mcp_tool {
+            let request = mcp_tool_call::recorded::prepare_review_request(&invocation, tool_info)
                 .await
                 .map_err(tool_error)?;
-            let Some(action) = prepared else {
-                return Ok(GuardianReviewResult {
-                    call_id: invocation.call_id,
-                    assessment: None,
-                });
-            };
-            (None, action)
+            (None, request)
         } else {
-            match (invocation.tool_name.name.as_str(), &invocation.payload) {
+            let name = invocation.tool_name.name.as_str();
+            let (requirement, action) = match (name, &invocation.payload) {
                 ("exec_command", ToolPayload::Function { arguments }) => {
                     let args: ToolEnvironmentArgs =
                         parse_arguments(arguments).map_err(tool_error)?;
@@ -208,25 +229,6 @@ pub(crate) async fn review_tool_call(
                             .map_err(tool_error)?;
                     let prepared = PreparedPermissionRequest::parse(arguments, environment)
                         .map_err(tool_error)?;
-                    match step.settings.approval_policy() {
-                        AskForApproval::Never => {
-                            return Ok(GuardianReviewResult {
-                                call_id: invocation.call_id,
-                                assessment: None,
-                            });
-                        }
-                        AskForApproval::Granular(policy)
-                            if !policy.allows_request_permissions() =>
-                        {
-                            return Ok(GuardianReviewResult {
-                                call_id: invocation.call_id,
-                                assessment: None,
-                            });
-                        }
-                        AskForApproval::OnRequest
-                        | AskForApproval::UnlessTrusted
-                        | AskForApproval::Granular(_) => {}
-                    }
                     let action = prepared.approval_action(&invocation.call_id, &step.turn.sub_id);
                     (None, action)
                 }
@@ -235,30 +237,24 @@ pub(crate) async fn review_tool_call(
                         "unsupported tool or payload for direct review".into(),
                     ));
                 }
-            }
+            };
+            let approval = match &requirement {
+                None | Some(ExecApprovalRequirement::Skip { .. }) => None,
+                Some(ExecApprovalRequirement::NeedsApproval { reason, .. }) => reason.clone(),
+                Some(ExecApprovalRequirement::NeedsHumanApproval { .. }) => {
+                    return Err(CodexErr::InvalidRequest(
+                        "Managed command policy requires human approval.".into(),
+                    ));
+                }
+                Some(ExecApprovalRequirement::Forbidden { reason }) => {
+                    return Err(CodexErr::InvalidRequest(reason.clone()));
+                }
+            };
+            let request = from_approval_action(action, &context)
+                .request
+                .map_err(CodexErr::InvalidRequest)?;
+            (approval, request)
         };
-        let approval = match &requirement {
-            None => None,
-            Some(ExecApprovalRequirement::Skip { .. }) => {
-                return Ok(GuardianReviewResult {
-                    call_id: invocation.call_id,
-                    assessment: None,
-                });
-            }
-            Some(ExecApprovalRequirement::NeedsApproval { reason, .. }) => reason.clone(),
-            Some(ExecApprovalRequirement::NeedsHumanApproval { .. }) => {
-                return Err(CodexErr::InvalidRequest(
-                    "Managed command policy requires human approval.".into(),
-                ));
-            }
-            Some(ExecApprovalRequirement::Forbidden { reason }) => {
-                return Err(CodexErr::InvalidRequest(reason.clone()));
-            }
-        };
-        let context = GuardianReviewContext::from(step);
-        let request = from_approval_action(action, &context)
-            .request
-            .map_err(CodexErr::InvalidRequest)?;
         let input = ReviewInput {
             session: Arc::clone(session),
             context,
@@ -269,24 +265,158 @@ pub(crate) async fn review_tool_call(
                 retry: None,
             },
         };
-        let assessment = input
-            .assess_isolated(deadline, cancellation)
-            .await
-            .map_err(|error| match error {
-                GuardianReviewError::Cancelled => CodexErr::TurnAborted,
-                GuardianReviewError::Timeout => CodexErr::RequestTimeout,
-                other => CodexErr::Fatal(format!("Guardian assessment failed: {other:?}")),
-            })?;
+        Ok((invocation.call_id, input))
+    };
+    let review = async {
+        let (call_id, assessment) = match mode {
+            RecordedReviewMode::Transcript { root_evidence } => {
+                before_deadline(deadline, async {
+                    let (call_id, input) = resolve_recorded_call(root_evidence).await?;
+                    let assessment = input
+                        .assess_with_transcript_reviewer(deadline, cancellation)
+                        .await
+                        .map_err(assessment_error)?;
+                    Ok((call_id, assessment))
+                })
+                .await?
+            }
+            RecordedReviewMode::Attached(route_pending_history) => {
+                let (call_id, runtime, prepared) = before_deadline(deadline, async {
+                    let (call_id, input) = resolve_recorded_call(/*root_evidence*/ None).await?;
+                    let reviewer = session
+                        .services
+                        .thread_extension_data
+                        .get::<Arc<dyn AttachedReviewer>>()
+                        .ok_or_else(|| {
+                            CodexErr::Fatal("Guardian reviewer is unavailable".into())
+                        })?;
+                    route_pending_history.await.map_err(|error| {
+                        CodexErr::Fatal(format!("Guardian could not prepare the evidence: {error}"))
+                    })?;
+                    let (runtime, prepared) = prepare_attached_reviewer(
+                        input,
+                        Arc::clone(reviewer.as_ref()),
+                        deadline,
+                        cancellation,
+                    )
+                    .await?;
+                    Ok((call_id, runtime, prepared))
+                })
+                .await?;
+                let assessment =
+                    assess_with_attached_reviewer(runtime, prepared, deadline, cancellation)
+                        .await?;
+                (call_id, assessment)
+            }
+        };
         Ok(GuardianReviewResult {
-            call_id: invocation.call_id,
-            assessment: Some(assessment),
+            call_id: call_id.into(),
+            assessment,
         })
     };
     tokio::select! {
+        biased;
         _ = cancellation.cancelled() => Err(CodexErr::TurnAborted),
-        _ = deadline.wait() => Err(CodexErr::RequestTimeout),
         result = review => result,
     }
+}
+
+async fn before_deadline<T>(
+    deadline: ReviewDeadline,
+    work: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::select! {
+        biased;
+        _ = deadline.wait() => Err(CodexErr::RequestTimeout),
+        result = work => result,
+    }
+}
+
+/// The attached reviewer reads live evidence, so recorded evals use a dedicated
+/// thread and inject only between reviews.
+async fn prepare_attached_reviewer(
+    input: ReviewInput,
+    reviewer: Arc<dyn AttachedReviewer>,
+    deadline: ReviewDeadline,
+    cancellation: &CancellationToken,
+) -> Result<(ReviewRuntime, PreparedApproval)> {
+    let (version, history_reset) = input.session.history_reset().await;
+    if version != input.history.reset_version {
+        return Err(CodexErr::TurnAborted);
+    }
+    let runtime = ReviewRuntime {
+        attached_reviewer: Some(reviewer),
+        session: input.session,
+        history_reset,
+        context: input.context,
+        request: Arc::new(input.request.into()),
+        reasons: input.reasons,
+        options: GuardianReviewOptions {
+            require_guardian: true,
+            require_synchronous_review: true,
+            plugin_attribution_override: None,
+            approval_request_source: GuardianApprovalRequestSource::MainTurn,
+            external_cancel: Some(cancellation.clone()),
+        },
+    };
+    // A failure to prepare evidence is an RPC error, never a denial.
+    let id = new_guardian_review_id();
+    let (prepared, _) = runtime
+        .prepare(&id, GuardianReviewReason::Policy, deadline, cancellation)
+        .await
+        .map_err(|decision| match decision {
+            ReviewDecision::Abort => CodexErr::TurnAborted,
+            ReviewDecision::Denied { rejection } => CodexErr::Fatal(rejection),
+            other => CodexErr::Fatal(format!("Unexpected preparation decision: {other:?}")),
+        })?;
+    Ok((runtime, prepared))
+}
+
+/// Assess without publishing or caching approval.
+async fn assess_with_attached_reviewer(
+    runtime: ReviewRuntime,
+    prepared: PreparedApproval,
+    deadline: ReviewDeadline,
+    cancellation: &CancellationToken,
+) -> Result<GuardianAssessment> {
+    // The verdict runner owns the same deadline. Let it drain a stalled
+    // reconsideration and recover the first denial.
+    let (outcome, _, _) = runtime.attempt(&prepared, deadline, cancellation).await;
+    match outcome {
+        GuardianReviewOutcome::Completed(assessment) => Ok(assessment),
+        GuardianReviewOutcome::Error(GuardianReviewError::Session { message, .. }) => {
+            Err(CodexErr::Fatal(message))
+        }
+        GuardianReviewOutcome::Error(error) => Err(assessment_error(error)),
+        GuardianReviewOutcome::CachedApproval => Err(CodexErr::Fatal(
+            "Expected a fresh Guardian assessment".into(),
+        )),
+    }
+}
+
+fn assessment_error(error: GuardianReviewError) -> CodexErr {
+    match error {
+        GuardianReviewError::Cancelled => CodexErr::TurnAborted,
+        GuardianReviewError::Timeout => CodexErr::RequestTimeout,
+        other => CodexErr::Fatal(format!("Guardian assessment failed: {other:?}")),
+    }
+}
+
+pub(super) fn root_messages(evidence: &GuardianRootEvidence) -> Vec<GuardianRootMessage> {
+    let mut messages = vec![GuardianRootMessage::RetainedContextScope];
+    if evidence.missing_user_instructions {
+        messages.push(GuardianRootMessage::IncompleteRootInstructions);
+    }
+    if evidence.missing_assistant_context {
+        messages.push(GuardianRootMessage::IncompleteAssistantContext);
+    }
+    messages.extend(evidence.messages.iter().map(|entry| match entry {
+        GuardianRootEvidenceMessage::User(text) => GuardianRootMessage::User(text.clone()),
+        GuardianRootEvidenceMessage::Assistant(text) => {
+            GuardianRootMessage::Assistant(text.clone())
+        }
+    }));
+    messages
 }
 
 fn tool_error(error: FunctionCallError) -> CodexErr {

@@ -24,15 +24,22 @@ use futures::FutureExt;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use serde_json::Value;
+use std::io;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 
 pub use auth::connect;
+pub use auth::connect_cli;
+pub use auth::validate_cli_config;
 pub(super) use thread_title::CloudTitleClient;
 
 type ReplyStream = BoxStream<'static, Result<cloud::Event, cloud::Error>>;
 type OpenReplyStream = (ReplyStream, Option<cloud::Event>);
+
+const REOPEN_CLOUD_THREAD: &str = "Cloud stream ended. Reopen the conversation to reconnect.";
 
 /// Separate an immediate EOF from a quiet, successfully attached stream.
 fn check_reply_stream(
@@ -68,8 +75,10 @@ struct Attachment {
 
 #[derive(Default)]
 struct Replies {
+    catching_up: bool,
     idle: Option<idle::Recovery>,
     active: Option<Attachment>,
+    attached: Arc<AtomicBool>,
     generation: u64,
     stream_losses: CloudStreamLosses,
     // Keep the last observed status through EOF until this conversation is unloaded.
@@ -77,6 +86,13 @@ struct Replies {
 }
 
 impl Replies {
+    fn set_active(&mut self, active: Option<Attachment>) {
+        self.catching_up = false;
+        self.active = active;
+        self.attached
+            .store(self.active.is_some(), Ordering::Relaxed);
+    }
+
     async fn next_event(&mut self, output: &mpsc::UnboundedSender<AppServerEvent>) {
         if let Some(recovery) = &mut self.idle
             && let Some((root, _, open)) = &mut recovery.held
@@ -86,26 +102,28 @@ impl Replies {
             recovery.held = None;
             if let Some(opened) = opened {
                 if let Err(reason) = recovery.check_permit() {
-                    let _ = opened.ack.send(Err(reason));
+                    let _ = opened.ack.send(Err(io::Error::other(reason)));
                     return;
                 }
-                let Ok((stream, first)) = check_prepared_stream((opened.stream, opened.first))
-                else {
-                    let _ = opened
-                        .ack
-                        .send(Err("Cloud reply stream disconnected again."));
-                    return;
+                let (stream, first) = match check_prepared_stream((opened.stream, opened.first)) {
+                    Ok(attachment) => attachment,
+                    Err(error) => {
+                        let _ = opened
+                            .ack
+                            .send(Err(idle::reply_stream_error(error.as_ref())));
+                        return;
+                    }
                 };
                 // Commit through the acknowledgement. If the caller timed out
                 // and closed it first, leave the stream held and drop it here.
                 if opened.ack.send(Ok(())).is_err() {
                     return;
                 }
-                recovery.attempts += 1;
                 recovery.installed = Some(tokio::time::Instant::now());
                 recovery.observed_idle = None;
                 self.stream_losses.supersede(&root);
                 self.install(&root, stream, first, output);
+                self.catching_up = true;
             }
         } else {
             self.forward_next(output).await;
@@ -147,7 +165,25 @@ impl Replies {
         let Some(active) = &mut self.active else {
             return std::future::pending().await;
         };
-        match active.stream.next().await {
+        // Release queued input only after every immediately available event on
+        // the installed stream. Forward one per poll so navigation can cancel.
+        let next = if self.catching_up {
+            let Some(next) = tokio::task::unconstrained(active.stream.next()).now_or_never() else {
+                self.catching_up = false;
+                if let Some(recovery) = &self.idle {
+                    let id = &active.thread_id;
+                    recovery
+                        .state
+                        .send_replace(crate::cloud::IdleReconnect::CaughtUp(id.as_str().into()));
+                    let _ = output.send(AppServerEvent::ThreadStreamReconnected(id.clone()));
+                }
+                return;
+            };
+            next
+        } else {
+            active.stream.next().await
+        };
+        match next {
             Some(Ok(event)) => forward(
                 &active.thread_id,
                 event,
@@ -158,7 +194,7 @@ impl Replies {
             ended => {
                 let id = active.thread_id.clone();
                 let error = ended.and_then(Result::err);
-                self.active = None;
+                self.set_active(/*active*/ None);
                 if let Some(recovery) = &mut self.idle {
                     recovery
                         .state
@@ -176,7 +212,11 @@ impl Replies {
                         recovery.offer(&id);
                     }
                 }
-                self.report_loss(&id, error.as_ref().and_then(idle::blocked_recovery), output);
+                let reason = error
+                    .as_ref()
+                    .and_then(idle::blocked_recovery)
+                    .or((!idle::transient(error.as_ref())).then_some(REOPEN_CLOUD_THREAD));
+                self.report_loss(&id, reason, output);
             }
         }
     }
@@ -188,12 +228,14 @@ impl Replies {
         output: &mpsc::UnboundedSender<AppServerEvent>,
     ) {
         self.stream_losses.record(id);
-        let _ = output.send(AppServerEvent::ThreadStreamDisconnected(Box::new(
-            cloud_error(
-                id,
-                reason.unwrap_or("Cloud stream ended. Reopen the conversation to reconnect."),
-            ),
-        )));
+        let unsupported_login = self
+            .idle
+            .as_ref()
+            .is_some_and(|recovery| !recovery.login.supports_recovery());
+        let reason = reason.or(unsupported_login.then_some(REOPEN_CLOUD_THREAD));
+        let mut error = cloud_error(id, reason.unwrap_or(REOPEN_CLOUD_THREAD));
+        error.will_retry = reason.is_none();
+        let _ = output.send(AppServerEvent::ThreadStreamDisconnected(Box::new(error)));
     }
 
     async fn while_listening<T>(
@@ -233,7 +275,7 @@ impl Replies {
             return Ok(None);
         }
         let mut stream = self.while_listening(open, output).await?;
-        let first = probe_reply_stream(&mut stream)?;
+        let first = check_reply_stream(&mut stream).map_err(activation_stream_error)?;
         Ok(Some((stream, first)))
     }
 
@@ -259,10 +301,10 @@ impl Replies {
         output: &mpsc::UnboundedSender<AppServerEvent>,
     ) {
         self.generation = self.generation.wrapping_add(1);
-        self.active = Some(Attachment {
+        self.set_active(Some(Attachment {
             thread_id: id.to_owned(),
             stream,
-        });
+        }));
         if let Some(event) = first_event {
             forward(
                 id,
@@ -303,7 +345,7 @@ impl Replies {
             .as_ref()
             .is_some_and(|active| active.thread_id == id)
         {
-            self.active = None;
+            self.set_active(/*active*/ None);
         }
     }
 
@@ -326,12 +368,8 @@ impl Replies {
     }
 }
 
-fn probe_reply_stream(stream: &mut ReplyStream) -> Result<Option<cloud::Event>> {
-    check_reply_stream(stream).map_err(|_| {
-        eyre!(
-            "Cloud conversation activated but its stream did not connect. Reopen it before sending."
-        )
-    })
+fn activation_stream_error(_: Option<cloud::Error>) -> color_eyre::Report {
+    eyre!("Cloud conversation activated but its stream did not connect. Reopen it before sending.")
 }
 
 /// Opens an app-server client backed by the authenticated native Cloud client.
@@ -350,12 +388,10 @@ fn start_worker(
         loaded: None,
         warned_partial_history: None,
     };
+    let handle = app_client.request_handle();
     let mut replies = Replies {
-        idle: Some(idle::Recovery::new(
-            app_client.request_handle().reconnect,
-            client,
-            login,
-        )),
+        attached: handle.attached,
+        idle: Some(idle::Recovery::new(handle.reconnect, client, login)),
         stream_losses: app_client.stream_losses.clone(),
         ..Default::default()
     };
@@ -486,9 +522,13 @@ async fn run_worker_with_prepared(
             CloudOperation::ResumeDisconnectedThread {
                 thread_id,
                 require_history,
-                deadline,
+                timeout,
+                dispatched,
                 release,
             } => {
+                if dispatched.send(()).is_err() {
+                    continue;
+                }
                 // Retire canceled holds, but commit a ready handoff through its normal ACK.
                 if replies
                     .idle
@@ -511,7 +551,7 @@ async fn run_worker_with_prepared(
                         thread_id,
                         cached.clone(),
                         require_history,
-                        deadline,
+                        timeout,
                         release,
                         command.response,
                     );
@@ -556,6 +596,7 @@ async fn run_worker_with_prepared(
                 let is_read = history_thread.is_some()
                     || matches!(&request, protocol::ClientRequest::ThreadList { .. });
                 let login = history_thread.and_then(|id| replies.idle.as_ref()?.history_login(id));
+                let recovery_read = login.is_some();
                 // When closure and the handshake are both ready, cancel before
                 // the handshake can replace the active attachment.
                 let result = tokio::select! {
@@ -569,10 +610,10 @@ async fn run_worker_with_prepared(
                     }
                     result = async {
                         let read = handle_request(request, mode, environment, requests, replies, output);
-                        let Some((login, deadline)) = login else {
+                        let Some((login, timeout)) = login else {
                             return read.await;
                         };
-                        tokio::time::timeout_at(deadline, login.permit.run(async {
+                        tokio::time::timeout(timeout, login.permit.run(async {
                             if !login.current().await {
                                 return Err(eyre!(CloudRecoverySignInChanged));
                             }
@@ -582,10 +623,19 @@ async fn run_worker_with_prepared(
                             }
                             login.permit.check().map_err(|_| eyre!(CLOUD_RECOVERY_NETWORK_BLOCKED))?;
                             result
-                        })).await.map_err(|_| eyre!(idle::RECOVERY_TIMEOUT))?
+                        })).await.map_err(|_| cloud::Error::Timeout)?
                             .map_err(|_| eyre!(CLOUD_RECOVERY_NETWORK_BLOCKED))?
                     } => result,
                 };
+                if recovery_read
+                    && let Err(error) = &result
+                    && let Some(cause) = error.downcast_ref::<cloud::Error>()
+                {
+                    let _ = command
+                        .response
+                        .send(Err(idle::reply_stream_error(Some(cause))));
+                    continue;
+                }
                 if unloads
                     && result.is_ok()
                     && let Some(root) = prepared
@@ -642,11 +692,13 @@ struct PreparedResume {
 
 const PREPARED_EVENT_LIMIT: usize = 8;
 
-fn check_prepared_stream((mut stream, first): OpenReplyStream) -> Result<OpenReplyStream> {
+fn check_prepared_stream(
+    (mut stream, first): OpenReplyStream,
+) -> Result<OpenReplyStream, Option<cloud::Error>> {
     let mut prefix = Vec::new();
     // The regular stream path forwards the prefix and unread tail in order.
     for _ in usize::from(first.is_some())..PREPARED_EVENT_LIMIT {
-        let Some(event) = probe_reply_stream(&mut stream)? else {
+        let Some(event) = check_reply_stream(&mut stream)? else {
             break;
         };
         prefix.push(Ok(event));
@@ -713,7 +765,9 @@ async fn advance_prepared_resume(
         match operation {
             CloudOperation::CommitPreparedResume => {
                 let ready = match candidate.opened {
-                    Some(opened) => check_prepared_stream(opened).map(Some),
+                    Some(opened) => check_prepared_stream(opened)
+                        .map(Some)
+                        .map_err(activation_stream_error),
                     None if replies.admit_turn(id, output).is_ok()
                         && replies.generation == candidate.generation =>
                     {
@@ -917,6 +971,15 @@ fn forward(
                 recovery.observe_busy();
             }
         }
+        if let Ok(status) = serde_json::from_value(serde_json::json!(&status)) {
+            let change = protocol::ThreadStatusChangedNotification {
+                thread_id: id.to_owned(),
+                status,
+            };
+            let _ = output.send(AppServerEvent::CloudInventoryChanged(Some(Box::new(
+                protocol::ServerNotification::ThreadStatusChanged(change),
+            ))));
+        }
         *latest_status = Some((id.to_owned(), status));
         return;
     }
@@ -944,7 +1007,24 @@ fn forward(
             thread_id: Some(id.to_owned()),
             message: "This cloud turn requested an unsupported interaction. Open it in another client to continue.".into(),
         }),
-        cloud::Event::Notification(_) => return,
+        event @ cloud::Event::Notification(_) => {
+            let lifecycle = match event.inventory_change() {
+                Some(cloud::InventoryChange::Archived(thread_id)) => Some(
+                    protocol::ServerNotification::ThreadArchived(
+                        protocol::ThreadArchivedNotification { thread_id },
+                    ),
+                ),
+                Some(cloud::InventoryChange::Unarchived(thread_id)) => Some(
+                    protocol::ServerNotification::ThreadUnarchived(
+                        protocol::ThreadUnarchivedNotification { thread_id },
+                    ),
+                ),
+                Some(cloud::InventoryChange::Refresh) => None,
+                None => return,
+            };
+            let _ = output.send(AppServerEvent::CloudInventoryChanged(lifecycle.map(Box::new)));
+            return;
+        }
     };
     send_notification(output, notification);
 }

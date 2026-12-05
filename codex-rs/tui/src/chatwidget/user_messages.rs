@@ -134,6 +134,7 @@ pub(super) enum QueueDrain {
 pub(super) struct ThreadComposerState {
     pub(super) text: String,
     pub(super) shell_mode: Option<bool>,
+    pub(super) disconnected_command: Option<crate::bottom_pane::DisconnectedCommandState>,
     pub(super) local_images: Vec<LocalImageAttachment>,
     pub(super) remote_image_urls: Vec<String>,
     pub(super) text_elements: Vec<TextElement>,
@@ -171,6 +172,7 @@ pub(crate) struct ThreadInputState {
     pub(super) queued_user_messages: VecDeque<QueuedUserMessage>,
     pub(super) queued_user_message_history_records: VecDeque<UserMessageHistoryRecord>,
     pub(crate) recovered_queue: bool,
+    pub(crate) recovered_answers: bool,
     /// Reconcile delivery against resumed history after recovery or an idle thread switch.
     pub(crate) reconnect_pending: bool,
     pub(super) user_turn_pending_start: bool,

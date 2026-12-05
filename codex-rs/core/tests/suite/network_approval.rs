@@ -1,9 +1,11 @@
 use anyhow::Context;
 use anyhow::Result;
+use codex_analytics::AnalyticsEventsClient;
+use codex_analytics::AppServerRpcTransport;
+use codex_app_server_protocol as app;
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_config::types::ApprovalsReviewer;
 use codex_core::EnvironmentConfig;
-use codex_core::EnvironmentNetworkPolicy;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::config::Constrained;
@@ -19,6 +21,7 @@ use codex_extension_api::ToolLifecycleContributor;
 use codex_extension_api::ToolLifecycleFuture;
 use codex_features::Feature;
 use codex_history::RolloutItem;
+use codex_login::CodexAuth;
 #[cfg(unix)]
 use codex_network_proxy::CredentialProviderConfig;
 #[cfg(unix)]
@@ -29,6 +32,7 @@ use codex_network_proxy::MitmHookConfig;
 use codex_network_proxy::MitmHookMatchConfig;
 use codex_network_proxy::NetworkProxyConfig;
 use codex_network_proxy::PROXY_ACTIVE_ENV_KEY;
+use codex_network_proxy::environment_policy_from_config;
 use codex_protocol::approvals::ExecApprovalKind;
 use codex_protocol::approvals::GuardianAssessmentAction;
 use codex_protocol::approvals::NetworkApprovalContext;
@@ -66,6 +70,7 @@ use codex_protocol::protocol::TurnEnvironmentSelections;
 use codex_protocol::request_permissions::PermissionGrantScope;
 use codex_protocol::request_permissions::RequestPermissionProfile;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
+use codex_protocol::turn_input::TurnStartOptions;
 use codex_protocol::user_input::UserInput;
 use codex_thread_store::LoadThreadHistoryParams;
 use core_test_support::PathBufExt;
@@ -80,6 +85,7 @@ use core_test_support::responses::mount_response_once_match;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_once_match;
 use core_test_support::responses::mount_sse_sequence;
+use core_test_support::responses::received_analytics_events;
 use core_test_support::responses::sse;
 use core_test_support::responses::sse_response;
 use core_test_support::responses::start_mock_server;
@@ -111,6 +117,10 @@ use tempfile::TempDir;
 use test_case::test_case;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
+use wiremock::Mock;
+use wiremock::ResponseTemplate;
+use wiremock::matchers::method;
+use wiremock::matchers::path;
 
 const NETWORK_TEST_HOST: &str = "codex-network-test.invalid";
 const NETWORK_TEST_TARGET: &str = "http://codex-network-test.invalid:80";
@@ -132,6 +142,14 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
     skip_if_sandbox!(Ok(()));
 
     let server = start_mock_server().await;
+    let origin = server.uri();
+    let upstream = wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/guardian-network-probe"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200).set_body_string("guardian-upstream-reached"),
+        )
+        .mount_as_scoped(&server)
+        .await;
     let test = managed_network_unified_exec_builder(&[])?
         .with_cloud_config_bundle(
             CloudConfigBundleFixture::loader_with_enterprise_requirement(format!(
@@ -143,16 +161,25 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
     assert!(test.config.managed_network_requirements_enabled());
     assert!(test.config.permissions.network.is_some());
     assert!(test.session_configured.network_proxy.is_some());
+    let local_cwd = test.cwd.path().abs();
     let first_call_id = "guardian-network-approved";
     let second_call_id = "guardian-network-denied";
-    let first_command = network_fetch_args(LOCAL_ENVIRONMENT_ID)["cmd"]
-        .as_str()
-        .context("expected network command")?
-        .to_string();
-    let second_command = first_command.clone();
+    // NO_PROXY includes loopback. Send the absolute URL to the managed proxy explicitly
+    // so both requests require Guardian's decision before the origin can see them.
+    let command = format!(
+        "python3 -c \"import http.client, os, urllib.parse; \
+         proxy = urllib.parse.urlsplit(os.environ['HTTP_PROXY']); \
+         conn = http.client.HTTPConnection(proxy.hostname, proxy.port); \
+         conn.request('GET', '{origin}/guardian-network-probe'); \
+         r = conn.getresponse(); \
+         print('%d:%s' % (r.status, r.read().decode())); \
+         raise SystemExit(r.status != 200)\""
+    );
+    let mut fetch_args = network_exec_args(&command);
+    fetch_args["environment_id"] = json!(LOCAL_ENVIRONMENT_ID);
     let expected_command = get_shell(ShellType::Sh)
         .context("expected local sh")?
-        .derive_exec_args(&first_command, /*use_login_shell*/ false);
+        .derive_exec_args(&command, /*use_login_shell*/ false);
     let denial = "The destination is outside the approved test boundary.";
     let mut actions = Vec::new();
     let mut outputs = Vec::new();
@@ -176,7 +203,7 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
                 ev_function_call(
                     call_id,
                     "exec_command",
-                    &serde_json::to_string(&network_fetch_args(LOCAL_ENVIRONMENT_ID))?,
+                    &serde_json::to_string(&fetch_args)?,
                 ),
                 ev_completed(&format!("{call_id}-start")),
             ]),
@@ -202,7 +229,7 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
         .await;
 
         // Process startup can outlast exec_command's first yield. Follow the returned
-        // session until its final output instead of consuming Guardian's next response.
+        // session and keep every chunk. Polling drains output before the process exits.
         let (output_tx, output_rx) = std::sync::mpsc::channel();
         let parent = wiremock::Mock::given(wiremock::matchers::method("POST"))
             .and(wiremock::matchers::path("/v1/responses"))
@@ -221,6 +248,9 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
                     .find(|item| item["type"] == "function_call_output")
                     .and_then(|item| item["output"].as_str())
                     .expect("network command or poll output");
+                output_tx
+                    .send(output.to_string())
+                    .expect("save network output");
                 let response_id = format!("{call_id}-{}", input.len());
                 let event = if let Some(session_id) = output
                     .lines()
@@ -237,9 +267,6 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
                         .to_string(),
                     )
                 } else {
-                    output_tx
-                        .send(output.to_string())
-                        .expect("save final output");
                     ev_assistant_message(&response_id, "done")
                 };
                 sse_response(sse(vec![event, ev_completed(&response_id)]))
@@ -249,18 +276,35 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
         submit_managed_network_turn(
             &test,
             prompt,
-            vec![local(test.config.cwd.clone())],
+            vec![local(local_cwd.clone())],
             ApprovalsReviewer::AutoReview,
             AskForApproval::OnRequest,
         )
         .await?;
         wait_for_completion_without_network_prompt(&test).await;
+        let chunks = output_rx.try_iter().collect::<Vec<_>>();
+        let last = chunks.last().context("expected network output")?;
+        if outcome == "allow" {
+            assert!(
+                last.lines()
+                    .any(|line| line == "Process exited with code 0"),
+                "approved network command did not exit successfully: {last}"
+            );
+        }
         outputs.push(
-            output_rx
-                .try_recv()
-                .context("expected final network output")?,
+            chunks
+                .iter()
+                .map(|chunk| {
+                    // Tool errors have no header. Strip each exec header before joining stdout.
+                    chunk
+                        .split_once("\nOutput:\n")
+                        .map_or(chunk.as_str(), |(_, body)| body)
+                })
+                .collect::<String>(),
         );
         actions.extend(guardian_network_actions(&guardian)?);
+        // The first allow must reach the origin, and the following denial must not.
+        assert_eq!(upstream.received_requests().await.len(), 1);
         drop(parent);
     }
 
@@ -268,16 +312,16 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
     assert_eq!(
         actions[0],
         json!({
-            "host": NETWORK_TEST_HOST,
-            "port": 80,
+            "host": server.address().ip().to_string(),
+            "port": server.address().port(),
             "protocol": "http",
-            "target": NETWORK_TEST_TARGET,
+            "target": origin,
             "tool": "network_access",
             "environment_id": LOCAL_ENVIRONMENT_ID,
             "trigger": {
                 "callId": first_call_id,
                 "command": expected_command,
-                "cwd": test.config.cwd,
+                "cwd": local_cwd,
                 "sandboxPermissions": "use_default",
                 "toolName": "exec_command",
                 "tty": false,
@@ -294,10 +338,17 @@ async fn guardian_network_approval_preserves_action_and_outcome_routing(
         actions[1]
             .pointer("/trigger/command/2")
             .and_then(Value::as_str),
-        Some(second_command.as_str())
+        Some(command.as_str())
     );
 
     assert!(!outputs[0].contains("rejected"));
+    assert!(
+        outputs[0]
+            .lines()
+            .any(|line| line == "200:guardian-upstream-reached"),
+        "expected the approved request to receive the origin's response; got: {}",
+        outputs[0]
+    );
     assert!(outputs[1].contains(denial));
     Ok(())
 }
@@ -666,9 +717,12 @@ PY"#
     assert!(elapsed.parse::<u128>()? > 0);
     let message = &output[output.find(prefix).context("missing disconnect prefix")?..];
     let message = &message[..prefix.len() + elapsed.len() + suffix.len()];
-    insta::assert_snapshot!(message.replacen(elapsed, "<elapsed>", 1), @r"
-    Network request disconnected after <elapsed> ms, before approval could complete
-    ");
+    // Plain HTTP and CONNECT report the same failure in the same test process.
+    insta::allow_duplicates! {
+        insta::assert_snapshot!(message.replacen(elapsed, "<elapsed>", 1), @r"
+        Network request disconnected after <elapsed> ms, before approval could complete
+        ");
+    }
     Ok(())
 }
 
@@ -844,16 +898,55 @@ async fn background_network_approval_uses_current_review_settings_and_original_e
     skip_if_sandbox!(Ok(()));
 
     let server = start_mock_server().await;
+    Mock::given(method("POST"))
+        .and(path("/codex/analytics-events/events"))
+        .respond_with(ResponseTemplate::new(/*status*/ 200))
+        .mount(&server)
+        .await;
+    let analytics = AnalyticsEventsClient::new(
+        codex_core::test_support::auth_manager_from_auth(
+            CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+        ),
+        server.uri(),
+        /*analytics_enabled*/ Some(true),
+    );
     let test = managed_network_unified_exec_builder(&[
         Feature::RequestPermissionsTool,
         Feature::StepModelSwitching,
     ])?
+    .with_analytics_events_client(analytics.clone())
     .with_model("guardian-parent-a")
     .with_config(|config| {
         config.model_catalog = Some(guardian_parent_catalog());
     })
     .build_with_remote_and_local_env(&server)
     .await?;
+    let session = &test.session_configured;
+    analytics.track_initialize(
+        /*connection_id*/ 1,
+        app::InitializeParams::default(),
+        "test-client".to_string(),
+        AppServerRpcTransport::Stdio,
+    );
+    let sandbox = test.codex.config_snapshot().await.sandbox_policy();
+    let thread_response = serde_json::from_value(json!({
+        "thread": {
+            "id": session.thread_id, "sessionId": session.session_id, "preview": "",
+            "ephemeral": false, "modelProvider": session.model_provider_id,
+            "createdAt": 1, "updatedAt": 1, "status": {"type": "idle"},
+            "cwd": session.cwd, "cliVersion": "0.0.0", "source": "exec", "turns": [],
+        },
+        "model": session.model, "modelProvider": session.model_provider_id, "cwd": session.cwd,
+        "approvalPolicy": app::AskForApproval::from(session.approval_policy),
+        "approvalsReviewer": app::ApprovalsReviewer::from(session.approvals_reviewer),
+        "sandbox": app::SandboxPolicy::from(sandbox),
+    }))?;
+    analytics.track_response(
+        /*connection_id*/ 1,
+        app::RequestId::Integer(1),
+        &app::ClientResponsePayload::ThreadStart(thread_response),
+    );
+
     let start_call_id = "cross-turn-network-start";
     let permission_call_id = "cross-turn-network-permissions";
     let stdin_call_id = "cross-turn-network-stdin";
@@ -952,14 +1045,22 @@ async fn background_network_approval_uses_current_review_settings_and_original_e
     }
     let responses = mount_sse_sequence(&server, events).await;
 
-    submit_managed_network_turn(
-        &test,
-        "start a background terminal that waits before requesting network access",
-        vec![local(test.config.cwd.clone())],
-        ApprovalsReviewer::User,
-        AskForApproval::OnRequest,
-    )
-    .await?;
+    let issuing_root_turn_id = "issuing-root";
+    test.codex
+        .start_or_steer_turn(
+            managed_network_turn_input(
+                &test,
+                "start a background terminal that waits before requesting network access",
+                vec![local(test.config.cwd.clone())],
+                ApprovalsReviewer::User,
+                AskForApproval::OnRequest,
+            )
+            .on_start(TurnStartOptions {
+                root_turn_id: Some(issuing_root_turn_id.to_string()),
+                ..Default::default()
+            }),
+        )
+        .await?;
     let EventMsg::TurnStarted(first_turn) = wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnStarted(_))
     })
@@ -995,6 +1096,10 @@ async fn background_network_approval_uses_current_review_settings_and_original_e
                             developer_instructions: None,
                         },
                     }),
+                    ..Default::default()
+                })
+                .on_start(TurnStartOptions {
+                    root_turn_id: Some("servicing-root".to_string()),
                     ..Default::default()
                 }),
             )
@@ -1062,6 +1167,17 @@ async fn background_network_approval_uses_current_review_settings_and_original_e
     };
     assert_eq!(assessment.turn_id, active_turn_id);
     wait_for_turn_complete(&test).await;
+    tokio::time::timeout(Duration::from_secs(10), analytics.flush()).await?;
+    let reviews = received_analytics_events(&server, "codex_guardian_review").await;
+    let review = reviews
+        .iter()
+        .map(|event| &event["event_params"])
+        .find(|params| params["review_id"] == assessment.id)
+        .context("expected analytics for the terminal's network review")?;
+    assert_eq!(
+        (review["turn_id"].as_str(), review["root_turn_id"].as_str()),
+        (Some(active_turn_id.as_str()), Some(issuing_root_turn_id)),
+    );
 
     let actions = guardian_network_actions(&responses)?;
     assert_eq!(actions.len(), 2);
@@ -1850,6 +1966,7 @@ async fn unattributed_network_request_uses_active_turn_environment_fallback(
                     windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                     use_legacy_landlock: test.config.features.use_legacy_landlock(),
                     exec_policy: None,
+                    plugins: Default::default(),
                     mcp_policy: None,
                     network_policy: None,
                     selected_capability_roots: vec![root.clone()],
@@ -1917,7 +2034,7 @@ async fn unattributed_network_request_uses_active_turn_environment_fallback(
                     })
                     .await?;
                 if history.items.iter().any(|item| {
-                    matches!(item, RolloutItem::EventMsg(EventMsg::TurnComplete(event)) if event.error.is_some())
+                    matches!(item, RolloutItem::EventMsg { event: EventMsg::TurnComplete(event), .. } if event.error.is_some())
                 }) {
                     return Ok::<(), anyhow::Error>(());
                 }
@@ -2822,8 +2939,9 @@ async fn owner_network_policy_follows_the_selected_remote_command() -> Result<()
                 windows_sandbox_type: test.config.permissions.windows_sandbox_type,
                 use_legacy_landlock: test.config.features.use_legacy_landlock(),
                 exec_policy: None,
+                plugins: Default::default(),
                 mcp_policy: None,
-                network_policy: Some(EnvironmentNetworkPolicy::from_config(
+                network_policy: Some(environment_policy_from_config(
                     &proxy_config,
                     /*managed_allowed_domains_only*/ suffix != "REVIEWED",
                 )),
@@ -3048,8 +3166,9 @@ async fn escalated_owner_network_terminal_requires_stdin_approval(
         windows_sandbox_type: test.config.permissions.windows_sandbox_type,
         use_legacy_landlock: test.config.features.use_legacy_landlock(),
         exec_policy: None,
+        plugins: Default::default(),
         mcp_policy: None,
-        network_policy: Some(EnvironmentNetworkPolicy::from_config(
+        network_policy: Some(environment_policy_from_config(
             &proxy, /*managed_allowed_domains_only*/ true,
         )),
         selected_capability_roots: Vec::new(),
@@ -3350,10 +3469,8 @@ pub(super) fn guardian_parent_catalog() -> ModelsResponse {
                     .as_mut()
                     .expect("model messages")
                     .auto_review = Some(AutoReviewMessages {
-                    policy: Some("captured policy".to_string()),
-                    policy_template: Some(
-                        "captured template: {{ tenant_policy_config }}".to_string(),
-                    ),
+                    policy: Some("captured policy".into()),
+                    policy_template: Some("captured template: {{ tenant_policy_config }}".into()),
                     node_repl_policy: None,
                     rejection_instructions: None,
                     timeout_instructions: None,
@@ -3571,6 +3688,25 @@ async fn submit_managed_network_turn(
     approvals_reviewer: ApprovalsReviewer,
     approval_policy: AskForApproval,
 ) -> Result<()> {
+    test.codex
+        .start_or_steer_turn(managed_network_turn_input(
+            test,
+            prompt,
+            environments,
+            approvals_reviewer,
+            approval_policy,
+        ))
+        .await?;
+    Ok(())
+}
+
+fn managed_network_turn_input(
+    test: &TestCodex,
+    prompt: &str,
+    environments: Vec<TurnEnvironmentSelection>,
+    approvals_reviewer: ApprovalsReviewer,
+    approval_policy: AskForApproval,
+) -> TurnInputRequest {
     let permission_profile = PermissionProfile::workspace_write_with(
         &[],
         NetworkSandboxPolicy::Enabled,
@@ -3582,32 +3718,26 @@ async fn submit_managed_network_turn(
     let turn_environment_selections =
         TurnEnvironmentSelections::new(test.config.cwd.clone(), environments);
 
-    test.codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: prompt.into(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(turn_environment_selections.into_requests()),
-                approval_policy: Some(approval_policy),
-                approvals_reviewer: Some(approvals_reviewer),
-                sandbox_policy: Some(sandbox_policy),
-                permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
-                ..Default::default()
-            }),
-        )
-        .await?;
-
-    Ok(())
+    TurnInputRequest::user_input(vec![UserInput::Text {
+        text: prompt.into(),
+        text_elements: Vec::new(),
+    }])
+    .with_thread_settings(ThreadSettingsOverrides {
+        environments: Some(turn_environment_selections.into_requests()),
+        approval_policy: Some(approval_policy),
+        approvals_reviewer: Some(approvals_reviewer),
+        sandbox_policy: Some(sandbox_policy),
+        permission_profile,
+        collaboration_mode: Some(CollaborationMode {
+            mode: ModeKind::Default,
+            settings: Settings {
+                model: test.session_configured.model.clone(),
+                reasoning_effort: None,
+                developer_instructions: None,
+            },
+        }),
+        ..Default::default()
+    })
 }
 
 fn decoded_request_body(request: &wiremock::Request) -> Option<Vec<u8>> {

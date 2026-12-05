@@ -5,36 +5,43 @@ use std::time::Instant;
 use anyhow::Result;
 use anyhow::anyhow;
 use codex_exec_server::ExecServerError;
+use futures::future::BoxFuture;
 use http::StatusCode;
-use rmcp::service::RoleClient;
-use rmcp::service::RunningService;
 use rmcp::transport::streamable_http_client::StreamableHttpError;
 use tokio::time;
 use tracing::warn;
 
-use crate::elicitation_client_service::ElicitationClientService;
 use crate::http_client_adapter::StreamableHttpClientAdapterError;
-use crate::oauth::OAuthRuntime;
 
 use super::InitializeContext;
+use super::InitializeMode;
 use super::PendingTransport;
+use super::ReadySession;
 use super::RmcpClient;
 
 const JSON_RPC_INTERNAL_ERROR_CODE: i64 = -32603;
 pub(super) const STREAMABLE_HTTP_RETRY_DELAYS_MS: [u64; 2] = [250, 1_000];
 
 impl RmcpClient {
-    pub(super) async fn connect_pending_transport_with_initialize_retries(
+    // Box the entire retry loop once so startup and recovery share the handshake code.
+    pub(super) fn connect_pending_transport_with_initialize_retries<'a>(
+        &'a self,
+        initial_transport: PendingTransport,
+        initialize_context: &'a InitializeContext,
+        mode: InitializeMode,
+    ) -> BoxFuture<'a, Result<Arc<ReadySession>>> {
+        Box::pin(self.connect_with_retries(initial_transport, initialize_context, mode))
+    }
+
+    async fn connect_with_retries(
         &self,
         initial_transport: PendingTransport,
         initialize_context: &InitializeContext,
-    ) -> Result<(
-        Arc<RunningService<RoleClient, ElicitationClientService>>,
-        Option<OAuthRuntime>,
-    )> {
+        mode: InitializeMode,
+    ) -> Result<Arc<ReadySession>> {
         let timeout = initialize_context.timeout;
         let should_retry = match &initial_transport {
-            PendingTransport::InProcess { .. } | PendingTransport::Stdio { .. } => false,
+            PendingTransport::ByteStream { .. } | PendingTransport::Stdio { .. } => false,
             PendingTransport::StreamableHttp { .. }
             | PendingTransport::StreamableHttpWithOAuth { .. }
             | PendingTransport::StreamableHttpWithAccessTokenOnly { .. } => true,
@@ -56,11 +63,11 @@ impl RmcpClient {
                     match remaining {
                         Some(remaining) => time::timeout(
                             remaining,
-                            Self::create_pending_transport(&self.transport_recipe),
+                            Self::pending_transport_for(&self.transport_recipe, mode),
                         )
                         .await
                         .map_err(|_| initialize_timeout_error(timeout, remaining))??,
-                        None => Self::create_pending_transport(&self.transport_recipe).await?,
+                        None => Self::pending_transport_for(&self.transport_recipe, mode).await?,
                     }
                 }
             };
@@ -73,7 +80,15 @@ impl RmcpClient {
                     *deadline += refresh_started_at.elapsed();
                 }
             }
-            let attempt_timeout = remaining_initialize_timeout(timeout, retry_deadline)?;
+            let mut attempt_timeout = remaining_initialize_timeout(timeout, retry_deadline)?;
+            if let InitializeMode::ExpiredReplyRecovery(Some(deadline)) = mode {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(initialize_timeout_error(timeout, remaining));
+                }
+                attempt_timeout =
+                    Some(attempt_timeout.map_or(remaining, |init| init.min(remaining)));
+            }
 
             match self
                 .connect_pending_transport(transport, initialize_context, attempt_timeout)
@@ -155,17 +170,20 @@ impl RmcpClient {
             StreamableHttpError::Client(StreamableHttpClientAdapterError::Auth(
                 codex_api::AuthError::Transient(_),
             )) => true,
-            StreamableHttpError::Client(StreamableHttpClientAdapterError::HttpRequest(
-                ExecServerError::HttpRequest(_),
-            )) => true,
-            StreamableHttpError::Client(StreamableHttpClientAdapterError::HttpRequest(
-                ExecServerError::Server { code, message },
-            )) => {
-                *code == JSON_RPC_INTERNAL_ERROR_CODE && message.starts_with("http/request failed:")
-            }
-            StreamableHttpError::Client(StreamableHttpClientAdapterError::HttpRequest(
-                ExecServerError::Protocol(message),
-            )) => message.starts_with("http response stream `") && message.contains("` failed:"),
+            StreamableHttpError::Client(
+                StreamableHttpClientAdapterError::HttpRequest(error)
+                | StreamableHttpClientAdapterError::HandshakeHttpRequest(error),
+            ) => match error {
+                ExecServerError::HttpRequest(_) => true,
+                ExecServerError::Server { code, message } => {
+                    *code == JSON_RPC_INTERNAL_ERROR_CODE
+                        && message.starts_with("http/request failed:")
+                }
+                ExecServerError::Protocol(message) => {
+                    message.starts_with("http response stream `") && message.contains("` failed:")
+                }
+                _ => false,
+            },
             StreamableHttpError::UnexpectedServerResponse(message) => {
                 is_retryable_unexpected_server_response(message.as_ref())
             }

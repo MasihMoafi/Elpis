@@ -1,12 +1,17 @@
 use super::ContextInput;
+use codex_context_fragments::AnnotatedContent;
+use codex_context_fragments::message_from_parts;
 use codex_extension_api::ConversationHistorySnapshot;
 use codex_extension_api::ResponseItem;
 use codex_guardian_context::ContextTarget;
+use codex_guardian_context::MANUAL_APPROVAL_CONTENT_KIND;
 use codex_protocol::AgentPath;
 use codex_protocol::ResponseItemId;
 use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::AudioReference;
 use codex_protocol::models::ContentItem;
+use codex_protocol::models::ContentItemKind;
+use codex_protocol::models::ContentItemMetadata;
 use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ImageReference;
@@ -29,6 +34,14 @@ use super::TranscriptSource;
 // Existing rendering tests exercise the same fresh-conversation preparation and
 // delivery filtering as the classifier, without retaining the snapshot formatter.
 impl super::TranscriptConfig {
+    pub(in crate::async_scorer) fn collect_context(
+        &self,
+        input: ContextInput<'_>,
+    ) -> Result<super::CollectedTranscript, codex_guardian_context::SectionError> {
+        let retained = input.history.retained_context();
+        self.collect_with_retained(input, retained)
+    }
+
     fn build_context(
         &self,
         input: ContextInput<'_>,
@@ -893,17 +906,14 @@ fn transcript_preserves_newest_manual_approval_when_message_budget_overflows() {
             phase: None,
             internal_chat_message_metadata_passthrough: None,
         },
-        ResponseItem::Message {
-            status: None,
-            encrypted_content: None,
-            id: None,
-            role: "developer".to_string(),
-            content: vec![ContentItem::InputText {
-                text: approval_text,
-            }],
-            phase: None,
-            internal_chat_message_metadata_passthrough: None,
-        },
+        message_from_parts(
+            "developer",
+            vec![AnnotatedContent::text(
+                approval_text,
+                ContentItemKind(MANUAL_APPROVAL_CONTENT_KIND.to_owned()),
+                ContentItemMetadata::harness(),
+            )],
+        ),
     ];
 
     let transcript = TranscriptConfig {

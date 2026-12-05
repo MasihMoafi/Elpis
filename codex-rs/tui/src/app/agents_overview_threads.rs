@@ -5,7 +5,6 @@
 //! Discovery merges into retained membership without evicting rows.
 
 use super::App;
-use super::agents_overview::AGENTS_OVERVIEW_VIEW_ID;
 use super::agents_overview_details::preview_agent_message;
 use super::agents_overview_discovery::AgentsOverviewDiscovery;
 use super::agents_overview_discovery::is_overview_root;
@@ -143,19 +142,20 @@ impl App {
         }
     }
 
-    pub(super) fn show_more_agents_overview(&mut self, app_server: &AppServerSession) {
-        let owner = app_server.backend_id();
-        if self
+    pub(super) fn show_more_agents_overview(&mut self, _app_server: &AppServerSession) {
+        let owners: Vec<_> = self
             .agents_overview
             .discovery
-            .get(&owner)
-            .is_some_and(AgentsOverviewDiscovery::has_more)
-            && let Some(handle) = self.backend_registry.request_handle(owner)
-        {
-            if self.agents_overview.refill_count(owner) == 0 {
-                self.agents_overview.show_more_backends.insert(owner);
+            .iter()
+            .filter_map(|(owner, discovery)| discovery.has_more().then_some(*owner))
+            .collect();
+        for owner in owners {
+            if let Some(handle) = self.backend_registry.request_handle(owner) {
+                if self.agents_overview.refill_count(owner) == 0 {
+                    self.agents_overview.show_more_backends.insert(owner);
+                }
+                self.start_agents_overview_refresh_for_backend(owner, handle);
             }
-            self.start_agents_overview_refresh_for_backend(owner, handle);
         }
     }
 
@@ -382,11 +382,7 @@ impl App {
         &mut self,
         app_server: &AppServerSession,
     ) {
-        if self
-            .chat_widget
-            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-            .is_none()
-        {
+        if self.overview_selected_index().is_none() {
             return;
         }
         self.agents_overview.pin_refresh_requested = true;
@@ -394,16 +390,27 @@ impl App {
     }
 
     fn start_agents_overview_refresh(&mut self, app_server: &AppServerSession) {
-        let backend_id = app_server.backend_id();
-        if self.reconnect.offline
-            || self
-                .app_server_backend_id
-                .is_some_and(|owner| owner != backend_id)
-        {
-            return;
+        if !self.reconnect.offline {
+            self.backend_registry.connect(app_server);
         }
-        self.backend_registry.connect(app_server);
-        self.start_agents_overview_refresh_for_backend(backend_id, app_server.request_handle());
+        let backend_id = app_server.backend_id();
+        if let Some(handle) = self.backend_registry.request_handle(backend_id) {
+            self.start_agents_overview_refresh_for_backend(backend_id, handle);
+        }
+        let owners: HashSet<_> = self
+            .agents_overview
+            .refresh_thread_ids
+            .iter()
+            .filter_map(|id| self.backend_registry.owner(*id))
+            .chain(self.agents_overview.show_more_backends.iter().copied())
+            .collect();
+        for owner in owners {
+            if owner != backend_id
+                && let Some(handle) = self.backend_registry.request_handle(owner)
+            {
+                self.start_agents_overview_refresh_for_backend(owner, handle);
+            }
+        }
     }
 
     pub(super) fn start_agents_overview_refresh_for_backend(
@@ -418,16 +425,13 @@ impl App {
         {
             return;
         }
+        let visible = self.overview_selected_index().is_some();
         let overview = &mut self.agents_overview;
         let initialized = overview.initialized.contains(&backend_id);
         let source_has_more = overview
             .discovery
             .get(&backend_id)
             .is_none_or(AgentsOverviewDiscovery::has_more);
-        let visible = self
-            .chat_widget
-            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-            .is_some();
         if !visible && initialized {
             return;
         }
@@ -437,7 +441,14 @@ impl App {
             }
             return;
         }
+        let cloud = matches!(&request_handle, AppServerRequestHandle::Cloud(_));
         let refill = overview.refill_count(backend_id);
+        let page_requested = initialized
+            && source_has_more
+            && !overview.refresh_failed_backends.contains(&backend_id)
+            && (refill > 0 || overview.show_more_backends.contains(&backend_id));
+        let refresh_recent =
+            !page_requested && overview.refresh_recent_backends.remove(&backend_id) && initialized;
         let queued = overview.pending_refresh_backends.contains(&backend_id);
         if queued {
             overview
@@ -446,6 +457,7 @@ impl App {
             overview.pin_refresh_requested = true;
         }
         let should_refresh = !initialized
+            || refresh_recent
             || overview.refresh_thread_ids.iter().any(|id| {
                 self.backend_registry
                     .owner(*id)
@@ -458,7 +470,10 @@ impl App {
             return;
         }
 
-        let full_refresh = std::mem::take(&mut self.agents_overview.pin_refresh_requested);
+        if page_requested && overview.refresh_recent_backends.contains(&backend_id) {
+            overview.pending_refresh_backends.push_back(backend_id);
+        }
+        let full_refresh = std::mem::take(&mut overview.pin_refresh_requested);
         let mut unread_rows = Vec::new();
         if full_refresh {
             unread_rows.extend(
@@ -477,12 +492,15 @@ impl App {
         }
         let request_id = Uuid::new_v4();
         self.agents_overview.active_refresh = Some((request_id, backend_id));
-        let show_more = refill == 0
+        let show_more = !refresh_recent
+            && refill == 0
             && source_has_more
             && self.agents_overview.show_more_backends.remove(&backend_id);
         self.agents_overview.refresh_show_more = show_more;
-        let discover = !initialized || show_more || (refill > 0 && source_has_more);
-        let limit = if initialized && refill > 0 {
+        self.agents_overview.active_refresh_recent = refresh_recent || (cloud && !initialized);
+        let discover =
+            refresh_recent || !initialized || show_more || (refill > 0 && source_has_more);
+        let limit = if !refresh_recent && initialized && refill > 0 {
             refill.min(10)
         } else {
             10
@@ -518,16 +536,37 @@ impl App {
                     .map(|_| id.to_string())
             });
         let conversation_thread_id = self
-            .chat_widget
-            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+            .overview_selected_index()
             .and_then(|index| self.agents_overview.visible_thread_ids.get(index))
             .copied();
+        let mut retained = HashMap::new();
+        if cloud {
+            for (&id, row) in &self.agents_overview.threads {
+                let Some(thread) = row else { continue };
+                if (!initialized || thread_ids.contains(&id))
+                    && self.backend_registry.owner(id) == Some(backend_id)
+                {
+                    retained.insert(
+                        id,
+                        (
+                            thread.clone(),
+                            self.agents_overview.unread.contains(&id),
+                            None,
+                        ),
+                    );
+                }
+            }
+        }
         let app_event_tx = self.app_event_tx.clone();
-        self.agents_overview
-            .view_state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .loading = discover;
+        {
+            let mut state = self
+                .agents_overview
+                .view_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.loading = discover && !refresh_recent;
+            state.initial_discovery_started_at = (!initialized).then(std::time::Instant::now);
+        }
         let refresh_task = tokio::spawn(async move {
             let result = async {
                 let mut threads = HashMap::new();
@@ -571,8 +610,8 @@ impl App {
                             )
                             .await
                     };
-                    let (loaded, (recent, complete)) =
-                        tokio::join!(loaded, discovery.next_batch(&request_handle, limit));
+                    let page = discovery.next_overview_page(&request_handle, limit, refresh_recent);
+                    let (loaded, (recent, complete)) = tokio::join!(loaded, page);
                     let loaded = loaded.map_err(|error| error.to_string())?;
                     recent_seed_complete = complete;
                     thread_ids.extend(
@@ -626,6 +665,12 @@ impl App {
                     .await;
                 let mut reads = tokio::task::JoinSet::new();
                 for thread_id in thread_ids {
+                    let listed = threads
+                        .get(&thread_id)
+                        .filter(|_| cloud)
+                        .cloned()
+                        .flatten()
+                        .or_else(|| retained.remove(&thread_id));
                     threads.entry(thread_id).or_default();
                     let request_handle = request_handle.clone();
                     reads.spawn(async move {
@@ -641,7 +686,7 @@ impl App {
                         {
                             Ok(response) => {
                                 let mut thread = response.thread;
-                                let unread = response.read_state
+                                let mut unread = response.read_state
                                     .is_some_and(|state| state.first_unread.is_some());
                                 let mut latest_prompt = None;
                                 let mut last_message = None;
@@ -699,6 +744,12 @@ impl App {
                                         }
                                         Err(_) => {}
                                     }
+                                }
+                                if let Some((listed_thread, listed_unread, _)) = listed {
+                                    thread.name = listed_thread.name;
+                                    thread.updated_at = listed_thread.updated_at;
+                                    thread.recency_at = listed_thread.recency_at;
+                                    unread = listed_unread;
                                 }
                                 Some((thread_id, (thread, unread, latest_prompt), last_message, unmaterialized))
                             }

@@ -1774,7 +1774,7 @@
       "type": "object"
     },
     "GatewayOAuthLoginParams": {
-      "description": "Authorize a configured provider without changing the default or any thread's provider.",
+      "description": "Authorize a configured service without changing the selected model provider.",
       "properties": {
         "deviceAuth": {
           "description": "Select device authorization when the server advertises support for it.",
@@ -1786,6 +1786,17 @@
             "string",
             "null"
           ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GatewayOAuthTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Available only on `--startup-oauth`. Mutually exclusive with `modelProvider`."
         }
       },
       "type": "object"
@@ -1802,6 +1813,26 @@
         }
       },
       "type": "object"
+    },
+    "GatewayOAuthTarget": {
+      "description": "An explicit service to authorize instead of the selected model provider.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "configServer"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "title": "ConfigServerGatewayOAuthTarget",
+          "type": "object"
+        }
+      ]
     },
     "GcpProviderId": {
       "enum": [
@@ -1971,6 +2002,13 @@
     },
     "ListMcpServerStatusParams": {
       "properties": {
+        "connectorId": {
+          "description": "Return only tools whose `_meta.connector_id` or `_meta.connectorId` equals this ID. Selected servers with no matching tools still appear on the page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cursor": {
           "description": "Opaque pagination cursor returned by a previous call.",
           "type": [
@@ -3264,46 +3302,6 @@
       "enum": [
         "text",
         "audio"
-      ],
-      "type": "string"
-    },
-    "RealtimeVoice": {
-      "enum": [
-        "alloy",
-        "arbor",
-        "ash",
-        "aube",
-        "ballad",
-        "breeze",
-        "bubbie",
-        "cedar",
-        "coral",
-        "cove",
-        "echo",
-        "ember",
-        "haetsal",
-        "hanul",
-        "himari",
-        "juniper",
-        "leher",
-        "maple",
-        "marin",
-        "miko",
-        "neer",
-        "porto",
-        "rindo",
-        "rio",
-        "rivage",
-        "sage",
-        "selva",
-        "shimmer",
-        "sol",
-        "sonna",
-        "spruce",
-        "tinta",
-        "vale",
-        "verse",
-        "viola"
       ],
       "type": "string"
     },

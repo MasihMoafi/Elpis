@@ -258,7 +258,7 @@ async fn history_hydration_archived_retry_uses_first_attempt_runtime_settings() 
             app.config.tui_fullscreen_transcript = !mode.is_owned();
             app.config.tui_alternate_screen = codex_config::types::AltScreenMode::Always;
             app.config.terminal_resize_reflow.max_rows = TerminalResizeReflowMaxRows::Limit(1);
-            app.local_settings = crate::local_settings::LocalSettings::from(&app.config);
+            app.local_settings.tui.terminal_resize_reflow_max_rows = Some(1);
             app.local_settings.transcript_mode = mode;
             let active_path = target.path.take().unwrap();
             let archived = codex_home.path().join("archived_sessions");
@@ -272,7 +272,7 @@ async fn history_hydration_archived_retry_uses_first_attempt_runtime_settings() 
                 /*failed_thread_name*/ None,
             )
             .await?;
-            let initial = match action {
+            let initial = match action.clone() {
                 SessionStartAction::Resume(settings, _) => {
                     server
                         .resume_thread(
@@ -303,7 +303,7 @@ async fn history_hydration_archived_retry_uses_first_attempt_runtime_settings() 
                     local_settings: &app.local_settings,
                 },
                 &target,
-                action,
+                action.clone(),
                 initial,
                 async || Ok(crate::unarchive_prompt::UnarchiveChoice::Unarchive),
             )
@@ -501,7 +501,7 @@ async fn cloud_complete_transcript_includes_error_from_an_older_zero_item_turn()
         );
         app.enqueue_thread_notification(id, ServerNotification::ItemCompleted(completed))
             .await?;
-        let event = app.active_thread_rx.as_mut().unwrap().recv().await.unwrap();
+        let event = app.active_thread_rx_mut().unwrap().recv().await.unwrap();
         app.handle_thread_event_now(event);
         drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
     }

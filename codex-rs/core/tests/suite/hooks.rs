@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -7,7 +8,10 @@ use codex_config::HookStateToml;
 use codex_config::McpServerConfig;
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::AgentRuntimeOwnership;
+use codex_core::AgentTurnAdmission;
 use codex_core::ForkSnapshot;
+use codex_core::InheritedSessionId;
+use codex_core::RestrictRootCapabilities;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
@@ -29,6 +33,8 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::permissions::NetworkSandboxPolicy;
+use codex_protocol::protocol::AdditionalContextEntry;
+use codex_protocol::protocol::AdditionalContextKind;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::HookEventName;
@@ -38,6 +44,7 @@ use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_protocol::protocol::ThreadSource;
 use codex_protocol::protocol::TurnSettingsUpdate;
 use codex_protocol::protocol::TurnSettingsUpdateOutcome;
 use codex_protocol::request_permissions::PermissionGrantScope;
@@ -51,6 +58,7 @@ use core_test_support::TestTargetOs;
 use core_test_support::fs_wait;
 use core_test_support::hooks::mount_hook_mcp;
 use core_test_support::hooks::trust_discovered_hooks;
+pub(super) use core_test_support::hooks::write_updating_pre_tool_use_hook;
 use core_test_support::responses;
 use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
@@ -173,11 +181,20 @@ fn non_openai_model_provider(server: &wiremock::MockServer) -> ModelProviderInfo
     provider
 }
 
-fn write_stop_hook(home: &Path, block_prompts: &[&str]) -> Result<()> {
+pub(super) fn write_stop_hook(
+    home: &Path,
+    block_prompts: &[&str],
+    on_failure: Option<&str>,
+) -> Result<()> {
     let script_path = home.join("stop_hook.py");
     let log_path = home.join("stop_hook_log.jsonl");
     let prompts_json =
         serde_json::to_string(block_prompts).context("serialize stop hook prompts for test")?;
+    let fail = if on_failure == Some("block") {
+        "True"
+    } else {
+        "False"
+    };
     let script = format!(
         r#"import json
 from pathlib import Path
@@ -196,6 +213,8 @@ with log_path.open("a", encoding="utf-8") as handle:
 
 invocation_index = len(existing)
 if invocation_index < len(block_prompts):
+    if {fail}:
+        sys.exit(1)
     print(json.dumps({{"decision": "block", "reason": block_prompts[invocation_index]}}))
 else:
     print(json.dumps({{"systemMessage": f"stop hook pass {{invocation_index + 1}} complete"}}))
@@ -210,6 +229,7 @@ else:
                     "type": "command",
                     "command": format!("python3 {}", script_path.display()),
                     "statusMessage": "running stop hook",
+                    "onFailure": on_failure,
                 }]
             }]
         }
@@ -530,54 +550,6 @@ elif mode == "exit_2":
     });
 
     fs::write(&script_path, script).context("write pre tool use hook script")?;
-    fs::write(home.join("hooks.json"), hooks.to_string()).context("write hooks.json")?;
-    Ok(())
-}
-
-pub(super) fn write_updating_pre_tool_use_hook(
-    home: &Path,
-    matcher: &str,
-    updated_input: &Value,
-) -> Result<()> {
-    let script_path = home.join("pre_tool_use_hook.py");
-    let log_path = home.join("pre_tool_use_hook_log.jsonl");
-    let updated_input_json =
-        serde_json::to_string(updated_input).context("serialize updated pre tool input")?;
-    let script = format!(
-        r#"import json
-from pathlib import Path
-import sys
-
-payload = json.load(sys.stdin)
-
-with Path(r"{log_path}").open("a", encoding="utf-8") as handle:
-    handle.write(json.dumps(payload) + "\n")
-
-print(json.dumps({{
-    "hookSpecificOutput": {{
-        "hookEventName": "PreToolUse",
-        "permissionDecision": "allow",
-        "updatedInput": {updated_input_json}
-    }}
-}}))
-"#,
-        log_path = log_path.display(),
-        updated_input_json = updated_input_json,
-    );
-    let hooks = serde_json::json!({
-        "hooks": {
-            "PreToolUse": [{
-                "matcher": matcher,
-                "hooks": [{
-                    "type": "command",
-                    "command": format!("python3 {}", script_path.display()),
-                    "statusMessage": "rewriting pre tool input",
-                }]
-            }]
-        }
-    });
-
-    fs::write(&script_path, script).context("write updating pre tool use hook script")?;
     fs::write(home.join("hooks.json"), hooks.to_string()).context("write hooks.json")?;
     Ok(())
 }
@@ -1287,21 +1259,6 @@ fn sse_event(event: Value) -> String {
     sse(vec![event])
 }
 
-fn request_message_input_texts(body: &[u8], role: &str) -> Vec<String> {
-    let body: Value = serde_json::from_slice(body).expect("parse request body");
-    body.get("input")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|item| item.get("type").and_then(Value::as_str) == Some("message"))
-        .filter(|item| item.get("role").and_then(Value::as_str) == Some(role))
-        .filter_map(|item| item.get("content").and_then(Value::as_array))
-        .flatten()
-        .filter(|span| span.get("type").and_then(Value::as_str) == Some("input_text"))
-        .filter_map(|span| span.get("text").and_then(Value::as_str).map(str::to_owned))
-        .collect()
-}
-
 #[tokio::test]
 async fn stop_hook_can_block_multiple_times_in_same_turn() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -1334,6 +1291,7 @@ async fn stop_hook_can_block_multiple_times_in_same_turn() -> Result<()> {
             write_stop_hook(
                 home,
                 &[FIRST_CONTINUATION_PROMPT, SECOND_CONTINUATION_PROMPT],
+                /*on_failure*/ None,
             )
             .expect("failed to write stop hook test fixture");
         })
@@ -1478,6 +1436,109 @@ async fn session_start_hook_skips_persistence_for_non_local_thread_store() -> Re
 }
 
 #[tokio::test]
+async fn session_start_stop_does_not_deliver_submitted_context() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![ev_completed("resp-1")]),
+            sse(vec![ev_completed("resp-2")]),
+        ],
+    )
+    .await;
+    let hook_gate = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = hook_gate.local_addr()?.port();
+    let test = test_codex()
+        .with_pre_build_hook(move |home| {
+            let script = home.join("stop_session_start.py");
+            fs::write(
+                &script,
+                format!(
+                    r#"import json, socket
+with socket.create_connection(("127.0.0.1", {port})) as gate:
+    gate.recv(1)
+print(json.dumps({{"continue": False}}))
+"#
+                ),
+            )
+            .expect("write hook script");
+            let hooks = json!({"hooks": {"SessionStart": [{"hooks": [{
+                "type": "command", "command": format!("python3 {}", script.display())
+            }]}]}});
+            fs::write(home.join("hooks.json"), hooks.to_string()).expect("write hook config");
+        })
+        .with_config(trust_discovered_hooks)
+        // SessionStart must run the Python hook installed in the host test home.
+        .build(&server)
+        .await?;
+    // Force teardown while the hook is running. The next turn must retry it.
+    test.codex
+        .start_turn_if_idle(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "interrupted prompt".to_owned(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let (interrupted_hook, _) = timeout(Duration::from_secs(10), hook_gate.accept()).await??;
+    test.codex.submit(Op::Interrupt).await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnAborted(_))
+    })
+    .await;
+    drop(interrupted_hook);
+
+    let context = BTreeMap::from([(
+        "continuation".to_owned(),
+        AdditionalContextEntry::new(
+            "resume the task".to_owned(),
+            AdditionalContextKind::Application,
+        ),
+    )]);
+    test.codex
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "stopped prompt".to_owned(),
+                text_elements: Vec::new(),
+            }])
+            .with_additional_context(context.clone()),
+        )
+        .await?;
+    let (held_hook, _) = timeout(Duration::from_secs(10), hook_gate.accept()).await??;
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "queued steer".to_owned(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    drop(held_hook);
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    test.codex
+        .start_turn_if_idle(
+            TurnInputRequest::user_input(Vec::new()).with_additional_context(context),
+        )
+        .await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    let texts = requests[0].message_input_texts("user");
+    assert!(texts.iter().any(|text| text == "queued steer"));
+    assert!(!texts.iter().any(|text| text == "stopped prompt"));
+    assert!(!texts.iter().any(|text| text == "interrupted prompt"));
+    assert!(!requests[0].has_content_kinds(&["additional_content.continuation"]));
+    assert!(requests[1].has_content_kinds(&["additional_content.continuation"]));
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_end_flushes_transcript_and_ignores_control_output() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -1499,6 +1560,24 @@ async fn session_end_flushes_transcript_and_ignores_control_output() -> Result<(
     let test = builder.build(&server).await?;
 
     test.submit_turn("persist this before shutdown").await?;
+    let mut options = test.start_thread_options().await;
+    options.session_source = Some(SessionSource::Custom("host".into()));
+    options.thread_source = Some(ThreadSource::Subagent);
+    options
+        .thread_extension_init
+        .insert(AgentRuntimeOwnership::Host);
+    options
+        .thread_extension_init
+        .insert(Arc::new(super::agent_control::HostRuntime) as Arc<dyn AgentTurnAdmission>);
+    options
+        .thread_extension_init
+        .insert(RestrictRootCapabilities);
+    options
+        .thread_extension_init
+        .insert(InheritedSessionId(test.session_configured.session_id));
+    let child = test.thread_manager.start_thread(options).await?;
+    child.thread.shutdown_and_wait().await?;
+
     test.codex.shutdown_and_wait().await?;
 
     let inputs = read_hook_inputs_from_log(
@@ -1507,6 +1586,10 @@ async fn session_end_flushes_transcript_and_ignores_control_output() -> Result<(
             .as_path(),
     )?;
     assert_eq!(inputs.len(), 1);
+    assert_eq!(
+        inputs[0]["session_id"],
+        test.session_configured.session_id.to_string()
+    );
     assert_eq!(inputs[0]["hook_event_name"], "SessionEnd");
     assert_eq!(inputs[0]["reason"], "other");
     assert_eq!(inputs[0]["transcript_exists"], true);
@@ -2585,7 +2668,7 @@ async fn stop_hook_spills_large_continuation_prompt() -> Result<()> {
         .with_pre_build_hook({
             let continuation_prompt = continuation_prompt.clone();
             move |home| {
-                write_stop_hook(home, &[&continuation_prompt])
+                write_stop_hook(home, &[&continuation_prompt], /*on_failure*/ None)
                     .expect("failed to write stop hook test fixture");
             }
         })
@@ -2630,7 +2713,7 @@ async fn resumed_thread_keeps_stop_continuation_prompt_in_history() -> Result<()
 
     let mut initial_builder = test_codex()
         .with_pre_build_hook(|home| {
-            write_stop_hook(home, &[FIRST_CONTINUATION_PROMPT])
+            write_stop_hook(home, &[FIRST_CONTINUATION_PROMPT], /*on_failure*/ None)
                 .expect("failed to write stop hook test fixture");
         })
         .with_config(trust_discovered_hooks);
@@ -2837,41 +2920,53 @@ async fn blocked_user_prompt_submit_persists_additional_context_for_next_turn() 
 async fn blocked_queued_prompt_does_not_strand_earlier_accepted_prompt() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
-    let (gate_completed_tx, gate_completed_rx) = oneshot::channel();
-    let first_chunks = vec![
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_response_created("resp-1")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_message_item_added("msg-1", "")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_output_text_delta("first ")),
-        },
-        StreamingSseChunk {
-            gate: Some(gate_completed_rx),
-            body: sse_event(ev_message_item_done("msg-1", "first response")),
-        },
-        StreamingSseChunk {
-            gate: None,
-            body: sse_event(ev_completed("resp-1")),
-        },
-    ];
-    let second_chunks = vec![StreamingSseChunk {
-        gate: None,
-        body: sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-2", "accepted queued prompt handled"),
-            ev_completed("resp-2"),
-        ]),
-    }];
-    let (server, _completions) =
-        start_streaming_sse_server(vec![first_chunks, second_chunks]).await;
+    #[derive(Default)]
+    struct FirstMessageGate {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    impl codex_extension_api::TurnLifecycleContributor for FirstMessageGate {
+        fn on_item_completed<'a>(
+            &'a self,
+            _thread_store: &'a codex_extension_api::ExtensionData,
+            _turn_store: &'a codex_extension_api::ExtensionData,
+            item: &'a codex_protocol::items::TurnItem,
+        ) -> codex_extension_api::ExtensionFuture<'a, ()> {
+            Box::pin(async move {
+                if item.id() == "msg-1" {
+                    self.entered.notify_one();
+                    self.release.notified().await;
+                }
+            })
+        }
+    }
+
+    let gate = Arc::new(FirstMessageGate::default());
+    let mut extensions = codex_extension_api::ExtensionRegistryBuilder::new();
+    extensions.turn_lifecycle_contributor(gate.clone());
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_message_item_added("msg-1", ""),
+                ev_output_text_delta("first "),
+                ev_message_item_done("msg-1", "first response"),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-2", "accepted queued prompt handled"),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
 
     let mut builder = test_codex()
+        .with_extensions(Arc::new(extensions.build()))
         .with_model("gpt-5.4")
         .with_pre_build_hook(|home| {
             write_user_prompt_submit_hook(home, "blocked queued prompt", BLOCKED_PROMPT_CONTEXT)
@@ -2881,7 +2976,8 @@ async fn blocked_queued_prompt_does_not_strand_earlier_accepted_prompt() -> Resu
             trust_discovered_hooks(config);
             config.otel.log_user_prompt = true;
         });
-    let test = builder.build_with_streaming_server(&server).await?;
+    // The hook fixture executes a host script from this temporary home.
+    let test = builder.build(&server).await?;
 
     test.codex
         .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
@@ -2890,42 +2986,39 @@ async fn blocked_queued_prompt_does_not_strand_earlier_accepted_prompt() -> Resu
         }]))
         .await?;
 
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::AgentMessageContentDelta(_))
-    })
-    .await;
+    // A steer can cancel the HTTP stream even if its mock is gated. Stop the turn
+    // inside message completion instead, so both steers are in the same pending batch.
+    timeout(Duration::from_secs(30), gate.entered.notified()).await?;
 
-    for text in ["accepted queued prompt", "blocked queued prompt"] {
+    for (text, context) in [
+        ("accepted queued prompt", "accepted-context-value"),
+        ("blocked queued prompt", "blocked-context-value"),
+    ] {
         test.codex
-            .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-                text: text.to_string(),
-                text_elements: Vec::new(),
-            }]))
+            .start_or_steer_turn(
+                TurnInputRequest::user_input(vec![UserInput::Text {
+                    text: text.to_string(),
+                    text_elements: Vec::new(),
+                }])
+                .with_additional_context(BTreeMap::from([(
+                    "source".to_string(),
+                    AdditionalContextEntry::new(
+                        context.to_string(),
+                        AdditionalContextKind::Untrusted,
+                    ),
+                )])),
+            )
             .await?;
     }
 
-    sleep(Duration::from_millis(100)).await;
-    let _ = gate_completed_tx.send(());
-
-    let requests = tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            let requests = server.requests().await;
-            if requests.len() >= 2 {
-                break requests;
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("second request should arrive")
-    .into_iter()
-    .collect::<Vec<_>>();
+    gate.release.notify_one();
 
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
 
+    let requests = responses.requests();
     assert_eq!(requests.len(), 2);
 
     logs_assert(|lines| {
@@ -2946,9 +3039,20 @@ async fn blocked_queued_prompt_does_not_strand_earlier_accepted_prompt() -> Resu
     });
     let rollout = fs::read_to_string(test.codex.rollout_path().expect("rollout path"))?;
     assert!(!rollout.contains("blocked queued prompt"));
+    assert!(!rollout.contains("blocked-context-value"));
     assert!(rollout.contains("accepted queued prompt"));
 
-    let second_user_texts = request_message_input_texts(&requests[1], "user");
+    let second_user_texts = requests[1].message_input_texts("user");
+    let second_request = requests[1].body_json();
+    assert!(
+        second_request["input"]
+            .as_array()
+            .expect("request input")
+            .iter()
+            .any(|item| item["type"] == "function_call_output"
+                && item["name"] == "source"
+                && item["output"] == "accepted-context-value")
+    );
     assert!(
         second_user_texts.contains(&"accepted queued prompt".to_string()),
         "second request should include the accepted queued prompt",
@@ -3024,7 +3128,6 @@ async fn blocked_queued_prompt_does_not_strand_earlier_accepted_prompt() -> Resu
         ],
     );
 
-    server.shutdown().await;
     Ok(())
 }
 
@@ -6217,7 +6320,7 @@ enum ToolDispatchCase {
 #[test_case::test_case(ToolDispatchCase::SyncHook; "streaming text and tools do not wait for synchronous pricing")]
 #[test_case::test_case(ToolDispatchCase::InterruptedHook; "interrupt discards the held response and its charge")]
 #[test_case::test_case(ToolDispatchCase::ExhaustedHook; "the response bill blocks its own tool")]
-#[test_case::test_case(ToolDispatchCase::OverflowHook(AgentRuntimeOwnership::Host); "the host receives an overflow lower bound and keeps its policy")]
+#[test_case::test_case(ToolDispatchCase::OverflowHook(AgentRuntimeOwnership::Host); "an overflowing hook charge never reaches the host")]
 #[test_case::test_case(ToolDispatchCase::OverflowHook(AgentRuntimeOwnership::Controller); "a native overflow closes even the largest allowance")]
 #[tokio::test]
 async fn model_request_post_hook_orders_tool_dispatch(case: ToolDispatchCase) -> Result<()> {
@@ -6520,19 +6623,7 @@ async fn model_request_post_hook_orders_tool_dispatch(case: ToolDispatchCase) ->
         );
         assert!(!marker.exists());
         if owner == AgentRuntimeOwnership::Host {
-            let reports = accounting.reports.lock().expect("usage reports");
-            let [bill] = reports.as_slice() else {
-                anyhow::bail!("expected one partial bill: {reports:?}");
-            };
-            assert_eq!(bill.additional_budget_units, 1e308);
-            assert!(bill.additional_budget_units_overflowed);
-            assert_eq!(
-                bill.usage
-                    .as_ref()
-                    .and_then(|usage| usage.codex_rollout_budget_units.as_ref())
-                    .and_then(serde_json::Number::as_f64),
-                Some(1.0)
-            );
+            assert!(accounting.reports.lock().expect("usage reports").is_empty());
         }
         test.codex
             .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {

@@ -26,7 +26,9 @@ use codex_http_client::RetryAfter;
 use codex_websocket_client::WebSocketConnection;
 use codex_websocket_client::WebSocketConnector;
 use futures::FutureExt;
+use futures::Sink;
 use futures::SinkExt;
+use futures::Stream;
 use futures::StreamExt;
 use http::HeaderMap;
 use http::StatusCode;
@@ -34,8 +36,12 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::map::Map as JsonMap;
 use std::future::Future;
+use std::future::poll_fn;
 use std::sync::Arc;
 use std::sync::OnceLock;
+use std::task::Context;
+use std::task::Poll;
+use std::task::ready;
 use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc;
@@ -66,6 +72,7 @@ use url::Url;
 struct WsStream {
     max_message_bytes: Option<usize>,
     routing_affinity: Option<codex_http_client::ChatGptRoutingAffinity>,
+    handshake_models_etag: Option<String>,
     tx_command: mpsc::Sender<WsCommand>,
     rx_message: mpsc::UnboundedReceiver<Result<Message, WsError>>,
     pump_task: tokio::task::JoinHandle<()>,
@@ -76,30 +83,56 @@ struct WsRequestText {
     private: bool,
 }
 
-enum WsCommand {
-    Send {
-        request: WsRequestText,
-        tx_result: oneshot::Sender<Result<(), WsError>>,
-    },
+struct WsCommand {
+    deadline: Instant,
+    request: WsRequestText,
+    tx_result: oneshot::Sender<WsSendOutcome>,
 }
 
-/// Send large Responses turns as one text message with backpressure between frames.
-async fn send_message(
-    socket: &mut (impl futures::Sink<Message, Error = WsError> + Unpin),
-    message: Message,
-) -> Result<(), WsError> {
-    const FRAGMENT_SIZE: usize = 1024 * 1024;
+enum WsSendOutcome {
+    Flushed,
+    NotStarted(ApiError),
+    Interrupted(ApiError),
+}
 
-    let Message::Text(text) = message else {
-        return socket.send(message).await;
-    };
-    if text.len() <= FRAGMENT_SIZE {
-        return socket.send(Message::Text(text)).await;
+impl WsSendOutcome {
+    async fn receive(result: &mut oneshot::Receiver<Self>) -> Result<Self, ApiError> {
+        let outcome = result
+            .await
+            .unwrap_or_else(|_| Self::NotStarted(map_ws_stream_error(WsError::ConnectionClosed)));
+        match outcome {
+            Self::NotStarted(error) | Self::Interrupted(error)
+                if matches!(error, ApiError::Transport(TransportError::Policy(_))) =>
+            {
+                Err(error)
+            }
+            outcome => Ok(outcome),
+        }
     }
 
-    let mut data = Bytes::from(text);
+    fn into_result(self) -> Result<(), ApiError> {
+        match self {
+            Self::Flushed => Ok(()),
+            Self::NotStarted(error) | Self::Interrupted(error) => Err(error),
+        }
+    }
+}
+
+const FRAGMENT_SIZE: usize = 1024 * 1024;
+const RECEIVE_BATCH_SIZE: usize = 32;
+const UPLOAD_READ_AHEAD_BYTES: usize = 1024 * 1024;
+
+fn request_frames(text: Utf8Bytes) -> impl Iterator<Item = Message> {
+    let (message, mut data) = if text.len() <= FRAGMENT_SIZE {
+        (Some(Message::Text(text)), Bytes::new())
+    } else {
+        (None, Bytes::from(text))
+    };
     let mut opcode = Data::Text;
-    while !data.is_empty() {
+    message.into_iter().chain(std::iter::from_fn(move || {
+        if data.is_empty() {
+            return None;
+        }
         let payload = data.split_to(data.len().min(FRAGMENT_SIZE));
         let fragment = if data.is_empty() {
             Fragment::Final
@@ -107,105 +140,284 @@ async fn send_message(
             Fragment::More
         };
         let frame = Frame::message_fragment(payload, opcode, fragment);
-        socket.send(Message::Frame(frame)).await?;
         opcode = Data::Continue;
-    }
-    Ok(())
+        Some(Message::Frame(frame))
+    }))
 }
 
-impl WsStream {
-    fn new(inner: WebSocketConnection, max_message_bytes: Option<usize>) -> Self {
-        let routing_affinity = inner.routing_affinity().cloned();
-        let (tx_command, mut rx_command) = mpsc::channel::<WsCommand>(32);
-        let (tx_message, rx_message) = mpsc::unbounded_channel::<Result<Message, WsError>>();
+/// Drives the socket while waiting for commands and while flushing their frames.
+struct WsPump<S> {
+    socket: S,
+    messages: mpsc::UnboundedSender<Result<Message, WsError>>,
+    read_budget: Option<usize>,
+    queued_pongs: usize,
+}
 
-        let pump_task = tokio::spawn(async move {
-            let mut inner = inner;
-            loop {
-                tokio::select! {
-                    command = rx_command.recv() => {
-                        let Some(command) = command else {
-                            break;
-                        };
-                        match command {
-                            WsCommand::Send { request, tx_result } => {
-                                let send = send_message(&mut inner, Message::Text(request.text));
-                                // Tungstenite traces frame payloads from inside this future.
-                                let result = if request.private {
-                                    send.with_subscriber(tracing::Dispatch::none()).await
-                                } else {
-                                    send.await
-                                };
-                                let should_break = result.is_err();
-                                let _ = tx_result.send(result);
-                                if should_break {
-                                    break;
-                                }
-                            }
+impl<S> WsPump<S>
+where
+    S: Stream<Item = Result<Message, WsError>> + Sink<Message, Error = WsError> + Unpin,
+{
+    fn new(socket: S, messages: mpsc::UnboundedSender<Result<Message, WsError>>) -> Self {
+        Self {
+            socket,
+            messages,
+            read_budget: None,
+            queued_pongs: 0,
+        }
+    }
+
+    fn poll_incoming(
+        &mut self,
+        cx: &mut Context<'_>,
+        recovering: bool,
+    ) -> Poll<Result<(), WsError>> {
+        if self.queued_pongs != 0 && !recovering && self.socket.poll_flush_unpin(cx)?.is_ready() {
+            self.queued_pongs = 0;
+        }
+        for _ in 0..RECEIVE_BATCH_SIZE {
+            if self.read_budget == Some(0) {
+                return Poll::Ready(Ok(()));
+            }
+            if !recovering && self.queued_pongs >= RECEIVE_BATCH_SIZE {
+                return Poll::Pending;
+            }
+            let next = self.socket.poll_next_unpin(cx);
+            if recovering && next.is_pending() {
+                return Poll::Ready(Ok(()));
+            }
+            let Some(message) = ready!(next).transpose()? else {
+                return Poll::Ready(Err(WsError::ConnectionClosed));
+            };
+            if let Some(budget) = &mut self.read_budget
+                && (recovering || !matches!(message, Message::Ping(_) | Message::Pong(_)))
+            {
+                *budget = budget.saturating_sub(message.len() + std::mem::size_of::<Message>());
+            }
+            match message {
+                Message::Ping(_) => {
+                    // Queue the automatic Pong before starting the next data frame.
+                    match self.socket.poll_flush_unpin(cx) {
+                        Poll::Ready(Ok(())) => self.queued_pongs = 0,
+                        Poll::Ready(Err(error))
+                            if !recovering
+                                || codex_websocket_client::network_policy_denial(&error)
+                                    .is_some() =>
+                        {
+                            return Poll::Ready(Err(error));
                         }
+                        Poll::Pending | Poll::Ready(Err(_)) => self.queued_pongs += 1,
                     }
-                    message = inner.next() => {
-                        let Some(message) = message else {
-                            break;
-                        };
-                        match message {
-                            Ok(Message::Ping(payload)) => {
-                                if let Err(err) = inner.send(Message::Pong(payload)).await {
-                                    let _ = tx_message.send(Err(err));
-                                    break;
-                                }
-                            }
-                            Ok(Message::Pong(_)) => {}
-                            Ok(message @ (Message::Text(_)
-                            | Message::Binary(_)
-                            | Message::Close(_)
-                            | Message::Frame(_))) => {
-                                let is_close = matches!(message, Message::Close(_));
-                                if tx_message.send(Ok(message)).is_err() {
-                                    break;
-                                }
-                                if is_close {
-                                    break;
-                                }
-                            }
-                            Err(err) => {
-                                let _ = tx_message.send(Err(err));
-                                break;
-                            }
-                        }
+                }
+                Message::Pong(_) => {}
+                Message::Text(_) | Message::Binary(_) | Message::Close(_) | Message::Frame(_) => {
+                    let closed = matches!(message, Message::Close(_));
+                    if self.messages.send(Ok(message)).is_err() || closed {
+                        return Poll::Ready(Err(WsError::ConnectionClosed));
                     }
                 }
             }
-        });
+        }
+        // The last read was ready, so arrange another poll after the batch.
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
+
+    async fn drive<T>(
+        &mut self,
+        mut operation: impl FnMut(&mut S, &mut Context<'_>) -> Poll<Result<T, WsError>>,
+    ) -> Result<T, WsError> {
+        let mut first = self.read_budget.is_some();
+        poll_fn(|cx| {
+            // Read before starting a frame. Once blocked, give the write the first
+            // use of the task's cooperative budget on each wake.
+            let read_first = std::mem::take(&mut first);
+            if read_first {
+                let _ = self.poll_incoming(cx, /*recovering*/ false)?;
+            }
+            let result = operation(&mut self.socket, cx);
+            if !read_first && result.is_pending() {
+                let _ = self.poll_incoming(cx, /*recovering*/ false)?;
+            }
+            result
+        })
+        .await
+    }
+
+    async fn recover(&mut self, error: WsError, deadline: Instant) -> WsError {
+        if matches!(error, WsError::ConnectionClosed)
+            || codex_websocket_client::network_policy_denial(&error).is_some()
+        {
+            return error;
+        }
+        // Drain immediately readable replies until the socket would block.
+        let replies = poll_fn(|cx| self.poll_incoming(cx, /*recovering*/ true));
+        if let Ok(Err(read_error)) = tokio::time::timeout_at(deadline, replies).await
+            && codex_websocket_client::network_policy_denial(&read_error).is_some()
+        {
+            return read_error;
+        }
+        error
+    }
+
+    async fn send_frames(&mut self, text: Utf8Bytes, deadline: Instant) -> WsSendOutcome {
+        // Limit how far we read ahead of the response consumer during a send.
+        self.read_budget = Some(UPLOAD_READ_AHEAD_BYTES);
+        let mut started = false;
+        for frame in request_frames(text) {
+            let mut frame = Some(frame);
+            let write = self.drive(|socket, cx| {
+                if frame.is_some() {
+                    ready!(socket.poll_ready_unpin(cx))?;
+                }
+                if let Some(frame) = frame.take() {
+                    // Even an I/O failure can follow a partially written frame header.
+                    let result = socket.start_send_unpin(frame);
+                    started |= matches!(result, Ok(()) | Err(WsError::Io(_)));
+                    result?;
+                }
+                socket.poll_flush_unpin(cx)
+            });
+            let error = match tokio::time::timeout_at(deadline, write).await {
+                Ok(Ok(())) => continue,
+                Ok(Err(error)) if started => {
+                    map_ws_stream_error(self.recover(error, deadline).await)
+                }
+                Ok(Err(error)) => map_ws_stream_error(error),
+                Err(_) => ApiError::Stream("idle timeout sending websocket request".into()),
+            };
+            return if started {
+                WsSendOutcome::Interrupted(error)
+            } else {
+                WsSendOutcome::NotStarted(error)
+            };
+        }
+        self.read_budget = None;
+        WsSendOutcome::Flushed
+    }
+
+    async fn run(mut self, mut commands: mpsc::Receiver<WsCommand>) {
+        loop {
+            let command = self.drive(|_, cx| commands.poll_recv(cx).map(Ok)).await;
+            let WsCommand {
+                request,
+                deadline,
+                tx_result,
+            } = match command {
+                Ok(Some(command)) => command,
+                Ok(None) | Err(WsError::ConnectionClosed) => break,
+                Err(error) => {
+                    let _ = self.messages.send(Err(error));
+                    break;
+                }
+            };
+            let send = self.send_frames(request.text, deadline);
+            // Tungstenite traces frame payloads from inside this future.
+            let outcome = if request.private {
+                send.with_subscriber(tracing::Dispatch::none()).await
+            } else {
+                send.await
+            };
+            let flushed = matches!(outcome, WsSendOutcome::Flushed);
+            let _ = tx_result.send(outcome);
+            if !flushed {
+                break;
+            }
+        }
+    }
+}
+
+impl WsStream {
+    fn new(
+        inner: WebSocketConnection,
+        max_message_bytes: Option<usize>,
+        handshake_models_etag: Option<String>,
+    ) -> Self {
+        let routing_affinity = inner.routing_affinity().cloned();
+        let mut stream = Self::with_socket(inner, max_message_bytes, routing_affinity);
+        stream.handshake_models_etag = handshake_models_etag;
+        stream
+    }
+
+    fn with_socket(
+        socket: impl Stream<Item = Result<Message, WsError>>
+        + Sink<Message, Error = WsError>
+        + Send
+        + Unpin
+        + 'static,
+        max_message_bytes: Option<usize>,
+        routing_affinity: Option<codex_http_client::ChatGptRoutingAffinity>,
+    ) -> Self {
+        let (tx_command, rx_command) = mpsc::channel::<WsCommand>(32);
+        let (tx_message, rx_message) = mpsc::unbounded_channel();
+
+        let pump_task = tokio::spawn(WsPump::new(socket, tx_message).run(rx_command));
 
         Self {
             max_message_bytes,
             routing_affinity,
+            handshake_models_etag: None,
             tx_command,
             rx_message,
             pump_task,
         }
     }
 
-    async fn request(
+    /// Queue a write with a deadline.
+    async fn queue_request(
         &mut self,
-        make_command: impl FnOnce(oneshot::Sender<Result<(), WsError>>) -> WsCommand,
-    ) -> Result<(), WsError> {
-        let (tx_result, rx_result) = oneshot::channel();
-        if self.tx_command.send(make_command(tx_result)).await.is_ok()
-            && let Ok(result) = rx_result.await
+        request: WsRequestText,
+        idle_timeout: Duration,
+    ) -> Result<oneshot::Receiver<WsSendOutcome>, ApiError> {
+        if self
+            .max_message_bytes
+            .is_some_and(|limit| request.text.len() > limit)
         {
-            return result;
+            return Err(ApiError::WebsocketMessageTooLarge);
         }
-        while let Some(message) = self.rx_message.recv().await {
-            message?;
-        }
-        Err(WsError::ConnectionClosed)
+        let deadline = tokio::time::sleep(idle_timeout).deadline();
+        let (tx_result, rx_result) = oneshot::channel();
+        let _ = self
+            .tx_command
+            .send(WsCommand {
+                request,
+                deadline,
+                tx_result,
+            })
+            .await;
+        Ok(rx_result)
     }
 
-    async fn send(&mut self, request: WsRequestText) -> Result<(), WsError> {
-        self.request(|tx_result| WsCommand::Send { request, tx_result })
-            .await
+    async fn send_create(
+        &mut self,
+        request: WsRequestText,
+        idle_timeout: Duration,
+        telemetry: Option<&dyn WebsocketTelemetry>,
+        connection_reused: bool,
+    ) -> Result<WsSendOutcome, ApiError> {
+        let start = Instant::now();
+        let mut send = self.queue_request(request, idle_timeout).await?;
+        let result = match WsSendOutcome::receive(&mut send).await {
+            Ok(WsSendOutcome::NotStarted(mut error)) => {
+                // Replies preceding the create are stale. Recover any idle transport error.
+                while let Some(message) = self.next().await {
+                    if let Err(idle_error) = message {
+                        error = map_ws_stream_error(idle_error);
+                        break;
+                    }
+                }
+                Err(error)
+            }
+            outcome => outcome,
+        };
+        if let Some(t) = telemetry {
+            let send_error = match &result {
+                Ok(WsSendOutcome::Flushed) => None,
+                Ok(WsSendOutcome::NotStarted(error) | WsSendOutcome::Interrupted(error))
+                | Err(error) => Some(error),
+            };
+            t.on_ws_request(start.elapsed(), send_error, connection_reused);
+        }
+        result
     }
 
     async fn next(&mut self) -> Option<Result<Message, WsError>> {
@@ -236,6 +448,7 @@ const THREAD_ID_CLIENT_METADATA_KEY: &str = "thread_id";
 const TURN_ID_CLIENT_METADATA_KEY: &str = "turn_id";
 const WS_STREAM_REQUEST_START_MS_CLIENT_METADATA_KEY: &str = "x-codex-ws-stream-request-start-ms";
 
+#[cfg_attr(test, derive(Default))]
 struct ResponsesWebsocketTimingLogContext {
     model: String,
     session_id: Option<String>,
@@ -357,8 +570,9 @@ impl ResponsesWebsocketConnection {
         let request_text = Utf8Bytes::from(serialize_websocket_request(&request)?);
         on_encoded(request_text.as_ref());
         let enriched = with_tool_results(request_text.as_str(), &ws_request.tool_results);
+        let private = enriched.is_some();
         let request_text = WsRequestText {
-            private: enriched.is_some(),
+            private,
             text: enriched.map(Utf8Bytes::from).unwrap_or(request_text),
         };
 
@@ -416,6 +630,14 @@ impl ResponsesWebsocketConnection {
                         .await;
                     return;
                 };
+                // Warmup drains events without updating the catalog. Preserve the handshake
+                // ETag until the first generation, and never replay it on a reused connection:
+                // later response metadata may advertise a newer catalog.
+                if !timing_log_context.warmup
+                    && let Some(etag) = ws_stream.handshake_models_etag.take()
+                {
+                    let _ = tx_event.send(Ok(ResponseEvent::ModelsEtag(etag))).await;
+                }
                 let mut completion = None;
                 let result = {
                     let response = run_websocket_response_stream(
@@ -690,6 +912,11 @@ async fn connect_websocket(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<usize>().ok());
     let reasoning_included = response.headers().contains_key(X_REASONING_INCLUDED_HEADER);
+    let models_etag = response
+        .headers()
+        .get(X_MODELS_ETAG_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(ToString::to_string);
     let server_model = response
         .headers()
         .get(OPENAI_MODEL_HEADER)
@@ -704,7 +931,7 @@ async fn connect_websocket(
         let _ = turn_state.set(header_value.to_string());
     }
     Ok((
-        WsStream::new(stream, max_message_bytes),
+        WsStream::new(stream, max_message_bytes, models_etag),
         response,
         reasoning_included,
         server_model,
@@ -876,14 +1103,14 @@ async fn run_websocket_response_stream(
         // No request reached the backend, so this socket is still reusable.
         return Ok(());
     }
-    send_websocket_request(
-        ws_stream,
-        request_text,
-        idle_timeout,
-        telemetry.as_ref(),
-        timing_log_context.connection_reused,
-    )
-    .await?;
+    let mut send_outcome = ws_stream
+        .send_create(
+            request_text,
+            idle_timeout,
+            telemetry.as_deref(),
+            timing_log_context.connection_reused,
+        )
+        .await?;
 
     // A response owns its interrupt, and create must be sent before interrupt.
     let mut interrupt_request = interrupt.clone().fuse();
@@ -897,27 +1124,31 @@ async fn run_websocket_response_stream(
             response = tokio::time::timeout(idle_timeout, ws_stream.next()) => {
                 response.map_err(|_| ApiError::Stream("idle timeout waiting for websocket".into()))
             }
-            request = &mut interrupt_request, if response_id.is_some() => {
-                interruption = Some(request);
-                send_websocket_request(
-                    ws_stream,
-                    WsRequestText {
-                        text: serde_json::json!({
-                            "type": "response.interrupt",
-                            "response_id": response_id,
-                            "mode": "discard_partial_items",
-                        }).to_string().into(),
-                        private: false,
-                    },
-                    idle_timeout,
-                    /*telemetry*/ None,
-                    timing_log_context.connection_reused,
-                )
-                .await?;
-                awaiting_interrupt_ack = matches!(request, ResponseInterrupt::Cancel { .. });
+            request = &mut interrupt_request, if response_id.is_some() && matches!(send_outcome, WsSendOutcome::Flushed) => {
+                let command = WsRequestText {
+                    text: serde_json::json!({
+                        "type": "response.interrupt",
+                        "response_id": response_id,
+                        "mode": "discard_partial_items",
+                    }).to_string().into(),
+                    private: false,
+                };
+                let mut send = ws_stream.queue_request(command, idle_timeout).await?;
+                send_outcome = WsSendOutcome::receive(&mut send).await?;
+                if !matches!(send_outcome, WsSendOutcome::NotStarted(_)) {
+                    interruption = Some(request);
+                    awaiting_interrupt_ack = matches!(request, ResponseInterrupt::Cancel { .. });
+                }
                 continue;
             }
         };
+        // A failed send retires the pump. Process replies until its queue runs dry.
+        if matches!(response, Ok(None))
+            && let WsSendOutcome::NotStarted(error) | WsSendOutcome::Interrupted(error) =
+                send_outcome
+        {
+            return Err(error);
+        }
         let poll_duration = poll_start.elapsed();
         if let Some(telemetry) = &telemetry
             && is_websocket_receive_failure(&response)
@@ -1057,22 +1288,7 @@ async fn run_websocket_response_stream(
                         return Err(error.into_api_error());
                     }
                 }
-                if completion.is_some() {
-                    if awaiting_interrupt_ack {
-                        continue;
-                    }
-                    if matches!(
-                        interrupt.clone().now_or_never(),
-                        Some(ResponseInterrupt::Cancel { .. })
-                    ) {
-                        break;
-                    }
-                    // Ordinary responses deliver completion before releasing the socket.
-                    // Preserve it if cancellation wins while delivery is backpressured.
-                    let permit = tx_event.reserve().await;
-                    if let (Ok(permit), Some(event)) = (permit, completion.take()) {
-                        permit.send(Ok(event));
-                    }
+                if completion.is_some() && !awaiting_interrupt_ack {
                     break;
                 }
             }
@@ -1092,6 +1308,19 @@ async fn run_websocket_response_stream(
         }
     }
 
+    send_outcome.into_result()?;
+    if matches!(
+        interrupt.clone().now_or_never(),
+        Some(ResponseInterrupt::Cancel { .. })
+    ) {
+        return Ok(());
+    }
+    // Ordinary responses deliver completion before releasing the socket.
+    // Preserve it if cancellation wins while delivery is backpressured.
+    let permit = tx_event.reserve().await;
+    if let (Ok(permit), Some(event)) = (permit, completion.take()) {
+        permit.send(Ok(event));
+    }
     Ok(())
 }
 
@@ -1137,42 +1366,14 @@ fn safety_buffering_for_event(
     event.safety_buffering(treatment)
 }
 
-async fn send_websocket_request(
-    ws_stream: &mut WsStream,
-    request_text: WsRequestText,
-    idle_timeout: Duration,
-    telemetry: Option<&Arc<dyn WebsocketTelemetry>>,
-    connection_reused: bool,
-) -> Result<(), ApiError> {
-    if ws_stream
-        .max_message_bytes
-        .is_some_and(|limit| request_text.text.len() > limit)
-    {
-        return Err(ApiError::WebsocketMessageTooLarge);
-    }
-    let request_start = Instant::now();
-    let result = tokio::time::timeout(idle_timeout, ws_stream.send(request_text))
-        .await
-        .map_err(|_| ApiError::Stream("idle timeout sending websocket request".into()))
-        .and_then(|result| result.map_err(map_ws_stream_error));
-
-    if let Some(t) = telemetry.as_ref() {
-        t.on_ws_request(
-            request_start.elapsed(),
-            result.as_ref().err(),
-            connection_reused,
-        );
-    }
-
-    result?;
-
-    Ok(())
-}
-
 fn serialize_websocket_request(request: &ResponsesWsRequest<'_>) -> Result<String, ApiError> {
     serde_json::to_string(request)
         .map_err(|err| ApiError::Stream(format!("failed to encode websocket request: {err}")))
 }
+
+#[cfg(test)]
+#[path = "responses_websocket_upload_tests.rs"]
+mod upload_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1280,38 +1481,6 @@ mod tests {
             expected_country.as_ref()
         );
         assert_eq!(wire_payload, expected_payload);
-    }
-
-    #[tokio::test]
-    async fn large_turn_is_one_text_message_in_bounded_frames() {
-        const MIB: usize = 1024 * 1024;
-        let (tx, mut frames) = futures::channel::mpsc::unbounded();
-        let mut socket = tx.sink_map_err(|_| WsError::ConnectionClosed);
-
-        let at_limit = Message::text("a".repeat(MIB));
-        send_message(&mut socket, at_limit.clone()).await.unwrap();
-        assert_eq!(frames.next().await, Some(at_limit));
-
-        let mut text = "a".repeat(MIB - 1);
-        text.push('🌱');
-        text.push_str(&"b".repeat(MIB));
-        send_message(&mut socket, Message::text(text.clone()))
-            .await
-            .unwrap();
-        drop(socket);
-        for (i, expected) in text.as_bytes().chunks(MIB).enumerate() {
-            let Some(Message::Frame(frame)) = frames.next().await else {
-                panic!("expected a data frame");
-            };
-            let opcode = if i == 0 { Data::Text } else { Data::Continue };
-            assert_eq!(
-                frame.header().opcode,
-                tokio_tungstenite::tungstenite::protocol::frame::coding::OpCode::Data(opcode)
-            );
-            assert_eq!(frame.header().is_final, (i + 1) * MIB >= text.len());
-            assert_eq!(frame.payload(), expected);
-        }
-        assert!(frames.next().await.is_none());
     }
 
     #[test]

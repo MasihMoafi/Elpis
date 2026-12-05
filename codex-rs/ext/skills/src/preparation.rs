@@ -82,6 +82,7 @@ async fn discover_executor_catalog(
         .await
 }
 
+#[tracing::instrument(name = "skills.host.discover_catalog", skip_all)]
 async fn discover_host_catalog(
     providers: &SkillProviders,
     input: &StepPreparationInput<'_>,
@@ -89,7 +90,7 @@ async fn discover_host_catalog(
 ) -> Option<SkillCatalog> {
     let host_snapshot = HostSkillsSnapshot::for_step(input.step_store, input.turn_store)
         .filter(|_| providers.has_host_provider())?;
-    if !config.include_instructions && !config.shadow_selection_enabled {
+    if !config.include_instructions {
         return Some(SkillCatalog::default());
     }
     Some(

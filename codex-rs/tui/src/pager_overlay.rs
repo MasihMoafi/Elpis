@@ -57,7 +57,7 @@ pub(crate) enum Overlay {
 }
 
 impl Overlay {
-    /// Use for input routing. Only the coding transcript should receive live thread history.
+    /// The transcript currently receiving input, if any.
     pub(crate) fn input_transcript(&self) -> Option<&TranscriptOverlay> {
         match self {
             Self::Transcript(view) => Some(view),
@@ -70,12 +70,13 @@ impl Overlay {
         keymap: PagerKeymap,
         copy_on_select: bool,
         mouse_scroll_speed: f64,
+        bidi_layout: bool,
     ) -> Self {
         let mut overlay = TranscriptOverlay::new(cells, keymap);
+        overlay.view.bidi_layout = bidi_layout;
         overlay.view.copy_on_select = copy_on_select;
         overlay.view.mouse_scroll_speed = mouse_scroll_speed;
         overlay.view.mouse_wheel_acceleration = true;
-        overlay.view.primary_selection = crate::clipboard_copy::primary::available();
         Self::Transcript(overlay)
     }
 

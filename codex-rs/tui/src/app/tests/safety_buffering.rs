@@ -103,8 +103,7 @@ fn submit_prompt(app: &mut App, prompt: &str) {
 
 fn drain_active_thread_events(app: &mut App) {
     while let Some(event) = app
-        .active_thread_rx
-        .as_mut()
+        .active_thread_rx_mut()
         .and_then(|receiver| receiver.try_recv().ok())
     {
         app.handle_thread_event_now(event);
@@ -140,7 +139,7 @@ async fn next_turn_started(
     }
 }
 
-pub(super) async fn wait_for_turn_completed(
+pub(in crate::app) async fn wait_for_turn_completed(
     app: &mut App,
     app_server: &mut AppServerSession,
     thread_id: ThreadId,
@@ -853,6 +852,8 @@ goals = true
                 .cloned()
                 .map(Into::into)
                 .collect(),
+            // This scenario switches the thread to OpenAI before retrying.
+            Some("openai".to_string()),
         ));
     }
     app.config.model_catalog = Some(model_catalog);

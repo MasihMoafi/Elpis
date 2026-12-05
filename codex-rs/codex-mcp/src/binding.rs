@@ -1,11 +1,5 @@
 //! Immutable MCP catalog and execution handles.
 
-#[path = "model_search.rs"]
-mod model_search;
-pub use model_search::SEARCH_CONNECTOR;
-pub use model_search::SearchDiscovery;
-pub use model_search::is_model_search_tool;
-
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
@@ -369,6 +363,7 @@ impl PreparedMcpCall {
             env_http_headers,
             bearer_token_env_var: None,
             http_headers_helper: None,
+            http_headers_helper_env_vars: None,
         } = &config.transport
         else {
             return false;

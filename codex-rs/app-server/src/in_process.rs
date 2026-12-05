@@ -81,7 +81,6 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::Result;
 use codex_app_server_protocol::ServerNotification;
-use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_arg0::Arg0DispatchPaths;
 use codex_config::CloudConfigBundleLoader;
@@ -182,19 +181,7 @@ pub struct InProcessStartArgs {
     pub channel_capacity: usize,
 }
 
-/// Event emitted from the app-server to the in-process client.
-///
-/// [`Lagged`](Self::Lagged) is a transport health marker, not an application
-/// event — it signals that the consumer fell behind and some events were dropped.
-#[derive(Debug, Clone)]
-pub enum InProcessServerEvent {
-    /// Server request that requires client response/rejection.
-    ServerRequest(Box<ServerRequest>),
-    /// App-server notification directed to the embedded client.
-    ServerNotification(Box<ServerNotification>),
-    /// Indicates one or more events were dropped due to backpressure.
-    Lagged { skipped: usize },
-}
+pub use codex_app_server_remote_client::InProcessServerEvent;
 
 /// Internal message sent from [`InProcessClientHandle`] methods to the runtime task.
 ///
@@ -542,6 +529,20 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
     .await?;
     let channel_capacity = args.channel_capacity.max(1);
     let installation_id = resolve_installation_id(&args.config.codex_home).await?;
+    let statsig = args
+        .config
+        .start_statsig(
+            match &args.session_source {
+                SessionSource::Cli => codex_core::statsig::StatsigSurface::Cli,
+                SessionSource::Exec => codex_core::statsig::StatsigSurface::Exec,
+                _ => codex_core::statsig::StatsigSurface::AppServer,
+            },
+            codex_core::statsig::HostIdentity::ServingAccount {
+                auth: Arc::clone(&auth_manager),
+                default_analytics_enabled: true,
+            },
+        )
+        .await;
     let (client_tx, mut client_rx) = mpsc::channel::<InProcessClientMessage>(channel_capacity);
     let (event_tx, event_rx) = mpsc::channel::<InProcessServerEvent>(channel_capacity);
     let thread_permissions_reader = ThreadPermissionsReader::default();
@@ -944,6 +945,7 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
         }
 
         analytics_events_flush_client.flush().await;
+        codex_core::statsig::StatsigRuntime::finish(statsig).await;
 
         if let Some(done_tx) = shutdown_ack {
             let _ = done_tx.send(());

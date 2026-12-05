@@ -6,7 +6,6 @@ use crate::state::ActiveTurn;
 use codex_features::Feature;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
-use codex_protocol::protocol::MultiAgentVersion;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -25,9 +24,10 @@ impl Drop for SamplingInterrupt {
 
 impl SamplingInterrupt {
     pub(crate) fn enabled(turn: &TurnContext) -> bool {
-        turn.config.multi_agent_v2.interrupt_at_item_boundary
-            && turn.multi_agent_version == MultiAgentVersion::V2
-            && turn.parent_thread_id.is_some()
+        turn.multi_agent_version == codex_protocol::protocol::MultiAgentVersion::V3
+            || turn.config.multi_agent_v2.interrupt_at_item_boundary
+                && turn.multi_agent_version.uses_v2_runtime()
+                && turn.parent_thread_id.is_some()
     }
 
     pub(crate) async fn register(
@@ -75,9 +75,15 @@ impl SamplingInterrupt {
             .is_some_and(Self::is_requested)
     }
 
-    pub(super) async fn request(session: &Arc<Session>) {
+    pub(super) async fn request(
+        session: &Arc<Session>,
+        slot_reply: Option<tokio::sync::oneshot::Sender<Arc<super::worker_stop::WorkerSlots>>>,
+    ) {
         let action = {
             let active = session.active_turn.lock().await;
+            if let Some(reply) = slot_reply {
+                let _ = reply.send(session.worker_slots());
+            }
             if let Some(ActiveTurn {
                 sampling_interrupt: Some(interrupt),
                 task,

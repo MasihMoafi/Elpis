@@ -48,6 +48,69 @@ pub(crate) async fn list_live_models(
         .map_err(|err| err.to_string())
 }
 
+#[derive(Default)]
+pub(super) struct StartupModels {
+    pub(super) provider: Option<String>,
+    pub(super) models: Vec<ModelPreset>,
+}
+
+pub(super) async fn startup_list(
+    mode: ThreadParamsMode,
+    handle: AppServerRequestHandle,
+    request_id: RequestId,
+    server_version: Option<&str>,
+) -> Result<StartupModels, TypedRequestError> {
+    if mode == ThreadParamsMode::Cloud {
+        // Cloud supplies the model on activation. Discover choices on picker demand.
+        return Ok(StartupModels::default());
+    }
+    // Bind the list to the ID from this bootstrap, even if the default changes mid-request.
+    if let Some(provider) = startup_catalog_provider(&handle, server_version).await {
+        match list(
+            mode,
+            handle.clone(),
+            request_id.clone(),
+            Some(provider.clone()),
+        )
+        .await
+        {
+            Ok(models) => {
+                return Ok(StartupModels {
+                    provider: Some(provider),
+                    models,
+                });
+            }
+            Err(TypedRequestError::Server { source, .. }) if source.code == -32602 => {}
+            Err(err) => return Err(err),
+        }
+    }
+    let models = list(mode, handle, request_id, /*model_provider*/ None).await?;
+    Ok(StartupModels {
+        provider: None,
+        models,
+    })
+}
+
+async fn startup_catalog_provider(
+    handle: &AppServerRequestHandle,
+    server_version: Option<&str>,
+) -> Option<String> {
+    // Older remote servers (including local daemons) silently ignore modelProvider.
+    // Even 0.168 supports modelProvider/list without supporting the selector.
+    let version = semver::Version::parse(server_version?).ok()?;
+    if version < semver::Version::new(0, 169, 0) {
+        return None;
+    }
+    let page = tokio::time::timeout(
+        std::time::Duration::from_secs(/*secs*/ 2),
+        crate::app::provider::rpc::list_providers(handle),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    Some(page.default_provider_id)
+}
+
 impl AppServerSession {
     pub(crate) fn set_available_models(&mut self, models: Vec<ModelPreset>) {
         if let Some(default) = models
@@ -60,20 +123,27 @@ impl AppServerSession {
         self.available_models = models;
     }
 
-    pub(crate) fn fetch_models(&self, request_id: Uuid, app_event_tx: AppEventSender) {
+    pub(crate) fn fetch_models(
+        &self,
+        request_id: Uuid,
+        provider: Option<&str>,
+        app_event_tx: AppEventSender,
+    ) {
         let mode = self.thread_params_mode;
         let request_handle = self.request_handle();
+        let model_provider = provider.map(str::to_owned);
         tokio::spawn(async move {
             let result = if mode == ThreadParamsMode::Cloud {
                 list(
                     mode,
                     request_handle,
                     RequestId::String(format!("model-list-{request_id}")),
+                    /*model_provider*/ None,
                 )
                 .await
                 .map_err(|err| err.to_string())
             } else {
-                list_live_models(request_handle, request_id, /*model_provider*/ None).await
+                list_live_models(request_handle, request_id, model_provider).await
             };
             app_event_tx.send(AppEvent::ModelsLoaded { request_id, result });
         });
@@ -102,10 +172,11 @@ impl AppServerSession {
     }
 }
 
-pub(super) async fn list(
+async fn list(
     mode: ThreadParamsMode,
     request_handle: AppServerRequestHandle,
     request_id: RequestId,
+    model_provider: Option<String>,
 ) -> Result<Vec<ModelPreset>, TypedRequestError> {
     let response: ModelListResponse = match request_handle
         .request_typed(ClientRequest::ModelList {
@@ -115,7 +186,7 @@ pub(super) async fn list(
                 limit: None,
                 include_hidden: Some(true),
                 refresh: None,
-                model_provider: None,
+                model_provider,
             },
         })
         .await

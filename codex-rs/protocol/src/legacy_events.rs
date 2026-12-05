@@ -145,6 +145,7 @@ impl AgentMessageItem {
                 texts.collect(),
                 Some(crate::protocol::TargetedAnswerModeration {
                     item_id: self.id.clone(),
+                    prompt_wellbeing_results: decision.prompt_wellbeing_results.clone(),
                     moderated: decision.moderated,
                     display: decision.display.clone(),
                 }),
@@ -199,7 +200,7 @@ impl ReasoningItem {
 }
 
 impl CommandExecutionItem {
-    pub(crate) fn as_legacy_begin_event(&self, turn_id: String, started_at_ms: i64) -> EventMsg {
+    pub fn as_legacy_begin_event(&self, turn_id: String, started_at_ms: i64) -> EventMsg {
         EventMsg::ExecCommandBegin(ExecCommandBeginEvent {
             call_id: self.id.clone(),
             plugin_id: self.plugin_id.clone(),
@@ -487,6 +488,7 @@ impl ImageGenerationItem {
             saved_path: self.saved_path.clone(),
             input_images: Vec::new(),
             generation_id: None,
+            image_metadata: Default::default(),
         })
     }
 }

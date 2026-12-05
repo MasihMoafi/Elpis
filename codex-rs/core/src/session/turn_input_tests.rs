@@ -238,7 +238,7 @@ async fn start_only_rejects_active_turn_without_injecting() {
         submission
     );
     assert_eq!(
-        Vec::<TurnInput>::new(),
+        Vec::<InputQueueEntry>::new(),
         session
             .input_queue
             .get_pending_input(&session.active_turn)
@@ -325,7 +325,7 @@ async fn recovery_rejects_active_turn_without_injecting_or_applying_settings() {
             .get_pending_input(&session.active_turn)
             .await
             .0,
-        Vec::<TurnInput>::new()
+        Vec::<InputQueueEntry>::new()
     );
 
     session.abort_all_tasks(TurnAbortReason::Interrupted).await;
@@ -399,7 +399,7 @@ async fn start_only_rejects_current_plan_before_validating_settings() {
     assert_eq!(session.thread_settings_snapshot().await, desired_settings);
     assert!(session.active_turn.lock().await.is_none());
     assert_eq!(
-        Vec::<TurnInput>::new(),
+        Vec::<InputQueueEntry>::new(),
         session
             .input_queue
             .get_pending_input(&session.active_turn)
@@ -635,7 +635,7 @@ async fn automatic_admission_rechecks_plan_mode_without_committing_sparse_settin
     // rejection and its positive control inspect MCP's dirty state.
     let _mcp_refresh = session
         .mcp_refresh
-        .acquire()
+        .acquire("test")
         .await
         .expect("acquire MCP refresh gate");
     session.mcp_refresh.take_pending();
@@ -673,7 +673,7 @@ async fn automatic_admission_rechecks_plan_mode_without_committing_sparse_settin
             .get_pending_input(&session.active_turn)
             .await
             .0,
-        Vec::<TurnInput>::new()
+        Vec::<InputQueueEntry>::new()
     );
 
     // The rejected candidate is valid and would have real runtime effects if
@@ -756,7 +756,6 @@ async fn admission_revalidates_constraints_before_committing(kind: TurnStartKind
             misalignment: None,
             message: expected_message,
             codex_error_info: Some(CodexErrorInfo::BadRequest),
-            rejected_audio_file_ids: Vec::new(),
         }]
     );
     assert_eq!(session.thread_settings_snapshot().await, desired_settings);
@@ -767,7 +766,7 @@ async fn admission_revalidates_constraints_before_committing(kind: TurnStartKind
             .get_pending_input(&session.active_turn)
             .await
             .0,
-        Vec::<TurnInput>::new()
+        Vec::<InputQueueEntry>::new()
     );
 }
 
@@ -1130,7 +1129,10 @@ async fn steer_preserves_request_origin(
         .input_queue
         .get_pending_input(&session.active_turn)
         .await
-        .0;
+        .0
+        .into_iter()
+        .map(|entry| entry.input)
+        .collect::<Vec<_>>();
     assert_eq!(
         pending,
         vec![TurnInput::UserInput {
@@ -1215,7 +1217,7 @@ async fn scored_prompt_keeps_its_submission_item_id() {
             content,
             client_id,
             metadata,
-        } = input
+        } = input.input
         else {
             panic!("expected admitted user input");
         };

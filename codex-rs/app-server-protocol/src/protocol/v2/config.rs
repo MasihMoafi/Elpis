@@ -299,8 +299,6 @@ pub struct Config {
     pub forced_chatgpt_workspace_id: Option<ForcedChatgptWorkspaceIds>,
     pub forced_login_method: Option<ForcedLoginMethod>,
     pub web_search: Option<WebSearchMode>,
-    /// Effective tools.client_search_provider hint. Model-selected providers take precedence.
-    pub client_search_provider: Option<codex_protocol::openai_models::WebSearchProvider>,
     pub tools: Option<ToolsV2>,
     pub instructions: Option<String>,
     pub developer_instructions: Option<String>,
@@ -740,6 +738,14 @@ pub struct ConfiguredHookMatcherGroup {
     pub hooks: Vec<ConfiguredHookHandler>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase", export_to = "v2/")]
+pub enum ConfiguredHookFailurePolicy {
+    Continue,
+    Block,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(tag = "type")]
 #[ts(tag = "type", export_to = "v2/")]
@@ -758,6 +764,9 @@ pub enum ConfiguredHookHandler {
         #[serde(rename = "statusMessage")]
         #[ts(rename = "statusMessage")]
         status_message: Option<String>,
+        #[serde(rename = "onFailure")]
+        #[ts(rename = "onFailure")]
+        on_failure: Option<ConfiguredHookFailurePolicy>,
         /// Approximate token threshold for spilling this hook's `additionalContext` to disk.
         /// `null` uses 2,500 tokens; `0` disables spilling for this hook. The threshold is
         /// evaluated against the original context; a spilled preview also includes recovery
@@ -778,6 +787,18 @@ pub enum ConfiguredHookHandler {
         #[serde(rename = "statusMessage")]
         #[ts(rename = "statusMessage")]
         status_message: Option<String>,
+        #[serde(rename = "onFailure")]
+        #[ts(rename = "onFailure")]
+        on_failure: Option<ConfiguredHookFailurePolicy>,
+        /// Approximate token threshold for spilling plaintext `additionalContext` to disk.
+        /// Defaults to 2,500. For MCP hooks, `0` and values above 10,000
+        /// trigger a warning and use 10,000. Command hooks can disable spilling
+        /// with `0` or set a higher threshold. The MCP ceiling mirrors the
+        /// current default tool-output budget and may change in the future.
+        /// Encrypted hook output has a separate byte limit.
+        #[serde(rename = "additionalContextLimit")]
+        #[ts(rename = "additionalContextLimit")]
+        additional_context_limit: Option<usize>,
     },
     #[serde(rename = "prompt")]
     #[ts(rename = "prompt")]

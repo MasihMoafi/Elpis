@@ -22,6 +22,7 @@ pub(crate) struct ActivationKeyGuard {
     key: KeyBinding,
     block_until: Instant,
     legacy_repeat_fallback: bool,
+    ignore_paired_release: bool,
     active: bool,
 }
 
@@ -31,8 +32,26 @@ impl ActivationKeyGuard {
             key,
             block_until: now.checked_add(INITIAL_GUARD).unwrap_or(now),
             legacy_repeat_fallback: !reported_repeats_only,
+            ignore_paired_release: false,
             active: true,
         }
+    }
+
+    /// Protect a task action from autorepeat delivered as plain presses. Some keyboard
+    /// settings delay the first repeat a full second, so leave room for delivery latency.
+    /// Subsequent repeats extend the window. A physical release or distinct press ends it.
+    pub(crate) fn for_task_action(key: KeyBinding, now: Instant) -> Self {
+        Self {
+            block_until: now + Duration::from_millis(1_250),
+            ignore_paired_release:
+                crate::terminal_capabilities::keyboard_modes::activation_release_may_be_paired(),
+            ..Self::new_at(key, now, /*reported_repeats_only*/ false)
+        }
+    }
+
+    pub(crate) fn extend_for_protected_view(&mut self, now: Instant) {
+        self.legacy_repeat_fallback = true;
+        self.block_until = self.block_until.max(now + INITIAL_GUARD);
     }
 
     pub(crate) fn consume(&mut self, key: KeyBinding, kind: KeyEventKind) -> bool {
@@ -46,7 +65,7 @@ impl ActivationKeyGuard {
 
         if self.key.is_same_physical_key(key) {
             if kind == KeyEventKind::Release {
-                self.active = false;
+                self.active = self.ignore_paired_release;
                 return true;
             }
             // Without the legacy fallback, only a reported Repeat is treated as held.

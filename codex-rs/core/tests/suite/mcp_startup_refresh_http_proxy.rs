@@ -131,6 +131,7 @@ async fn local_mcp_startup_and_refresh_use_configured_http_client() -> Result<()
                         )])),
                         env_http_headers: None,
                         http_headers_helper: None,
+                        http_headers_helper_env_vars: None,
                     },
                     environment_id: DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
                     enabled: true,
@@ -377,6 +378,7 @@ async fn skill_mcp_dependency_oauth_uses_configured_http_client() -> Result<()> 
         windows_sandbox_type: fixture.config.permissions.windows_sandbox_type,
         use_legacy_landlock: fixture.config.features.use_legacy_landlock(),
         exec_policy: None,
+        plugins: Default::default(),
         mcp_policy: Some(EnvironmentMcpPolicy {
             servers: Some(BTreeMap::from([(
                 SERVER_NAME.to_string(),

@@ -3,6 +3,7 @@ use crate::agent::LocalAgentControl;
 use codex_mcp::McpServerKey;
 use codex_protocol::ContextWindowId;
 use codex_protocol::RequestCountry;
+use codex_thread_context_ids_test_support::thread_context_ids;
 use codex_thread_store::ThreadPersistenceMetadata;
 #[path = "compaction_replay_tests.rs"]
 mod compaction_replay_tests;
@@ -51,10 +52,8 @@ use crate::shell_snapshot::ShellSnapshot;
 use crate::test_support::models_manager_with_provider;
 use crate::tools::format_exec_output_str;
 use crate::tools::registry::ToolRegistry;
-use codex_analytics::CompactionImplementation;
 use codex_analytics::CompactionPhase;
 use codex_analytics::CompactionReason;
-use codex_analytics::CompactionTrigger;
 use codex_config::ConfigLayerStack;
 use codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID;
 use codex_config::LoaderOverrides;
@@ -132,7 +131,6 @@ use tracing::Span;
 
 use crate::connectors::AppInfo;
 use crate::responses_metadata::CodexResponsesRequestKind;
-use crate::responses_metadata::CompactionTurnMetadata;
 use crate::rollout::recorder::RolloutRecorder;
 use crate::session::Submission;
 use crate::state::ActiveTurn;
@@ -177,9 +175,6 @@ use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
 use codex_protocol::items::HookPromptFragment;
 use codex_protocol::items::build_hook_prompt_message;
-use codex_protocol::mcp::McpAttribution;
-use codex_protocol::mcp::McpAttributionSource;
-use codex_protocol::mcp::McpAttributionStatus;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;
@@ -304,7 +299,9 @@ impl StepContext {
         });
         settings.service_tier = turn.config.service_tier.clone();
         Arc::new(Self {
+            active_collaboration_mode: settings.active_collaboration_mode(/*previous*/ None),
             sampled_through_sequence: None,
+            worker_self_stop: None,
             turn_cancellation: tokio_util::sync::CancellationToken::new(),
             preempt: turn
                 .config
@@ -327,6 +324,8 @@ impl StepContext {
             environments,
             executor_hook_sources: Vec::new(),
             serving_assessment: None,
+            guardian_probe: None,
+            hook_rewrote_input: false,
             extension_data: Arc::new(codex_extension_api::ExtensionData::new(turn.sub_id.clone())),
             mcp: Arc::new(codex_mcp::McpBinding::empty(mcp_config_for_test(
                 &turn.config,
@@ -871,7 +870,7 @@ fn test_model_client_session() -> crate::client::ModelClientSession {
         ),
         AgentIdentityAuthPolicy::JwtOnly,
         thread_id,
-        codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
+        thread_context_ids(),
         codex_protocol::protocol::SessionSource::Exec,
         "test_originator".to_string(),
         /*model_verbosity*/ None,
@@ -1367,7 +1366,7 @@ network.transparent_tcp = true
         let prepared = proxy
             .proxy()
             .prepare_for_optional_environment(HashMap::new(), /*environment_id*/ None)?;
-        assert_eq!(prepared.sandbox_context.transparent_tcp, capture);
+        assert_eq!(prepared.sandbox_context.portable.transparent_tcp, capture);
     }
     Ok(())
 }
@@ -1844,6 +1843,50 @@ async fn reload_user_config_layer_updates_base_and_selected_profile_layers() {
     );
 }
 
+#[test_case("startup", true; "sync and async hooks match")]
+#[test_case("resume", false; "only async hook matches")]
+#[tokio::test]
+async fn cancelled_turn_defers_only_blocking_session_start_hooks(
+    sync_matcher: &str,
+    deferred: bool,
+) -> anyhow::Result<()> {
+    let session = make_session_with_config(|config| {
+        config.bypass_hook_trust = true;
+        config.features.enable(Feature::CodexHooks).unwrap();
+        config.config_layer_stack = config
+            .config_layer_stack
+            .with_user_config(
+                &config.codex_home.join(CONFIG_TOML_FILE),
+                toml::from_str(&format!(
+                    r#"[[hooks.SessionStart]]
+matcher = "startup"
+hooks = [{{ type = "command", command = "echo async", async = true }}]
+
+[[hooks.SessionStart]]
+matcher = "{sync_matcher}"
+hooks = [{{ type = "command", command = "echo startup" }}]
+"#
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+    })
+    .await?;
+    let turn = session.new_default_turn().await;
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    cancellation.cancel();
+
+    assert_eq!(
+        crate::hook_runtime::run_pending_session_start_hooks(&session, &turn, &cancellation).await,
+        deferred
+    );
+    assert_eq!(
+        session.pending_session_start_source().await.is_some(),
+        deferred
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn reload_user_config_layer_refreshes_hooks() -> anyhow::Result<()> {
     let session = make_session_with_config(|config| {
@@ -1951,6 +1994,7 @@ async fn refresh_runtime_config_refreshes_hooks() -> anyhow::Result<()> {
                     timeout_sec: Some(600),
                     r#async: false,
                     status_message: None,
+                    on_failure: None,
                     additional_context_limit: None,
                 }],
             },
@@ -2182,7 +2226,7 @@ async fn subagent_switch_off_overrides_explicit_v2() {
         .unwrap();
     config.features.set_enabled(Feature::Collab, false).unwrap();
     assert_eq!(
-        config.multi_agent_version_override(),
+        config.multi_agent_version_override(Some(MultiAgentVersion::V2)),
         Some(MultiAgentVersion::Disabled)
     );
 }
@@ -2601,13 +2645,10 @@ async fn record_conversation_items_stamps_missing_turn_id_and_preserves_existing
 #[tokio::test]
 async fn record_response_item_and_emit_turn_item_emits_hook_prompt_lifecycle() {
     let (session, turn_context, rx) = make_session_and_context_with_rx().await;
-    let response_item = build_hook_prompt_message(
-        &[HookPromptFragment::from_single_hook(
-            "Retry with tests.",
-            "hook-run-1",
-        )],
-        &session.item_id_generator,
-    )
+    let response_item = build_hook_prompt_message(&[HookPromptFragment::from_single_hook(
+        "Retry with tests.",
+        "hook-run-1",
+    )])
     .expect("hook prompt message");
 
     session
@@ -2994,18 +3035,11 @@ async fn annotated_history_uses_explicit_model_without_a_step(
     session
         .record_annotated_conversation_items(&turn_context, &model_info, expected.clone())
         .await;
-    expected[0].metadata.get_or_insert_default().mcp_attribution = Some(
-        session
-            .services
-            .executed_tool_calls
-            .mcp_attribution_snapshot(),
-    );
     for (index, envelope) in expected.iter_mut().enumerate() {
         let metadata = envelope.metadata.get_or_insert_default();
         metadata.history_sequence = Some(index as u64 + 1);
         metadata.sampled_through_sequence = Some(0);
         metadata.history_truncation_token_limit = Some(expected_budget);
-        metadata.model_search_state = Some(codex_history::ModelSearchState::Unused);
         let (ResponseItem::FunctionCallOutput { output, .. }
         | ResponseItem::CustomToolCallOutput { output, .. }) = &mut envelope.item
         else {
@@ -3453,6 +3487,7 @@ fn latest_token_usage_record_stops_at_compaction_checkpoint() {
         session_id: SessionId::from(thread_id),
         root_turn_id: "turn-1".to_string(),
         response_id: "response-1".to_string(),
+        model: None,
         usage: TokenUsage::default(),
         turn_token_usage: TokenUsage::default(),
         thread_token_usage: TokenUsage::default(),
@@ -4153,6 +4188,7 @@ async fn start_new_context_window_persists_checkpoint_state(clear_tools: bool) {
         session_id: SessionId::from(thread_id),
         root_turn_id: "turn-1".to_string(),
         response_id: "response-1".to_string(),
+        model: None,
         usage: TokenUsage::default(),
         turn_token_usage: TokenUsage::default(),
         thread_token_usage: TokenUsage::default(),
@@ -4239,7 +4275,7 @@ async fn start_new_context_window_persists_checkpoint_state(clear_tools: bool) {
         | RolloutItem::SecurityRiskScore(_)
         | RolloutItem::TokenUsageRecord(_)
         | RolloutItem::RealtimeItem(_)
-        | RolloutItem::EventMsg(_) => None,
+        | RolloutItem::EventMsg { .. } => None,
     });
     let mut expected_history = live_history.annotated_items().to_vec();
     // Compaction's parallel metadata vector represents absent entries as default metadata.
@@ -4344,7 +4380,7 @@ async fn record_initial_history_assigns_and_persists_id_for_forked_response_item
         | RolloutItem::SecurityRiskScore(_)
         | RolloutItem::TokenUsageRecord(_)
         | RolloutItem::RealtimeItem(_)
-        | RolloutItem::EventMsg(_) => None,
+        | RolloutItem::EventMsg { .. } => None,
     });
     let persisted_item = persisted_item.expect("forked response item should be persisted");
     assert_eq!(
@@ -4581,68 +4617,7 @@ async fn record_initial_history_forked_hydrates_previous_turn_settings() {
 
 #[tokio::test]
 async fn set_rate_limits_retains_previous_credits() {
-    let codex_home = tempfile::tempdir().expect("create temp dir");
-    let config = build_test_config(codex_home.path()).await;
-    let config = Arc::new(config);
-    let model = get_model_offline_for_tests(config.model.as_deref());
-    let model_info =
-        construct_model_info_offline_for_tests(model.as_str(), &config.to_models_manager_config());
-    let reasoning_effort = config.model_reasoning_effort.clone();
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort,
-            developer_instructions: None,
-        },
-    };
-    let session_configuration = SessionConfiguration {
-        turn_extension_init: Default::default(),
-        provider: create_model_provider(config.model_provider.clone(), /*auth_manager*/ None),
-        environments: Vec::new(),
-        step_settings: Arc::new(StepSettings {
-            request_country: RequestCountry::default(),
-            collaboration_mode,
-            reasoning_summary: config.model_reasoning_summary,
-            service_tier: None,
-            personality: config.personality,
-            approval_policy: config.permissions.approval_policy.clone(),
-            approvals_reviewer: config.approvals_reviewer,
-        }),
-        model_info_overrides: config.to_models_manager_config().into(),
-        developer_instructions: config.developer_instructions.clone(),
-        base_instructions: config
-            .base_instructions
-            .clone()
-            .unwrap_or_else(|| render_model_instructions(&model_info)),
-        permission_profile_state: config.permissions.permission_profile_state().clone(),
-        allow_login_shell: config.permissions.allow_login_shell,
-        shell_environment_policy: config.permissions.shell_environment_policy.clone(),
-        windows_sandbox_level: WindowsSandboxLevel::from_config(&config),
-        windows_sandbox_type: config.permissions.windows_sandbox_type,
-        use_legacy_landlock: config.features.use_legacy_landlock(),
-        legacy_fallback_cwd: config.cwd.clone(),
-        runtime_workspace_roots: config.workspace_roots.clone(),
-        codex_home: config.codex_home.clone(),
-        thread_name: None,
-        disabled_plugin_ids: Vec::new(),
-        original_config_do_not_use: Arc::clone(&config),
-        metrics_service_name: None,
-        app_server_client_name: None,
-        app_server_client_version: None,
-        trusted_guardian_reviewer: false,
-        session_source: SessionSource::Exec,
-        root_capabilities_restricted: false,
-        history_mode: Default::default(),
-        forked_from_thread_id: None,
-        parent_thread_id: None,
-        thread_source: None,
-        originator: "test_originator".to_string(),
-        dynamic_tools: Arc::default(),
-        user_shell_override: None,
-    };
-
-    let mut state = SessionState::new(session_configuration);
+    let mut state = SessionState::new(make_session_configuration_for_tests().await);
     let initial = RateLimitSnapshot {
         limit_id: None,
         limit_name: None,
@@ -4706,68 +4681,7 @@ async fn set_rate_limits_retains_previous_credits() {
 
 #[tokio::test]
 async fn set_rate_limits_updates_plan_type_when_present() {
-    let codex_home = tempfile::tempdir().expect("create temp dir");
-    let config = build_test_config(codex_home.path()).await;
-    let config = Arc::new(config);
-    let model = get_model_offline_for_tests(config.model.as_deref());
-    let model_info =
-        construct_model_info_offline_for_tests(model.as_str(), &config.to_models_manager_config());
-    let reasoning_effort = config.model_reasoning_effort.clone();
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort,
-            developer_instructions: None,
-        },
-    };
-    let session_configuration = SessionConfiguration {
-        turn_extension_init: Default::default(),
-        provider: create_model_provider(config.model_provider.clone(), /*auth_manager*/ None),
-        environments: Vec::new(),
-        step_settings: Arc::new(StepSettings {
-            request_country: RequestCountry::default(),
-            collaboration_mode,
-            reasoning_summary: config.model_reasoning_summary,
-            service_tier: None,
-            personality: config.personality,
-            approval_policy: config.permissions.approval_policy.clone(),
-            approvals_reviewer: config.approvals_reviewer,
-        }),
-        model_info_overrides: config.to_models_manager_config().into(),
-        developer_instructions: config.developer_instructions.clone(),
-        base_instructions: config
-            .base_instructions
-            .clone()
-            .unwrap_or_else(|| render_model_instructions(&model_info)),
-        permission_profile_state: config.permissions.permission_profile_state().clone(),
-        allow_login_shell: config.permissions.allow_login_shell,
-        shell_environment_policy: config.permissions.shell_environment_policy.clone(),
-        windows_sandbox_level: WindowsSandboxLevel::from_config(&config),
-        windows_sandbox_type: config.permissions.windows_sandbox_type,
-        use_legacy_landlock: config.features.use_legacy_landlock(),
-        legacy_fallback_cwd: config.cwd.clone(),
-        runtime_workspace_roots: config.workspace_roots.clone(),
-        codex_home: config.codex_home.clone(),
-        thread_name: None,
-        disabled_plugin_ids: Vec::new(),
-        original_config_do_not_use: Arc::clone(&config),
-        metrics_service_name: None,
-        app_server_client_name: None,
-        app_server_client_version: None,
-        trusted_guardian_reviewer: false,
-        session_source: SessionSource::Exec,
-        root_capabilities_restricted: false,
-        history_mode: Default::default(),
-        forked_from_thread_id: None,
-        parent_thread_id: None,
-        thread_source: None,
-        originator: "test_originator".to_string(),
-        dynamic_tools: Arc::default(),
-        user_shell_override: None,
-    };
-
-    let mut state = SessionState::new(session_configuration);
+    let mut state = SessionState::new(make_session_configuration_for_tests().await);
     let initial = RateLimitSnapshot {
         limit_id: None,
         limit_name: None,
@@ -5067,6 +4981,7 @@ async fn open_thread_persistence(session: &mut Session) -> PathBuf {
             history_mode: Default::default(),
             subagent_history_start_ordinal: None,
             history_base: None,
+            inherited_history_visibility: Default::default(),
             initial_window_id: ContextWindowId::new_uuid_v7(),
             runtime_workspace_roots: None,
             metadata: ThreadPersistenceMetadata {
@@ -5090,7 +5005,7 @@ async fn open_thread_persistence(session: &mut Session) -> PathBuf {
         .expect("thread should have rollout path")
 }
 
-async fn attach_thread_persistence(session: &mut Session) -> PathBuf {
+pub(super) async fn attach_thread_persistence(session: &mut Session) -> PathBuf {
     let rollout_path = open_thread_persistence(session).await;
     session
         .ensure_rollout_materialized(PersistContext::Standard)
@@ -5357,6 +5272,7 @@ pub(crate) async fn make_session_configuration_for_tests() -> SessionConfigurati
             collaboration_mode,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
+            spawn_service_tier_override: None,
             personality: config.personality,
             approval_policy: config.permissions.approval_policy.clone(),
             approvals_reviewer: config.approvals_reviewer,
@@ -5378,6 +5294,7 @@ pub(crate) async fn make_session_configuration_for_tests() -> SessionConfigurati
         codex_home: config.codex_home.clone(),
         thread_name: None,
         disabled_plugin_ids: Vec::new(),
+        guardian_retention: config.guardian_retention_policy(),
         original_config_do_not_use: Arc::clone(&config),
         metrics_service_name: None,
         app_server_client_name: None,
@@ -5547,6 +5464,7 @@ async fn resolved_environments_for_configuration(
         ShellSnapshot::disabled(),
         TurnEnvironmentSnapshot::default(),
         /*non_blocking_snapshots*/ false,
+        /*executor_discovery*/ None,
     );
     turn_environments.update_selections(environment_selections);
     (environment_manager, turn_environments.snapshot().await)
@@ -6236,9 +6154,10 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
     let snapshots = items
         .into_iter()
         .filter_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
-                Some((event.thread_id, event.thread_settings))
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(event),
+                ..
+            } => Some((event.thread_id, event.thread_settings)),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -6250,105 +6169,6 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
             (Some(session.thread_id), restored),
         ]
     );
-}
-
-#[tokio::test]
-async fn mcp_attribution_checkpoints_cover_batch_prefixes_compaction_and_restore() {
-    let (mut session, turn_context) = make_session_and_context().await;
-    session.services.executed_tool_calls =
-        crate::state::ExecutedToolCalls::new(&turn_context.config.features, &InitialHistory::New);
-    let rollout_path = attach_thread_persistence(&mut session).await;
-    let source = McpAttributionSource {
-        connector_id: None,
-        plugin_id: None,
-        server_name: "example".to_string(),
-        tool_name: "search".to_string(),
-        first_turn_id: "turn_1".to_string(),
-    };
-    session
-        .services
-        .executed_tool_calls
-        .record_mcp_source(source.clone());
-    let expected = McpAttribution {
-        status: McpAttributionStatus::Complete,
-        error_reason: None,
-        sources: vec![source],
-    };
-    session
-        .record_annotated_conversation_items(
-            &turn_context,
-            turn_context.model_info(),
-            vec![
-                ResponseItemEnvelope::new(ResponseItem::FunctionCallOutput {
-                    id: None,
-                    call_id: Some("call_1".to_string()),
-                    name: None,
-                    namespace: None,
-                    output: FunctionCallOutputPayload::from_text("result".to_string()),
-                    internal_chat_message_metadata_passthrough: None,
-                }),
-                ResponseItemEnvelope::new(user_message("next turn")),
-            ],
-        )
-        .await;
-    let checkpoints = session
-        .clone_history()
-        .await
-        .annotated_items()
-        .iter()
-        .map(|envelope| {
-            envelope
-                .metadata
-                .as_ref()
-                .and_then(|metadata| metadata.mcp_attribution.clone())
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        checkpoints,
-        vec![Some(expected.clone()), Some(expected.clone())]
-    );
-
-    let (window_number, window_ids) = session.advance_auto_compact_window().await;
-    session
-        .replace_compacted_history(
-            vec![ResponseItemEnvelope::new(user_message("compacted history"))],
-            turn_context.to_turn_context_item(),
-            WorldStateSnapshot::default(),
-            /*rejected_audio_file_ids*/ Default::default(),
-            CompactedHistoryMetadata {
-                input_goal_ids: Default::default(),
-                message: "summary".to_string(),
-                window_number,
-                window_ids,
-                compaction_response_id: None,
-                compaction_model_hash: None,
-                reviewer_compaction_hash: None,
-            },
-        )
-        .await;
-    session
-        .flush_rollout()
-        .await
-        .expect("flush compacted history");
-
-    let (items, _, _) = RolloutRecorder::load_rollout_items(&rollout_path)
-        .await
-        .expect("read compacted history");
-    let checkpoint = items.iter().rev().find_map(|item| match item {
-        RolloutItem::Compacted(compacted) => compacted
-            .replacement_history
-            .as_ref()?
-            .iter()
-            .rev()
-            .find_map(|envelope| envelope.metadata.as_ref()?.mcp_attribution.as_ref()),
-        _ => None,
-    });
-    assert_eq!(checkpoint, Some(&expected));
-    let restored = crate::state::ExecutedToolCalls::new(
-        &turn_context.config.features,
-        &InitialHistory::Forked(items),
-    );
-    assert_eq!(restored.mcp_attribution_snapshot(), expected);
 }
 
 #[test_case(None; "idle")]
@@ -6559,7 +6379,10 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
         RolloutItem::Compacted(compacted),
         RolloutItem::WorldState(saved_world_state),
         RolloutItem::TurnContext(saved_turn_context),
-        RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(saved_settings)),
+        RolloutItem::EventMsg {
+            event: EventMsg::ThreadSettingsApplied(saved_settings),
+            ..
+        },
     ] = compaction_items.as_slice()
     else {
         panic!("unexpected compaction records: {compaction_items:#?}");
@@ -6982,51 +6805,6 @@ pub(crate) async fn build_world_state_from_turn_context(
 }
 
 #[tokio::test]
-async fn response_metadata_builders_capture_fresh_mcp_attribution() {
-    let (mut session, turn_context) = make_session_and_context().await;
-    session.services.executed_tool_calls =
-        crate::state::ExecutedToolCalls::new(&turn_context.config.features, &InitialHistory::New);
-    let turn_context = Arc::new(turn_context);
-    let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let before = session
-        .responses_metadata(&step_context, CodexResponsesRequestKind::Turn)
-        .await;
-    let source = McpAttributionSource {
-        connector_id: None,
-        plugin_id: None,
-        server_name: "example".to_string(),
-        tool_name: "search".to_string(),
-        first_turn_id: turn_context.sub_id.clone(),
-    };
-    session
-        .services
-        .executed_tool_calls
-        .record_mcp_source(source.clone());
-    let after = session
-        .responses_metadata(&step_context, CodexResponsesRequestKind::Turn)
-        .await;
-    let compaction = session
-        .compaction_responses_metadata(
-            &step_context,
-            CompactionTurnMetadata::new(
-                CompactionTrigger::Auto,
-                CompactionReason::ContextLimit,
-                CompactionImplementation::Responses,
-                CompactionPhase::MidTurn,
-            ),
-        )
-        .await;
-    let expected = Some(McpAttribution {
-        status: McpAttributionStatus::Complete,
-        error_reason: None,
-        sources: vec![source],
-    });
-    assert_eq!(before.mcp_attribution, Some(McpAttribution::default()));
-    assert_eq!(after.mcp_attribution, expected);
-    assert_eq!(compaction.mcp_attribution, expected);
-}
-
-#[tokio::test]
 async fn responses_metadata_uses_selected_harness_analytics_client() {
     for enabled in [true, false] {
         let (mut session, mut turn_context) = make_session_and_context().await;
@@ -7058,7 +6836,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         config.model_provider.clone(),
     );
     let agent_control = LocalAgentControl::default();
-    let item_id_generator = Session::new_item_id_generator();
+    let context_ids = thread_context_ids();
     let exec_policy = Arc::new(ExecPolicyManager::default());
     let (agent_status_tx, _agent_status_rx) = watch::channel(AgentStatus::PendingInit);
     let model = get_model_offline_for_tests(config.model.as_deref());
@@ -7086,6 +6864,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
             collaboration_mode,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
+            spawn_service_tier_override: None,
             personality: config.personality,
             approval_policy: config.permissions.approval_policy.clone(),
             approvals_reviewer: config.approvals_reviewer,
@@ -7107,6 +6886,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         codex_home: config.codex_home.clone(),
         thread_name: None,
         disabled_plugin_ids: Vec::new(),
+        guardian_retention: config.guardian_retention_policy(),
         original_config_do_not_use: Arc::clone(&config),
         metrics_service_name: None,
         app_server_client_name: None,
@@ -7133,8 +6913,10 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
     state.history = ContextManager::for_session(
         session_configuration.root_capabilities_restricted,
         &config.features,
+        config.guardian_reuses_parent_compaction(),
         config.guardian_context_budgeting(),
-        Arc::clone(&item_id_generator),
+        context_ids.clone(),
+        /*retention*/ None,
     );
     let (environment_manager, resolved_environments) =
         resolved_environments_for_configuration(&session_configuration, &default_environments)
@@ -7150,6 +6932,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         ShellSnapshot::disabled(),
         resolved_environments,
         /*non_blocking_snapshots*/ false,
+        /*executor_discovery*/ None,
     ));
     turn_environments.activate_configured(tx_event.clone());
     let environment = Arc::clone(
@@ -7254,7 +7037,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
             ),
             AgentIdentityAuthPolicy::JwtOnly,
             thread_id,
-            Arc::clone(&item_id_generator),
+            context_ids.clone(),
             session_configuration.session_source.clone(),
             session_configuration.originator.clone(),
             config.model_verbosity,
@@ -7286,16 +7069,18 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
 
     let session = Session {
         thread_id,
-        item_id_generator,
+        context_ids,
         agent_runtime: crate::agent::host::AgentRuntimeServices::Controller,
         outcome_reporting: None,
+        command_approval_publications: tokio_util::task::TaskTracker::new(),
+        preserve_review_writes: false,
         installation_id: "11111111-1111-4111-8111-111111111111".to_string(),
         tx_event,
         parent_observer_event_tx: OnceLock::new(),
         agent_status: agent_status_tx,
         state: Mutex::new(state),
         initial_context_publication: Semaphore::new(/*permits*/ 1),
-        thread_settings_persistence: Semaphore::new(/*permits*/ 1),
+        thread_settings_persistence: Arc::new(Semaphore::new(/*permits*/ 1)),
         code_mode_message_tasks: Default::default(),
         managed_network_proxy_refresh_lock: Semaphore::new(/*permits*/ 1),
         features: config.features.clone(),
@@ -7326,7 +7111,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         forked_from_ordinal_exclusive: None,
         next_internal_sub_id: AtomicU64::new(0),
     };
-    let per_turn_config = session.build_per_turn_config(
+    let per_turn_config = Session::build_per_turn_config(
         &session_configuration,
         resolved_turn_environments.local_selection(),
     );
@@ -7434,6 +7219,7 @@ async fn make_session_with_config_and_rx(
             collaboration_mode,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
+            spawn_service_tier_override: None,
             personality: config.personality,
             approval_policy: config.permissions.approval_policy.clone(),
             approvals_reviewer: config.approvals_reviewer,
@@ -7455,6 +7241,7 @@ async fn make_session_with_config_and_rx(
         codex_home: config.codex_home.clone(),
         thread_name: None,
         disabled_plugin_ids: Vec::new(),
+        guardian_retention: config.guardian_retention_policy(),
         original_config_do_not_use: Arc::clone(&config),
         metrics_service_name: None,
         app_server_client_name: None,
@@ -7522,6 +7309,7 @@ async fn make_session_with_config_and_rx(
             codex_thread_store::LocalThreadStoreConfig::from_config(config.as_ref()),
             /*state_db*/ None,
         )),
+        /*create_preparation*/ None,
         /*resume_preparation*/ None,
         codex_rollout_trace::ThreadTraceContext::disabled(),
         /*attestation_provider*/ None,
@@ -7574,6 +7362,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
             collaboration_mode,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
+            spawn_service_tier_override: None,
             personality: config.personality,
             approval_policy: config.permissions.approval_policy.clone(),
             approvals_reviewer: config.approvals_reviewer,
@@ -7595,6 +7384,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
         codex_home: config.codex_home.clone(),
         thread_name: None,
         disabled_plugin_ids: Vec::new(),
+        guardian_retention: config.guardian_retention_policy(),
         original_config_do_not_use: Arc::clone(&config),
         metrics_service_name: None,
         app_server_client_name: None,
@@ -7670,6 +7460,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
                 .expect("state db should initialize"),
             ),
         )),
+        /*create_preparation*/ None,
         /*resume_preparation*/ None,
         codex_rollout_trace::ThreadTraceContext::disabled(),
         /*attestation_provider*/ None,
@@ -8147,7 +7938,7 @@ async fn request_permissions_tool_resolves_legacy_paths_against_selected_environ
                 turn: turn_context,
                 cancellation_token: CancellationToken::new(),
                 tracker,
-                call_id,
+                call_id: call_id.into(),
                 tool_name: codex_tools::ToolName::plain("request_permissions"),
                 source: ToolCallSource::Direct,
                 native_call: None,
@@ -8233,7 +8024,7 @@ async fn request_permissions_tool_rejects_invalid_requests(
         turn: turn_context,
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
-        call_id: "call-1".to_string(),
+        call_id: "call-1".into(),
         tool_name: codex_tools::ToolName::plain("request_permissions"),
         source: ToolCallSource::Direct,
         native_call: None,
@@ -9017,6 +8808,7 @@ async fn shutdown_complete_does_not_append_to_thread_store_after_shutdown() {
             history_mode: Default::default(),
             subagent_history_start_ordinal: None,
             history_base: None,
+            inherited_history_visibility: Default::default(),
             initial_window_id: ContextWindowId::new_uuid_v7(),
             runtime_workspace_roots: None,
             metadata: ThreadPersistenceMetadata {
@@ -9156,6 +8948,7 @@ async fn submission_loop_channel_close_runs_full_thread_teardown() -> anyhow::Re
             history_mode: Default::default(),
             subagent_history_start_ordinal: None,
             history_base: None,
+            inherited_history_visibility: Default::default(),
             initial_window_id: ContextWindowId::new_uuid_v7(),
             runtime_workspace_roots: None,
             metadata: ThreadPersistenceMetadata {
@@ -9417,7 +9210,7 @@ where
         config.model_provider.clone(),
     );
     let agent_control = LocalAgentControl::default();
-    let item_id_generator = Session::new_item_id_generator();
+    let context_ids = thread_context_ids();
     let exec_policy = Arc::new(ExecPolicyManager::default());
     let (agent_status_tx, _agent_status_rx) = watch::channel(AgentStatus::PendingInit);
     let model = get_model_offline_for_tests(config.model.as_deref());
@@ -9445,6 +9238,7 @@ where
             collaboration_mode,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
+            spawn_service_tier_override: None,
             personality: config.personality,
             approval_policy: config.permissions.approval_policy.clone(),
             approvals_reviewer: config.approvals_reviewer,
@@ -9466,6 +9260,7 @@ where
         codex_home: config.codex_home.clone(),
         thread_name: None,
         disabled_plugin_ids: Vec::new(),
+        guardian_retention: config.guardian_retention_policy(),
         original_config_do_not_use: Arc::clone(&config),
         metrics_service_name: None,
         app_server_client_name: None,
@@ -9492,8 +9287,10 @@ where
     state.history = ContextManager::for_session(
         session_configuration.root_capabilities_restricted,
         &config.features,
+        config.guardian_reuses_parent_compaction(),
         config.guardian_context_budgeting(),
-        Arc::clone(&item_id_generator),
+        context_ids.clone(),
+        /*retention*/ None,
     );
     let (environment_manager, resolved_turn_environments) =
         resolved_environments_for_configuration(&session_configuration, &default_environments)
@@ -9508,6 +9305,7 @@ where
         ShellSnapshot::disabled(),
         resolved_turn_environments.clone(),
         /*non_blocking_snapshots*/ false,
+        /*executor_discovery*/ None,
     ));
     turn_environments.activate_configured(tx_event.clone());
     let environment = Arc::clone(
@@ -9612,7 +9410,7 @@ where
             ),
             AgentIdentityAuthPolicy::JwtOnly,
             thread_id,
-            Arc::clone(&item_id_generator),
+            context_ids.clone(),
             session_configuration.session_source.clone(),
             session_configuration.originator.clone(),
             config.model_verbosity,
@@ -9644,16 +9442,18 @@ where
 
     let session = Arc::new(Session {
         thread_id,
-        item_id_generator,
+        context_ids,
         agent_runtime: crate::agent::host::AgentRuntimeServices::Controller,
         outcome_reporting: None,
+        command_approval_publications: tokio_util::task::TaskTracker::new(),
+        preserve_review_writes: false,
         installation_id: "11111111-1111-4111-8111-111111111111".to_string(),
         tx_event,
         parent_observer_event_tx: OnceLock::new(),
         agent_status: agent_status_tx,
         state: Mutex::new(state),
         initial_context_publication: Semaphore::new(/*permits*/ 1),
-        thread_settings_persistence: Semaphore::new(/*permits*/ 1),
+        thread_settings_persistence: Arc::new(Semaphore::new(/*permits*/ 1)),
         code_mode_message_tasks: Default::default(),
         managed_network_proxy_refresh_lock: Semaphore::new(/*permits*/ 1),
         features: config.features.clone(),
@@ -9684,7 +9484,7 @@ where
         forked_from_ordinal_exclusive: None,
         next_internal_sub_id: AtomicU64::new(0),
     });
-    let per_turn_config = session.build_per_turn_config(
+    let per_turn_config = Session::build_per_turn_config(
         &session_configuration,
         resolved_turn_environments.local_selection(),
     );
@@ -9943,10 +9743,12 @@ async fn refresh_mcp_servers_uses_latest_state_for_existing_turns() {
         .mcp_runtime_for_step(
             &turn_context,
             &[],
+            /*captured_executor_discovery_v2*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
-        .await;
+        .await
+        .expect("prepare latest MCP state");
 
     let configured_servers = codex_mcp::configured_mcp_servers(new_step.mcp.config());
     assert_eq!(
@@ -11342,6 +11144,17 @@ async fn build_initial_context_omits_prompt_fragments_without_extension_state() 
     );
 }
 
+fn multi_agent_role_messages(items: &[ResponseItem]) -> Vec<Vec<&str>> {
+    developer_message_texts(items)
+        .into_iter()
+        .filter(|message| {
+            message
+                .iter()
+                .any(|text| MultiAgentRoleInstructions::matches_text(text))
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn build_initial_context_adds_multi_agent_v2_root_usage_hint_as_developer_message() {
     let (session, turn_context) =
@@ -11349,18 +11162,9 @@ async fn build_initial_context_adds_multi_agent_v2_root_usage_hint_as_developer_
 
     let initial_context = build_initial_context(&session, &turn_context).await;
 
-    let developer_messages = developer_message_texts(&initial_context);
-    assert!(
-        developer_messages
-            .iter()
-            .any(|message| message.as_slice() == ["Root guidance."]),
-        "expected standalone root usage hint developer message, got {developer_messages:?}"
-    );
-    assert!(
-        !developer_messages
-            .iter()
-            .any(|message| message.as_slice() == ["Subagent guidance."]),
-        "did not expect subagent usage hint for root thread, got {developer_messages:?}"
+    assert_eq!(
+        multi_agent_role_messages(&initial_context),
+        [["<multi_agent_role>Root guidance.</multi_agent_role>"]]
     );
 }
 
@@ -11400,17 +11204,9 @@ async fn build_initial_context_adds_multi_agent_v2_subagent_usage_hint_as_develo
             .contains("<context_window>\nAgent name: /root/worker\n")),
         "expected subagent context window to include its canonical name, got {developer_messages:?}"
     );
-    assert!(
-        developer_messages
-            .iter()
-            .any(|message| message.as_slice() == ["Subagent guidance."]),
-        "expected standalone subagent usage hint developer message, got {developer_messages:?}"
-    );
-    assert!(
-        !developer_messages
-            .iter()
-            .any(|message| message.as_slice() == ["Root guidance."]),
-        "did not expect root usage hint for subagent thread, got {developer_messages:?}"
+    assert_eq!(
+        multi_agent_role_messages(&initial_context),
+        [["<multi_agent_role>Subagent guidance.</multi_agent_role>"]]
     );
 }
 
@@ -11421,16 +11217,7 @@ async fn build_initial_context_omits_multi_agent_v2_usage_hints_when_feature_dis
 
     let initial_context = build_initial_context(&session, &turn_context).await;
 
-    let developer_messages = developer_message_texts(&initial_context);
-    assert!(
-        !developer_messages.iter().any(|message| {
-            matches!(
-                message.as_slice(),
-                ["Root guidance."] | ["Subagent guidance."]
-            )
-        }),
-        "did not expect multi-agent v2 usage hint developer messages, got {developer_messages:?}"
-    );
+    assert!(multi_agent_role_messages(&initial_context).is_empty());
 }
 
 #[tokio::test]
@@ -11448,19 +11235,7 @@ async fn build_initial_context_omits_multi_agent_v2_usage_hints_when_hint_is_emp
 
     let initial_context = build_initial_context(&session, &turn_context).await;
 
-    let developer_messages = developer_message_texts(&initial_context);
-    assert!(
-        !developer_messages.iter().any(|message| {
-            matches!(
-                message.as_slice(),
-                ["Root guidance."] | ["Subagent guidance."]
-            ) || message.iter().any(|text| {
-                text.contains("You are `/root`, the primary agent")
-                    || text.contains("You are an agent in a team of agents")
-            })
-        }),
-        "did not expect multi-agent v2 usage hint developer messages, got {developer_messages:?}"
-    );
+    assert!(multi_agent_role_messages(&initial_context).is_empty());
 }
 
 #[tokio::test]
@@ -11812,7 +11587,7 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
         model_info.context_window = None;
         model_info.max_context_window = None;
         let messages = model_info.model_messages.as_mut().unwrap();
-        messages.instructions_template = Some("A instructions".to_string());
+        messages.instructions_template = Some("A instructions".into());
     });
     session.state.lock().await.base_instructions_provenance =
         Some(codex_protocol::models::BaseInstructionsProvenance::Model {
@@ -11860,7 +11635,7 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
         .model_messages
         .as_mut()
         .unwrap()
-        .instructions_template = Some("B instructions".to_string());
+        .instructions_template = Some("B instructions".into());
     turn_context
         .next_step_settings
         .store(Arc::new(ResolvedStepSettings::new(
@@ -12152,6 +11927,7 @@ async fn attach_in_memory_thread_store(
             history_mode: Default::default(),
             subagent_history_start_ordinal: None,
             history_base: None,
+            inherited_history_visibility: Default::default(),
             initial_window_id: ContextWindowId::new_uuid_v7(),
             runtime_workspace_roots: None,
             metadata: ThreadPersistenceMetadata {
@@ -13177,7 +12953,7 @@ async fn abort_empty_active_turn_preserves_pending_input() {
         sess.input_queue
             .take_pending_input_for_turn_state(turn_state.as_ref())
             .await,
-        vec![TurnInput::ResponseItem(pending_item.into())]
+        vec![TurnInput::ResponseItem(pending_item.into()).into()]
     );
 }
 
@@ -13234,7 +13010,7 @@ async fn queue_only_mailbox_mail_waits_for_next_turn_after_answer_boundary() {
 
     assert_eq!(
         (sess.input_queue.get_pending_input(&sess.active_turn).await).0,
-        vec![TurnInput::InterAgentCommunication(communication.into())],
+        vec![TurnInput::InterAgentCommunication(communication.into()).into()],
     );
 }
 
@@ -13335,8 +13111,8 @@ async fn active_turn_keeps_first_root_when_mail_coalesces(inherited_root: Option
     assert_eq!(
         (sess.input_queue.get_pending_input(&sess.active_turn).await).0,
         vec![
-            TurnInput::InterAgentCommunication(first.into()),
-            TurnInput::InterAgentCommunication(second.into()),
+            TurnInput::InterAgentCommunication(first.into()).into(),
+            TurnInput::InterAgentCommunication(second.into()).into(),
         ]
     );
     assert_eq!(
@@ -13392,8 +13168,9 @@ async fn steered_input_reopens_mailbox_delivery_for_current_turn() {
                 },
                 content: vec![ResolvedUserInput::text("follow up".to_string())],
                 client_id: None,
-            },
-            TurnInput::InterAgentCommunication(communication.into()),
+            }
+            .into(),
+            TurnInput::InterAgentCommunication(communication.into()).into(),
         ],
     );
 }
@@ -13446,8 +13223,9 @@ async fn stale_defer_mailbox_delivery_does_not_override_steered_input() {
                 },
                 content: vec![ResolvedUserInput::text("follow up".to_string())],
                 client_id: None,
-            },
-            TurnInput::InterAgentCommunication(communication.into()),
+            }
+            .into(),
+            TurnInput::InterAgentCommunication(communication.into()).into(),
         ],
     );
 }
@@ -13508,7 +13286,7 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
     assert!(output.tool_future.is_some());
     assert_eq!(
         (sess.input_queue.get_pending_input(&sess.active_turn).await).0,
-        vec![TurnInput::InterAgentCommunication(communication.into())],
+        vec![TurnInput::InterAgentCommunication(communication.into()).into()],
     );
 }
 
@@ -13766,7 +13544,7 @@ async fn unified_exec_rejects_escalated_permissions_when_policy_not_on_request()
             step_context,
             cancellation_token: CancellationToken::new(),
             tracker: Arc::clone(&tracker),
-            call_id: "exec-call".to_string(),
+            call_id: "exec-call".into(),
             tool_name: codex_tools::ToolName::plain("exec_command"),
             source: crate::tools::context::ToolCallSource::Direct,
             native_call: None,
@@ -13990,4 +13768,14 @@ async fn rejected_mcp_refresh_then_corrected_user_config_blocks_ordinary_replace
             .is_some_and(|server| server.enabled),
         "rejection must not permit same-name ordinary-auth replacement in this session"
     );
+}
+
+impl TurnContext {
+    pub(crate) fn to_turn_context_item(&self) -> TurnContextItem {
+        self.context_item_with_mode(
+            self.initial_settings
+                .active_collaboration_mode(/*previous*/ None)
+                .map(|_| self.collaboration_mode()),
+        )
+    }
 }

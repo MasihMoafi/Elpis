@@ -137,19 +137,18 @@ async fn unavailable_thread_routes_local_and_recovery_commands() -> Result<()> {
         history.replace(&app.config.cwd.display().to_string(), "/project")
     );
 
-    // Elpis: /status is folded into /usage (R8), which opens the same card as an overlay.
+    // Elpis: /usage remains available when the thread is unavailable and opens the status report.
     app.chat_widget
         .restore_user_message_to_composer("/usage".into());
     app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(KeyCode::Enter.into()))
         .await?;
-    let mut card = None;
-    while let Ok(event) = events.try_recv() {
-        if let AppEvent::Elpis(crate::elpis_app_event::ElpisAppEvent::OpenUsage(cell)) = &event {
-            card = Some(lines_to_single_string(&cell.display_lines(/*width*/ 80)));
-        }
-    }
-    let card = card.expect("usage card");
-    assert!(card.contains("Model:"), "{card}");
+    assert_eq!(
+        drain_history(&mut app, &mut tui, &mut session, &mut events).await?,
+        history
+    );
+    assert!(render_bottom_popup(&app.chat_widget, /*width*/ 80).contains("Model:"));
+    app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(KeyCode::Esc.into()))
+        .await?;
     assert!(app.chat_widget.composer_is_empty());
     assert!(ops.try_recv().is_err());
 
@@ -227,6 +226,7 @@ async fn unavailable_thread_new_and_clear_start_a_writable_session() -> Result<(
                     thread_id: Some(id.to_string()),
                     name: "slow".into(),
                     status: McpServerStartupState::Starting,
+                    duration_ms: None,
                     error: None,
                     failure_reason: None,
                 }),

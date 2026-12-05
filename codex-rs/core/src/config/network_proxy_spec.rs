@@ -17,7 +17,9 @@ use codex_network_proxy::NetworkProxyConfig;
 use codex_network_proxy::NetworkProxyConstraints;
 use codex_network_proxy::NetworkProxyHandle;
 use codex_network_proxy::NetworkProxyState;
+use codex_network_proxy::apply_environment_policy;
 use codex_network_proxy::build_config_state;
+use codex_network_proxy::environment_policy_from_config;
 use codex_network_proxy::host_and_port_from_network_addr;
 #[cfg(any(target_os = "windows", test))]
 use codex_network_proxy::managed_proxy_ports;
@@ -26,6 +28,7 @@ use codex_network_proxy::validate_policy_against_constraints;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_utils_path_uri::Platform;
+use std::collections::HashSet;
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -267,7 +270,7 @@ impl NetworkProxySpec {
 
     /// Returns proxy activation and traffic policy without controller-owned runtime settings.
     pub fn environment_policy(&self) -> EnvironmentNetworkPolicy {
-        EnvironmentNetworkPolicy::from_config(&self.config, self.hard_deny_allowlist_misses)
+        environment_policy_from_config(&self.config, self.hard_deny_allowlist_misses)
     }
 
     pub(crate) fn for_environment(
@@ -319,7 +322,7 @@ impl NetworkProxySpec {
                 permission_profile,
             )?,
         };
-        policy.apply_to(&mut spec.config);
+        apply_environment_policy(policy, &mut spec.config);
         spec.config.allow_local_binding =
             Some(routed_binding.unwrap_or_default().resolve(&spec.config));
         let protected_denials = spec.config.denied_domains().unwrap_or_default();
@@ -605,7 +608,20 @@ impl NetworkProxySpec {
             .domains
             .as_ref()
             .and_then(codex_config::NetworkDomainPermissionsToml::denied_domains);
-        if let Some(managed_denied_domains) = managed_denied_domains {
+        if let Some(mut managed_denied_domains) = managed_denied_domains {
+            // The managed allowlist can contain a shadowed spelling of a denied
+            // selector. Explicitly deny that spelling for text-based executors.
+            let denied: HashSet<_> = managed_denied_domains
+                .iter()
+                .filter_map(|pattern| codex_network_proxy::canonical_deny_pattern(pattern).ok())
+                .collect();
+            for pattern in constraints.allowed_domains.iter().flatten() {
+                if codex_network_proxy::canonical_review_pattern(pattern)
+                    .is_ok_and(|selector| denied.contains(&selector))
+                {
+                    managed_denied_domains.push(pattern.clone());
+                }
+            }
             let effective_denied_domains = if denylist_expansion_enabled {
                 Self::merge_domain_lists(
                     managed_denied_domains.clone(),

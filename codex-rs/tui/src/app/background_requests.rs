@@ -884,6 +884,7 @@ pub(super) async fn fetch_all_mcp_server_statuses(
             .request_typed(ClientRequest::McpServerStatusList {
                 request_id,
                 params: ListMcpServerStatusParams {
+                    connector_id: None,
                     environment_id: None,
                     cursor: cursor.clone(),
                     limit: Some(100),
@@ -1398,47 +1399,6 @@ pub(super) fn build_feedback_params(
     }
 }
 
-/// Convert flat `McpServerStatus` responses into the per-server maps used by the
-/// in-process MCP subsystem (tools keyed as `mcp__{server}__{tool}`, plus
-/// per-server resource/template/auth maps). Test-only because the TUI
-/// renders directly from `McpServerStatus` rather than these maps.
-#[cfg(test)]
-pub(super) type McpInventoryMaps = (
-    HashMap<String, codex_protocol::mcp::Tool>,
-    HashMap<String, Vec<codex_protocol::mcp::Resource>>,
-    HashMap<String, Vec<codex_protocol::mcp::ResourceTemplate>>,
-    HashMap<String, McpAuthStatus>,
-);
-
-#[cfg(test)]
-pub(super) fn mcp_inventory_maps_from_statuses(statuses: Vec<McpServerStatus>) -> McpInventoryMaps {
-    let mut tools = HashMap::new();
-    let mut resources = HashMap::new();
-    let mut resource_templates = HashMap::new();
-    let mut auth_statuses = HashMap::new();
-
-    for status in statuses {
-        let server_name = status.name;
-        auth_statuses.insert(
-            server_name.clone(),
-            match status.auth_status {
-                codex_app_server_protocol::McpAuthStatus::Unknown => McpAuthStatus::Unknown,
-                codex_app_server_protocol::McpAuthStatus::Unsupported => McpAuthStatus::Unsupported,
-                codex_app_server_protocol::McpAuthStatus::NotLoggedIn => McpAuthStatus::NotLoggedIn,
-                codex_app_server_protocol::McpAuthStatus::BearerToken => McpAuthStatus::BearerToken,
-                codex_app_server_protocol::McpAuthStatus::OAuth => McpAuthStatus::OAuth,
-            },
-        );
-        resources.insert(server_name.clone(), status.resources);
-        resource_templates.insert(server_name.clone(), status.resource_templates);
-        for (tool_name, tool) in status.tools {
-            tools.insert(format!("mcp__{server_name}__{tool_name}"), tool);
-        }
-    }
-
-    (tools, resources, resource_templates, auth_statuses)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1448,6 +1408,7 @@ mod tests {
     use codex_app_server_protocol::ThreadUsage;
     use codex_config::types::AuthCredentialsStoreMode;
     use codex_protocol::mcp::Tool;
+    use codex_utils_absolute_path::AbsolutePathBuf;
     use pretty_assertions::assert_eq;
 
     #[tokio::test]
@@ -1601,6 +1562,155 @@ mod tests {
         assert_eq!(
             auth_statuses.get("disabled"),
             Some(&McpAuthStatus::Unsupported)
+        );
+    }
+
+    fn test_absolute_path(path: &str) -> AbsolutePathBuf {
+        AbsolutePathBuf::try_from(PathBuf::from(path)).expect("absolute test path")
+    }
+
+    #[test]
+    fn marketplace_add_source_for_request_resolves_relative_local_paths() {
+        let cwd = if cfg!(windows) {
+            PathBuf::from(r"C:\workspace\project")
+        } else {
+            PathBuf::from("/workspace/project")
+        };
+
+        let resolved = marketplace_add_source_for_request(&cwd, "./marketplace".to_string());
+        assert!(std::path::Path::new(&resolved).is_absolute());
+        assert_eq!(resolved, cwd.join("marketplace").display().to_string());
+        assert_eq!(
+            marketplace_add_source_for_request(&cwd, "./marketplace#main".to_string()),
+            format!("{}#main", cwd.join("marketplace").display())
+        );
+        assert_eq!(
+            marketplace_add_source_for_request(&cwd, "owner/repo".to_string()),
+            "owner/repo"
+        );
+        assert_eq!(
+            marketplace_add_source_for_request(&cwd, "~/marketplace".to_string()),
+            "~/marketplace"
+        );
+    }
+
+    #[test]
+    fn hide_cli_only_plugin_marketplaces_removes_openai_bundled() {
+        let mut response = PluginListResponse {
+            marketplaces: vec![
+                PluginMarketplaceEntry {
+                    name: "openai-bundled".to_string(),
+                    path: Some(test_absolute_path("/marketplaces/openai-bundled")),
+                    interface: None,
+                    plugins: Vec::new(),
+                },
+                PluginMarketplaceEntry {
+                    name: "openai-curated".to_string(),
+                    path: Some(test_absolute_path("/marketplaces/openai-curated")),
+                    interface: None,
+                    plugins: Vec::new(),
+                },
+            ],
+            marketplace_load_errors: Vec::new(),
+            featured_plugin_ids: Vec::new(),
+        };
+
+        hide_cli_only_plugin_marketplaces(&mut response);
+
+        assert_eq!(
+            response.marketplaces,
+            vec![PluginMarketplaceEntry {
+                name: "openai-curated".to_string(),
+                path: Some(test_absolute_path("/marketplaces/openai-curated")),
+                interface: None,
+                plugins: Vec::new(),
+            }]
+        );
+    }
+
+    #[test]
+    fn plugin_location_request_params_select_exactly_one_location() {
+        let local_path = test_absolute_path("/marketplaces/local");
+
+        assert_eq!(
+            PluginLocation::Local {
+                marketplace_path: local_path.clone()
+            }
+            .into_request_params(),
+            (Some(local_path), None)
+        );
+        assert_eq!(
+            PluginLocation::Remote {
+                marketplace_name: "workspace-directory".to_string()
+            }
+            .into_request_params(),
+            (None, Some("workspace-directory".to_string()))
+        );
+    }
+
+    #[test]
+    fn plugin_remote_section_error_message_adds_concrete_next_steps() {
+        let cases = [
+            (
+                "Workspace",
+                "chatgpt authentication required for remote plugin catalog",
+                "Sign in to ChatGPT, then try loading this section again",
+            ),
+            (
+                "OpenAI Curated",
+                "chatgpt authentication required for remote plugin catalog; api key auth is not supported",
+                "Sign in with ChatGPT auth; API key auth cannot load remote plugin catalogs",
+            ),
+            (
+                "Shared with me",
+                "remote plugin catalog request failed with status 404: missing",
+                "Check that you are signed in to the correct workspace and still have access",
+            ),
+            (
+                "Shared with me",
+                "workspace access mismatch",
+                "Switch to the matching workspace or ask the sharer for access",
+            ),
+            (
+                "Shared with me",
+                "old build fallback",
+                "Update Codex, then try opening the shared plugin again",
+            ),
+            (
+                "Shared with me",
+                "remote service unavailable",
+                "Try again later; local plugin functionality is still available",
+            ),
+            (
+                "Workspace",
+                "plugin disabled by admin",
+                "Ask a workspace admin to confirm plugin access",
+            ),
+            (
+                "Shared with me",
+                "plugin sharing is not enabled",
+                "Ask a workspace admin to enable Codex plugins or plugin sharing",
+            ),
+        ];
+
+        for (label, err, next_step) in cases {
+            assert_eq!(
+                plugin_remote_section_error_message(label, err),
+                format!("{err} {next_step}")
+            );
+        }
+    }
+
+    #[test]
+    fn plugin_sharing_disabled_remote_section_error_targets_shared_with_me() {
+        assert_eq!(
+            plugin_sharing_disabled_remote_section_error(),
+            PluginRemoteSectionError {
+                section_id: "shared-with-me".to_string(),
+                label: "Shared with me".to_string(),
+                message: "Enable plugin sharing for this Codex session to load shared plugins"
+                    .to_string(),
+            }
         );
     }
 

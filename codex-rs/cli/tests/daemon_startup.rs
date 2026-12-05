@@ -34,6 +34,18 @@ async fn agents_defers_launch_directory_trust_until_starting_a_task() -> Result<
 
 #[tokio::test]
 #[cfg(unix)]
+async fn agents_cancels_folder_consent_when_daemon_restarts() -> Result<()> {
+    daemon_startup("agents-trust-restart").await
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn startup_folder_consent_explains_connection_loss() -> Result<()> {
+    daemon_startup("startup-trust-restart").await
+}
+
+#[tokio::test]
+#[cfg(unix)]
 async fn discovered_managed_daemon_can_restart_with_auto_start_disabled() -> Result<()> {
     daemon_startup("discovered").await
 }
@@ -148,7 +160,7 @@ async fn restrictive_launcher_uses_embedded_if_daemon_cannot_start() -> Result<(
 
 #[tokio::test]
 #[cfg(unix)]
-async fn bedrock_onboarding_discovers_credentials_on_the_running_daemon() -> Result<()> {
+async fn bedrock_onboarding_starts_runtime_thread_with_running_daemon_credentials() -> Result<()> {
     daemon_startup("bedrock-running").await
 }
 
@@ -177,29 +189,45 @@ async fn daemon_startup(command: &str) -> Result<()> {
         "failed to prepare CLI test executable"
     );
     let bedrock_onboarding = matches!(command, "bedrock" | "bedrock-running");
+    let trust_restart = matches!(command, "agents-trust-restart" | "startup-trust-restart");
+    if trust_restart {
+        fs::create_dir(workspace_path.join(".codex"))?;
+        fs::write(
+            workspace_path.join(".codex/config.toml"),
+            "# project settings\n",
+        )?;
+    }
     fs::write(
         home.path().join("config.toml"),
         format!(
-            "model = \"gpt-5.6-terra\"\n\
+            "{}\n\
          cli_auth_credentials_store = \"file\"\n\
          suppress_unstable_features_warning = true\nanalytics.enabled = false\n\
          windows.sandbox = \"unelevated\"\n\
          tui.disable_paste_burst = true\n\
          {}\n\
          notice.model_migrations.\"gpt-5.6-terra\" = \"gpt-6-sol\"\n\
-         [projects.{}]\ntrust_level = \"{}\"\n",
+         [projects.{}]\n{}\n",
+            if command == "bedrock-running" {
+                // Let the first thread use the model from the selected provider's catalog.
+                "tui.status_line=[\"provider\"]"
+            } else {
+                "model = \"gpt-5.6-terra\""
+            },
             if command == "discovered" {
                 "tui.status_line=[\"model\",\"thread-id\",\"thread-name\"]\nfeatures.daemon_auto_start=false"
             } else if bedrock_onboarding {
-                "features.gcp_setup_wizard=false"
+                "features.gcp_setup_wizard=false\nfeatures.gateway_setup_wizard=false"
             } else {
                 ""
             },
             serde_json::to_string(&workspace_path)?,
-            if command == "agents-untrusted" {
-                "untrusted"
+            if trust_restart {
+                ""
+            } else if command == "agents-untrusted" {
+                "trust_level = \"untrusted\""
             } else {
-                "trusted"
+                "trust_level = \"trusted\""
             },
         ),
     )?;
@@ -245,6 +273,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
             | "bedrock-running"
             | "restrictive-job"
     ) || mismatch
+        || trust_restart
     {
         // A selected package with a stopped daemon avoids installing a release.
         let managed = home
@@ -282,6 +311,7 @@ async fn daemon_startup(command: &str) -> Result<()> {
                 env.insert("AWS_SHARED_CREDENTIALS_FILE".into(), "/dev/null".into());
                 env.remove("AWS_ACCESS_KEY_ID");
                 env.remove("AWS_SECRET_ACCESS_KEY");
+                env.insert("AWS_REGION".into(), "us-west-2".into());
                 env.insert("AWS_BEARER_TOKEN_BEDROCK".into(), "daemon-only-test-token".into());
             }
             let started = Command::new(&codex)
@@ -314,6 +344,15 @@ async fn daemon_startup(command: &str) -> Result<()> {
             steps.push_back(("GPT-5.6-Terra", b"/daemon\r"));
             steps.push_back(("Restartbackgroundserver", b"\x1b[F\r"));
             "Restartbackgroundserver?"
+        } else if trust_restart {
+            steps.push_back(("Trustandcontinue", b""));
+            if command == "agents-trust-restart" {
+                args.push("agents".into());
+                steps.push_front(("Notasksyet", b"n"));
+                "Notasksyet"
+            } else {
+                "RestartCodextocontinue."
+            }
         } else if command == "agents-untrusted" {
             args.push("agents".into());
             steps.push_back(("Notasksyet", b"n"));
@@ -364,9 +403,10 @@ async fn daemon_startup(command: &str) -> Result<()> {
             env.remove("AWS_BEARER_TOKEN_BEDROCK");
             steps.push_back(("UseanAPIkeyoranotherprovider", b"3"));
             steps.push_back(("UseAmazonBedrock", b"2"));
-            "Continuewithdetectedcredentials"
+            steps.push_back(("Continuewithdetectedcredentials", b"\r"));
+            "provider:amazon-bedrock-runtime"
         } else if bedrock_onboarding {
-            // With GCP disabled, only Bedrock makes the sign-in menu advertise another provider.
+            // Only Bedrock should make the sign-in menu advertise another provider in this test.
             "UseanAPIkeyoranotherprovider"
         } else {
             args.extend([command.into(), "--strict-config".into()]);
@@ -486,10 +526,10 @@ async fn daemon_startup(command: &str) -> Result<()> {
                     && text.contains(ready)
                 {
                     if command == "agents-untrusted" && *ready == "Notasksyet" {
-                        if !text.contains("enteropennnew") {
+                        initial_agents_screen = screen.screen().contents();
+                        if !initial_agents_screen.contains("n new") {
                             continue;
                         }
-                        initial_agents_screen = screen.screen().contents();
                     }
                     if command == "discovered" {
                         if *ready == "Restartbackgroundserver?" {
@@ -527,10 +567,26 @@ async fn daemon_startup(command: &str) -> Result<()> {
                             ensure!(settings["featureOverrides"]["auth_elicitation"].is_null());
                         }
                     }
-                    writer.send(input.to_vec()).await?;
+                    if trust_restart && *ready == "Trustandcontinue" {
+                        let restarted = tokio::process::Command::new(&codex)
+                            .env_clear()
+                            .envs(&env)
+                            .current_dir(&workspace_path)
+                            .args(["app-server", "daemon", "restart"])
+                            .kill_on_drop(true)
+                            .output()
+                            .await?;
+                        ensure!(restarted.status.success(), "{}", String::from_utf8_lossy(&restarted.stderr));
+                    } else {
+                        writer.send(input.to_vec()).await?;
+                    }
                     steps.pop_front();
                     output.clear();
                 } else if steps.is_empty() && text.contains(expected) {
+                    if trust_restart {
+                        let config = fs::read_to_string(home.path().join("config.toml"))?;
+                        ensure!(!config.contains("trust_level"), "restart must not grant trust");
+                    }
                     if command == "agents-untrusted" {
                         let transition = format!(
                             "{initial_agents_screen}\n\n--- Start a task ---\n\n{}",

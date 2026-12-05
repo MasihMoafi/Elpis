@@ -1,4 +1,4 @@
-//! Width-specific layouts retained only for recently displayed conversation entries.
+//! Width-specific layouts for the visible transcript and nearby history.
 //!
 //! Mutable cells refresh each frame, then share that frame's layout across measurement and paint.
 //! Stable cells also invalidate when animation ticks, syntax themes, or terminal colors change.
@@ -10,7 +10,9 @@ use std::sync::Weak;
 
 use super::*;
 
-const MAX_CACHED_ENTRIES: usize = 64;
+const MIN_ENTRY_LIMIT: usize = 64;
+// Bound the work of the linear lookup even for exceptionally tall viewports.
+const MAX_ENTRY_LIMIT: usize = 512;
 const MAX_CACHED_LAYOUT_BYTES: usize = 8 * 1024 * 1024;
 
 /// The selected activity presentation and any live content that follows it.
@@ -25,13 +27,14 @@ pub(super) fn activity_layout(
     mut lines: ActivityTranscriptLines,
     width: u16,
     expanded: bool,
+    bidi_layout: bool,
     shortcut: Option<ShortcutHint>,
 ) -> TextLayout {
     let has_details = !lines.activity.is_empty() && (expanded || lines.disclosure.is_some());
     let source_offset = (!lines.auxiliary.is_empty())
         .then(|| TextLayout::new(lines.activity.clone(), width).text().len());
     lines.activity.extend(lines.auxiliary);
-    let layout = TextLayout::new(lines.activity, width);
+    let layout = TextLayout::new(bidi::session_lines(lines.activity, bidi_layout), width);
     if !has_details {
         return layout;
     }
@@ -59,7 +62,7 @@ pub(super) fn activity_layout(
 }
 
 fn cell_content_layout(
-    cell: &dyn HistoryCell,
+    cell: &Arc<dyn HistoryCell>,
     width: u16,
     mode: HistoryRenderMode,
     presentation: CellPresentation,
@@ -78,13 +81,17 @@ fn cell_content_layout(
             },
             width,
             presentation.expanded,
+            presentation.bidi_layout,
             shortcut,
         )
     } else {
-        TextLayout::new(
-            crate::history_cell::fullscreen_session_lines(cell, width, presentation.detailed, mode),
+        let lines = crate::history_cell::fullscreen_session_lines(
+            cell.as_ref(),
             width,
-        )
+            presentation.detailed,
+            mode,
+        );
+        TextLayout::new(bidi::session_lines(lines, presentation.bidi_layout), width)
     };
     if let Some(protocol) = presentation.image_protocol
         && let Some(path) = cell.image_path()
@@ -112,7 +119,10 @@ fn is_rich_user_prompt(cell: &dyn HistoryCell, mode: HistoryRenderMode) -> bool 
 
 #[derive(Default)]
 pub(super) struct LayoutCache {
+    pub(super) images: markdown_images::MarkdownImages,
     entries: Vec<CachedLayout>,
+    viewport_height: u16,
+    document_resize_preview: bool,
     frame: u64,
     render_state: Option<RenderState>,
 }
@@ -143,6 +153,7 @@ pub(super) struct CellPresentation {
     shares_prompt_background: bool,
     turn_tip_space: bool,
     expanded: bool,
+    bidi_layout: bool,
     disclosure: bool,
     detailed: bool,
     image_protocol: Option<crate::pets::ImageProtocol>,
@@ -163,6 +174,7 @@ impl TranscriptView {
             self.disclosure.expanded.extend(ids);
         }
         CellPresentation {
+            bidi_layout: self.bidi_layout,
             summarized: false,
             separated: false,
             shares_prompt_background: false,
@@ -204,6 +216,8 @@ impl TranscriptView {
         if let Some(layout) = self
             .snapshot()
             .and_then(|snapshot| snapshot.pinned.get(&key))
+            // Refresh previews after selection releases the pinned text layout.
+            .filter(|layout| self.selection.is_some() || !layout.has_markdown_images)
         {
             return Some(Arc::clone(layout));
         }
@@ -297,7 +311,7 @@ impl TranscriptView {
                     self.cache
                         .has_visible_content(previous, width, previous_presentation, || {
                             cell_content_layout(
-                                previous.as_ref(),
+                                previous,
                                 width,
                                 mode,
                                 previous_presentation,
@@ -311,8 +325,7 @@ impl TranscriptView {
         presentation.shares_prompt_background = shares_prompt_background;
         presentation.turn_tip_space = self.turn_tip_key == Some(EntryKey::cell(cell));
         Some(self.cache.get(cell, width, presentation, || {
-            let mut layout =
-                cell_content_layout(cell.as_ref(), width, mode, presentation, shortcut);
+            let mut layout = cell_content_layout(cell, width, mode, presentation, shortcut);
             if shares_prompt_background {
                 layout = layout.without_leading_blank_row();
             }
@@ -325,6 +338,18 @@ impl TranscriptView {
 }
 
 impl LayoutCache {
+    pub(super) fn cell_size(&self) -> Option<(u32, u32)> {
+        self.render_state.as_ref().and_then(|state| state.cell_size)
+    }
+
+    pub(super) fn set_document_resize_preview(&mut self, active: bool) {
+        if self.document_resize_preview && !active {
+            // Markdown tables and other width-dependent content need an exact final layout.
+            self.clear();
+        }
+        self.document_resize_preview = active;
+    }
+
     pub(super) fn has_mutable_source(&self) -> bool {
         self.entries.iter().any(|entry| {
             entry
@@ -334,7 +359,9 @@ impl LayoutCache {
         })
     }
 
-    pub(super) fn begin_frame(&mut self) {
+    pub(super) fn begin_frame(&mut self, viewport_height: u16) {
+        self.viewport_height = viewport_height;
+        self.trim_to_viewport();
         self.frame = self.frame.wrapping_add(/*rhs*/ 1);
         let state = RenderState {
             theme: crate::render::highlight::syntax_theme_revision(),
@@ -348,6 +375,9 @@ impl LayoutCache {
             self.entries.clear();
             self.render_state = Some(state);
         }
+        if let Some(reply) = self.images.poll() {
+            self.entries.retain(|entry| !entry.source.ptr_eq(&reply));
+        }
     }
 
     pub(super) fn get(
@@ -357,24 +387,41 @@ impl LayoutCache {
         presentation: CellPresentation,
         render: impl FnOnce() -> TextLayout,
     ) -> Arc<TextLayout> {
+        // Transcript-only reasoning takes no rows in compact mode. A run of
+        // these entries should not displace layouts for the surrounding text.
+        if !presentation.detailed && crate::thread_transcript::is_hidden_activity_detail(cell) {
+            return Arc::new(TextLayout::new(Vec::new(), width));
+        }
         let source = Arc::downgrade(cell);
         let animation_tick = cell.transcript_animation_tick();
         if let Some(index) = self.entries.iter().position(|entry| {
-            entry.width == width
+            (entry.width == width || self.document_resize_preview)
                 && entry.presentation == presentation
                 && entry.source.ptr_eq(&source)
                 && (entry.rendered_frame == self.frame
                     || (cell.has_stable_transcript_height()
                         && entry.animation_tick == animation_tick))
         }) {
-            let layout = Arc::clone(&self.entries[index].layout);
+            let entry = &mut self.entries[index];
+            if entry.width != width {
+                // Keep the document's styled source and links while the divider moves.
+                entry.layout = Arc::new(entry.layout.rewrap(width));
+                entry.width = width;
+            }
+            let layout = Arc::clone(&entry.layout);
             if index + 1 != self.entries.len() {
                 let entry = self.entries.remove(index);
                 self.entries.push(entry);
             }
             return layout;
         }
-        let layout = render();
+        let mut layout = render();
+        if let Some(protocol) = presentation.image_protocol
+            && cell.as_any().is::<crate::history_cell::AgentMarkdownCell>()
+        {
+            let size = self.cell_size();
+            images::attach(&mut layout, cell, protocol, size, &self.images);
+        }
         let layout = if presentation.separated {
             layout.with_leading_separator()
         } else {
@@ -436,9 +483,22 @@ impl LayoutCache {
         self.entries.clear();
     }
 
+    fn trim_to_viewport(&mut self) {
+        // Painting and pagination each visit a screenful. The paging check reads
+        // one entry past its threshold, and painting also checks the latest entry.
+        let limit =
+            (2 * usize::from(self.viewport_height) + 2).clamp(MIN_ENTRY_LIMIT, MAX_ENTRY_LIMIT);
+        if self.entries.len() > limit {
+            self.entries.drain(..self.entries.len() - limit);
+        }
+    }
+
     fn evict(&mut self) {
+        self.trim_to_viewport();
         let retained_bytes = |entry: &CachedLayout| {
             entry.layout.text().len()
+                + entry.layout.mapping_bytes
+                + images::retained_bytes(&entry.layout)
                 + entry
                     .layout
                     .image
@@ -447,9 +507,7 @@ impl LayoutCache {
         };
         let mut bytes = self.entries.iter().map(retained_bytes).sum::<usize>();
         // Retain a single oversized entry rather than repeatedly laying it out while visible.
-        while self.entries.len() > 1
-            && (self.entries.len() > MAX_CACHED_ENTRIES || bytes > MAX_CACHED_LAYOUT_BYTES)
-        {
+        while self.entries.len() > 1 && bytes > MAX_CACHED_LAYOUT_BYTES {
             bytes -= retained_bytes(&self.entries.remove(/*index*/ 0));
         }
     }

@@ -39,13 +39,14 @@ use codex_extension_api::ToolCallOutcome;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::error::CodexErr;
 use codex_protocol::models::ResponseInputItem;
+use codex_tool_call_id::ToolCallId;
 
 struct ToolCallTimingGuard {
     started_at: Option<Instant>,
     call_state: Arc<ToolCallState>,
     conversation_id: String,
     turn_id: String,
-    call_id: String,
+    call_id: ToolCallId,
     tool_name: codex_tools::ToolName,
     extensions: Arc<codex_extension_api::ExtensionRegistry<crate::config::Config>>,
 }
@@ -97,7 +98,7 @@ fn direct_path_incomplete_reasons(
             &[CodeModeUnsupported]
         }
         "send_input" | "close_agent" | "resume_agent" | "list_agents" | "followup_task"
-        | "interrupt_agent" | "send_message" => &[UnsupportedOperation],
+        | "interrupt_agent" | "stop_agent" | "send_message" => &[UnsupportedOperation],
         _ => &[],
     };
     let trusted = registered_tool.is_some_and(|tool| tool.is_trusted);
@@ -158,7 +159,7 @@ impl ToolCallRuntime {
             .features
             .enabled(codex_features::Feature::FileBackedToolAudio);
         let recorder = self.session.services.executed_tool_calls.clone();
-        let item_id_generator = Arc::clone(&self.session.item_id_generator);
+        let context_ids = self.session.context_ids.clone();
         let recorded_call = recorder.prepare_direct_call(&call, &source, &self.step_context);
         let step_context = Arc::clone(&self.step_context);
         // Elpis: outputs Smart Prune must admit exactly (core/src/session/smart_prune.rs).
@@ -207,11 +208,7 @@ impl ToolCallRuntime {
                     .get_or_insert_default()
                     .delivered_assistant_message = Some(text.clone());
             }
-            recorder.attach_direct_call_to_output(
-                &mut response.item,
-                recorded_call,
-                &item_id_generator,
-            );
+            recorder.attach_direct_call_to_output(&mut response.item, recorded_call, &context_ids);
             Ok(response)
         }
     }
@@ -516,15 +513,16 @@ impl ToolCallRuntime {
 
     fn failure_response(call: ToolCall, err: FunctionCallError) -> ResponseInputItem {
         let message = err.to_string();
+        let call_id = call.call_id.into();
         match call.payload {
             ToolPayload::ToolSearch { .. } => ResponseInputItem::ToolSearchOutput {
-                call_id: call.call_id,
+                call_id,
                 status: "completed".to_string(),
                 execution: "client".to_string(),
                 tools: Vec::new(),
             },
             ToolPayload::Custom { .. } => ResponseInputItem::CustomToolCallOutput {
-                call_id: call.call_id,
+                call_id,
                 name: None,
                 output: codex_protocol::models::FunctionCallOutputPayload {
                     body: codex_protocol::models::FunctionCallOutputBody::Text(message),
@@ -532,7 +530,7 @@ impl ToolCallRuntime {
                 },
             },
             _ => ResponseInputItem::FunctionCallOutput {
-                call_id: call.call_id,
+                call_id,
                 output: codex_protocol::models::FunctionCallOutputPayload {
                     body: codex_protocol::models::FunctionCallOutputBody::Text(message),
                     success: Some(false),
@@ -546,20 +544,22 @@ impl ToolCallRuntime {
     }
 
     fn stopped_response(call: &ToolCall, stop: ToolAbort) -> AnyToolResult {
-        let message = match stop {
-            ToolAbort::BeforeDispatch => "aborted before dispatch".to_string(),
+        let output = match stop {
+            ToolAbort::BeforeDispatch => AbortedToolOutput {
+                message: "aborted before dispatch".to_string(),
+            },
             ToolAbort::User(secs)
                 if call.tool_name.is_default_namespace()
                     && call.tool_name.name == "exec_command" =>
             {
-                format!("Wall time: {secs:.1} seconds\naborted by user")
+                AbortedToolOutput::exec_command(secs)
             }
-            ToolAbort::User(secs) => format!("aborted by user after {secs:.1}s"),
+            ToolAbort::User(secs) => AbortedToolOutput::user(secs),
         };
         AnyToolResult {
             call_id: call.call_id.clone(),
             payload: call.payload.clone(),
-            result: Box::new(AbortedToolOutput { message }),
+            result: Box::new(output),
             post_tool_use_payload: None,
         }
     }
@@ -754,7 +754,7 @@ mod tests {
         tracing::subscriber::with_default(subscriber, || {
             let call = ToolCall {
                 tool_name: codex_tools::ToolName::plain("test_tool"),
-                call_id: "call-1".to_string(),
+                call_id: "call-1".into(),
                 payload: ToolPayload::Function {
                     arguments: "{}".to_string(),
                 },
@@ -809,7 +809,7 @@ mod tests {
         tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
             let call = ToolCall {
                 tool_name: codex_tools::ToolName::plain("exec"),
-                call_id: "call-1".to_string(),
+                call_id: "call-1".into(),
                 payload: ToolPayload::Custom {
                     input: "text('ready')".to_string(),
                 },
@@ -932,7 +932,7 @@ mod tests {
         let cancellation_token = CancellationToken::new();
         let call = ToolCall {
             tool_name,
-            call_id: "call-1".to_string(),
+            call_id: "call-1".into(),
             payload: ToolPayload::Function {
                 arguments: "{}".to_string(),
             },
@@ -1028,10 +1028,7 @@ mod tests {
             })
         }
 
-        fn handle<'a>(&'a self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-        where
-            ToolInvocation: 'a,
-        {
+        fn handle(&self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             Box::pin(async {
                 Ok(
@@ -1138,7 +1135,7 @@ mod tests {
         let cancellation_token = CancellationToken::new();
         let call = ToolCall {
             tool_name,
-            call_id: "call-1".to_string(),
+            call_id: "call-1".into(),
             payload: ToolPayload::Function {
                 arguments: "{}".to_string(),
             },
@@ -1148,11 +1145,11 @@ mod tests {
 
         let queued_call = ToolCall {
             tool_name: queued_name,
-            call_id: "call-2".to_string(),
+            call_id: "call-2".into(),
             ..call.clone()
         };
         let held_call = ToolCall {
-            call_id: "held-at-start".to_string(),
+            call_id: "held-at-start".into(),
             ..call.clone()
         };
         let response = runtime
@@ -1170,7 +1167,7 @@ mod tests {
         let gate = Arc::clone(&queued_runtime.parallel_execution);
         assert!(gate.try_read().is_ok());
         let expected_abort = ResponseInputItem::FunctionCallOutput {
-            call_id: queued_call.call_id.clone(),
+            call_id: queued_call.call_id.to_string(),
             output: FunctionCallOutputPayload {
                 body: FunctionCallOutputBody::Text("aborted before dispatch".to_string()),
                 success: None,

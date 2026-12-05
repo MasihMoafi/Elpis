@@ -86,25 +86,11 @@ impl MergeHarness {
         cloud: StaticSkillProvider,
         config: TestConfig,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::with_metrics(executor, cloud, config, /*metrics*/ None).await
-    }
-
-    async fn with_metrics(
-        executor: StaticSkillProvider,
-        cloud: StaticSkillProvider,
-        config: TestConfig,
-        metrics: Option<MetricsClient>,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
         let providers = SkillProviders::new()
             .with_executor_provider(Arc::new(executor))
             .with_cloud_provider(Arc::new(cloud));
         let mut builder = ExtensionRegistryBuilder::new();
-        install_with_providers_and_metrics(
-            &mut builder,
-            providers,
-            metrics,
-            skills_extension_config,
-        );
+        install_with_providers(&mut builder, providers, skills_extension_config);
         let harness = Self {
             registry: builder.build(),
             catalog_metrics: Arc::default(),
@@ -147,10 +133,7 @@ impl MergeHarness {
         Ok(harness)
     }
 
-    async fn tools(
-        &self,
-        step: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    async fn tools(&self, step: &ExtensionData) -> Vec<Arc<dyn ToolExecutor>> {
         step.get_or_init(|| self.catalog_metrics.clone() as Arc<dyn ExtensionMetrics>);
         if let Some(snapshots) = &self.snapshots {
             step.insert(snapshots.clone());
@@ -234,7 +217,7 @@ impl MergeHarness {
 }
 
 pub(super) async fn call_tool(
-    tools: &[Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>],
+    tools: &[Arc<dyn ToolExecutor>],
     name: &str,
     arguments: Value,
 ) -> Result<Value, FunctionCallError> {
@@ -242,7 +225,7 @@ pub(super) async fn call_tool(
 }
 
 async fn call_tool_with_budget(
-    tools: &[Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>],
+    tools: &[Arc<dyn ToolExecutor>],
     name: &str,
     arguments: Value,
     truncation_policy: TruncationPolicy,
@@ -1201,15 +1184,15 @@ async fn v2_rendering_and_tools_retain_their_step_catalog() -> TestResult {
 async fn v2_implicit_and_explicit_invocations_retain_their_step_catalog() -> TestResult {
     let installed =
         installed_skill("matching", "work")?.with_plugin_id(Some("matching".to_string()));
-    let cloud = cloud_skill("work").hidden_from_prompt();
+    // Both copies share a displayed path; the executor package still identifies just one.
+    let cloud = cloud_skill("work")
+        .with_display_path(installed.main_prompt.as_str())
+        .hidden_from_prompt();
     let cloud_provider = provider(vec![cloud.clone()]);
-    let reads = cloud_provider.read_requests.clone();
-    let harness = MergeHarness::new(
-        provider(vec![installed.clone()]),
-        cloud_provider,
-        default_config(),
-    )
-    .await?;
+    let cloud_reads = cloud_provider.read_requests.clone();
+    let executor_provider = provider(vec![installed.clone()]);
+    let executor_reads = executor_provider.read_requests.clone();
+    let harness = MergeHarness::new(executor_provider, cloud_provider, default_config()).await?;
     harness
         .turn_store
         .insert(selected_plugins(&[None, Some("env-1:matching")], &[]));
@@ -1246,17 +1229,33 @@ async fn v2_implicit_and_explicit_invocations_retain_their_step_catalog() -> Tes
         )),
     );
     assert!(detect(&next_step).is_none());
-    for (step_store, allowed) in [(&harness.step_store, true), (&next_step, false)] {
+    let ambiguous = UserInput::Text {
+        text: format!("[$deploy:work]({})", installed.main_prompt.as_str()),
+        text_elements: Vec::new(),
+    };
+    let specific = UserInput::Text {
+        text: format!("[$deploy:work]({}) $deploy:work", installed.id.0),
+        text_elements: Vec::new(),
+    };
+    // Put the ambiguous link first regardless of the parser's link order.
+    let mentions = [ambiguous, specific];
+    for (step_store, user_input, allowed) in [
+        (&harness.step_store, &mentions[..], true),
+        (&harness.step_store, &mentions[..1], true),
+        (&next_step, &mentions[1..], false),
+    ] {
         let fragments = prepared_turn_input(
             &harness.registry,
             TurnInputContext {
                 step_store,
                 turn_id: "turn-1".to_string(),
-                user_input: vec![UserInput::Mention {
-                    name: installed.name.clone(),
-                    path: installed.main_prompt.as_str().to_string(),
+                user_input,
+                environments: vec![codex_extension_api::TurnInputEnvironment {
+                    environment_id: "env-1".to_string(),
+                    cwd: workdir.clone(),
+                    is_primary: true,
+                    fs: &FileSystemEnvironmentAccessor::unrestricted(&LOCAL_FS),
                 }],
-                environments: Vec::new(),
             },
             /*extension_metrics*/ None,
             &harness.session_store,
@@ -1266,17 +1265,18 @@ async fn v2_implicit_and_explicit_invocations_retain_their_step_catalog() -> Tes
         .await;
         assert_eq!(fragments.len(), usize::from(allowed));
         if allowed {
-            assert!(
-                fragments[0]
-                    .render()
-                    .expect_text()
-                    .contains("<name>deploy:work</name>")
-            );
+            let rendered = fragments[0].render().expect_text();
+            assert!(rendered.contains("<name>deploy:work</name>"));
+            assert!(rendered.contains(installed.main_prompt.as_str()));
         }
     }
     assert_eq!(
-        read_request_keys(&reads),
+        read_request_keys(&cloud_reads),
         vec![(cloud.authority, cloud.id, cloud.main_prompt)]
+    );
+    assert_eq!(
+        read_request_keys(&executor_reads),
+        vec![(installed.authority, installed.id, installed.main_prompt)]
     );
     Ok(())
 }
@@ -1332,178 +1332,6 @@ async fn v1_retains_legacy_plugin_disablement() -> TestResult {
             read?;
         }
         assert_eq!(read_request_keys(&reads).len(), usize::from(!disabled));
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn v2_shadow_observation_tracks_merged_skills_independently_of_read_route() -> TestResult {
-    for executor_route in [false, true] {
-        let metrics = MetricsClient::new(
-            MetricsConfig::in_memory(
-                "test",
-                "codex-skills-extension",
-                env!("CARGO_PKG_VERSION"),
-                InMemoryMetricExporter::default(),
-            )
-            .with_runtime_reader(),
-        )?;
-        let installed =
-            installed_skill("matching", "work")?.with_plugin_id(Some("matching".to_string()));
-        let cloud = cloud_skill("work");
-        let executor = provider(vec![installed.clone()]);
-        let cloud_provider = provider(vec![cloud.clone()]);
-        let executor_reads = executor.read_requests.clone();
-        let cloud_reads = cloud_provider.read_requests.clone();
-        let config = TestConfig {
-            include_instructions: false,
-            shadow_selection_enabled: true,
-            ..default_config()
-        };
-        let updated_config = TestConfig {
-            shadow_selection_enabled: false,
-            ..config.clone()
-        };
-        let mut harness = MergeHarness::with_metrics(
-            executor,
-            cloud_provider,
-            config.clone(),
-            Some(metrics.clone()),
-        )
-        .await?;
-        for turn_id in ["turn-1", "turn-2"] {
-            harness.turn_store = ExtensionData::new(turn_id);
-            harness.step_store = ExtensionData::new(format!("{turn_id}-step"));
-            refresh_registered_catalogs_for_step(
-                &harness.registry,
-                &harness.session_store,
-                &harness.thread_store,
-                turn_id,
-            )
-            .await;
-            harness
-                .turn_store
-                .insert(selected_plugins(&[None, Some("env-1:matching")], &[]));
-            let tools = harness.tools(&harness.step_store).await;
-            harness.render().await?;
-            // Turn input must retain the config captured before this update.
-            harness.registry.config_contributors()[0].on_config_changed(
-                &harness.session_store,
-                &harness.thread_store,
-                &config,
-                &updated_config,
-            );
-            let fragments = harness.registry.turn_input_contributors()[0]
-                .contribute(
-                    TurnInputContext {
-                        step_store: &harness.step_store,
-                        turn_id: turn_id.to_string(),
-                        user_input: vec![UserInput::Text {
-                            text: "continue".to_string(),
-                            text_elements: Vec::new(),
-                        }],
-                        environments: Vec::new(),
-                    },
-                    /*extension_metrics*/ None,
-                    &harness.session_store,
-                    &harness.thread_store,
-                    &harness.turn_store,
-                )
-                .await;
-            assert!(fragments.is_empty());
-            harness.registry.config_contributors()[0].on_config_changed(
-                &harness.session_store,
-                &harness.thread_store,
-                &updated_config,
-                &config,
-            );
-            if turn_id == "turn-1" {
-                let entry = if executor_route { &installed } else { &cloud };
-                // Repeated reads should yield only one shadow observation for this turn.
-                for _ in 0..2 {
-                    let output = call_tool(&tools, "read", json!({"package": entry.id.0})).await?;
-                    assert_eq!(output["resource"], json!(entry.main_prompt.as_str()));
-                }
-            } else {
-                // The next turn must recover the observed Cloud candidate in both history selectors.
-                harness.registry.skill_invocation_contributors()[0]
-                    .on_skill_invocation(SkillInvocationInput {
-                        session_store: &harness.session_store,
-                        thread_store: &harness.thread_store,
-                        turn_store: &harness.turn_store,
-                        turn_id,
-                        skill_resource: cloud.main_prompt.as_str(),
-                        kind: SkillInvocationKind::Implicit,
-                    })
-                    .await;
-            }
-        }
-        let requested = if executor_route { &installed } else { &cloud };
-        let reads = if executor_route {
-            &executor_reads
-        } else {
-            &cloud_reads
-        };
-        let other_reads = if executor_route {
-            &cloud_reads
-        } else {
-            &executor_reads
-        };
-        assert_eq!(
-            read_request_keys(reads),
-            vec![
-                (
-                    requested.authority.clone(),
-                    requested.id.clone(),
-                    requested.main_prompt.clone()
-                );
-                if executor_route { 2 } else { 1 }
-            ]
-        );
-        assert!(read_request_keys(other_reads).is_empty());
-
-        let snapshots = super::shadow_task_context_tests::collect_shadow_observations(
-            &metrics,
-            "codex.skills.shadow_selection.invocation",
-            /*expected*/ 24,
-        )
-        .await?;
-        let actual = snapshots
-            .iter()
-            .flat_map(opentelemetry_sdk::metrics::data::ResourceMetrics::scope_metrics)
-            .flat_map(opentelemetry_sdk::metrics::data::ScopeMetrics::metrics)
-            .filter(|metric| metric.name() == "codex.skills.shadow_selection.invocation")
-            .flat_map(|metric| match metric.data() {
-                AggregatedMetrics::U64(MetricData::Sum(sum)) => sum.data_points(),
-                data => panic!("unexpected shadow metric: {data:?}"),
-            })
-            .filter_map(|point| {
-                let attribute = |key| {
-                    point
-                        .attributes()
-                        .find(|attribute| attribute.key.as_str() == key)
-                        .map(|attribute| attribute.value.as_str().to_string())
-                };
-                let method = attribute("method")?;
-                matches!(method.as_str(), "lru_v1" | "task_context_fusion_v1")
-                    .then(|| ((method, attribute("hit").expect("hit tag")), point.value()))
-            })
-            .fold(
-                std::collections::BTreeMap::new(),
-                |mut totals, (key, count)| {
-                    *totals.entry(key).or_insert(0) += count;
-                    totals
-                },
-            );
-        let expected = ["lru_v1", "task_context_fusion_v1"]
-            .into_iter()
-            .flat_map(|method| {
-                ["false", "true"]
-                    .into_iter()
-                    .map(move |hit| ((method.to_string(), hit.to_string()), 1))
-            })
-            .collect::<std::collections::BTreeMap<_, _>>();
-        assert_eq!(actual, expected, "executor_route={executor_route}");
     }
     Ok(())
 }

@@ -4,22 +4,6 @@ use super::*;
 use crate::key_hint;
 use crate::shortcut_help::Group;
 use crate::shortcut_help::Shortcut;
-use crate::style::footer_hint_label_style;
-
-pub(super) fn hint_line(items: &[(String, String)]) -> Line<'static> {
-    let mut line = Line::default();
-    for (key, label) in items.iter().filter(|(key, _)| !key.is_empty()) {
-        if !line.spans.is_empty() {
-            line.spans.push("  ".dim());
-        }
-        line.spans.extend(key_hint::key_label_spans(key));
-        line.spans.push(Span::styled(
-            format!(" {label}"),
-            footer_hint_label_style().not_bold(),
-        ));
-    }
-    line
-}
 
 impl AgentsOverviewView {
     fn center_list_hint(&self, action: ListAction) -> Option<ShortcutHint> {
@@ -185,7 +169,15 @@ impl AgentsOverviewView {
                 .collect();
         }
         let mut hints = Vec::new();
-        if !state.help
+        let help = state.help_top.is_some();
+        let hidden = !help && state.selection_offscreen;
+        if hidden
+            && let Some(hint) = self.center_list_hint(ListAction::Accept)
+            && self.editing_allows_hint(&state, hint)
+        {
+            hints.push((hint.display_label(), "show selection".into()));
+        }
+        if !help
             && !state.editing_metadata()
             && ![KeyModifiers::NONE, KeyModifiers::SHIFT]
                 .into_iter()
@@ -196,42 +188,56 @@ impl AgentsOverviewView {
         {
             hints.push(("?".into(), "help".into()));
         }
-        let cancel = if state.help {
+        if state.searching
+            && state.rename_target.is_none()
+            && state.connection_notice.is_none()
+            && self.search_sort_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+        {
+            hints.push((
+                "Tab".into(),
+                format!("sort ({})", state.search_sort.label()),
+            ));
+        }
+        let cancel = if help {
             self.keymap.primary_hint(ListAction::Cancel)
         } else if state.editing_metadata() || self.can_return_to_chat {
             self.center_list_hint(ListAction::Cancel)
         } else {
             None
         };
-        if let Some(hint) = cancel {
+        if let Some(hint) = cancel.filter(|hint| self.editing_allows_hint(&state, *hint)) {
             hints.push((hint.display_label(), "back".into()));
         }
-        if state.help {
-            return hints;
-        }
-        if !state.editing_metadata() {
+        if !state.editing_metadata() && (!help || state.scroll_limit > 0) {
             let navigation = [ListAction::MoveUp, ListAction::MoveDown]
                 .into_iter()
-                .filter_map(|action| self.center_list_hint(action))
+                .filter_map(|action| {
+                    if help {
+                        self.keymap.primary_hint(action)
+                    } else {
+                        self.center_list_hint(action)
+                    }
+                })
                 .map(ShortcutHint::display_label)
                 .collect::<Vec<_>>()
                 .join("/");
             if !navigation.is_empty() {
-                hints.push((navigation, "move".into()));
+                hints.push((navigation, if help { "scroll" } else { "move" }.into()));
             }
         }
-        if let Some(hint) = self.center_list_hint(ListAction::Accept) {
-            hints.push((
-                hint.display_label(),
-                if state.steer_target.is_some() {
-                    "send"
-                } else if state.rename_target.is_some() {
-                    "rename"
-                } else {
-                    "open"
-                }
-                .into(),
-            ));
+        if help || hidden {
+            return hints;
+        }
+        if let Some(hint) = self
+            .center_list_hint(ListAction::Accept)
+            .filter(|hint| self.editing_allows_hint(&state, *hint))
+        {
+            let action = match self.selected {
+                _ if state.steer_target.is_some() => "send",
+                _ if state.rename_target.is_some() => "rename",
+                _ => "open",
+            };
+            hints.push((hint.display_label(), action.into()));
         }
         if !state.editing_metadata() {
             if !self

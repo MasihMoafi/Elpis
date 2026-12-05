@@ -150,7 +150,7 @@ async fn daybreak_refusal_offers_enable_for_the_next_turn() {
         daybreak_availability: Default::default(),
         cyber: vec![codex_protocol::turn_input::CyberAccessProgram::DaybreakBlue],
     });
-    chat.model_catalog = std::sync::Arc::new(ModelCatalog::new(vec![model]));
+    set_test_model_catalog(&mut chat, vec![model]);
 
     chat.thread_usage.replaying_turn_completion = true;
     chat.on_cyber_policy_error();
@@ -255,7 +255,7 @@ async fn daybreak_refusal_offers_enable_for_the_next_turn() {
         daybreak_availability: Default::default(),
         cyber: vec![codex_protocol::turn_input::CyberAccessProgram::DaybreakBlue],
     });
-    chat.model_catalog = std::sync::Arc::new(ModelCatalog::new(vec![daybreak.clone()]));
+    set_test_model_catalog(&mut chat, vec![daybreak.clone()]);
     chat.set_model("gpt-5.6-sol");
     chat.daybreak_enabled = true;
     handle_turn_started(&mut chat, "daybreak-recourse");
@@ -303,7 +303,7 @@ async fn daybreak_refusal_offers_enable_for_the_next_turn() {
         daybreak_availability: Default::default(),
         cyber: vec![codex_protocol::turn_input::CyberAccessProgram::Standard],
     });
-    chat.model_catalog = std::sync::Arc::new(ModelCatalog::new(vec![astra]));
+    set_test_model_catalog(&mut chat, vec![astra]);
     chat.set_model("gpt-6-astra");
     handle_turn_started(&mut chat, "astra-recourse");
     safety_recourse::on_metadata(
@@ -341,7 +341,7 @@ async fn daybreak_refusal_offers_enable_for_the_next_turn() {
     assert!(!picker.contains("Enable Daybreak"));
     chat.handle_key_event(KeyCode::Esc.into());
 
-    chat.model_catalog = std::sync::Arc::new(ModelCatalog::new(vec![daybreak]));
+    set_test_model_catalog(&mut chat, vec![daybreak]);
     chat.set_model("gpt-5.6-sol");
     chat.daybreak_enabled = false;
     chat.set_parent_owned_thread();
@@ -433,7 +433,7 @@ async fn context_indicator_shows_used_tokens_when_window_unknown() {
 
 #[tokio::test]
 async fn token_usage_update_uses_runtime_context_window() {
-    let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    let (mut chat, _rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
 
     chat.config.model_context_window = Some(1_000_000);
 
@@ -450,21 +450,11 @@ async fn token_usage_update_uses_runtime_context_window() {
     );
     assert_eq!(chat.bottom_pane.context_window_percent(), Some(100));
 
-    chat.add_status_output(
-        /*refreshing_rate_limits*/ false, /*request_id*/ None,
-    );
+    chat.show_status(/*quota_request*/ None);
 
-    let cells = drain_insert_history(&mut rx);
-    let context_line = cells
-        .last()
-        .expect("status output inserted")
-        .iter()
-        .map(|line| {
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>()
-        })
+    let popup = render_bottom_popup(&chat, /*width*/ 100);
+    let context_line = popup
+        .lines()
         .find(|line| line.contains("Context window"))
         .expect("context window line");
 
@@ -756,14 +746,15 @@ async fn completed_plan_table_tail_skips_provisional_history_insert() {
 async fn configured_pet_load_is_deferred_until_after_construction() {
     let (tx_raw, mut rx) = unbounded_channel::<AppEvent>();
     let tx = AppEventSender::new(tx_raw);
-    let (_codex_home, mut cfg) = test_config().await;
-    cfg.tui_pet = Some(crate::pets::DEFAULT_PET_ID.to_string());
+    let (_codex_home, cfg) = test_config().await;
+    let mut local_settings = crate::test_support::client_settings(&cfg);
+    local_settings.tui.pet = Some(crate::pets::DEFAULT_PET_ID.to_string());
     crate::pets::write_test_pack(&cfg.codex_home);
     let resolved_model = get_model_offline_for_tests(cfg.model.as_deref());
     let session_telemetry = test_session_telemetry(&cfg, resolved_model.as_str());
     let init = ChatWidgetInit {
         requires_openai_auth: true,
-        local_settings: crate::local_settings::LocalSettings::from(&cfg),
+        local_settings,
         config: cfg.clone(),
         frame_requester: FrameRequester::test_dummy(),
         app_event_tx: tx,
@@ -814,9 +805,6 @@ async fn prefetch_rate_limits_is_gated_on_chatgpt_auth_provider() {
     // Conversely, a local OpenAI provider cannot enable usage for a different server.
     chat.config.model_provider.requires_openai_auth = true;
     chat.requires_openai_auth = false;
-    assert!(!chat.should_prefetch_rate_limits());
-
-    chat.prefetch_rate_limits();
     assert!(!chat.should_prefetch_rate_limits());
 }
 
@@ -1428,6 +1416,39 @@ async fn rate_limit_switch_prompt_skips_when_on_lower_cost_model() {
         chat.rate_limit_switch_prompt,
         RateLimitSwitchPromptState::Idle
     ));
+}
+
+#[tokio::test]
+async fn custom_provider_warns_from_turn_without_rate_limit_switch_prompt() {
+    let (mut chat, mut rx, _) = make_chatwidget_manual(Some("gpt-5")).await;
+    chat.config.model_provider_id = "custom".into();
+    chat.requires_openai_auth = false;
+    let mut usage = snapshot(/*percent*/ 96.0);
+    usage.primary.as_mut().unwrap().window_duration_mins = Some(10080);
+    chat.on_rolling_rate_limit_snapshot(usage.clone());
+
+    let warnings = drain_insert_history_transcript(&mut rx);
+    insta::assert_snapshot!(lines_to_single_string(&warnings.concat()), @r"
+    ⚠ Heads up, you have less than 5% of your weekly limit left.
+    ");
+    assert!(matches!(
+        chat.rate_limit_switch_prompt,
+        RateLimitSwitchPromptState::Idle
+    ));
+    let notice = chat.usage_notice(/*width*/ 160).unwrap().to_string();
+    insta::assert_snapshot!(notice, @"⚠ weekly limit: only 4% left");
+
+    let mut sparse = snapshot(/*percent*/ 10.0);
+    sparse.secondary = sparse.primary.take();
+    chat.on_rolling_rate_limit_snapshot(sparse);
+    assert_eq!(
+        chat.usage_notice(/*width*/ 160).unwrap().to_string(),
+        notice
+    );
+
+    usage.primary.as_mut().unwrap().used_percent = 10;
+    chat.on_rolling_rate_limit_snapshot(usage);
+    assert!(chat.usage_notice(/*width*/ 160).is_none());
 }
 
 #[tokio::test]
@@ -2588,11 +2609,6 @@ async fn esc_interrupt_pauses_active_goal_turn() {
         .draw(|f| chat.render(f.area(), f.buffer_mut()))
         .expect("draw goal paused footer");
     let snapshot = normalized_backend_snapshot(terminal.backend());
-    #[cfg(target_os = "windows")]
-    insta::with_settings!({ snapshot_suffix => "windows" }, {
-        assert_chatwidget_snapshot!("esc_interrupt_goal_paused_footer", snapshot);
-    });
-    #[cfg(not(target_os = "windows"))]
     assert_chatwidget_snapshot!("esc_interrupt_goal_paused_footer", snapshot);
 }
 
@@ -2663,15 +2679,17 @@ fn assert_goal_paused_event(
 }
 
 #[tokio::test]
-async fn idle_commit_ticks_do_not_restore_status_without_commentary_completion() {
+async fn unphased_stream_keeps_activity_visible_until_turn_completion() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    handle_turn_started(&mut chat, "turn-1");
 
-    chat.on_task_started();
-    assert_eq!(chat.bottom_pane.status_indicator_visible(), true);
-
-    chat.on_agent_message_delta("Final answer line\n".to_string());
+    let whitespace = "\u{3000}\n";
+    handle_agent_message_delta(&mut chat, whitespace);
     chat.on_commit_tick();
-    drain_insert_history(&mut rx);
+    assert!(drain_insert_history(&mut rx).is_empty());
+    assert!(chat.bottom_pane.status_indicator_visible());
+    complete_assistant_message(&mut chat, "msg-1", whitespace, /*phase*/ None);
+    assert!(chat.bottom_pane.status_indicator_visible());
 
     assert_eq!(chat.bottom_pane.status_indicator_visible(), true);
     assert_eq!(chat.bottom_pane.is_task_running(), true);
@@ -2679,6 +2697,93 @@ async fn idle_commit_ticks_do_not_restore_status_without_commentary_completion()
     // A second idle tick leaves the row as it is: no jitter.
     chat.on_commit_tick();
     assert_eq!(chat.bottom_pane.status_indicator_visible(), true);
+}
+
+#[tokio::test]
+async fn unphased_stream_displays_interrupt_hints_and_stop_hook_retry() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    handle_turn_started(&mut chat, "turn-1");
+    let whitespace = "\u{3000}\n";
+    handle_agent_message_delta(&mut chat, whitespace);
+    chat.on_commit_tick();
+    assert!(drain_insert_history(&mut rx).is_empty());
+    assert!(chat.bottom_pane.status_indicator_visible());
+    complete_assistant_message(&mut chat, "msg-1", whitespace, /*phase*/ None);
+    assert!(chat.bottom_pane.status_indicator_visible());
+
+    chat.on_agent_message_delta("Checking the workbook.\n".to_string());
+    chat.on_commit_tick();
+    chat.on_commit_tick();
+    let footer = |chat: &ChatWidget, width| {
+        hook_status_frame(chat, width)
+            .lines()
+            .last()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(!chat.bottom_pane.status_indicator_visible());
+    let mut hints = vec![footer(&chat, 60)];
+    chat.apply_external_edit("Follow up".into());
+    hints.push(footer(&chat, 60));
+    hints.push(footer(&chat, 26));
+    chat.apply_external_edit(String::new());
+    chat.bottom_pane.set_vim_enabled(/*enabled*/ true);
+    chat.handle_key_event(KeyCode::Insert.into());
+    hints.push(footer(&chat, 60));
+    chat.handle_key_event(KeyCode::Esc.into());
+    hints.push(footer(&chat, 60));
+    chat.bottom_pane.set_vim_enabled(/*enabled*/ false);
+    assert_chatwidget_snapshot!("streaming_interrupt_hint", hints.join("\n"));
+    complete_assistant_message(
+        &mut chat,
+        "msg-2",
+        "Checking the workbook.",
+        /*phase*/ None,
+    );
+    assert_chatwidget_snapshot!(
+        "paused_unphased_message",
+        hook_status_frame(&chat, /*width*/ 60)
+    );
+    handle_turn_completed(&mut chat, "turn-1", /*duration_ms*/ None);
+    assert!(!chat.bottom_pane.status_indicator_visible());
+}
+
+#[tokio::test]
+async fn stop_hook_retry_restores_working_after_final_answer() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    handle_turn_started(&mut chat, "turn-1");
+    complete_assistant_message(&mut chat, "msg-1", "Done.", Some(MessagePhase::FinalAnswer));
+
+    let prompt = ServerNotification::ItemCompleted(ItemCompletedNotification::new(
+        String::new(),
+        "turn-1".into(),
+        AppServerThreadItemPayload::HookPrompt {
+            id: "prompt-1".into(),
+            fragments: vec![codex_app_server_protocol::HookPromptFragment {
+                text: "Include test results.".into(),
+                hook_run_id: "stop-1".into(),
+            }],
+        },
+        /*started_at_ms*/ None,
+        /*completed_at_ms*/ 0,
+    ));
+    chat.handle_server_notification(prompt.clone(), /*replay_kind*/ None);
+    assert_chatwidget_snapshot!(
+        "stop_hook_retry_working",
+        hook_status_frame(&chat, /*width*/ 60)
+    );
+
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let replay = ReplayKind::ThreadSnapshot;
+    replay_turn_started(&mut chat, replay);
+    replay_agent_message(&mut chat, "msg-1", "Done.", replay);
+    assert!(!chat.bottom_pane.status_indicator_visible());
+    chat.handle_server_notification(prompt.clone(), Some(replay));
+    assert!(chat.bottom_pane.status_indicator_visible());
+
+    handle_turn_completed(&mut chat, "turn-1", /*duration_ms*/ None);
+    chat.handle_server_notification(prompt, Some(replay));
+    assert!(!chat.bottom_pane.status_indicator_visible());
 }
 
 #[tokio::test]
@@ -2828,7 +2933,7 @@ async fn ambient_pet_stays_hidden_until_a_pet_is_selected() {
         /*x*/ 0, /*y*/ 0, /*width*/ 60, /*height*/ 20,
     );
     let draw = chat
-        .ambient_pet_draw(area, area.bottom())
+        .ambient_pet_draw(area, area.bottom(), /*shortcut_hud_area*/ None)
         .expect("ambient pet draw request");
     assert_eq!(draw.x, 51);
     assert_eq!(draw.y, 14);
@@ -2842,7 +2947,7 @@ async fn ambient_pet_stays_hidden_until_a_pet_is_selected() {
     handle_turn_started(&mut chat, "turn-1");
     handle_agent_reasoning_delta(&mut chat, "**Thinking**");
     let draw_with_status = chat
-        .ambient_pet_draw(area, area.bottom())
+        .ambient_pet_draw(area, area.bottom(), /*shortcut_hud_area*/ None)
         .expect("ambient pet draw request with status");
     assert_eq!(draw_with_status.y, draw.y);
     assert_eq!(
@@ -2853,12 +2958,322 @@ async fn ambient_pet_stays_hidden_until_a_pet_is_selected() {
 
 #[tokio::test]
 #[serial]
+async fn ambient_pet_screen_bottom_anchor_uses_terminal_bottom() {
+    use codex_config::types::TuiPetAnchor;
+    use ratatui::layout::Rect;
+
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    enable_test_ambient_pet(&mut chat);
+
+    let terminal_area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 24,
+    );
+    let composer_bottom_y = 20;
+    let default_draw = chat
+        .ambient_pet_draw(
+            terminal_area,
+            composer_bottom_y,
+            /*shortcut_hud_area*/ None,
+        )
+        .expect("composer-anchored pet draw request");
+    assert_eq!(default_draw.y, 14);
+
+    chat.local_settings.tui.pet_anchor = TuiPetAnchor::ScreenBottom;
+    let screen_bottom_draw = chat
+        .ambient_pet_draw(
+            terminal_area,
+            composer_bottom_y,
+            /*shortcut_hud_area*/ None,
+        )
+        .expect("screen-bottom anchored pet draw request");
+    assert_eq!(screen_bottom_draw.y, 18);
+}
+
+#[tokio::test]
+#[serial]
 async fn ambient_pet_can_be_disabled() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
     chat.set_tui_pet(Some(crate::pets::DISABLED_PET_ID.to_string()));
 
     assert!(chat.ambient_pet.is_none());
+}
+
+#[tokio::test]
+async fn added_history_uses_pet_adjusted_terminal_width() {
+    #[derive(Debug)]
+    struct WidthCell(std::sync::Arc<std::sync::atomic::AtomicU16>);
+
+    impl HistoryCell for WidthCell {
+        fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
+            self.0.store(width, std::sync::atomic::Ordering::Relaxed);
+            if width == u16::MAX {
+                Vec::new()
+            } else {
+                vec!["width-sensitive history".into()]
+            }
+        }
+
+        fn raw_lines(&self) -> Vec<Line<'static>> {
+            Vec::new()
+        }
+    }
+
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    enable_test_ambient_pet(&mut chat);
+    chat.last_rendered_width.set(Some(80));
+    set_active_cell(
+        &mut chat,
+        Box::new(PlainHistoryCell::new(vec!["active response".into()])),
+    );
+    let width = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0));
+
+    chat.add_to_history(WidthCell(std::sync::Arc::clone(&width)));
+
+    assert_eq!(width.load(std::sync::atomic::Ordering::Relaxed), 69);
+    let backend = VT100Backend::new(/*width*/ 80, /*height*/ 4);
+    let mut terminal = crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
+    terminal.set_viewport_area(Rect::new(
+        /*x*/ 0, /*y*/ 3, /*width*/ 80, /*height*/ 1,
+    ));
+    for lines in drain_insert_history(&mut rx) {
+        crate::insert_history::insert_history_lines(&mut terminal, lines)
+            .expect("insert history lines");
+    }
+    insta::assert_snapshot!(terminal.backend().vt100().screen().contents().trim(), @r"
+active response
+
+width-sensitive history
+");
+
+    width.store(0, std::sync::atomic::Ordering::Relaxed);
+    chat.set_raw_output_mode(/*enabled*/ true);
+    chat.last_rendered_width.set(Some(12));
+    chat.add_to_history(WidthCell(std::sync::Arc::clone(&width)));
+    assert_eq!(width.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+#[serial]
+async fn ambient_pet_reserves_history_wrap_width() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    enable_test_ambient_pet(&mut chat);
+
+    assert_eq!(chat.history_wrap_width(/*width*/ 80), 69);
+
+    chat.set_tui_pet(Some(crate::pets::DISABLED_PET_ID.to_string()));
+
+    assert_eq!(chat.history_wrap_width(/*width*/ 80), 80);
+}
+
+#[tokio::test]
+#[serial]
+async fn ambient_pet_reduces_stream_width_and_composer_text_width() {
+    use ratatui::Terminal;
+
+    let (mut with_pet, _with_pet_rx, _with_pet_op_rx) =
+        make_chatwidget_manual(/*model_override*/ None).await;
+    enable_test_ambient_pet(&mut with_pet);
+    with_pet.last_rendered_width.set(Some(80));
+    let stream_width_with_pet = with_pet.current_stream_width(/*reserved_cols*/ 2);
+
+    let (mut disabled, _disabled_rx, _disabled_op_rx) =
+        make_chatwidget_manual(/*model_override*/ None).await;
+    disabled.set_tui_pet(Some(crate::pets::DISABLED_PET_ID.to_string()));
+    disabled.last_rendered_width.set(Some(80));
+    let stream_width_without_pet = disabled.current_stream_width(/*reserved_cols*/ 2);
+
+    assert_eq!(
+        stream_width_with_pet,
+        crate::width::usable_content_width(/*total_width*/ 69, /*reserved_cols*/ 2)
+    );
+    assert_eq!(
+        stream_width_without_pet,
+        crate::width::usable_content_width(/*total_width*/ 80, /*reserved_cols*/ 2)
+    );
+    assert!(stream_width_with_pet < stream_width_without_pet);
+
+    let draft =
+        "Minim commodo esse elit Lorem exercitation elit ipsum proident labore. Esse culpa aliqua"
+            .to_string();
+    with_pet
+        .bottom_pane
+        .set_composer_text(draft.clone(), Vec::new(), Vec::new());
+    disabled
+        .bottom_pane
+        .set_composer_text(draft, Vec::new(), Vec::new());
+
+    let mut with_pet_terminal =
+        Terminal::new(TestBackend::new(/*width*/ 80, /*height*/ 8)).expect("create terminal");
+    with_pet_terminal
+        .draw(|f| with_pet.render(f.area(), f.buffer_mut()))
+        .expect("draw pet-enabled chat");
+    let mut disabled_terminal =
+        Terminal::new(TestBackend::new(/*width*/ 80, /*height*/ 8)).expect("create terminal");
+    disabled_terminal
+        .draw(|f| disabled.render(f.area(), f.buffer_mut()))
+        .expect("draw disabled-pet chat");
+
+    let pet_row = buffer_row_containing(with_pet_terminal.backend().buffer(), "Minim")
+        .expect("pet-enabled composer row should render draft");
+    let disabled_row = buffer_row_containing(disabled_terminal.backend().buffer(), "Minim")
+        .expect("disabled-pet composer row should render draft");
+
+    assert!(row_tail_is_blank(&pet_row, /*start_col*/ 69));
+    assert!(!row_tail_is_blank(&disabled_row, /*start_col*/ 69));
+}
+
+#[tokio::test]
+#[serial]
+async fn sparkle_redraws_leave_the_sixel_pet_intact() -> std::io::Result<()> {
+    use crate::test_backend::VT100Backend;
+    use std::io::Write;
+
+    let (mut chat, _rx, _ops) = make_chatwidget_manual(Some("gpt-6-astra")).await;
+    chat.set_pet_image_support_for_tests(crate::pets::PetImageSupport::Supported(
+        crate::pets::ImageProtocol::Sixel,
+    ));
+    chat.install_test_ambient_pet_for_tests(/*animations_enabled*/ false);
+    chat.local_settings.tui.animations = true;
+    chat.local_settings.tui.effects.starfield = true;
+    crate::terminal_palette::with_test_default_colors(
+        crate::terminal_probe::DefaultColors {
+            fg: (230, 216, 255),
+            bg: (36, 27, 53),
+        },
+        || {
+            let area = ratatui::layout::Rect::new(0, 0, 80, 7);
+            let mut terminal = crate::custom_terminal::Terminal::with_options(VT100Backend::new(
+                area.width,
+                area.height,
+            ))?;
+            terminal.set_viewport_area(area);
+            terminal.draw(|frame| chat.render(area, frame.buffer_mut()))?;
+            let pet = chat
+                .ambient_pet_draw(area, area.bottom(), /*shortcut_hud_area*/ None)
+                .unwrap()
+                .area();
+            // Like Sixel pixels, these cells are outside the text diff and
+            // disappear if a glyph or an erase-to-end command crosses them.
+            let marker = "#".repeat(usize::from(pet.width));
+            for y in pet.y..pet.bottom() {
+                write!(
+                    terminal.backend_mut(),
+                    "\x1b[{};{}H{marker}",
+                    y + 1,
+                    pet.x + 1
+                )?;
+            }
+            let plain = terminal.backend().to_string();
+            chat.bottom_pane
+                .mark_fresh_task_for_sparkle("gpt-6-astra", &chat.local_settings.tui);
+            terminal.draw(|frame| chat.render(area, frame.buffer_mut()))?;
+            let active = terminal
+                .backend()
+                .vt100()
+                .screen()
+                .rows(0, area.width)
+                .skip(usize::from(pet.y))
+                .take(3)
+                .collect::<Vec<_>>()
+                .join("\n");
+            chat.bottom_pane.dismiss_composer_sparkle();
+            terminal.draw(|frame| chat.render(area, frame.buffer_mut()))?;
+            assert_eq!(terminal.backend().to_string(), plain);
+            assert_chatwidget_snapshot!("sixel_pet_with_stars", active);
+            chat.disable_ambient_pet_for_session();
+            terminal.draw(|frame| chat.render(area, frame.buffer_mut()))?;
+            let screen = terminal.backend().vt100().screen();
+            assert_eq!(
+                screen.cell(pet.y, pet.x).unwrap().bgcolor(),
+                screen.cell(pet.y, 0).unwrap().bgcolor()
+            );
+            Ok(())
+        },
+    )
+}
+
+fn buffer_row_containing(buffer: &ratatui::buffer::Buffer, text: &str) -> Option<String> {
+    (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer.cell((x, y)).expect("cell should exist").symbol())
+                .collect::<String>()
+        })
+        .find(|row| row.contains(text))
+}
+
+fn row_tail_is_blank(row: &str, start_col: usize) -> bool {
+    row.chars().skip(start_col).all(char::is_whitespace)
+}
+
+#[tokio::test]
+#[serial]
+async fn ambient_pet_draw_uses_terminal_screen_area_not_short_inline_viewport() {
+    use ratatui::layout::Rect;
+
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let (tx, mut frames) = tokio::sync::broadcast::channel(1);
+    chat.ambient_pet = Some(crate::pets::test_ambient_pet(
+        FrameRequester::new(tx),
+        /*animations_enabled*/ true,
+    ));
+    tokio::time::pause();
+    handle_turn_started(&mut chat, "pet-turn");
+    chat.pre_draw_tick();
+
+    let screen = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 24,
+    );
+    let short = Rect::new(
+        /*x*/ 0, /*y*/ 21, /*width*/ 80, /*height*/ 3,
+    );
+    assert!(
+        chat.ambient_pet_draw(short, screen.bottom(), /*shortcut_hud_area*/ None)
+            .is_none()
+    );
+    assert!(
+        chat.ambient_pet_draw(screen, screen.bottom(), Some(screen))
+            .is_none()
+    );
+    let timeout = std::time::Duration::from_secs(1);
+    assert!(tokio::time::timeout(timeout, frames.recv()).await.is_err());
+
+    let draw = chat
+        .ambient_pet_draw(screen, screen.bottom(), /*shortcut_hud_area*/ None)
+        .expect("full terminal screen has room for the ambient pet");
+    tokio::time::timeout(timeout, frames.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(draw.x, 71);
+    assert_eq!(draw.y, 18);
+}
+
+#[tokio::test]
+#[serial]
+async fn ambient_pet_hides_notification_text_overlay() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    enable_test_ambient_pet(&mut chat);
+    for (kind, label) in [
+        (crate::pets::PetNotificationKind::Running, "Running"),
+        (crate::pets::PetNotificationKind::Waiting, "Needs input"),
+        (crate::pets::PetNotificationKind::Review, "Ready"),
+        (crate::pets::PetNotificationKind::Failed, "Blocked"),
+    ] {
+        chat.set_ambient_pet_notification(kind, /*body*/ None);
+        let mut terminal = Terminal::new(TestBackend::new(60, 20)).expect("create terminal");
+        terminal
+            .draw(|f| chat.render(f.area(), f.buffer_mut()))
+            .expect("draw ambient pet notification");
+        assert!(
+            !normalized_backend_snapshot(terminal.backend()).contains(label),
+            "did not expect {label} notification text to render"
+        );
+    }
 }
 
 // Snapshot test: status widget + approval modal active together
@@ -4385,7 +4800,7 @@ async fn status_line_model_with_reasoning_speed_footer_snapshots() {
             description: String::new(),
         },
     ]);
-    chat.model_catalog = Arc::new(ModelCatalog::new(vec![preset]));
+    set_test_model_catalog(&mut chat, vec![preset]);
 
     for (tier_id, tier_name, snapshot) in [
         (
@@ -4566,6 +4981,7 @@ async fn session_configured_clears_goal_status_footer() {
     chat.handle_thread_session(crate::session_state::ThreadSessionState {
         read_only_history: false,
         thread_settings_confirmed: true,
+        confirmed_permissions: None,
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -5062,13 +5478,16 @@ async fn reasoning_delta_redraws_when_latest_usable_line_changes() {
 
     chat.on_agent_reasoning_delta(" files**".to_string());
     assert!(draw_rx.try_recv().is_ok());
-    assert_eq!(chat.reasoning_header.as_deref(), Some("Checking files"));
+    assert_eq!(
+        chat.reasoning_header.as_ref().unwrap().text,
+        "Checking files"
+    );
 
     chat.on_agent_reasoning_delta("\nPreparing a response".to_string());
     assert!(draw_rx.try_recv().is_ok());
     assert_eq!(
-        chat.reasoning_header.as_deref(),
-        Some("Preparing a response")
+        chat.reasoning_header.as_ref().unwrap().text,
+        "Preparing a response"
     );
     chat.on_agent_reasoning_delta("".to_string());
     assert!(matches!(
@@ -5093,7 +5512,10 @@ async fn reasoning_delta_does_not_double_schedule_visible_status_redraw() {
 
     chat.on_agent_reasoning_delta("**Checking files**".to_string());
 
-    assert_eq!(chat.reasoning_header.as_deref(), Some("Checking files"));
+    assert_eq!(
+        chat.reasoning_header.as_ref().unwrap().text,
+        "Checking files"
+    );
     assert!(draw_rx.try_recv().is_ok());
     assert!(matches!(
         draw_rx.try_recv(),
@@ -5310,6 +5732,25 @@ async fn blocked_and_failed_hooks_render_feedback_and_errors() {
                 kind: codex_app_server_protocol::HookOutputEntryKind::Error,
                 text: "hook exited with code 7".to_string(),
             }],
+        ),
+    );
+
+    handle_hook_completed(
+        &mut chat,
+        hook_completed_run(
+            "pre-tool-use:2:/tmp/hooks.json",
+            codex_app_server_protocol::HookEventName::PreToolUse,
+            codex_app_server_protocol::HookRunStatus::Blocked,
+            vec![
+                codex_app_server_protocol::HookOutputEntry {
+                    kind: codex_app_server_protocol::HookOutputEntryKind::Error,
+                    text: "hook exited with code 7".to_string(),
+                },
+                codex_app_server_protocol::HookOutputEntry {
+                    kind: codex_app_server_protocol::HookOutputEntryKind::Feedback,
+                    text: "PreToolUse hook failed. This hook is configured to block continuation on failure.".to_string(),
+                },
+            ],
         ),
     );
 

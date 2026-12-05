@@ -192,6 +192,23 @@ pub struct ConfigState {
 }
 
 impl ConfigState {
+    /// Explicit deny wins over review and allow, including equivalent numeric hosts.
+    fn configured_host_decision(&self, host: &str) -> HostBlockDecision {
+        let numeric = crate::policy::numeric_host_address(host);
+        if domains_match_host_or_unscoped(&self.deny_set, host)
+            || numeric.is_some_and(|ip| self.deny_set.restricts_ip(ip))
+        {
+            HostBlockDecision::Blocked(HostBlockReason::Denied)
+        } else if !domains_match_host_or_unscoped(&self.review_set, host)
+            && !numeric.is_some_and(|ip| self.review_set.restricts_ip(ip))
+            && domains_match_host_or_unscoped(&self.allow_set, host)
+        {
+            HostBlockDecision::Allowed
+        } else {
+            HostBlockDecision::Blocked(HostBlockReason::NotAllowed)
+        }
+    }
+
     fn local_aws_signers(&self) -> Vec<Arc<AwsSigV4Signer>> {
         if !self.config.enabled || !self.config.credential_broker || !self.config.mitm {
             return Vec::new();
@@ -285,6 +302,7 @@ pub struct NetworkProxyState {
     state: Arc<RwLock<ConfigState>>,
     /// Belongs to this proxy; config retains omission for launches on other executors.
     pub(crate) local_binding_policy: LocalBindingPolicy,
+    standalone: bool,
     pub(crate) proxy_private_ips_via_upstream: bool,
     pub(crate) tcp_upstream_proxy: Option<crate::TcpUpstreamProxy>,
     reloader: Arc<dyn ConfigReloader>,
@@ -327,6 +345,7 @@ impl Clone for NetworkProxyState {
         Self {
             state: self.state.clone(),
             local_binding_policy: self.local_binding_policy,
+            standalone: self.standalone,
             proxy_private_ips_via_upstream: self.proxy_private_ips_via_upstream,
             tcp_upstream_proxy: self.tcp_upstream_proxy.clone(),
             reloader: self.reloader.clone(),
@@ -408,6 +427,14 @@ impl NetworkProxyState {
         Ok(proxy_state)
     }
 
+    /// A standalone policy may narrow a wildcard ceiling to an explicit local grant.
+    pub fn from_standalone_config(state: ConfigState, reloader: Arc<dyn ConfigReloader>) -> Self {
+        Self {
+            standalone: true,
+            ..Self::with_reloader(state, reloader)
+        }
+    }
+
     pub fn with_reloader(state: ConfigState, reloader: Arc<dyn ConfigReloader>) -> Self {
         Self::with_reloader_and_audit_metadata(
             state,
@@ -460,6 +487,7 @@ impl NetworkProxyState {
             local_aws_signers: Arc::new(std::sync::RwLock::new(state.local_aws_signers())),
             state: Arc::new(RwLock::new(state)),
             local_binding_policy,
+            standalone: false,
             proxy_private_ips_via_upstream: false,
             tcp_upstream_proxy: None,
             reloader,
@@ -878,40 +906,51 @@ impl NetworkProxyState {
             Ok(host) => host,
             Err(_) => return Ok(HostBlockDecision::Blocked(HostBlockReason::NotAllowed)),
         };
-        let (deny_set, review_set, allow_set, allow_local_binding, allowed_domains) = {
+        let host_str = host.as_str();
+        let local_literal = crate::policy::is_local_literal(host_str);
+        let (configured, allow_local_binding, explicit_local_allow) = {
             let guard = self.state.read().await;
-            let allowed_domains = guard.config.allowed_domains();
+            let explicitly_allows_host =
+                |rules: &[String]| is_explicit_local_allowlisted(rules, &host);
+            // An attached executor can tighten local binding. An explicit local grant
+            // must still be permitted by the controller's fixed allowlist.
+            let standalone_subset = self.standalone
+                && allow_local_binding.is_none()
+                && guard.constraints.allowlist_expansion_enabled.is_none();
+            let explicit_local_allow = local_literal
+                && guard
+                    .config
+                    .allowed_domains()
+                    .as_deref()
+                    .is_some_and(explicitly_allows_host)
+                && (standalone_subset
+                    || guard.constraints.allowlist_expansion_enabled == Some(true)
+                    || guard
+                        .constraints
+                        .allowed_domains
+                        .as_deref()
+                        .is_none_or(explicitly_allows_host));
             (
-                guard.deny_set.clone(),
-                guard.review_set.clone(),
-                guard.allow_set.clone(),
+                guard.configured_host_decision(host_str),
                 // Keep explicit controller restrictions even if the executor launched with true.
                 allow_local_binding
                     .unwrap_or_else(|| self.local_binding_policy.resolve(&guard.config))
                     && guard.config.allow_local_binding != Some(false),
-                allowed_domains,
+                explicit_local_allow,
             )
         };
-        let allowed_domains = allowed_domains.unwrap_or_default();
-
-        let host_str = host.as_str();
 
         // Decision order matters:
         //  1) explicit deny always wins
         //  2) local/private networking is opt-in (defense-in-depth)
         //  3) managed review selectors precede every ordinary allow rule
         //  4) DNS requires an allowlist match or an approval
-        let numeric_host = crate::policy::numeric_host_address(host_str);
-        if domains_match_host_or_unscoped(&deny_set, host_str)
-            || numeric_host.is_some_and(|ip| deny_set.restricts_ip(ip))
-        {
-            return Ok(HostBlockDecision::Blocked(HostBlockReason::Denied));
+        if configured == HostBlockDecision::Blocked(HostBlockReason::Denied) {
+            return Ok(configured);
         }
 
         let is_authorized = authorization == HostAuthorization::Approved
-            || (!domains_match_host_or_unscoped(&review_set, host_str)
-                && !numeric_host.is_some_and(|ip| review_set.restricts_ip(ip))
-                && domains_match_host_or_unscoped(&allow_set, host_str));
+            || configured == HostBlockDecision::Allowed;
         if !allow_local_binding {
             // If the intent is "prevent access to local/internal networks", we must not rely solely
             // on string checks like `localhost` / `127.0.0.1`. Attackers can use DNS rebinding or
@@ -921,8 +960,8 @@ impl NetworkProxyState {
             // request. Explicit local/loopback literals are allowed only when explicitly
             // allowlisted; hostnames that resolve to local/private IPs are blocked even if
             // allowlisted.
-            if crate::policy::is_local_literal(host_str) {
-                if !is_explicit_local_allowlisted(&allowed_domains, &host) {
+            if local_literal {
+                if !explicit_local_allow {
                     return Ok(HostBlockDecision::Blocked(HostBlockReason::NotAllowedLocal));
                 }
             } else if is_authorized
@@ -1141,7 +1180,18 @@ impl NetworkProxyState {
         self.reload_if_needed().await?;
         let hooked_hosts = {
             let guard = self.state.read().await;
-            match evaluate_mitm_hooks(&guard.mitm_hooks, host, req, origin) {
+            match evaluate_mitm_hooks(&guard.mitm_hooks, host, req, origin, self.environment_id()) {
+                HookEvaluation::Matched { actions }
+                    if actions.jwt.is_some()
+                        && (!guard.config.enabled
+                            || !guard.config.credential_broker
+                            || !guard.config.mitm
+                            || guard.configured_host_decision(host)
+                                != HostBlockDecision::Allowed
+                            || !guard.config.mode.allows_method(req.method().as_str())) =>
+                {
+                    return Ok(HookEvaluation::HookedHostNoMatch);
+                }
                 HookEvaluation::NoHooksForHost if !guard.mitm_hooks.is_empty() => {
                     guard.mitm_hooks.keys().cloned().collect::<Vec<_>>()
                 }
@@ -1162,6 +1212,35 @@ impl NetworkProxyState {
         } else {
             Ok(HookEvaluation::NoHooksForHost)
         }
+    }
+
+    /// Binds a trusted provider grant to the current compiled rule on this proxy.
+    /// Retain the grant handle while attached and revoke it on unlink. A policy
+    /// replacement requires a fresh binding. Only the attributed environment can
+    /// present the alias through an intercepted request.
+    pub async fn bind_jwt_bearer_grant(
+        &self,
+        environment_id: &str,
+        host: &str,
+        exact_path: &str,
+        grant: &Arc<crate::jwt_grant::JwtBearerGrant>,
+    ) -> Result<()> {
+        self.reload_if_needed().await?;
+        let mut guard = self.state.write().await;
+        if !guard.config.enabled
+            || !guard.config.credential_broker
+            || !guard.config.mitm
+            || self.environment_id().is_some_and(|id| id != environment_id)
+        {
+            anyhow::bail!("JWT binding requires an active managed proxy for the environment");
+        }
+        crate::mitm_hook::bind_jwt(
+            &mut guard.mitm_hooks,
+            environment_id,
+            host,
+            exact_path,
+            grant,
+        )
     }
 
     pub(crate) async fn host_mitm_requirement(
@@ -1974,6 +2053,51 @@ mod tests {
         assert_eq!(
             state.host_blocked("localhost", /*port*/ 80).await.unwrap(),
             HostBlockDecision::Allowed
+        );
+
+        // An attached executor can disable local binding after narrowing a managed wildcard.
+        let config = NetworkProxyConfig {
+            enabled: true,
+            allow_local_binding: Some(true),
+            ..network_settings(&["localhost"], &[])
+        };
+        let constraints = NetworkProxyConstraints {
+            allowed_domains: Some(strings(&["**.localhost"])),
+            ..Default::default()
+        };
+        let standalone = crate::StaticNetworkProxyConfig {
+            network: NetworkProxyConfig {
+                allow_local_binding: Some(false),
+                ..config.clone()
+            },
+            constraints: constraints.clone(),
+        };
+        let standalone = NetworkProxyState::from_standalone_config(
+            standalone.build_state(crate::Platform::native()).unwrap(),
+            Arc::new(NoopReloader),
+        );
+        assert_eq!(
+            standalone
+                .host_blocked("localhost", /*port*/ 80)
+                .await
+                .unwrap(),
+            HostBlockDecision::Allowed
+        );
+        let state = NetworkProxyState::with_reloader(
+            build_config_state(config, constraints, crate::Platform::native()).unwrap(),
+            Arc::new(NoopReloader),
+        );
+        assert_eq!(
+            state
+                .host_blocked_with_local_binding(
+                    "localhost",
+                    /*port*/ 80,
+                    /*allow_local_binding*/ Some(false),
+                    HostAuthorization::RequireAllowlist,
+                )
+                .await
+                .unwrap(),
+            HostBlockDecision::Blocked(HostBlockReason::NotAllowedLocal),
         );
     }
 

@@ -12,6 +12,7 @@ use codex_core_plugins::PluginIdentity;
 use codex_extension_api::CatalogRefreshBackoff;
 use codex_extension_api::CatalogRefreshInput as StepCatalogRefreshInput;
 use codex_extension_api::CloudCatalogRefreshInput;
+use codex_extension_api::CloudCatalogRefreshOutcome;
 use codex_extension_api::ConfigContributor;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionFuture;
@@ -49,6 +50,7 @@ fn cloud_catalog_query(
 
 impl PluginContributor {
     /// Returns whether publishing or clearing a catalog requires MCP reprojection.
+    #[tracing::instrument(name = "plugins.cloud.refresh_cloud_catalog", level = "info", skip_all)]
     async fn discover_cloud_catalog(
         &self,
         state: &PluginsThreadState,
@@ -232,17 +234,26 @@ impl TurnLifecycleContributor for PluginContributor {
     fn refresh_cloud_catalog<'a>(
         &'a self,
         input: CloudCatalogRefreshInput<'a>,
-    ) -> ExtensionFuture<'a, Result<(), String>> {
+    ) -> ExtensionFuture<'a, CloudCatalogRefreshOutcome> {
         Box::pin(async move {
             let Some(state) = input.thread_store.get::<PluginsThreadState>() else {
-                return Ok(());
+                return CloudCatalogRefreshOutcome::UNCHANGED;
             };
             // A failed explicit attempt gets an immediate retry on the next step.
             state.contributor_state().cloud_retry = None;
-            self.discover_cloud_catalog(&state, cloud_catalog_query(input, /*turn_id*/ None))
+            match self
+                .discover_cloud_catalog(&state, cloud_catalog_query(input, /*turn_id*/ None))
                 .await
-                .map(|_| ())
-                .map_err(|failure| failure.error)
+            {
+                Ok(needs_mcp_refresh) => CloudCatalogRefreshOutcome {
+                    result: Ok(()),
+                    needs_mcp_refresh,
+                },
+                Err(failure) => CloudCatalogRefreshOutcome {
+                    result: Err(failure.error),
+                    needs_mcp_refresh: failure.catalog_cleared,
+                },
+            }
         })
     }
 }

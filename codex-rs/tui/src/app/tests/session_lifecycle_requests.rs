@@ -1,6 +1,8 @@
 #[path = "archived_thread_tests.rs"]
 mod archived_thread_tests;
 
+use super::realtime_requests::test_agent_message;
+use super::realtime_requests::test_user_message;
 use super::*;
 use crate::app::session_lifecycle::FreshSessionStart;
 use crate::app_event::TranscriptExportDestination;
@@ -50,7 +52,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::error::ProtocolError;
 
 #[tokio::test]
-async fn diff_result_matches_the_server_session_cwd() -> Result<()> {
+async fn diff_result_matches_the_server_session_thread_and_cwd() -> Result<()> {
     use codex_utils_path_uri::LegacyAppPathString;
     use codex_utils_path_uri::PathUri;
 
@@ -67,12 +69,26 @@ async fn diff_result_matches_the_server_session_cwd() -> Result<()> {
     let cwd = PathUri::try_from(LegacyAppPathString::from_string(foreign_cwd))?;
     let mut session = test_thread_session(ThreadId::new(), app.config.cwd.to_path_buf());
     session.cwd = cwd.clone();
+    let thread_id = Some(session.thread_id);
     app.chat_widget.handle_thread_session(session);
-    let stale = AppEvent::DiffResult(app.config.cwd.clone().into(), "old diff".into());
-    Box::pin(app.handle_event(&mut tui, &mut server, stale)).await?;
-    assert!(app.overlay.is_none());
+    for (thread_id, cwd) in [
+        (thread_id, app.config.cwd.clone().into()),
+        (Some(ThreadId::new()), cwd.clone()),
+    ] {
+        let stale = AppEvent::DiffResult {
+            thread_id,
+            cwd,
+            text: "old diff".into(),
+        };
+        Box::pin(app.handle_event(&mut tui, &mut server, stale)).await?;
+        assert!(app.overlay.is_none());
+    }
 
-    let current = AppEvent::DiffResult(cwd, "current diff".into());
+    let current = AppEvent::DiffResult {
+        thread_id,
+        cwd,
+        text: "current diff".into(),
+    };
     Box::pin(app.handle_event(&mut tui, &mut server, current)).await?;
     assert!(app.overlay.is_some());
     Ok(())
@@ -234,6 +250,713 @@ async fn cloud_enter_recovers_drafts_from_server_receipts() -> Result<()> {
     Ok(())
 }
 
+async fn drive_automatic_recovery<F: std::future::Future>(
+    future: F,
+    commands: &mut tokio::sync::mpsc::Receiver<codex_app_server_client::CloudCommand>,
+) -> F::Output {
+    tokio::pin!(future);
+    loop {
+        tokio::select! {
+            value = &mut future => return value,
+            Some(command) = commands.recv() => {
+                let codex_app_server_client::CloudOperation::Request(request) = command.operation else {
+                    panic!("unexpected submission during automatic recovery");
+                };
+                let value = match *request {
+                    ClientRequest::ThreadLoadedList { .. } => serde_json::json!({"data":[],"nextCursor":null}),
+                    ClientRequest::ThreadGoalGet { .. } => serde_json::json!({"goal":null}),
+                    ClientRequest::ThreadUnsubscribe { .. } => serde_json::json!({"status":"unsubscribed"}),
+                    _ => panic!("unexpected request during automatic recovery"),
+                };
+                command.response.send(Ok(Ok(value))).unwrap();
+            }
+        }
+    }
+}
+
+async fn disconnect_cloud_stream(app: &mut App, server: &AppServerSession, id: ThreadId) {
+    let loss = serde_json::from_value(serde_json::json!({
+        "threadId": id.to_string(), "turnId": "", "willRetry": true,
+        "error": { "message": "Cloud reply stream disconnected." }
+    }))
+    .unwrap();
+    let loss = AppServerEvent::ThreadStreamDisconnected(Box::new(loss));
+    app.handle_app_server_event(server, loss).await;
+    assert!(app.reconnect.cloud_resume.is_some());
+}
+
+fn completed_item(id: ThreadId, turn: &str, item: ThreadItemPayload) -> ServerNotification {
+    use codex_app_server_protocol::ItemCompletedNotification;
+    ServerNotification::ItemCompleted(ItemCompletedNotification::new(
+        id.to_string(),
+        turn.into(),
+        item,
+        /*started_at_ms*/ None,
+        /*completed_at_ms*/ 1,
+    ))
+}
+
+fn is_user_turn(event: &AppEvent) -> bool {
+    let (AppEvent::SubmitThreadOp { op, .. } | AppEvent::CodexOp(op)) = event else {
+        return false;
+    };
+    matches!(op, Op::UserTurn { .. })
+}
+
+#[tokio::test]
+async fn passive_native_correction_preserves_rendered_markdown() -> Result<()> {
+    for (before, after, skip_rows) in [
+        ("An answer", "An answer\n\n**More detail**", 1),
+        ("An answer", "An answer with **more detail**", 0),
+    ] {
+        let mut app = make_test_app().await;
+        let (client, _commands, _events) =
+            codex_app_server_client::CloudClient::channel(/*capacity*/ 1);
+        let mut server = AppServerSession::new(
+            crate::backend_id::BackendId::new(),
+            codex_app_server_client::AppServerClient::Cloud(client),
+            crate::ThreadParamsMode::Cloud,
+        );
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        let item = ("turn".to_owned(), "reply".to_owned());
+        let mut old = crate::history_cell::AgentMarkdownCell::new(
+            before.to_owned(),
+            app.config.cwd.as_path(),
+        );
+        old.interrupted_item = Some(item.clone());
+        app.insert_history_cell(&mut tui, Box::new(old));
+        app.open_transcript_overlay(&mut tui);
+        let cell =
+            crate::history_cell::AgentMarkdownCell::new(after.to_owned(), app.config.cwd.as_path());
+        let width = app
+            .chat_widget
+            .history_wrap_width(tui.terminal.last_known_screen_size.width);
+        let rows = cell.scrollback_lines(width, app.chat_widget.history_render_mode());
+        let corrected = AppEvent::CorrectFlushedAgentMessage {
+            item,
+            cell,
+            preserve_scrollback: true,
+        };
+        boxed_future!(app.handle_event(&mut tui, &mut server, corrected)).await?;
+        let appended = &app.deferred_history_lines;
+        if skip_rows == 0 {
+            assert_eq!(appended[0].line.to_string(), "");
+        }
+        assert_eq!(&appended[usize::from(skip_rows == 0)..], &rows[skip_rows..]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "Exercise the recovery timeout while the history store is locked."
+)]
+async fn quiet_cloud_recovery_keeps_the_draft() -> Result<()> {
+    use codex_app_server_client::CLOUD_RECOVERY_NETWORK_BLOCKED;
+    use codex_app_server_client::CloudRecoverySignInChanged;
+    #[derive(Clone, Copy, PartialEq)]
+    enum HistoryCase {
+        Unchanged,
+        SwitchThread,
+        Changed,
+        RepeatedCursor,
+        ScanLimit,
+        DelayedHistory,
+        PersistentEmpty,
+        FinishedLive,
+        MissingLive,
+        Interrupted(Option<&'static str>),
+        SignInChanged,
+        GenericServer,
+        InvalidRequest,
+        NetworkBlocked,
+        LockedStore,
+    }
+    const LONGER: &str = "Finished before sleep and after";
+    use HistoryCase::*;
+    for (case, partial, wider, started_user) in [
+        Unchanged,
+        SwitchThread,
+        Changed,
+        RepeatedCursor,
+        ScanLimit,
+        DelayedHistory,
+        PersistentEmpty,
+        FinishedLive,
+        MissingLive,
+        Interrupted(None),
+        Interrupted(Some("Finished")),
+        Interrupted(Some(LONGER)),
+        SignInChanged,
+        GenericServer,
+        InvalidRequest,
+        NetworkBlocked,
+        LockedStore,
+    ]
+    .into_iter()
+    .map(|case| (case, false, false, false))
+    .chain([
+        (FinishedLive, false, false, true),
+        (FinishedLive, true, false, false),
+        (MissingLive, true, false, false),
+        (FinishedLive, true, true, false),
+        (FinishedLive, false, true, false),
+    ]) {
+        let destination = (case == SwitchThread).then(ThreadId::new);
+        let (mut app, mut events, mut ops) = make_test_app_with_channels().await;
+        let id = ThreadId::new();
+        app.app_server_target = AppServerTarget::Cloud;
+        if case == ScanLimit {
+            app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
+        }
+        if partial || wider {
+            app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Owned;
+        }
+        let interrupted = matches!(case, Interrupted(_));
+        let later = case == Interrupted(Some(LONGER));
+        let tail = test_agent_message("tail", "Later item");
+        let early_prompt = test_user_message("early-prompt", "Ready?");
+        let early_reply = test_agent_message("early-reply", "Checking");
+        let ended = partial && !wider && case == FinishedLive;
+        let live = interrupted || matches!(case, FinishedLive | MissingLive);
+        let status = if interrupted {
+            TurnStatus::Interrupted
+        } else {
+            TurnStatus::Completed
+        };
+        let saved_turns = if live {
+            let items = vec![
+                test_user_message("old-prompt", "Build status?"),
+                test_agent_message("old-reply", "Passed"),
+            ];
+            let mut saved = test_turn("saved", TurnStatus::Completed, items);
+            if ended {
+                saved.status = TurnStatus::InProgress;
+            }
+            vec![saved]
+        } else if matches!(case, PersistentEmpty | ScanLimit) {
+            vec![test_turn("already-seen", TurnStatus::Completed, Vec::new())]
+        } else {
+            Vec::new()
+        };
+        app.enqueue_primary_thread_session(
+            test_thread_session(id, app.config.cwd.to_path_buf()),
+            saved_turns.clone(),
+        )
+        .await?;
+        let (client, mut commands, _events) =
+            codex_app_server_client::CloudClient::channel(/*capacity*/ 1);
+        let mut server = AppServerSession::new(
+            crate::backend_id::BackendId::new(),
+            codex_app_server_client::AppServerClient::Cloud(client),
+            crate::ThreadParamsMode::Cloud,
+        );
+        let old_reply = test_agent_message("before-resize", "Before the visible window");
+        let evicted = test_user_message("evicted", "Earlier prompt");
+        if wider {
+            // Seed a pre-disconnect item cursor using the existing paginated response.
+            use crate::app::agents_overview::tests::overview_thread;
+            let thread = overview_thread(
+                id,
+                /*parent_thread_id*/ None,
+                "Current",
+                ThreadStatus::Idle,
+            );
+            let (revert, ()) = tokio::join!(server.revert_thread(id, "discarded".into()), async {
+                let read = commands.recv().await.unwrap();
+                read.response.send(Ok(Ok(serde_json::json!({"thread":thread,"itemsBackwardsCursor":"before-resize","turnsBackwardsCursor":null})))).unwrap();
+            });
+            server
+                .refresh_reverted_history(id, &revert?, &mut [])
+                .await?;
+        }
+        let prefix = "Finished before sleep";
+        let reply = test_agent_message("live-reply", prefix);
+        let question = test_user_message("live-prompt", "Can we ship?");
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        if live {
+            // Startup also requests background terminals, outside this recovery mock.
+            while events.try_recv().is_ok() {}
+            if wider {
+                // The next four events evict this prompt without removing its visible cell.
+                app.ensure_thread_channel(id).store.lock().await.capacity = 4;
+                app.enqueue_thread_notification(id, completed_item(id, "saved", evicted.clone()))
+                    .await?;
+                app.drain_outgoing_thread_events(/*reattached*/ None).await;
+                drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            }
+            let mut notifications = vec![
+                turn_started_notification(id, "missed"),
+                if started_user {
+                    ServerNotification::ItemStarted(ItemStartedNotification::new(
+                        id.to_string(),
+                        "missed".into(),
+                        question.clone(),
+                        /*started_at_ms*/ 1,
+                    ))
+                } else {
+                    completed_item(id, "missed", question.clone())
+                },
+                if interrupted {
+                    agent_message_delta_notification(id, "missed", "live-reply", prefix)
+                } else {
+                    completed_item(id, "missed", reply.clone())
+                },
+                turn_completed_notification(id, "missed", status.clone()),
+            ];
+            if later {
+                notifications.extend([
+                    turn_started_notification(id, "later"),
+                    completed_item(id, "later", tail.clone()),
+                    turn_completed_notification(id, "later", TurnStatus::Completed),
+                ]);
+            }
+            if ended {
+                notifications.splice(
+                    1..1,
+                    [
+                        completed_item(id, "missed", early_prompt.clone()),
+                        completed_item(id, "missed", early_reply.clone()),
+                    ],
+                );
+                notifications.insert(
+                    0,
+                    turn_completed_notification(id, "saved", TurnStatus::Completed),
+                );
+            }
+            for notification in notifications {
+                app.enqueue_thread_notification(id, notification).await?;
+            }
+            app.drain_outgoing_thread_events(/*reattached*/ None).await;
+            if interrupted {
+                drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            } else {
+                assert_eq!(app.chat_widget.last_agent_markdown_text(), Some(prefix));
+            }
+        }
+        tokio::time::pause();
+        disconnect_cloud_stream(&mut app, &server, id).await;
+        app.chat_widget.apply_external_edit("queued prompt".into());
+        app.chat_widget
+            .handle_key_event(KeyEvent::from(KeyCode::Enter));
+        app.chat_widget.apply_external_edit("unsent draft".into());
+        if case == LockedStore {
+            let store = Arc::clone(&app.ensure_thread_channel(id).store);
+            while events.try_recv().is_ok() {}
+            let locked = store.try_lock().unwrap();
+            let mut attempt = app.reconnect.cloud_resume.take().unwrap();
+            let outcome =
+                tokio::time::timeout(Duration::from_secs(/*secs*/ 16), &mut attempt.task).await??;
+            drop(locked);
+            app.finish_cloud_resume(&mut tui, &mut server, attempt, outcome)
+                .await?;
+            assert!(commands.try_recv().is_err() && app.reconnect.cloud_resume.is_none());
+            assert_eq!(app.chat_widget.composer_text_with_pending(), "unsent draft");
+            insta::assert_snapshot!(next_history_message(&mut events), @"■ Cloud could not restore the reply stream in time. Your draft is still here.");
+            tokio::time::resume();
+            continue;
+        }
+        // Suspend after losing the connection. Only the recovery task wakes the UI.
+        let stalled = commands.recv().await.unwrap();
+        tokio::time::advance(Duration::from_secs(/*secs*/ 300)).await;
+        let mut attempt = app.reconnect.cloud_resume.take().unwrap();
+        let outcome =
+            tokio::time::timeout(Duration::from_secs(/*secs*/ 1), &mut attempt.task).await??;
+        assert!(stalled.response.is_closed());
+        app.finish_cloud_resume(&mut tui, &mut server, attempt, outcome)
+            .await?;
+        assert!(app.reconnect.cloud_resume.is_some());
+        assert!(app.chat_widget.thread_stream_disconnected);
+        let command = commands.recv().await.unwrap();
+        let codex_app_server_client::CloudOperation::ResumeDisconnectedThread {
+            release,
+            require_history,
+            ..
+        } = command.operation
+        else {
+            panic!("expected idle attachment")
+        };
+        assert!(!require_history);
+        let mut thread = crate::app::agents_overview::tests::overview_thread(
+            id,
+            /*parent_thread_id*/ None,
+            "Current",
+            ThreadStatus::Idle,
+        );
+        thread.cwd = app.config.cwd.clone().into();
+        thread.history_mode = ThreadHistoryMode::Paginated;
+        let response = serde_json::json!({"thread":thread,"model":"gpt-5.5","modelProvider":thread.model_provider,"cwd":thread.cwd,"approvalPolicy":"never","approvalsReviewer":"user","sandbox":{"type":"readOnly"}});
+        command.response.send(Ok(Ok(response))).unwrap();
+        let mut attempt = app.reconnect.cloud_resume.take().unwrap();
+        let mut reads = Vec::new();
+        let mut scanned = 0;
+        let outcome = loop {
+            tokio::select! {
+                outcome = &mut attempt.task => break outcome?,
+                Some(read) = commands.recv() => {
+                    let codex_app_server_client::CloudOperation::Request(request) = read.operation else {
+                        panic!("expected paginated recovery history");
+                    };
+                    // The remote turn becomes visible between the first two reads.
+                    let changed = case == Changed && !reads.is_empty();
+                    let response = match *request {
+                        ClientRequest::ThreadTurnsList { .. } if case == ScanLimit => {
+                            reads.push("turns");
+                            serde_json::json!({"data": saved_turns, "nextCursor": null})
+                        }
+                        ClientRequest::ThreadTurnsList { params, .. } if ended && params.cursor.is_some() => {
+                            let turns = (reads.iter().filter(|p| **p == "turns").count() != 2).then(|| test_turn("saved", TurnStatus::Completed, vec![]));
+                            serde_json::json!({"data": turns.into_iter().collect::<Vec<_>>(), "nextCursor": null})
+                        }
+                        ClientRequest::ThreadTurnsList { .. } => {
+                            reads.push("turns");
+                            let turn = test_turn("missed", status.clone(), Vec::new());
+                            let mut turns: Vec<_> = (changed || live).then_some(turn).into_iter().collect();
+                            if later {
+                                turns.insert(0,test_turn("later",TurnStatus::Completed,Vec::new()));
+                            }
+                            if live && !ended {
+                                turns.push(test_turn("saved", TurnStatus::Completed, Vec::new()));
+                                if partial && case == MissingLive { turns.push(test_turn("older", TurnStatus::Completed, Vec::new())); }
+                            }
+                            serde_json::json!({
+                                "data": turns,
+                                "nextCursor": (ended || (case == DelayedHistory && reads.len() == 1)).then_some("next-turn"),
+                            })
+                        }
+                        ClientRequest::ThreadItemsList { params, .. } if case == ScanLimit => {
+                            // Pages of hidden items still count against the scan budget.
+                            reads.push("items");
+                            scanned += params.limit.unwrap() as usize;
+                            serde_json::json!({"data": [], "nextCursor": scanned.to_string()})
+                        }
+                        ClientRequest::ThreadItemsList { params, .. } => {
+                            reads.push("items");
+                            let answer = ThreadItemPayload::UserMessage {
+                                id: "new-user-message".into(),
+                                client_id: Some("another-client".into()),
+                                content: vec![UserInput::Text { text: "Remote follow-up".into(), text_elements: Vec::new() }],
+                            };
+                            let row = serde_json::json!({"turnId":"missed","item":if live { &reply } else { &answer }});
+                            let mut rows: Vec<_> = (changed || case == FinishedLive || partial).then_some(row).into_iter().collect();
+                            if let Interrupted(Some(text)) = case {
+                                rows.push(serde_json::json!({"turnId":"missed","item":test_agent_message("live-reply", text)}));
+                            }
+                            if case == FinishedLive || later {
+                                let turn = if later { "later" } else { "missed" };
+                                rows.insert(0, serde_json::json!({"turnId":turn,"item":tail}));
+                            }
+                            if live {
+                                // The first sample has a hole. Later windows start after the early exchange.
+                                if !partial || case != FinishedLive || reads.iter().filter(|p| **p == "turns").count() > 1 {
+                                    rows.push(serde_json::json!({"turnId":"missed","item":question}));
+                                } else if ended {
+                                    rows.push(serde_json::json!({"turnId":"missed","item":early_reply}));
+                                }
+                                if !partial || wider {
+                                    rows.extend(saved_turns[0].items.iter().rev().map(|item| serde_json::json!({"turnId":"saved","item":item})));
+                                    if wider {rows.push(serde_json::json!({"turnId":"saved","item": old_reply}));}
+                                } else if case == MissingLive {
+                                    // The older row proves that the page spans the missing saved exchange.
+                                    rows.push(serde_json::json!({"turnId":"older","item":answer}));
+                                }
+                            }
+                            if partial && params.cursor.is_some() { rows.clear(); }
+                            serde_json::json!({
+                                "data": rows,
+                                "nextCursor": if partial { Some(reads.len().to_string()) } else { (case == RepeatedCursor).then(||"same-page".to_string()) },
+                            })
+                        }
+                        _ => panic!("expected paginated recovery history"),
+                    };
+                    // Each page arrives promptly, but the full read takes over 15 seconds.
+                    tokio::time::advance(Duration::from_secs(/*secs*/ 10)).await;
+                    let server_error = |code, message| Ok(Err(codex_app_server_protocol::JSONRPCErrorError {
+                        code,
+                        message,
+                        data: None,
+                    }));
+                    let response = match (case, reads.len()) {
+                        (SignInChanged, 1) => Err(std::io::Error::other(CloudRecoverySignInChanged)),
+                        (GenericServer, 1) => server_error(-32000, CloudRecoverySignInChanged.to_string()),
+                        (InvalidRequest, 1) => server_error(-32602, "Recovery history request was rejected".into()),
+                        (NetworkBlocked, 1) => server_error(-32000, CLOUD_RECOVERY_NETWORK_BLOCKED.into()),
+                        _ => Ok(Ok(response)),
+                    };
+                    read.response.send(response).unwrap();
+                }
+            }
+        };
+        match case {
+            LockedStore => unreachable!(),
+            ScanLimit => {
+                assert_eq!(scanned, crate::app_server_session::HISTORY_ITEM_SCAN_LIMIT);
+                assert_eq!(reads.iter().filter(|&&read| read == "turns").count(), 1);
+            }
+            FinishedLive | MissingLive if partial => assert_eq!(
+                reads.iter().filter(|page| **page == "turns").count(),
+                if wider { 2 } else { 3 }
+            ),
+            RepeatedCursor => assert_eq!(reads, ["turns", "items", "items"].repeat(3)),
+            PersistentEmpty | MissingLive | Interrupted(None) => {
+                assert_eq!(reads, ["turns", "items"].repeat(3))
+            }
+            SignInChanged | GenericServer | InvalidRequest | NetworkBlocked => {
+                assert_eq!(reads, ["turns"]);
+            }
+            DelayedHistory | Changed => assert_eq!(reads, ["turns", "items", "turns", "items"]),
+            Unchanged | SwitchThread | FinishedLive | Interrupted(Some(_)) => {
+                assert_eq!(reads, ["turns", "items"])
+            }
+        }
+        assert_eq!(
+            app.chat_widget.queued_user_message_texts(),
+            ["queued prompt"]
+        );
+        assert!(
+            !std::iter::from_fn(|| ops.try_recv().ok()).any(|op| matches!(op, Op::UserTurn { .. }))
+        );
+        // The UI event handler must return even when the worker withholds its final ACK.
+        tokio::time::timeout(
+            Duration::from_secs(/*secs*/ 1),
+            app.finish_cloud_resume(&mut tui, &mut server, attempt, outcome),
+        )
+        .await??;
+        let installed = if let Ok(ack) = release.await {
+            if let Some(side) = destination {
+                let mut session = test_thread_session(side, app.config.cwd.to_path_buf());
+                session.model_provider_id = app.chat_widget.quota_provider_id().to_owned();
+                app.ensure_thread_channel(side)
+                    .store
+                    .lock()
+                    .await
+                    .set_session(session, Vec::new());
+                app.side_threads.insert(side, SideThreadState::new(id));
+                let key = TuiEvent::Key(KeyCode::Backspace.into());
+                boxed_future!(app.handle_tui_event(&mut tui, &mut server, key)).await?;
+                assert_eq!(app.chat_widget.composer_text_with_pending(), "unsent draf");
+                assert_eq!(
+                    app.chat_widget.queued_user_message_texts(),
+                    ["queued prompt"]
+                );
+                let select = app.select_agent_thread(&mut tui, &mut server, side);
+                drive_automatic_recovery(select, &mut commands).await?;
+            }
+            if case == Unchanged {
+                app.chat_widget.show_transcript_export_file_prompt();
+                app.chat_widget.handle_paste(".draft".into());
+            }
+            let mut area = tui.terminal.viewport_area;
+            area.y = 4;
+            tui.terminal.set_viewport_area(area);
+            ack.send(Ok(())).unwrap();
+            let mut attempt = app.reconnect.cloud_resume.take().unwrap();
+            let outcome = (&mut attempt.task).await?;
+            drive_automatic_recovery(
+                app.finish_cloud_resume(&mut tui, &mut server, attempt, outcome),
+                &mut commands,
+            )
+            .await?;
+            assert_eq!(tui.terminal.viewport_area.y, 4);
+            if case == Unchanged {
+                app.chat_widget.handle_key_event(KeyCode::Enter.into());
+            }
+            if case == Changed {
+                let status = ServerNotification::ThreadStatusChanged(
+                    codex_app_server_protocol::ThreadStatusChangedNotification {
+                        thread_id: id.to_string(),
+                        status: ThreadStatus::Active {
+                            active_flags: Vec::new(),
+                        },
+                    },
+                );
+                app.handle_app_server_event(
+                    &server,
+                    AppServerEvent::CloudInventoryChanged(Some(Box::new(status))),
+                )
+                .await;
+            }
+            let reconnected = AppServerEvent::ThreadStreamReconnected(id.to_string());
+            app.handle_app_server_event(&server, reconnected).await;
+            if case == Changed {
+                let queued = app.chat_widget.queued_user_message_texts();
+                assert_eq!(queued, ["queued prompt"]);
+                app.enqueue_thread_notification(id, turn_started_notification(id, "remote"))
+                    .await?;
+                app.enqueue_thread_notification(
+                    id,
+                    turn_completed_notification(id, "remote", TurnStatus::Completed),
+                )
+                .await?;
+                app.drain_outgoing_thread_events(/*reattached*/ None).await;
+            }
+            true
+        } else {
+            false
+        };
+        tokio::time::resume();
+        let recovered_live = matches!(case, FinishedLive | Interrupted(Some(_)));
+        let must_reopen =
+            !recovered_live && !matches!(case, Unchanged | SwitchThread | Changed | DelayedHistory);
+        assert!(app.reconnect.cloud_resume.is_none());
+        assert!(commands.try_recv().is_err());
+        assert_eq!(installed, !must_reopen);
+        assert_eq!(app.chat_widget.thread_stream_disconnected, must_reopen);
+        let app_events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        if case == FinishedLive {
+            let rendered = app_events
+                .iter()
+                .filter_map(|event| match event {
+                    AppEvent::InsertHistoryCell(cell) => {
+                        Some(lines_to_single_string(&cell.display_lines(/*width*/ 120)))
+                    }
+                    _ => None,
+                })
+                .filter(|text| text.contains("Can we ship?"))
+                .count();
+            assert_eq!(rendered, 1);
+        }
+        if case == Unchanged {
+            assert!(app_events.iter().any(|e| matches!(e,AppEvent::ExportTranscript {destination:TranscriptExportDestination::File(p)} if p.to_string_lossy().contains(".draft"))));
+        }
+        let dispatched = app_events
+            .iter()
+            .filter(|event| is_user_turn(event))
+            .count();
+        let submitted = std::iter::from_fn(|| ops.try_recv().ok())
+            .filter(|op| matches!(op, Op::UserTurn { .. }))
+            .count()
+            + dispatched;
+        assert_eq!(
+            submitted,
+            usize::from(!must_reopen && destination.is_none())
+        );
+        if let Some(side) = destination {
+            assert_eq!(app.current_displayed_thread_id(), Some(side));
+            assert_eq!(app.chat_widget.thread_id(), Some(side));
+            continue;
+        }
+        assert_eq!(app.chat_widget.composer_text_with_pending(), "unsent draft");
+        if must_reopen {
+            let rendered = app_events
+                .into_iter()
+                .filter_map(|event| match event {
+                    AppEvent::InsertHistoryCell(cell) => {
+                        Some(lines_to_single_string(&cell.display_lines(/*width*/ 120)))
+                    }
+                    _ => None,
+                })
+                .last()
+                .unwrap();
+            insta::allow_duplicates! {
+                match case {
+                    InvalidRequest => insta::assert_snapshot!(rendered, @"■ Recovery history request was rejected"),
+                    SignInChanged | GenericServer => insta::assert_snapshot!(rendered, @"■ Your cloud sign-in changed or expired. Sign in again to access this conversation."),
+                    NetworkBlocked => insta::assert_snapshot!(rendered, @"■ The current network policy blocks cloud reconnection."),
+                    RepeatedCursor | PersistentEmpty | ScanLimit | MissingLive | Interrupted(None) => insta::assert_snapshot!(rendered, @"■ Cloud conversation history is unavailable. Sending is paused and your draft is saved here."),
+                    LockedStore | Unchanged | SwitchThread | Changed | FinishedLive | Interrupted(Some(_)) | DelayedHistory => unreachable!(),
+                }
+            }
+            let queued = app.chat_widget.queued_user_message_texts();
+            assert_eq!(queued, ["queued prompt"]);
+        } else if interrupted {
+            // The marker can drain a held final and clear the disconnect before its correction runs.
+            for event in app_events.into_iter().filter(|e| !is_user_turn(e)) {
+                boxed_future!(app.handle_event(&mut tui, &mut server, event)).await?;
+            }
+            assert_eq!(tui.terminal.viewport_area.y, 4);
+        }
+        // Stream finalization adds a newline until the server supplies the longer final.
+        const FLUSHED: &str = "Finished before sleep\n";
+        let expected = if later { LONGER } else { FLUSHED };
+        if interrupted {
+            let rendered = app
+                .transcript_cells
+                .iter()
+                .filter_map(|c| c.copy_source())
+                .filter(|s| s.starts_with("Finished"));
+            assert!(rendered.eq([expected]));
+        }
+        if later || case == FinishedLive {
+            let copied = app.chat_widget.last_agent_markdown_text();
+            assert_eq!(copied, Some("Later item"));
+        }
+        if case == FinishedLive && (partial || wider) {
+            assert!(app.scrollback_has_older_history);
+            let cursor = server.begin_older_history_page(id).unwrap();
+            let mut rows = saved_turns[0]
+                .items
+                .iter()
+                .rev()
+                .map(|item| serde_json::json!({"turnId":"saved","item":item}))
+                .collect::<Vec<_>>();
+            if wider {
+                assert_eq!(cursor, "before-resize");
+                rows.push(serde_json::json!({"turnId":"saved","item":evicted}));
+                rows.push(serde_json::json!({"turnId":"saved","item":old_reply}));
+            }
+            let page = serde_json::from_value(serde_json::json!({"data":rows,"nextCursor":null}))?;
+            let cells = app.transcript_cells.len();
+            tui.set_owned_screen(/*owned*/ true)?;
+            app.handle_older_history_page(&mut tui, &mut server, id, &cursor, Ok(page))
+                .await?;
+            tui.set_owned_screen(/*owned*/ false)?;
+            assert!(!app.scrollback_has_older_history);
+            let saved = app.ensure_thread_channel(id).store.lock().await.turns[0].clone();
+            assert_eq!(saved.status, TurnStatus::Completed);
+            if wider {
+                assert_eq!(saved.items[0].payload, old_reply);
+                assert_eq!(saved.items[1].payload, evicted);
+                let prompts = app
+                    .transcript_cells
+                    .iter()
+                    .filter_map(|cell| cell.as_any().downcast_ref::<UserHistoryCell>())
+                    .map(|cell| cell.message.as_str())
+                    .filter(|s| *s == "Earlier prompt")
+                    .collect::<Vec<_>>();
+                insta::allow_duplicates! { insta::assert_snapshot!(prompts.join("\n"), @"Earlier prompt"); }
+                let texts = app.transcript_cells.iter().filter_map(|c| c.copy_source());
+                let value = "Before the visible window";
+                assert!(
+                    texts
+                        .filter(|s| s.trim() == value)
+                        .map(str::trim)
+                        .eq([value])
+                );
+            } else {
+                assert_eq!(app.transcript_cells.len(), cells);
+                assert_eq!(saved.items, saved_turns[0].items);
+            }
+        }
+        let store = app.ensure_thread_channel(id).store.lock().await;
+        if case == Changed {
+            assert_eq!(store.turns.len(), 1);
+            assert_eq!(store.turns[0].id, "missed");
+            assert_eq!(store.turns[0].items.len(), 1);
+            assert_eq!(store.turns[0].items[0].id(), "new-user-message");
+        } else if case == FinishedLive {
+            assert_eq!(store.turns.len(), 2);
+            assert_eq!(store.turns[0].id, "saved");
+            let items = store.turns[1].item_payloads().collect::<Vec<_>>();
+            if ended {
+                assert_eq!(
+                    items,
+                    [&early_prompt, &early_reply, &question, &reply, &tail]
+                );
+            } else {
+                assert_eq!(items, [&question, &reply, &tail]);
+            }
+        } else if matches!(case, Interrupted(Some(_))) {
+            let last = store.turns[1].items.last().unwrap();
+            assert_eq!(last.payload, test_agent_message("live-reply", expected));
+        } else {
+            assert_eq!(store.turns, saved_turns);
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn cloud_async_question_reply_uses_cloud_admission() -> Result<()> {
     use codex_app_server_client::CloudOperation;
@@ -254,26 +977,100 @@ async fn cloud_async_question_reply_uses_cloud_admission() -> Result<()> {
         text_elements: Vec::new(),
     }];
 
-    for rejected in [false, true] {
-        let (mut app, _events, mut ops) = make_test_app_with_channels().await;
+    let reply = |id: &str| test_agent_message(id, &format!("Completed {id}"));
+    let prompt = |id: &str, client: &str, text: String| ThreadItemPayload::UserMessage {
+        id: id.into(),
+        client_id: Some(client.into()),
+        content: vec![UserInput::Text {
+            text,
+            text_elements: vec![],
+        }],
+    };
+    let items = vec![
+        reply("first"),
+        reply("middle"),
+        reply("latest"),
+        prompt("confirmed-prompt", "this-client", "follow up".into()),
+    ];
+    let prior = test_turn("earlier", TurnStatus::Completed, items);
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Pages {
+        Legacy,
+        Short,
+        NativeCursor,
+        TurnCursor,
+        OwnedCursor,
+        MissingTurn,
+        RepeatedTurn,
+        EndlessTurns,
+    }
+    use Pages::*;
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum CatchUpAnswer {
+        NoQuestion,
+        RemoteAnswer,
+        ReviewLocalAnswer,
+        MissingReceipt,
+        HistoryReceipt,
+    }
+    use CatchUpAnswer::*;
+    for (admission_rejected, gap, pages, catch_up_answer) in [
+        (None, None, Legacy, NoQuestion),
+        (None, None, Legacy, RemoteAnswer),
+        (None, None, Legacy, ReviewLocalAnswer),
+        (None, Some("confirmed-prompt"), Legacy, NoQuestion),
+        (None, None, Short, NoQuestion),
+        (None, None, NativeCursor, NoQuestion),
+        (None, None, TurnCursor, NoQuestion),
+        (None, Some("middle"), OwnedCursor, NoQuestion),
+        (None, None, OwnedCursor, RemoteAnswer),
+        (None, None, OwnedCursor, MissingReceipt),
+        (None, None, OwnedCursor, HistoryReceipt),
+        (None, None, MissingTurn, NoQuestion),
+        (None, None, RepeatedTurn, NoQuestion),
+        (None, None, EndlessTurns, NoQuestion),
+        (Some(false), None, Legacy, NoQuestion),
+        (Some(true), None, Legacy, NoQuestion),
+    ] {
+        let late_answer = catch_up_answer != NoQuestion;
+        let (mut app, mut app_events, mut ops) = make_test_app_with_channels().await;
         let metrics = Collector::new();
         app.statusline_metrics = metrics.metrics(&mut app.config);
+        app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Owned;
+        let native = matches!(pages, NativeCursor | TurnCursor);
+        let malformed = matches!(pages, MissingTurn | RepeatedTurn | EndlessTurns);
+        if native {
+            app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
+            app.local_settings.tui.terminal_resize_reflow_max_rows = Some(2);
+        }
         let id = ThreadId::new();
-        app.enqueue_primary_thread_session(
-            test_thread_session(id, app.config.cwd.to_path_buf()),
-            Vec::new(),
-        )
-        .await?;
-        app.ensure_thread_channel(id)
-            .store
-            .lock()
-            .await
-            .set_active_turn_id("active".into());
+        let parent = ThreadId::new();
+        let mut session = test_thread_session(id, app.config.cwd.to_path_buf());
+        session.forked_from_id = Some(parent);
+        session.fork_parent_title = Some("Known parent".into());
+        app.enqueue_primary_thread_session(session, vec![prior.clone()])
+            .await?;
+        if admission_rejected.is_some() {
+            let store = &app.ensure_thread_channel(id).store;
+            store.lock().await.set_active_turn_id("active".into());
+        }
+        let check_drafts =
+            admission_rejected.is_none() && gap.is_none() && pages == Legacy && !late_answer;
         let chat = &mut app.chat_widget;
-        chat.handle_server_notification(
-            turn_started_notification(id, "active"),
-            /*replay_kind*/ None,
-        );
+        if admission_rejected.is_some() || check_drafts {
+            chat.handle_server_notification(
+                turn_started_notification(id, "active"),
+                check_drafts.then_some(crate::chatwidget::ReplayKind::ResumeInitialMessages),
+            );
+        }
+        let question = |title: &str| AsyncUserInputQuestion {
+            title: title.into(),
+            options: None,
+        };
+        let mut questions = vec![question(title)];
+        if check_drafts {
+            questions.extend(["First note?", "Second note?"].map(question));
+        }
         chat.handle_server_notification(
             ServerNotification::ItemCompleted(ItemCompletedNotification::new(
                 id.to_string(),
@@ -285,16 +1082,356 @@ async fn cloud_async_question_reply_uses_cloud_admission() -> Result<()> {
                     phase: None,
                     memory_citation: None,
                     delivery: None,
-                    questions: Some(vec![AsyncUserInputQuestion {
-                        title: title.into(),
-                        options: None,
-                    }]),
+                    questions: Some(questions),
                 },
                 /*started_at_ms*/ None,
                 /*completed_at_ms*/ 1,
             )),
             /*replay_kind*/ None,
         );
+        let (client, mut commands, backend_events) =
+            codex_app_server_client::CloudClient::channel(/*capacity*/ 1);
+        let mut server = AppServerSession::new(
+            crate::backend_id::BackendId::new(),
+            codex_app_server_client::AppServerClient::Cloud(client),
+            crate::ThreadParamsMode::Cloud,
+        );
+        let Some(rejected) = admission_rejected else {
+            app.app_server_target = AppServerTarget::Cloud;
+            assert!(!app.chat_widget.is_user_turn_pending_or_running());
+            disconnect_cloud_stream(&mut app, &server, id).await;
+            let mut tui = crate::tui::test_support::make_test_tui()?;
+            app.handle_event(&mut tui, &mut server, AppEvent::OpenResumePicker)
+                .await?;
+            assert!(std::mem::take(&mut app.pending_open_resume_picker));
+            let command = commands.recv().await.unwrap();
+            let CloudOperation::ResumeDisconnectedThread {
+                thread_id,
+                require_history,
+                release,
+                ..
+            } = command.operation
+            else {
+                panic!("an idle open question requires recovery");
+            };
+            assert_eq!(thread_id, id.to_string());
+            assert!(require_history);
+            let answer_locally = |app: &mut App| {
+                let chat = &mut app.chat_widget;
+                chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+                chat.handle_paste("local".into());
+                chat.handle_key_event(KeyCode::Enter.into());
+                assert_eq!(chat.queued_user_message_texts().len(), 1);
+            };
+            answer_locally(&mut app);
+            if check_drafts {
+                let chat = &mut app.chat_widget;
+                chat.handle_paste("typed first".into());
+                chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+                chat.handle_paste("typed second".into());
+                for _ in 0..2 {
+                    chat.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT));
+                }
+            }
+            let reconnected = AppServerEvent::ThreadStreamReconnected(id.to_string());
+            app.handle_app_server_event(&server, reconnected).await;
+            assert!(app.chat_widget.thread_stream_disconnected);
+            use crate::app::agents_overview::tests::overview_thread;
+            let parent_thread_id = None;
+            let mut thread = overview_thread(id, parent_thread_id, "Original", ThreadStatus::Idle);
+            thread.cwd = app.config.cwd.clone().into();
+            thread.forked_from_id = Some(parent.to_string());
+            if pages != Legacy {
+                thread.history_mode = ThreadHistoryMode::Paginated;
+            }
+            let mut history = prior.clone();
+            let revision = &mut history.items[0];
+            revision.started_at_ms = Some(1);
+            revision.payload = test_agent_message("first", "Unfinished revision");
+            history.items.retain(|item| Some(item.id()) != gap);
+            app.chat_widget
+                .apply_external_edit("Keep this draft".into());
+            let mut rows: Vec<_> = history.items.iter().rev().map(|item| {
+                serde_json::json!({"turnId": history.id, "item": item, "outputDeferred": false})
+            }).collect();
+            // Older clients can settle the whole question message, including both unsent notes.
+            let key = question_id.as_str();
+            let remote_id = if check_drafts { "question" } else { key };
+            let remote = AnsweredQuestion::new(remote_id, title, "remote")
+                .render()
+                .expect_text();
+            let remote_answer = prompt("remote-answer", "other-client", remote);
+            thread.turns = vec![
+                history,
+                test_turn("active", TurnStatus::Completed, vec![remote_answer.clone()]),
+            ];
+            if late_answer && pages == Legacy {
+                let mut new = reply("offline-question");
+                if let ThreadItemPayload::AgentMessage { questions, .. } = &mut new {
+                    *questions = Some(vec![question("Offline question?")]);
+                }
+                let offline = test_turn("offline", TurnStatus::InProgress, vec![new]);
+                thread.turns.push(offline);
+            }
+            if pages == Short || native || malformed {
+                rows.insert(
+                    0,
+                    serde_json::json!({"turnId":"active","item":remote_answer}),
+                );
+            }
+            let mut cached = thread.clone();
+            if pages == Legacy {
+                cached.turns = vec![test_turn("stale-cache", TurnStatus::Completed, Vec::new())];
+            }
+            let response = serde_json::json!({
+                "thread": cached, "model": "gpt-5.5", "modelProvider": thread.model_provider,
+                "cwd": thread.cwd, "approvalPolicy": "never", "approvalsReviewer": "user",
+                "sandbox": {"type":"readOnly"}
+            });
+            command.response.send(Ok(Ok(response))).unwrap();
+            let mut attempt = app.reconnect.cloud_resume.take().unwrap();
+            let mut page = 0;
+            let mut checks = 0;
+            let outcome = loop {
+                tokio::select! {
+                    outcome = &mut attempt.task => break outcome?,
+                    Some(command) = commands.recv() => {
+                        let CloudOperation::Request(request) = command.operation else { panic!("expected a history read") };
+                        let response = match *request {
+                            ClientRequest::ThreadRead { params, .. } => {
+                                assert!(params.include_turns);
+                                serde_json::json!({"thread": thread})
+                            }
+                            ClientRequest::ThreadItemsList { params, .. } => {
+                                page += 1;
+                                if params.cursor.is_none() {
+                                    checks += 1;
+                                    if checks == 2 && catch_up_answer == HistoryReceipt {
+                                        rows.insert(0, serde_json::json!({"turnId":"active","item":remote_answer}));
+                                    }
+                                }
+                                let data = if params.cursor.is_none() { rows.as_slice() } else { &[] };
+                                serde_json::json!({"data":data,"nextCursor":(!matches!(pages, Short | TurnCursor)).then(|| page.to_string())})
+                            }
+                            ClientRequest::ThreadTurnsList { params, .. } => {
+                                let mut turns = vec![
+                                    test_turn("earlier", TurnStatus::Completed, Vec::new()),
+                                ];
+                                if late_answer || pages == Short || native {
+                                    turns.insert(0, test_turn("active", TurnStatus::Completed, Vec::new()));
+                                }
+                                let index = params.cursor.as_deref().unwrap_or("0").parse::<usize>().unwrap();
+                                assert!(pages != EndlessTurns || index <= 4, "unbounded metadata scan");
+                                let next = match pages {
+                                    Short | OwnedCursor if gap.is_none() => {
+                                        // Cross itemless turns with and without an older item cursor.
+                                        for i in 0..8 {
+                                            turns.insert(/*index*/ 1, test_turn(&format!("gap-{i}"), TurnStatus::Completed, vec![]));
+                                        }
+                                        let end = (index + params.limit.unwrap() as usize).min(turns.len());
+                                        let next = (end < turns.len()).then_some(end);
+                                        turns = turns.drain(index..end).collect();
+                                        next
+                                    }
+                                    EndlessTurns => Some(index + 1),
+                                    RepeatedTurn | TurnCursor => Some(1),
+                                    _ => None,
+                                }.map(|n| n.to_string());
+                                serde_json::json!({"data":turns,"nextCursor":next})
+                            }
+                            _ => panic!("unexpected request during recovery"),
+                        };
+                        command.response.send(Ok(Ok(response))).unwrap();
+                    }
+                }
+            };
+            if native {
+                let mut area = tui.terminal.viewport_area;
+                area.y = 4;
+                tui.terminal.set_viewport_area(area);
+            }
+            app.finish_cloud_resume(&mut tui, &mut server, attempt, outcome)
+                .await?;
+            if let Ok(install) = release.await {
+                assert!(!malformed, "malformed history must not install");
+                install.send(Ok(())).unwrap();
+                let mut attempt = app.reconnect.cloud_resume.take().unwrap();
+                let outcome = (&mut attempt.task).await?;
+                let finish = app.finish_cloud_resume(&mut tui, &mut server, attempt, outcome);
+                drive_automatic_recovery(finish, &mut commands).await?;
+                if late_answer {
+                    let held = |chat: &mut crate::chatwidget::ChatWidget| {
+                        chat.capture_thread_input_state().unwrap().recovered_answers
+                    };
+                    assert!(app.chat_widget.thread_stream_disconnected);
+                    if catch_up_answer == HistoryReceipt {
+                        assert_eq!(checks, 2);
+                        assert!(!held(&mut app.chat_widget));
+                        assert!(app.chat_widget.queued_user_message_texts().is_empty());
+                        assert_eq!(
+                            app.chat_widget.composer_text_with_pending(),
+                            "Keep this draft"
+                        );
+                    } else if catch_up_answer == MissingReceipt {
+                        assert_eq!(checks, 2);
+                        // Another client answered before Attach. Neither the partial page nor
+                        // the live stream contains its receipt.
+                        assert!(held(&mut app.chat_widget));
+                    } else if catch_up_answer == RemoteAnswer {
+                        let receipt = if pages == Legacy {
+                            assert!(!held(&mut app.chat_widget));
+                            assert!(app.chat_widget.needs_question_answer_history());
+                            answer_locally(&mut app);
+                            assert!(held(&mut app.chat_widget));
+                            let text = AnsweredQuestion::new(
+                                r#"["request_user_input_async","offline-question",0]"#,
+                                "Offline question?",
+                                "remote",
+                            )
+                            .render()
+                            .expect_text();
+                            completed_item(id, "offline", prompt("late", "other", text))
+                        } else {
+                            // The bounded page omitted the original answer. Its live receipt clears the queue.
+                            assert!(held(&mut app.chat_widget));
+                            completed_item(id, "active", remote_answer)
+                        };
+                        let notification = AppServerEvent::ServerNotification(receipt.into());
+                        backend_events.send(notification).unwrap();
+                        let receipt = server.next_event().await.unwrap();
+                        app.handle_app_server_event(&server, receipt.event).await;
+                        app.drain_outgoing_thread_events(/*reattached*/ None).await;
+                        assert!(!held(&mut app.chat_widget));
+                        assert!(app.chat_widget.queued_user_message_texts().is_empty());
+                    } else {
+                        assert!(!held(&mut app.chat_widget));
+                        assert!(app.chat_widget.needs_question_answer_history());
+                        answer_locally(&mut app);
+                        assert!(held(&mut app.chat_widget));
+                        app.chat_widget
+                            .apply_external_edit("queued follow-up".into());
+                        app.chat_widget.handle_key_event(KeyCode::Enter.into());
+                        app.chat_widget
+                            .apply_external_edit("Keep this draft".into());
+                        app.enqueue_thread_notification(
+                            id,
+                            turn_completed_notification(id, "offline", TurnStatus::Completed),
+                        )
+                        .await?;
+                        assert!(
+                            !std::iter::from_fn(|| app_events.try_recv().ok())
+                                .any(|event| is_user_turn(&event))
+                        );
+                        assert!(
+                            !std::iter::from_fn(|| ops.try_recv().ok())
+                                .any(|op| matches!(op, Op::UserTurn { .. }))
+                        );
+                    }
+                }
+                let marker = AppServerEvent::ThreadStreamReconnected(id.to_string());
+                app.handle_app_server_event(&server, marker).await;
+                if catch_up_answer == MissingReceipt {
+                    let input = app.chat_widget.capture_thread_input_state().unwrap();
+                    assert!(!input.recovered_answers);
+                    insta::assert_snapshot!(app.chat_widget.composer_text_with_pending(), @r"
+                    Keep this draft
+
+                    > Which region?
+
+                    local
+                    ");
+                }
+            }
+            if check_drafts {
+                let draft = app.chat_widget.composer_text_with_pending();
+                for text in ["Keep this draft", "typed first", "typed second"] {
+                    assert!(draft.contains(text), "missing {text} in {draft}");
+                }
+            }
+            assert!(!app.pending_open_resume_picker);
+            let events: Vec<_> = std::iter::from_fn(|| app_events.try_recv().ok()).collect();
+            if native {
+                assert_eq!(tui.terminal.viewport_area.y, 4);
+            }
+            let failed = native || malformed || gap.is_some();
+            assert_eq!(app.chat_widget.thread_stream_disconnected, failed);
+            let queued = app.chat_widget.queued_user_message_texts();
+            assert_eq!(queued.len(), usize::from(failed));
+            if failed {
+                let error = events
+                    .iter()
+                    .rev()
+                    .find_map(|event| match event {
+                        AppEvent::InsertHistoryCell(cell) => {
+                            Some(cell.display_lines(/*width*/ 120))
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                insta::allow_duplicates! {
+                    insta::assert_snapshot!(format!("{}\nComposer: {}", lines_to_single_string(&error), app.chat_widget.composer_text_with_pending()), @"
+                    ■ Cloud conversation history is unavailable. Sending is paused and your draft is saved here.
+                    Composer: Keep this draft
+                    ");
+                }
+            } else {
+                let store = app.ensure_thread_channel(id).store.lock().await;
+                let mut expected = prior.clone();
+                if pages != Legacy {
+                    expected.items_view = codex_app_server_protocol::TurnItemsView::Summary;
+                }
+                assert_eq!(store.turns[0], expected);
+                let title = &store.session.as_ref().unwrap().fork_parent_title;
+                assert_eq!(title.as_deref(), Some("Known parent"));
+            }
+            if catch_up_answer == ReviewLocalAnswer {
+                let user_turns = std::iter::from_fn(|| ops.try_recv().ok())
+                    .chain(events.into_iter().filter_map(|event| match event {
+                        AppEvent::CodexOp(op) | AppEvent::SubmitThreadOp { op, .. } => Some(op),
+                        _ => None,
+                    }))
+                    .filter_map(|op| match op {
+                        Op::UserTurn { items, .. } => Some(items),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    user_turns,
+                    [vec![UserInput::Text {
+                        text: "queued follow-up".into(),
+                        text_elements: Vec::new(),
+                    }]]
+                );
+                insta::assert_snapshot!(app.chat_widget.composer_text_with_pending(), @r"
+                Keep this draft
+
+                > Offline question?
+
+                local
+                ");
+            } else {
+                assert!(
+                    !std::iter::from_fn(|| ops.try_recv().ok())
+                        .any(|op| matches!(op, Op::UserTurn { .. }))
+                );
+                assert!(!events.iter().any(is_user_turn));
+            }
+            if check_drafts {
+                for event in [
+                    turn_completed_notification(id, "active", TurnStatus::Completed),
+                    turn_started_notification(id, "new-after-recovery"),
+                ] {
+                    app.enqueue_thread_notification(id, event).await?;
+                }
+                let rx = app.active_thread_rx_mut().unwrap();
+                assert!(
+                    matches!(rx.try_recv(), Ok(ThreadBufferedEvent::Notification(event))
+                    if matches!(event.as_ref(), ServerNotification::TurnStarted(event) if event.turn.id == "new-after-recovery"))
+                );
+                assert!(rx.try_recv().is_err());
+            }
+            continue;
+        };
         chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
         chat.handle_paste(answer.into());
         chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
@@ -307,13 +1444,6 @@ async fn cloud_async_question_reply_uses_cloud_admission() -> Result<()> {
             unreachable!();
         };
         let expected_id = client_user_message_id.clone();
-        let (client, mut commands, _events) =
-            codex_app_server_client::CloudClient::channel(/*capacity*/ 1);
-        let mut server = AppServerSession::new(
-            crate::backend_id::BackendId::new(),
-            codex_app_server_client::AppServerClient::Cloud(client),
-            crate::ThreadParamsMode::Cloud,
-        );
         let (result, ()) = tokio::join!(app.submit_thread_op(&mut server, id, op), async {
             let command = commands.recv().await.unwrap();
             let CloudOperation::SubmitUserMessage(params) = command.operation else {
@@ -643,7 +1773,7 @@ async fn cloud_resume_picker_reconciles_admitted_steers() -> Result<()> {
                 completed(other, ongoing, directive.clone()),
             ] {
                 app.enqueue_thread_notification(other, notification).await?;
-                let event = app.active_thread_rx.as_mut().unwrap().recv().await.unwrap();
+                let event = app.active_thread_rx_mut().unwrap().recv().await.unwrap();
                 app.handle_thread_event_now(event);
             }
             drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
@@ -689,7 +1819,7 @@ async fn cloud_resume_picker_reconciles_admitted_steers() -> Result<()> {
                 ),
             ] {
                 app.enqueue_thread_notification(other, notification).await?;
-                let event = app.active_thread_rx.as_mut().unwrap().recv().await.unwrap();
+                let event = app.active_thread_rx_mut().unwrap().recv().await.unwrap();
                 app.handle_thread_event_now(event);
             }
             drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
@@ -725,7 +1855,7 @@ async fn cloud_resume_picker_reconciles_admitted_steers() -> Result<()> {
                 turn_completed_notification(other, ongoing, TurnStatus::Completed),
             ] {
                 app.enqueue_thread_notification(other, notification).await?;
-                let event = app.active_thread_rx.as_mut().unwrap().recv().await.unwrap();
+                let event = app.active_thread_rx_mut().unwrap().recv().await.unwrap();
                 app.handle_thread_event_now(event);
             }
             drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
@@ -825,7 +1955,7 @@ async fn cloud_resume_picker_reconciles_admitted_steers() -> Result<()> {
     ] {
         app.enqueue_thread_notification(original, notification)
             .await?;
-        let event = app.active_thread_rx.as_mut().unwrap().recv().await.unwrap();
+        let event = app.active_thread_rx_mut().unwrap().recv().await.unwrap();
         app.handle_thread_event_now(event);
     }
     drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
@@ -1234,7 +2364,7 @@ async fn daybreak_selection_persists_and_confirms_each_selection() -> Result<()>
     app.chat_widget.set_daybreak_enabled(/*enabled*/ true);
     app.chat_widget
         .set_feature_enabled(Feature::ApiKeyCyberAccessPrograms, /*enabled*/ false);
-    let mut models = app.chat_widget.model_catalog().models.clone();
+    let mut models = app.chat_widget.model_catalog().models().to_vec();
     for (name, cyber) in [
         ("red", vec![CyberAccessProgram::DaybreakRed]),
         ("empty", vec![]),
@@ -1525,9 +2655,6 @@ pub(super) enum HistoryCapabilities {
     ConfigReadUnsupported(i64),
     ConfigReadFails,
     SuperBindingsUnsupported,
-    ConfigReadUnknownVoice,
-    VoiceCatalogCustom,
-    VoiceCatalogUnavailable,
 }
 
 /// Returns and resets `(thread/loaded/list, thread/read)` request counts.
@@ -1821,17 +2948,6 @@ pub(super) async fn start_recording_app_server_with_realtime_speech(
                                     .to_string(),
                             },
                         })
-                    } else if history_capabilities == HistoryCapabilities::VoiceCatalogUnavailable
-                        && request.method == "thread/realtime/listVoices"
-                    {
-                        JSONRPCMessage::Error(JSONRPCError {
-                            id: request_id,
-                            error: JSONRPCErrorError {
-                                code: -32601,
-                                data: None,
-                                message: "method not found".to_string(),
-                            },
-                        })
                     } else if matches!(
                         history_capabilities,
                         HistoryCapabilities::ThreadStartFails
@@ -1968,26 +3084,9 @@ pub(super) async fn start_recording_app_server_with_realtime_speech(
                                 },
                             })
                         } else {
-                            let unknown_voice = history_capabilities
-                                == HistoryCapabilities::ConfigReadUnknownVoice
-                                && matches!(&request, ClientRequest::ConfigRead { .. });
-                            let custom_voice_catalog = history_capabilities
-                                == HistoryCapabilities::VoiceCatalogCustom
-                                && matches!(
-                                    &request,
-                                    ClientRequest::ThreadRealtimeListVoices { .. }
-                                );
                             let mut result = embedded.request(request).await?;
                             if advertise_paginated && let Ok(value) = &mut result {
                                 value["thread"]["historyMode"] = serde_json::json!("paginated");
-                            }
-                            if unknown_voice && let Ok(value) = &mut result {
-                                value["config"]["realtime"]["voice"] =
-                                    serde_json::json!("future_voice");
-                            }
-                            if custom_voice_catalog && let Ok(value) = &mut result {
-                                value["voices"]["v3"] =
-                                    serde_json::json!(["maple", "cove", "juniper"]);
                             }
                             if background {
                                 let terminal = r#"{"data":[{"itemId":"x","processId":"x","command":"x","cwd":"/"}],"nextCursor":null}"#;
@@ -2165,6 +3264,147 @@ async fn delete_current_thread_reports_forked_history_reference() -> Result<()> 
 }
 
 #[tokio::test]
+async fn approve_for_me_updates_only_the_initially_resumed_thread() -> Result<()> {
+    use crate::resume_permissions::ResumePermissions;
+
+    let (mut app, _home) = make_history_test_app().await?;
+    let home = app.config.codex_home.clone();
+    let cwd = app.config.cwd.clone();
+    let requirements = home.join("requirements.toml");
+    let loader = LoaderOverrides {
+        system_requirements_path: Some(requirements.to_path_buf()),
+        ..LoaderOverrides::without_managed_config_for_tests()
+    };
+    let extra = home.join("extra");
+    std::fs::create_dir_all(extra.join(".git"))?;
+    app_test_support::MockResponsesConfig::new("http://127.0.0.1:9")
+        .with_root_config("project_doc_max_bytes = 0")
+        .with_extra_config(&format!(
+            "[windows]\nsandbox = 'elevated'\n[sandbox_workspace_write]\nwritable_roots = ['{}']",
+            extra.display()
+        ))
+        .write(&home)?;
+    app.config = app.rebuild_config_for_cwd(cwd.to_path_buf()).await?;
+    let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let first = create_history_rollout(&app.config, ThreadHistoryMode::Legacy, "first")?;
+    let local = app.local_settings.clone();
+    let model = app.resume_model_settings(&app.config);
+    let loaded = server
+        .resume_thread(&local, app.config.clone(), first, model.clone())
+        .await?;
+    let permissions = |s: &ThreadSessionState| {
+        (
+            s.approval_policy,
+            s.approvals_reviewer,
+            s.permission_profile
+                .legacy_sandbox_policy_label(cwd.as_path()),
+        )
+    };
+    let defaults = permissions(&loaded.session);
+
+    let mut preset = codex_utils_cli::CliConfigOverrides::default();
+    codex_utils_cli::SharedCliOptions {
+        auto_review: true,
+        ..Default::default()
+    }
+    .take_auto_review_config_overrides(&mut preset);
+    let builder = crate::legacy_core::config::ConfigBuilder::default()
+        .codex_home(home.to_path_buf())
+        .fallback_cwd(Some(cwd.to_path_buf()))
+        .loader_overrides(loader.clone())
+        .cli_overrides(preset.parse_overrides().unwrap());
+    let overrides = ResumePermissions::PRESET;
+    let resume = async |server: &mut AppServerSession, config| {
+        server
+            .resume_thread_with_permission_overrides(
+                &local,
+                config,
+                first,
+                model.clone(),
+                overrides,
+            )
+            .await
+    };
+
+    // Loaded threads need a settings update, not just resume overrides.
+    let scoped = builder.clone().build().await?;
+    let other_workspace = builder
+        .clone()
+        .harness_overrides(crate::legacy_core::config::ConfigOverrides {
+            default_permissions: Some(":workspace".into()),
+            additional_writable_roots: vec![extra.to_path_buf(), home.to_path_buf()],
+            ..Default::default()
+        })
+        .build()
+        .await?;
+    assert!(resume(&mut server, other_workspace).await.is_err());
+    server.thread_settings_update_supported = false;
+    assert!(resume(&mut server, scoped.clone()).await.is_err());
+    server.thread_settings_update_supported = true;
+    let resumed = resume(&mut server, scoped).await?;
+    assert_eq!(
+        permissions(&resumed.session),
+        (
+            AskForApproval::OnRequest,
+            ApprovalsReviewer::AutoReview,
+            "workspace-write"
+        )
+    );
+    app.enqueue_primary_thread_session(resumed.session, resumed.turns)
+        .await?;
+
+    // Neither restriction is visible in the loaded thread's sandbox summary.
+    for rule in [
+        "[permissions.network]\ndenied_domains = ['blocked.test']",
+        "[permissions.filesystem]\ndeny_read = ['private']",
+    ] {
+        std::fs::write(&requirements, rule)?;
+        let restricted = builder.clone().build().await?;
+        assert!(resume(&mut server, restricted).await.is_err(), "{rule}");
+    }
+
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    app.start_fresh_session(
+        &mut tui,
+        &mut server,
+        FreshSessionStart::PreserveCurrentView(None),
+        /*initial_user_message*/ None,
+        /*new_thread_name*/ None,
+    )
+    .await;
+    let fresh = app.primary_session_configured.as_ref().unwrap();
+    assert_eq!(permissions(fresh), defaults);
+    let other = create_history_rollout(&app.config, ThreadHistoryMode::Legacy, "other")?;
+    let other = server
+        .resume_thread(&local, app.config.clone(), other, model.clone())
+        .await?;
+    assert_eq!(permissions(&other.session), defaults);
+    server.shutdown().await?;
+
+    // A cold load applies the read denial. Inspect the live policy, not the wire summary.
+    #[cfg(unix)]
+    {
+        let mut server = Box::pin(crate::start_app_server_for_picker(
+            crate::backend_id::BackendId::new(),
+            &app.config,
+            &crate::AppServerTarget::Embedded,
+            Vec::new(),
+            loader,
+            /*state_db*/ None,
+            Arc::new(EnvironmentManager::default_for_tests()),
+        ))
+        .await?;
+        resume(&mut server, builder.build().await?).await?;
+        let live = server.model_preview_permissions(first).await?.unwrap();
+        let policy = live.profile.file_system_sandbox_policy();
+        assert!(!policy.can_read_local_path_with_cwd(&home.join("private"), cwd.as_path()));
+        assert!(policy.can_read_local_path_with_cwd(&home.join("public"), cwd.as_path()));
+        server.shutdown().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn first_prompt_counts_once_before_and_after_resume() -> Result<()> {
     use crate::app::session_lifecycle::ThreadAttachPresentation::Fresh;
     use crate::app::session_lifecycle::ThreadAttachPresentation::SessionLineage;
@@ -2187,7 +3427,7 @@ async fn first_prompt_counts_once_before_and_after_resume() -> Result<()> {
             &app.local_settings,
             app.config.clone(),
             saved,
-            app.resume_model_settings(),
+            app.resume_model_settings(&app.config),
         )
         .await?;
 
@@ -2267,7 +3507,7 @@ async fn read_only_history_hides_the_statusline_until_interactive_resume() -> Re
             &app.local_settings,
             app.config.clone(),
             thread_id,
-            app.resume_model_settings(),
+            app.resume_model_settings(&app.config),
         )
         .await?;
     assert_eq!(
@@ -2412,7 +3652,7 @@ async fn delete_current_thread_navigates_only_after_success() -> Result<()> {
             app.chat_widget.composer_text_with_pending(),
             "Retained on failure"
         );
-        assert!(!app.chat_widget.has_active_view());
+        assert!(!app.agents_overview_has_focus());
 
         let resumed = server
             .resume_thread(
@@ -2465,7 +3705,7 @@ async fn delete_current_thread_navigates_only_after_success() -> Result<()> {
         );
         assert_eq!(app.active_thread_id, Some(thread_id));
         assert!(app.side_threads.contains_key(&side_id));
-        assert!(!app.chat_widget.has_active_view());
+        assert!(!app.agents_overview_has_focus());
         assert_eq!(recorded_params(&requests, "thread/delete").len(), 1);
         let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
         app.app_event_tx = AppEventSender::new(tx);
@@ -2506,12 +3746,12 @@ async fn delete_current_thread_navigates_only_after_success() -> Result<()> {
             (None, None, None)
         );
         assert!(app.chat_widget.composer_is_empty());
-        assert!(app.chat_widget.has_active_view());
+        assert!(app.agents_overview_has_focus());
         assert_eq!(
             recorded_params(&requests, "thread/delete"),
             vec![
-                serde_json::json!({"threadId": missing_id.to_string()}),
-                serde_json::json!({"threadId": thread_id.to_string()}),
+                serde_json::json!({"threadId": missing_id.to_string(), "savedSideChatIds": null}),
+                serde_json::json!({"threadId": thread_id.to_string(), "savedSideChatIds": null}),
             ]
         );
         server.shutdown().await?;
@@ -2530,6 +3770,10 @@ fn spawn_approved_task_tool_call(
     let app_event_tx = app.app_event_tx.clone();
     let status_updates = app.dynamic_tool_status_updates.subscribe();
     let mut thread_start_params = crate::app_server_session::thread_start_params_from_config(
+        crate::app_server_session::LaunchOverrides::for_session(
+            &app.config,
+            app_server.thread_params_mode(),
+        ),
         &app.config,
         app_server.thread_params_mode(),
         app_server.remote_cwd_override(),
@@ -2678,7 +3922,7 @@ async fn embedded_archive_completes_after_opening_command_center() -> Result<()>
     let (_tx, mut events) = tokio::sync::mpsc::unbounded_channel();
     app.active_thread_id = Some(thread_id);
     Box::pin(app.archive_current_thread(&mut tui, &mut server)).await?;
-    assert!(app.chat_widget.active_view_is(AGENTS_OVERVIEW_VIEW_ID));
+    assert!(app.agents_overview_has_focus());
     assert_matches!(
         app.saved_openings.next_event(&mut events).await,
         Some(AppEvent::ArchiveFinished { thread_id: id, result: Ok(()), .. }) if id == thread_id
@@ -2746,7 +3990,7 @@ async fn archive_opens_command_center_before_the_server_replies() -> Result<()> 
                 .expect("the confirmation must not wait for the archive RPC")?,
             AppRunControl::Continue
         );
-        assert!(app.chat_widget.active_view_is(AGENTS_OVERVIEW_VIEW_ID));
+        assert!(app.agents_overview_has_focus());
         assert_eq!(app.current_displayed_thread_id(), None);
         assert_eq!(app.agents_overview.visible_thread_ids, [other_id]);
         assert_eq!(
@@ -3042,13 +4286,7 @@ async fn archive_current_thread_returns_to_agents() -> Result<()> {
             recorded_params(&requests, "thread/archive"),
             vec![serde_json::json!({"threadId": thread_id.to_string()})]
         );
-        assert!(
-            app.chat_widget
-                .selected_index_for_present_view(
-                    crate::app::agents_overview::AGENTS_OVERVIEW_VIEW_ID
-                )
-                .is_some()
-        );
+        assert!(app.agents_overview_has_focus());
         server.shutdown().await?;
         proxy.await??;
     }
@@ -3081,6 +4319,7 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
     .await?;
     Box::pin(app_server.start_dynamic_tool_mcp(
         app.config.clone(),
+        /*workspace_enabled*/ false,
         app.app_event_tx.clone(),
         app.dynamic_tool_status_updates.clone(),
     ))
@@ -3107,6 +4346,7 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
         .request_typed(ClientRequest::McpServerStatusList {
             request_id: AppServerRequestId::String("tui-tool-inventory".to_string()),
             params: codex_app_server_protocol::ListMcpServerStatusParams {
+                connector_id: None,
                 environment_id: None,
                 server_name: None,
                 cursor: None,
@@ -3402,6 +4642,7 @@ async fn local_mcp_respects_configured_servers_and_managed_requirements() -> Res
         let result = app_server
             .start_dynamic_tool_mcp(
                 app.config.clone(),
+                /*workspace_enabled*/ false,
                 app.app_event_tx.clone(),
                 app.dynamic_tool_status_updates.clone(),
             )
@@ -3500,6 +4741,7 @@ async fn embedded_server_dispatches_only_its_own_dynamic_tools() -> Result<()> {
                 ServerRequest::DynamicToolCall {
                     request_id: AppServerRequestId::Integer(id),
                     params: codex_app_server_protocol::DynamicToolCallParams {
+                        supported_result_format: None,
                         thread_id: "thread-1".to_string(),
                         turn_id: "turn-1".to_string(),
                         call_id: "call-1".to_string(),
@@ -3643,6 +4885,7 @@ async fn check_dynamic_tool_requests(
                 ServerRequest::DynamicToolCall {
                     request_id: AppServerRequestId::Integer(100),
                     params: codex_app_server_protocol::DynamicToolCallParams {
+                        supported_result_format: None,
                         thread_id: thread_id.clone(),
                         turn_id: "turn-1".to_string(),
                         call_id: "call-1".to_string(),
@@ -3663,6 +4906,7 @@ async fn check_dynamic_tool_requests(
             ServerRequest::DynamicToolCall {
                 request_id: AppServerRequestId::Integer(101),
                 params: codex_app_server_protocol::DynamicToolCallParams {
+                    supported_result_format: None,
                     thread_id: thread_id.clone(),
                     turn_id: "turn-1".to_string(),
                     call_id: "call-2".to_string(),
@@ -3722,6 +4966,7 @@ async fn check_dynamic_tool_requests(
             ServerRequest::DynamicToolCall {
                 request_id: AppServerRequestId::Integer(102),
                 params: codex_app_server_protocol::DynamicToolCallParams {
+                    supported_result_format: None,
                     thread_id: thread_id.clone(),
                     turn_id: "turn-1".to_string(),
                     call_id: "call-3".to_string(),
@@ -3756,6 +5001,7 @@ async fn check_dynamic_tool_requests(
                 ServerRequest::DynamicToolCall {
                     request_id: AppServerRequestId::String(format!("rejected-{index}")),
                     params: codex_app_server_protocol::DynamicToolCallParams {
+                        supported_result_format: None,
                         thread_id: thread_id.clone(),
                         turn_id: "turn-1".to_string(),
                         call_id: format!("rejected-{index}"),
@@ -3835,6 +5081,7 @@ async fn check_dynamic_tool_requests(
         &app_server,
         AppServerRequestId::Integer(103),
         codex_app_server_protocol::DynamicToolCallParams {
+            supported_result_format: None,
             thread_id: creation_source.to_string(),
             turn_id: "turn-1".to_string(),
             call_id: "call-4".to_string(),
@@ -3959,6 +5206,7 @@ async fn check_dynamic_tool_requests(
         &app_server,
         AppServerRequestId::Integer(104),
         codex_app_server_protocol::DynamicToolCallParams {
+            supported_result_format: None,
             thread_id: thread_id.clone(),
             turn_id: "turn-1".to_string(),
             call_id: "call-5".to_string(),
@@ -4505,6 +5753,7 @@ async fn remote_legacy_history_start_negotiates_once_for_resume_and_fork() -> Re
     let response = crate::dynamic_tools::execute(
         app_server.request_handle(),
         codex_app_server_protocol::DynamicToolCallParams {
+            supported_result_format: None,
             thread_id: started.session.thread_id.to_string(),
             turn_id: "source-turn".to_string(),
             call_id: "legacy-wait".to_string(),
@@ -4705,7 +5954,7 @@ async fn underfilled_scrollback_fetches_older_pages_without_opening_the_transcri
         model_context_window: None,
         collaboration_mode_kind: Default::default(),
     }))
-    .chain((0..120).map(|index| {
+    .chain((0..420).map(|index| {
         EventMsg::ItemCompleted(ItemCompletedEvent {
             content_token_count: None,
             thread_id,
@@ -4778,7 +6027,7 @@ async fn underfilled_scrollback_fetches_older_pages_without_opening_the_transcri
         .await?;
     app.transcript_cells = initial_cells;
     app.scrollback_has_older_history = app_server.has_older_history(thread_id);
-    app.local_settings.tui.terminal_resize_reflow_max_rows = Some(32);
+    app.local_settings.tui.terminal_resize_reflow_max_rows = Some(650);
     let initial_cell_count = app.transcript_cells.len();
     let initial_page_requests = recorded_params(&requests, "thread/items/list").len();
     let mut tui = crate::tui::test_support::make_test_tui()?;
@@ -4840,27 +6089,76 @@ async fn underfilled_scrollback_fetches_older_pages_without_opening_the_transcri
     };
     // Keep the large dispatcher future off the Windows test thread's stack.
     Box::pin(app.handle_event(&mut tui, &mut app_server, request)).await?;
-    let loaded = loop {
-        match app_event_rx.recv().await {
-            Some(event @ AppEvent::OlderThreadHistoryLoaded { .. }) => break event,
-            Some(_) => {}
-            None => panic!("older history page channel closed"),
+    // Fail the second page, retry it, then hold the next response past the replay deadline.
+    let size = tui.terminal.last_known_screen_size;
+    for attempt in 1..=5 {
+        let mut loaded = loop {
+            match app_event_rx.recv().await {
+                Some(event @ AppEvent::OlderThreadHistoryLoaded { .. }) => break event,
+                Some(_) => {}
+                None => panic!("older history page channel closed"),
+            }
+        };
+        if attempt == 2
+            && let AppEvent::OlderThreadHistoryLoaded { result, .. } = &mut loaded
+        {
+            *result = Err("page unavailable".to_string());
         }
-    };
-    Box::pin(app.handle_event(&mut tui, &mut app_server, loaded)).await?;
+        Box::pin(app.handle_event(&mut tui, &mut app_server, loaded)).await?;
+        assert_eq!(
+            app.transcript_reflow.has_pending_reflow(),
+            matches!(attempt, 2 | 5),
+            "after page request {attempt}"
+        );
+        if attempt == 3 {
+            *app.transcript_reflow
+                .refill_deadline
+                .as_mut()
+                .expect("buffered page") = Instant::now();
+        }
+        if matches!(attempt, 2 | 3) {
+            app.maybe_run_resize_reflow(&mut tui, size)?;
+            let oldest = tui
+                .pending_history_lines_for_test()
+                .into_iter()
+                .map(|row| row.line.to_string())
+                .find(|line| line.contains("scrollback output"))
+                .expect("queued history");
+            if attempt == 2 {
+                insta::assert_snapshot!(oldest, @"• scrollback output 312");
+                while let Ok(event) = app_event_rx.try_recv() {
+                    assert!(!matches!(
+                        event,
+                        AppEvent::RequestOlderScrollbackHistory { .. }
+                    ));
+                }
+                assert!(app.request_older_history_page(&mut app_server, thread_id));
+            } else {
+                insta::assert_snapshot!(oldest, @"• scrollback output 212");
+                assert!(app_server.pending_older_history_cursor(thread_id).is_some());
+            }
+        }
+    }
 
     assert!(app.overlay.is_none());
-    assert!(app.transcript_cells.len() > initial_cell_count);
+    assert_eq!(app.transcript_cells.len(), initial_cell_count + 400);
     assert_eq!(
         recorded_params(&requests, "thread/items/list").len(),
-        initial_page_requests + 1
+        initial_page_requests + 5
     );
-    assert_eq!(
-        app.render_transcript_lines_for_reflow(/*width*/ 80)
-            .lines
-            .len(),
-        32
-    );
+    app.maybe_run_resize_reflow(&mut tui, size)?;
+    let queued = tui.pending_history_lines_for_test();
+    assert_eq!(queued.len(), 650);
+    let oldest_rows = queued[..4]
+        .iter()
+        .map(|row| row.line.to_string())
+        .collect::<Vec<_>>();
+    insta::assert_snapshot!(oldest_rows.join("\n"), @"
+    Earlier messages are available — press ⌃t to view the full transcript
+    • scrollback output 95
+
+    • scrollback output 96
+    ");
 
     app_server.shutdown().await?;
     proxy.await??;
@@ -4913,7 +6211,7 @@ async fn paginated_workflows_never_request_full_thread_history() -> Result<()> {
     let mut side_config = app.config.clone();
     side_config.ephemeral = true;
     Box::pin(app_server.fork_side_thread(
-        &crate::local_settings::LocalSettings::from(&side_config),
+        &crate::test_support::client_settings(&side_config),
         side_config,
         /*workspace_roots*/ None,
         paginated_thread_id,
@@ -5087,8 +6385,7 @@ async fn agents_overview_seeds_loaded_threads_when_recent_listing_is_unavailable
                 !initial_list_failed
             );
             assert_eq!(
-                app.agents_overview
-                    .has_more_for(&app.backend_registry, app_server.backend_id()),
+                app.agents_overview.has_more(&app.backend_registry),
                 initial_list_failed
             );
             if attempt == 0 {
@@ -6245,7 +7542,11 @@ async fn change_directory_scenario() -> Result<()> {
     let skills = AppEvent::SkillsListLoaded { cwd, result };
     let (cwd, plugins) = (current.clone(), Some(vec![]));
     let plugins = AppEvent::PluginMentionsLoaded { cwd, plugins };
-    let diff = AppEvent::DiffResult(current.clone().abs().into(), "stale diff".to_string());
+    let diff = AppEvent::DiffResult {
+        thread_id: Some(original),
+        cwd: current.clone().abs().into(),
+        text: "stale diff".to_string(),
+    };
     let branch = AppEvent::SyncThreadGitBranch {
         thread_id: original,
         branch: "stale".to_string(),
@@ -6656,7 +7957,7 @@ fn session_lifecycle_avoids_redundant_subagent_metadata_reads() -> Result<()> {
                         &app.local_settings,
                         app.config.clone(),
                         root_thread_id,
-                        app.resume_model_settings(),
+                        app.resume_model_settings(&app.config),
                     )
                     .await?;
                 app.enqueue_primary_thread_session(root.session, root.turns)
@@ -6666,7 +7967,7 @@ fn session_lifecycle_avoids_redundant_subagent_metadata_reads() -> Result<()> {
                         &app.local_settings,
                         app.config.clone(),
                         child_thread_id,
-                        app.resume_model_settings(),
+                        app.resume_model_settings(&app.config),
                     )
                     .await?;
                 let mut tui = crate::tui::test_support::make_test_tui()?;
@@ -6918,6 +8219,7 @@ async fn external_writer_escape_preserves_snapshot_and_explicit_quits() -> Resul
         AppServerTarget::Remote { endpoint },
     ] {
         let (mut app, _codex_home) = make_history_test_app().await?;
+        crate::app::test_support::use_modal_agents_overview(&mut app);
         let thread_id =
             create_history_rollout(&app.config, ThreadHistoryMode::Legacy, "owned elsewhere")?;
         let (mut server, requests, proxy) = start_recording_app_server(

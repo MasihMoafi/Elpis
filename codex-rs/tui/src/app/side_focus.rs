@@ -6,30 +6,12 @@ use super::sidebar::SidebarContent;
 use super::sidebar_close::Action::CloseTab;
 use super::*;
 use crate::activation_key_guard::ActivationKeySuppression;
-use crate::app_event::SideStartMode;
-use crate::keymap::ListAction;
-use crate::sidebar_chooser;
-use crate::sidebar_chooser::ChooserAction;
 use crate::sidebar_chooser::Discovery;
 use crate::sidebar_tab_strip::SidebarTab;
-use crate::sidebar_tab_strip::TabTarget;
 use crate::transcript_view::TranscriptView;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SidebarTarget {
-    Tab(TabTarget<SidebarTab>),
-    Row(usize),
-    Footer(ChooserAction),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct SidebarPress {
-    parent: Option<ThreadId>,
-    state: sidebar::SidebarInputState,
-    target: SidebarTarget,
-    area: Rect,
-    button: MouseButton,
-}
+pub(super) use super::sidebar_input::SidebarPress;
+pub(super) use super::sidebar_input::SidebarTarget;
 
 impl App {
     pub(super) fn hovered_sidebar_target(
@@ -53,7 +35,7 @@ impl App {
             && self.chat_widget.sidebar_chooser_available()
     }
 
-    async fn open_sidebar_tabs(
+    pub(super) async fn open_sidebar_tabs(
         &mut self,
         tui: &mut tui::Tui,
         server: &mut AppServerSession,
@@ -70,12 +52,19 @@ impl App {
         }
         self.zoomed_thread = None;
         let parent = self.current_displayed_thread_id();
-        let pane = self.sidebar_mut();
+        let sidebar_parent = self.sidebar_parent();
+        let pane = self.sidebars.entry(sidebar_parent).or_default();
         pane.closing_chats.retain(|_, task| !task.is_finished());
         pane.show(SidebarContent::Chooser, PaneFocus::Sidebar);
         if pane.creation.is_none()
             && let Some(parent) = parent
         {
+            if self.primary_thread_id == Some(parent) {
+                pane.sync_agent_rows(&self.agent_navigation);
+                if pane.agents.rows.iter().any(|agent| !agent.selectable) {
+                    self.refresh_agent_picker_threads(server, parent);
+                }
+            }
             self.refresh_saved_chats(server, parent);
             self.refresh_sidebar_files(server, parent).await;
         }
@@ -84,13 +73,34 @@ impl App {
     }
 
     pub(super) fn refresh_saved_chats(&mut self, server: &AppServerSession, parent: ThreadId) {
-        let pane = self.sidebar_mut();
-        if pane.discovery.request().is_some() || !server.can_list_saved_side_chats(parent) {
+        self.discover_saved_chats(server, parent, /*cycle*/ false);
+    }
+
+    pub(super) fn discover_saved_chats(
+        &mut self,
+        server: &AppServerSession,
+        parent: ThreadId,
+        cycle: bool,
+    ) {
+        if !server.can_list_saved_side_chats(parent) {
+            return;
+        }
+        let pane = self.sidebars.entry(Some(parent)).or_default();
+        if let Discovery::Loading {
+            backend_id,
+            cycle: pending,
+            ..
+        } = &mut pane.discovery
+            && *backend_id == server.backend_id()
+        {
+            *pending |= cycle;
             return;
         }
         let request = uuid::Uuid::new_v4();
         pane.set_discovery(Discovery::Loading {
             request,
+            backend_id: server.backend_id(),
+            cycle,
             started: Instant::now(),
             retry: matches!(pane.discovery, Discovery::Failed(_)),
         });
@@ -203,6 +213,10 @@ impl App {
                         self.sidebar_mut()
                             .show(SidebarContent::Chooser, PaneFocus::Sidebar);
                         self.activate_sidebar_tab(tui, server, previous).await?;
+                    } else if pane.visible_content().is_none() {
+                        // Closing the last Diff tab dismisses the pane.
+                        self.zoomed_thread = None;
+                        self.focus_current_parent_view(tui);
                     } else {
                         self.open_sidebar_tabs(tui, server).await?;
                     }
@@ -225,461 +239,6 @@ impl App {
         Ok(())
     }
 
-    pub(super) async fn handle_sidebar_input(
-        &mut self,
-        tui: &mut tui::Tui,
-        server: &mut AppServerSession,
-        event: &TuiEvent,
-    ) -> bool {
-        if !self.conversation_focus_available(tui) || !self.sidebar_chooser_available() {
-            self.sidebar_press = None;
-            return false;
-        }
-        let mut pointer_action = None;
-        if let TuiEvent::Mouse(mouse) = event {
-            let point = (mouse.column, mouse.row).into();
-            let frame = &self.conversation_frame;
-            let over_strip = frame
-                .sidebar_tab_strip()
-                .is_some_and(|area| area.contains(point));
-            let over_chooser = self.chooser_focus().is_some()
-                && frame.panel_area().is_some_and(|area| area.contains(point));
-            if tui.shortcut_hud_contains(*mouse) {
-                self.sidebar_press = None;
-                return false;
-            }
-            if over_strip
-                && matches!(
-                    mouse.kind,
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                )
-            {
-                let step = if mouse.kind == MouseEventKind::ScrollUp {
-                    -1
-                } else {
-                    1
-                };
-                if frame.sidebar_input == self.sidebar().map(sidebar::SidebarPane::input_state)
-                    && frame
-                        .sidebar_targets
-                        .iter()
-                        .any(|(target, _)| matches!(target, SidebarTarget::Tab(_)))
-                    && let Err(err) = self.step_sidebar_tab(tui, server, step).await
-                {
-                    self.chat_widget.add_error_message(err.to_string());
-                }
-                return true;
-            }
-            if let MouseEventKind::Down(button @ (MouseButton::Left | MouseButton::Middle))
-            | MouseEventKind::Up(button @ (MouseButton::Left | MouseButton::Middle)) = mouse.kind
-            {
-                let down = matches!(mouse.kind, MouseEventKind::Down(_));
-                let pressed = self.sidebar_press.take();
-                if over_strip || over_chooser || pressed.is_some() {
-                    let current = self.sidebar().map(sidebar::SidebarPane::input_state);
-                    let hit = frame
-                        .sidebar_targets
-                        .iter()
-                        .find(|(_, area)| area.contains(point));
-                    let candidate = if frame.sidebar_input == current && self.pane_resize.is_none()
-                    {
-                        hit.zip(current)
-                            .map(|(&(target, area), state)| SidebarPress {
-                                parent: self.sidebar_parent(),
-                                state,
-                                target,
-                                area,
-                                button,
-                            })
-                    } else {
-                        None
-                    };
-                    tui.frame_requester().schedule_frame();
-                    if down {
-                        self.sidebar_press = candidate;
-                        return true;
-                    }
-                    let Some(press) = candidate.filter(|candidate| Some(*candidate) == pressed)
-                    else {
-                        return true;
-                    };
-                    match press.target {
-                        SidebarTarget::Tab(target) => {
-                            let result = match (button, target) {
-                                (MouseButton::Left, TabTarget::Close(id))
-                                | (
-                                    MouseButton::Middle,
-                                    TabTarget::Tab(id) | TabTarget::Close(id),
-                                ) => self.close_sidebar_tab(tui, server, id).await,
-                                (MouseButton::Left, TabTarget::Add) => {
-                                    self.open_sidebar_tabs(tui, server).await
-                                }
-                                (
-                                    MouseButton::Left,
-                                    TabTarget::Tab(id) | TabTarget::Overflow { tab: id, .. },
-                                ) => self.activate_sidebar_tab(tui, server, id).await,
-                                _ => return true,
-                            };
-                            if let Err(err) = result {
-                                self.chat_widget.add_error_message(err.to_string());
-                            }
-                            return true;
-                        }
-                        SidebarTarget::Row(index) if button == MouseButton::Left => {
-                            pointer_action = Some(ChooserAction::Open(index));
-                        }
-                        SidebarTarget::Footer(action) if button == MouseButton::Left => {
-                            pointer_action = Some(action);
-                        }
-                        _ => return true,
-                    }
-                    self.sidebar_mut()
-                        .show(SidebarContent::Chooser, PaneFocus::Sidebar);
-                } else if down && button == MouseButton::Left && self.chooser_focus().is_some() {
-                    self.sidebar_mut()
-                        .show(SidebarContent::Chooser, PaneFocus::Main);
-                }
-            }
-        }
-        if matches!(
-            self.sidebar()
-                .and_then(sidebar::SidebarPane::visible_content),
-            Some(SidebarContent::Document(_))
-        ) {
-            return self.handle_document_input(tui, server, event).await;
-        }
-        if self
-            .sidebar()
-            .and_then(sidebar::SidebarPane::visible_content)
-            == Some(SidebarContent::Subagents)
-        {
-            return self.handle_docked_agent_input(tui, server, event).await;
-        }
-        if self.chooser_focus().is_none() {
-            return false;
-        }
-        let new_chat = self.chat_widget.side_chat_creation_state();
-        let chooser_area = self.chooser_area(tui);
-        let selection_visible = self.sidebar().is_some_and(|pane| {
-            chooser_area.is_none_or(|area| {
-                !pane.chooser_scroll.wheel_scrolled
-                    || sidebar_chooser::choice_is_visible(area, pane.chat_tabs(), pane.choice)
-            })
-        });
-        let (action, activation) = match event {
-            TuiEvent::Mouse(_) if let Some(action) = pointer_action => (action, None),
-            TuiEvent::Mouse(mouse)
-                if matches!(
-                    mouse.kind,
-                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                ) && let Some(area) = self.conversation_frame.panel_area()
-                    && area.contains((mouse.column, mouse.row).into()) =>
-            {
-                let pane = self.sidebar_mut();
-                let delta = if mouse.kind == MouseEventKind::ScrollUp {
-                    -3
-                } else {
-                    3
-                };
-                if pane.showing_file_path {
-                    if let Some(file) = pane.chat_tabs().file(pane.choice) {
-                        let action = if delta < 0 {
-                            ListAction::MoveUp
-                        } else {
-                            ListAction::MoveDown
-                        };
-                        pane.file_path_scroll = sidebar_chooser::scroll_file_path(
-                            area,
-                            &file.path,
-                            pane.file_path_scroll,
-                            action,
-                        );
-                    }
-                    tui.frame_requester().schedule_frame();
-                } else if pane.creation.is_none() && mouse.row < area.bottom() - 1 {
-                    pane.chooser_scroll =
-                        sidebar_chooser::wheel_scroll(area, pane.chat_tabs(), pane.choice, delta);
-                    tui.frame_requester().schedule_frame();
-                }
-                return true;
-            }
-            _ if self.chooser_focus() != Some(PaneFocus::Sidebar) => return false,
-            TuiEvent::Key(key) => {
-                let list_action = self.keymap.list.action_for(*key);
-                if list_action.is_none()
-                    && *key == KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE)
-                    && self.sidebar().is_some_and(|pane| {
-                        pane.showing_file_path
-                            || (selection_visible && pane.chat_tabs().file(pane.choice).is_some())
-                    })
-                {
-                    let pane = self.sidebar_mut();
-                    pane.showing_file_path = !pane.showing_file_path;
-                    pane.file_path_scroll = 0;
-                    tui.frame_requester().schedule_frame();
-                    return true;
-                }
-                if self.sidebar().is_some_and(|pane| pane.showing_file_path)
-                    && list_action != Some(ListAction::Cancel)
-                {
-                    let pane = self.sidebar_mut();
-                    if let Some(area) = chooser_area
-                        && let Some(file) = pane.chat_tabs().file(pane.choice)
-                        && let Some(action) = list_action
-                    {
-                        pane.file_path_scroll = sidebar_chooser::scroll_file_path(
-                            area,
-                            &file.path,
-                            pane.file_path_scroll,
-                            action,
-                        );
-                        tui.frame_requester().schedule_frame();
-                    }
-                    return true;
-                }
-                let Some(list_action) = list_action else {
-                    return true;
-                };
-                let pane = self.sidebar_mut();
-                if new_chat == sidebar_chooser::NewChatState::WaitingForMainMessage
-                    && list_action != ListAction::Cancel
-                    && pane.creation.is_none()
-                    && pane.chat_tabs().files.is_empty()
-                    && pane.chat_tabs().agents.is_empty()
-                {
-                    return true;
-                }
-                tui.frame_requester().schedule_frame();
-                let action = match (list_action, key.kind) {
-                    (ListAction::Accept, KeyEventKind::Press) => ChooserAction::Open(pane.choice),
-                    (ListAction::Cancel, KeyEventKind::Press) => ChooserAction::Back,
-                    (ListAction::MoveLeft | ListAction::MoveRight, KeyEventKind::Press)
-                        if pane.selected_chat().is_some() =>
-                    {
-                        ChooserAction::Back
-                    }
-                    _ => {
-                        let area = chooser_area
-                            .unwrap_or_else(|| tui.terminal.last_known_screen_size.into());
-                        (pane.choice, pane.chooser_scroll) = sidebar_chooser::navigate(
-                            area,
-                            pane.chat_tabs(),
-                            pane.choice,
-                            list_action,
-                        );
-                        return true;
-                    }
-                };
-                let activation = self
-                    .routed_key_activation
-                    .take()
-                    .unwrap_or_else(|| KeyBinding::from_event(*key));
-                (action, Some(activation))
-            }
-            _ => return matches!(event, TuiEvent::Paste(_)),
-        };
-
-        if action == ChooserAction::FilePath
-            || self.sidebar().is_some_and(|pane| pane.showing_file_path)
-        {
-            let pane = self.sidebar_mut();
-            pane.showing_file_path = action == ChooserAction::FilePath
-                && selection_visible
-                && pane.chat_tabs().file(pane.choice).is_some();
-            pane.file_path_scroll = 0;
-            tui.frame_requester().schedule_frame();
-            return true;
-        }
-
-        if let ChooserAction::Open(index) = action
-            && new_chat == sidebar_chooser::NewChatState::WaitingForMainMessage
-            && self.sidebar().is_some_and(|pane| {
-                pane.creation.is_none()
-                    && pane.chat_tabs().file(index).is_none()
-                    && pane.chat_tabs().agent(index).is_none()
-            })
-        {
-            return true;
-        }
-        if let ChooserAction::Open(index) = action
-            && let Some(pane) = self.sidebar()
-            && pane.creation.is_none()
-            && (pane.chooser_scroll.wheel_scrolled
-                && chooser_area.is_some_and(|area| {
-                    !sidebar_chooser::choice_is_visible(area, pane.chat_tabs(), index)
-                })
-                || pane.chat_tabs().file(index).is_some()
-                    && pane.file_preview_unavailable.is_some())
-        {
-            return true;
-        }
-        let open = matches!(action, ChooserAction::Open(_));
-        let frame = &self.conversation_frame;
-        // Fast keyboard navigation is safe until an asynchronous update changes its target.
-        if activation.is_some()
-            && open
-            && frame.panel_area().is_some()
-            && self.sidebar().is_some_and(|pane| {
-                let current = pane.input_state();
-                pane.creation.is_none()
-                    && frame.sidebar_input.is_some_and(|painted| {
-                        painted.revision != current.revision && painted.choice != current.choice
-                    })
-            })
-        {
-            self.guard_chooser_key(activation);
-            return true;
-        }
-        let pane = self.sidebar_mut();
-        if let ChooserAction::Open(index) = action
-            && pane.creation.is_none()
-            && let Some(agent) = pane.chat_tabs().agent(index).map(|agent| agent.id)
-        {
-            pane.choice = index;
-            if self
-                .agent_navigation
-                .visible_threads()
-                .iter()
-                .any(|(id, _)| *id == agent)
-                && let Err(error) = Box::pin(self.open_sidebar_agent(tui, server, agent)).await
-            {
-                self.chat_widget.add_error_message(error.to_string());
-            }
-            self.guard_chooser_key(activation);
-            return true;
-        }
-        if let ChooserAction::Open(index) = action
-            && pane.creation.is_none()
-            && pane.chat_tabs().retry_row(index)
-        {
-            if let Some(parent) = self.current_displayed_thread_id() {
-                self.refresh_saved_chats(server, parent);
-            }
-            self.guard_chooser_key(activation);
-            return true;
-        }
-        if matches!(action, ChooserAction::Back)
-            && pane
-                .opening
-                .take()
-                .is_some_and(|o| !matches!(o.state, sidebar_chooser::OpenState::Failed(_)))
-        {
-            self.guard_chooser_key(activation);
-            return true;
-        }
-        if let ChooserAction::Open(index) = action {
-            pane.choice = index;
-        }
-        pane.opening = None;
-        if let Some(creation) = &pane.creation {
-            match (&creation.state, open) {
-                (sidebar::CreationState::Waiting { .. }, true) => {}
-                (sidebar::CreationState::Waiting { .. }, false) => pane.hide(),
-                (sidebar::CreationState::Failed { cleanup, .. }, _) => {
-                    if let Some(id) = *cleanup
-                        && !self.discard_side_thread(server, id).await
-                    {
-                        return true;
-                    }
-                    let message = self
-                        .sidebar_mut()
-                        .creation
-                        .take()
-                        .and_then(|creation| creation.message);
-                    if open && let Some(parent_thread_id) = self.current_displayed_thread_id() {
-                        self.app_event_tx.send(AppEvent::StartSide {
-                            parent_thread_id,
-                            user_message: message,
-                            mode: SideStartMode::New,
-                        });
-                    } else {
-                        let pane = self.sidebar_mut();
-                        pane.choice = 0;
-                        pane.chooser_scroll = Default::default();
-                        self.restore_side_user_message(message);
-                    }
-                }
-            }
-        } else if let ChooserAction::Open(index) = action
-            && let Some(mut link) = pane.chat_tabs().file(index).cloned()
-        {
-            // The chooser opens the file. Transcript and reader links carry coordinates.
-            link.location = None;
-            if let Some(source) = self.current_displayed_thread_id() {
-                self.app_event_tx.send(AppEvent::OpenSidebarDocument {
-                    backend_id: server.backend_id(),
-                    source,
-                    link,
-                });
-            }
-        } else if matches!(action, ChooserAction::Back)
-            && let Some(tab @ (SidebarTab::Document(_) | SidebarTab::Subagents)) =
-                pane.recent_tab(/*excluding*/ None)
-        {
-            if let Err(err) = self.activate_sidebar_tab(tui, server, tab).await {
-                self.chat_widget.add_error_message(err.to_string());
-            }
-        } else {
-            let target = match action {
-                ChooserAction::Open(index) => pane.chat_tabs().choice(index),
-                ChooserAction::Back => pane.selected_chat(),
-                ChooserAction::Hide | ChooserAction::FilePath => None,
-            };
-            if let Some(id) = target {
-                let pane = self.sidebar_mut();
-                if pane
-                    .closing_chats
-                    .get(&id)
-                    .is_some_and(|task| !task.is_finished())
-                {
-                    self.chat_widget.add_info_message(
-                        "Side chat is still closing. Try again in a moment.".to_string(),
-                        /*hint*/ None,
-                    );
-                    return true;
-                }
-                let saved = !pane.chat_tabs().ids.contains(&SidebarTab::Chat(id));
-                if saved && let Some(parent) = self.current_displayed_thread_id() {
-                    let target = super::sidebar_loading::Target {
-                        backend_id: server.backend_id(),
-                        parent,
-                        child: id,
-                    };
-                    if let Err(err) = Box::pin(self.open_saved_chat(tui, server, target)).await {
-                        self.chat_widget.add_error_message(err.to_string());
-                    }
-                } else if let Err(err) = self.select_agent_thread(tui, server, id).await {
-                    self.chat_widget.add_error_message(err.to_string());
-                }
-            } else if open && let Some(parent_thread_id) = self.chat_widget.thread_id() {
-                self.app_event_tx.send(AppEvent::StartSide {
-                    parent_thread_id,
-                    user_message: None,
-                    mode: SideStartMode::New,
-                });
-            } else {
-                if open {
-                    self.chat_widget
-                        .dispatch_command(crate::slash_command::SlashCommand::Side);
-                }
-                self.sidebar_mut().hide();
-            }
-        }
-        // Selecting a chat replaces its widget. Guard the composer that will receive repeats.
-        self.guard_chooser_key(activation);
-        true
-    }
-
-    fn guard_chooser_key(&mut self, activation: Option<KeyBinding>) {
-        if let Some(activation) = activation {
-            self.chat_widget.suppress_current_view_key_until_release(
-                activation,
-                Instant::now(),
-                ActivationKeySuppression::ViewTransition,
-            );
-        }
-    }
-
     pub(super) async fn handle_side_focus_key(
         &mut self,
         tui: &mut tui::Tui,
@@ -687,6 +246,31 @@ impl App {
         key: KeyEvent,
     ) -> bool {
         let bindings = &self.keymap.app;
+        let focus_center = bindings.open_agents.is_pressed(key)
+            && self.local_settings.workspace_enabled(&self.config);
+        let left_from_main = bindings.focus_pane_left.is_pressed(key)
+            && self.agents_overview.workspace.is_open()
+            && !self.sidebar_has_focus();
+        if (focus_center || left_from_main) && self.conversation_focus_available(tui) {
+            if key.kind == KeyEventKind::Press {
+                if focus_center {
+                    self.open_agents_overview(app_server);
+                } else {
+                    self.agents_overview.workspace.focus_center();
+                }
+                let activation = self
+                    .routed_key_activation
+                    .take()
+                    .unwrap_or_else(|| KeyBinding::from_event(key));
+                self.chat_widget.suppress_current_view_key_until_release(
+                    activation,
+                    Instant::now(),
+                    ActivationKeySuppression::ViewTransition,
+                );
+                tui.frame_requester().schedule_frame();
+            }
+            return true;
+        }
         let panel_focus = self.panel_focus();
         let document = if panel_focus == Some(PaneFocus::Sidebar) {
             self.sidebar()
@@ -698,14 +282,14 @@ impl App {
         } else {
             None
         };
-        let document_shortcut = document.is_some_and(|id| {
-            self.sidebar()
-                .and_then(|pane| pane.documents.get(&id))
-                .is_some_and(|doc| doc.allows_tab_shortcut(key))
-        });
+        let doc = document.and_then(|id| self.sidebar()?.documents.get(&id));
+        let document_shortcut = doc.is_some_and(|doc| doc.allows_tab_shortcut(key, &self.keymap));
         let close = if let Some(id) = document {
             (bindings.close_sidebar_tab.is_pressed(key)
-                || (document_shortcut && crate::key_hint::plain(KeyCode::Esc).is_press(key)))
+                || (document_shortcut
+                    && (crate::key_hint::plain(KeyCode::Esc).is_press(key)
+                        || (doc.is_some_and(sidebar_document::Document::is_diff)
+                            && self.keymap.pager.close.is_pressed(key)))))
             .then_some(SidebarTab::Document(id))
         } else if bindings.close_sidebar_tab.is_pressed(key) {
             self.current_displayed_thread_id().and_then(|id| {
@@ -809,6 +393,8 @@ impl App {
             self.step_sidebar_tab(tui, app_server, step).await
         } else if tabs {
             self.open_sidebar_tabs(tui, app_server).await
+        } else if sidebar && self.sidebar_is_hidden() {
+            self.restore_sidebar(tui, app_server).await
         } else if resize {
             self.begin_pane_resize(tui)
         } else if let Some(percent) = focused_percent {
@@ -819,33 +405,31 @@ impl App {
             self.zoomed_thread = (self.zoomed_thread != Some(target)).then_some(target);
             tui.frame_requester().schedule_frame();
             self.refresh_owned_transcript(tui)
+        } else if panel_focus.is_some()
+            && (hide || (sidebar && panel_focus == Some(PaneFocus::Sidebar)))
+        {
+            self.hide_sidebar(tui, app_server).await
         } else if panel_focus.is_some() {
-            if hide || (sidebar && panel_focus == Some(PaneFocus::Sidebar)) {
-                self.zoomed_thread = None;
+            if main {
                 self.focus_current_parent_view(tui);
-                self.sidebar_mut().hide();
+            }
+            let focus = if main || left {
+                PaneFocus::Main
             } else {
-                if main {
-                    self.focus_current_parent_view(tui);
-                }
-                let focus = if main || left {
-                    PaneFocus::Main
-                } else {
-                    PaneFocus::Sidebar
-                };
-                if focus == PaneFocus::Main
-                    && matches!(
-                        self.sidebar()
-                            .and_then(sidebar::SidebarPane::visible_content),
-                        Some(SidebarContent::Document(_))
-                    )
-                {
-                    self.zoomed_thread = None;
-                }
-                let pane = self.sidebar_mut();
-                if let Some(content) = pane.visible_content() {
-                    pane.show(content, focus);
-                }
+                PaneFocus::Sidebar
+            };
+            if focus == PaneFocus::Main
+                && matches!(
+                    self.sidebar()
+                        .and_then(sidebar::SidebarPane::visible_content),
+                    Some(SidebarContent::Document(_))
+                )
+            {
+                self.zoomed_thread = None;
+            }
+            let pane = self.sidebar_mut();
+            if let Some(content) = pane.visible_content() {
+                pane.show(content, focus);
             }
             tui.frame_requester().schedule_frame();
             Ok(())
@@ -869,8 +453,8 @@ impl App {
         } else if sidebar && child.is_none() {
             self.focus_current_parent_view(tui);
             self.open_sidebar_tabs(tui, app_server).await
-        } else if hide || sidebar {
-            self.hide_focused_side_pane(tui, app_server).await
+        } else if (hide || sidebar) && on_child {
+            self.hide_sidebar(tui, app_server).await
         } else {
             // A direction with no reachable neighbor leaves the current interaction intact.
             Ok(())
@@ -896,7 +480,7 @@ impl App {
         true
     }
 
-    async fn focus_main_composer(
+    pub(super) async fn focus_main_composer(
         &mut self,
         tui: &mut tui::Tui,
         app_server: &mut AppServerSession,
@@ -915,7 +499,7 @@ impl App {
         Ok(())
     }
 
-    fn focus_current_parent_view(&mut self, tui: &mut tui::Tui) {
+    pub(super) fn focus_current_parent_view(&mut self, tui: &mut tui::Tui) {
         if let Some(pane) = self.sidebars.get_mut(&self.sidebar_parent()) {
             pane.agents.pending_link = None;
         }

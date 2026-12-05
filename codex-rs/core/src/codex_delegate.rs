@@ -102,7 +102,17 @@ pub(crate) async fn run_codex_thread_interactive(
     };
     let mut thread_extension_init = codex_extension_api::ExtensionDataInit::default();
     thread_extension_init.insert(isolation);
+    if config.guardian_model_provider.is_some()
+        && Arc::ptr_eq(&auth_manager, &parent_session.services.auth_manager)
+        && let Some(context) = parent_session
+            .services
+            .thread_extension_data
+            .get::<crate::guardian::GuardianInferenceContext>()
+    {
+        thread_extension_init.insert((*context).clone());
+    }
     let spawn_result = Session::spawn(SessionSpawnArgs {
+        child_service_tier: None,
         attached_thread: false,
         startup: Some(Arc::clone(&startup)),
         config,
@@ -128,6 +138,7 @@ pub(crate) async fn run_codex_thread_interactive(
         code_mode_session_provider: parent_session.services.code_mode_service.session_provider(),
         extensions,
         conversation_history,
+        create_preparation: None,
         resume_preparation: None,
         history_initialization,
         disabled_plugin_ids: (isolation == codex_extension_api::SessionIsolation::Inherit)

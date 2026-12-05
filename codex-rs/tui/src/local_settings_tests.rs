@@ -7,6 +7,8 @@ use codex_config::types::RightClickPaste;
 use codex_config::types::SessionPickerViewMode;
 use codex_config::types::StatusLineSelection;
 use codex_terminal_detection::Multiplexer;
+use codex_terminal_detection::TerminalInfo;
+use codex_terminal_detection::TerminalName;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
@@ -14,22 +16,36 @@ async fn launch_screen_mode_survives_configuration_reload() -> anyhow::Result<()
     use crate::transcript_mode::TranscriptMode;
     use codex_config::types::AltScreenMode;
 
-    let home = tempfile::tempdir()?;
-    let mut config = ConfigBuilder::default()
-        .codex_home(home.path().to_path_buf())
-        .loader_overrides(LoaderOverrides::without_managed_config_for_tests())
-        .build()
-        .await?;
-    config.tui_fullscreen_transcript = true;
-    config.tui_copy_on_select = CopyOnSelect::Always;
-    config.tui_copy_on_select_clear_selection = true;
-    config.tui_right_click_paste = RightClickPaste::On;
-    config.tui_alternate_screen = AltScreenMode::Auto;
-    config.animations = true;
-    config.tui_auto_recap = true;
-    config.tui_effects.starfield = true;
-    config.disable_paste_burst = false;
-    config.show_tooltips = true;
+    let home = AbsolutePathBuf::current_dir()?;
+    let layers = ConfigLayerStack::default();
+    let mut initial = LocalSettings::from_layers(&home, &layers)?;
+    initial.tui.fullscreen_transcript = true;
+    initial.tui.copy_on_select = CopyOnSelect::Always;
+    initial.tui.copy_on_select_clear_selection = true;
+    initial.tui.right_click_paste = RightClickPaste::On;
+    initial.tui.alternate_screen = AltScreenMode::Auto;
+    initial.tui.animations = true;
+    initial.tui.auto_recap = true;
+    initial.tui.effects.starfield = true;
+    initial.tui.disable_paste_burst = Some(false);
+    initial.tui.show_tooltips = true;
+
+    let layers = layers.with_session_config(toml::from_str(
+        r#"[tui]
+fullscreen_transcript = false
+copy_on_select = "never"
+copy_on_select_clear_selection = false
+right_click_paste = "off"
+alternate_screen = "never"
+theme = "nord"
+animations = false
+auto_recap = false
+effects.starfield = false
+disable_paste_burst = true
+show_tooltips = false
+"#,
+    )?)?;
+    let refreshed = LocalSettings::from_layers(&home, &layers)?;
 
     for (alternate_screen, owned, expected_mode, expected_alt) in [
         (true, true, TranscriptMode::Owned, AltScreenMode::Auto),
@@ -39,25 +55,13 @@ async fn launch_screen_mode_survives_configuration_reload() -> anyhow::Result<()
         let mut tui = crate::tui::test_support::make_test_tui()?;
         tui.set_alt_screen_enabled(alternate_screen);
         tui.set_owned_screen(owned)?;
-        let local = LocalSettings::for_tui(&config, &tui);
+        let local = initial.clone().for_tui(&tui);
         assert_eq!(
             (local.transcript_mode, local.tui.alternate_screen),
             (expected_mode, expected_alt),
         );
 
-        let mut reloaded_config = config.clone();
-        reloaded_config.tui_fullscreen_transcript = false;
-        reloaded_config.tui_copy_on_select = CopyOnSelect::Never;
-        reloaded_config.tui_copy_on_select_clear_selection = false;
-        reloaded_config.tui_right_click_paste = RightClickPaste::Off;
-        reloaded_config.tui_alternate_screen = AltScreenMode::Never;
-        reloaded_config.tui_theme = Some("nord".into());
-        reloaded_config.animations = false;
-        reloaded_config.tui_auto_recap = false;
-        reloaded_config.tui_effects.starfield = false;
-        reloaded_config.disable_paste_burst = true;
-        reloaded_config.show_tooltips = false;
-        let mut expected_reload = LocalSettings::from(&reloaded_config);
+        let mut expected_reload = refreshed.clone();
         expected_reload.transcript_mode = expected_mode;
         expected_reload.tui.alternate_screen = expected_alt;
         expected_reload.tui.animations = local.tui.animations;
@@ -65,15 +69,12 @@ async fn launch_screen_mode_survives_configuration_reload() -> anyhow::Result<()
         expected_reload.tui.effects.starfield = local.tui.effects.starfield;
         expected_reload.tui.disable_paste_burst = local.tui.disable_paste_burst;
         expected_reload.tui.show_tooltips = local.tui.show_tooltips;
-        assert_eq!(local.reloaded(&reloaded_config), expected_reload);
+        assert_eq!(local.reloaded(&layers)?, expected_reload);
 
-        let mut expected_launch = LocalSettings::from(&reloaded_config);
+        let mut expected_launch = refreshed.clone();
         expected_launch.transcript_mode = expected_mode;
         expected_launch.tui.alternate_screen = expected_alt;
-        assert_eq!(
-            LocalSettings::for_tui(&reloaded_config, &tui),
-            expected_launch
-        );
+        assert_eq!(refreshed.clone().for_tui(&tui), expected_launch);
         tui.set_owned_screen(/*owned*/ false)?;
     }
     Ok(())
@@ -96,13 +97,10 @@ async fn system_motion_suppresses_animations_without_changing_saved_preferences(
             })
             .build()
             .await?;
-        let animated = LocalSettings::with_accessibility_preferences(
-            &config,
-            MotionMode::Animated,
-            MotionMode::Animated,
-        );
-        let reduced = LocalSettings::with_accessibility_preferences(
-            &config,
+        let animated = LocalSettings::from_layers(&config.codex_home, &config.config_layer_stack)?;
+        let mut reduced = animated.clone();
+        reduced.apply_host_preferences(
+            &config.config_layer_stack,
             MotionMode::Reduced,
             MotionMode::Animated,
         );
@@ -131,6 +129,7 @@ show_tooltips = false
 show_server_version_notice = false
 auto_recap = false
 fullscreen_transcript = true
+collapse_turn_details = false
 mouse_scroll_speed = 0.5
 copy_on_select = "never"
 copy_on_select_clear_selection = true
@@ -141,6 +140,8 @@ session_picker_view = "comfortable"
 status_line_provider = { server = "remote.work", tool = "usage" }
 [tui.default_hosts.project_a]
 user_a = "remote.work"
+[tui.default_cloud_environments.project_a]
+user_a = "asenvcfg_rust"
 [tui.effects]
 shimmer = false
 [tui.rendering]
@@ -164,7 +165,7 @@ fast_default_opt_out = true
         std::fs::create_dir(project.path().join(".codex"))?;
         std::fs::write(
             project.path().join(".codex/config.toml"),
-            "[tui]\ntheme = 'project-theme'\nstatus_line_provider = { server = 'project', tool = 'usage' }\n[tui.default_hosts.project_a]\nuser_a = 'project-override'\nuser_b = 'project-only'\n",
+            "[tui]\ntheme = 'project-theme'\nstatus_line_provider = { server = 'project', tool = 'usage' }\n[tui.default_hosts.project_a]\nuser_a = 'project-override'\nuser_b = 'project-only'\n[tui.default_cloud_environments.project_a]\nuser_a = 'project-override'\nuser_b = 'project-only'\n",
         )?;
         crate::legacy_core::config::set_project_trust_level(
             home.path(),
@@ -182,17 +183,27 @@ fast_default_opt_out = true
                 config_text.is_empty().into(),
             ),
         ];
+        // Only the final load sees this managed layer.
+        let managed = home.path().join("managed_config.toml");
+        let managed_override = !config_text.is_empty();
+        if managed_override {
+            std::fs::write(
+                &managed,
+                "[tui]\nalternate_screen = 'never'\ndisable_paste_burst = false\n",
+            )?;
+        }
         let config = ConfigBuilder::default()
             .codex_home(home.path().to_path_buf())
             .fallback_cwd(Some(project.path().to_path_buf()))
             .strict_config(true)
-            .loader_overrides(LoaderOverrides::without_managed_config_for_tests())
+            .loader_overrides(LoaderOverrides::with_managed_config_path_for_tests(managed))
             .cli_overrides(cli_overrides.clone())
             .build()
             .await?;
         assert_eq!(config.startup_warnings, Vec::<String>::new());
         assert_eq!(config.tui_mouse_scroll_speed, Some(1.5));
         assert!(config.tui_fullscreen_transcript);
+        assert_eq!(config.tui_collapse_turn_details, config_text.is_empty());
         let bootstrap = crate::legacy_core::config::load_config_toml_with_layer_stack(
             home.path(),
             Some(&project_cwd),
@@ -204,33 +215,51 @@ fast_default_opt_out = true
             },
         )
         .await?;
-        assert_eq!(
-            LocalSettings::from_bootstrap(&bootstrap, config.codex_home.clone())?,
-            LocalSettings::from(&config),
-        );
+        let early = LocalSettings::from_bootstrap(&bootstrap, config.codex_home.clone())?;
+        assert_eq!(early.tui.disable_paste_burst, Some(true));
+        let mut expected = early;
+        expected.history = if config_text.is_empty() {
+            History::default()
+        } else {
+            History {
+                persistence: codex_config::types::HistoryPersistence::None,
+                max_bytes: Some(4096),
+            }
+        };
+        if managed_override {
+            expected.tui.disable_paste_burst = Some(false);
+            expected.tui.alternate_screen = codex_config::types::AltScreenMode::Never;
+            expected.transcript_mode = TranscriptMode::Terminal;
+        }
+        let settings = LocalSettings::from_layers(&config.codex_home, &config.config_layer_stack)?;
+        assert_eq!(settings, expected);
+        assert_eq!(settings.transcript_mode.is_owned(), !managed_override);
         assert_eq!(config.features.legacy_feature_usages().count(), 1);
-        assert_eq!(config.tui_theme.as_deref(), Some("project-theme"));
+        assert_eq!(settings.tui.theme.as_deref(), Some("project-theme"));
         assert_eq!(
-            config.tui_status_line_provider.as_deref(),
+            settings.tui.status_line_provider.as_deref(),
             Some(&StatusLineSelection::Builtin(BuiltinStatusLine::Default)),
         );
-        assert!(
-            LocalSettings::from(&config)
-                .tui
-                .default_hosts
-                .get("project_a")
-                .and_then(|users| users.get("user_b"))
-                .is_none()
+        let hosts = settings.tui.default_hosts.get("project_a");
+        assert_eq!(
+            settings.tui.default_cloud_environments,
+            expected_server
+                .map(|_| std::collections::BTreeMap::from([(
+                    "project_a".to_string(),
+                    std::collections::BTreeMap::from([(
+                        "user_a".to_string(),
+                        "asenvcfg_rust".to_string()
+                    )]),
+                )]))
+                .unwrap_or_default(),
         );
         assert_eq!(
-            LocalSettings::from(&config)
-                .tui
-                .default_hosts
-                .get("project_a")
+            hosts
                 .and_then(|users| users.get("user_a"))
                 .map(String::as_str),
             expected_server,
         );
+        assert!(hosts.is_none_or(|users| !users.contains_key("user_b")));
     }
     Ok(())
 }
@@ -417,7 +446,7 @@ async fn copy_on_select_respects_terminal_defaults_and_config_overrides() -> any
             )
             .build()
             .await?;
-        let local = LocalSettings::from(&config);
+        let local = LocalSettings::from_layers(&config.codex_home, &config.config_layer_stack)?;
         assert_eq!(
             (config.tui_copy_on_select, local.tui.copy_on_select),
             (expected, expected),
@@ -475,7 +504,9 @@ async fn copy_on_select_respects_terminal_defaults_and_config_overrides() -> any
                 term: None,
             };
             assert_eq!(
-                local.copy_on_select(&terminal),
+                local.copy_on_select_with(
+                    crate::terminal_capabilities::forwards_copy_shortcut_for(&terminal)
+                ),
                 match expected {
                     CopyOnSelect::Auto => default_enabled,
                     CopyOnSelect::Always => true,
@@ -509,7 +540,7 @@ async fn local_writes_preserve_selected_user_file_and_home_destinations() -> any
         .loader_overrides(overrides.clone())
         .build()
         .await?;
-    let local = LocalSettings::from(&config);
+    let local = LocalSettings::from_layers(&config.codex_home, &config.config_layer_stack)?;
     assert_eq!(local.user_config_path, selected);
     assert!(local.custom_notification_filters);
     ConfigEditsBuilder::for_config_path(local.user_config_path.as_path())
@@ -526,7 +557,10 @@ async fn local_writes_preserve_selected_user_file_and_home_destinations() -> any
         .build()
         .await?;
     assert_eq!(
-        LocalSettings::from(&reloaded).tui.theme.as_deref(),
+        LocalSettings::from_layers(&reloaded.codex_home, &reloaded.config_layer_stack)?
+            .tui
+            .theme
+            .as_deref(),
         Some("nord")
     );
     let home_config: toml::Value =
@@ -558,8 +592,9 @@ async fn screen_reader_default_yields_to_preferences_on_reload() -> anyhow::Resu
             })
             .build()
             .await?;
-        let local = LocalSettings::with_accessibility_preferences(
-            &config,
+        let mut local = LocalSettings::from_layers(&config.codex_home, &config.config_layer_stack)?;
+        local.apply_host_preferences(
+            &config.config_layer_stack,
             MotionMode::Animated,
             MotionMode::Reduced,
         );

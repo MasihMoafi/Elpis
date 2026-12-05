@@ -1,11 +1,28 @@
 //! Dashboard rows, paging, metadata clipping and status-filter regressions.
 
 use super::*;
+use crate::app::owned_transcript::tests::buffer_text;
 use assert_matches::assert_matches;
+use crossterm::event::MouseEvent;
+use crossterm::event::MouseEventKind::ScrollDown;
+use crossterm::event::MouseEventKind::ScrollUp;
 use pretty_assertions::assert_eq;
 
 #[path = "agent_center_demo_tests.rs"]
 mod demo;
+
+const WHEEL_DOWN: MouseEvent = MouseEvent {
+    kind: ScrollDown,
+    column: 6,
+    row: 5,
+    modifiers: KeyModifiers::NONE,
+};
+
+fn painted_row(text: &str, label: &str) -> u16 {
+    text.lines()
+        .position(|line| line.contains(label))
+        .unwrap_or_else(|| panic!("missing {label:?} in rendered screen:\n{text}")) as u16
+}
 
 pub(super) fn screen(view: &AgentsOverviewView, width: u16, height: u16) -> String {
     let area = Rect::new(/*x*/ 0, /*y*/ 0, width, height);
@@ -24,6 +41,35 @@ pub(super) fn screen(view: &AgentsOverviewView, width: u16, height: u16) -> Stri
             .collect::<Vec<_>>()
             .join("\n"),
     )
+}
+
+#[tokio::test]
+async fn live_center_home_and_end_preserve_selection_across_refreshes() {
+    let mut app = make_test_app().await;
+    let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    app.app_event_tx = AppEventSender::new(tx);
+    let thread = overview_thread(
+        ThreadId::from_u128(/*value*/ 42),
+        /*parent_thread_id*/ None,
+        "Task",
+        ThreadStatus::Idle,
+    );
+    let state = &app.agents_overview.view_state;
+    state.lock().unwrap().has_more = true;
+    let view = || app.agents_overview_view(vec![thread.clone()], /*selected_thread_id*/ None);
+    let mut center = view();
+    center.handle_key_event(KeyCode::End.into());
+    assert!(screen(&view(), /*width*/ 88, /*height*/ 14).contains("›   Show more"));
+    let mut center = view();
+    center.handle_key_event(KeyCode::Home.into());
+    assert!(!screen(&view(), /*width*/ 88, /*height*/ 14).contains("›   Show more"));
+    let mut center = view();
+    center.handle_key_event(KeyCode::End.into());
+    view().handle_key_event(KeyCode::Enter.into());
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::ShowMoreAgentsOverview))
+    );
 }
 
 #[tokio::test]
@@ -152,7 +198,8 @@ async fn failed_background_worker_only_needs_attention_for_a_pending_request() {
 
 #[tokio::test]
 async fn live_center_sorts_arrivals_and_status_transitions_by_update_time() {
-    let app = make_test_app().await;
+    let (app, mut events, _ops) = make_test_app_with_channels().await;
+    app.agents_overview.view_state.lock().unwrap().grouping = AgentsOverviewGrouping::Status;
     let [alpha, bravo, charlie, delta, child] = [1, 2, 3, 4, 5].map(ThreadId::from_u128);
     let working = ThreadStatus::Active {
         active_flags: vec![],
@@ -199,31 +246,79 @@ async fn live_center_sorts_arrivals_and_status_transitions_by_update_time() {
         vec![delta, alpha, bravo, charlie]
     );
     threads[1].status = ThreadStatus::Idle;
-    let view = app.agents_overview_view(threads.clone(), Some(bravo));
+    let mut view = app.agents_overview_view(threads.clone(), Some(bravo));
+    view.dock_focused = Some(true);
     assert_eq!(view.thread_ids(), vec![delta, alpha, bravo, charlie]);
     let selected = &view.rows[view.selected_index().unwrap()];
     assert_eq!(selected.group, AgentsOverviewGroup::Ready);
     assert!(selected.details.lines.is_empty());
+    // Capture the actual compact rows before the refresh moves Alpha to a different index.
+    let area = Rect::new(
+        /*x*/ 17, /*y*/ 8, /*width*/ 48, /*height*/ 28,
+    );
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    view.render(area, &mut buf);
+    let text = buffer_text(&buf);
+    let alpha_y = painted_row(&text, "Alpha");
+    assert_eq!(
+        text.lines().nth(usize::from(alpha_y) + 1).unwrap().trim(),
+        "Working"
+    );
+    let point = |y| (area.right() - 3, area.y + y).into();
+
     // A request from a descendant can still bring its idle parent to the top.
     threads.last_mut().unwrap().status = ThreadStatus::Active {
         active_flags: vec![ThreadActiveFlag::WaitingOnApproval],
     };
-    assert_eq!(
-        app.agents_overview_view(threads.clone(), Some(bravo))
-            .thread_ids(),
-        vec![bravo, delta, alpha, charlie]
+    let mut view = app.agents_overview_view(threads.clone(), Some(bravo));
+    assert_eq!(view.thread_ids(), vec![bravo, delta, alpha, charlie]);
+    // A heading and a blank row in the list don't select or activate a task.
+    let heading = painted_row(&text, "Working  ");
+    let blank = area.height - 3;
+    assert!(
+        text.lines()
+            .nth(usize::from(blank))
+            .unwrap()
+            .trim()
+            .is_empty()
     );
+    for y in [heading, blank] {
+        view.click_row(point(y));
+    }
+    assert_eq!(view.rows[view.selected_index().unwrap()].thread_id, bravo);
+    assert!(events.try_recv().is_err());
+
+    view.handle_key_event(KeyCode::Char('?').into());
+    view.click_row(point(alpha_y));
+    assert_eq!(view.rows[view.selected_index().unwrap()].thread_id, bravo);
+    assert!(events.try_recv().is_err());
+    view.handle_key_event(KeyCode::Esc.into());
+    for y in [alpha_y, alpha_y + 1] {
+        view.handle_key_event(KeyCode::Char('/').into());
+        view.handle_paste("Alpha".into());
+        assert_matches!(events.try_recv(), Ok(AppEvent::SearchAgentsOverview(..)));
+        view.click_row(point(y));
+        assert_matches!(
+            events.try_recv(),
+            Ok(AppEvent::SelectAgentsOverviewThread { thread_id }) if thread_id == alpha
+        );
+    }
+    view.handle_key_event(KeyCode::Tab.into()); // Needs you hides Alpha before the next paint.
+    view.click_row(point(alpha_y));
+    assert_eq!(view.rows[view.selected_index().unwrap()].thread_id, bravo);
+    assert!(events.try_recv().is_err());
+    view.handle_key_event(KeyCode::BackTab.into());
     threads.pop();
     let view = app.agents_overview_view(threads.clone(), Some(bravo));
     assert_eq!(view.thread_ids(), vec![delta, alpha, bravo, charlie]);
     assert_eq!(view.rows[view.selected_index().unwrap()].thread_id, bravo);
     // Rediscovery restores the task to its position by update time.
     let removed = threads.remove(/*index*/ 0);
-    assert_eq!(
-        app.agents_overview_view(threads.clone(), Some(bravo))
-            .thread_ids(),
-        vec![delta, bravo, charlie]
-    );
+    let mut view = app.agents_overview_view(threads.clone(), Some(bravo));
+    assert_eq!(view.thread_ids(), vec![delta, bravo, charlie]);
+    view.click_row(point(alpha_y));
+    assert_eq!(view.rows[view.selected_index().unwrap()].thread_id, bravo);
+    assert!(events.try_recv().is_err());
     threads.push(removed);
     assert_eq!(
         app.agents_overview_view(threads, Some(bravo)).thread_ids(),
@@ -366,11 +461,11 @@ async fn live_center_columns() {
         .insert(ThreadId::from_u128(/*value*/ 47));
     let mut view = app.agents_overview_view(threads, Some(current));
     let narrow = screen(&view, /*width*/ 50, /*height*/ 24);
-    assert!(narrow.contains("● Error: ☁︎ Failed task"));
+    assert!(narrow.contains("● Error: ☁️  Failed task"));
     assert!(
         narrow
             .lines()
-            .any(|line| { line.contains("☁︎ A longer task title") && line.contains('…') })
+            .any(|line| { line.contains("☁️  A longer task title") && line.contains('…') })
     );
     insta::assert_snapshot!(screen(&view, /*width*/ 160, /*height*/ 22));
     view.pinned_thread_ranks = None;
@@ -405,9 +500,80 @@ async fn live_center_columns() {
 }
 
 #[tokio::test]
+async fn holding_stop_after_wheeling_reveals_the_task_until_a_fresh_press() -> Result<()> {
+    use crossterm::event::KeyEventKind;
+
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    crate::app::test_support::enable_side_retention(&mut app)?;
+    // Stop takes priority over a matching list shortcut, including while hidden.
+    let config: TuiKeymap = toml::from_str("[list]\ncancel = 'x'\n[agents]\nstop = 'x'")?;
+    app.keymap = RuntimeKeymap::from_config(&config).unwrap();
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let id = ThreadId::from_u128(/*value*/ 100);
+    let tasks = (0..7)
+        .map(|index| {
+            let mut task = overview_thread(
+                ThreadId::from_u128(100 + index),
+                /*parent_thread_id*/ None,
+                &format!("Working task {index}"),
+                ThreadStatus::Active {
+                    active_flags: vec![],
+                },
+            );
+            task.updated_at -= index as i64;
+            task
+        })
+        .collect();
+    let view = app.agents_overview_view(tasks, Some(id));
+    app.agents_overview.workspace.replace_view(view);
+    app.agents_overview.workspace.focus_center();
+    let page = |app: &crate::app::App| {
+        screen(
+            app.agents_overview.workspace.view.as_ref().unwrap(),
+            /*width*/ 40,
+            /*height*/ 9,
+        )
+    };
+    let first = page(&app);
+    let wheel = MouseEvent {
+        row: painted_row(&first, "Working task 0"),
+        ..WHEEL_DOWN
+    };
+    while app
+        .agents_overview
+        .workspace
+        .view
+        .as_ref()
+        .unwrap()
+        .scroll_mouse(wheel)
+    {
+        page(&app);
+    }
+    assert!(!page(&app).contains("Working task 0"));
+    while events.try_recv().is_ok() {}
+    let stop = KeyEvent::from(KeyCode::Char('x'));
+    for kind in [
+        KeyEventKind::Press,
+        KeyEventKind::Repeat,
+        KeyEventKind::Press,
+        KeyEventKind::Release,
+    ] {
+        Box::pin(app.handle_workspace_key(&mut tui, &mut server, KeyEvent { kind, ..stop })).await;
+        assert_eq!(page(&app), first);
+        assert!(events.try_recv().is_err());
+    }
+    Box::pin(app.handle_workspace_key(&mut tui, &mut server, stop)).await;
+    assert_matches!(events.try_recv(), Ok(AppEvent::StopAgentsOverviewThread { thread_id }) if thread_id == id);
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn live_center_pages_visible_rows_without_wrapping() {
     for (count, offline) in [(5, false), (30, true)] {
-        let app = make_test_app().await;
+        let mut app = make_test_app().await;
         let first = ThreadId::from_u128(/*value*/ 100);
         let threads = (0..count)
             .map(|index| {
@@ -418,21 +584,118 @@ async fn live_center_pages_visible_rows_without_wrapping() {
                     ThreadStatus::Idle,
                 );
                 thread.updated_at -= index as i64;
+                if offline {
+                    thread.git_info = Some(codex_app_server_protocol::GitInfo {
+                        sha: None,
+                        branch: Some(format!("branch-{index:02}")),
+                        origin_url: None,
+                    });
+                }
                 if index >= 10 {
-                    thread.cwd = test_path_buf("/tmp/second-project").abs().into();
+                    thread.cwd = test_path_buf(&format!("/tmp/second-project-{index:02}"))
+                        .abs()
+                        .into();
                 }
                 thread
             })
-            .collect();
-        let mut view = app.agents_overview_view(threads, Some(first));
+            .collect::<Vec<_>>();
+        let mut view = app.agents_overview_view(threads.clone(), Some(first));
         if offline {
+            // Each title and its context should be reachable in a short viewport.
+            for height in 7..=11 {
+                use crossterm::event::MouseEventKind;
+                let first = screen(&view, /*width*/ 40, height);
+                let row = painted_row(&first, "Paging task 00");
+                for kind in [MouseEventKind::ScrollDown, MouseEventKind::ScrollUp] {
+                    let mut pages = screen(&view, /*width*/ 40, height);
+                    let wheel = MouseEvent {
+                        row,
+                        kind,
+                        ..WHEEL_DOWN
+                    };
+                    while view.scroll_mouse(wheel) {
+                        let frame = screen(&view, /*width*/ 40, height);
+                        assert!(frame.contains("Paging task"), "{frame}");
+                        assert!(
+                            !pages.ends_with(&frame),
+                            "stationary wheel at height {height}"
+                        );
+                        pages.push_str(&frame);
+                    }
+                    for index in 0..count {
+                        assert!(pages.contains(&format!("Paging task {index:02}")));
+                        if height > 7 {
+                            let branch = format!("branch-{index:02}");
+                            assert!(
+                                pages.contains(&branch),
+                                "missing {branch} at height {height}"
+                            );
+                        }
+                    }
+                }
+                view.follow_keyboard_selection();
+            }
             app.agents_overview
                 .view_state
                 .lock()
                 .unwrap()
                 .connection_notice = Some("Reconnecting…");
             view.handle_key_event(KeyCode::Char('/').into());
+            screen(&view, /*width*/ 48, /*height*/ 12);
+            assert!(view.scroll_mouse(WHEEL_DOWN));
             view.handle_paste("Paging".into());
+            assert!(screen(&view, /*width*/ 48, /*height*/ 12).contains("Paging task 00"));
+        } else {
+            let page =
+                |view: &AgentsOverviewView| screen(view, /*width*/ 48, /*height*/ 10);
+            let first_page = page(&view);
+            assert!(!view.scroll_mouse(MouseEvent {
+                row: 0,
+                ..WHEEL_DOWN
+            }));
+            assert!(view.scroll_mouse(WHEEL_DOWN));
+            let next_page = page(&view);
+            let short =
+                |view: &AgentsOverviewView| screen(view, /*width*/ 48, /*height*/ 9);
+            // Return from a resized guide and wheel before the task list is repainted.
+            short(&view);
+            view.handle_key_event(KeyCode::Char('?').into());
+            page(&view);
+            view.handle_key_event(KeyCode::Esc.into());
+            assert!(view.scroll_mouse(WHEEL_DOWN));
+            assert_eq!(page(&view), next_page);
+
+            app.primary_thread_id = Some(first);
+            let mut current = app.agents_overview_view(threads, Some(first));
+            current.follow_changed_conversation(&view);
+            assert_eq!(page(&current), first_page);
+            view = current;
+            for _ in 0..3 {
+                short(&view);
+                view.scroll_mouse(WHEEL_DOWN);
+            }
+            let short_page = short(&view);
+            insta::assert_snapshot!(
+                "live_center_after_wheel",
+                format!("{next_page}\n\n{short_page}")
+            );
+            assert!(!next_page.contains("Paging task 00"));
+            assert_eq!(view.rows[view.selected_index().unwrap()].thread_id, first);
+            for _ in 0..count {
+                view.scroll_mouse(WHEEL_DOWN);
+            }
+            assert!(!view.scroll_mouse(WHEEL_DOWN));
+            assert!(page(&view).contains("Paging task 04"));
+            // The first shortcut brings its target back into view.
+            view.handle_key_event(KeyCode::Char('?').into());
+            page(&view);
+            view.handle_key_event(KeyCode::Esc.into());
+            view.handle_key_event(KeyCode::Char('r').into());
+            assert_eq!(page(&view), first_page);
+            view.handle_key_event(KeyCode::Char('r').into());
+            assert!(page(&view).contains("Rename"));
+            assert!(!view.scroll_mouse(WHEEL_DOWN));
+            view.handle_key_event(KeyCode::Esc.into());
         }
         screen(&view, /*width*/ 110, /*height*/ 18);
         view.handle_key_event(KeyCode::PageDown.into());
@@ -446,10 +709,17 @@ async fn live_center_pages_visible_rows_without_wrapping() {
         assert!(view.selected_index().unwrap() < page_down);
         view.handle_key_event(KeyCode::PageUp.into());
         assert_eq!(view.rows[view.selected_index().unwrap()].thread_id, first);
-        // Repeated pages eventually reach the last filtered task and stay there.
+        // Page through a dense group followed by one-task groups in both layouts.
+        let mut pages = screen(&view, /*width*/ 110, /*height*/ 18);
         for _ in 0..count {
             view.handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
-            screen(&view, /*width*/ 110, /*height*/ 18);
+            pages.push_str(&screen(&view, /*width*/ 110, /*height*/ 18));
+        }
+        for index in 0..count {
+            assert!(
+                pages.contains(&format!("Paging task {index:02}")),
+                "skipped task {index} paging down"
+            );
         }
         let last = view.rows[view.selected_index().unwrap()].thread_id;
         view.handle_key_event(KeyCode::PageDown.into());
@@ -457,13 +727,73 @@ async fn live_center_pages_visible_rows_without_wrapping() {
             (last, view.rows[view.selected_index().unwrap()].thread_id),
             (ThreadId::from_u128(100 + count - 1), last)
         );
-        view.handle_key_event(KeyCode::Down.into());
-        assert!(
-            screen(&view, /*width*/ 110, /*height*/ 18)
-                .lines()
-                .any(|line| line.trim_start().starts_with("/tmp/project"))
-        );
+        let mut pages = screen(&view, /*width*/ 48, /*height*/ 18);
+        for _ in 0..count {
+            view.handle_key_event(KeyCode::PageUp.into());
+            pages.push_str(&screen(&view, /*width*/ 48, /*height*/ 18));
+        }
+        assert_eq!(view.rows[view.selected_index().unwrap()].thread_id, first);
+        for index in 0..count {
+            assert!(
+                pages.contains(&format!("Paging task {index:02}")),
+                "skipped task {index} paging up"
+            );
+        }
     }
+}
+
+#[tokio::test]
+async fn live_center_pages_full_task_rows_and_restores_the_first_heading() {
+    let app = make_test_app().await;
+    let ids = (100..130).map(ThreadId::from_u128).collect::<Vec<_>>();
+    let threads = ids
+        .iter()
+        .enumerate()
+        .map(|(index, &id)| {
+            let mut thread = overview_thread(
+                id,
+                /*parent_thread_id*/ None,
+                &format!("Paging task {}", index + 1),
+                ThreadStatus::Idle,
+            );
+            thread.updated_at -= index as i64;
+            thread
+        })
+        .collect::<Vec<_>>();
+    let selected = |view: &AgentsOverviewView| view.rows[view.selected_index().unwrap()].thread_id;
+    let mut view = app.agents_overview_view(threads.clone(), Some(ids[9]));
+    let first_page = screen(&view, /*width*/ 80, /*height*/ 16);
+    assert!(first_page.contains("Paging task 1 "));
+    assert!(first_page.contains("Paging task 10 "));
+    for expected in [ids[19], ids[29]] {
+        view.handle_key_event(KeyCode::PageDown.into());
+        assert_eq!(selected(&view), expected);
+    }
+
+    // Three visible lines fit one complete title and detail pair.
+    view.handle_key_event(KeyCode::Home.into());
+    screen(&view, /*width*/ 40, /*height*/ 9);
+    for expected in [ids[1], ids[2]] {
+        view.handle_key_event(KeyCode::PageDown.into());
+        assert_eq!(selected(&view), expected);
+    }
+
+    let mut view = app.agents_overview_view(threads, Some(ids[0]));
+    let initial = screen(&view, /*width*/ 80, /*height*/ 16);
+    view.handle_key_event(KeyCode::PageDown.into());
+    let second_page = screen(&view, /*width*/ 80, /*height*/ 16);
+    assert!(second_page.contains('↑'));
+    view.handle_key_event(KeyCode::PageUp.into());
+    assert_eq!(selected(&view), ids[0]);
+    assert_eq!(screen(&view, /*width*/ 80, /*height*/ 16), initial);
+
+    // Resize in help, then page tasks before they have been painted at the new size.
+    screen(&view, /*width*/ 40, /*height*/ 12);
+    view.handle_key_event(KeyCode::Char('?').into());
+    screen(&view, /*width*/ 80, /*height*/ 16);
+    view.handle_key_event(KeyCode::Esc.into());
+    view.handle_key_event(KeyCode::PageDown.into());
+    assert_eq!(screen(&view, /*width*/ 80, /*height*/ 16), second_page);
 }
 
 #[tokio::test]
@@ -678,6 +1008,24 @@ async fn live_center_navigation_and_complete_hints() {
         Some(ready),
     );
     let selected = |view: &AgentsOverviewView| view.rows[view.selected_index().unwrap()].thread_id;
+    // A narrow filter strip can reach the offscreen status using its chevron.
+    let click_filter = |view: &mut AgentsOverviewView, width, label: &str| {
+        let frame = screen(view, width, /*height*/ 12);
+        let row = frame.lines().nth(1).unwrap();
+        let x = row
+            .find(label)
+            .unwrap_or_else(|| panic!("missing {label} in {row}"));
+        view.click_row(ratatui::layout::Position::new(
+            row[..x].chars().count() as u16,
+            /*y*/ 1,
+        ));
+    };
+    click_filter(&mut view, /*width*/ 23, "›");
+    assert_eq!(selected(&view), needs_you);
+    click_filter(&mut view, /*width*/ 23, "‹");
+    click_filter(&mut view, /*width*/ 100, "Inactive");
+    assert_eq!(selected(&view), unloaded);
+    click_filter(&mut view, /*width*/ 100, "All");
     view.handle_key_event(KeyCode::Tab.into());
     assert_eq!(selected(&view), needs_you);
     view.handle_key_event(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
@@ -691,7 +1039,11 @@ async fn live_center_navigation_and_complete_hints() {
 
     let repeat_help =
         KeyEvent::new_with_kind(KeyCode::Char('?'), KeyModifiers::NONE, KeyEventKind::Repeat);
+    screen(&view, /*width*/ 40, /*height*/ 24);
     view.handle_key_event(KeyCode::Char('?').into());
+    view.handle_key_event(KeyCode::End.into());
+    let first_open_end = screen(&view, /*width*/ 40, /*height*/ 24);
+    view.handle_key_event(KeyCode::Home.into());
     view.handle_key_event(repeat_help);
     for (name, width, height) in [
         ("live_center_help_three_columns", 100, 24),
@@ -701,6 +1053,21 @@ async fn live_center_navigation_and_complete_hints() {
     ] {
         insta::assert_snapshot!(name, screen(&view, width, height));
     }
+    let top = screen(&view, /*width*/ 40, /*height*/ 24);
+    assert!(view.scroll_mouse(WHEEL_DOWN));
+    assert_ne!(screen(&view, /*width*/ 40, /*height*/ 24), top);
+    view.handle_key_event(KeyCode::PageDown.into());
+    let bottom = screen(&view, /*width*/ 40, /*height*/ 24);
+    assert!(bottom.contains("/         Search") && bottom.contains("g         Group"));
+    assert_eq!(first_open_end, bottom);
+    assert!(!view.scroll_mouse(WHEEL_DOWN));
+    assert!(view.scroll_mouse(MouseEvent {
+        kind: ScrollUp,
+        ..WHEEL_DOWN
+    }));
+    assert_ne!(screen(&view, /*width*/ 40, /*height*/ 24), bottom);
+    screen(&view, /*width*/ 100, /*height*/ 24);
+    assert_eq!(screen(&view, /*width*/ 40, /*height*/ 24), top);
     view.handle_key_event(KeyCode::Esc.into());
     view.handle_key_event(repeat_help);
     assert!(screen(&view, /*width*/ 40, /*height*/ 24).contains("Tasks"));
@@ -875,6 +1242,14 @@ async fn live_center_search_row_appears_only_while_editing() {
             "live_center_search_active",
             screen(&view, area.width, area.height)
         );
+        view.handle_key_event(KeyCode::Char('g').into());
+        assert!(screen(&view, area.width, area.height).contains("Search › findg"));
+        view.handle_key_event(KeyCode::Backspace.into());
+        view.handle_key_event(KeyCode::Tab.into());
+        let created = screen(&view, area.width, area.height);
+        assert!(created.contains("Status  Created"), "{created}");
+        assert!(created.contains("Tab sort (Created)"), "{created}");
+        view.handle_key_event(KeyCode::Tab.into());
         view.handle_key_event(KeyCode::Esc.into());
         assert_eq!(screen(&view, area.width, area.height), idle);
     }
@@ -982,6 +1357,7 @@ async fn live_center_show_more_navigation_search_and_loading() {
     {
         let mut state = app.agents_overview.view_state.lock().unwrap();
         state.loading = false;
+        state.has_more = false;
         state.refresh_failed = true;
     }
     view.handle_key_event(KeyCode::Char('/').into());
@@ -1000,7 +1376,9 @@ async fn live_center_show_more_navigation_search_and_loading() {
         "live_center_show_more_search_retry",
         screen(&view, /*width*/ 80, /*height*/ 12)
     );
-    view.handle_key_event(KeyCode::Enter.into());
+    let rendered = screen(&view, /*width*/ 80, /*height*/ 12);
+    let retry = painted_row(&rendered, "Show more (retry)");
+    view.click_row(ratatui::layout::Position::new(/*x*/ 6, retry));
     let id = assert_matches!(rx.try_recv(), Ok(AppEvent::SearchAgentsOverview(id, _)) => id);
     app.apply_agents_overview_search_page(
         id,
@@ -1464,6 +1842,419 @@ async fn tui_pointer_selects_visible_agents_and_updates_the_conversation() -> Re
 }
 
 #[tokio::test]
+async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Result<()> {
+    use crate::app::owned_transcript::tests::attach_thread;
+    use crate::app::owned_transcript::tests::buffer_text;
+
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    app.local_settings.tui.animations = false;
+    let wide = Size::new(/*width*/ 90, /*height*/ 14);
+    let mut tui = crate::tui::test_support::make_test_tui_with_size(wide)?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    app.config.features.enable(Feature::TuiWorkspace)?;
+    app.keymap =
+        RuntimeKeymap::for_session(&app.local_settings.tui.keymap, /*workspace*/ true).unwrap();
+    app.local_settings.transcript_mode = crate::transcript_mode::TranscriptMode::Owned;
+    let id = ThreadId::from_u128(/*value*/ 12);
+    attach_thread(&mut app, id);
+    let mut title = "Investigate retry";
+    let mut task = overview_thread(
+        id,
+        /*parent_thread_id*/ None,
+        title,
+        ThreadStatus::Idle,
+    );
+    task.git_info = Some(codex_app_server_protocol::GitInfo {
+        branch: Some("retry-fix".into()),
+        sha: None,
+        origin_url: None,
+    });
+    task.updated_at = 4_000_000_000;
+    app.agents_overview.initialized.insert(server.backend_id());
+    app.agents_overview.threads.insert(id, Some(task));
+    app.agents_overview
+        .pins_by_backend
+        .insert(server.backend_id(), Some(vec![id]));
+    let rows = (0..40)
+        .map(|i| format!("Response row {i}").into())
+        .collect();
+    app.transcript_cells
+        .push(Arc::new(history_cell::PlainHistoryCell::new(rows)));
+    let paste = TuiEvent::Paste("Keep this draft".into());
+    crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, paste)).await?;
+
+    app.render_chat_widget_frame(&mut tui, wide)?;
+    app.transcript_view
+        .scroll(&app.transcript_cells, /*rows*/ -10);
+    app.render_chat_widget_frame(&mut tui, wide)?;
+    let before = buffer_text(tui.terminal.previous_buffer());
+    let first = before.lines().next().unwrap().trim();
+    assert!(first.starts_with("Response row"));
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        "Keep this draft"
+    );
+
+    let narrow = Size::new(50, 14);
+    let mut screens = Vec::new();
+    let mut wide_styles = Vec::new();
+    for (label, size, center_focused) in [
+        ("Wide Command Center", wide, true),
+        ("Wide conversation", wide, false),
+        ("Narrow conversation", narrow, false),
+        ("Narrow Command Center", narrow, true),
+        ("Restored dock", wide, true),
+    ] {
+        tui.terminal.resize(size)?;
+        if center_focused && !app.workspace_center_owns_input() {
+            let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+            for key in [prefix, KeyCode::Char('a').into()] {
+                let event = TuiEvent::Key(key);
+                crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, event)).await?;
+            }
+        } else if !center_focused && app.workspace_center_owns_input() {
+            let click = crossterm::event::MouseEvent {
+                kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                column: wide.width - 1,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            };
+            crate::boxed_future!(app.handle_tui_event(
+                &mut tui,
+                &mut server,
+                TuiEvent::Mouse(click)
+            ))
+            .await?;
+        }
+        if size == wide && !center_focused {
+            title = "Investigate retry again";
+            let renamed = ServerNotification::ThreadNameUpdated(ThreadNameUpdatedNotification {
+                thread_id: id.to_string(),
+                thread_name: Some(title.into()),
+            });
+            app.handle_app_server_event(
+                &server,
+                AppServerEvent::ServerNotification(Box::new(renamed)),
+            )
+            .await;
+        }
+        tui.screen_size_for_event(&TuiEvent::Resize(size))?;
+        crate::terminal_palette::with_test_default_colors(
+            crate::terminal_probe::DefaultColors {
+                fg: (230, 230, 230),
+                bg: (20, 20, 20),
+            },
+            || app.render_chat_widget_frame(&mut tui, size),
+        )?;
+        let buffer = tui.terminal.previous_buffer();
+        let screen = buffer_text(buffer);
+        assert_eq!(app.workspace_center_owns_input(), center_focused, "{label}");
+        if size == wide && wide_styles.len() < 2 {
+            wide_styles.push([title, "All 1", "Keep this draft"].map(|text| {
+                let (row, prefix) = screen
+                    .lines()
+                    .enumerate()
+                    .find_map(|(row, line)| Some((row, line.split_once(text)?.0)))
+                    .expect("visible task, filter and draft");
+                buffer[(prefix.chars().count() as u16, row as u16)].style()
+            }));
+        }
+        if label == "Wide conversation" {
+            let center_footer = screen.lines().last().unwrap().split_once('│').unwrap().0;
+            insta::assert_snapshot!(center_footer.trim(), @"⌃x a focus Command Center");
+        }
+        if matches!(label, "Wide Command Center" | "Narrow Command Center") {
+            let screen = normalize_agent_center_snapshot(screen);
+            screens.push(format!("{label}\n{screen}"));
+        }
+    }
+    let [center, conversation] = wide_styles.as_slice() else {
+        panic!("expected both wide focus states");
+    };
+    for (center_style, conversation_style) in center.iter().zip(conversation) {
+        assert_ne!(center_style, conversation_style);
+    }
+    assert_ne!(center[2].fg, conversation[2].fg);
+    assert_ne!(center[2].bg, conversation[2].bg);
+
+    crate::boxed_future!(app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        TuiEvent::Key(KeyCode::Tab.into())
+    ))
+    .await?;
+    app.render_chat_widget_frame(&mut tui, wide)?;
+    assert!(buffer_text(tui.terminal.previous_buffer()).contains("No matching tasks"));
+    insta::assert_snapshot!("workspace_responsive_focus", screens.join("\n\n"));
+    crate::boxed_future!(app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        TuiEvent::Paste("ignored".into())
+    ))
+    .await?;
+    for key in [KeyCode::BackTab, KeyCode::Enter] {
+        crate::boxed_future!(app.handle_tui_event(
+            &mut tui,
+            &mut server,
+            TuiEvent::Key(key.into())
+        ))
+        .await?;
+    }
+    let selected = std::iter::from_fn(|| events.try_recv().ok())
+        .find(|event| {
+            matches!(event, AppEvent::SelectAgentsOverviewThread { thread_id } if *thread_id == id)
+        })
+        .expect("Enter selects the displayed task");
+    crate::boxed_future!(app.handle_event(&mut tui, &mut server, selected)).await?;
+    let bottom = app.render_chat_widget_frame(&mut tui, wide)?;
+    let screen = buffer_text(tui.terminal.previous_buffer());
+    assert!(screen.contains(title));
+    assert!(screen.lines().next().unwrap().ends_with(first));
+    assert!(bottom.contains(tui.terminal.last_known_cursor_pos));
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        "Keep this draft"
+    );
+
+    crate::boxed_future!(app.handle_event(&mut tui, &mut server, AppEvent::OpenAgentsOverview))
+        .await?;
+    app.sidebar_mut().show(
+        crate::app::sidebar::SidebarContent::Chooser,
+        crate::app::sidebar::PaneFocus::Sidebar,
+    );
+    let three_panes = Size::new(185, 18);
+    let combined = crate::app::test_support::side_frame(&mut app, &mut tui, three_panes)?;
+    let center = app.conversation_frame.command_center.unwrap();
+    let side = app.conversation_frame.panel_area().unwrap();
+    let middle = app.conversation_area(Rect::new(0, 0, 185, 18));
+    assert!(center.right() <= middle.x && middle.right() <= side.x && !middle.is_empty());
+    let labels = ["Command Center", "Keep this draft", "Open in sidebar"].map(|label| {
+        combined
+            .lines()
+            .find_map(|line| line.find(label))
+            .map(|_| label)
+    });
+    insta::assert_snapshot!(format!("{labels:?}"),@"[Some(\"Command Center\"), Some(\"Keep this draft\"), Some(\"Open in sidebar\")]");
+    let divider = app
+        .conversation_frame
+        .divider_area()
+        .expect("right divider");
+    let mouse = |kind, column| {
+        TuiEvent::Mouse(crossterm::event::MouseEvent {
+            kind,
+            column,
+            row: divider.y,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    use crossterm::event::MouseButton::Left;
+    use crossterm::event::MouseEventKind::Down;
+    use crossterm::event::MouseEventKind::Drag;
+    use crossterm::event::MouseEventKind::Moved;
+    use crossterm::event::MouseEventKind::Up;
+    let mut pointers = Vec::new();
+    for column in [
+        divider.x,
+        center.right(),
+        center.right() + 1,
+        center.right() + 2,
+    ] {
+        crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, mouse(Moved, column)))
+            .await?;
+        pointers.push(tui.link_hover.shape);
+    }
+    // Grab the padding cell. The divider should keep its one-column offset.
+    let gutter = center.right() + 1;
+    for event in [
+        mouse(Down(Left), gutter),
+        mouse(Drag(Left), gutter + 5),
+        TuiEvent::FocusGained,
+    ] {
+        crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, event)).await?;
+    }
+    crate::app::test_support::side_frame(&mut app, &mut tui, three_panes)?;
+    let preview = app.conversation_frame.command_center.unwrap().right();
+    assert_eq!(preview, center.right() + 5);
+    let accent = tui.terminal.previous_buffer()[(preview, 4)]
+        .style()
+        .add_modifier
+        .contains(ratatui::style::Modifier::BOLD);
+    crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, mouse(Up(Left), gutter + 8)))
+        .await?;
+    crate::app::test_support::side_frame(&mut app, &mut tui, three_panes)?;
+    let released = app.conversation_frame.command_center.unwrap().right();
+    assert_eq!(released, center.right() + 8);
+    // Focus loss can replace a release. Continue to route the focus event.
+    for event in [
+        mouse(Down(Left), released),
+        mouse(Drag(Left), center.right()),
+        TuiEvent::FocusLost,
+        TuiEvent::FocusGained,
+    ] {
+        crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, event)).await?;
+    }
+    crate::app::test_support::side_frame(&mut app, &mut tui, three_panes)?;
+    let interrupted = app.conversation_frame.command_center.unwrap().right();
+    assert_eq!(interrupted, center.right());
+    insta::assert_snapshot!(format!("preview {preview}, highlighted {accent}, release {released}, focus loss {interrupted}"), @"preview 41, highlighted true, release 44, focus loss 36");
+    // Reserve the simulated three-pane size for the sidebar press, after the preview draws.
+    tui.screen_size_for_event(&TuiEvent::Resize(three_panes))?;
+    crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, mouse(Down(Left), divider.x)))
+        .await?;
+    crate::boxed_future!(app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        mouse(Drag(Left), divider.x - 6)
+    ))
+    .await?;
+    crate::app::test_support::side_frame(&mut app, &mut tui, three_panes)?;
+    let preview = app
+        .conversation_frame
+        .divider_area()
+        .expect("right divider");
+    assert_eq!(preview.x, divider.x - 6);
+
+    crate::boxed_future!(app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        TuiEvent::Key(KeyCode::Enter.into())
+    ))
+    .await?;
+    let selected = std::iter::from_fn(|| events.try_recv().ok())
+        .find(|event| {
+            matches!(event, AppEvent::SelectAgentsOverviewThread { thread_id } if *thread_id == id)
+        })
+        .expect("Enter selects the displayed task with the chooser open");
+    crate::boxed_future!(app.handle_event(&mut tui, &mut server, selected)).await?;
+    assert_eq!(
+        app.panel_focus(),
+        Some(crate::app::sidebar::PaneFocus::Main)
+    );
+    crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Paste("!".into())))
+        .await?;
+    assert!(app.chat_widget.composer_text_with_pending().contains('!'));
+    crate::boxed_future!(app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        TuiEvent::Key(KeyCode::Backspace.into()),
+    ))
+    .await?;
+
+    app.open_agents_overview(&server);
+    app.sidebar_mut().hide();
+    crate::app::test_support::side_frame(&mut app, &mut tui, three_panes)?;
+    let resized = center.right() + 4;
+    for event in [
+        mouse(Down(Left), center.right()),
+        mouse(Drag(Left), resized),
+    ] {
+        crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, event)).await?;
+        pointers.push(tui.link_hover.shape);
+    }
+    insta::assert_snapshot!(format!("{pointers:?}"), @"[Resize, Resize, Resize, Default, Resize, Resize]");
+    let release = mouse(crossterm::event::MouseEventKind::Up(Left), resized);
+    crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, release)).await?;
+    crate::app::test_support::side_frame(&mut app, &mut tui, three_panes)?;
+    assert_eq!(
+        app.conversation_frame.command_center.unwrap().right(),
+        resized
+    );
+    assert_eq!(tui.link_hover.shape, crate::tui::PointerShape::Resize);
+    for event in [mouse(Down(Left), resized), TuiEvent::FocusLost] {
+        crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, event)).await?;
+    }
+    assert_eq!(tui.link_hover.shape, crate::tui::PointerShape::Default);
+    crate::boxed_future!(app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        TuiEvent::Key(KeyCode::Esc.into())
+    ))
+    .await?;
+    tui.screen_size_for_event(&TuiEvent::Resize(wide))?;
+    app.render_chat_widget_frame(&mut tui, wide)?;
+    let returned = buffer_text(tui.terminal.previous_buffer());
+    let (header, body) = returned.split_once('\n').expect("restore header");
+    assert_eq!(header.trim(), "‹");
+    // The restore header replaces the last visible transcript row, without moving its start.
+    let mut original = before.lines().collect::<Vec<_>>();
+    let transcript_rows = original
+        .iter()
+        .take_while(|row| row.starts_with("Response row "))
+        .count();
+    original.remove(transcript_rows - 1);
+    assert_eq!(body, original.join("\n"));
+
+    app.local_settings.tui.keymap = serde_json::from_value(serde_json::json!({
+        "global":{"leader":"f12","open_agents":"leader a","focus_main_composer":["leader c", "f10"]},
+        "agents":{"toggle_grouping":"f11 g","new_task":"f10"},
+    }))?;
+    app.keymap =
+        RuntimeKeymap::for_session(&app.local_settings.tui.keymap, /*workspace*/ true).unwrap();
+    for key in [KeyCode::F(12), KeyCode::Char('a')] {
+        crate::boxed_future!(app.handle_tui_event(
+            &mut tui,
+            &mut server,
+            TuiEvent::Key(key.into())
+        ))
+        .await?;
+    }
+    assert!(app.workspace_center_owns_input());
+    let repeat =
+        |ch| KeyEvent::new_with_kind(KeyCode::Char(ch), KeyModifiers::NONE, KeyEventKind::Repeat);
+    crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(repeat('a'))))
+        .await?;
+    assert!(
+        app.agents_overview
+            .view_state
+            .lock()
+            .unwrap()
+            .removal
+            .is_none()
+    );
+    crate::boxed_future!(app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        TuiEvent::Key(KeyCode::F(10).into())
+    ))
+    .await?;
+    assert!(app.workspace_center_owns_input());
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::NewAgentsOverviewSession { .. }))
+    );
+    for key in [KeyCode::F(11), KeyCode::Char('g')] {
+        crate::boxed_future!(app.handle_tui_event(
+            &mut tui,
+            &mut server,
+            TuiEvent::Key(key.into())
+        ))
+        .await?;
+    }
+    assert_eq!(
+        app.agents_overview.view_state.lock().unwrap().grouping,
+        AgentsOverviewGrouping::Directory,
+    );
+    for key in [KeyCode::F(12), KeyCode::Char('c')] {
+        crate::boxed_future!(app.handle_tui_event(
+            &mut tui,
+            &mut server,
+            TuiEvent::Key(key.into())
+        ))
+        .await?;
+    }
+    assert!(!app.workspace_center_owns_input());
+    crate::boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(repeat('c'))))
+        .await?;
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        "Keep this draft"
+    );
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn tui_pointer_provider_names_follow_the_actual_bridge_route() {
     let app = make_test_app().await;
     for (model, provider, expected) in [
@@ -1484,4 +2275,74 @@ async fn tui_pointer_provider_names_follow_the_actual_bridge_route() {
             "{model} through {provider} must show {expected}"
         );
     }
+}
+
+#[tokio::test]
+async fn grouping_header_fits_directory_and_a_custom_chord_in_the_dock() {
+    let mut app = make_test_app().await;
+    let config = toml::from_str("[agents]\ntoggle_grouping = 'f11 g'").unwrap();
+    app.keymap = RuntimeKeymap::from_config(&config).unwrap();
+    app.agents_overview.view_state.lock().unwrap().grouping = AgentsOverviewGrouping::Directory;
+    let view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
+    let headers = [24, 36, 60].map(|width| {
+        let screen = screen(&view, width, /*height*/ 16);
+        format!("{width} columns: {}", screen.lines().next().unwrap().trim())
+    });
+    insta::assert_snapshot!(headers.join("\n"), @"
+    24 columns: Group: Directory
+    36 columns: Command Center  Directory  f11 g
+    60 columns: Agent command center  Group: Directory  f11 g
+    ");
+}
+
+#[tokio::test]
+async fn search_sort_tab_respects_configured_list_bindings_and_rename() {
+    use crate::app::agents_overview_discovery::HistorySort;
+
+    let mut app = make_test_app().await;
+    let id = ThreadId::from_u128(/*value*/ 101);
+    let thread = overview_thread(
+        id,
+        /*parent_thread_id*/ None,
+        "Task",
+        ThreadStatus::Idle,
+    );
+    let config: TuiKeymap = toml::from_str(
+        "[list]\nmove_down = 'tab'\naccept = 'x'\n[agents]\ntoggle_grouping = 'ctrl-a'",
+    )
+    .unwrap();
+    app.keymap = RuntimeKeymap::from_config(&config).unwrap();
+    let mut view = app.agents_overview_view(vec![thread], Some(id));
+    view.handle_key_event(KeyCode::Char('/').into());
+    let search = screen(&view, /*width*/ 88, /*height*/ 16);
+    let group_key = crate::key_hint::ctrl(KeyCode::Char('a')).display_label();
+    assert!(
+        search.contains(&format!("Group: Project  {group_key}")),
+        "{search}"
+    );
+    assert!(!search.contains("x open"), "{search}");
+    view.handle_key_event(KeyCode::Tab.into());
+    assert_eq!(
+        app.agents_overview.view_state.lock().unwrap().search_sort,
+        HistorySort::Updated
+    );
+    assert!(!screen(&view, /*width*/ 88, /*height*/ 16).contains("Tab sort"));
+    view.handle_key_event(KeyCode::Esc.into());
+    view.handle_key_event(KeyCode::Char('r').into());
+    let rename = screen(&view, /*width*/ 88, /*height*/ 16);
+    assert!(
+        !rename.contains(&format!("Group: Project  {group_key}")),
+        "{rename}"
+    );
+    assert!(!rename.contains("x rename"), "{rename}");
+    view.handle_key_event(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+    assert_eq!(
+        app.agents_overview.view_state.lock().unwrap().grouping,
+        AgentsOverviewGrouping::Project
+    );
+    view.handle_key_event(KeyCode::Tab.into());
+    assert_eq!(
+        app.agents_overview.view_state.lock().unwrap().search_sort,
+        HistorySort::Updated
+    );
 }

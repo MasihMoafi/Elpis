@@ -39,7 +39,7 @@ use std::collections::HashSet;
 use test_case::test_case;
 use tokio::sync::mpsc;
 
-async fn test_processor(
+pub(super) async fn test_processor(
     test: &TestCodex,
 ) -> Result<(ThreadRequestProcessor, mpsc::Receiver<OutgoingEnvelope>)> {
     let config = Arc::new(test.config.clone());
@@ -93,9 +93,35 @@ async fn test_processor(
 }
 
 #[tokio::test]
-async fn late_command_cancellation_reaches_the_current_subscriber() -> Result<()> {
-    let server = wiremock::MockServer::start().await;
-    let test = test_codex().build_with_auto_env(&server).await?;
+async fn cancelled_command_approval_reaches_the_current_subscriber() -> Result<()> {
+    use codex_app_server_protocol::ServerRequest;
+    use codex_config::Constrained;
+    use codex_core::TurnInputRequest;
+    use codex_protocol::config_types::ApprovalsReviewer;
+    use codex_protocol::protocol::AskForApproval;
+
+    let server = responses::start_mock_server().await;
+    responses::mount_sse_once(
+        &server,
+        responses::sse(vec![
+            responses::ev_response_created("approval"),
+            responses::ev_function_call(
+                "pending-command",
+                "exec_command",
+                r#"{"cmd":"git status"}"#,
+            ),
+            responses::ev_completed("approval"),
+        ]),
+    )
+    .await;
+    let test = test_codex()
+        .with_config(|config| {
+            config.permissions.approval_policy =
+                Constrained::allow_any(AskForApproval::UnlessTrusted);
+            config.approvals_reviewer = ApprovalsReviewer::User;
+        })
+        .build_with_auto_env(&server)
+        .await?;
     let thread_id = test.session_configured.thread_id;
     let (processor, mut messages) = test_processor(&test).await?;
     let thread_state_manager = &processor.thread_state_manager;
@@ -109,32 +135,27 @@ async fn late_command_cancellation_reaches_the_current_subscriber() -> Result<()
     processor
         .try_attach_thread_listener(thread_id, test.codex.clone(), vec![original])
         .await;
-    let outgoing = ThreadScopedOutgoingMessageSender::new(
-        processor.outgoing.clone(),
-        vec![original],
-        thread_id,
-    );
-    let approval = serde_json::from_value(serde_json::json!({
-        "turn_id": "finished-turn",
-        "call_id": "late-command",
-        "started_at_ms": 42,
-        "command": ["echo", "late"],
-        "parsed_cmd": [],
-        "cwd": test.config.cwd,
-    }))?;
-    apply_bespoke_event_handling(
-        codex_protocol::protocol::Event {
-            id: "finished-turn".into(),
-            msg: EventMsg::ExecApprovalRequest(approval),
-        },
-        thread_id,
-        test.codex.clone(),
-        test.thread_manager.clone(),
-        outgoing.clone(),
-        thread_state_manager.thread_state(thread_id).await,
-        processor.thread_watch_manager.clone(),
-    )
-    .await;
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "check git status".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    loop {
+        if let OutgoingEnvelope::ToConnection {
+            connection_id,
+            message:
+                OutgoingMessage::Request(ServerRequest::CommandExecutionRequestApproval {
+                    params, ..
+                }),
+            ..
+        } = messages.recv().await.context("outgoing channel closed")?
+        {
+            assert_eq!(connection_id, original);
+            assert_eq!(params.item_id, "pending-command");
+            break;
+        }
+    }
 
     assert!(
         thread_state_manager
@@ -146,7 +167,7 @@ async fn late_command_cancellation_reaches_the_current_subscriber() -> Result<()
             .unsubscribe_connection_from_thread(thread_id, original)
             .await
     );
-    outgoing.abort_pending_server_requests().await;
+    test.codex.submit(Op::Interrupt).await?;
 
     let recipient = tokio::time::timeout(Duration::from_secs(/*secs*/ 10), async {
         while let Some(message) = messages.recv().await {
@@ -156,12 +177,12 @@ async fn late_command_cancellation_reaches_the_current_subscriber() -> Result<()
                 ..
             } = message
                 && let ServerNotification::ItemCompleted(event) = notification.notification
-                && event.item.id() == "late-command"
+                && event.item.id() == "pending-command"
             {
                 return Ok(connection_id);
             }
         }
-        anyhow::bail!("missing late command completion")
+        anyhow::bail!("missing cancelled command completion")
     })
     .await??;
     assert_eq!(recipient, resumed);
@@ -617,12 +638,15 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
     use crate::outgoing_message::OutgoingError;
     use codex_app_server_protocol::ThreadRevertParams;
     use codex_app_server_protocol::TurnInterruptParams;
+    use codex_config::CloudConfigBundleLoader;
+    use codex_config::LoaderOverrides;
     use codex_core::TurnInputRequest;
     use codex_core::TurnInputSubmission;
     use codex_extension_api::ExtensionFuture;
     use codex_extension_api::ExtensionRegistryBuilder;
     use codex_extension_api::TurnLifecycleContributor;
     use codex_extension_api::TurnStopInput;
+    use codex_protocol::config_types::ApprovalsReviewer;
     use codex_protocol::protocol::MultiAgentVersion;
     use codex_protocol::protocol::ThreadHistoryMode;
     use tokio::sync::Notify;
@@ -647,11 +671,29 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
     extensions.turn_lifecycle_contributor(gate.clone());
     let server = responses::start_mock_server().await;
     responses::mount_sse_once(&server, responses::sse_completed("first")).await;
+    let home = Arc::new(tempfile::tempdir()?);
+    let requirements = home.path().join("requirements.toml");
+    std::fs::write(
+        &requirements,
+        "allowed_approvals_reviewers = ['auto_review']",
+    )?;
+    let guardian_loader = Arc::new(ConfigManager::new_for_tests(
+        home.path().to_path_buf(),
+        Vec::new(),
+        LoaderOverrides {
+            system_requirements_path: Some(requirements.clone()),
+            ..LoaderOverrides::without_managed_config_for_tests()
+        },
+        CloudConfigBundleLoader::default(),
+    ));
     let test = test_codex()
+        .with_home(home)
+        .with_thread_manager(move |manager| manager.with_guardian_policy_loader(guardian_loader))
         .with_extensions(Arc::new(extensions.build()))
         .with_history_mode(ThreadHistoryMode::Paginated)
         .with_config(|config| {
             config.agents_enabled = false;
+            config.requested_approvals_reviewer = Some(ApprovalsReviewer::User);
             config
                 .features
                 .disable(codex_features::Feature::MultiAgentV2)
@@ -690,6 +732,7 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
         .await;
     let turn_processor = TurnRequestProcessor::new(
         test.thread_manager.clone(),
+        test.thread_store.clone(),
         processor.outgoing.clone(),
         AnalyticsEventsClient::disabled(),
         processor.config.clone(),
@@ -788,6 +831,18 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
         invalid_request("thread runtime is no longer accepting interrupts")
     );
 
+    // Revert has captured the old settings. Its replacement must use the new allowlist.
+    let settings = test.codex.thread_settings_snapshot().await;
+    assert_eq!(
+        (
+            settings.approvals_reviewer,
+            settings.requested_approvals_reviewer
+        ),
+        (ApprovalsReviewer::AutoReview, Some(ApprovalsReviewer::User))
+    );
+    std::fs::write(&requirements, "allowed_approvals_reviewers = ['user']")?;
+    test.thread_manager.refresh_guardian_policy().await?;
+
     gate.release.notify_one();
     wait_for_event(
         &test.codex,
@@ -806,6 +861,14 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
     ));
     let replacement = test.thread_manager.get_thread(thread_id).await?;
     assert!(!Arc::ptr_eq(&test.codex, &replacement));
+    let settings = replacement.thread_settings_snapshot().await;
+    assert_eq!(
+        (
+            settings.approvals_reviewer,
+            settings.requested_approvals_reviewer
+        ),
+        (ApprovalsReviewer::User, Some(ApprovalsReviewer::User))
+    );
 
     responses::mount_sse_once(&server, responses::sse_completed("second")).await;
     let second = start(&replacement, "second").await?;

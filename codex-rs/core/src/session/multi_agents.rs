@@ -7,7 +7,6 @@ use codex_prompts::ResolvedModelMessages;
 use codex_prompts::ResolvedMultiAgentMessages;
 use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::openai_models::ReasoningEffort;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 
@@ -15,12 +14,14 @@ const HOSTED_MULTI_AGENT_SKILL_GUIDANCE: &str = "Before calling any multi-agent 
 
 pub(super) fn usage_hint_text(step_context: &StepContext) -> Option<MultiAgentRoleInstructions> {
     let turn_context = step_context.turn.as_ref();
-    if turn_context.multi_agent_version != MultiAgentVersion::V2 {
+    if !turn_context.multi_agent_version.uses_v2_runtime() {
         return None;
     }
 
-    let multi_agent_messages =
-        ResolvedModelMessages::from_model(&step_context.settings.model_info).multi_agent();
+    let multi_agent_messages = ResolvedMultiAgentMessages::for_roles(
+        turn_context.multi_agent_version,
+        Some(&step_context.settings.model_info),
+    );
     let snapshot = resolve_usage_hints(
         &turn_context.config.multi_agent_v2,
         multi_agent_messages,
@@ -55,11 +56,13 @@ pub(crate) fn resolve_usage_hints(
             return None;
         }
         if config.disable_native_tools {
-            return None;
+            return Some(MultiAgentRoleInstructions::concurrency_only(
+                config.max_concurrent_threads_per_session,
+            ));
         }
         Some(MultiAgentRoleInstructions::Composed {
+            version: multi_agent_messages.role_version,
             base: base.to_owned(),
-            marked: message.catalog_override().is_some(),
             omit_update_plan_instructions,
             max_concurrency: config.max_concurrent_threads_per_session,
             wait_agent_enabled: config.wait_agent_enabled,
@@ -82,7 +85,7 @@ pub(crate) fn resolve_usage_hints(
 pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<MultiAgentMode> {
     let turn_context = step_context.turn.as_ref();
     let settings = &step_context.settings;
-    if turn_context.multi_agent_version != MultiAgentVersion::V2 {
+    if !turn_context.multi_agent_version.uses_v2_runtime() {
         return None;
     }
 

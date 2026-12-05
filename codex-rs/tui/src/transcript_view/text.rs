@@ -10,6 +10,10 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
+#[path = "text_blocks.rs"]
+pub(super) mod blocks;
+#[path = "text_images.rs"]
+pub(super) mod images;
 #[path = "text_logical.rs"]
 mod logical;
 
@@ -22,18 +26,21 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::style::Style;
 use ratatui::style::Stylize;
+use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::line_truncation::line_width;
 use crate::line_truncation::truncate_line_to_width;
 use crate::markdown_copy::table::TableLine;
+use crate::render::line_utils::line_to_borrowed;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::HyperlinkParagraph;
 use crate::terminal_hyperlinks::LineWrapPolicy;
 use crate::terminal_hyperlinks::LogicalLineSource;
 use crate::terminal_hyperlinks::ReaderLink;
 use crate::terminal_hyperlinks::TerminalHyperlink;
+use crate::terminal_hyperlinks::bidi;
 use crate::terminal_hyperlinks::remap_source_wrapped_line;
 use crate::width::display_width;
 use crate::wrapping::RtOptions;
@@ -46,12 +53,16 @@ use ratatui::text::Line;
 
 /// One cell's logical text and its width-dependent display rows.
 pub(crate) struct TextLayout {
+    blocks: std::sync::OnceLock<blocks::BlockIndex>,
     pub(super) image: Option<std::sync::Arc<crate::transcript_image::TranscriptImage>>,
     pub(super) image_left_aligned: bool,
+    pub(super) has_markdown_images: bool,
+    inline_images: Vec<images::InlineImage>,
     logical: Vec<LogicalLine>,
     text: String,
     rows: Vec<TextRow>,
-    width: u16,
+    pub(super) mapping_bytes: usize,
+    pub(super) width: u16,
     pub(super) separated: bool,
     pub(super) disclosure: bool,
     leading_blank_hidden: bool,
@@ -71,6 +82,7 @@ struct DisclosureControl {
 }
 
 struct TextRow {
+    visual: Option<Box<bidi::VisualRow>>,
     line: HyperlinkLine,
     source: Range<usize>,
     /// Source offset at the logical line end; absent on soft wraps and synthetic rows.
@@ -78,7 +90,16 @@ struct TextRow {
     content_width: u16,
     first_column: usize,
     prefix_columns: usize,
+    marker_only: bool,
     tabs: tabs::TabStops,
+}
+
+impl TextRow {
+    fn painted_line(&self) -> &HyperlinkLine {
+        self.visual
+            .as_ref()
+            .map_or(&self.line, |visual| &visual.line)
+    }
 }
 
 pub(super) struct TableCellHit {
@@ -208,7 +229,21 @@ impl TextLayout {
 
     /// Reflow the same displayed content revision, retaining styles, links and disclosure label.
     pub(super) fn rewrap(&self, width: u16) -> Self {
+        self.reflow(width, self.inline_images.clone())
+    }
+
+    pub(super) fn for_search(self: Arc<Self>) -> Arc<Self> {
+        if self.inline_images.is_empty() {
+            self
+        } else {
+            Arc::new(self.reflow(self.width, Vec::new()))
+        }
+    }
+
+    fn reflow(&self, width: u16, images: Vec<images::InlineImage>) -> Self {
         let mut layout = Self::from_logical(self.logical.clone(), width);
+        layout.has_markdown_images = self.has_markdown_images;
+        images::place(&mut layout, images);
         if let Some(control) = &self.disclosure_control {
             layout = layout.with_control(control.label.clone(), control.anchor);
         }
@@ -222,6 +257,24 @@ impl TextLayout {
         } else {
             layout
         }
+    }
+
+    pub(super) fn fenced_offsets(&self) -> Vec<usize> {
+        self.logical_sources()
+            .filter_map(|(start, origin)| {
+                origin
+                    .copy
+                    .as_ref()
+                    .is_some_and(|copy| copy.fenced_code || copy.code_source.is_some())
+                    .then_some(start)
+            })
+            .collect()
+    }
+
+    pub(super) fn is_fenced_range(offsets: &[usize], range: &Range<usize>) -> bool {
+        offsets
+            .get(offsets.partition_point(|offset| *offset < range.start))
+            .is_some_and(|offset| *offset <= range.end)
     }
 
     /// Append a clipped interaction row outside the copied and searched source text.
@@ -344,12 +397,14 @@ impl TextLayout {
         self.rows.insert(
             index,
             TextRow {
+                visual: None,
                 line: HyperlinkLine::from(line),
                 source: offset..offset,
                 line_end: None,
                 content_width: self.width,
                 first_column: indent,
                 prefix_columns: indent,
+                marker_only: false,
                 tabs: tabs::TabStops::default(),
             },
         );
@@ -684,13 +739,23 @@ impl TextLayout {
                 Rect::new(area.x, area.y + screen_row, area.width, /*height*/ 1);
             buf.set_style(row_area, row.line.line.style);
             row_area.width = row.content_width;
-            HyperlinkParagraph::new(std::slice::from_ref(&row.line), row.line.line.style)
-                .render(row_area, buf);
+            // The layout has already wrapped each row. Only links need the paragraph's
+            // projection into terminal columns.
+            let line = row.painted_line();
+            if line.hyperlinks.is_empty() {
+                Paragraph::new(line_to_borrowed(&line.line)).render(row_area, buf);
+            } else {
+                HyperlinkParagraph::new(std::slice::from_ref(line), row.line.line.style)
+                    .render(row_area, buf);
+            }
         }
     }
 
     /// Resolve a cell coordinate to a grapheme boundary, clamping padding to the row's text.
     pub(super) fn position_at(&self, row: usize, column: u16) -> usize {
+        if let Some(end) = images::label_end_at(self, row, column) {
+            return end;
+        }
         let Some(row) = self.rows.get(row) else {
             return self.text.len();
         };
@@ -706,8 +771,74 @@ impl TextLayout {
         row.source.end
     }
 
+    pub(super) fn visual_margin(&self, row: usize, column: u16) -> Option<Alignment> {
+        let row = self.rows.get(row)?;
+        let width = row.visual.as_ref()?.offsets.len();
+        let column = usize::from(column);
+        if column < row.first_column {
+            Some(Alignment::Left)
+        } else {
+            (column >= row.first_column + width).then_some(Alignment::Right)
+        }
+    }
+
+    /// A reordered row has no single logical boundary between adjacent visual runs.
+    /// Include both endpoint graphemes on drag, clamping padding to the nearest glyph.
+    pub(super) fn visual_hit(&self, row: usize, column: u16) -> Option<Range<usize>> {
+        let row = self.rows.get(row)?;
+        let offsets = &row.visual.as_ref()?.offsets;
+        let column = usize::from(column).saturating_sub(row.first_column);
+        let bytes = offsets.get(column).or_else(|| offsets.last())?;
+        Some(row.source.start + bytes.start..row.source.start + bytes.end)
+    }
+
+    /// Selection is contiguous in source order. At a direction change the glyphs
+    /// between the endpoints can extend beyond both endpoints in the source.
+    /// Missing endpoints lie in a different entry. On different rows the sweep
+    /// extends to the right edge of the first row and from the left edge of the last.
+    pub(super) fn visual_selection(
+        &self,
+        start: Option<usize>,
+        end: Option<usize>,
+    ) -> Range<usize> {
+        let mut range = start.unwrap_or(0)..end.unwrap_or(self.text.len());
+        if range.is_empty() {
+            return range;
+        }
+        let last = end.and_then(|end| end.checked_sub(1));
+        let swept = |offset| {
+            let row = self.rows.get(self.row_for_offset(offset))?;
+            let offsets = &row.visual.as_ref()?.offsets;
+            let column = |offset: usize| {
+                let offset = offset.checked_sub(row.source.start)?;
+                offsets.iter().position(|bytes| bytes.contains(&offset))
+            };
+            let from = start.and_then(column).unwrap_or(0);
+            let to = last
+                .and_then(column)
+                .unwrap_or(offsets.len().checked_sub(1)?);
+            let cells = &offsets[from.min(to)..=from.max(to)];
+            if cells.len() == offsets.len() {
+                return Some(row.source.clone());
+            }
+            let start = cells.iter().map(|bytes| bytes.start).min()?;
+            let end = cells.iter().map(|bytes| bytes.end).max()?;
+            Some(row.source.start + start..row.source.start + end)
+        };
+        if let Some(first) = start.and_then(swept) {
+            range.start = range.start.min(first.start);
+        }
+        if let Some(last) = last.and_then(swept) {
+            range.end = range.end.max(last.end);
+        }
+        range
+    }
+
     /// Resolve a keyboard caret to a grapheme start while leaving truly empty rows blank.
     pub(super) fn cursor_position_at(&self, row: usize, column: u16) -> usize {
+        if let Some(bytes) = self.visual_hit(row, column) {
+            return bytes.start;
+        }
         let offset = self.position_at(row, column);
         let Some(row) = self.rows.get(row) else {
             return offset;
@@ -724,6 +855,9 @@ impl TextLayout {
     /// Return the first selectable source grapheme on a display row, excluding synthetic rows.
     pub(super) fn first_cursor_position(&self, row: usize) -> Option<usize> {
         let row = self.rows.get(row)?;
+        if row.marker_only {
+            return Some(row.source.start);
+        }
         self.text[row.source.clone()]
             .grapheme_indices(/*is_extended*/ true)
             .next()
@@ -751,6 +885,17 @@ impl TextLayout {
                 .graphemes(/*is_extended*/ true)
                 .next()
                 .map_or(/*default*/ 0, str::len)
+    }
+
+    pub(super) fn reading_row(&self, offset: usize, bias: isize) -> usize {
+        let row = self.row_for_offset(offset);
+        let target = row.saturating_add_signed(bias.saturating_neg());
+        // A resize may briefly replace several rows at one offset with a single label.
+        if bias > 0 && !self.inline_images.is_empty() {
+            let first = self.rows.partition_point(|r| r.source.start < offset);
+            return target.max(first.min(row));
+        }
+        target.min(self.row_count().saturating_sub(/*rhs*/ 1))
     }
 
     /// Find the display row containing a source position, including omitted wrapping whitespace.
@@ -785,6 +930,14 @@ impl TextLayout {
         let offset = self
             .text
             .floor_char_boundary(offset.clamp(row.source.start, row.source.end));
+        if let Some(visual) = &row.visual {
+            let column = visual
+                .offsets
+                .iter()
+                .position(|bytes| bytes.contains(&(offset - row.source.start)))
+                .unwrap_or(visual.offsets.len());
+            return (row.first_column + column).min(usize::from(self.width)) as u16;
+        }
         let column = row.first_column
             + row.tabs.column_for_offset(
                 display_width(&self.text[row.source.start..offset]),
@@ -802,6 +955,19 @@ impl TextLayout {
         start_row: usize,
     ) {
         for (screen_row, row) in self.visible_rows(area, start_row) {
+            if let Some(visual) = &row.visual {
+                for (column, bytes) in visual.offsets.iter().enumerate() {
+                    let x = row.first_column + column;
+                    if x < usize::from(row.content_width)
+                        && row.source.start + bytes.start < range.end
+                        && row.source.start + bytes.end > range.start
+                    {
+                        buf[(area.x + x as u16, area.y + screen_row)]
+                            .set_style(Style::default().add_modifier(Modifier::REVERSED));
+                    }
+                }
+                continue;
+            }
             let mut column = row.first_column;
             for (offset, grapheme) in
                 self.text[row.source.clone()].grapheme_indices(/*is_extended*/ true)
@@ -872,9 +1038,10 @@ impl TextLayout {
         }
     }
 
-    pub(super) fn document_links(&self) -> Vec<(Range<usize>, ReaderLink)> {
-        let mut stops: Vec<(Range<usize>, ReaderLink)> = Vec::new();
-        let mut previous_source = None;
+    pub(super) fn document_links(&self) -> Vec<(Vec<Range<usize>>, ReaderLink)> {
+        // Wrapped table cells can interleave fragments of different links on each row.
+        let mut stops: Vec<(Vec<Range<usize>>, ReaderLink)> = Vec::new();
+        let mut occurrences = std::collections::HashMap::new();
         for (index, row) in self.rows.iter().enumerate() {
             let inset = row.first_column - row.prefix_columns;
             for link in &row.line.hyperlinks {
@@ -888,21 +1055,26 @@ impl TextLayout {
                 if range.is_empty() {
                     continue;
                 }
-                if let Some((previous, previous_destination)) = stops.last_mut()
+                let index = occurrences
+                    .entry(link.markdown_source)
+                    .or_insert(stops.len());
+                if let Some((ranges, previous_destination)) = stops.get_mut(*index)
                     && *previous_destination == destination
-                    && previous_source == link.markdown_source
-                    && (previous.end == range.start
-                        || (previous_source.is_some()
-                            && self
-                                .text
-                                .get(previous.end..range.start)
-                                .is_some_and(|gap| gap.chars().all(char::is_whitespace))))
                 {
-                    previous.end = range.end;
-                } else {
-                    previous_source = link.markdown_source;
-                    stops.push((range, destination));
+                    // Without a Markdown source offset only touching fragments identify one link.
+                    if let Some(previous) = ranges.last_mut()
+                        && previous.end == range.start
+                    {
+                        previous.end = range.end;
+                        continue;
+                    }
+                    if link.markdown_source.is_some() {
+                        ranges.push(range);
+                        continue;
+                    }
                 }
+                *index = stops.len();
+                stops.push((vec![range], destination));
             }
         }
         stops
@@ -932,7 +1104,10 @@ impl TextLayout {
 
     pub(super) fn row_links(&self, row: usize) -> Option<(usize, &[TerminalHyperlink])> {
         let row = self.rows.get(row)?;
-        Some((row.first_column - row.prefix_columns, &row.line.hyperlinks))
+        Some((
+            row.first_column - row.prefix_columns,
+            &row.painted_line().hyperlinks,
+        ))
     }
 
     fn visible_rows(&self, area: Rect, start_row: usize) -> impl Iterator<Item = (u16, &TextRow)> {
@@ -968,10 +1143,18 @@ impl TextLayout {
             }
         }
         Self {
+            blocks: Default::default(),
             image: None,
             image_left_aligned: false,
+            has_markdown_images: false,
+            inline_images: Vec::new(),
             logical,
             text,
+            mapping_bytes: rows
+                .iter()
+                .filter_map(|row| row.visual.as_ref())
+                .map(|row| row.offsets.capacity() * size_of::<Range<usize>>())
+                .sum(),
             rows,
             width,
             separated: false,
@@ -1058,13 +1241,28 @@ fn layout_line(logical: &LogicalLine, text_start: usize, width: u16) -> Vec<Text
                 Alignment::Right => columns.saturating_sub(text_width),
             };
             let range = text_start + source.start..text_start + source.end;
+            let visual = logical.origin.bidi.as_ref().and_then(|levels| {
+                let start = logical.origin.range.start;
+                bidi::project(
+                    &wrapped,
+                    levels.get(start + source.start..start + source.end)?,
+                    columns,
+                )
+            });
             TextRow {
+                visual: visual.map(Box::new),
                 line: wrapped,
                 source: range,
                 line_end: None,
                 content_width,
                 first_column: first_column + prefix_columns,
                 prefix_columns,
+                marker_only: logical.origin.range.is_empty()
+                    && logical
+                        .origin
+                        .copy
+                        .as_ref()
+                        .is_some_and(|copy| copy.has_list_marker()),
                 tabs,
             }
         })

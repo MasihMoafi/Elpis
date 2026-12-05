@@ -24,6 +24,7 @@ mod rollout_history;
 pub(crate) use read_state::unread_revision;
 mod side_chat_history;
 use side_chat_history::side_context_checkpoint;
+mod launch_overrides;
 mod startup_launch;
 mod thread_list;
 pub(crate) mod user_message_submission;
@@ -137,6 +138,7 @@ use codex_app_server_protocol::ThreadSource;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadStartSource;
+use codex_app_server_protocol::ThreadStatus;
 use codex_app_server_protocol::ThreadStatusChangedNotification;
 use codex_app_server_protocol::ThreadUnarchiveParams;
 use codex_app_server_protocol::ThreadUnarchiveResponse;
@@ -147,15 +149,14 @@ use codex_app_server_protocol::TurnInterruptParams;
 use codex_app_server_protocol::TurnInterruptResponse;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
+use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::TurnSteerParams;
 use codex_app_server_protocol::TurnSteerResponse;
 use codex_app_server_protocol::UserInput;
-use codex_config::ConfigLayerSource;
 use codex_context_fragments::SideConversationPolicy;
 use codex_otel::TelemetryAuthMode;
 use codex_protocol::ThreadId;
 use codex_protocol::approvals::GuardianAssessmentEvent;
-use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::BaseInstructionsProvenance;
 use codex_protocol::models::PermissionProfile;
@@ -179,6 +180,8 @@ use color_eyre::eyre::WrapErr;
 use futures::FutureExt;
 use futures::future::Either;
 use futures::future::RemoteHandle;
+pub(crate) use launch_overrides::LaunchOverrides;
+pub(crate) use launch_overrides::launch_value;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -219,7 +222,8 @@ enum ForkPresentation {
     SideConversation(SideChatStorage),
 }
 
-pub(crate) const ATTACHED_SIDE_CHAT_SOURCE: &str = "tui_side_chat";
+pub(crate) const ATTACHED_SIDE_CHAT_SOURCE: &str =
+    codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SideChatStorage {
@@ -383,6 +387,7 @@ pub(crate) struct AppServerBootstrap {
     pub(crate) default_model: Option<String>,
     pub(crate) feedback_audience: FeedbackAudience,
     pub(crate) has_chatgpt_account: bool,
+    pub(crate) catalog_provider: Option<String>,
     pub(crate) available_models: Vec<ModelPreset>,
     pub(crate) collaboration_modes: Vec<codex_protocol::config_types::CollaborationModeMask>,
     pub(crate) allowed_approval_policies: Option<Vec<AskForApproval>>,
@@ -394,6 +399,7 @@ pub(crate) struct AttachmentMetadata {
     unread_revision: Option<String>,
     history_support: ThreadHistorySupport,
     task_tools: bool,
+    side_chat_fork_name: Option<Option<String>>,
     pub(crate) subscribed: bool,
 }
 
@@ -428,7 +434,7 @@ pub(crate) struct AppServerSession {
     cloud_turn_settings: user_message_submission::PendingCloudTurnSettings,
     default_model: Option<String>,
     available_models: Vec<ModelPreset>,
-    prefetched_model_list: Option<RemoteHandle<Result<Vec<ModelPreset>>>>,
+    prefetched_model_list: Option<RemoteHandle<Result<models::StartupModels>>>,
     daybreak_api_key_compat: Arc<tokio::sync::Semaphore>,
     managed_new_thread_defaults: Option<NewThreadModelDefaults>,
     external_agent_config_import_id: Mutex<Option<String>>,
@@ -509,10 +515,13 @@ pub(crate) enum ThreadSettingsOwner {
 }
 
 /// Determines where model settings come from when resuming a thread.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ResumeModelSettings {
-    /// Sends the current config's model, provider, and reasoning effort as explicit overrides.
-    OverrideFromCurrentConfig,
+    /// Forward independently selected launch settings.
+    Launch {
+        model: Option<String>,
+        effort: Option<serde_json::Value>,
+    },
     /// Omits those overrides so app-server restores the settings saved with the thread.
     RestoreFromThread,
     /// Rejoins a loaded thread without changing any of its existing settings.
@@ -632,6 +641,36 @@ pub(crate) enum CloudThreadStart<'a> {
     Saved(String),
 }
 
+impl CloudThreadStart<'_> {
+    pub(super) async fn resolve(self) -> Option<codex_app_server_client::EnvironmentSelection> {
+        use codex_app_server_client::EnvironmentSelection;
+        match self {
+            Self::Saved(id) => Some(EnvironmentSelection::Saved(id)),
+            Self::Project(Some(cwd)) => cloud_project::from_local_cwd(cwd)
+                .await
+                .map(EnvironmentSelection::Project),
+            Self::Project(None) => None,
+        }
+    }
+}
+
+async fn request_thread_start_in_environment(
+    request_handle: &AppServerRequestHandle,
+    request_id: RequestId,
+    params: ThreadStartParams,
+    environment: Option<codex_app_server_client::EnvironmentSelection>,
+) -> std::result::Result<(ThreadStartResponse, ThreadHistorySupport, bool), TypedRequestError> {
+    match environment {
+        Some(environment) => request_handle
+            .start_cloud_thread_with_environment(request_id, params, environment)
+            .await
+            .map(|response| (response, ThreadHistorySupport::Paginated, false)),
+        None => {
+            request_thread_start_with_history_fallback(request_handle, request_id, params).await
+        }
+    }
+}
+
 impl AppServerSession {
     pub(crate) fn path_convention(&self) -> Option<PathConvention> {
         Platform::from_platform_os(self.request_handle.platform_os()).path_convention()
@@ -721,6 +760,7 @@ impl AppServerSession {
             unread_revision: self.unread_revisions.remove(&id),
             history_support: self.history_support,
             task_tools: self.task_tools_available(id),
+            side_chat_fork_name: self.side_chat_fork_names.remove(&id),
             subscribed: self.attachment_subscribed == Some(true),
         }
     }
@@ -741,6 +781,9 @@ impl AppServerSession {
         }
         if metadata.task_tools {
             self.remember_task_tool_thread(id);
+        }
+        if let Some(name) = metadata.side_chat_fork_name {
+            self.side_chat_fork_names.insert(id, name);
         }
         if !observed_receipt {
             self.unread_revisions.remove(&id);
@@ -775,6 +818,7 @@ impl AppServerSession {
     pub(crate) async fn start_dynamic_tool_mcp(
         &mut self,
         config: Config,
+        workspace_enabled: bool,
         app_event_tx: AppEventSender,
         status_updates: tokio::sync::broadcast::Sender<ThreadStatusChangedNotification>,
     ) -> std::io::Result<()> {
@@ -819,6 +863,7 @@ impl AppServerSession {
             None
         };
         let mut thread_start_params = thread_start_params_from_config(
+            LaunchOverrides::for_session(&config, self.thread_params_mode()),
             &config,
             self.thread_params_mode(),
             self.remote_cwd_override(),
@@ -840,6 +885,10 @@ impl AppServerSession {
             });
         thread_start_params.daybreak_enabled =
             daybreak_launch_override.then_some(config.daybreak_enabled);
+        let sidebar_backend = (workspace_enabled
+            && !self.uses_remote_workspace()
+            && self.supports_document_previews())
+        .then_some(self.backend_id());
         let server = Arc::new(
             DynamicToolMcpServer::start(
                 self.request_handle(),
@@ -848,6 +897,7 @@ impl AppServerSession {
                 app_event_tx,
                 status_updates,
                 worktrees,
+                sidebar_backend,
             )
             .await?,
         );
@@ -891,6 +941,18 @@ impl AppServerSession {
 
     pub(crate) fn uses_embedded_app_server(&self) -> bool {
         matches!(&self.request_handle, AppServerRequestHandle::InProcess(_))
+    }
+
+    pub(crate) async fn model_preview_permissions(
+        &self,
+        source: ThreadId,
+    ) -> Result<Option<codex_app_server_client::ThreadPermissions>> {
+        match &self.connection_owner {
+            Some(AppServerClient::InProcess(client)) => {
+                Ok(Some(client.thread_permissions(source).await?))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// Carry capabilities that may exist only in memory when the optional cache is unwritable.
@@ -945,18 +1007,19 @@ impl AppServerSession {
         self.prefetched_model_list = Some(models);
     }
 
-    fn request_model_list(&mut self) -> impl Future<Output = Result<Vec<ModelPreset>>> + use<> {
+    fn request_model_list(
+        &mut self,
+    ) -> impl Future<Output = Result<models::StartupModels>> + use<> {
         let mode = self.thread_params_mode;
         let handle = self.request_handle();
         let request_id = self.next_request_id();
+        let server_version = self.server_version().map(str::to_owned);
         async move {
-            if mode == ThreadParamsMode::Cloud {
-                // Cloud activation supplies the model. Fetch the catalog on picker demand.
-                return Ok(Vec::new());
-            }
-            models::list(mode, handle, request_id).await.map_err(|err| {
-                bootstrap_request_error("model/list failed during TUI bootstrap", err)
-            })
+            models::startup_list(mode, handle, request_id, server_version.as_deref())
+                .await
+                .map_err(|err| {
+                    bootstrap_request_error("model/list failed during TUI bootstrap", err)
+                })
         }
     }
 
@@ -1005,7 +1068,7 @@ impl AppServerSession {
             None => Either::Right(self.request_model_list()),
         };
         let requirements_request_id = self.next_request_id();
-        let (mut available_models, requirements, collaboration_modes) = tokio::try_join!(
+        let (startup_models, requirements, collaboration_modes) = tokio::try_join!(
             models,
             async {
                 match self
@@ -1036,6 +1099,14 @@ impl AppServerSession {
             },
             async { Ok(crate::collaboration_modes::list(self.request_handle()).await) },
         )?;
+        // A local daemon uses Embedded thread settings but has its own server configuration.
+        let catalog_provider =
+            if matches!(self.request_handle, AppServerRequestHandle::InProcess(_)) {
+                Some(config.model_provider_id.clone())
+            } else {
+                startup_models.provider
+            };
+        let mut available_models = startup_models.models;
         if let Some(requirements) = &requirements {
             crate::service_tier_resolution::constrain_server_service_tiers(
                 &mut available_models,
@@ -1099,6 +1170,7 @@ impl AppServerSession {
             plan_type: account.plan,
             requires_openai_auth: account.requires_openai_auth,
             default_model,
+            catalog_provider,
             available_models,
             collaboration_modes,
             allowed_approval_policies,
@@ -1137,12 +1209,27 @@ impl AppServerSession {
 
     pub(crate) async fn next_event(&mut self) -> Option<AppServerSessionEvent> {
         let event = self.connection_owner.as_mut()?.next_event().await?;
-        if let codex_app_server_client::AppServerEvent::ServerNotification(notification) = &event
-            && let codex_app_server_protocol::ServerNotification::ThreadReadStateChanged(change) =
-                notification.as_ref()
-            && let Ok(id) = ThreadId::from_string(&change.thread_id)
-        {
-            self.remember_read_state(id, Some(change.read_state.clone()));
+        if let codex_app_server_client::AppServerEvent::ServerNotification(notification) = &event {
+            match notification.as_ref() {
+                codex_app_server_protocol::ServerNotification::AccountUpdated(_) => {
+                    self.default_model = None;
+                    self.available_models.clear();
+                }
+                codex_app_server_protocol::ServerNotification::ThreadReadStateChanged(change) => {
+                    if let Ok(id) = ThreadId::from_string(&change.thread_id) {
+                        self.remember_read_state(id, Some(change.read_state.clone()));
+                    }
+                }
+                codex_app_server_protocol::ServerNotification::ThreadNameUpdated(change) => {
+                    if let Ok(id) = ThreadId::from_string(&change.thread_id) {
+                        self.side_chat_fork_names.remove(&id);
+                        if let Some(gate) = self.automatic_name_writes.remove(&id) {
+                            gate.close();
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
         Some(AppServerSessionEvent {
             backend_id: self.backend_id,
@@ -1153,7 +1240,7 @@ impl AppServerSession {
     #[cfg(test)]
     pub(crate) async fn start_thread(&mut self, config: &Config) -> Result<AppServerStartedThread> {
         self.start_thread_with_session_start_source(
-            &LocalSettings::from(config),
+            &crate::test_support::client_settings(config),
             config,
             /*session_start_source*/ None,
             /*remote_cwd_override*/ None,
@@ -1173,8 +1260,11 @@ impl AppServerSession {
         host_project_cwd: Option<&std::path::Path>,
     ) -> Result<AppServerStartedThread> {
         self.start_thread_with_environment(
-            local_settings,
-            config,
+            crate::session_start::SessionStartConfig {
+                local_settings,
+                config,
+            },
+            /*choices*/ None,
             session_start_source,
             remote_cwd_override,
             selected_profile,
@@ -1185,8 +1275,8 @@ impl AppServerSession {
 
     pub(crate) async fn start_thread_with_environment(
         &mut self,
-        local_settings: &LocalSettings,
-        config: &Config,
+        settings: crate::session_start::SessionStartConfig<'_>,
+        choices: Option<StartupLaunchChoices>,
         session_start_source: Option<ThreadStartSource>,
         remote_cwd_override: Option<&std::path::Path>,
         selected_profile: Option<&PermissionProfileSelection>,
@@ -1200,13 +1290,64 @@ impl AppServerSession {
             );
         }
         let request_id = self.next_request_id();
-        let session_config = self.session_config_with_effective_service_tier(config);
+        let crate::session_start::SessionStartConfig {
+            local_settings,
+            config,
+        } = settings;
+        let mut launch = match choices.as_ref() {
+            Some(choices) => LaunchOverrides::for_launch(
+                &config.config_layer_stack,
+                config.features.get(),
+                self.thread_params_mode(),
+                config.bypass_hook_trust,
+                choices,
+            ),
+            None => LaunchOverrides::for_session(config, self.thread_params_mode()),
+        };
+        let defaults_unavailable = choices
+            .as_ref()
+            .is_some_and(|choices| choices.server_defaults_unavailable);
+        let tier_model = if defaults_unavailable && launch.service_tier.is_none() {
+            None
+        } else if choices
+            .as_ref()
+            .is_some_and(|choices| choices.server_model_cleared)
+        {
+            config.model.as_deref().or_else(|| {
+                self.available_models
+                    .iter()
+                    .find(|preset| preset.is_default)
+                    .or_else(|| self.available_models.first())
+                    .map(|preset| preset.model.as_str())
+            })
+        } else if choices.is_some() {
+            config.model.as_deref()
+        } else {
+            config.model.as_deref().or(self.default_model.as_deref())
+        };
+        if launch.service_tier != Some(None) {
+            launch.service_tier = self.request_service_tier(
+                launch
+                    .service_tier
+                    .as_ref()
+                    .and_then(|tier| tier.as_deref()),
+                tier_model,
+                config.features.get(),
+                local_settings,
+            );
+        }
         let mut params = thread_start_params_from_config(
-            &session_config,
+            launch,
+            config,
             self.thread_params_mode(),
             remote_cwd_override.or(self.remote_cwd_override.as_deref()),
             session_start_source,
         );
+        // Visualization text alone would replace any instructions the server couldn't report.
+        if defaults_unavailable && config.developer_instructions.is_none() {
+            params.developer_instructions = None;
+        }
+        apply_prewarm_reasoning_summary(&mut params, config, &self.request_handle);
         if self.thread_params_mode.settings_owner() == ThreadSettingsOwner::Client {
             params.model_provider = self
                 .model_provider_override
@@ -1233,28 +1374,14 @@ impl AppServerSession {
             self.thread_tool_transport().configure(&mut params);
         }
         let request_handle = self.request_handle();
-        use codex_app_server_client::EnvironmentSelection;
         let environment = if self.thread_params_mode == ThreadParamsMode::Cloud {
-            match cloud_start {
-                CloudThreadStart::Saved(id) => Some(EnvironmentSelection::Saved(id)),
-                CloudThreadStart::Project(Some(cwd)) => cloud_project::from_local_cwd(cwd)
-                    .await
-                    .map(EnvironmentSelection::Project),
-                CloudThreadStart::Project(None) => None,
-            }
+            cloud_start.resolve().await
         } else {
             None
         };
-        let started = match environment {
-            Some(environment) => request_handle
-                .start_cloud_thread_with_environment(request_id, params, environment)
-                .await
-                .map(|response| (response, ThreadHistorySupport::Paginated, false)),
-            None => {
-                request_thread_start_with_history_fallback(&request_handle, request_id, params)
-                    .await
-            }
-        };
+        let started =
+            request_thread_start_in_environment(&request_handle, request_id, params, environment)
+                .await;
         let (response, history_support, task_tools_available) = started.map_err(|err| {
             bootstrap_request_error("thread/start failed during TUI bootstrap", err)
         })?;
@@ -1469,11 +1596,11 @@ impl AppServerSession {
         }
     }
 
-    pub(crate) fn observe_sidebar_fork(&mut self, fork: &SidebarFork) {
+    pub(crate) fn observe_sidebar_fork(&mut self, fork: &mut SidebarFork) {
         if fork.storage == SideChatStorage::Attached && fork.boundary.is_ok() {
-            let child = &fork.thread.session;
+            let child = &mut fork.thread.session;
             self.side_chat_fork_names
-                .insert(child.thread_id, child.thread_name.clone());
+                .insert(child.thread_id, child.thread_name.take());
         }
         if fork.legacy {
             self.history_support = ThreadHistorySupport::LegacyOnly;
@@ -1544,12 +1671,23 @@ impl AppServerSession {
                 .is_some_and(|thread| thread.history_mode == ThreadHistoryMode::Paginated)
                 || presentation != ForkPresentation::Regular);
         let request_id = self.next_request_id();
-        let session_config = if config.model.is_none() {
-            // Avoid inferring a tier from the stale client default model.
-            config.clone()
-        } else {
-            self.session_config_with_effective_service_tier(&config)
+        let mut launch = LaunchOverrides::for_session(&config, self.thread_params_mode());
+        let tier = match config_source {
+            ForkConfigSource::Local => launch_overrides::launch_tier(&config.config_layer_stack),
+            ForkConfigSource::Session { .. } => config.service_tier.clone(),
         };
+        // CLI forks have no destination tier yet. A model choice alone must not
+        // replace the destination's configured tier with a catalog default.
+        let tier_model = match config_source {
+            ForkConfigSource::Local if tier.is_none() => None,
+            _ => launch.model.as_deref(),
+        };
+        launch.service_tier = self.request_service_tier(
+            tier.as_deref(),
+            tier_model,
+            config.features.get(),
+            local_settings,
+        );
         let mut params = ThreadForkParams {
             attach_to_source: presentation
                 == ForkPresentation::SideConversation(SideChatStorage::Attached),
@@ -1558,7 +1696,8 @@ impl AppServerSession {
             defer_goal_continuation: goal_continuation == ForkGoalContinuation::DeferUntilNextTurn,
             exclude_turns,
             ..thread_fork_params_from_config(
-                session_config,
+                launch,
+                config.clone(),
                 thread_id,
                 self.thread_params_mode(),
                 self.remote_cwd_override.as_deref(),
@@ -1693,32 +1832,31 @@ impl AppServerSession {
         self.thread_params_mode
     }
 
-    fn session_config_with_effective_service_tier(&self, config: &Config) -> Config {
-        let Some(model) = config.model.as_deref().or(self.default_model.as_deref()) else {
-            return config.clone();
-        };
-        let local_settings = LocalSettings::from(config);
-        let mut session_config = config.clone();
-        match service_tier_resolution::service_tier_update_for_core(
-            config,
-            &local_settings.notices,
-            model,
-            &self.available_models,
-        ) {
-            Some(Some(service_tier)) => {
-                session_config.service_tier = Some(service_tier);
-                session_config.notices.fast_default_opt_out = None;
-            }
-            Some(None) => {
-                session_config.service_tier = Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE.to_string());
-                session_config.notices.fast_default_opt_out = None;
-            }
-            None => {
-                session_config.service_tier = None;
-                session_config.notices.fast_default_opt_out = None;
-            }
+    fn request_service_tier(
+        &self,
+        tier: Option<&str>,
+        model: Option<&str>,
+        features: &codex_features::Features,
+        local_settings: &LocalSettings,
+    ) -> Option<Option<String>> {
+        if tier == Some(codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE) {
+            return Some(tier.map(str::to_owned));
         }
-        session_config
+        let opt_out = local_settings.notices.fast_default_opt_out;
+        match model {
+            Some(model) => service_tier_resolution::service_tier_update_for_core(
+                tier,
+                opt_out,
+                features,
+                model,
+                &self.available_models,
+            ),
+            None => service_tier_resolution::launch_service_tier(
+                tier.map(|tier| Some(tier.to_owned())),
+                opt_out,
+                features,
+            ),
+        }
     }
 
     async fn fork_parent_title_from_app_server(
@@ -1833,17 +1971,31 @@ impl AppServerSession {
     }
 
     pub(crate) async fn thread_delete(&mut self, thread_id: ThreadId) -> Result<()> {
+        self.delete_thread(thread_id, Vec::new()).await
+    }
+
+    async fn delete_thread(&mut self, thread_id: ThreadId, side_chats: Vec<String>) -> Result<()> {
+        let includes_side_chats = !side_chats.is_empty();
         let request_id = self.next_request_id();
-        let _: ThreadDeleteResponse = self
+        let result = self
             .request_handle
-            .request_typed(ClientRequest::ThreadDelete {
+            .request_typed::<ThreadDeleteResponse>(ClientRequest::ThreadDelete {
                 request_id,
                 params: ThreadDeleteParams {
                     thread_id: thread_id.to_string(),
+                    saved_side_chat_ids: includes_side_chats.then_some(side_chats),
                 },
             })
-            .await
-            .wrap_err("failed to delete session")?;
+            .await;
+        let compatibility_error = includes_side_chats
+            && !self.uses_embedded_app_server()
+            && matches!(&result, Err(TypedRequestError::Server { source, .. })
+                if source.message.ends_with("delete the attached thread first"));
+        result.wrap_err(if compatibility_error {
+            crate::daemon_startup::FAILURE_HINT
+        } else {
+            "failed to delete session"
+        })?;
         self.side_chat_fork_names.remove(&thread_id);
         Ok(())
     }
@@ -2437,10 +2589,24 @@ pub(crate) async fn start_thread_with_request_handle(
     thread_params_mode: ThreadParamsMode,
     remote_cwd_override: Option<PathBuf>,
     thread_tool_transport: ThreadToolTransport,
-    launch_choices: StartupLaunchChoices,
+    mut launch_choices: StartupLaunchChoices,
 ) -> Result<AppServerStartedThread> {
+    let environment = launch_choices.cloud_environment.take();
     let request_id = RequestId::String(format!("startup-thread-start-{}", Uuid::new_v4()));
+    let mut launch = LaunchOverrides::for_launch(
+        &config.config_layer_stack,
+        config.features.get(),
+        thread_params_mode,
+        config.bypass_hook_trust,
+        &launch_choices,
+    );
+    launch.service_tier = service_tier_resolution::launch_service_tier(
+        launch.service_tier.take(),
+        local_settings.notices.fast_default_opt_out,
+        config.features.get(),
+    );
     let mut params = thread_start_params_with_reviewer(
+        launch,
         &config,
         thread_params_mode,
         remote_cwd_override.as_deref(),
@@ -2448,6 +2614,7 @@ pub(crate) async fn start_thread_with_request_handle(
         launch_choices.approvals_reviewer,
         &launch_choices.approval_policy,
     );
+    apply_prewarm_reasoning_summary(&mut params, &config, &request_handle);
     if thread_params_mode.settings_owner() == ThreadSettingsOwner::Client {
         thread_tool_transport
             .check_namespace(&request_handle, &config.cwd)
@@ -2457,7 +2624,7 @@ pub(crate) async fn start_thread_with_request_handle(
         thread_tool_transport.configure(&mut params);
     }
     let (response, _history_support, task_tools_available) =
-        request_thread_start_with_history_fallback(&request_handle, request_id, params)
+        request_thread_start_in_environment(&request_handle, request_id, params, environment)
             .await
             .map_err(|err| {
                 bootstrap_request_error("thread/start failed during TUI bootstrap", err)
@@ -2581,97 +2748,6 @@ fn approvals_reviewer_override_from_config(
     Some(config.approvals_reviewer.into())
 }
 
-fn config_request_overrides_from_config(
-    config: &Config,
-    thread_params_mode: ThreadParamsMode,
-) -> Option<HashMap<String, serde_json::Value>> {
-    let mut session_config = toml::Value::Table(toml::Table::new());
-    for layer in config.config_layer_stack.layers_low_to_high() {
-        if matches!(&layer.name, ConfigLayerSource::SessionFlags) {
-            codex_config::merge_toml_values(&mut session_config, &layer.config);
-        }
-    }
-    let mut overrides: HashMap<_, _> = session_config
-        .as_table()
-        .into_iter()
-        .flatten()
-        .filter(|(key, _)| {
-            matches!(
-                key.as_str(),
-                "allow_login_shell"
-                    | "default_permissions"
-                    | "features"
-                    | "network"
-                    | "permissions"
-                    | "personality"
-                    | "sandbox_workspace_write"
-                    | "shell_environment_policy"
-                    | "suppress_unstable_features_warning"
-            )
-        })
-        .filter_map(|(key, value)| {
-            serde_json::to_value(value)
-                .ok()
-                .map(|value| (key.clone(), value))
-        })
-        .collect();
-    let mut insert = |key: &str, value: Option<String>| {
-        if let Some(value) = value {
-            overrides.insert(key.to_string(), serde_json::Value::String(value));
-        }
-    };
-    insert(
-        "model_reasoning_effort",
-        config
-            .model_reasoning_effort
-            .as_ref()
-            .map(std::string::ToString::to_string),
-    );
-    // Only winning launch choices may replace server defaults or saved thread settings.
-    let origins = config.config_layer_stack.origins();
-    let effective = config.config_layer_stack.effective_config();
-    web_search::apply_launch_override(
-        config,
-        thread_params_mode,
-        &effective,
-        &origins,
-        &mut overrides,
-    );
-    let is_launch = |key: &str| {
-        origins.get(key).is_some_and(|origin| {
-            matches!(
-                origin.name,
-                ConfigLayerSource::SessionFlags
-                    | ConfigLayerSource::User {
-                        profile: Some(_),
-                        ..
-                    }
-            )
-        })
-    };
-    // A launch's `-c developer_instructions` (Rustidian names the open note this way) must
-    // reach a remote or bridged app-server, which never sees the client's flags.
-    for key in [
-        "model_reasoning_summary",
-        "model_verbosity",
-        "developer_instructions",
-    ] {
-        if is_launch(key) {
-            overrides.insert(key.to_string(), serde_json::json!(effective[key]));
-        }
-    }
-    if is_launch("features.concurrent_reasoning_summaries") {
-        overrides
-            .entry("features".to_string())
-            .or_insert_with(|| serde_json::json!({}))["concurrent_reasoning_summaries"] =
-            serde_json::json!(effective["features"]["concurrent_reasoning_summaries"]);
-    }
-    if config.bypass_hook_trust {
-        overrides.insert("bypass_hook_trust".to_string(), true.into());
-    }
-    Some(overrides)
-}
-
 fn remove_permission_config_overrides(config: &mut Option<HashMap<String, serde_json::Value>>) {
     if let Some(overrides) = config.as_mut() {
         for key in [
@@ -2686,14 +2762,6 @@ fn remove_permission_config_overrides(config: &mut Option<HashMap<String, serde_
     if config.as_ref().is_some_and(HashMap::is_empty) {
         *config = None;
     }
-}
-
-fn service_tier_override_from_config(config: &Config) -> Option<Option<String>> {
-    let local_settings = LocalSettings::from(config);
-    config.service_tier.clone().map(Some).or_else(|| {
-        (local_settings.notices.fast_default_opt_out == Some(true))
-            .then(|| Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE.to_string()))
-    })
 }
 
 fn sandbox_mode_from_permission_profile(
@@ -2855,12 +2923,14 @@ fn permissions_selection_from_config(
 }
 
 pub(crate) fn thread_start_params_from_config(
+    launch: LaunchOverrides,
     config: &Config,
     thread_params_mode: ThreadParamsMode,
     remote_cwd_override: Option<&std::path::Path>,
     session_start_source: Option<ThreadStartSource>,
 ) -> ThreadStartParams {
     thread_start_params_with_reviewer(
+        launch,
         config,
         thread_params_mode,
         remote_cwd_override,
@@ -2870,7 +2940,36 @@ pub(crate) fn thread_start_params_from_config(
     )
 }
 
+pub(crate) fn reasoning_summary_from_config(
+    config: &Config,
+) -> Option<codex_protocol::config_types::ReasoningSummary> {
+    config.model_reasoning_summary.or_else(|| {
+        config
+            .model_providers
+            .get(&config.model_provider_id)
+            .is_some_and(codex_model_provider_info::ModelProviderInfo::is_openai)
+            .then_some(codex_protocol::config_types::ReasoningSummary::Auto)
+    })
+}
+
+fn apply_prewarm_reasoning_summary(
+    params: &mut ThreadStartParams,
+    config: &Config,
+    request_handle: &AppServerRequestHandle,
+) {
+    if matches!(request_handle, AppServerRequestHandle::InProcess(_))
+        && config.model_reasoning_summary.is_none()
+        && let Some(summary) = reasoning_summary_from_config(config)
+    {
+        params.config.get_or_insert_default().insert(
+            "model_reasoning_summary".to_string(),
+            serde_json::json!(summary),
+        );
+    }
+}
+
 fn thread_start_params_with_reviewer(
+    mut launch: LaunchOverrides,
     config: &Config,
     thread_params_mode: ThreadParamsMode,
     remote_cwd_override: Option<&std::path::Path>,
@@ -2879,7 +2978,10 @@ fn thread_start_params_with_reviewer(
     policy_source: &startup_launch::StartupApprovalPolicy,
 ) -> ThreadStartParams {
     if thread_params_mode.settings_owner() == ThreadSettingsOwner::Server {
-        return ThreadStartParams::default();
+        return ThreadStartParams {
+            model: launch.model,
+            ..ThreadStartParams::default()
+        };
     }
     let permissions = permissions_selection_from_config(config, thread_params_mode);
     let sandbox = permissions
@@ -2891,10 +2993,13 @@ fn thread_start_params_with_reviewer(
             )
         })
         .flatten();
+    let model = launch.model.take();
+    let service_tier = launch.service_tier.take();
+    let overrides = launch.into_request();
     ThreadStartParams {
-        model: config.model.clone(),
+        model,
         model_provider: provider_selection::explicit_provider(config),
-        service_tier: service_tier_override_from_config(config),
+        service_tier,
         cwd: thread_cwd_from_config(config, thread_params_mode, remote_cwd_override),
         runtime_workspace_roots: thread_params_mode.workspace_roots_from_config(config),
         approval_policy: match policy_source {
@@ -2912,7 +3017,7 @@ fn thread_start_params_with_reviewer(
         },
         sandbox,
         permissions,
-        config: config_request_overrides_from_config(config, thread_params_mode),
+        config: overrides,
         ephemeral: Some(config.ephemeral),
         history_mode: (!config.ephemeral).then_some(ThreadHistoryMode::Paginated),
         session_start_source,
@@ -2925,6 +3030,7 @@ fn thread_start_params_with_reviewer(
 }
 
 fn thread_resume_params_from_config(
+    mut launch: LaunchOverrides,
     config: Config,
     thread_id: ThreadId,
     thread_params_mode: ThreadParamsMode,
@@ -2964,29 +3070,24 @@ fn thread_resume_params_from_config(
             )
         })
         .flatten();
-    let mut config_overrides = config_request_overrides_from_config(&config, thread_params_mode);
-    if model_settings == ResumeModelSettings::RestoreFromThread
-        && let Some(overrides) = config_overrides.as_mut()
-    {
-        overrides.remove("model_reasoning_effort");
-        if overrides.is_empty() {
-            config_overrides = None;
-        }
-    }
-    let (model, model_provider) = match model_settings {
-        ResumeModelSettings::OverrideFromCurrentConfig => (
-            config.model.clone(),
+    let (model, model_provider, effort) = match model_settings {
+        ResumeModelSettings::Launch { model, effort } => (
+            model,
             provider_selection::explicit_provider(&config),
+            effort,
         ),
         ResumeModelSettings::RestoreFromThread
         | ResumeModelSettings::PreserveExistingThread
-        | ResumeModelSettings::PreserveSideConversation => (None, None),
+        | ResumeModelSettings::PreserveSideConversation => (None, None, None),
     };
+    launch.effort = effort;
+    let service_tier = launch.service_tier.take();
+    let config_overrides = launch.into_request();
     let mut params = ThreadResumeParams {
         thread_id: thread_id.to_string(),
         model,
         model_provider,
-        service_tier: service_tier_override_from_config(&config),
+        service_tier,
         cwd: thread_cwd_from_config(&config, thread_params_mode, remote_cwd_override),
         runtime_workspace_roots: thread_params_mode.workspace_roots_from_config(&config),
         approval_policy: Some(config.permissions.approval_policy.value().into()),
@@ -3017,6 +3118,7 @@ fn thread_resume_params_from_config(
 }
 
 fn thread_fork_params_from_config(
+    mut launch: LaunchOverrides,
     config: Config,
     thread_id: ThreadId,
     thread_params_mode: ThreadParamsMode,
@@ -3034,16 +3136,16 @@ fn thread_fork_params_from_config(
         .flatten();
     ThreadForkParams {
         thread_id: thread_id.to_string(),
-        model: config.model.clone(),
+        model: launch.model.take(),
         model_provider: provider_selection::explicit_provider(&config),
-        service_tier: service_tier_override_from_config(&config),
+        service_tier: launch.service_tier.take(),
         cwd: thread_cwd_from_config(&config, thread_params_mode, remote_cwd_override),
         runtime_workspace_roots: thread_params_mode.workspace_roots_from_config(&config),
         approval_policy: Some(config.permissions.approval_policy.value().into()),
         approvals_reviewer: approvals_reviewer_override_from_config(&config),
         sandbox,
         permissions,
-        config: config_request_overrides_from_config(&config, thread_params_mode),
+        config: launch.into_request(),
         base_instructions: config.base_instructions.clone().filter(|_| {
             !matches!(
                 config.base_instructions_provenance,
@@ -3099,11 +3201,24 @@ async fn started_thread_from_start_response(
 }
 
 async fn started_thread_from_resume_response(
-    response: ThreadResumeResponse,
+    mut response: ThreadResumeResponse,
     local_settings: &LocalSettings,
     cwd_convention: Option<PathConvention>,
 ) -> Result<AppServerStartedThread> {
     let blocks_direct_input = thread_blocks_direct_input(&response.thread);
+    // Replay and interrupt routing both infer the active turn from hydrated history.
+    // Match the server's interrupted-turn fallback when that history outlives the task.
+    // An unanchored page can include a turn started after the resume status was read.
+    if (response.thread.history_mode == ThreadHistoryMode::Legacy
+        || response.turns_backwards_cursor.is_some())
+        && !matches!(response.thread.status, ThreadStatus::Active { .. })
+    {
+        for turn in &mut response.thread.turns {
+            if turn.status == TurnStatus::InProgress {
+                turn.status = TurnStatus::Interrupted;
+            }
+        }
+    }
     let session =
         thread_session_state_from_thread_resume_response(&response, local_settings, cwd_convention)
             .await
@@ -3166,6 +3281,7 @@ async fn thread_session_state_from_thread_start_response(
         response.approval_policy,
         response.approvals_reviewer.to_core(),
         permission_profile,
+        Some(&response.sandbox),
         response.active_permission_profile.clone().map(Into::into),
         cwd,
         response.runtime_workspace_roots.clone(),
@@ -3205,6 +3321,7 @@ async fn thread_session_state_from_thread_resume_response(
         response.approval_policy,
         response.approvals_reviewer.to_core(),
         permission_profile,
+        Some(&response.sandbox),
         response.active_permission_profile.clone().map(Into::into),
         cwd,
         response.runtime_workspace_roots.clone(),
@@ -3243,6 +3360,7 @@ async fn thread_session_state_from_thread_fork_response(
         response.approval_policy,
         response.approvals_reviewer.to_core(),
         permission_profile,
+        Some(&response.sandbox),
         response.active_permission_profile.clone().map(Into::into),
         cwd,
         response.runtime_workspace_roots.clone(),
@@ -3311,6 +3429,7 @@ async fn thread_session_state_from_thread_response(
     approval_policy: AskForApproval,
     approvals_reviewer: codex_protocol::config_types::ApprovalsReviewer,
     permission_profile: PermissionProfile,
+    sandbox: Option<&codex_app_server_protocol::SandboxPolicy>,
     active_permission_profile: Option<ActivePermissionProfile>,
     cwd: PathUri,
     runtime_workspace_roots: Vec<LegacyAppPathString>,
@@ -3330,7 +3449,27 @@ async fn thread_session_state_from_thread_response(
         &local_settings.history,
     );
     let (log_id, entry_count) = codex_message_history::history_metadata(&history_config).await;
+    let runtime_workspace_roots = runtime_workspace_roots
+        .into_iter()
+        .map(PathUri::try_from)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| err.to_string())?;
+    // Embedded sessions may substitute a local execution profile. Keep the wire
+    // projection even then, without changing how execution settings are adopted.
+    let confirmed_permissions = sandbox
+        .and_then(|policy| policy.permission_profile_for_cwd(&cwd).ok())
+        .map(|profile| {
+            std::sync::Arc::new(crate::session_state::ConfirmedPermissions {
+                profile,
+                active: active_permission_profile.clone(),
+                policy: approval_policy,
+                reviewer: approvals_reviewer,
+                cwd: cwd.clone(),
+                roots: runtime_workspace_roots.clone(),
+            })
+        });
     Ok(ThreadSessionState {
+        confirmed_permissions,
         read_only_history: false,
         thread_settings_confirmed: true,
         daybreak_enabled: false,
@@ -3350,11 +3489,7 @@ async fn thread_session_state_from_thread_response(
         permission_profile,
         active_permission_profile,
         cwd,
-        runtime_workspace_roots: runtime_workspace_roots
-            .into_iter()
-            .map(PathUri::try_from)
-            .collect::<Result<_, _>>()
-            .map_err(|err| err.to_string())?,
+        runtime_workspace_roots,
         instruction_source_paths,
         reasoning_effort,
         collaboration_mode: None,
@@ -3412,9 +3547,7 @@ mod tests {
     use app_test_support::create_fake_rollout;
     use codex_app_server_protocol::ThreadItem;
     use codex_app_server_protocol::ThreadItemsListCursor;
-    use codex_app_server_protocol::ThreadStatus;
     use codex_app_server_protocol::Turn;
-    use codex_app_server_protocol::TurnStatus;
     use codex_features::Feature;
     use codex_protocol::config_types::ReasoningSummary;
     use codex_protocol::config_types::ServiceTier;
@@ -3887,6 +4020,7 @@ mod tests {
         config.ephemeral = true;
 
         let params = thread_start_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             &config,
             ThreadParamsMode::Embedded,
             /*remote_cwd_override*/ None,
@@ -3910,19 +4044,19 @@ mod tests {
             codex_app_server_client::CloudClient::channel(/*capacity*/ 1);
         let request_handle = AppServerClient::Cloud(client).request_handle();
         let mut launch_choices = StartupLaunchChoices::default();
-        launch_choices.model = Some("local-model".to_string());
+        launch_choices.model = Some("explicit-model".to_string());
         launch_choices.effort = Some(serde_json::json!("high"));
-        let local_settings = LocalSettings::from(&config);
+        let local_settings = crate::test_support::client_settings(&config);
 
         let (start, sent_params) = tokio::join!(
             start_thread_with_request_handle(
-                request_handle,
+                request_handle.clone(),
                 &local_settings,
                 config.clone(),
                 ThreadParamsMode::Cloud,
                 Some(std::path::PathBuf::from("/local/workspace")),
                 ThreadToolTransport::Dynamic,
-                launch_choices,
+                launch_choices.clone(),
             ),
             async {
                 let command = commands.recv().await.expect("cloud thread start");
@@ -3945,16 +4079,79 @@ mod tests {
             },
         );
         let _ = start.expect_err("recording response should stop startup");
+        launch_choices.cloud_environment = Some(
+            codex_app_server_client::EnvironmentSelection::Saved("ws~asenvcfg_saved".into()),
+        );
+        let (selected_start, selection) = tokio::join!(
+            start_thread_with_request_handle(
+                request_handle,
+                &local_settings,
+                config.clone(),
+                ThreadParamsMode::Cloud,
+                /*remote_cwd_override*/ None,
+                ThreadToolTransport::Dynamic,
+                launch_choices,
+            ),
+            async {
+                let command = commands.recv().await.expect("selected Cloud startup");
+                let codex_app_server_client::CloudOperation::StartThreadWithEnvironment {
+                    environment,
+                    params,
+                    ..
+                } = command.operation
+                else {
+                    panic!("expected selected Cloud environment")
+                };
+                command
+                    .response
+                    .send(Ok(Err(JSONRPCErrorError {
+                        code: JSONRPC_INVALID_PARAMS,
+                        data: None,
+                        message: "stop after recording request".into(),
+                    })))
+                    .unwrap();
+                let codex_app_server_client::EnvironmentSelection::Saved(id) = environment else {
+                    panic!("expected saved environment")
+                };
+                (id, *params)
+            },
+        );
+        let _ = selected_start.expect_err("recording response should stop startup");
+        assert_eq!(
+            selection,
+            ("ws~asenvcfg_saved".to_string(), sent_params.clone())
+        );
+        config.model = Some("local-config-model".to_string());
+        assert_eq!(
+            thread_start_params_from_config(
+                LaunchOverrides::for_session(&config, ThreadParamsMode::Cloud),
+                &config,
+                ThreadParamsMode::Cloud,
+                /*remote_cwd_override*/ None,
+                /*session_start_source*/ None,
+            ),
+            ThreadStartParams::default()
+        );
         let resume = thread_resume_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Cloud),
             config,
             thread_id,
             ThreadParamsMode::Cloud,
             Some(std::path::Path::new("/local/workspace")),
-            ResumeModelSettings::OverrideFromCurrentConfig,
+            ResumeModelSettings::Launch {
+                model: None,
+                effort: None,
+            },
             crate::resume_permissions::ResumePermissions::CURRENT_CONFIG,
         );
 
-        assert_eq!(sent_params, ThreadStartParams::default());
+        assert_eq!(
+            sent_params,
+            ThreadStartParams {
+                model: Some("explicit-model".to_string()),
+                ..Default::default()
+            }
+        );
         assert_eq!(
             resume,
             ThreadResumeParams {
@@ -4081,13 +4278,14 @@ mod tests {
             .await?;
 
         let params = thread_start_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Remote),
             &config,
             ThreadParamsMode::Remote,
             /*remote_cwd_override*/ None,
             /*session_start_source*/ None,
         );
 
-        let overrides = params.config.expect("config overrides");
+        let overrides = params.config.unwrap_or_default();
         assert_eq!(
             (
                 overrides.get("features").cloned(),
@@ -4143,6 +4341,7 @@ mod tests {
             .expect("config should build");
 
         let params = thread_start_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             &config,
             ThreadParamsMode::Embedded,
             /*remote_cwd_override*/ None,
@@ -4173,6 +4372,7 @@ mod tests {
         let config = build_config(&temp_dir).await;
 
         let params = thread_start_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             &config,
             ThreadParamsMode::Embedded,
             /*remote_cwd_override*/ None,
@@ -4396,20 +4596,26 @@ mod tests {
         );
 
         let start = thread_start_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Remote),
             &config,
             ThreadParamsMode::Remote,
             /*remote_cwd_override*/ None,
             /*session_start_source*/ None,
         );
         let resume = thread_resume_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Remote),
             config.clone(),
             thread_id,
             ThreadParamsMode::Remote,
             /*remote_cwd_override*/ None,
-            ResumeModelSettings::OverrideFromCurrentConfig,
+            ResumeModelSettings::Launch {
+                model: None,
+                effort: None,
+            },
             crate::resume_permissions::ResumePermissions::CURRENT_CONFIG,
         );
         let fork = thread_fork_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Remote),
             config,
             thread_id,
             ThreadParamsMode::Remote,
@@ -4448,6 +4654,7 @@ mod tests {
         };
 
         let resume = thread_resume_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Remote),
             config,
             ThreadId::new(),
             ThreadParamsMode::Remote,
@@ -4565,20 +4772,26 @@ mod tests {
         );
 
         let start = thread_start_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Remote),
             &config,
             ThreadParamsMode::Remote,
             Some(remote_cwd.as_path()),
             /*session_start_source*/ None,
         );
         let resume = thread_resume_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Remote),
             config.clone(),
             thread_id,
             ThreadParamsMode::Remote,
             Some(remote_cwd.as_path()),
-            ResumeModelSettings::OverrideFromCurrentConfig,
+            ResumeModelSettings::Launch {
+                model: None,
+                effort: None,
+            },
             crate::resume_permissions::ResumePermissions::CURRENT_CONFIG,
         );
         let fork = thread_fork_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Remote),
             config,
             thread_id,
             ThreadParamsMode::Remote,
@@ -4620,20 +4833,26 @@ mod tests {
         let thread_id = ThreadId::new();
 
         let start = thread_start_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             &config,
             ThreadParamsMode::Embedded,
             /*remote_cwd_override*/ None,
             /*session_start_source*/ None,
         );
         let resume = thread_resume_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             config.clone(),
             thread_id,
             ThreadParamsMode::Embedded,
             /*remote_cwd_override*/ None,
-            ResumeModelSettings::OverrideFromCurrentConfig,
+            ResumeModelSettings::Launch {
+                model: None,
+                effort: Some(serde_json::json!("high")),
+            },
             crate::resume_permissions::ResumePermissions::CURRENT_CONFIG,
         );
         let fork = thread_fork_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             config,
             thread_id,
             ThreadParamsMode::Embedded,
@@ -4730,8 +4949,9 @@ mod tests {
                 })
                 .build()
                 .await?;
-            let overrides = config_request_overrides_from_config(&config, ThreadParamsMode::Remote)
-                .expect("config overrides");
+            let overrides = LaunchOverrides::for_session(&config, ThreadParamsMode::Remote)
+                .into_request()
+                .unwrap_or_default();
             assert_eq!(
                 (
                     ["model_reasoning_summary", "model_verbosity", "web_search"]
@@ -4779,8 +4999,9 @@ mod tests {
                 })
                 .build()
                 .await?;
-            let overrides = config_request_overrides_from_config(&config, ThreadParamsMode::Remote)
-                .expect("config overrides");
+            let overrides = LaunchOverrides::for_session(&config, ThreadParamsMode::Remote)
+                .into_request()
+                .unwrap_or_default();
             assert_eq!(
                 overrides
                     .get("developer_instructions")
@@ -4801,18 +5022,38 @@ mod tests {
         config.model_reasoning_effort = Some(ReasoningEffort::Ultra);
         config.model_reasoning_summary = Some(ReasoningSummary::Detailed);
 
-        let params = thread_resume_params_from_config(
-            config,
-            ThreadId::new(),
-            ThreadParamsMode::Embedded,
-            /*remote_cwd_override*/ None,
-            ResumeModelSettings::RestoreFromThread,
-            crate::resume_permissions::ResumePermissions::CURRENT_CONFIG,
-        );
-
-        assert_eq!(params.model, None);
-        assert_eq!(params.model_provider, None);
-        assert_eq!(params.config, None);
+        for (model, effort) in [
+            (None, None),
+            (Some("launch-model"), None),
+            (None, Some("low")),
+        ] {
+            let settings = if model.is_some() || effort.is_some() {
+                ResumeModelSettings::Launch {
+                    model: model.map(str::to_owned),
+                    effort: effort.map(Into::into),
+                }
+            } else {
+                ResumeModelSettings::RestoreFromThread
+            };
+            let params = thread_resume_params_from_config(
+                LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
+                config.clone(),
+                ThreadId::new(),
+                ThreadParamsMode::Embedded,
+                /*remote_cwd_override*/ None,
+                settings,
+                crate::resume_permissions::ResumePermissions::CURRENT_CONFIG,
+            );
+            assert_eq!(params.model.as_deref(), model);
+            assert_eq!(params.model_provider, None);
+            assert_eq!(
+                params.config,
+                effort.map(|effort| HashMap::from([(
+                    "model_reasoning_effort".into(),
+                    effort.into()
+                )]))
+            );
+        }
     }
 
     #[tokio::test]
@@ -4822,6 +5063,7 @@ mod tests {
         let thread_id = ThreadId::new();
 
         let params = thread_resume_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             config,
             thread_id,
             ThreadParamsMode::Embedded,
@@ -4908,9 +5150,27 @@ mod tests {
         preset.default_service_tier = Some(ServiceTier::Fast.request_value().to_string());
         app_server.available_models = vec![preset];
 
+        config.service_tier = Some("flex".into());
+        let local = crate::test_support::client_settings(&config);
+        let forked = app_server
+            .fork_thread(&local, config.clone(), thread_id)
+            .await?;
+        assert_eq!(forked.session.service_tier, None);
+        let mut features = config.features.get().clone();
+        features.disable(Feature::FastMode);
+        features.disable(Feature::UltrafastMode);
+        assert_eq!(
+            app_server.request_service_tier(
+                Some("default"),
+                config.model.as_deref(),
+                &features,
+                &local
+            ),
+            Some(Some("default".into()))
+        );
         let resumed = app_server
             .resume_thread(
-                &LocalSettings::from(&config),
+                &local,
                 config,
                 thread_id,
                 ResumeModelSettings::RestoreFromThread,
@@ -4938,10 +5198,11 @@ mod tests {
             )
             .expect("create source rollout"),
         )?;
+        let local_settings = crate::test_support::client_settings(&config);
         let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
         app_server
             .resume_thread(
-                &LocalSettings::from(&config),
+                &local_settings,
                 config.clone(),
                 source_thread_id,
                 ResumeModelSettings::RestoreFromThread,
@@ -4954,15 +5215,11 @@ mod tests {
         let mut ephemeral_config = config;
         ephemeral_config.ephemeral = true;
         let normal_ephemeral_fork = app_server
-            .fork_thread(
-                &LocalSettings::from(&ephemeral_config),
-                ephemeral_config.clone(),
-                source_thread_id,
-            )
+            .fork_thread(&local_settings, ephemeral_config.clone(), source_thread_id)
             .await?;
         let side_fork = app_server
             .fork_side_thread(
-                &LocalSettings::from(&ephemeral_config),
+                &local_settings,
                 ephemeral_config,
                 /*workspace_roots*/ None,
                 source_thread_id,
@@ -5003,7 +5260,7 @@ mod tests {
 
         let fork = app_server
             .fork_thread(
-                &LocalSettings::from(&ephemeral_config),
+                &crate::test_support::client_settings(&ephemeral_config),
                 ephemeral_config,
                 source_thread_id,
             )
@@ -5059,9 +5316,9 @@ mod tests {
     #[tokio::test]
     async fn side_fork_uses_one_request_for_long_paginated_history() -> Result<()> {
         let codex_home = tempfile::tempdir().expect("tempdir");
-        let mut config = build_config(&codex_home).await;
-        config.terminal_resize_reflow.max_rows =
-            crate::legacy_core::config::TerminalResizeReflowMaxRows::Limit(100);
+        let config = build_config(&codex_home).await;
+        let mut local_settings = crate::test_support::client_settings(&config);
+        local_settings.tui.terminal_resize_reflow_max_rows = Some(100);
         let filename_ts = "2025-01-05T12-00-00";
         let source_id = create_fake_paginated_rollout(
             codex_home.path(),
@@ -5117,7 +5374,7 @@ mod tests {
         let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
         let resumed = app_server
             .resume_thread(
-                &LocalSettings::from(&config),
+                &local_settings,
                 config.clone(),
                 source_thread_id,
                 ResumeModelSettings::RestoreFromThread,
@@ -5133,7 +5390,7 @@ mod tests {
         let next_request_id = app_server.next_request_id;
         let side = app_server
             .fork_side_thread(
-                &LocalSettings::from(&side_config),
+                &local_settings,
                 side_config,
                 /*workspace_roots*/ None,
                 source_thread_id,
@@ -5166,6 +5423,7 @@ mod tests {
         let thread_id = ThreadId::new();
 
         let params = thread_fork_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             config.clone(),
             thread_id,
             ThreadParamsMode::Embedded,
@@ -5182,6 +5440,7 @@ mod tests {
             model: "gpt-5.2".to_string(),
         });
         let params = thread_fork_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Remote),
             config,
             thread_id,
             ThreadParamsMode::Remote,
@@ -5204,7 +5463,11 @@ mod tests {
         );
 
         let error = app_server
-            .fork_thread(&LocalSettings::from(&config), config, ThreadId::new())
+            .fork_thread(
+                &crate::test_support::client_settings(&config),
+                config,
+                ThreadId::new(),
+            )
             .await
             .expect_err("cloud fork should be unavailable");
 
@@ -5231,14 +5494,15 @@ mod tests {
             )
             .expect("create rollout"),
         )?;
+        let local_settings = crate::test_support::client_settings(&config);
         let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
 
         let regular = app_server
-            .fork_thread(&LocalSettings::from(&config), config.clone(), thread_id)
+            .fork_thread(&local_settings, config.clone(), thread_id)
             .await?;
         let side = app_server
             .fork_side_thread(
-                &LocalSettings::from(&config),
+                &local_settings,
                 config,
                 /*workspace_roots*/ None,
                 thread_id,
@@ -5269,20 +5533,26 @@ mod tests {
         let thread_id = ThreadId::new();
 
         let control_start = thread_start_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             &config,
             ThreadParamsMode::Embedded,
             /*remote_cwd_override*/ None,
             /*session_start_source*/ None,
         );
         let control_resume = thread_resume_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             config.clone(),
             thread_id,
             ThreadParamsMode::Embedded,
             /*remote_cwd_override*/ None,
-            ResumeModelSettings::OverrideFromCurrentConfig,
+            ResumeModelSettings::Launch {
+                model: None,
+                effort: None,
+            },
             crate::resume_permissions::ResumePermissions::CURRENT_CONFIG,
         );
         let control_fork = thread_fork_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             config.clone(),
             thread_id,
             ThreadParamsMode::Embedded,
@@ -5300,20 +5570,26 @@ mod tests {
             .features
             .enable(Feature::TerminalVisualizationInstructions);
         let treatment_start = thread_start_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             &config,
             ThreadParamsMode::Embedded,
             /*remote_cwd_override*/ None,
             /*session_start_source*/ None,
         );
         let treatment_resume = thread_resume_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             config.clone(),
             thread_id,
             ThreadParamsMode::Embedded,
             /*remote_cwd_override*/ None,
-            ResumeModelSettings::OverrideFromCurrentConfig,
+            ResumeModelSettings::Launch {
+                model: None,
+                effort: None,
+            },
             crate::resume_permissions::ResumePermissions::CURRENT_CONFIG,
         );
         let treatment_fork = thread_fork_params_from_config(
+            LaunchOverrides::for_session(&config, ThreadParamsMode::Embedded),
             config,
             thread_id,
             ThreadParamsMode::Embedded,
@@ -5345,7 +5621,7 @@ mod tests {
         let thread_id = ThreadId::new();
         let forked_from_id = ThreadId::new();
         let read_only_profile = PermissionProfile::read_only();
-        let response = ThreadResumeResponse {
+        let mut response = ThreadResumeResponse {
             disabled_plugin_ids: Vec::new(),
             thread: codex_app_server_protocol::Thread {
                 originator: None,
@@ -5401,6 +5677,12 @@ mod tests {
                             },
                         ),
                         ThreadItem::untimed(
+                            codex_app_server_protocol::ThreadItemPayload::EnteredReviewMode {
+                                id: "review-1".to_string(),
+                                review: "current changes".to_string(),
+                            },
+                        ),
+                        ThreadItem::untimed(
                             codex_app_server_protocol::ThreadItemPayload::AgentMessage {
                                 moderation: None,
                                 id: "assistant-1".to_string(),
@@ -5412,7 +5694,7 @@ mod tests {
                             },
                         ),
                     ],
-                    status: TurnStatus::Completed,
+                    status: TurnStatus::InProgress,
                     error: None,
                     started_at: None,
                     completed_at: None,
@@ -5454,7 +5736,7 @@ mod tests {
 
         let started = started_thread_from_resume_response(
             response.clone(),
-            &LocalSettings::from(&config),
+            &crate::test_support::client_settings(&config),
             /*cwd_convention*/ None,
         )
         .await
@@ -5475,14 +5757,19 @@ mod tests {
             response.instruction_source_path_uris()
         );
         assert_eq!(started.session.permission_profile, read_only_profile);
-        assert_eq!(started.turns.len(), 1);
-        assert_eq!(started.turns[0], response.thread.turns[0]);
+        let mut interrupted = response.thread.turns[0].clone();
+        interrupted.status = TurnStatus::Interrupted;
+        assert_eq!(started.turns, vec![interrupted]);
         assert!(!started.blocks_direct_input);
 
         // The first prompt after resume must preserve the server's restored mode.
         let (mut chat, _sender, _events, mut commands) =
             crate::chatwidget::tests::helpers::make_chatwidget_manual_with_sender().await;
         chat.handle_thread_session(started.session);
+        chat.replay_thread_turns(
+            started.turns,
+            crate::chatwidget::ReplayKind::ResumeInitialMessages,
+        );
         insta::assert_snapshot!(
             "resumed_plan_mode",
             crate::chatwidget::tests::helpers::normalize_snapshot_paths(
@@ -5512,23 +5799,27 @@ mod tests {
             .build()
             .await
             .expect("config should build");
+        response.thread.status = ThreadStatus::Active {
+            active_flags: Vec::new(),
+        };
         let started = started_thread_from_resume_response(
             response.clone(),
-            &LocalSettings::from(&embedded_config),
+            &crate::test_support::client_settings(&embedded_config),
             /*cwd_convention*/ None,
         )
         .await
         .expect("embedded resume response should map");
+        assert_eq!(started.turns, response.thread.turns);
         assert_eq!(started.session.permission_profile, read_only_profile);
 
         let mut thread = response.thread.clone();
-        let mut empty_roots_response = response;
+        let mut empty_roots_response = response.clone();
         empty_roots_response.runtime_workspace_roots = Vec::new();
         let server_cwd = r"/\repo";
         empty_roots_response.cwd = LegacyAppPathString::from_string(server_cwd);
         let started = started_thread_from_resume_response(
             empty_roots_response,
-            &LocalSettings::from(&config),
+            &crate::test_support::client_settings(&config),
             Some(PathConvention::Posix),
         )
         .await
@@ -5545,6 +5836,7 @@ mod tests {
 
         // Cloud can filter every item in its newest page while older prompts remain.
         thread.history_mode = ThreadHistoryMode::Paginated;
+        thread.status = ThreadStatus::Idle;
         let mut turn = thread.turns.pop().unwrap();
         let prompt = turn.items.remove(0);
         turn.items.clear();
@@ -5578,7 +5870,7 @@ mod tests {
                 command.response.send(Ok(Ok(reply))).unwrap();
             }
         });
-        let mut settings = LocalSettings::from(&config);
+        let mut settings = crate::test_support::client_settings(&config);
         settings.transcript_mode = crate::transcript_mode::TranscriptMode::Terminal;
         settings.tui.terminal_resize_reflow_max_rows = Some(1);
         server
@@ -5592,6 +5884,13 @@ mod tests {
             )
             .await
             .expect("Cloud history should load past a hidden page");
+        // Activation was idle, but the unanchored Cloud page includes a live turn.
+        response.thread = thread.clone();
+        let started =
+            started_thread_from_resume_response(response, &settings, /*cwd_convention*/ None)
+                .await
+                .unwrap();
+        assert_eq!(started.turns, thread.turns);
         let cells = crate::thread_transcript::thread_to_transcript_cells(
             thread,
             crate::thread_transcript::RawReasoningVisibility::Hidden,
@@ -5718,16 +6017,18 @@ mod tests {
             AskForApproval::Never,
             codex_protocol::config_types::ApprovalsReviewer::User,
             PermissionProfile::read_only(),
+            /*sandbox*/ None,
             /*active_permission_profile*/ None,
             test_path_buf("/tmp/project").abs().into(),
             Vec::new(),
             Vec::new(),
             /*reasoning_effort*/ None,
-            &LocalSettings::from(&config),
+            &crate::test_support::client_settings(&config),
         )
         .await
         .expect("session should map");
 
+        assert_eq!(session.confirmed_permissions, None);
         let metadata = session
             .message_history
             .expect("session should include message-history metadata");
@@ -5754,17 +6055,23 @@ mod tests {
             AskForApproval::Never,
             codex_protocol::config_types::ApprovalsReviewer::User,
             PermissionProfile::read_only(),
+            Some(&codex_app_server_protocol::SandboxPolicy::DangerFullAccess),
             /*active_permission_profile*/ None,
             test_path_buf("/tmp/project").abs().into(),
             Vec::new(),
             Vec::new(),
             /*reasoning_effort*/ None,
-            &LocalSettings::from(&config),
+            &crate::test_support::client_settings(&config),
         )
         .await
         .expect("session should map");
 
         assert_eq!(session.forked_from_id, Some(forked_from_id));
+        assert_eq!(
+            session.confirmed_permissions.unwrap().profile,
+            PermissionProfile::Disabled
+        );
+        assert_eq!(session.permission_profile, PermissionProfile::read_only());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 #[path = "review_request.rs"]
 mod request;
+pub(super) use request::PreparedApproval;
 pub(super) use request::ReviewAuthorization;
 
 use crate::guardian_review::ReviewRetrieval;
@@ -135,20 +136,31 @@ pub(super) async fn guardian_review_session_config(
         None => None,
     };
     let (review_model, guardian_model_info) =
-        super::reviewer_config::resolve_review_model(session, context).await;
+        super::reviewer_config::resolve_review_model(session, context).await?;
     let reviewer_config = session
         .services
         .thread_extension_data
         .get::<codex_guardian_reviewer::ReviewerConfig<crate::config::Config>>()
         .ok_or_else(|| anyhow::anyhow!("Guardian reviewer configuration is not installed"))?;
     let model_messages = ResolvedModelMessages::from_model(&guardian_model_info);
+    let mut reviewer_config = (reviewer_config.0)(turn.config.as_ref())?;
+    let inference = super::GuardianInferenceContext::for_config(
+        &turn.config,
+        &session.services.thread_extension_data,
+    )?;
+    let (reasoning_summary, personality) = if let Some(inference) = inference {
+        inference.configure_reviewer(&mut reviewer_config);
+        (Default::default(), None)
+    } else {
+        (context.reasoning_summary, context.personality)
+    };
     let mut spawn_config = build_guardian_review_session_config(
-        (reviewer_config.0)(turn.config.as_ref())?,
+        reviewer_config,
         live_network_config,
         review_model.model.as_str(),
         review_model.reasoning_effort.clone(),
-        context.reasoning_summary,
-        context.personality,
+        reasoning_summary,
+        personality,
         model_messages,
         retrieval,
     )?;
@@ -216,7 +228,7 @@ impl ReviewInput {
     /// Assess the recorded call in a Guardian session separate from the actor.
     /// The parent can reuse that session across calls.
     /// The caller enforces the deadline and cancellation during setup.
-    pub(super) async fn assess_isolated(
+    pub(super) async fn assess_with_transcript_reviewer(
         self,
         deadline: ReviewDeadline,
         cancellation: &CancellationToken,

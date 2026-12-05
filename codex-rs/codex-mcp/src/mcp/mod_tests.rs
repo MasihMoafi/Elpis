@@ -226,6 +226,7 @@ pub(crate) fn test_mcp_config(codex_home: PathBuf) -> McpConfig {
         codex_home,
         mcp_enterprise_managed_auth: None,
         ema_state: Default::default(),
+        parent_bindings: Default::default(),
         mcp_ema_cancellation: codex_config::McpEmaCancellation::default(),
         xaa_enabled: false,
         mcp_oauth_credentials_store_mode: OAuthCredentialsStoreMode::default(),
@@ -254,6 +255,7 @@ pub(crate) fn test_mcp_config(codex_home: PathBuf) -> McpConfig {
         host_owned_apps_protocol_mode: McpProtocolMode::Legacy,
         mcp_server_catalog: ResolvedMcpCatalog::default(),
         connector_snapshot: codex_connectors::ConnectorSnapshot::default(),
+        executor_discovery_v2: None,
     }
 }
 
@@ -527,7 +529,7 @@ fn tool_plugin_context_collects_app_and_mcp_sources() {
 }
 
 #[test]
-fn selected_mcp_attribution_does_not_join_an_unrelated_local_summary() {
+fn selected_plugin_attribution_does_not_join_an_unrelated_local_summary() {
     let key = McpServerKey::in_environment(DEFAULT_MCP_SERVER_ENVIRONMENT_ID, "github");
     let mut config = test_mcp_config(PathBuf::new());
     let mut catalog = ResolvedMcpCatalog::builder();
@@ -818,6 +820,7 @@ async fn effective_mcp_servers_preserve_runtime_servers() {
                 http_headers: None,
                 env_http_headers: None,
                 http_headers_helper: None,
+                http_headers_helper_env_vars: None,
             },
             environment_id: codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
             enabled: true,
@@ -848,6 +851,7 @@ async fn effective_mcp_servers_preserve_runtime_servers() {
                 http_headers: None,
                 env_http_headers: None,
                 http_headers_helper: None,
+                http_headers_helper_env_vars: None,
             },
             environment_id: codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
             enabled: true,

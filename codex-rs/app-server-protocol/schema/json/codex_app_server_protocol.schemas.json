@@ -3288,6 +3288,24 @@
       "title": "CommandExecutionRequestApprovalResponse",
       "type": "object"
     },
+    "DynamicToolCallContentItems": {
+      "properties": {
+        "contentItems": {
+          "items": {
+            "$ref": "#/definitions/v2/DynamicToolCallOutputContentItem"
+          },
+          "type": "array"
+        },
+        "success": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contentItems",
+        "success"
+      ],
+      "type": "object"
+    },
     "DynamicToolCallParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
@@ -3300,6 +3318,17 @@
             "string",
             "null"
           ]
+        },
+        "supportedResultFormat": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DynamicToolResultFormat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional response format supported by the runtime serving this call."
         },
         "threadId": {
           "type": "string"
@@ -3323,23 +3352,68 @@
     },
     "DynamicToolCallResponse": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
-        "contentItems": {
-          "items": {
-            "$ref": "#/definitions/v2/DynamicToolCallOutputContentItem"
-          },
-          "type": "array"
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DynamicToolCallContentItems"
         },
-        "success": {
-          "type": "boolean"
+        {
+          "properties": {
+            "structuredContent": true,
+            "success": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "structuredContent",
+            "success"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "errorMessage": {
+              "type": "string"
+            },
+            "success": {
+              "const": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "errorMessage",
+            "success"
+          ],
+          "type": "object"
         }
-      },
-      "required": [
-        "contentItems",
-        "success"
       ],
-      "title": "DynamicToolCallResponse",
-      "type": "object"
+      "description": "A dynamic tool reply carrying content items, structured JSON, or an error message.",
+      "oneOf": [
+        {
+          "required": [
+            "contentItems"
+          ],
+          "title": "ContentItemsDynamicToolCallResponse"
+        },
+        {
+          "required": [
+            "structuredContent"
+          ],
+          "title": "StructuredContentDynamicToolCallResponse"
+        },
+        {
+          "required": [
+            "errorMessage"
+          ],
+          "title": "ErrorMessageDynamicToolCallResponse"
+        }
+      ],
+      "title": "DynamicToolCallResult"
+    },
+    "DynamicToolResultFormat": {
+      "enum": [
+        "structuredContent"
+      ],
+      "type": "string"
     },
     "ExecCommandApprovalParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -7582,6 +7656,21 @@
         "title": "AccountUpdatedNotification",
         "type": "object"
       },
+      "AccountVoiceOption": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "voice": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "voice"
+        ],
+        "type": "object"
+      },
       "ActivePermissionProfile": {
         "properties": {
           "extends": {
@@ -7883,6 +7972,15 @@
           },
           "moderated": {
             "type": "boolean"
+          },
+          "promptWellbeingResults": {
+            "items": {
+              "$ref": "#/definitions/v2/PromptWellbeingResult"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "required": [
@@ -10513,17 +10611,6 @@
               }
             ]
           },
-          "client_search_provider": {
-            "anyOf": [
-              {
-                "$ref": "#/definitions/v2/WebSearchProvider"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Effective tools.client_search_provider hint. Model-selected providers take precedence."
-          },
           "compact_prompt": {
             "type": [
               "string",
@@ -11441,6 +11528,13 @@
         ],
         "type": "object"
       },
+      "ConfiguredHookFailurePolicy": {
+        "enum": [
+          "continue",
+          "block"
+        ],
+        "type": "string"
+      },
       "ConfiguredHookHandler": {
         "oneOf": [
           {
@@ -11464,6 +11558,16 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "onFailure": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/v2/ConfiguredHookFailurePolicy"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "statusMessage": {
@@ -11498,9 +11602,28 @@
           },
           {
             "properties": {
+              "additionalContextLimit": {
+                "description": "Approximate token threshold for spilling plaintext `additionalContext` to disk. Defaults to 2,500. For MCP hooks, `0` and values above 10,000 trigger a warning and use 10,000. Command hooks can disable spilling with `0` or set a higher threshold. The MCP ceiling mirrors the current default tool-output budget and may change in the future. Encrypted hook output has a separate byte limit.",
+                "format": "uint",
+                "minimum": 0.0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "input": {
                 "additionalProperties": true,
                 "type": "object"
+              },
+              "onFailure": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/v2/ConfiguredHookFailurePolicy"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "server": {
                 "type": "string"
@@ -13492,6 +13615,15 @@
             "description": "File modification time in Unix milliseconds when available, otherwise `0`.",
             "format": "int64",
             "type": "integer"
+          },
+          "sizeBytes": {
+            "description": "Size in bytes if the path resolves to a regular file, otherwise null. Older servers omit this field.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -13988,7 +14120,7 @@
         "type": "object"
       },
       "GatewayOAuthLoginParams": {
-        "description": "Authorize a configured provider without changing the default or any thread's provider.",
+        "description": "Authorize a configured service without changing the selected model provider.",
         "properties": {
           "deviceAuth": {
             "description": "Select device authorization when the server advertises support for it.",
@@ -14000,6 +14132,17 @@
               "string",
               "null"
             ]
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/GatewayOAuthTarget"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Available only on `--startup-oauth`. Mutually exclusive with `modelProvider`."
           }
         },
         "type": "object"
@@ -14106,6 +14249,26 @@
           "failed"
         ],
         "type": "string"
+      },
+      "GatewayOAuthTarget": {
+        "description": "An explicit service to authorize instead of the selected model provider.",
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "configServer"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "title": "ConfigServerGatewayOAuthTarget",
+            "type": "object"
+          }
+        ]
       },
       "GcpProviderId": {
         "enum": [
@@ -14820,7 +14983,7 @@
         ],
         "properties": {
           "additionalContextLimit": {
-            "description": "Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+            "description": "Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
             "format": "uint",
             "minimum": 0.0,
             "type": [
@@ -15469,6 +15632,13 @@
       "ListMcpServerStatusParams": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
+          "connectorId": {
+            "description": "Return only tools whose `_meta.connector_id` or `_meta.connectorId` equals this ID. Selected servers with no matching tools still appear on the page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "cursor": {
             "description": "Opaque pagination cursor returned by a previous call.",
             "type": [
@@ -16674,6 +16844,15 @@
       "McpServerStatusUpdatedNotification": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
+          "durationMs": {
+            "description": "Elapsed startup time for a measured attempt. Older servers omit this field.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "environmentId": {
             "description": "Registration scope, not necessarily the server's execution environment.",
             "type": [
@@ -19986,6 +20165,33 @@
           "recencyAt"
         ],
         "type": "string"
+      },
+      "PromptWellbeingResult": {
+        "description": "Wellbeing results for a single scored input item.",
+        "properties": {
+          "inputItemId": {
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scores": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "inputItemId",
+          "labels",
+          "scores"
+        ],
+        "type": "object"
       },
       "ProviderSettings": {
         "oneOf": [
@@ -23305,6 +23511,28 @@
         ],
         "type": "object"
       },
+      "StartupGatewayOAuthChangedNotification": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "description": "Browser handoff on the dedicated `--startup-oauth` connection.",
+        "properties": {
+          "authUrl": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/definitions/v2/GatewayOAuthStatus"
+          },
+          "target": {
+            "$ref": "#/definitions/v2/GatewayOAuthTarget"
+          }
+        },
+        "required": [
+          "authUrl",
+          "status",
+          "target"
+        ],
+        "title": "StartupGatewayOAuthChangedNotification",
+        "type": "object"
+      },
       "StrictReviewRequiredNotification": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
@@ -25739,6 +25967,11 @@
               },
               "id": {
                 "type": "string"
+              },
+              "imageMetadata": {
+                "additionalProperties": true,
+                "description": "Per-image metadata selected by the backend for the receiving surface.",
+                "type": "object"
               },
               "inputImages": {
                 "description": "Observed local inputs for a completed generation, absent on older items.",
@@ -30385,14 +30618,6 @@
           "cached",
           "indexed",
           "live"
-        ],
-        "type": "string"
-      },
-      "WebSearchProvider": {
-        "description": "Provider preference selected by the resolved model catalog entry.",
-        "enum": [
-          "standalone",
-          "search_mcp"
         ],
         "type": "string"
       },

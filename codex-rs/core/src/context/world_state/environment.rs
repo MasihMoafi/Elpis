@@ -6,6 +6,7 @@ use super::WorldStateUpdate;
 use super::WorldStateUpdateContent;
 use crate::context::ContextualUserFragment;
 use crate::context::environment_context::FileSystemContext;
+use crate::context::environment_context::FileSystemFormat;
 use crate::context::environment_context::NetworkContext;
 use crate::context::environment_context::push_xml_escaped_text;
 use crate::environment_selection::TurnEnvironmentSnapshot;
@@ -18,6 +19,7 @@ use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;
 use codex_protocol::models::input_text;
 use codex_protocol::protocol::NetworkAccess;
+use codex_utils_output_truncation::ErrorContextBudget;
 use codex_utils_path_uri::PathUri;
 use serde::Deserialize;
 use serde::Serialize;
@@ -58,6 +60,15 @@ impl EnvironmentsState {
             .config
             .features
             .enabled(Feature::PerEnvironmentContext);
+        let filesystem_format = if turn_context
+            .config
+            .features
+            .enabled(Feature::CompactFilesystemContext)
+        {
+            FileSystemFormat::Compact
+        } else {
+            FileSystemFormat::Full
+        };
         let shell_version = if turn_context
             .config
             .features
@@ -71,7 +82,7 @@ impl EnvironmentsState {
             None
         };
         Self {
-            environments: environment_states(environments, per_environment),
+            environments: environment_states(environments, per_environment, filesystem_format),
             per_environment,
             shell_version,
             current_date_is_utc: current_date.is_some()
@@ -92,6 +103,7 @@ impl EnvironmentsState {
                     FileSystemContext::from_permission_profile(
                         environment.permission_profile(),
                         environment.workspace_roots(),
+                        filesystem_format,
                     )
                 }),
             subagents: None,
@@ -542,6 +554,7 @@ async fn powershell_version(shell_path: &Path) -> Option<String> {
 fn environment_states(
     snapshot: &TurnEnvironmentSnapshot,
     per_environment: bool,
+    filesystem_format: FileSystemFormat,
 ) -> BTreeMap<String, EnvironmentState> {
     let mut environments = snapshot
         .turn_environments()
@@ -563,6 +576,7 @@ fn environment_states(
                         FileSystemContext::from_permission_profile(
                             environment.permission_profile(),
                             environment.workspace_roots(),
+                            filesystem_format,
                         )
                         .render()
                     }),
@@ -594,26 +608,20 @@ fn environment_states(
                 network_access: None,
             });
     }
-    // Bound the additional model context even when many selected environments fail.
-    const MAX_ERROR_BYTES: usize = 256;
-    const MAX_TOTAL_ERROR_BYTES: usize = 512;
-    let mut remaining_error_bytes = MAX_TOTAL_ERROR_BYTES;
+    let mut error_budget = ErrorContextBudget::default();
     for environment in &snapshot.environments {
         if let TurnEnvironmentState::Failed {
             selection, error, ..
         } = environment
         {
-            let detail = error
-                [..error.floor_char_boundary(remaining_error_bytes.min(MAX_ERROR_BYTES))]
-                .to_string();
-            remaining_error_bytes -= detail.len();
+            let detail = error_budget.take(error);
             environments.insert(
                 selection.environment_id.clone(),
                 EnvironmentState {
                     cwd: selection.cwd.clone(),
                     status: EnvironmentStatus::Failed,
                     shell: None,
-                    error: (!detail.is_empty()).then_some(detail),
+                    error: (!detail.is_empty()).then(|| detail.to_owned()),
                     is_primary: false,
                     filesystem: None,
                     network_access: None,

@@ -105,6 +105,7 @@ pub(crate) struct StartupDraft {
 /// Keeps terminal input responsive and carries one submission intent into the live session.
 pub(crate) struct StartupDraftPump {
     header: Box<dyn HistoryCell>,
+    pub(crate) blossom: std::cell::RefCell<crate::empty_state_animation::EmptyStateAnimation>,
     bottom_pane: BottomPane,
     events: Pin<Box<dyn Stream<Item = TuiEvent> + Send>>,
     app_event_rx: UnboundedReceiver<AppEvent>,
@@ -136,8 +137,8 @@ impl StartupDraft {
             initialized_terminal.stderr_guard,
         );
         terminal_restore_guard.events = Some(tui.event_broker.clone());
-        tui.terminal_app_over_ssh = initialized_terminal.terminal_app_over_ssh;
-        tui.herdr_kitty_graphics = initialized_terminal.herdr_kitty_graphics;
+        tui.prefer_inline_screen = initialized_terminal.prefer_inline_screen;
+        tui.probed_kitty_graphics = initialized_terminal.probed_kitty_graphics;
         tui.set_alt_screen_enabled(screen.use_alt_screen);
         let mut pump = StartupDraftPump::new(&tui, initial_screen, session_action);
         pump.context_ledger_width = screen.context_ledger_width;
@@ -199,9 +200,17 @@ impl StartupDraftPump {
         session_action: StartupDraftSessionAction,
     ) -> Self {
         let (app_event_tx, app_event_rx) = unbounded_channel();
+        let mut blossom = crate::empty_state_animation::EmptyStateAnimation::default();
+        if matches!(
+            session_action,
+            StartupDraftSessionAction::New | StartupDraftSessionAction::NewWhileRunning
+        ) {
+            blossom.start_fresh();
+        }
         let header = startup_session_header(/*cwd*/ None);
         Self {
             header,
+            blossom: std::cell::RefCell::new(blossom),
             bottom_pane: startup_draft_bottom_pane(
                 AppEventSender::new(app_event_tx),
                 tui.frame_requester(),
@@ -272,6 +281,12 @@ impl StartupDraftPump {
         }
         if let Err(error) = self.settle_navigation_input(tui).await {
             tracing::warn!(%error, "failed to finish input for the new conversation composer");
+        }
+        if opened_new_session {
+            chat_widget
+                .empty_state_animation
+                .borrow_mut()
+                .continue_from(&mut self.blossom.borrow_mut());
         }
         chat_widget.restore_startup_draft(self.take_draft());
         tui.frame_requester().schedule_frame();
@@ -371,6 +386,11 @@ impl StartupDraftPump {
         }
         self.resolved_selection = Some(session_selection.clone());
         self.session_action = session_action;
+        if matches!(session_selection, SessionSelection::StartFresh)
+            && !self.blossom.borrow().is_eligible()
+        {
+            self.blossom.borrow_mut().start_fresh();
+        }
         if self.initial_screen == StartupDraftInitialScreen::Composer {
             self.draw(tui, tui.terminal.last_known_screen_size)?;
         }

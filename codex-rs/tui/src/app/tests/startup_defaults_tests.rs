@@ -22,14 +22,17 @@ pub(super) async fn run_startup_for_test(
     tui: &mut crate::tui::Tui,
     initial_backends: InitialBackendSessions,
     config: Config,
+    initial_prompt: Option<String>,
     bootstrap: Option<AppServerBootstrap>,
     selection: SessionSelection,
     app_server_target: AppServerTarget,
 ) -> Result<AppExitInfo> {
+    let local_settings = crate::test_support::client_settings(&config);
     crate::boxed_future!(App::run(
         tui,
         initial_backends,
         config.clone(),
+        local_settings,
         Default::default(),
         config.cwd.to_path_buf(),
         backend_selection::BackendPreferenceContext::new(
@@ -44,9 +47,10 @@ pub(super) async fn run_startup_for_test(
         ConfigOverrides::default(),
         LoaderOverrides::default(),
         CloudConfigBundleLoader::default(),
-        /*initial_prompt*/ None,
+        initial_prompt,
         Vec::new(),
         selection,
+        /*initial_resume_config*/ None,
         codex_feedback::CodexFeedback::new(),
         /*is_first_run*/ false,
         /*should_prompt_windows_sandbox_nux_at_startup*/ false,
@@ -72,59 +76,53 @@ async fn agents_overview_startup_restores_saved_grouping() -> Result<()> {
         home.path().join("config.toml"),
         "[tui]\nagents_overview_grouping = \"status\"\nanimations = false\n",
     )?;
-    let config = ConfigBuilder::default()
+    let mut config = ConfigBuilder::default()
         .codex_home(home.path().to_path_buf())
         .loader_overrides(LoaderOverrides::without_managed_config_for_tests())
         .build()
         .await?;
-    let (mut server, requests, proxy) = start_recording_remote_app_server(&config).await?;
+    let (mut server, _requests, proxy) = start_recording_remote_app_server(&config).await?;
     let bootstrap = server.bootstrap(&config).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.pause_events();
     let endpoint = crate::resolve_remote_addr("ws://127.0.0.1:4500")?;
-    let mut run = Box::pin(run_startup_for_test(
+    // The saved client preference should win over the resolved core field.
+    config.tui_agents_overview_grouping = codex_config::types::AgentsOverviewGrouping::Project;
+    let run = run_startup_for_test(
         &mut tui,
         InitialBackendSessions::singleton(server),
         config,
+        /*initial_prompt*/ None,
         Some(bootstrap),
         SessionSelection::AgentsOverview,
         AppServerTarget::LocalDaemon {
             allow_embedded_fallback: true,
             endpoint,
         },
-    ));
-    tokio::time::timeout(Duration::from_secs(/*secs*/ 15), async {
+    );
+    // Thread discovery can start while the provisional loading frame is still visible.
+    let (tx, mut frames) = tokio::sync::mpsc::unbounded_channel();
+    let mut run = Box::pin(crate::custom_terminal::test_support::RENDERED_FRAMES.scope(tx, run));
+    let grouping_header = tokio::time::timeout(Duration::from_secs(/*secs*/ 15), async {
         loop {
-            if !recorded_params(&requests, "thread/list").is_empty() {
-                return Ok::<(), color_eyre::eyre::Report>(());
-            }
             tokio::select! {
-                _ = &mut run => return Ok(()),
-                () = tokio::time::sleep(Duration::from_millis(/*millis*/ 20)) => {}
+                result = &mut run => {
+                    result?;
+                    return Err(color_eyre::eyre::eyre!("startup exited before rendering Command Center"));
+                }
+                Some(frame) = frames.recv() => {
+                    let rendered = buffer_text(&frame);
+                    if let Some(header) = rendered.lines().find(|line| line.contains("Group:")) {
+                        return Ok(header.trim().to_owned());
+                    }
+                }
             }
         }
     })
     .await??;
     drop(run);
-    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
-    let rendered = buffer
-        .content
-        .chunks(buffer.area.width as usize)
-        .map(|row| {
-            row.iter()
-                .map(ratatui::buffer::Cell::symbol)
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let grouping_header = rendered
-        .lines()
-        .find(|line| line.contains("Group:"))
-        .expect("production startup renders Command Center grouping")
-        .trim();
     insta::assert_snapshot!(grouping_header, @"Agent command center  Group: Status  g  View: list");
-    proxy.abort();
-    Ok(())
+    stop_interrupted_startup_recorder(proxy).await
 }
 
 fn layered_config_read_count(requests: &RecordedRequests) -> usize {
@@ -139,7 +137,7 @@ async fn cli_fork_omits_implicit_model_and_effort() -> Result<()> {
     let home = tempdir()?;
     std::fs::write(
         home.path().join("config.toml"),
-        "model = \"gpt-5.5\"\nmodel_reasoning_effort = \"low\"\nfeatures.fast_mode = true\n",
+        "model = \"gpt-5.5\"\nmodel_reasoning_effort = \"low\"\nservice_tier = \"flex\"\nfeatures.fast_mode = true\n",
     )?;
     let config = ConfigBuilder::default()
         .codex_home(home.path().to_path_buf())
@@ -200,6 +198,7 @@ async fn cli_fork_omits_implicit_model_and_effort() -> Result<()> {
         &mut tui,
         InitialBackendSessions::singleton(server),
         config,
+        /*initial_prompt*/ None,
         Some(bootstrap),
         SessionSelection::Fork(crate::resume_picker::SessionTarget {
             backend_id,
@@ -229,7 +228,7 @@ async fn cli_fork_omits_implicit_model_and_effort() -> Result<()> {
     assert_eq!(fork.len(), 1);
     assert_eq!(fork[0]["model"], serde_json::Value::Null);
     assert!(fork[0]["config"].get("model_reasoning_effort").is_none());
-    assert_eq!(fork[0]["serviceTier"], serde_json::Value::Null);
+    assert!(fork[0].get("serviceTier").is_none());
     assert_eq!(layered_config_read_count(&requests), 0);
     drop(run);
     proxy.abort();
@@ -260,6 +259,7 @@ async fn run_until_thread_start(
         &mut tui,
         InitialBackendSessions::singleton(server),
         config,
+        /*initial_prompt*/ None,
         Some(bootstrap),
         SessionSelection::StartFresh,
         AppServerTarget::Embedded,
@@ -286,6 +286,8 @@ async fn run_until_thread_start(
 async fn fresh_startup_uses_server_defaults_with_explicit_and_managed_precedence() -> Result<()> {
     for (choice, managed, expected_model, expected_effort, expected_provider) in [
         ("saved", false, None, None, None),
+        ("tier_reset", false, None, None, None),
+        ("disabled_fast", false, None, None, None),
         ("embedded_saved", false, None, None, None),
         ("typed_reviewer", false, None, None, None),
         ("kv_reviewer", false, None, None, None),
@@ -301,20 +303,8 @@ async fn fresh_startup_uses_server_defaults_with_explicit_and_managed_precedence
         ("cli_effort", true, None, Some("low"), None),
         ("cli_provider", false, None, None, Some("openai")),
         ("kv_provider", false, None, None, Some("openai")),
-        (
-            "profile_model",
-            false,
-            Some("profile-model"),
-            Some("high"),
-            None,
-        ),
-        (
-            "profile_effort",
-            false,
-            Some("server-model"),
-            Some("low"),
-            None,
-        ),
+        ("profile_model", false, Some("profile-model"), None, None),
+        ("profile_effort", false, None, Some("low"), None),
         ("managed", true, Some("managed-model"), Some("medium"), None),
     ]
     .into_iter()
@@ -368,6 +358,12 @@ requires_openai_auth = false
         let mut cli_kv_overrides = Vec::new();
         let mut loader_overrides = LoaderOverrides::without_managed_config_for_tests();
         match choice {
+            "tier_reset" => harness_overrides.service_tier = Some(None),
+            "disabled_fast" => cli_kv_overrides.extend([
+                ("service_tier".into(), "fast".into()),
+                ("features.fast_mode".into(), false.into()),
+                ("notice.fast_default_opt_out".into(), true.into()),
+            ]),
             "cli_model" => harness_overrides.model = Some("cli-model".to_string()),
             "kv_model" => cli_kv_overrides.extend([
                 ("model".into(), "earlier-model".into()),
@@ -426,22 +422,23 @@ requires_openai_auth = false
             ),
             _ => (remote_target(), &server_home),
         };
-        let mut launch_choices = crate::app_server_session::StartupLaunchChoices::from_launch(
-            &cli_kv_overrides,
-            &harness_overrides,
-            &loader_overrides,
-        );
         let server_owned = crate::app::startup_bootstrap::uses_server_owned_fresh_bootstrap(
             &SessionSelection::StartFresh,
             &loader_overrides,
         );
         let mut config = ConfigBuilder::default()
             .codex_home(client_home.path().to_path_buf())
-            .loader_overrides(loader_overrides)
+            .loader_overrides(loader_overrides.clone())
             .cli_overrides(cli_kv_overrides.clone())
             .harness_overrides(harness_overrides.clone())
             .build()
             .await?;
+        let mut launch_choices = crate::app_server_session::StartupLaunchChoices::from_launch(
+            &cli_kv_overrides,
+            &harness_overrides,
+            &loader_overrides,
+            &config.config_layer_stack,
+        );
         let mut server_config = config.clone();
         server_config.codex_home = server_home.path().to_path_buf().abs();
         server_config.sqlite = SqliteConfig::new_for_testing(server_home.path().abs());
@@ -465,7 +462,7 @@ requires_openai_auth = false
         }
         let defaults = crate::config_update::read_effective_config_with_layers(
             &server.request_handle(),
-            startup_config_cwd(&config, &server, &target)
+            startup_config_cwd(&config, &server, &target, /*resumed_cwd*/ None)
                 .display()
                 .to_string(),
         )
@@ -501,7 +498,7 @@ requires_openai_auth = false
         }
         let started = crate::app_server_session::start_thread_with_request_handle(
             server.request_handle(),
-            &crate::local_settings::LocalSettings::from(&config),
+            &crate::test_support::client_settings(&config),
             config,
             server.thread_params_mode(),
             server.remote_cwd_override().map(Path::to_path_buf),
@@ -518,6 +515,14 @@ requires_openai_auth = false
         }
         let starts = recorded_params(&requests, "thread/start");
         assert_eq!(starts.len(), 1, "{choice}");
+        match choice {
+            "tier_reset" => {
+                assert_eq!(starts[0].get("serviceTier"), Some(&serde_json::Value::Null))
+            }
+            "disabled_fast" => assert_eq!(starts[0]["serviceTier"], "default"),
+            "saved" => assert!(starts[0].get("serviceTier").is_none()),
+            _ => {}
+        }
         let expected_reviewer = match choice {
             "kv_reviewer" | "profile_model" | "profile_effort" => Some("auto_review"),
             "typed_reviewer" => Some("user"),
@@ -636,7 +641,7 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
         )?;
         std::fs::write(
             server_home.path().join("config.toml"),
-            "model_reasoning_effort = \"high\"\nsandbox_mode = \"read-only\"\nmodel_reasoning_summary = \"concise\"\n",
+            "model_reasoning_effort = \"high\"\nsandbox_mode = \"read-only\"\nmodel_reasoning_summary = \"concise\"\n[model_providers.server-only]\nname = \"OpenAI\"\nwire_api = \"responses\"\n",
         )?;
         let mut config = ConfigBuilder::default()
             .codex_home(client_home.path().to_path_buf())
@@ -680,6 +685,16 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
         } else {
             AppServerTarget::Embedded
         };
+        if remote {
+            assert_eq!(
+                startup_config_cwd(&config, &server, &target, Some(destination.path())),
+                if override_cwd {
+                    launch_cwd.path()
+                } else {
+                    destination.path()
+                },
+            );
+        }
         let bootstrap = server.bootstrap(&config).await?;
         assert_eq!(
             bootstrap.default_model.as_deref(),
@@ -687,7 +702,7 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
         );
         let defaults = crate::config_update::read_effective_config_with_layers(
             &server.request_handle(),
-            startup_config_cwd(&config, &server, &target)
+            startup_config_cwd(&config, &server, &target, /*resumed_cwd*/ None)
                 .display()
                 .to_string(),
         )
@@ -702,13 +717,18 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
             &EnvironmentManager::default_for_tests(),
         );
         assert!(!defaults_read.prompt_windows_sandbox);
+        assert_eq!(
+            config.model_reasoning_summary,
+            Some(codex_protocol::config_types::ReasoningSummary::Concise)
+        );
+        assert!(config.model_providers["server-only"].is_openai());
         assert_eq!(config.model, None);
         let selected_model =
             startup_model(&config, &bootstrap, /*server_defaults_read*/ true)?;
         assert_ne!(selected_model, "stale-client-model");
         let started = crate::app_server_session::start_thread_with_request_handle(
             server.request_handle(),
-            &crate::local_settings::LocalSettings::from(&config),
+            &crate::test_support::client_settings(&config),
             config,
             server.thread_params_mode(),
             server.remote_cwd_override().map(Path::to_path_buf),
@@ -907,6 +927,92 @@ async fn startup_with_server_defaults() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn cloud_startup_sends_the_initial_prompt_to_the_new_thread() -> Result<()> {
+    run_embedded_tui_scenario("tui-cloud-startup", cloud_startup_with_prompt)
+}
+
+async fn cloud_startup_with_prompt() -> Result<()> {
+    use codex_app_server_client::AppServerClient;
+    use codex_app_server_client::CloudClient;
+    use codex_app_server_client::CloudOperation;
+    use codex_app_server_protocol::ClientRequest;
+    use codex_app_server_protocol::UserInput;
+
+    let home = tempdir()?;
+    let config = ConfigBuilder::default()
+        .codex_home(home.path().to_path_buf())
+        .harness_overrides(ConfigOverrides {
+            cwd: Some(home.path().to_path_buf()),
+            ..Default::default()
+        })
+        .loader_overrides(LoaderOverrides::without_managed_config_for_tests())
+        .build()
+        .await?;
+    let mut embedded = Box::pin(crate::start_embedded_app_server_for_picker(&config)).await?;
+    let mut bootstrap = embedded.bootstrap(&config).await?;
+    bootstrap.default_model = None;
+    bootstrap.available_models.clear();
+    let proxy = embedded.request_handle();
+    let (client, mut commands, _events) = CloudClient::channel(/*capacity*/ 8);
+    let cloud = AppServerSession::new(
+        crate::backend_id::BackendId::new(),
+        AppServerClient::Cloud(client),
+        crate::ThreadParamsMode::Cloud,
+    );
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.pause_events();
+    let prompt = "check the build";
+    let startup = run_startup_for_test(
+        &mut tui,
+        InitialBackendSessions::singleton(cloud),
+        config,
+        Some(prompt.to_string()),
+        Some(bootstrap),
+        SessionSelection::StartFresh,
+        AppServerTarget::Cloud,
+    );
+    let observe = async {
+        let mut created = None;
+        while let Some(command) = commands.recv().await {
+            let CloudOperation::Request(request) = command.operation else {
+                panic!("expected a Cloud request");
+            };
+            if let ClientRequest::TurnStart { params, .. } = *request {
+                // A CLI prompt starts only when idle. Direct Enter may also steer a running turn.
+                assert_eq!(Some(params.thread_id), created);
+                assert_eq!(
+                    params.input,
+                    vec![UserInput::Text {
+                        text: prompt.into(),
+                        text_elements: Vec::new(),
+                    }]
+                );
+                return;
+            }
+            let start = matches!(&*request, ClientRequest::ThreadStart { .. });
+            assert!(
+                !matches!(&*request, ClientRequest::ConfigRead { .. }),
+                "Cloud has no startup config/read RPC"
+            );
+            let response = proxy.request(*request).await;
+            if start {
+                let body = response.as_ref().unwrap().as_ref().unwrap();
+                let id = body["thread"]["id"].as_str().unwrap().to_owned();
+                assert!(created.replace(id).is_none());
+            }
+            let _ = command.response.send(response);
+        }
+        panic!("Cloud closed before the first prompt was submitted");
+    };
+    tokio::select! {
+        result = startup => panic!("startup exited before Cloud submission: {result:?}"),
+        () = observe => {}
+    }
+    embedded.shutdown().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn startup_read_failure_exits_before_thread_creation() -> Result<()> {
     let (app, _, _) = make_test_app_with_channels().await;
@@ -929,6 +1035,7 @@ async fn startup_read_failure_exits_before_thread_creation() -> Result<()> {
         &mut tui,
         InitialBackendSessions::singleton(server),
         config,
+        /*initial_prompt*/ None,
         Some(bootstrap),
         SessionSelection::StartFresh,
         AppServerTarget::Embedded,
@@ -970,6 +1077,7 @@ async fn startup_failure_shuts_down_every_initial_backend() -> Result<()> {
             &mut tui,
             initial_backends,
             app.config.clone(),
+            /*initial_prompt*/ None,
             /*bootstrap*/ None,
             SessionSelection::StartFresh,
             AppServerTarget::Embedded,

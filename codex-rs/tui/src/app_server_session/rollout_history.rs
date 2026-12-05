@@ -92,6 +92,7 @@ impl AppServerSession {
             AskForApproval::from(config.permissions.approval_policy.value()),
             config.approvals_reviewer,
             config.permissions.permission_profile().clone(),
+            /*sandbox*/ None,
             config.permissions.active_permission_profile(),
             super::decode_thread_cwd(&thread.cwd, self.path_convention())?,
             LegacyAppPathString::from_abs_paths(&config.workspace_roots),
@@ -231,26 +232,29 @@ impl AppServerSession {
                 .check_namespace(&self.request_handle, &config.cwd)
                 .await?;
         }
-        let session_config = if matches!(
-            model_settings,
+        let mut launch = super::LaunchOverrides::for_session(&config, self.thread_params_mode());
+        let model = match &model_settings {
+            ResumeModelSettings::Launch { model, .. } => model.as_deref(),
             ResumeModelSettings::RestoreFromThread
-                | ResumeModelSettings::PreserveExistingThread
-                | ResumeModelSettings::PreserveSideConversation
-        ) {
-            config.clone()
-        } else {
-            self.session_config_with_effective_service_tier(&config)
+            | ResumeModelSettings::PreserveExistingThread
+            | ResumeModelSettings::PreserveSideConversation => None,
         };
+        // A catalog default or Fast opt-out here would suppress restoration of the saved tier.
+        launch.service_tier = super::launch_overrides::launch_tier(&config.config_layer_stack)
+            .and_then(|tier| {
+                self.request_service_tier(Some(&tier), model, config.features.get(), local_settings)
+            });
         let mut params = thread_resume_params_from_config(
-            session_config,
+            launch,
+            config.clone(),
             thread_id,
             self.thread_params_mode(),
             self.remote_cwd_override.as_deref(),
-            model_settings,
+            model_settings.clone(),
             permission_overrides,
         );
         if self.thread_params_mode().settings_owner() == ThreadSettingsOwner::Client
-            && model_settings == ResumeModelSettings::OverrideFromCurrentConfig
+            && matches!(model_settings, ResumeModelSettings::Launch { .. })
         {
             params.model_provider = self.explicit_model_provider(&config);
         }
@@ -277,6 +281,31 @@ impl AppServerSession {
         let metadata = Box::pin(self.thread_read(thread_id, /*include_turns*/ false))
             .await
             .ok();
+        // A fresh load applies managed rules. A loaded thread's sandbox summary
+        // cannot confirm its proxy rules or filesystem restrictions.
+        if permission_overrides.confirm_preset
+            && metadata.as_ref().is_none_or(|thread| {
+                thread.status != codex_app_server_protocol::ThreadStatus::NotLoaded
+            })
+        {
+            if config.managed_network_requirements_enabled() {
+                color_eyre::eyre::bail!(
+                    "Cannot verify managed network restrictions for --approve-for-me. Unload the conversation and retry."
+                );
+            }
+            let profile = config.permissions.permission_profile();
+            if profile.to_legacy_sandbox_policy_template().is_err() {
+                // Account for metadata protections on fixed writable roots.
+                let policy = profile.to_legacy_sandbox_policy(config.cwd.as_path())?;
+                if profile.file_system_sandbox_policy()
+                    != codex_protocol::permissions::FileSystemSandboxPolicy::from(&policy)
+                {
+                    color_eyre::eyre::bail!(
+                        "Cannot verify sandbox restrictions for --approve-for-me."
+                    );
+                }
+            }
+        }
         let known_legacy = cached_legacy
             && (!self.uses_embedded_app_server()
                 || (rollout_maintenance_guard.is_some()
@@ -287,6 +316,7 @@ impl AppServerSession {
             rollout_maintenance_guard = None;
         }
         let request_id = self.next_request_id();
+        let exclude_turns = params.exclude_turns;
         let resume_response = self
             .request_handle
             .request_typed(ClientRequest::ThreadResume {
@@ -295,7 +325,7 @@ impl AppServerSession {
             })
             .await;
         drop(rollout_maintenance_guard);
-        let response: ThreadResumeResponse = match resume_response {
+        let mut response: ThreadResumeResponse = match resume_response {
             Ok(response) => response,
             Err(TypedRequestError::Server { source, .. })
                 if params.exclude_turns && is_history_pagination_unsupported(&source) =>
@@ -317,6 +347,36 @@ impl AppServerSession {
                 ));
             }
         };
+        if permission_overrides.confirm_preset
+            && let Some(settings) =
+                crate::resume_permissions::initial_resume_update(&config, &response)?
+        {
+            // A loaded thread ignores resume overrides. Read back the effective
+            // settings after the update, before releasing the initial prompt.
+            if !self.thread_settings_update(settings).await? {
+                color_eyre::eyre::bail!(
+                    "The server cannot apply --approve-for-me to this conversation."
+                );
+            }
+            let request_id = self.next_request_id();
+            response = self
+                .request_handle
+                .request_typed(ClientRequest::ThreadResume {
+                    request_id,
+                    params: ThreadResumeParams {
+                        thread_id: thread_id.to_string(),
+                        exclude_turns: exclude_turns
+                            && self.history_support == ThreadHistorySupport::Paginated,
+                        ..Default::default()
+                    },
+                })
+                .await?;
+            if crate::resume_permissions::initial_resume_update(&config, &response)?.is_some() {
+                color_eyre::eyre::bail!(
+                    "The server did not confirm the requested permissions for --approve-for-me."
+                );
+            }
+        }
         self.finish_thread_resume(
             local_settings,
             &config,
@@ -347,6 +407,8 @@ impl AppServerSession {
             scope,
         )
         .await?;
+        self.restore_saved_chat_title(config.codex_home.as_path(), thread_id, &mut response.thread)
+            .await;
         let fork_parent_title = self
             .fork_parent_title_from_app_server(response.thread.forked_from_id.as_deref())
             .await;

@@ -245,24 +245,10 @@ impl ChatWidget {
         }
     }
 
-    /// Bare `/usage`: v0.3.0's session card — model, provider, directory, permissions, session
-    /// id and token usage — for every login, as an overlay Escape closes. A ChatGPT login also
-    /// refreshes its limits into the card, as `/status` does.
+    /// Open the shared status report with live usage for the current provider.
     pub(super) fn open_usage_card(&mut self) {
-        let request_id = self.should_prefetch_rate_limits().then(|| {
-            let request_id = self.next_status_refresh_request_id;
-            self.next_status_refresh_request_id = request_id.wrapping_add(1);
-            request_id
-        });
-        let mut card = self.status_output_cell(request_id.is_some(), request_id);
-        // v0.3.0 headed the card with the command that opened it.
-        if let Some(header) = card.parts.first_mut() {
-            let usage: Box<dyn HistoryCell> =
-                Box::new(PlainHistoryCell::new(vec!["/usage".magenta().into()]));
-            *header = usage;
-        }
-        self.app_event_tx
-            .send(AppEvent::Elpis(ElpisAppEvent::OpenUsage(Box::new(card))));
+        let request_id = self.should_prefetch_rate_limits().then(uuid::Uuid::new_v4);
+        self.show_status(request_id);
         if let Some(request_id) = request_id {
             self.app_event_tx.send(AppEvent::RefreshRateLimits {
                 origin: RateLimitRefreshOrigin::StatusCommand { request_id },

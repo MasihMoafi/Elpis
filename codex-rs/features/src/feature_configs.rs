@@ -1,6 +1,6 @@
 use crate::FeatureConfig;
 use crate::FeatureToml;
-use codex_network_proxy::CredentialProviderConfig;
+use codex_network_policy_types::CredentialProviderConfig;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_utils_redacted_string::RedactedString;
 use schemars::JsonSchema;
@@ -32,6 +32,29 @@ pub struct ToolRegistryConfigToml {
     /// Include authoritative tool information in per-turn request metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_metadata_includes_tool_info: Option<bool>,
+}
+
+/// Controls which agents can send async user messages and how they call the tool.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SendMessageToUserAsyncConfigToml {
+    /// Sets the root agent's feature flag, just like the plain boolean shorthand.
+    /// The model catalog can still enable the tool for the root when this is false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_agent: Option<bool>,
+    /// Allow spawned subagents to use the tool independently of `root_agent`
+    /// and the model catalog. Defaults to false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subagents: Option<bool>,
+    /// Keep async user messages top-level only (default). Set to false to follow the session's tool mode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct_only: Option<bool>,
+}
+
+impl FeatureConfig for SendMessageToUserAsyncConfigToml {
+    fn enabled(&self) -> Option<bool> {
+        self.root_agent
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
@@ -315,11 +338,17 @@ where
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GuardianV3ConfigToml {
-    /// Keep each fresh root's Guardian board in memory until the runtime closes. Defaults to false.
+    /// Maximum evidence per root shadow board in MiB. Defaults to 32. Ignored in project config.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow_board_limit_mib: Option<NonZeroU32>,
+    /// Defaults to true for shadow boards and false for live boards. False disables shadow reviews.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_board_in_memory: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// Run shadow reviews alongside Guardian V2 without changing approval decisions. Ignored in project config.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub housekeeper: Option<GuardianV3HousekeeperConfigToml>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -335,9 +364,26 @@ pub struct GuardianV3HousekeeperConfigToml {
     /// Guidance for grouping originals into channels and describing their topics. Ignored in project config.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routing_instructions: Option<String>,
+    /// Size limit for one routing batch. Defaults to 100,000 estimated tokens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_limit: Option<GuardianV3HousekeeperBatchLimit>,
     /// Time budget for routing one batch, in milliseconds. Defaults to 90,000.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch_timeout_ms: Option<NonZeroU32>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
+#[serde(
+    tag = "mode",
+    content = "limit",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum GuardianV3HousekeeperBatchLimit {
+    /// Estimated tokens in the serialized channel catalog and new evidence.
+    Tokens(NonZeroU32),
+    /// Number of new evidence records, counting each tool call and result separately.
+    Messages(NonZeroU32),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
@@ -398,6 +444,9 @@ pub struct MultiAgentV2ConfigToml {
     /// corresponding guidance to root and subagent usage hints.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expose_spawn_agent_model_overrides: Option<bool>,
+    /// Allow V1 and V2 `spawn_agent` to select a `service_tier` for one child. Defaults to false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expose_spawn_agent_service_tier: Option<bool>,
     /// Expose the multi-agent v2 `wait_agent` tool.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_agent_enabled: Option<bool>,

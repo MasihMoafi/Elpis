@@ -90,8 +90,8 @@ fn model_with_approval_messages(
     let mut model = model_info_from_slug(slug);
     model.model_messages = Some(ModelMessages {
         approvals: Some(ApprovalMessages {
-            on_request: Some(on_request.to_string()),
-            on_request_auto_review: Some(on_request_auto_review.to_string()),
+            on_request: Some(on_request.into()),
+            on_request_auto_review: Some(on_request_auto_review.into()),
             ..Default::default()
         }),
         ..Default::default()
@@ -189,9 +189,9 @@ async fn catalog_approval_instruction_parts_are_sent_in_initial_permissions(
     .await;
     let model_slug = "catalog-approvals-model";
     let heading =
-        |value: &str| (!matches!(case, ApprovalInstructionCase::Absent)).then(|| value.to_string());
+        |value: &str| (!matches!(case, ApprovalInstructionCase::Absent)).then(|| value.into());
     let sandbox = PermissionMessages {
-        read_only: Some(String::new()),
+        read_only: Some("".into()),
         ..Default::default()
     };
     let mut model = model_info_from_slug(model_slug);
@@ -199,7 +199,7 @@ async fn catalog_approval_instruction_parts_are_sent_in_initial_permissions(
     model.model_messages = Some(ModelMessages {
         approvals: Some(ApprovalMessages {
             on_request_auto_review: matches!(case, ApprovalInstructionCase::Complete)
-                .then(|| "Complete catalog approval instructions".to_string()),
+                .then(|| "Complete catalog approval instructions".into()),
             request_permissions: heading("Catalog permission tool"),
             auto_review_suffix: heading("Catalog automatic review"),
             ..Default::default()
@@ -342,7 +342,7 @@ async fn catalog_non_on_request_approval_messages_are_sent_in_initial_permission
         (
             AskForApproval::Never,
             ApprovalMessages {
-                never: Some("catalog never approval instructions".to_string()),
+                never: Some("catalog never approval instructions".into()),
                 ..Default::default()
             },
             "catalog never approval instructions",
@@ -351,7 +351,7 @@ async fn catalog_non_on_request_approval_messages_are_sent_in_initial_permission
         (
             AskForApproval::UnlessTrusted,
             ApprovalMessages {
-                unless_trusted: Some("catalog unless-trusted approval instructions".to_string()),
+                unless_trusted: Some("catalog unless-trusted approval instructions".into()),
                 ..Default::default()
             },
             "catalog unless-trusted approval instructions",
@@ -412,7 +412,7 @@ async fn catalog_permission_message_is_sent_initially_and_after_model_change() -
         PermissionMessages {
             danger_full_access: None,
             workspace_write: None,
-            read_only: Some("model A permissions: {{ network_access }}".to_string()),
+            read_only: Some("model A permissions: {{ network_access }}".into()),
             approved_prefixes: None,
             writable_root: None,
             writable_roots: None,
@@ -424,7 +424,7 @@ async fn catalog_permission_message_is_sent_initially_and_after_model_change() -
         PermissionMessages {
             danger_full_access: None,
             workspace_write: None,
-            read_only: Some("model B permissions: {{ network_access }}".to_string()),
+            read_only: Some("model B permissions: {{ network_access }}".into()),
             approved_prefixes: None,
             writable_root: None,
             writable_roots: None,
@@ -477,8 +477,15 @@ async fn catalog_permission_message_is_sent_initially_and_after_model_change() -
     Ok(())
 }
 
+#[test_case(None, /*scoped*/ false; "keeps_bundled_unscoped_guidance")]
+#[test_case(None, /*scoped*/ true; "keeps_bundled_scoped_guidance")]
+#[test_case(Some(""), /*scoped*/ false; "omits_blank_unscoped_guidance")]
+#[test_case(Some(""), /*scoped*/ true; "omits_blank_scoped_guidance")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn empty_catalog_permission_message_preserves_approval_instructions() -> Result<()> {
+async fn empty_catalog_permission_message_with_never_approval(
+    never_approval: Option<&str>,
+    scoped: bool,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -488,21 +495,27 @@ async fn empty_catalog_permission_message_preserves_approval_instructions() -> R
     )
     .await;
     let model_slug = "empty-catalog-permissions-model";
-    let model = model_with_permission_messages(
-        model_slug,
-        PermissionMessages {
-            danger_full_access: None,
-            workspace_write: None,
-            read_only: Some(String::new()),
-            approved_prefixes: None,
-            writable_root: None,
-            writable_roots: None,
+    let mut model = model_info_from_slug(model_slug);
+    model.model_messages = Some(ModelMessages {
+        permissions: Some(PermissionMessages {
+            read_only: Some("".into()),
             ..Default::default()
-        },
-    );
+        }),
+        approvals: Some(ApprovalMessages {
+            never: never_approval.map(Into::into),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
     let mut builder = test_codex()
         .with_model(model_slug)
         .with_config(move |config| {
+            if scoped {
+                config
+                    .features
+                    .enable(Feature::PerEnvironmentContext)
+                    .expect("per-environment context should be available");
+            }
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
             config
                 .permissions
@@ -512,15 +525,23 @@ async fn empty_catalog_permission_message_preserves_approval_instructions() -> R
                 models: vec![model],
             });
         });
-    let test = builder.build(&server).await?;
+    let test = builder.build_with_auto_env(&server).await?;
 
     submit_text_turn(&test, "hello").await?;
 
     let permissions = permissions_texts(&req.single_request());
-    assert_eq!(permissions.len(), 1);
-    assert!(permissions[0].contains("Approval policy is currently never"));
-    assert!(!permissions[0].contains("Filesystem sandboxing defines"));
-    assert!(!permissions[0].contains("`sandbox_mode`"));
+    if never_approval == Some("") {
+        assert_eq!(permissions, Vec::<String>::new());
+    } else {
+        assert_eq!(permissions.len(), 1);
+        assert_eq!(
+            permissions[0].starts_with("<permissions instructions><"),
+            scoped,
+        );
+        assert!(permissions[0].contains("Approval policy is currently never"));
+        assert!(!permissions[0].contains("Filesystem sandboxing defines"));
+        assert!(!permissions[0].contains("`sandbox_mode`"));
+    }
     Ok(())
 }
 
@@ -916,7 +937,7 @@ const WORKSPACE_PERMISSIONS_PREFIX: &str = concat!(
 #[test_case(
     1,
     PermissionMessages {
-        denied_reads: Some("## Catalog denied reads\n{{ denied_reads }}\nCatalog footer.".to_string()),
+        denied_reads: Some("## Catalog denied reads\n{{ denied_reads }}\nCatalog footer.".into()),
         ..Default::default()
     },
     " The writable root is {roots}.",
@@ -933,9 +954,9 @@ const WORKSPACE_PERMISSIONS_PREFIX: &str = concat!(
 #[test_case(
     1,
     PermissionMessages {
-        writable_root: Some("Catalog single: {{ roots }}!".to_string()),
-        writable_roots: Some("Catalog plural: {{ roots }}!".to_string()),
-        denied_reads: Some("## Catalog denied reads\n{{ denied_reads }}\nCatalog footer.".to_string()),
+        writable_root: Some("Catalog single: {{ roots }}!".into()),
+        writable_roots: Some("Catalog plural: {{ roots }}!".into()),
+        denied_reads: Some("## Catalog denied reads\n{{ denied_reads }}\nCatalog footer.".into()),
         ..Default::default()
     },
     "Catalog single: {roots}!",
@@ -945,14 +966,36 @@ const WORKSPACE_PERMISSIONS_PREFIX: &str = concat!(
 #[test_case(
     2,
     PermissionMessages {
-        writable_root: Some("Catalog single: {{ roots }}!".to_string()),
-        writable_roots: Some("Catalog plural: {{ roots }}!".to_string()),
-        denied_reads: Some("## Catalog denied reads\n{{ denied_reads }}\nCatalog footer.".to_string()),
+        writable_root: Some("Catalog single: {{ roots }}!".into()),
+        writable_roots: Some("Catalog plural: {{ roots }}!".into()),
+        denied_reads: Some("## Catalog denied reads\n{{ denied_reads }}\nCatalog footer.".into()),
         ..Default::default()
     },
     "Catalog plural: {roots}!",
     "## Catalog denied reads\n{facts}\nCatalog footer.";
     "override plural"
+)]
+#[test_case(
+    1,
+    PermissionMessages {
+        writable_root: Some("".into()),
+        writable_roots: Some("Catalog plural: {{ roots }}!".into()),
+        ..Default::default()
+    },
+    "",
+    "## Denied filesystem reads\n{facts}";
+    "empty singular"
+)]
+#[test_case(
+    2,
+    PermissionMessages {
+        writable_root: Some("Catalog single: {{ roots }}!".into()),
+        writable_roots: Some("".into()),
+        ..Default::default()
+    },
+    "",
+    "## Denied filesystem reads\n{facts}";
+    "empty plural"
 )]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn permissions_message_includes_writable_roots(
@@ -1052,9 +1095,16 @@ async fn permissions_message_includes_writable_roots(
         .join(", ");
     let root_sentence = expected_root_sentence.replace("{roots}", &roots);
     let request = req.single_request();
-    let expected = format!(
-        "{WORKSPACE_PERMISSIONS_PREFIX}{root_sentence}{denied_reads}\n</permissions instructions>"
-    );
+    let expected_body = [
+        WORKSPACE_PERMISSIONS_PREFIX.trim_end_matches('\n'),
+        root_sentence.as_str(),
+        denied_reads.trim_start_matches('\n'),
+    ]
+    .into_iter()
+    .filter(|section| !section.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let expected = format!("{expected_body}\n</permissions instructions>");
     assert_eq!(permissions_texts(&request), vec![expected]);
     assert_eq!(
         permissions_annotations(&request),
@@ -1071,6 +1121,7 @@ async fn permissions_message_includes_writable_roots(
 pub(super) enum PermissionPathScenario {
     OmittedPaths,
     DeniedReads,
+    EmptyWritableRoots,
 }
 
 pub(super) async fn catalog_permission_paths_model_change_requests(
@@ -1087,16 +1138,19 @@ pub(super) async fn catalog_permission_paths_model_change_requests(
     let models = [(first_slug, "Model A"), (second_slug, "Model B")]
         .into_iter()
         .map(|(slug, label)| {
-            let mut model = model_with_permission_messages(
-                slug,
-                serde_json::from_value(json!({
-                    "writable_root": format!("Wrong {label} single: {{{{ roots }}}}."),
-                    "writable_roots": format!("{label} roots: {{{{ roots }}}}."),
-                    "omitted_paths": format!("{label} omitted paths:"),
-                    "denied_reads": format!("{label} denied reads:\n{{{{ denied_reads }}}}"),
-                }))
-                .expect("valid catalog permission messages"),
-            );
+            let mut permissions = serde_json::from_value::<PermissionMessages>(json!({
+                "writable_root": format!("Wrong {label} single: {{{{ roots }}}}."),
+                "writable_roots": format!("{label} roots: {{{{ roots }}}}."),
+                "omitted_paths": format!("{label} omitted paths:"),
+                "denied_reads": format!("{label} denied reads:\n{{{{ denied_reads }}}}"),
+            }))
+            .expect("valid catalog permission messages");
+            if matches!(scenario, PermissionPathScenario::EmptyWritableRoots) && slug == second_slug
+            {
+                permissions.writable_root = Some("".into());
+                permissions.writable_roots = Some("".into());
+            }
+            let mut model = model_with_permission_messages(slug, permissions);
             model.use_responses_lite = true;
             model
         })
@@ -1134,24 +1188,42 @@ pub(super) async fn catalog_permission_paths_model_change_requests(
                     .try_into()
                     .expect("canonical workspace path should be absolute");
             }
-            config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
+            config.permissions.approval_policy = Constrained::allow_any(match scenario {
+                PermissionPathScenario::EmptyWritableRoots => AskForApproval::OnRequest,
+                PermissionPathScenario::DeniedReads | PermissionPathScenario::OmittedPaths => {
+                    AskForApproval::Never
+                }
+            });
+            if matches!(scenario, PermissionPathScenario::EmptyWritableRoots) {
+                config.approvals_reviewer = ApprovalsReviewer::AutoReview;
+            }
             // Keep oversized presentation facts out of the denied-read case: filesystem
             // helpers enforce those policies, and Seatbelt expands every denied ancestor.
             let suffix = match scenario {
-                PermissionPathScenario::DeniedReads => "writable".to_string(),
+                PermissionPathScenario::DeniedReads
+                | PermissionPathScenario::EmptyWritableRoots => "writable".to_string(),
                 PermissionPathScenario::OmittedPaths => vec!["x".repeat(175); 105].join("/"),
             };
             let cwd = executor_path_uri(&config.cwd).expect("executor cwd URI");
-            let roots = (0..2)
+            // Nine additional roots plus cwd reproduce a ten-root workspace profile.
+            let extra_root_count = match scenario {
+                PermissionPathScenario::EmptyWritableRoots => 9,
+                PermissionPathScenario::DeniedReads | PermissionPathScenario::OmittedPaths => 2,
+            };
+            let roots = (0..extra_root_count)
                 .map(|index| {
                     cwd.join(&format!("catalog-root-{index:03}/{suffix}"))
                         .expect("executor writable root URI")
                 })
                 .collect::<Vec<_>>();
+            let network = match scenario {
+                PermissionPathScenario::EmptyWritableRoots => NetworkSandboxPolicy::Enabled,
+                PermissionPathScenario::DeniedReads | PermissionPathScenario::OmittedPaths => {
+                    NetworkSandboxPolicy::Restricted
+                }
+            };
             let mut file_system = PermissionProfile::workspace_write_with_path_uris(
-                &roots,
-                NetworkSandboxPolicy::Restricted,
-                /*exclude_tmpdir_env_var*/ true,
+                &roots, network, /*exclude_tmpdir_env_var*/ true,
                 /*exclude_slash_tmp*/ true,
             )
             .file_system_sandbox_policy();
@@ -1178,7 +1250,7 @@ pub(super) async fn catalog_permission_paths_model_change_requests(
                 .permissions
                 .set_permission_profile(PermissionProfile::from_runtime_permissions(
                     &file_system,
-                    NetworkSandboxPolicy::Restricted,
+                    network,
                 ))
                 .expect("workspace-write profile should be allowed");
             config.workspace_roots = vec![config.cwd.clone()];
@@ -1190,6 +1262,7 @@ pub(super) async fn catalog_permission_paths_model_change_requests(
         });
     let test = builder.build_with_auto_env(&server).await?;
     submit_text_turn(&test, "Inspect the writable workspace.").await?;
+    let initial_settings = test.codex.config_snapshot().await;
     core_test_support::submit_thread_settings(
         &test.codex,
         ThreadSettingsOverrides {
@@ -1204,12 +1277,27 @@ pub(super) async fn catalog_permission_paths_model_change_requests(
     )
     .await;
     submit_text_turn(&test, "Continue with the selected model.").await?;
+    let switched_settings = test.codex.config_snapshot().await;
     let req3 = mount_sse_once(
         &server,
         sse(vec![ev_response_created("resp-3"), ev_completed("resp-3")]),
     )
     .await;
     submit_text_turn(&test, "Continue without changing permissions.").await?;
+    let final_settings = test.codex.config_snapshot().await;
+    for settings in [switched_settings, final_settings] {
+        assert_eq!(settings.model, second_slug);
+        assert_eq!(
+            settings.permission_profile,
+            initial_settings.permission_profile
+        );
+        assert_eq!(settings.workspace_roots, initial_settings.workspace_roots);
+        assert_eq!(settings.approval_policy, initial_settings.approval_policy);
+        assert_eq!(
+            settings.approvals_reviewer,
+            initial_settings.approvals_reviewer
+        );
+    }
     let requests = vec![
         req1.single_request(),
         req2.single_request(),
@@ -1220,7 +1308,10 @@ pub(super) async fn catalog_permission_paths_model_change_requests(
     let first = first[0].clone();
     assert!(first.contains("\nModel A roots: "));
     assert!(first.contains("catalog-root-000"));
-    assert_eq!(first.contains("catalog-root-001"), include_denied_reads);
+    assert_eq!(
+        first.contains("catalog-root-001"),
+        !matches!(scenario, PermissionPathScenario::OmittedPaths)
+    );
     if include_denied_reads {
         let cwd = executor_path_uri(&test.config.cwd)?;
         let denied_path = cwd.join("catalog-denied")?.inferred_native_path_string();
@@ -1230,20 +1321,43 @@ pub(super) async fn catalog_permission_paths_model_change_requests(
         assert!(first.ends_with(&format!(
             "\nModel A denied reads:\nThe active permission profile denies reading these paths/globs. Do not request escalation or additional permissions to read them; these denials are policy restrictions.\n- path `{denied_path}`\n- glob `{denied_glob}`\n</permissions instructions>"
         )));
-    } else {
+    } else if matches!(scenario, PermissionPathScenario::OmittedPaths) {
         assert!(first.ends_with(concat!(
             "Model A omitted paths:\n",
             "Additional permission paths/globs are omitted. All restrictions still apply; do not use escalation or additional permissions to bypass omitted read denials.\n",
             "</permissions instructions>",
         )));
     }
-    let second = first.replace("Model A", "Model B");
+    let second = if matches!(scenario, PermissionPathScenario::EmptyWritableRoots) {
+        assert_eq!(initial_settings.approval_policy, AskForApproval::OnRequest);
+        assert_eq!(
+            initial_settings.approvals_reviewer,
+            ApprovalsReviewer::AutoReview
+        );
+        assert_eq!(
+            initial_settings.permission_profile.network_sandbox_policy(),
+            NetworkSandboxPolicy::Enabled
+        );
+        assert!(first.contains(AUTO_REVIEW_BODY));
+        let root_line = first
+            .lines()
+            .find(|line| line.starts_with("Model A roots: "))
+            .expect("root sentence");
+        assert_eq!(root_line.matches('`').count(), 20);
+        let environment = requests[0].message_input_texts("user").join("\n");
+        assert_eq!(environment.matches(r#"<entry access="write">"#).count(), 10);
+        first.replace(&format!("{root_line}\n"), "")
+    } else {
+        first.replace("Model A", "Model B")
+    };
     assert_eq!(permissions_texts(&requests[1]), vec![first, second]);
     assert_eq!(
         permissions_texts(&requests[2]),
         permissions_texts(&requests[1])
     );
     for (request, count) in requests.iter().zip([1, 2, 2]) {
+        let user_text = request.message_input_texts("user").join("\n");
+        assert_eq!(user_text.matches("<filesystem>").count(), 1);
         assert_eq!(
             permissions_annotations(request),
             vec![

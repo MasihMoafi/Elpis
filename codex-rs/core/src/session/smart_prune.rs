@@ -1397,7 +1397,7 @@ impl StandaloneOptimizer {
             model_provider,
             codex_login::AgentIdentityAuthPolicy::JwtOnly,
             self.thread_id,
-            Session::new_item_id_generator(),
+            codex_thread_context_ids::ThreadContextIds::for_thread(),
             session_source.clone(),
             originator.clone(),
             config.model_verbosity,

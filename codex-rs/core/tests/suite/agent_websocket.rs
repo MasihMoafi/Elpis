@@ -27,6 +27,8 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_protocol::protocol::TurnSettingsUpdate;
+use codex_protocol::protocol::TurnSettingsUpdateOutcome;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::WebSocketConnectionConfig;
 use core_test_support::responses::ev_assistant_message;
@@ -54,18 +56,26 @@ use tokio::sync::watch;
 
 const WS_V2_BETA_HEADER_VALUE: &str = "responses_websockets=2026-02-06";
 
-#[test_case::test_case("priority", true, false; "fast mode enabled")]
-#[test_case::test_case("priority", false, true; "fast mode disabled")]
-#[test_case::test_case("ultrafast", false, true; "ultrafast mode enabled")]
-#[test_case::test_case("ultrafast", true, false; "ultrafast mode disabled")]
+#[test_case::test_case("ultrafast", true, true, Some("default"); "child requests ultrafast from default root")]
+#[test_case::test_case("priority", true, false, None; "fast mode enabled")]
+#[test_case::test_case("priority", false, true, None; "fast mode disabled")]
+#[test_case::test_case("ultrafast", false, true, None; "ultrafast mode enabled")]
+#[test_case::test_case("ultrafast", true, false, None; "ultrafast mode disabled")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn spawned_agent_prewarm_handshake_inherits_effective_root_service_tier(
+async fn spawned_agent_uses_effective_service_tier_from_handshake_through_first_request(
     tier: &'static str,
     fast_mode_enabled: bool,
     ultrafast_mode_enabled: bool,
+    different_root_tier: Option<&'static str>,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
+    let mut args = json!({ "message": "hello", "task_name": "worker", "fork_turns": "none" });
+    if different_root_tier.is_some() {
+        args["service_tier"] = json!(tier);
+        args["fork_turns"] = json!("all");
+    }
+    let root_tier = different_root_tier.unwrap_or(tier);
     let server = start_websocket_server(vec![
         vec![
             vec![ev_response_created("root-warm"), ev_completed("root-warm")],
@@ -75,8 +85,7 @@ async fn spawned_agent_prewarm_handshake_inherits_effective_root_service_tier(
                     "spawn-worker",
                     "collaboration",
                     "spawn_agent",
-                    &json!({ "message": "hello", "task_name": "worker", "fork_turns": "none" })
-                        .to_string(),
+                    &args.to_string(),
                 ),
                 ev_completed("root-spawn"),
             ],
@@ -110,6 +119,7 @@ async fn spawned_agent_prewarm_handshake_inherits_effective_root_service_tier(
             });
         })
         .with_config(move |config| {
+            config.multi_agent_v2.expose_spawn_agent_service_tier = different_root_tier.is_some();
             for feature in [Feature::Collab, Feature::MultiAgentV2] {
                 config.features.enable(feature).expect("spawn feature");
             }
@@ -128,7 +138,7 @@ async fn spawned_agent_prewarm_handshake_inherits_effective_root_service_tier(
                 .features
                 .set_enabled(Feature::UltrafastMode, ultrafast_mode_enabled)
                 .expect("configure Ultra Fast mode");
-            config.service_tier = Some(tier.to_string());
+            config.service_tier = Some(root_tier.to_string());
         })
         .build_with_websocket_server(&server)
         .await?;
@@ -145,7 +155,7 @@ async fn spawned_agent_prewarm_handshake_inherits_effective_root_service_tier(
                 text_elements: Vec::new(),
             }])
             .with_thread_settings(ThreadSettingsOverrides {
-                service_tier: Some(Some(tier.to_string())),
+                service_tier: Some(Some(root_tier.to_string())),
                 ..Default::default()
             }),
         )
@@ -179,6 +189,16 @@ async fn spawned_agent_prewarm_handshake_inherits_effective_root_service_tier(
     assert_eq!(child_warmup["generate"], false);
     assert_eq!(
         child_warmup["service_tier"].as_str(),
+        tier_enabled.then_some(tier)
+    );
+    let child_request = tokio::time::timeout(
+        Duration::from_secs(5),
+        server.wait_for_request(/*connection_index*/ 1, /*request_index*/ 1),
+    )
+    .await?
+    .body_json();
+    assert_eq!(
+        child_request["service_tier"].as_str(),
         tier_enabled.then_some(tier)
     );
     assert_eq!(server.handshakes().len(), 2);
@@ -564,6 +584,10 @@ async fn detached_host_child_inherits_root_service_tier_at_prewarm_and_each_step
 
     let mut options = test.start_thread_options().await;
     options.session_source = Some(SessionSource::Custom("host".into()));
+    options
+        .config
+        .features
+        .enable(Feature::StepModelSwitching)?;
     options.config.service_tier = None;
     options.dynamic_tools = vec![DynamicToolSpec::Function(DynamicToolFunctionSpec {
         name: "hold_turn".into(),
@@ -617,7 +641,11 @@ async fn detached_host_child_inherits_root_service_tier_at_prewarm_and_each_step
         "{error:?}"
     );
 
-    child.thread.start_or_steer_turn(request).await?;
+    let TurnInputSubmission::Started { turn_id, .. } =
+        child.thread.start_or_steer_turn(request).await?
+    else {
+        anyhow::bail!("expected a new child turn");
+    };
     wait_for_event(
         &child.thread,
         |event| matches!(event, EventMsg::DynamicToolCallRequest(call) if call.call_id == "hold"),
@@ -637,6 +665,19 @@ async fn detached_host_child_inherits_root_service_tier_at_prewarm_and_each_step
     // The root has its acknowledgment. The child observes the change after host propagation.
     assert_eq!(tier.current().await.as_deref(), Some("priority"));
     tier.value.send_replace(accepted_tier);
+    let (reply, outcome) = oneshot::channel();
+    child
+        .thread
+        .submit(Op::TurnSettings {
+            turn_id,
+            update: TurnSettingsUpdate {
+                service_tier: Some(Some("default".into())),
+                ..Default::default()
+            },
+            reply,
+        })
+        .await?;
+    let outcome = outcome.await?;
     child
         .thread
         .submit(Op::DynamicToolResponse {
@@ -659,6 +700,10 @@ async fn detached_host_child_inherits_root_service_tier_at_prewarm_and_each_step
             second.body_json()["service_tier"].clone(),
         ],
         [json!("priority"), json!("flex")]
+    );
+    assert!(
+        matches!(&outcome, TurnSettingsUpdateOutcome::Rejected { reason } if reason.contains("shared service tier")),
+        "{outcome:?}"
     );
     child.thread.shutdown_and_wait().await?;
     root.thread.shutdown_and_wait().await?;

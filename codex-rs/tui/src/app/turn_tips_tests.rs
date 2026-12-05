@@ -4,6 +4,7 @@ use super::*;
 use crate::app::owned_transcript::tests::attach_thread;
 use crate::app::owned_transcript::tests::buffer_text;
 use crate::app::owned_transcript::tests::user_cell;
+use crate::clipboard_copy::worker::PasteSource;
 use chrono::Timelike;
 use codex_config::types::CopyOnSelect;
 use crossterm::event::MouseButton::Left;
@@ -185,6 +186,7 @@ async fn turn_tip_placements_and_completion_barrier() -> Result<()> {
                     )?);
                     app.render_owned_transcript(&mut tui, size)?;
                 }
+                assert_eq!(tui.clipboard.copied_text(PasteSource::Clipboard), "/help");
                 let mut selection = app.chat_widget.rendered_selection.borrow_mut();
                 let crate::rendered_selection::RenderedSelection { view, cells, .. } =
                     &mut *selection;
@@ -400,6 +402,7 @@ async fn working_tip_stays_put_through_mouse_selection() -> Result<()> {
         let crate::rendered_selection::RenderedSelection { view, cells, .. } = &mut *selection;
         assert_eq!(view.selected_text(cells), Some("/help".into()));
     }
+    assert_eq!(tui.clipboard.copied_text(PasteSource::Clipboard), "/help");
     insta::assert_snapshot!(
         "working_tip_selected",
         crate::chatwidget::tests::helpers::normalize_working_snapshot(buffer_text(

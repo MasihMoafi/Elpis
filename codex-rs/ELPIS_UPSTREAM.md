@@ -6,9 +6,9 @@ kept here and in the root [NOTICE](../NOTICE).
 
 | | |
 | --- | --- |
-| Upstream | `openai/codex` tag `rust-v0.172.0`, commit `3d86e43b075adeba2193ec5c22ac92f55afd82e6` |
-| Unmodified copy | Elpis commit `078bd9450` on `vendor/codex-rust-v0.172.0` |
-| Earlier bases | `2e1607ee`, then rust-v0.158.0, v0.159.3, v0.160.0 and v0.162.0 |
+| Upstream | `openai/codex` tag `rust-v0.174.0`, commit `2d42293d1d32079068f1e4ed8aa70fdbf146ec01` |
+| Unmodified copy | Elpis commit `1015bc333` on `vendor/codex-rust-v0.174.0` |
+| Earlier bases | `078bd9450` (rust-v0.172.0), `2e1607ee`, then rust-v0.158.0, v0.159.3, v0.160.0 and v0.162.0 |
 
 A move to a newer release vendors it unmodified on its own branch, integrates it, and updates this table
 ([docs/GUIDE.md](../docs/GUIDE.md) describes the vendor-and-carry strategy).
@@ -19,7 +19,7 @@ A move to a newer release vendors it unmodified on its own branch, integrates it
 - Elpis-owned files inside upstream crates: those with `elpis` in the name,
   mostly in `tui/`, `core/`, `app-server/`, `app-server-protocol/` and `cli/`
   (`git ls-files codex-rs | rg -i elpis`).
-- The full Elpis delta is `git diff 078bd9450 -- codex-rs`.
+- The full Elpis delta is `git diff 1015bc333 -- codex-rs`.
 
 ## Generated files
 

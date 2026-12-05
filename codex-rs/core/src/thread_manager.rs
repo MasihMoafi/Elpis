@@ -35,6 +35,7 @@ use crate::exec_policy::ExecPolicyManager;
 use crate::exec_policy::InheritedExecPolicy;
 use crate::mcp::McpManager;
 use crate::rollout::truncation;
+use crate::session::ChildServiceTier;
 use crate::session::ForkPersistence;
 use crate::session::GitEnrichmentPolicy;
 use crate::session::INITIAL_SUBMIT_ID;
@@ -45,13 +46,10 @@ use crate::session::session::Session;
 use crate::session::startup::SessionStartup;
 use crate::session::startup::SessionStartupGuard;
 use crate::tasks::InterruptedTurnHistoryMarker;
-use crate::tasks::interrupted_turn_history_marker;
 use crate::thread_startup_metadata::ThreadStartupMetadata;
 use codex_agent_graph_store::AgentGraphStore;
 use codex_agent_graph_store::LocalAgentGraphStore;
 use codex_analytics::AnalyticsEventsClient;
-use codex_app_server_protocol::ThreadHistoryBuilder;
-use codex_app_server_protocol::TurnStatus;
 use codex_attachment_store::AttachmentStore;
 use codex_attachment_store::InlineAttachmentStore;
 use codex_code_mode::CodeModeSessionProvider;
@@ -79,6 +77,7 @@ use codex_login::AuthManager;
 use codex_login::CodexAuth;
 use codex_login::default_client::CODEX_INTERNAL_ORIGINATOR_OVERRIDE_ENV_VAR;
 use codex_login::default_client::originator;
+use codex_mcp::ParentMcpBindings;
 use codex_model_provider::ModelCatalogFactory;
 use codex_model_provider::ProviderAuthContext;
 use codex_model_provider_info::ModelProviderInfo;
@@ -102,14 +101,13 @@ use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSource;
-use codex_protocol::protocol::TurnAbortReason;
-use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnEnvironmentRequest;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::protocol::W3cTraceContext;
 use codex_rollout::state_db::StateDbHandle;
 use codex_runtime_agent_instance::RuntimeAuthManager;
 use codex_skills_extension::HostSkillsService;
+use codex_thread_store::InheritedHistoryVisibility;
 use codex_thread_store::LoadThreadHistoryParams;
 use codex_thread_store::LocalThreadStore;
 use codex_thread_store::LocalThreadStoreConfig;
@@ -121,6 +119,7 @@ use codex_thread_store::StoredModelContext;
 use codex_thread_store::StoredThread;
 use codex_thread_store::ThreadMetadataPatch;
 use codex_thread_store::ThreadStore;
+use codex_thread_store::ThreadStoreCreatePreparation;
 use codex_thread_store::ThreadStoreError;
 use codex_thread_store::ThreadStoreResumePreparation;
 use codex_thread_store::UpdateThreadMetadataParams;
@@ -314,6 +313,7 @@ pub enum McpRefreshReason {
     RemotePluginUninstalled,
     RuntimeAuthChanged,
     SelectedCapabilityRootsChanged,
+    ServerStartupFailed,
     SessionMcpInputsChanged,
     SessionPermissionsGranted,
     SkillMcpDependenciesAdded,
@@ -357,6 +357,8 @@ pub enum PromptCacheKey {
 }
 
 pub struct StartThreadOptions {
+    /// Tool version captured by a host preparing a child on another runtime.
+    pub inherited_multi_agent_version: Option<MultiAgentVersion>,
     pub config: Config,
     /// Opt out of root enrollment unless managed policy requires propagation.
     pub prevent_daybreak_program_propagation_enrollment: bool,
@@ -379,6 +381,8 @@ pub struct StartThreadOptions {
     pub thread_instructions_provider: Option<Arc<dyn ThreadInstructionsProvider>>,
     pub allow_provider_model_fallback: bool,
     pub initial_history: InitialHistory,
+    /// Store-owned state prepared before creating this thread.
+    pub create_preparation: Option<ThreadStoreCreatePreparation>,
     /// Store-owned state prepared while loading the resumed history.
     pub resume_preparation: Option<ThreadStoreResumePreparation>,
     /// Parent captured for `start_thread`, including a parent not in the live registry.
@@ -465,6 +469,8 @@ impl StartThreadOptions {
             thread_instructions_provider: None,
             allow_provider_model_fallback: false,
             initial_history: InitialHistory::New,
+            inherited_multi_agent_version: None,
+            create_preparation: None,
             resume_preparation: None,
             internal_parent: None,
             history_mode: None,
@@ -511,6 +517,7 @@ struct PreparedChildOrigin {
 }
 
 struct ThreadSpawnRequest {
+    child_service_tier: Option<ChildServiceTier>,
     ready_notification: ThreadReadyNotification,
     startup: Option<Arc<crate::session::startup::SessionStartup>>,
     options: StartThreadOptions,
@@ -535,6 +542,7 @@ impl ThreadSpawnRequest {
         agent_control: impl Into<AgentControlInit>,
     ) -> Self {
         Self {
+            child_service_tier: None,
             ready_notification: ThreadReadyNotification::Emit,
             startup: None,
             options,
@@ -781,6 +789,15 @@ impl ThreadManager {
             unreachable!("Guardian policy loader must be set before the thread manager is shared");
         };
         state.guardian_policy_loader = Some(loader);
+        self
+    }
+
+    /// Attach launcher endpoints before sharing the manager. Isolated sessions use their own manager.
+    pub fn with_parent_mcp_bindings(mut self, bindings: ParentMcpBindings) -> Self {
+        let Some(state) = Arc::get_mut(&mut self.state) else {
+            unreachable!("MCP bindings must be set before the thread manager is shared");
+        };
+        Arc::make_mut(&mut state.mcp_manager).parent_bindings = bindings;
         self
     }
 
@@ -1161,8 +1178,9 @@ impl ThreadManager {
     /// Select the app-server catalog using the same owner as thread requests.
     pub fn models_manager_for_config(&self, config: &Config) -> SharedModelsManager {
         self.state.model_catalog.for_config(
-            config,
+            &config.model_provider,
             config.model_catalog.as_ref(),
+            config.features.enabled(Feature::ApiKeyModelDiscovery),
             self.catalog_auth_context(config),
             /*same_owner*/ true,
         )
@@ -1183,17 +1201,8 @@ impl ThreadManager {
     }
 
     fn catalog_auth_context(&self, config: &Config) -> ProviderAuthContext {
-        let credentials = self.auth_manager();
-        let runtime = crate::runtime_auth::runtime_for_config(
-            &self.state.runtime_auth,
-            config,
-            Arc::clone(&credentials),
-            &self.state.installation_id,
-        );
-        ProviderAuthContext {
-            credentials,
-            runtime_auth: runtime.map(|runtime| (runtime, config.runtime_auth_mode)),
-        }
+        self.state
+            .thread_provider_auth(config, &self.state.auth_manager, &self.state.runtime_auth)
     }
 
     /// Resolves the model before starting or cold-resuming a thread with this manager's credentials.
@@ -1224,8 +1233,7 @@ impl ThreadManager {
             .state
             .models_for_thread(
                 &options.config,
-                &self.state.auth_manager,
-                &self.state.runtime_auth,
+                &self.catalog_auth_context(&options.config),
                 &originator,
                 &source,
             )
@@ -1953,6 +1961,7 @@ impl ThreadManager {
         &self,
         options: StartThreadOptions,
         prepared: PreparedFork,
+        inherited_history_visibility: InheritedHistoryVisibility,
     ) -> CodexResult<NewThread> {
         let history = InitialHistory::Resumed(ResumedHistory {
             history_revision: None,
@@ -1963,6 +1972,7 @@ impl ThreadManager {
         let fork_persistence = ForkPersistence::Referenced {
             history_base: prepared.history_base,
             inherited_item_count: prepared.model_context.len(),
+            inherited_history_visibility,
         };
         let result = self
             .fork_thread_with_initial_history(
@@ -2094,27 +2104,44 @@ impl ThreadManagerState {
     async fn models_for_thread(
         &self,
         config: &Config,
-        auth_manager: &Arc<AuthManager>,
-        runtime_auth: &crate::runtime_auth::RuntimeAuthSlot,
+        provider_auth: &ProviderAuthContext,
         originator: &str,
         session_source: &SessionSource,
     ) -> SharedModelsManager {
+        let manager = self.model_catalog.for_thread(
+            &config.model_provider,
+            config.model_catalog.as_ref(),
+            config.features.enabled(Feature::ApiKeyModelDiscovery),
+            provider_auth.clone(),
+            Arc::ptr_eq(&provider_auth.credentials, &self.auth_manager),
+            originator,
+        );
+        if session_source.is_non_root_agent() {
+            // The final provider/auth/originator catalog may be new even when the base
+            // manager was reused. Preserve loaded snapshots, including unsaved updates.
+            manager
+                .ensure_initialized(config.http_client_factory())
+                .await;
+        }
+        manager
+    }
+
+    fn thread_provider_auth(
+        &self,
+        config: &Config,
+        auth_manager: &Arc<AuthManager>,
+        runtime_auth: &crate::runtime_auth::RuntimeAuthSlot,
+    ) -> ProviderAuthContext {
         let runtime = crate::runtime_auth::runtime_for_config(
             runtime_auth,
             config,
             Arc::clone(auth_manager),
             &self.installation_id,
         );
-        self.model_catalog
-            .for_thread(
-                config,
-                Arc::clone(auth_manager),
-                runtime,
-                Arc::ptr_eq(auth_manager, &self.auth_manager),
-                originator,
-                session_source,
-            )
-            .await
+        ProviderAuthContext {
+            credentials: Arc::clone(auth_manager),
+            runtime_auth: runtime.map(|runtime| (runtime, config.runtime_auth_mode)),
+        }
     }
 
     pub(crate) fn shared_thread_instructions_provider(
@@ -2308,17 +2335,15 @@ impl ThreadManagerState {
         forked_from_thread_id: Option<ThreadId>,
         config: &Config,
     ) -> MultiAgentVersion {
-        if let Some(multi_agent_version) = config.multi_agent_version_override() {
-            return multi_agent_version;
-        }
-        self.initial_multi_agent_version_for_spawn(
-            initial_history,
-            session_source,
-            parent_thread_id,
-            forked_from_thread_id,
-        )
-        .await
-        .unwrap_or_else(|| config.multi_agent_version_from_features())
+        let inherited = self
+            .initial_multi_agent_version_for_spawn(
+                initial_history,
+                session_source,
+                parent_thread_id,
+                forked_from_thread_id,
+            )
+            .await;
+        config.multi_agent_version_for_model(inherited)
     }
 
     async fn initial_multi_agent_version_for_spawn(
@@ -2460,6 +2485,7 @@ impl ThreadManagerState {
         agent_control: LocalAgentControl,
         parent_thread_id: Option<ThreadId>,
         inherited_exec_policy: Option<Arc<crate::exec_policy::ExecPolicyManager>>,
+        spawn_service_tier: Option<String>,
     ) -> CodexResult<NewThread> {
         (options.client_mcp_extensions, options.prompt_cache_key) =
             self.inherited_child_settings(parent_thread_id).await;
@@ -2469,6 +2495,7 @@ impl ThreadManagerState {
         request.inherited_runtime_auth = Some(runtime_auth);
         request.parent_thread_id = parent_thread_id;
         request.inherited_exec_policy = inherited_exec_policy;
+        request.child_service_tier = spawn_service_tier.map(ChildServiceTier::Requested);
         if forked {
             request.forked_from_thread_id = parent_thread_id;
             request.fork_persistence = ForkPersistence::CopiedDeferred;
@@ -2507,6 +2534,9 @@ impl ThreadManagerState {
         };
         request.inherited_instructions = Some(inheritance.instructions);
         request.inherited_exec_policy = inheritance.exec_policy;
+        request.child_service_tier = inheritance
+            .spawn_service_tier
+            .map(ChildServiceTier::Requested);
         request.prepared_child = Some(PreparedChildOrigin {
             history_initialization,
             originator: inheritance.originator,
@@ -2556,6 +2586,7 @@ impl ThreadManagerState {
         let mut request =
             ThreadSpawnRequest::new(options, Arc::clone(&self.auth_manager), agent_control);
         request.parent_thread_id = parent_thread_id;
+        request.child_service_tier = Some(ChildServiceTier::Reload);
         request.inherited_environments = inherited_environments;
         request.inherited_instructions = inherited_instructions;
         request.inherited_exec_policy = inherited_exec_policy;
@@ -2640,6 +2671,7 @@ impl ThreadManagerState {
         let startup_guard =
             owns_startup.then(|| SessionStartupGuard::new(Arc::clone(&startup_state)));
         let ThreadSpawnRequest {
+            child_service_tier,
             ready_notification,
             startup,
             options,
@@ -2674,6 +2706,7 @@ impl ThreadManagerState {
             HistoryInitialization::from_history(&options.initial_history)
         };
         let StartThreadOptions {
+            inherited_multi_agent_version,
             mut config,
             prevent_daybreak_program_propagation_enrollment,
             request_country,
@@ -2681,6 +2714,7 @@ impl ThreadManagerState {
             thread_instructions_provider,
             allow_provider_model_fallback,
             initial_history,
+            create_preparation,
             resume_preparation,
             internal_parent: _,
             history_mode,
@@ -2709,8 +2743,30 @@ impl ThreadManagerState {
                 "thread store resume preparation requires a persisted resumed thread".to_string(),
             ));
         }
+        if create_preparation.is_some()
+            && (config.ephemeral
+                || !matches!(
+                    &initial_history,
+                    InitialHistory::New | InitialHistory::Cleared | InitialHistory::Forked(_)
+                ))
+        {
+            return Err(CodexErr::InvalidRequest(
+                "thread store create preparation requires a persisted new thread".to_string(),
+            ));
+        }
         let inherited_environments = captured_environments.or(inherited_environments);
         let session_source = session_source.unwrap_or_else(|| self.session_source.clone());
+        if let Some(parent_id) = parent_thread_id
+            && thread_extension_init
+                .get::<crate::UsageAttributionPolicy>()
+                .is_none()
+            && let Some(parent) = self.threads.read().await.get(&parent_id)
+            && let Some(policy) = parent
+                .thread_extension_data()
+                .get::<crate::UsageAttributionPolicy>()
+        {
+            thread_extension_init.insert(*policy);
+        }
         if thread_extension_init.get::<InheritedSessionId>().is_some()
             && (session_source.is_non_root_agent()
                 || !matches!(
@@ -2855,7 +2911,9 @@ impl ThreadManagerState {
         };
         // Both resume entry points must restore identities before children can be loaded lazily.
         if let InitialHistory::Resumed(resumed) = &initial_history
-            && initial_history.get_multi_agent_version() == Some(MultiAgentVersion::V2)
+            && initial_history
+                .get_multi_agent_version()
+                .is_some_and(MultiAgentVersion::uses_v2_runtime)
             && !session_source.is_non_root_agent()
             && let AgentControlInit::Local(control) = &agent_control
         {
@@ -2886,8 +2944,8 @@ impl ThreadManagerState {
         }
         let (exec_policy, multi_agent_version) = match isolation {
             SessionIsolation::Isolated => (None, Some(MultiAgentVersion::Disabled)),
-            SessionIsolation::Inherit if prepared_child.is_some() => {
-                (inherited_exec_policy, Some(MultiAgentVersion::V2))
+            SessionIsolation::Inherit if inherited_multi_agent_version.is_some() => {
+                (inherited_exec_policy, inherited_multi_agent_version)
             }
             SessionIsolation::Inherit => (
                 inherited_exec_policy,
@@ -3025,6 +3083,18 @@ impl ThreadManagerState {
         } else {
             Arc::new(mcp_manager.for_plugins_manager(Arc::clone(&plugins_manager)))
         };
+        let inherited_guardian =
+            thread_extension_init.get::<crate::guardian::GuardianReviewerInference>();
+        if inherited_guardian.is_some()
+            && !matches!(
+                &session_source,
+                SessionSource::Internal(InternalSessionSource::Guardian)
+            )
+        {
+            return Err(CodexErr::InvalidRequest(
+                "a shared Guardian catalog requires an internal Guardian reviewer".to_string(),
+            ));
+        }
         let models_manager = tokio::select! {
             biased;
             _ = agent_control.runtime().shutdown.cancelled() => {
@@ -3033,17 +3103,53 @@ impl ThreadManagerState {
                 }
                 return Err(CodexErr::TurnAborted);
             }
-            manager = self.models_for_thread(
-                &config,
-                &auth_manager,
-                &runtime_auth,
-                &startup_context.originator,
-                &session_source,
-            ) => manager,
+            manager = async {
+                let provider_auth = self.thread_provider_auth(&config, &auth_manager, &runtime_auth);
+                if let Some(guardian_provider) = &config.guardian_model_provider {
+                    let provider = provider_auth.model_provider(guardian_provider.info.clone());
+                    // A trusted provider catalog must not read snapshots from the Actor's cache.
+                    let mut settings = codex_models_manager::manager::ModelCatalogSettings::default();
+                    settings.skip_bundled_seed = guardian_provider.info.model_catalog_url.is_some();
+                    settings.api_key_model_discovery_default = config
+                        .config_layer_stack
+                        .requirements_toml()
+                        .feature_requirements
+                        .as_ref()
+                        .and_then(|requirements| requirements.entries.get(Feature::ApiKeyModelDiscovery.key()))
+                        .copied()
+                        .unwrap_or(true);
+                    let guardian_catalog = provider.models_manager_with_settings(
+                        /*config_model_catalog*/ None,
+                        settings,
+                    );
+                    let guardian_catalog = guardian_catalog
+                        .for_originator(&startup_context.originator)
+                        .unwrap_or(guardian_catalog);
+                    thread_extension_init.insert(crate::guardian::GuardianInferenceContext::resolve(
+                        &config,
+                        guardian_provider,
+                        provider_auth.clone(),
+                        provider,
+                        guardian_catalog,
+                    ));
+                }
+                if let Some(inference) = inherited_guardian {
+                    Arc::clone(&inference.0.models_manager)
+                } else {
+                    self.models_for_thread(
+                        &config,
+                        &provider_auth,
+                        &startup_context.originator,
+                        &session_source,
+                    )
+                    .await
+                }
+            } => manager,
         };
         let registered = Arc::new(AtomicBool::new(false));
         thread_extension_init.insert(ThreadRegistrationReceipt(Arc::clone(&registered)));
         let spawn_result = Session::spawn(SessionSpawnArgs {
+            child_service_tier,
             attached_thread,
             startup,
             config,
@@ -3063,6 +3169,7 @@ impl ThreadManagerState {
             code_mode_session_provider: Arc::clone(&self.code_mode_session_provider),
             extensions,
             conversation_history: initial_history,
+            create_preparation,
             resume_preparation,
             history_initialization: startup_context.history_initialization,
             disabled_plugin_ids,
@@ -3338,200 +3445,42 @@ fn thread_store_metadata_update_error(thread_id: ThreadId, err: ThreadStoreError
     }
 }
 
-/// Return a fork snapshot cut strictly before the nth user message (0-based).
-///
-/// Out-of-range values keep the full committed history at a turn boundary, but
-/// when the source thread is currently mid-turn they fall back to cutting
-/// before the active turn's opening boundary so the fork omits the unfinished
-/// suffix entirely.
-fn truncate_before_nth_user_message(
-    history: InitialHistory,
-    n: usize,
-    snapshot_state: &SnapshotTurnState,
-) -> InitialHistory {
-    let mut items = match history {
-        InitialHistory::New | InitialHistory::Cleared => Vec::new(),
-        InitialHistory::Resumed(resumed) => Arc::unwrap_or_clone(resumed.history),
-        InitialHistory::Forked(items) => items,
-    };
-    let user_positions = truncation::user_message_positions_in_rollout(&items);
-    let rolled = if snapshot_state.ends_mid_turn && n >= user_positions.len() {
-        if let Some(cut_idx) = snapshot_state
-            .active_turn_start_index
-            .or_else(|| user_positions.last().copied())
-        {
-            items.truncate(cut_idx);
-            items
-        } else {
-            items
-        }
-    } else {
-        truncation::truncate_rollout_before_nth_user_message_from_start(items, n)
-    };
-
-    if rolled.is_empty() {
-        InitialHistory::New
-    } else {
-        InitialHistory::Forked(rolled)
-    }
-}
-
-#[derive(Debug, Eq, PartialEq)]
-struct SnapshotTurnState {
-    ends_mid_turn: bool,
-    active_turn_id: Option<String>,
-    active_turn_started_at: Option<i64>,
-    active_turn_root_id: Option<String>,
-    active_turn_start_index: Option<usize>,
-}
-
-fn snapshot_turn_state(history: &InitialHistory) -> SnapshotTurnState {
-    let rollout_items = history.get_rollout_items();
-    let mut builder = ThreadHistoryBuilder::new();
-    for item in rollout_items {
-        builder.handle_rollout_item(item);
-    }
-    let active_turn_id = builder.active_turn_id_if_explicit();
-    if builder.has_active_turn() && active_turn_id.is_some() {
-        let active_turn_snapshot = builder.active_turn_snapshot();
-        if active_turn_snapshot
-            .as_ref()
-            .is_some_and(|turn| turn.status != TurnStatus::InProgress)
-        {
-            return SnapshotTurnState {
-                ends_mid_turn: false,
-                active_turn_id: None,
-                active_turn_started_at: None,
-                active_turn_root_id: None,
-                active_turn_start_index: None,
-            };
-        }
-
-        return SnapshotTurnState {
-            ends_mid_turn: true,
-            active_turn_id,
-            active_turn_started_at: active_turn_snapshot
-                .as_ref()
-                .and_then(|turn| turn.started_at),
-            active_turn_root_id: active_turn_snapshot.and_then(|turn| turn.root_turn_id),
-            active_turn_start_index: builder.active_turn_start_index(),
-        };
-    }
-
-    let Some(last_user_position) = truncation::user_message_positions_in_rollout(rollout_items)
-        .last()
-        .copied()
-    else {
-        return SnapshotTurnState {
-            ends_mid_turn: false,
-            active_turn_id: None,
-            active_turn_started_at: None,
-            active_turn_root_id: None,
-            active_turn_start_index: None,
-        };
-    };
-
-    // Synthetic fork/resume histories can contain user/assistant response items
-    // without explicit turn lifecycle events. If the persisted snapshot has no
-    // terminating boundary after its last user message, treat it as mid-turn.
-    SnapshotTurnState {
-        ends_mid_turn: !rollout_items[last_user_position + 1..].iter().any(|item| {
-            matches!(
-                item,
-                RolloutItem::EventMsg(EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_))
-            )
-        }),
-        active_turn_id: None,
-        active_turn_started_at: None,
-        active_turn_root_id: None,
-        active_turn_start_index: None,
-    }
-}
-
-pub(crate) fn fork_history_from_snapshot(
+fn fork_history_from_snapshot(
     snapshot: ForkSnapshot,
     history: InitialHistory,
     interrupted_marker: InterruptedTurnHistoryMarker,
 ) -> InitialHistory {
-    let snapshot_state = snapshot_turn_state(&history);
+    // Finish replay on the borrowed source before cloning any shared rollout records.
+    let source = history.get_rollout_items();
     match snapshot {
-        ForkSnapshot::TruncateBeforeNthUserMessage(nth_user_message) => {
-            truncate_before_nth_user_message(history, nth_user_message, &snapshot_state)
+        ForkSnapshot::TruncateBeforeNthUserMessage(n) => {
+            let len = truncation::fork_prefix_len(source, n);
+            if len == 0 {
+                return InitialHistory::New;
+            }
+            let mut items = into_fork_items(history);
+            items.truncate(len);
+            InitialHistory::Forked(items)
         }
         ForkSnapshot::Interrupted => {
-            let history = match history {
-                InitialHistory::New => InitialHistory::New,
-                InitialHistory::Cleared => InitialHistory::Cleared,
-                InitialHistory::Forked(history) => InitialHistory::Forked(history),
-                InitialHistory::Resumed(resumed) => {
-                    InitialHistory::Forked(Arc::unwrap_or_clone(resumed.history))
-                }
-            };
-            if snapshot_state.ends_mid_turn {
-                append_interrupted_boundary(
-                    history,
-                    snapshot_state.active_turn_id,
-                    snapshot_state.active_turn_root_id,
-                    snapshot_state.active_turn_started_at,
-                    interrupted_marker,
-                )
-            } else {
-                history
+            if matches!(history, InitialHistory::New | InitialHistory::Cleared) {
+                return history;
             }
+            let turn = truncation::unfinished_turn(source);
+            let mut items = into_fork_items(history);
+            if let Some(turn) = turn {
+                turn.close(&mut items, interrupted_marker);
+            }
+            InitialHistory::Forked(items)
         }
     }
 }
 
-/// Append the same persisted interrupt boundary used by the live interrupt path
-/// to an existing fork snapshot after the source thread has been confirmed to
-/// be mid-turn.
-fn append_interrupted_boundary(
-    history: InitialHistory,
-    turn_id: Option<String>,
-    root_turn_id: Option<String>,
-    started_at: Option<i64>,
-    interrupted_marker: InterruptedTurnHistoryMarker,
-) -> InitialHistory {
-    let aborted_event = RolloutItem::EventMsg(EventMsg::TurnAborted(TurnAbortedEvent {
-        root_turn_id,
-        turn_id,
-        reason: TurnAbortReason::Interrupted,
-        error: None,
-        started_at,
-        completed_at: None,
-        duration_ms: None,
-    }));
-
+fn into_fork_items(history: InitialHistory) -> Vec<RolloutItem> {
     match history {
-        InitialHistory::New | InitialHistory::Cleared => {
-            let mut history = Vec::new();
-            if let Some(marker) =
-                interrupted_turn_history_marker(interrupted_marker, /*cause*/ None)
-            {
-                history.push(RolloutItem::ResponseItem(marker.into()));
-            }
-            history.push(aborted_event);
-            InitialHistory::Forked(history)
-        }
-        InitialHistory::Forked(mut history) => {
-            if let Some(marker) =
-                interrupted_turn_history_marker(interrupted_marker, /*cause*/ None)
-            {
-                history.push(RolloutItem::ResponseItem(marker.into()));
-            }
-            history.push(aborted_event);
-            InitialHistory::Forked(history)
-        }
-        InitialHistory::Resumed(resumed) => {
-            let mut history = Arc::unwrap_or_clone(resumed.history);
-            if let Some(marker) =
-                interrupted_turn_history_marker(interrupted_marker, /*cause*/ None)
-            {
-                history.push(RolloutItem::ResponseItem(marker.into()));
-            }
-            history.push(aborted_event);
-            InitialHistory::Forked(history)
-        }
+        InitialHistory::New | InitialHistory::Cleared => Vec::new(),
+        InitialHistory::Resumed(resumed) => Arc::unwrap_or_clone(resumed.history),
+        InitialHistory::Forked(items) => items,
     }
 }
 

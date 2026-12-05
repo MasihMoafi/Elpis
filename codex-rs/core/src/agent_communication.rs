@@ -5,7 +5,9 @@ use codex_extension_api::ExtensionData;
 use codex_extension_api::MessageLifecycleContributor;
 use codex_extension_api::MessageLifecycleInput;
 use codex_protocol::ThreadId;
+use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::InterAgentCommunication;
+use codex_tool_call_id::ToolCallId;
 use serde::Deserialize;
 use serde::Serialize;
 use std::borrow::Cow;
@@ -46,6 +48,7 @@ impl AgentCommunicationKind {
 pub(crate) struct AgentCommunicationContext {
     pub(crate) kind: AgentCommunicationKind,
     pub(crate) sender_thread_id: ThreadId,
+    pub(crate) source_tool_call_id: Option<ToolCallId>,
 }
 
 impl AgentCommunicationContext {
@@ -53,6 +56,7 @@ impl AgentCommunicationContext {
         Self {
             kind,
             sender_thread_id,
+            source_tool_call_id: None,
         }
     }
 }
@@ -144,6 +148,18 @@ impl PendingAgentMessage {
         }
     }
 
+    pub(crate) fn to_model_input_item(&self) -> ResponseItem {
+        if self
+            .delivery
+            .as_ref()
+            .is_some_and(|delivery| delivery.kind == AgentCommunicationKind::Message)
+        {
+            self.communication.to_model_input_item_as_message()
+        } else {
+            self.communication.to_model_input_item()
+        }
+    }
+
     pub(crate) fn is_terminal_result(&self) -> bool {
         self.delivery
             .as_ref()
@@ -174,19 +190,28 @@ struct MessagePublication {
 
 /// Clones follow one logical delivery through queues and share its consumption state.
 #[derive(Clone)]
-pub(crate) struct MessageDelivery(Arc<Mutex<Option<MessagePublication>>>);
+pub(crate) struct MessageDelivery {
+    kind: AgentCommunicationKind,
+    pub(crate) source_tool_call_id: Option<ToolCallId>,
+    publication: Option<Arc<Mutex<Option<MessagePublication>>>>,
+}
 
 impl MessageDelivery {
     pub(crate) fn publish(
-        sender: ThreadId,
+        context: &AgentCommunicationContext,
         observers: &[Arc<dyn MessageLifecycleContributor>],
         unconfirmed_results: Option<&Arc<AtomicUsize>>,
-    ) -> Option<Self> {
+    ) -> Self {
+        let mut delivery = Self {
+            kind: context.kind,
+            source_tool_call_id: context.source_tool_call_id.clone(),
+            publication: None,
+        };
         if observers.is_empty() && unconfirmed_results.is_none() {
-            return None;
+            return delivery;
         }
         let input = MessageLifecycleInput {
-            sender,
+            sender: context.sender_thread_id,
             data: ExtensionData::new(uuid::Uuid::now_v7().to_string()),
         };
         for observer in observers {
@@ -201,21 +226,25 @@ impl MessageDelivery {
             observers: observers.into(),
             result_write,
         };
-        Some(Self(Arc::new(Mutex::new(Some(publication)))))
+        delivery.publication = Some(Arc::new(Mutex::new(Some(publication))));
+        delivery
     }
 
     pub(crate) fn awaits_result_write(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .is_some_and(|publication| publication.result_write.is_some())
+        self.publication.as_ref().is_some_and(|publication| {
+            publication
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|publication| publication.result_write.is_some())
+        })
     }
 
     /// The first consumer owns both the publication hooks and the write receipt.
     pub(crate) fn consumed(&self, recipient: ThreadId) -> Option<ResultWrite> {
         let publication = self
-            .0
+            .publication
+            .as_ref()?
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()?;

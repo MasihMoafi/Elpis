@@ -1,4 +1,5 @@
 use codex_protocol::ThreadId;
+use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::realtime::RealtimeItem;
 use codex_rollout::ResponseItemEnvelope;
@@ -110,6 +111,37 @@ impl fmt::Debug for ThreadStoreResumePreparation {
     }
 }
 
+/// Data a [`ThreadStore`] has prepared before Core creates a thread.
+///
+/// Core does not inspect this value. It gives the value back to the store when creating the
+/// thread, allowing the store to reuse work started before Core startup. The value can only be
+/// used once because it may own resources that cannot be copied.
+pub struct ThreadStoreCreatePreparation {
+    state: Box<dyn Any + Send>,
+}
+
+impl ThreadStoreCreatePreparation {
+    pub fn new<T: Any + Send>(state: T) -> Self {
+        Self {
+            state: Box::new(state),
+        }
+    }
+
+    pub fn downcast<T: Any + Send>(self) -> Result<T, Self> {
+        match self.state.downcast::<T>() {
+            Ok(state) => Ok(*state),
+            Err(state) => Err(Self { state }),
+        }
+    }
+}
+
+impl fmt::Debug for ThreadStoreCreatePreparation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ThreadStoreCreatePreparation")
+            .finish_non_exhaustive()
+    }
+}
+
 /// Why thread persistence is being requested.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PersistContext {
@@ -159,10 +191,9 @@ pub trait ThreadStore: Any + Send + Sync {
     /// Return this store as [`Any`] for implementation-owned escape hatches.
     fn as_any(&self) -> &dyn Any;
 
-    /// Returns the authority for session aliases when this backend supports them.
-    fn model_ids(&self) -> Option<std::sync::Arc<dyn codex_state::SessionModelIdStore>> {
-        None
-    }
+    /// Returns the shared store for session aliases. Persistent backends must preserve assignments
+    /// across restarts for the lifetime of the session.
+    fn model_ids(&self) -> ThreadStoreResult<Arc<dyn codex_state::SessionModelIdStore>>;
 
     /// Returns the history mode to use when history does not carry a persisted mode.
     ///
@@ -174,6 +205,22 @@ pub trait ThreadStore: Any + Send + Sync {
 
     /// Creates a new live thread.
     fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()>;
+
+    /// Creates a thread using implementation-owned state prepared before Core startup.
+    ///
+    /// Stores should only override this when they also produce the preparation. Creation and
+    /// failure cleanup guarantees are the same as [`Self::create_thread`].
+    fn create_thread_with_preparation(
+        &self,
+        _params: CreateThreadParams,
+        _preparation: ThreadStoreCreatePreparation,
+    ) -> ThreadStoreFuture<'_, ()> {
+        Box::pin(async {
+            Err(ThreadStoreError::Unsupported {
+                operation: "create_thread_with_preparation",
+            })
+        })
+    }
 
     /// Stages host-owned metadata for a thread ID reserved before Core starts the thread.
     ///
@@ -287,6 +334,33 @@ pub trait ThreadStore: Any + Send + Sync {
         &self,
         params: LoadThreadHistoryParams,
     ) -> ThreadStoreFuture<'_, StoredThreadHistory>;
+
+    /// Returns canonical session metadata; filesystem stores read only the rollout header.
+    fn read_session_meta(
+        &self,
+        params: LoadThreadHistoryParams,
+    ) -> ThreadStoreFuture<'_, SessionMeta> {
+        Box::pin(async move {
+            let thread_id = params.thread_id;
+            let find_meta = |items: Vec<RolloutItem>| {
+                items.into_iter().find_map(|item| match item {
+                    RolloutItem::SessionMeta(meta) if meta.meta.id == thread_id => Some(meta.meta),
+                    _ => None,
+                })
+            };
+            match self.load_latest_model_context(params.clone()).await {
+                Ok(context) => {
+                    if let Some(meta) = find_meta(context.items) {
+                        return Ok(meta);
+                    }
+                }
+                Err(ThreadStoreError::Unsupported { .. }) => {}
+                Err(err) => return Err(err),
+            }
+            find_meta(self.load_history(params).await?.items)
+                .ok_or(ThreadStoreError::ThreadNotFound { thread_id })
+        })
+    }
 
     /// Loads one logical call from authoritative persisted history. Separated-frame stores
     /// must override this method to include their frame table; a lagging projection must fail

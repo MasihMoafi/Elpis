@@ -26,8 +26,40 @@ const FOCUS_PROBE_INPUT: &str = "focus-palette-24527";
 mod external_editor;
 #[path = "gov_cloud_guidance_tests.rs"]
 mod gov_cloud_guidance;
+#[path = "job_control_tests.rs"]
+mod job_control;
 #[path = "tui_mode_picker_tests.rs"]
 mod tui_mode_picker;
+
+#[test]
+fn startup_finishes_when_launcher_restores_blocking_input() -> Result<()> {
+    let repo_root = codex_utils_cargo_bin::repo_root()?;
+    let codex_home = tempfile::tempdir()?;
+    write_test_config(codex_home.path(), &repo_root)?;
+    let mut terminal = PtyCodex::start(&repo_root, codex_home, &[])?;
+
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    while !contains_bytes(&terminal.output, b"\x1b[6n") {
+        terminal.ensure_running()?;
+        ensure!(Instant::now() < deadline, "missing startup cursor query");
+        terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
+    }
+
+    // The launcher shares stdin's file status flags. Answer only the cursor query
+    // so the probe must time out after reading the reply without another keystroke.
+    let fd = terminal.slave.as_raw_fd();
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } == -1 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    terminal.write_input(b"\x1b[1;1R")?;
+    while !terminal.screen_contains("OpenAI Codex") {
+        terminal.ensure_running()?;
+        ensure!(Instant::now() < deadline, "startup hung on blocking input");
+        terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
+    }
+    Ok(())
+}
 
 #[test]
 fn focus_gained_with_unanswered_palette_queries_preserves_immediate_input() -> Result<()> {
@@ -49,6 +81,60 @@ fn focus_gained_with_unanswered_palette_queries_preserves_immediate_input() -> R
     terminal.read_output(Duration::from_millis(/*millis*/ 20))?;
     terminal.write_input(delayed_input.as_bytes())?;
     terminal.wait_for_focus_input(&delayed_input, delayed_focus_started, startup_output_len)?;
+
+    Ok(())
+}
+
+/// Switching away from a settled composer should leave both terminal modes quiet.
+#[test]
+fn idle_focus_loss_does_not_write_to_the_terminal() -> Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let quiet_period = Duration::from_secs(/*secs*/ 1);
+
+    for fullscreen in [false, true] {
+        let codex_home = tempfile::tempdir()?;
+        write_test_config(codex_home.path(), workspace.path())?;
+        let mut args = vec![
+            "--no-daemon",
+            "-c",
+            "tui.animations=false",
+            "-c",
+            "check_for_update_on_startup=false",
+            "-c",
+            "openai_base_url=\"http://127.0.0.1:9/v1\"",
+        ];
+        if !fullscreen {
+            args.push("--no-alt-screen");
+        }
+        let mut terminal = PtyCodex::start(workspace.path(), codex_home, &args)?;
+        terminal.wait_for_startup()?;
+        terminal.wait_for_screen("GPT-5.6-Terra")?;
+        assert_eq!(terminal.parser.screen().alternate_screen(), fullscreen);
+
+        let deadline = Instant::now() + STARTUP_TIMEOUT;
+        let before_focus_loss = loop {
+            let output_len = terminal.output.len();
+            terminal.read_output(quiet_period)?;
+            terminal.ensure_running()?;
+            if terminal.output.len() == output_len {
+                break output_len;
+            }
+            ensure!(Instant::now() < deadline, "startup output did not settle");
+        };
+
+        terminal.write_input(b"\x1b[O")?;
+        terminal.read_output(quiet_period)?;
+        terminal.ensure_running()?;
+        assert_eq!(
+            &terminal.output[before_focus_loss..],
+            b"",
+            "idle focus loss wrote terminal output with fullscreen={fullscreen}"
+        );
+
+        let focus_started = Instant::now();
+        terminal.write_input(format!("\x1b[I{FOCUS_PROBE_INPUT}").as_bytes())?;
+        terminal.wait_for_focus_input(FOCUS_PROBE_INPUT, focus_started, before_focus_loss)?;
+    }
 
     Ok(())
 }
@@ -255,6 +341,11 @@ fn default_owned_screen_entry_paints_before_sync_ends_and_exit_clears_inline_dra
             terminal.screen_contents()
         );
     }
+    terminal.read_output(Duration::ZERO)?;
+    ensure!(
+        !contains_bytes(&terminal.output, b"\x1b[0 q"),
+        "default session reset the host cursor shape"
+    );
     terminal.write_input(b"shell\n")?;
     let mut shell_input = [0; 6];
     terminal.slave.read_exact(&mut shell_input)?;
@@ -291,6 +382,10 @@ fn fullscreen_transcript_can_opt_out_to_terminal_scrollback() -> Result<()> {
             .any(|bytes| bytes == b"\x1b[?1049h"),
         "fullscreen opt-out entered the alternate screen"
     );
+    ensure!(
+        !contains_bytes(&terminal.output, b"\x1b[0 q"),
+        "scrollback composer reset the host cursor shape"
+    );
     Ok(())
 }
 
@@ -299,7 +394,7 @@ pub(super) struct PtyCodex {
     slave: File,
     child: Child,
     parser: vt100::Parser,
-    output: Vec<u8>,
+    pub(super) output: Vec<u8>,
     cursor_answered: bool,
     palette_answered: bool,
     keyboard_answered: bool,
@@ -383,6 +478,7 @@ impl PtyCodex {
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
             .env_remove("STY")
+            .env_remove("VTE_VERSION")
             .env("TERM_PROGRAM", "kitty")
             .env_remove("TERM_PROGRAM_VERSION")
             // Exercise the fixture's login state even on hosts configured with workload identity.
@@ -605,6 +701,38 @@ pub(super) fn write_test_config(codex_home: &Path, repo_root: &Path) -> Result<(
 }
 
 #[test]
+fn ctrl_c_exits_startup_directory_trust() -> Result<()> {
+    let workspace = tempfile::tempdir()?;
+    std::fs::create_dir(workspace.path().join(".git"))?;
+    std::fs::write(workspace.path().join(".git/HEAD"), "ref: refs/heads/main\n")?;
+    let home = tempfile::tempdir()?;
+    write_test_config(home.path(), home.path())?;
+    let config = home.path().join("config.toml");
+    let mut terminal = PtyCodex::start(workspace.path(), home, &["--no-alt-screen"])?;
+    terminal.wait_for_screen("Trust and continue")?;
+    let before = std::fs::read_to_string(&config)?;
+    // Wait for the protected prompt to accept fresh input before sending a single Ctrl+C.
+    while !terminal.screen_contains("› 2.") {
+        terminal.ensure_running()?;
+        terminal.write_input(b"\x1b[B")?;
+        terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
+    }
+    terminal.write_input(b"\x03")?;
+    loop {
+        terminal.read_output(Duration::from_millis(/*millis*/ 50))?;
+        terminal.answer_startup_queries()?;
+        ensure!(!terminal.screen_contains("Agent command center"));
+        if let Some(status) = terminal.child.try_wait()? {
+            ensure!(status.success(), "Codex exited with {status}");
+            terminal.read_output(Duration::ZERO)?;
+            ensure!(!terminal.screen_contains("Folder access"));
+            assert_eq!(std::fs::read_to_string(config)?, before);
+            return Ok(());
+        }
+    }
+}
+
+#[test]
 fn no_daemon_skips_startup_and_discovery() -> Result<()> {
     for running in [false, true] {
         let workspace = tempfile::tempdir()?;
@@ -650,6 +778,28 @@ fn no_daemon_skips_startup_and_discovery() -> Result<()> {
                 .contains("Running without the shared background server")
         );
     }
+    Ok(())
+}
+
+#[test]
+fn resume_shows_loading_until_connection_fails() -> Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let home = tempfile::tempdir_in("/tmp")?;
+    write_test_config(home.path(), workspace.path())?;
+    let socket = home.path().join("server.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket)?;
+    let endpoint = format!("unix://{}", socket.display());
+    let mut terminal = PtyCodex::start_cli(
+        workspace.path(),
+        home,
+        &["resume", "--no-alt-screen", "--remote", &endpoint],
+    )?;
+    terminal.wait_for_screen("Loading sessions…")?;
+    insta::assert_snapshot!(terminal.screen_contents(), @"Loading sessions…");
+    drop(listener);
+    ensure!(!terminal.child.wait()?.success());
+    terminal.wait_for_screen("Error:")?;
+    ensure!(terminal.screen_contents().starts_with("Error:"));
     Ok(())
 }
 

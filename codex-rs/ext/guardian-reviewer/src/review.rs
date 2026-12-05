@@ -12,6 +12,7 @@ use crate::ReviewRequest;
 use codex_analytics::GuardianReviewAnalyticsResult;
 use codex_extension_api::ExtensionFuture;
 use codex_extension_api::SynchronousApprovalReviewer;
+use codex_guardian_context::CachedApprovalContext;
 use codex_protocol::approvals::GuardianReviewReason;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::protocol::CodexErrorInfo;
@@ -26,6 +27,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicI64;
 use std::sync::atomic::Ordering;
 use tokio_util::sync::CancellationToken;
+use tokio_util::sync::DropGuard;
 
 /// Operations bound to one immutable action and its issuing context.
 /// Hosts validate authority, publish supplied events and interrupt only the selected turn;
@@ -42,6 +44,14 @@ pub trait ReviewHost: Clone + Send + Sync + 'static {
     fn servicing_turn(&self) -> impl Future<Output = Option<(String, Arc<ModelInfo>)>> + Send;
     /// Returns the owning turn and optional target item after validating the action.
     fn validate_action(&self) -> Result<(&str, Option<&str>), ReviewDecision>;
+    /// Start a shadow and return a guard that cancels it if the live review is interrupted.
+    fn start_shadow(
+        &self,
+        _approval_id: &str,
+        _reason: GuardianReviewReason,
+    ) -> Option<(DropGuard, crate::CohortSample)> {
+        None
+    }
     /// Prepares evidence and accounting, with a client event only for supported actions.
     fn prepare(
         &self,
@@ -63,11 +73,11 @@ pub trait ReviewHost: Clone + Send + Sync + 'static {
             Option<Self::Evidence>,
         ),
     > + Send;
-    /// Revalidates the original action and history lifetime before using cached approval.
-    fn cached_approval_is_current(
+    /// Returns current evidence only while the original action and history remain valid.
+    fn cached_approval_context(
         &self,
         prepared: &Self::Prepared,
-    ) -> impl Future<Output = bool> + Send;
+    ) -> impl Future<Output = Option<CachedApprovalContext>> + Send;
     fn emit(&self, event: EventMsg) -> impl Future<Output = ()> + Send;
     fn record_evidence(
         &self,
@@ -81,6 +91,136 @@ pub trait ReviewHost: Clone + Send + Sync + 'static {
         warning: EventMsg,
         error: ErrorEvent,
     ) -> impl Future<Output = ()> + Send;
+}
+
+/// Cancel the shadow if the pending live review is interrupted or dropped.
+/// Once the live outcome is ready, let the shadow finish independently.
+async fn run_with_pending_shadow<F: Future>(
+    live: F,
+    cancellation: &CancellationToken,
+    guard: Option<DropGuard>,
+) -> F::Output {
+    tokio::pin!(live);
+    let Some(guard) = guard else {
+        return live.await;
+    };
+    let Some(result) = cancellation.run_until_cancelled(&mut live).await else {
+        drop(guard);
+        return live.await; // Finish the same live review's cleanup.
+    };
+    // The outcome and cancellation can become ready in the same poll.
+    if !cancellation.is_cancelled() {
+        guard.disarm();
+    }
+    result
+}
+
+struct EvaluatedReview<H: ReviewHost> {
+    prepared: Arc<H::Prepared>,
+    report: ReviewReport,
+    outcome: GuardianReviewOutcome,
+    analytics: GuardianReviewAnalyticsResult,
+    evidence: Option<H::Evidence>,
+}
+
+impl<H: ReviewHost> ReviewRequest<'_, H> {
+    async fn evaluate(
+        &self,
+        reason: GuardianReviewReason,
+        async_approval: Option<ExtensionFuture<'_, CachedApprovalContext>>,
+        deadline: ReviewDeadline,
+    ) -> Result<EvaluatedReview<H>, ReviewDecision> {
+        let host_deadline = self.host_deadline;
+        let (prepared, report) = self
+            .host
+            .prepare(self.approval_id, reason, deadline, &self.cancellation)
+            .await?;
+        if let Some(event) = report.started_event() {
+            self.host.emit(EventMsg::GuardianAssessment(event)).await;
+        }
+        let prepared = Arc::new(prepared);
+        let cancellation = self.cancellation.child_token();
+        let attempts = Arc::new(AtomicI64::new(/*v*/ 0));
+        let mut review = Box::pin({
+            let host = self.host.clone();
+            let prepared = Arc::clone(&prepared);
+            let cancellation = cancellation.clone();
+            let attempts = Arc::clone(&attempts);
+            let telemetry = self.telemetry.clone();
+            async move {
+                crate::run_with_retry(
+                    GuardianReviewSessionLimits {
+                        max_attempts: crate::MAX_REVIEW_ATTEMPTS,
+                        deadline,
+                    },
+                    Some(&cancellation),
+                    Some(&telemetry),
+                    |deadline| {
+                        attempts.fetch_add(/*val*/ 1, Ordering::Relaxed);
+                        // A cached approval can cancel and move the attempt to a cleanup task.
+                        crate::with_root_evidence_limits(
+                            host_deadline,
+                            &cancellation,
+                            host.attempt(&prepared, deadline, &cancellation),
+                        )
+                    },
+                )
+                .await
+            }
+        });
+        let (outcome, analytics, evidence) = if let Some(async_approval) = async_approval {
+            tokio::select! {
+                biased;
+                result = &mut review => result,
+                scored = async_approval => {
+                    cancellation.cancel();
+                    let analytics = if let Some(runtime) = self.thread_store.get::<crate::ReviewerTasks>() {
+                        // Keep driving the same attempt: its pool reservation stays held
+                        // until it drains, and parent shutdown joins the tracked cleanup.
+                        runtime.tasks.spawn(async move { let _ = review.await; });
+                        // Final session and usage metadata are not available yet.
+                        GuardianReviewAnalyticsResult {
+                            attempt_count: attempts.load(Ordering::Relaxed),
+                            ..GuardianReviewAnalyticsResult::without_session()
+                        }
+                    } else {
+                        // Hosts without a lifetime tracker must finish cleanup here.
+                        let (_, analytics, _) = review.await;
+                        analytics
+                    };
+                    let outcome = if self.host.cached_approval_context(&prepared).await != Some(scored)
+                        || self.cancellation.is_cancelled() {
+                        GuardianReviewOutcome::Error(GuardianReviewError::Cancelled)
+                    } else if deadline.is_elapsed() {
+                        GuardianReviewOutcome::Error(GuardianReviewError::Timeout)
+                    } else {
+                        GuardianReviewOutcome::CachedApproval
+                    };
+                    (outcome, analytics, None)
+                }
+            }
+        } else {
+            review.await
+        };
+        // A timed-out second sample can still return the first denial.
+        let denied = matches!(&outcome, GuardianReviewOutcome::Completed(assessment)
+            if assessment.outcome == GuardianAssessmentOutcome::Deny);
+        // Provider reads stopped during prompt building or validation lose the stop reason.
+        let outcome = if host_deadline.is_some() && self.cancellation.is_cancelled() {
+            GuardianReviewOutcome::Error(GuardianReviewError::Cancelled)
+        } else if !denied && host_deadline.is_some_and(ReviewDeadline::is_elapsed) {
+            GuardianReviewOutcome::Error(GuardianReviewError::Timeout)
+        } else {
+            outcome
+        };
+        Ok(EvaluatedReview {
+            prepared,
+            report,
+            outcome,
+            analytics,
+            evidence,
+        })
+    }
 }
 
 impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
@@ -97,7 +237,7 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
     fn review<'a>(
         &'a self,
         reason: GuardianReviewReason,
-        async_approval: Option<ExtensionFuture<'a, ()>>,
+        async_approval: Option<ExtensionFuture<'a, CachedApprovalContext>>,
     ) -> ExtensionFuture<'a, Option<ReviewDecision>> {
         Box::pin(async move {
             if async_approval.is_none() {
@@ -107,85 +247,65 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                     &[("route", "required_sync"), ("reason", reason.into())],
                 );
             }
-            let deadline = ReviewDeadline::from_timeout(self.timeout);
-            let (prepared, report) = match self
-                .host
-                .prepare(self.approval_id, reason, deadline, &self.cancellation)
-                .await
-            {
-                Ok(prepared) => prepared,
-                Err(decision) => return Some(decision),
-            };
-            if let Some(event) = report.started_event() {
-                self.host.emit(EventMsg::GuardianAssessment(event)).await;
-            }
-            let prepared = Arc::new(prepared);
-            let cancellation = self.cancellation.child_token();
-            let attempts = Arc::new(AtomicI64::new(/*v*/ 0));
-            let mut review = Box::pin({
-                let host = self.host.clone();
-                let prepared = Arc::clone(&prepared);
-                let cancellation = cancellation.clone();
-                let attempts = Arc::clone(&attempts);
-                let telemetry = self.telemetry.clone();
-                async move {
-                    crate::run_with_retry(
-                        GuardianReviewSessionLimits {
-                            max_attempts: crate::MAX_REVIEW_ATTEMPTS,
-                            deadline,
-                        },
-                        Some(&cancellation),
-                        Some(&telemetry),
-                        |deadline| {
-                            attempts.fetch_add(/*val*/ 1, Ordering::Relaxed);
-                            host.attempt(&prepared, deadline, &cancellation)
-                        },
-                    )
-                    .await
-                }
-            });
-            let (outcome, analytics, evidence) = if let Some(async_approval) = async_approval {
-                tokio::select! {
-                    biased;
-                    result = &mut review => result,
-                    () = async_approval => {
-                        cancellation.cancel();
-                        let analytics = if let Some(runtime) = self.thread_store.get::<crate::ReviewerTasks>() {
-                            // Keep driving the same attempt: its pool reservation stays held
-                            // until it drains, and parent shutdown joins the tracked cleanup.
-                            runtime.tasks.spawn(async move { let _ = review.await; });
-                            // Final session and usage metadata are not available yet.
-                            GuardianReviewAnalyticsResult {
-                                attempt_count: attempts.load(Ordering::Relaxed),
-                                ..GuardianReviewAnalyticsResult::without_session()
-                            }
-                        } else {
-                            // Hosts without a lifetime tracker must finish cleanup here.
-                            let (_, analytics, _) = review.await;
-                            analytics
-                        };
-                        let outcome = if !self.host.cached_approval_is_current(&prepared).await
-                            || self.cancellation.is_cancelled() {
-                            GuardianReviewOutcome::Error(GuardianReviewError::Cancelled)
-                        } else if deadline.is_elapsed() {
-                            GuardianReviewOutcome::Error(GuardianReviewError::Timeout)
-                        } else {
-                            GuardianReviewOutcome::CachedApproval
-                        };
-                        (outcome, analytics, None)
-                    }
-                }
+            let (guard, baseline) = if self.cancellation.is_cancelled() {
+                None
             } else {
-                review.await
+                self.host.start_shadow(self.approval_id, reason)
+            }
+            .unzip();
+            let host_deadline = self.host_deadline;
+            let deadline =
+                host_deadline.unwrap_or_else(|| ReviewDeadline::from_timeout(self.timeout));
+            let live = self.evaluate(reason, async_approval, deadline);
+            let EvaluatedReview {
+                prepared,
+                report,
+                outcome,
+                analytics,
+                evidence,
+            } = match run_with_pending_shadow(live, &self.cancellation, guard).await {
+                Ok(result) => result,
+                Err(mut decision) => {
+                    if host_deadline.is_some_and(ReviewDeadline::is_elapsed) {
+                        decision = ReviewDecision::TimedOut;
+                    }
+                    if let Some(sample) = baseline {
+                        sample.preparation_failed(&decision, deadline);
+                    }
+                    return Some(decision);
+                }
             };
             let completed_at_ms = codex_analytics::now_unix_millis();
             let cached_approval = matches!(outcome, GuardianReviewOutcome::CachedApproval);
+            if let Some(sample) = baseline {
+                sample.finish(&outcome, &analytics);
+            }
             let (completed, elapsed) = report.complete(
                 outcome,
                 self.model,
                 self.require_guardian,
                 analytics,
                 completed_at_ms.try_into().unwrap_or_default(),
+            );
+            tracing::event!(
+                target: "codex_otel.log_only",
+                tracing::Level::INFO,
+                event.name = "codex.guardian_probe_comparison",
+                stage = "sync_guardian",
+                thread_id = %self.thread_id,
+                turn_id = self.turn_id,
+                call_id = self.tool_call_id,
+                review_id = self.approval_id,
+                model = self.sampling_model,
+                guardian_context_mode = completed.analytics.guardian_context_mode.unwrap_or("not_reported"),
+                sync_outcome = if cached_approval { "async_approval" } else if completed.assessment_outcome.is_some() { "completed" } else { "failure" },
+                sync_decision = match completed.assessment_outcome {
+                    Some(GuardianAssessmentOutcome::Allow) => "allow",
+                    Some(GuardianAssessmentOutcome::Deny) => "deny",
+                    None => "not_reported",
+                },
+                failure_reason = ?completed.analytics.failure_reason,
+                "Guardian probe comparison"
             );
             if self.log_assessments
                 && !cached_approval
@@ -237,7 +357,6 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                                 ErrorEvent {
                                     message,
                                     codex_error_info: Some(CodexErrorInfo::TooManyDenials),
-                                    rejected_audio_file_ids: Vec::new(),
                                     misalignment: None,
                                 },
                             )

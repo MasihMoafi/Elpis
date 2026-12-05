@@ -134,14 +134,11 @@ async function ensureBridge(
         fs.writeFileSync(rt.successor, identity.script, { mode: 0o600 });
         return { engine: state.engine, running: state.script };
       }
-      if (state.identity !== identity.hash && isProxyOnlyDiff(config) && draining) {
-        return { engine: state.engine, running: state.script, deferred: true };
-      }
-      if (state.identity !== identity.hash && (!config.length || isProxyOnlyDiff(config)) && await retireUnattachedBridge(rt, state)) return ensureBridge(rt, bridgeScript, identity);
+      if (state.identity !== identity.hash && !config.length && await retireUnattachedBridge(rt, state)) return ensureBridge(rt, bridgeScript, identity);
       // Like the desktop app, a terminal joins the Elpis that is already running instead of refusing (19 Oct: every
       // install made while the app was open stopped `elpis` from starting). It uses that installation's engine, so the
       // pair matches. The running bridge hands over to this installation within seconds; chats working then finish in it (acp-bridge.mts startDrain).
-      if (state.identity !== identity.hash && (!config.length || isProxyOnlyDiff(config)) && usable(state.engine)) {
+      if (state.identity !== identity.hash && !config.length && usable(state.engine)) {
         fs.writeFileSync(rt.successor, identity.script, { mode: 0o600 });
         return { engine: state.engine, running: state.script };
       }

@@ -25,6 +25,7 @@ mod settings;
 pub mod telemetry;
 mod thread_recovery;
 mod update_loop;
+mod update_policy;
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -319,13 +320,20 @@ pub fn maintain_stderr_log() -> Result<()> {
     Ok(())
 }
 
+/// Checks the current locally managed daemon update policy.
+pub async fn ensure_updates_allowed() -> Result<()> {
+    update_policy::ensure_allowed(&Daemon::from_environment()?).await
+}
+
 pub async fn update(
     http_client_factory: codex_http_client::HttpClientFactory,
 ) -> Result<UpdateOutput> {
     ensure_supported_platform()?;
     #[cfg(windows)]
     backend::windows::ensure_not_elevated()?;
-    update_loop::request_manual_update(&Daemon::from_environment()?, http_client_factory).await
+    let daemon = Daemon::from_environment()?;
+    crate::update_policy::ensure_allowed(&daemon).await?;
+    update_loop::request_manual_update(&daemon, http_client_factory).await
 }
 
 #[cfg(any(unix, windows))]
@@ -448,16 +456,26 @@ impl Daemon {
         feature_overrides: &BTreeMap<String, bool>,
     ) -> Result<LifecycleOutput, StartError> {
         let mut managed = self.clone();
-        let mut settings = self.load_settings().await?;
+        let mut settings = self
+            .load_settings()
+            .await
+            .map_err(StartError::at("load_settings"))?;
         let (status, backend, pid, info) = if let Ok(info) = client::probe(&self.socket_path).await
         {
             (
                 LifecycleStatus::AlreadyRunning,
-                self.running_backend(&settings).await?,
+                self.running_backend(&settings)
+                    .await
+                    .map_err(StartError::at("check_running"))?,
                 None,
                 info,
             )
-        } else if self.running_backend_instance(&settings).await?.is_some() {
+        } else if self
+            .running_backend_instance(&settings)
+            .await
+            .map_err(StartError::at("check_running"))?
+            .is_some()
+        {
             (
                 LifecycleStatus::AlreadyRunning,
                 Some(BackendKind::Pid),
@@ -473,20 +491,26 @@ impl Daemon {
             }
             prepare_install::prepare(self, &settings)
                 .await
-                .map_err(StartError::install)?;
+                .map_err(StartError::at("install"))?;
             managed.managed_codex_bin = self
                 .current_managed_codex_bin()
-                .map_err(StartError::install)?;
+                .map_err(StartError::at("install"))?;
             managed
                 .ensure_managed_codex_bin()
-                .map_err(StartError::install)?;
+                .map_err(StartError::at("install"))?;
             // Only a fresh launch may replace these settings. Keep them for restarts
             // and updates, without changing the user's config or a running daemon.
             if settings.feature_overrides != *feature_overrides {
                 settings.feature_overrides = feature_overrides.clone();
-                settings.save(&self.settings_file).await?;
+                settings
+                    .save(&self.settings_file)
+                    .await
+                    .map_err(StartError::at("save_settings"))?;
             }
-            let pid = managed.start_managed_backend(&settings).await?;
+            let pid = managed
+                .start_managed_backend(&settings)
+                .await
+                .map_err(StartError::at("backend_start"))?;
             (
                 LifecycleStatus::Started,
                 Some(BackendKind::Pid),
@@ -736,7 +760,7 @@ impl Daemon {
         };
         let context = self.app_server_not_ready_context().await;
         Err(err).context(if exited_before_ready {
-            StartFailure::EarlyChildExit(context)
+            StartFailure::EarlyChildExit("readiness", context)
         } else {
             StartFailure::ReadinessTimeout(context)
         })
@@ -1016,9 +1040,14 @@ impl Daemon {
 
     async fn ensure_managed_updater(&self, settings: &DaemonSettings) -> Result<bool> {
         let updater = backend::pid_update_loop_backend(self.backend_paths(settings));
-        if !settings.auto_update_enabled {
+        let allowed = if settings.auto_update_enabled {
+            crate::update_policy::allowed(self).await
+        } else {
+            Ok(false)
+        };
+        if !matches!(&allowed, Ok(true)) {
             updater.stop().await?;
-            return Ok(false);
+            return allowed;
         }
         if !self.is_stable_standalone_release()? {
             // An installer publishes current and the latest marker separately.
@@ -1088,6 +1117,7 @@ impl Daemon {
 
     async fn is_bootstrapped(&self, settings: &DaemonSettings) -> Result<bool> {
         if !settings.auto_update_enabled
+            || !crate::update_policy::allowed(self).await.unwrap_or(false)
             || !self.is_stable_standalone_release()?
             || !managed_install::supports_daemon_update_loop(&self.managed_codex_bin).await
         {
@@ -1106,7 +1136,7 @@ impl Daemon {
 
         let managed_codex_path = self.managed_codex_bin.display();
         Err(anyhow!(
-            "daemon executable not found at {managed_codex_path}; repair the existing installation, or run `codex app-server daemon start` to install a missing daemon"
+            "daemon executable not found at {managed_codex_path}; run `codex app-server daemon update --from-cli` from a complete CLI package to repair and pin the daemon"
         ))
     }
 

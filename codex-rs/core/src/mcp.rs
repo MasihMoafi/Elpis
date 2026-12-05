@@ -18,6 +18,7 @@ use codex_extension_api::ExtensionDataInit;
 use codex_extension_api::ExtensionRegistry;
 use codex_extension_api::McpServerContribution;
 use codex_extension_api::McpServerContributionContext;
+use codex_extension_api::PluginEnablement;
 use codex_extension_api::SelectedPlugin;
 use codex_extension_api::SelectedPluginIdentity;
 use codex_extension_api::SelectedPluginSnapshot;
@@ -31,6 +32,7 @@ use codex_mcp::McpEnvironmentAuthority;
 use codex_mcp::McpPluginAttribution;
 use codex_mcp::McpServerRegistration;
 use codex_mcp::McpToolCatalogCache;
+use codex_mcp::ParentMcpBindings;
 use codex_mcp::ToolInfo;
 use codex_mcp::codex_apps_mcp_server_config;
 use codex_mcp::configured_mcp_servers;
@@ -111,6 +113,7 @@ enum OrderedMcpOverlay {
 
 #[derive(Clone)]
 pub struct McpManager {
+    pub(crate) parent_bindings: ParentMcpBindings,
     connection_pool: codex_mcp::McpConnectionPool,
     plugins_manager: Arc<PluginsManager>,
     extensions: Arc<ExtensionRegistry<Config>>,
@@ -136,6 +139,7 @@ impl McpManager {
         codex_apps_tools_cache: ConnectorRuntimeManager<ToolInfo>,
     ) -> Self {
         Self {
+            parent_bindings: Default::default(),
             connection_pool: codex_mcp::McpConnectionPool::default(),
             plugins_manager,
             extensions,
@@ -152,6 +156,7 @@ impl McpManager {
             Arc::clone(&self.extensions),
             ConnectorRuntimeManager::default(),
         );
+        manager.parent_bindings = self.parent_bindings.clone();
         manager.connection_pool = self.connection_pool.clone();
         manager
     }
@@ -242,25 +247,29 @@ impl McpManager {
         if let McpEnvironmentScope::Selected(environments) = &identity.environments {
             context = context.with_selected_environments(environments);
         }
-        self.runtime_config_with_context(
-            context,
-            Some(identity.originator),
-            identity.environments,
-            identity.disabled_plugin_ids,
-        )
-        .await
+        let mut projection = self
+            .runtime_config_with_context(
+                context,
+                Some(identity.originator),
+                identity.environments,
+                identity.disabled_plugin_ids,
+            )
+            .await;
+        projection.config.executor_discovery_v2 = executor_capability_discovery_v2.map(Arc::from);
+        projection
     }
 
     /// Resolves only plugins from this step's ready roots, independent of shared MCP refresh.
+    #[tracing::instrument(name = "plugins.select_for_step", skip_all)]
     pub(crate) async fn selected_plugins_for_step<'a>(
         &self,
         context: McpServerContributionContext<'a, Config>,
         plugins_config: &PluginsConfigToml,
-        disabled_plugin_ids: &'a [String],
+        explicitly_disabled_plugin_ids: &'a [String],
     ) -> SelectedPluginSnapshot {
-        let context = context.with_disabled_plugin_ids(disabled_plugin_ids);
+        let context = context.with_disabled_plugin_ids(explicitly_disabled_plugin_ids);
         let mut selected = SelectedPluginSnapshot {
-            disabled_plugin_ids: disabled_plugin_ids.to_vec(),
+            disabled_plugin_ids: explicitly_disabled_plugin_ids.to_vec(),
             ..Default::default()
         };
         let available_roots = available_plugin_roots(context);
@@ -277,13 +286,21 @@ impl McpManager {
                 if !available_roots.contains(&selected_root_id) {
                     continue;
                 }
-                if !enabled
+                if enabled != PluginEnablement::Enabled
+                    || legacy_thread_disables_plugin(context, plugins_config, &plugin_id)
                     || !context.config().features.enabled(Feature::Plugins)
-                    || !plugins_config.allows_plugin(&plugin_id)
-                    || disabled_plugin_ids.contains(&plugin_id)
-                    || disabled_plugin_ids.iter().any(|id| id == identity.as_str())
+                    || explicitly_disabled_plugin_ids.contains(&plugin_id)
+                    || explicitly_disabled_plugin_ids
+                        .iter()
+                        .any(|id| id == identity.as_str())
                 {
                     selected.disabled_plugin_roots.push(selected_root_id);
+                    if enabled == PluginEnablement::DisabledForThread
+                        && context.executor_capability_discovery_v2().is_some()
+                        && !selected.disabled_plugin_ids.contains(&plugin_id)
+                    {
+                        selected.disabled_plugin_ids.push(plugin_id);
+                    }
                 } else {
                     selected.plugins.push(SelectedPluginIdentity {
                         selected_root_id: Some(selected_root_id),
@@ -293,7 +310,7 @@ impl McpManager {
             }
             if context.config().features.enabled(Feature::Plugins) {
                 for plugin_id in contributor.hosted_plugin_ids(context) {
-                    if !disabled_plugin_ids.contains(&plugin_id) {
+                    if !explicitly_disabled_plugin_ids.contains(&plugin_id) {
                         selected.plugins.push(SelectedPluginIdentity {
                             selected_root_id: None,
                             plugin_id: CatalogPluginIdentity::Remote {
@@ -312,7 +329,7 @@ impl McpManager {
         context: McpServerContributionContext<'_, Config>,
         originator: Option<&str>,
         environment_scope: McpEnvironmentScope<'_>,
-        disabled_plugin_ids: &[String],
+        explicitly_disabled_plugin_ids: &[String],
     ) -> McpRuntimeProjection {
         let config = context.config();
         if context
@@ -333,7 +350,7 @@ impl McpManager {
         let mut selected_plugin_registrations = Vec::new();
         let mut selected_plugins = Vec::new();
         let mut disabled_plugin_roots = Vec::new();
-        let mut suppressed_plugin_ids = disabled_plugin_ids.to_vec();
+        let mut thread_disabled_plugin_ids = explicitly_disabled_plugin_ids.to_vec();
         let mut overlays = Vec::new();
         // A contributor can emit multiple ordered actions, so order each action globally rather
         // than enumerating contributors.
@@ -350,18 +367,30 @@ impl McpManager {
                 mcp,
             } in contributor.selected_plugins(context, plugins_config).await
             {
-                if !enabled || !plugins_config.allows_plugin(&plugin_id) {
+                let disabled_for_thread = enabled == PluginEnablement::DisabledForThread
+                    || legacy_thread_disables_plugin(context, plugins_config, &plugin_id);
+                let disabled_for_installation =
+                    enabled == PluginEnablement::DisabledForInstallation;
+                let excluded_by_plugin_id = explicitly_disabled_plugin_ids.contains(&plugin_id);
+                let excluded_by_caller = excluded_by_plugin_id
+                    || explicitly_disabled_plugin_ids
+                        .iter()
+                        .any(|id| id == identity.as_str());
+                // Apps needs the connector mapping when the caller excludes this plugin ID.
+                if (disabled_for_thread || disabled_for_installation) && !excluded_by_plugin_id {
                     disabled_plugin_roots.push(selected_root_id);
-                    suppressed_plugin_ids.push(plugin_id);
+                    if disabled_for_thread && !thread_disabled_plugin_ids.contains(&plugin_id) {
+                        thread_disabled_plugin_ids.push(plugin_id);
+                    }
                     continue;
                 }
                 let selection_order = plugin_selection_order;
                 plugin_selection_order += 1;
-                let disabled = disabled_plugin_ids.contains(&plugin_id)
-                    || disabled_plugin_ids.iter().any(|id| id == identity.as_str());
-                if !config.features.enabled(Feature::Plugins) || disabled {
+                if !config.features.enabled(Feature::Plugins) || excluded_by_caller {
                     disabled_plugin_roots.push(selected_root_id);
-                    suppressed_plugin_ids.push(plugin_id.clone());
+                    if !thread_disabled_plugin_ids.contains(&plugin_id) {
+                        thread_disabled_plugin_ids.push(plugin_id.clone());
+                    }
                 } else {
                     selected_plugins.push(SelectedPluginIdentity {
                         selected_root_id: Some(selected_root_id),
@@ -369,7 +398,7 @@ impl McpManager {
                     });
                 }
                 let contribution = mcp.await;
-                if !disabled {
+                if !excluded_by_caller {
                     for (name, server) in contribution.servers {
                         selected_plugin_registrations.push(
                             McpServerRegistration::from_selected_plugin(
@@ -426,6 +455,21 @@ impl McpManager {
                             .with_protocol_mode(protocol_mode),
                         )));
                     }
+                    McpServerContribution::SetWithAuthProvider {
+                        name,
+                        config,
+                        auth_provider,
+                    } => {
+                        overlays.push(OrderedMcpOverlay::Set(Box::new(
+                            McpServerRegistration::from_extension(
+                                name,
+                                contributor.id(),
+                                contribution_order,
+                                *config,
+                            )
+                            .with_request_auth_provider(auth_provider),
+                        )));
+                    }
                     McpServerContribution::HostedApps {
                         config,
                         protocol_mode,
@@ -446,7 +490,7 @@ impl McpManager {
                         connector_ids,
                     } => {
                         if config.features.enabled(Feature::Plugins) {
-                            if !disabled_plugin_ids.contains(&plugin_id) {
+                            if !explicitly_disabled_plugin_ids.contains(&plugin_id) {
                                 selected_plugins.push(SelectedPluginIdentity {
                                     selected_root_id: None,
                                     plugin_id: CatalogPluginIdentity::Remote {
@@ -488,16 +532,17 @@ impl McpManager {
         let connector_snapshot = if config.features.enabled(Feature::Plugins) {
             self.plugins_manager.connector_snapshot(
                 host_plugin_connector_sources.chain(selected_plugin_connector_sources),
-                disabled_plugin_ids,
+                explicitly_disabled_plugin_ids,
             )
         } else {
             Default::default()
         };
-        let loaded_plugins = loaded_plugins.without_plugins(disabled_plugin_ids);
+        let loaded_plugins = loaded_plugins.without_plugins(explicitly_disabled_plugin_ids);
         let plugins_available =
             !selected_plugins.is_empty() || !loaded_plugins.capability_summaries().is_empty();
         let mut mcp_config = config
             .to_mcp_config_with_loaded_plugins(&loaded_plugins, selected_plugin_registrations);
+        mcp_config.parent_bindings = self.parent_bindings.clone();
         mcp_config.ema_state = Arc::clone(&self.ema_state);
         let mut catalog = mcp_config.mcp_server_catalog.to_builder();
         // Isolated sessions do not inherit the implicit Apps connection.
@@ -554,7 +599,7 @@ impl McpManager {
             selected_plugins: SelectedPluginSnapshot {
                 plugins: selected_plugins,
                 disabled_plugin_roots,
-                disabled_plugin_ids: suppressed_plugin_ids,
+                disabled_plugin_ids: thread_disabled_plugin_ids,
             },
         }
     }
@@ -584,6 +629,16 @@ impl McpManager {
             .await;
         effective_mcp_servers(&mcp_config, auth)
     }
+}
+
+/// Only V1 and direct root selection need Core's thread-config check.
+/// V2 already includes the thread's settings in `SelectedPlugin::enabled`.
+fn legacy_thread_disables_plugin(
+    context: McpServerContributionContext<'_, Config>,
+    thread_plugins: &PluginsConfigToml,
+    plugin_id: &str,
+) -> bool {
+    context.executor_capability_discovery_v2().is_none() && !thread_plugins.allows_plugin(plugin_id)
 }
 
 fn available_plugin_roots(context: McpServerContributionContext<'_, Config>) -> HashSet<String> {

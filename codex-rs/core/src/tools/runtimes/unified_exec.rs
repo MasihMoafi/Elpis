@@ -13,6 +13,7 @@ use crate::plugins::metrics::sidecar_for_command;
 use crate::sandboxing::ExecOptions;
 use crate::sandboxing::ExecServerEnvConfig;
 use crate::sandboxing::SandboxPermissions;
+use crate::session::command_approval::CommandApproval;
 use crate::session::turn_context::TurnEnvironment;
 use crate::shell::ShellType;
 use crate::shell_snapshot::ShellSnapshotSandbox;
@@ -29,6 +30,7 @@ use crate::tools::sandboxing::Approvable;
 use crate::tools::sandboxing::ApprovalAction;
 use crate::tools::sandboxing::ExecApprovalRequirement;
 use crate::tools::sandboxing::SandboxAttempt;
+use crate::tools::sandboxing::SandboxOverride;
 use crate::tools::sandboxing::Sandboxable;
 use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
@@ -99,10 +101,12 @@ pub struct UnifiedExecApprovalKey {
 /// Runtime adapter that keeps policy and sandbox orchestration on the
 /// unified-exec side while delegating process startup to the manager.
 pub struct UnifiedExecRuntime<'a> {
+    pub(crate) command_approval: CommandApproval,
     manager: &'a UnifiedExecProcessManager,
 }
 
 pub(crate) struct UnifiedExecAttempt {
+    pub(crate) command_approval: CommandApproval,
     pub(crate) process: UnifiedExecProcess,
     pub(crate) metrics_sidecar: Option<PluginMetricsSidecar>,
     pub(crate) permissions: TerminalPermissions,
@@ -124,7 +128,10 @@ fn unified_exec_options(
 impl<'a> UnifiedExecRuntime<'a> {
     /// Creates a runtime bound to the shared unified-exec process manager.
     pub fn new(manager: &'a UnifiedExecProcessManager) -> Self {
-        Self { manager }
+        Self {
+            manager,
+            command_approval: CommandApproval::default(),
+        }
     }
 }
 
@@ -162,6 +169,10 @@ impl Approvable<UnifiedExecRequest<'_>> for UnifiedExecRuntime<'_> {
 }
 
 impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExecRuntime<'a> {
+    fn command_approval(&mut self) -> Option<&mut CommandApproval> {
+        Some(&mut self.command_approval)
+    }
+
     fn turn_environment<'b>(&self, req: &'b UnifiedExecRequest<'_>) -> &'b TurnEnvironment {
         &req.prepared.turn_environment
     }
@@ -180,13 +191,9 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         ctx: &ToolCtx,
     ) -> Option<NetworkApprovalSpec> {
         let prepared = req.prepared;
-        let file_system_sandbox_policy = prepared
-            .turn_environment
-            .permission_profile()
-            .file_system_sandbox_policy();
         let sandbox_permissions = sandbox_permissions_preserving_denied_reads(
             prepared.permissions.sandbox_permissions,
-            &file_system_sandbox_policy,
+            prepared.turn_environment.has_denied_reads(),
         );
         // Explicit full escalation bypasses controller and attachment-owned network proxies.
         // Denied-read restrictions above can still require a sandboxed launch.
@@ -237,7 +244,9 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         let (file_system_sandbox_policy, _) = attempt.permissions.to_runtime_permissions();
         let launch_sandbox_permissions = sandbox_permissions_preserving_denied_reads(
             prepared.permissions.sandbox_permissions,
-            &file_system_sandbox_policy,
+            file_system_sandbox_policy.has_denied_read_restrictions_for_convention(
+                prepared.turn_environment.executor_path_convention(),
+            ),
         );
         let managed_network = attempt.network_proxy(managed_network_for_sandbox_permissions(
             req.network.as_ref(),
@@ -303,7 +312,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         } else {
             None
         };
-        let (mut env, managed_network_context, network_proxy_launch) = match managed_network {
+        let (mut env, prepared_route, network_proxy_launch) = match managed_network {
             Some(network) if environment_is_remote => {
                 let (mut launch, credential_masking) = remote_network_proxy_launch(
                     &prepared.turn_environment,
@@ -592,12 +601,9 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             prepared.permissions.additional_permissions.as_ref(),
             internal_permissions.as_ref(),
         );
-        let baseline_file_system = prepared
-            .turn_environment
-            .permission_profile()
-            .file_system_sandbox_policy();
-        let permissions = if baseline_file_system.has_denied_read_restrictions()
-            && attempt.exec_server_permissions.file_system_sandbox_policy() != baseline_file_system
+        let permissions = if attempt.sandbox_override
+            == SandboxOverride::EscalatedSandboxWithRestrictions
+            && attempt.exec_server_permissions != prepared.turn_environment.permission_profile()
         {
             permissions.with_filesystem_escalation()
         } else {
@@ -616,7 +622,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                     command,
                     prepared.cwd.clone(),
                     env,
-                    managed_network_context,
+                    prepared_route.map(|route| route.portable),
                     network_proxy_launch,
                     additional_permissions.as_ref(),
                     options,
@@ -628,7 +634,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 args: args.to_vec(),
                 cwd: prepared.cwd.clone(),
                 env,
-                managed_network: managed_network_context,
+                managed_network: prepared_route,
                 additional_permissions,
             };
             attempt
@@ -641,6 +647,9 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 .await
         }
         .map_err(ToolError::Codex)?;
+        if prepared.completion_timeout.is_none() && ctx.cancellation_token.is_cancelled() {
+            return Err(ToolError::Codex(CodexErr::TurnAborted));
+        }
         let process = self
             .manager
             .open_session_with_exec_env(
@@ -651,13 +660,14 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 req.exec_server_env_config.clone(),
                 req.shell_snapshot.clone(),
                 windows_sandbox_proxy_settings_mode,
-                prepared.tty,
-                prepared.turn_environment.environment().as_ref(),
+                prepared,
             )
             .await;
-        let mut process = with_launch_failure_events(process, prepared, ctx).await?;
+        let mut process =
+            with_launch_failure_events(process, prepared, ctx, &mut self.command_approval).await?;
         process._shell_snapshot = shell_snapshot;
         Ok(UnifiedExecAttempt {
+            command_approval: std::mem::take(&mut self.command_approval),
             process,
             metrics_sidecar,
             permissions,
@@ -763,6 +773,7 @@ mod tests {
                     ),
                     shell_environment_policy: Default::default(),
                     exec_policy: None,
+                    plugins: Default::default(),
                     mcp_policy: None,
                     network_policy: None,
                     selected_capability_roots: Vec::new(),

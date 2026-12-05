@@ -22,10 +22,7 @@ impl ToolExecutor<ToolInvocation> for TestHandler {
         test_spec(&self.tool_name)
     }
 
-    fn handle<'a>(&'a self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async {
             Ok(
                 Box::new(crate::tools::context::FunctionToolOutput::from_text(
@@ -38,6 +35,37 @@ impl ToolExecutor<ToolInvocation> for TestHandler {
 }
 
 impl CoreToolRuntime for TestHandler {}
+
+struct EchoInputHook {
+    calls: AtomicUsize,
+}
+
+impl codex_hooks::HookMcpExecutor for EchoInputHook {
+    fn execute(
+        &self,
+        call: codex_hooks::HookMcpCall,
+    ) -> BoxFuture<'_, anyhow::Result<codex_hooks::HookMcpOutput>> {
+        Box::pin(async move {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            Ok(codex_hooks::HookMcpOutput {
+                result: codex_protocol::mcp::CallToolResult {
+                    content: vec![serde_json::json!({
+                        "type": "text",
+                        "text": serde_json::json!({"hookSpecificOutput": {
+                            "hookEventName": "PreToolUse",
+                            "permissionDecision": "allow",
+                            "updatedInput": call.input["value"],
+                        }}).to_string(),
+                    })],
+                    structured_content: None,
+                    meta: None,
+                    is_error: None,
+                },
+                source_tool_namespace: None,
+            })
+        })
+    }
+}
 
 struct ReadinessTestHandler {
     handler: TestHandler,
@@ -53,10 +81,7 @@ impl ToolExecutor<ToolInvocation> for ReadinessTestHandler {
         self.handler.spec()
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         self.handler.handle(invocation)
     }
 }
@@ -89,10 +114,7 @@ impl ToolExecutor<ToolInvocation> for LifecycleTestHandler {
         test_spec(&self.tool_name)
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         assert_eq!(
             invocation.tool_name,
             self.tool_name.clone().with_default_namespace()
@@ -492,9 +514,9 @@ async fn function_tools_expose_default_hook_payloads_and_rewrites() -> anyhow::R
         })
     );
 
-    let invocation = handler
-        .with_updated_hook_input(invocation, serde_json::json!({ "message": "rewritten" }))?;
-    let ToolPayload::Function { arguments } = invocation.payload else {
+    let payload = handler
+        .with_updated_hook_input(&invocation, serde_json::json!({ "message": "rewritten" }))?;
+    let ToolPayload::Function { arguments } = payload else {
         panic!("generic rewritten function payload should remain function-shaped");
     };
     assert_eq!(
@@ -526,6 +548,255 @@ async fn function_hook_input_defaults_empty_arguments_to_object() {
             tool_input: serde_json::json!({}),
         })
     );
+}
+
+#[tokio::test]
+async fn hook_updates_use_validated_payload_bytes_for_freshness() -> anyhow::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    std::fs::write(
+        workspace.path().join("hooks.json"),
+        serde_json::json!({"hooks": {"PreToolUse": [{
+            "matcher": "^(echo|update_plan|wait_agent)$",
+            "hooks": [{"type": "mcp_tool", "server": "test-hook", "tool": "echo",
+                "input": {"value": "${tool_input}"}}],
+        }]}})
+        .to_string(),
+    )?;
+    let original = "{\n  \"message\": \"hello\"\n}";
+    let compact_input = r#"{"message":"hello"}"#;
+    let repaired_plan = r#"{"plan":[{"status":"pending","step":"Inspect"}]}"#;
+    for (case, name, arguments, server, hook_rewrote_input, expected) in [
+        (
+            "formatting_change",
+            "echo",
+            original,
+            None,
+            false,
+            Some(compact_input),
+        ),
+        (
+            "bound_server_materialization",
+            "echo",
+            original,
+            Some("bound-server"),
+            false,
+            Some(r#"{"message":"hello","server":"bound-server"}"#),
+        ),
+        (
+            "retains_prior_rewrite",
+            "echo",
+            original,
+            None,
+            true,
+            Some(compact_input),
+        ),
+        (
+            "compact_retains_prior_rewrite",
+            "echo",
+            compact_input,
+            None,
+            true,
+            Some(compact_input),
+        ),
+        (
+            "compact_identity",
+            "echo",
+            compact_input,
+            None,
+            false,
+            Some(compact_input),
+        ),
+        ("empty_input_repair", "echo", "  ", None, false, Some("{}")),
+        (
+            "invalid_json_repair",
+            "echo",
+            "invalid-json",
+            None,
+            false,
+            Some("\"invalid-json\""),
+        ),
+        (
+            "bound_server_rejection",
+            "echo",
+            r#"{"server":"other"}"#,
+            Some("bound-server"),
+            false,
+            None,
+        ),
+        (
+            "duplicate_plan",
+            "update_plan",
+            r#"{"plan":[],"plan":[{"step":"Inspect","status":"pending"}]}"#,
+            None,
+            false,
+            Some(repaired_plan),
+        ),
+        (
+            "nested_duplicate_step",
+            "update_plan",
+            r#"{"plan":[{"step":"Discard","step":"Inspect","status":"pending"}]}"#,
+            None,
+            false,
+            Some(repaired_plan),
+        ),
+        (
+            "escaped_duplicate_plan",
+            "update_plan",
+            r#"{"pl\u0061n":[],"plan":[{"step":"Inspect","status":"pending"}]}"#,
+            None,
+            false,
+            Some(repaired_plan),
+        ),
+        (
+            "raw_value_repair",
+            "update_plan",
+            r#"{"plan":[{"$serde_json::private::RawValue":"{\"step\":\"Inspect\",\"status\":\"pending\"}"}]}"#,
+            None,
+            false,
+            Some(repaired_plan),
+        ),
+        (
+            "duplicate_raw_value_repair",
+            "update_plan",
+            r#"{"plan":[],"plan":[{"$serde_json::private::RawValue":"{\"step\":\"Inspect\",\"status\":\"pending\"}"}]}"#,
+            None,
+            false,
+            Some(repaired_plan),
+        ),
+        (
+            "number_object_repair",
+            "echo",
+            r#"{"value":{"$serde_json::private::Number":"123"}}"#,
+            None,
+            false,
+            Some(r#"{"value":123}"#),
+        ),
+        (
+            "negative_zero_repair",
+            "wait_agent",
+            r#"{"timeout_ms":-0}"#,
+            None,
+            false,
+            Some(r#"{"timeout_ms":0}"#),
+        ),
+        (
+            "integer_zero_identity",
+            "wait_agent",
+            r#"{"timeout_ms":0}"#,
+            None,
+            false,
+            Some(r#"{"timeout_ms":0}"#),
+        ),
+    ] {
+        let stack = codex_config::ConfigLayerStack::new(
+            vec![codex_config::ConfigLayerEntry::new(
+                codex_config::ConfigLayerSource::User {
+                    file: codex_utils_absolute_path::AbsolutePathBuf::try_from(
+                        workspace.path().join("config.toml"),
+                    )?,
+                    profile: None,
+                },
+                codex_config::TomlValue::Table(Default::default()),
+            )],
+            Default::default(),
+            Default::default(),
+        )?;
+        let (session, mut turn) = crate::session::tests::make_session_and_context().await;
+        Arc::make_mut(&mut turn.config)
+            .multi_agent_v2
+            .min_wait_timeout_ms = 1;
+        let executor = Arc::new(EchoInputHook {
+            calls: AtomicUsize::new(0),
+        });
+        let (hooks, _results) = codex_hooks::Hooks::new(
+            codex_hooks::HooksConfig {
+                feature_enabled: true,
+                bypass_hook_trust: true,
+                config_layer_stack: Some(stack),
+                ..Default::default()
+            },
+            session.thread_id,
+            executor.clone(),
+        )?;
+        session.services.hooks.store(Arc::new(hooks));
+        let session = Arc::new(session);
+        let tool_name = codex_tools::ToolName::plain(name);
+        let handler: Box<dyn CoreToolRuntime> = match name {
+            "update_plan" => Box::new(crate::tools::handlers::PlanHandler),
+            "wait_agent" => {
+                Box::new(crate::tools::handlers::multi_agents_v2::WaitAgentHandler::default())
+            }
+            _ => Box::new(TestHandler {
+                tool_name: tool_name.clone(),
+            }),
+        };
+        let mut invocation =
+            test_invocation(session.clone(), Arc::new(turn), "identity", tool_name);
+        invocation.payload = ToolPayload::Function {
+            arguments: arguments.to_string(),
+        };
+        if let Some(server) = server {
+            invocation.environments = ToolEnvironments::Mcp {
+                server: Some(server.to_string()),
+                owner: None,
+            };
+        }
+        let step = Arc::make_mut(&mut invocation.step_context);
+        step.hook_rewrote_input = hook_rewrote_input;
+        step.guardian_probe = Some(true);
+        let result = apply_pre_tool_use(handler.as_ref(), &mut invocation).await;
+        assert_eq!(executor.calls.load(Ordering::Relaxed), 1, "{case}");
+        if let Some(expected) = expected {
+            assert!(
+                result.is_ok(),
+                "{case}: identity hook failed for {arguments:?}"
+            );
+            if expected == arguments {
+                assert_eq!(
+                    invocation.payload,
+                    ToolPayload::Function {
+                        arguments: arguments.to_string()
+                    },
+                    "{case}"
+                );
+            } else {
+                let ToolPayload::Function { arguments: actual } = &invocation.payload else {
+                    panic!("{case}: function hook must retain a function payload");
+                };
+                assert_eq!(
+                    serde_json::from_str::<Value>(actual)?,
+                    serde_json::from_str::<Value>(expected)?,
+                    "{case}"
+                );
+            }
+            let expected_rewrite = if expected == arguments {
+                hook_rewrote_input
+            } else {
+                true
+            };
+            assert_eq!(
+                invocation.step_context.hook_rewrote_input, expected_rewrite,
+                "{case}"
+            );
+            assert_eq!(
+                invocation.step_context.guardian_probe,
+                (expected == arguments).then_some(true),
+                "{case}"
+            );
+            assert!(
+                handler.handle(invocation).await?.success_for_logging(),
+                "{case}"
+            );
+        } else {
+            assert!(
+                matches!(result, Err(PreToolUseError::Failed(FunctionCallError::RespondToModel(message)))
+                if message.contains("cannot change the tool environment")),
+                "{case}"
+            );
+        }
+        session.hooks().shutdown().await;
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -613,7 +884,7 @@ fn post_tool_use_feedback_output_preserves_fallback_token_limit_override(
     expected_token_limit: usize,
 ) {
     let result = AnyToolResult {
-        call_id: "call-1".to_string(),
+        call_id: "call-1".into(),
         payload: ToolPayload::Function {
             arguments: "{}".to_string(),
         },
@@ -698,7 +969,7 @@ fn mcp_audio_producer_limit_is_transient_until_history_admission(file_backed_too
 #[test]
 fn post_tool_use_feedback_output_keeps_code_mode_result_typed() {
     let result = AnyToolResult {
-        call_id: "call-1".to_string(),
+        call_id: "call-1".into(),
         payload: ToolPayload::Function {
             arguments: "{}".to_string(),
         },
@@ -728,7 +999,7 @@ fn post_tool_use_feedback_output_keeps_code_mode_result_typed() {
     );
 
     let result = AnyToolResult {
-        call_id: "call-1".to_string(),
+        call_id: "call-1".into(),
         payload: ToolPayload::Function {
             arguments: "{}".to_string(),
         },
@@ -746,7 +1017,7 @@ fn post_tool_use_feedback_output_keeps_code_mode_result_typed() {
 
     assert_eq!(
         result.code_mode_result(),
-        serde_json::json!({ "typed": true })
+        CodeModeToolResult::Json(serde_json::json!({ "typed": true }))
     );
 }
 
@@ -783,12 +1054,17 @@ fn post_tool_use_feedback_output_preserves_mcp_result_metadata(tool_error: bool)
     let payload = ToolPayload::Function {
         arguments: "{}".to_string(),
     };
-    let original_result = result.original.code_mode_result(&payload);
     assert_eq!(
         result.tool_result_metadata(),
         ToolResultMetadata::new(&metadata)
     );
-    assert_eq!(result.code_mode_result(&payload), original_result);
+    assert_eq!(
+        result.code_mode_result(&payload),
+        CodeModeToolResult::McpCallToolResult(serde_json::json!({
+            "content": [{"type": "text", "text": "original result"}],
+            "isError": tool_error,
+        }))
+    );
 }
 
 #[tokio::test]
@@ -922,7 +1198,7 @@ fn test_invocation(
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
         )),
-        call_id: call_id.to_string(),
+        call_id: call_id.into(),
         tool_name,
         source: crate::tools::context::ToolCallSource::Direct,
         native_call: None,

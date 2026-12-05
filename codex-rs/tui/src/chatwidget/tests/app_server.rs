@@ -51,6 +51,16 @@ pub(super) fn configured_thread_session(
     crate::session_state::ThreadSessionState {
         read_only_history: false,
         thread_settings_confirmed: true,
+        confirmed_permissions: Some(std::sync::Arc::new(
+            crate::session_state::ConfirmedPermissions {
+                profile: PermissionProfile::read_only(),
+                active: None,
+                policy: AskForApproval::Never,
+                reviewer: ApprovalsReviewer::User,
+                cwd: test_path_buf("/tmp/thread-settings").abs().into(),
+                roots: vec![test_path_buf("/tmp/thread-settings").abs().into()],
+            },
+        )),
         primary_environment_cwd: None,
         daybreak_enabled: false,
         windows_sandbox_host: crate::app::WindowsSandboxHost::Local,
@@ -88,9 +98,10 @@ async fn session_header_uses_catalog_display_name_without_changing_model() {
         let mut preset = get_available_model(&chat, "gpt-5.5");
         preset.model = slug.to_string();
         preset.display_name = display_name.unwrap_or_default().to_string();
-        chat.model_catalog = Arc::new(ModelCatalog::new(
+        set_test_model_catalog(
+            &mut chat,
             display_name.map(|_| preset).into_iter().collect(),
-        ));
+        );
         chat.show_welcome_banner = first_event;
         chat.local_settings.tui.show_tooltips = false;
         let mut session = configured_thread_session(ThreadId::new());
@@ -112,6 +123,54 @@ async fn session_header_uses_catalog_display_name_without_changing_model() {
 }
 
 #[tokio::test]
+async fn permission_status_follows_the_displayed_thread() {
+    let (mut chat, _rx, _ops) = make_chatwidget_manual(Some("gpt-5.2")).await;
+    chat.local_settings.tui.status_line = Some(vec!["permissions".into(), "approval-mode".into()]);
+    let rendered = |chat: &mut ChatWidget| {
+        chat.show_status(/*quota_request*/ None);
+        chat.handle_key_event(KeyCode::Right.into());
+        let card = render_bottom_popup(chat, /*width*/ 120);
+        chat.handle_key_event(KeyCode::Esc.into());
+        let permissions = card
+            .lines()
+            .find_map(|line| line.split_once("Permissions:"))
+            .unwrap()
+            .1
+            .trim();
+        format!(
+            "{} | {permissions}",
+            status_line_text(chat).unwrap_or_else(|| "<hidden>".into())
+        )
+    };
+    let mut first = configured_thread_session(ThreadId::new());
+    // A pending selection can be restored into execution config when switching threads.
+    first.permission_profile = PermissionProfile::Disabled;
+    first.approval_policy = AskForApproval::OnRequest;
+    first.approvals_reviewer = ApprovalsReviewer::AutoReview;
+    chat.handle_thread_session(first.clone());
+    let before = rendered(&mut chat);
+    let mut history = configured_thread_session(ThreadId::new());
+    history.read_only_history = true;
+    history.confirmed_permissions = None;
+    chat.handle_thread_session_quiet(history);
+    let unknown = rendered(&mut chat);
+    let mut update = thread_settings_for_test("gpt-5.2", first.thread_id);
+    update
+        .thread_settings
+        .active_permission_profile
+        .as_mut()
+        .unwrap()
+        .id = "restricted".into();
+    chat.on_thread_settings_updated(update.clone());
+    assert_eq!(rendered(&mut chat), unknown);
+    chat.handle_thread_session_quiet(first);
+    assert_eq!(rendered(&mut chat), before);
+    chat.on_thread_settings_updated(update);
+    let confirmed = rendered(&mut chat);
+    insta::assert_snapshot!(format!("{before}\n{unknown}\n{confirmed}"));
+}
+
+#[tokio::test]
 async fn session_and_settings_sync_server_provider_id() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.2")).await;
     chat.config.model_provider.base_url = Some("https://local-provider.example/v1".to_string());
@@ -127,15 +186,10 @@ async fn session_and_settings_sync_server_provider_id() {
     chat.refresh_status_line();
     assert_eq!(status_line_text(&chat), None);
     let status = |chat: &mut ChatWidget| {
-        chat.add_status_output(
-            /*refreshing_rate_limits*/ false, /*request_id*/ None,
-        );
-        chat.transcript
-            .last_status_copy_targets
-            .as_ref()
-            .expect("status")
-            .handle
-            .copy_text()
+        chat.show_status(/*quota_request*/ None);
+        let report = chat.active_status.upgrade().expect("status").copy_text();
+        chat.handle_key_event(KeyCode::Esc.into());
+        report
     };
     assert!(!status(&mut chat).contains("Model provider:"));
 
@@ -298,7 +352,7 @@ async fn safety_buffering_offers_one_retry_with_app_wording() {
     let mut preset = get_available_model(&chat, "gpt-5.5");
     preset.model = "faster-model".to_string();
     preset.display_name = "Faster Model".to_string();
-    chat.model_catalog = Arc::new(ModelCatalog::new(vec![preset]));
+    set_test_model_catalog(&mut chat, vec![preset]);
     let (thread_id, turn_id, _) = start_safety_buffering_test_turn(&mut chat, &mut op_rx);
 
     let notification = safety_buffering_notification(thread_id, turn_id, Some("faster-model"));
@@ -787,11 +841,22 @@ async fn thread_settings_updated_updates_visible_state_without_transcript() {
     let mut notification = thread_settings_for_test("gpt-5.4", thread_id);
     notification.thread_settings.cwd =
         codex_utils_path_uri::LegacyAppPathString::from_string(remote_cwd);
+    let root = test_path_buf("/tmp/primary-workspace").abs();
+    notification.thread_settings.environments =
+        Some(vec![codex_app_server_protocol::ThreadEnvironment {
+            environment_id: "primary".into(),
+            cwd: root.clone().into(),
+            runtime_workspace_roots: vec![root.clone().into()],
+        }]);
     chat.handle_server_notification(
         ServerNotification::ThreadSettingsUpdated(notification),
         /*replay_kind*/ None,
     );
 
+    assert_eq!(
+        chat.confirmed_permissions.as_ref().unwrap().roots,
+        vec![codex_utils_path_uri::PathUri::from_abs_path(&root)]
+    );
     assert_eq!(chat.session_cwd().inferred_native_path_string(), remote_cwd);
     assert_eq!(
         chat.current_workspace_roots.as_slice(),
@@ -844,6 +909,53 @@ async fn thread_settings_updated_updates_visible_state_without_transcript() {
     );
 
     assert_eq!(chat.current_model(), "gpt-5.4");
+}
+
+#[tokio::test]
+async fn thread_settings_updated_during_replay_restores_effort_without_animating() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.2")).await;
+    let thread_id = ThreadId::new();
+    chat.local_settings.tui.status_line = Some(vec!["model-with-reasoning".to_string()]);
+    let mut session = configured_thread_session(thread_id);
+    session.reasoning_effort = Some(ReasoningEffortConfig::Ultra);
+    chat.handle_thread_session(session);
+    chat.show_welcome_banner = false;
+
+    let settings = |effort| {
+        let mut update = thread_settings_for_test("gpt-5.2", thread_id);
+        update.thread_settings.collaboration_mode.mode = ModeKind::Default;
+        update.thread_settings.service_tier = None;
+        update.thread_settings.effort = Some(effort);
+        ServerNotification::ThreadSettingsUpdated(update)
+    };
+    crate::terminal_palette::with_test_palette(/*colors*/ None, || {
+        // Switching back restores the current session before replaying older settings.
+        let confirmed = chat.confirmed_permissions.clone();
+        let replay = Some(ReplayKind::ThreadSnapshot);
+        chat.handle_server_notification(settings(ReasoningEffortConfig::High), replay);
+        assert_eq!(chat.confirmed_permissions, confirmed);
+        chat.handle_server_notification(settings(ReasoningEffortConfig::Max), replay);
+        assert!(render_bottom_popup(&chat, /*width*/ 80).contains("max"));
+        chat.handle_server_notification(settings(ReasoningEffortConfig::Ultra), replay);
+        insta::assert_snapshot!(render_bottom_popup(&chat, /*width*/ 80), @"
+        ────────────────────────────────────────────────────────────────────────────────
+        » Ask Codex to do anything
+        ────────────────────────────────────────────────────────────────────────────────
+          gpt-5.2 ultra
+          ? for shortcuts
+        ");
+
+        // A live change still starts by showing the outgoing Ultra status line.
+        chat.handle_server_notification(
+            settings(ReasoningEffortConfig::Max),
+            /*replay_kind*/ None,
+        );
+        assert_eq!(
+            chat.current_reasoning_effort(),
+            Some(ReasoningEffortConfig::Max)
+        );
+        assert!(render_bottom_popup(&chat, /*width*/ 80).contains("ultra"));
+    });
 }
 
 #[tokio::test]

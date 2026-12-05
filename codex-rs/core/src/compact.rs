@@ -769,6 +769,7 @@ fn build_compacted_history_with_limit(
         items,
         audio_durations,
         ResponseItemEnvelope::is_always_retained,
+        /*window_features*/ None,
     );
     if max_tokens > 0 {
         let mut remaining = max_tokens;
@@ -786,8 +787,8 @@ fn build_compacted_history_with_limit(
             else {
                 continue;
             };
+            // A user already selected by retained_client_items is explicitly pinned.
             if selected.contains_key(&position) {
-                remaining = remaining.saturating_sub(tokens);
                 continue;
             }
             let mut harness_metadata = message.harness_metadata.cloned();
@@ -958,6 +959,7 @@ async fn drain_to_completed(
                 }
                 sess.record_observed_response_completed(
                     turn_context,
+                    /*sampling_settings*/ None,
                     &response_id,
                     token_usage.as_ref(),
                     usage_metadata.as_ref(),
@@ -982,7 +984,7 @@ async fn drain_to_completed(
                 if let CodexErrorDetails::ResponseIncomplete(incomplete) = e.details() {
                     sess.record_incomplete_response_usage(
                         turn_context,
-                        &turn_context.initial_settings,
+                        /*sampling_settings*/ None,
                         incomplete,
                         hook_output,
                     )

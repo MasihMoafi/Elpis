@@ -10,7 +10,6 @@ use crate::tools::handlers::multi_agents_spec::create_spawn_agent_tool_v2;
 use crate::tools::handlers::multi_agents_v2::message_tool::message_content;
 use crate::turn_timing::now_unix_timestamp_ms;
 use codex_protocol::ThreadId;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_tools::ToolSpec;
 use std::num::NonZeroUsize;
 
@@ -41,15 +40,12 @@ impl ToolExecutor<ToolInvocation> for Handler {
         create_spawn_agent_tool_v2(self.options.clone(), self.description_override.as_deref())
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let analytics = invocation.session.services.analytics_events_client.clone();
             let sender_thread_id = invocation.session.thread_id;
             let turn_id = invocation.step_context.turn.sub_id.clone();
-            let call_id = invocation.call_id.clone();
+            let call_id = invocation.call_id.to_string();
             let started_at_ms = now_unix_timestamp_ms();
             let result = handle_spawn_agent(invocation).await;
             let completed_at_ms = now_unix_timestamp_ms();
@@ -132,6 +128,7 @@ async fn handle_spawn_agent(
             agent_type: args.agent_type.clone(),
             model: args.model,
             reasoning_effort: args.reasoning_effort,
+            service_tier: args.service_tier,
         },
     )
     .await
@@ -145,7 +142,7 @@ async fn handle_spawn_agent(
                 &call_id,
                 &turn.sub_id,
                 fork_mode.as_ref(),
-                MultiAgentVersion::V2,
+                turn.multi_agent_version,
             );
             collab_spawn_error(err)
         }
@@ -165,7 +162,7 @@ async fn handle_spawn_agent(
         SubAgentActivityItem {
             model: Some(agent_snapshot.model.clone()),
             reasoning_effort: agent_snapshot.reasoning_effort.clone(),
-            id: call_id,
+            id: call_id.into(),
             agent_thread_id: new_thread_id,
             agent_path: new_agent_path.clone(),
             kind: SubAgentActivityKind::Started,
@@ -206,6 +203,7 @@ struct SpawnAgentArgs {
     agent_type: Option<String>,
     model: Option<String>,
     reasoning_effort: Option<ReasoningEffort>,
+    service_tier: Option<String>,
     fork_turns: Option<String>,
     fork_context: Option<bool>,
 }
@@ -264,7 +262,7 @@ impl ToolOutput for SpawnAgentResult {
         tool_output_response_item(call_id, payload, self, Some(true), "spawn_agent")
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
         tool_output_code_mode_result(self, "spawn_agent")
     }
 }

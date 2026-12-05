@@ -56,7 +56,7 @@ async fn chord_app() -> Result<(Box<App>, Tui, AppServerSession)> {
     Ok((app, tui, app_server))
 }
 
-async fn press(
+pub(super) async fn press(
     app: &mut App,
     tui: &mut Tui,
     app_server: &mut AppServerSession,
@@ -81,6 +81,7 @@ async fn empty_thread_backend_chord_preserves_draft_until_first_submission() -> 
         .apply_external_edit("first draft".to_string());
     let host_lines = [
         ("Default", 80),
+        ("asenvcfg_rust", 80),
         ("Team Rust", 80),
         ("Team Rust — shared development environment", 45),
     ]
@@ -96,6 +97,7 @@ async fn empty_thread_backend_chord_preserves_draft_until_first_submission() -> 
     });
     insta::assert_snapshot!(host_lines.join("\n"), @"
     Cloud  ⌃x b cycle - Default  ⌃x e change
+    Cloud  ⌃x b cycle - asenvcfg_rust  ⌃x e change
     Cloud  ⌃x b cycle - Team Rust  ⌃x e change
     Cloud  ⌃x b cycle - Team Rust…  ⌃x e change
     ");
@@ -303,6 +305,30 @@ async fn completed_global_chords_toggle_output_and_request_external_editor() -> 
 }
 
 #[tokio::test]
+async fn disconnected_command_popup_accepts_the_composer_submit_chord() -> Result<()> {
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let mut server = start_config_write_test_app_server(&app).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let config = toml::from_str("[composer]\nsubmit = 'ctrl-x enter'")?;
+    app.keymap = RuntimeKeymap::from_config(&config).expect("valid submit chord");
+    app.chat_widget.apply_keymap_update(config, &app.keymap);
+    app.reconnect.offline = true;
+    for ch in "/warnings".chars() {
+        press(&mut app, &mut tui, &mut server, KeyCode::Char(ch).into()).await?;
+    }
+    press(&mut app, &mut tui, &mut server, ctrl('x')).await?;
+    assert!(app.key_chord_matcher.is_pending());
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "/warnings");
+    press(&mut app, &mut tui, &mut server, KeyCode::Enter.into()).await?;
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::OpenWarnings))
+    );
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn composer_submit_chord_works_with_slash_argument_popup() -> Result<()> {
     let (mut app, mut tui, mut app_server) = chord_app().await?;
     let config = toml::from_str("[composer]\nsubmit = 'ctrl-x enter'")?;
@@ -312,8 +338,15 @@ async fn composer_submit_chord_works_with_slash_argument_popup() -> Result<()> {
     app.chat_widget.apply_external_edit("/raw off".to_owned());
     assert!(!app.chat_widget.no_modal_or_popup_active());
 
+    let before_prefix = std::time::Instant::now();
     press(&mut app, &mut tui, &mut app_server, ctrl('x')).await?;
     assert!(app.key_chord_matcher.is_pending());
+    assert!(
+        app.chat_widget
+            .composer_draft_snapshot()
+            .last_composer_activity_at
+            .is_some_and(|activity| activity >= before_prefix)
+    );
     assert!(app.chat_widget.raw_output_mode());
     press(&mut app, &mut tui, &mut app_server, KeyCode::Enter.into()).await?;
     assert!(!app.chat_widget.raw_output_mode());
@@ -1464,6 +1497,34 @@ async fn sidebar_chooser_preserves_the_parent_draft_and_starts_a_side_chat() -> 
         if key == KeyCode::Esc {
             let frame = super::side_frame(&mut app, &mut tui, size)?;
             insta::assert_snapshot!("sidebar_new_chat", frame);
+            let mut destinations = Vec::new();
+            for direction in ['h', 'l'] {
+                Box::pin(press(&mut app, &mut tui, &mut server, ctrl('x'))).await?;
+                tokio::time::advance(crate::keymap::CHORD_REVEAL_DELAY).await;
+                let frame = super::side_frame(
+                    &mut app,
+                    &mut tui,
+                    ratatui::layout::Size::new(size.width, /*height*/ 24),
+                )?;
+                let labels = ["Pane left", "Pane right", "Previous tab", "Next tab"]
+                    .into_iter()
+                    .filter(|label| frame.contains(*label))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                destinations.push(labels);
+                Box::pin(press(
+                    &mut app,
+                    &mut tui,
+                    &mut server,
+                    KeyCode::Char(direction).into(),
+                ))
+                .await?;
+            }
+            insta::assert_snapshot!(destinations.join("\n"), @"
+            Pane left
+            Pane right
+            ");
+            super::side_frame(&mut app, &mut tui, size)?;
             app.begin_pane_resize(&mut tui)?;
             let resizing = super::side_frame(&mut app, &mut tui, size)?;
             let footer = resizing.lines().last().unwrap().split_once('│').unwrap().1;

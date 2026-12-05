@@ -38,7 +38,7 @@ async fn thread_start_preserves_foreign_workspace_and_writable_roots() -> Result
     let path_uri = |text: &str| PathUri::try_from(LegacyAppPathString::from_string(text));
     let started = started_thread_from_start_response(
         response,
-        &LocalSettings::from(&config),
+        &crate::test_support::client_settings(&config),
         &config,
         ThreadParamsMode::Remote,
         path_uri(cwd)?,
@@ -126,7 +126,7 @@ stream_max_retries = 0
                     })
                     .build()
                     .await?;
-                let local_settings = LocalSettings::from(&client_config);
+                let local_settings = crate::test_support::client_settings(&client_config);
                 let expected_roots = vec![remote_cwd.clone(), extra_root.clone()];
                 let expected_uris: Vec<PathUri> =
                     expected_roots.iter().map(PathUri::from_abs_path).collect();
@@ -265,12 +265,20 @@ async fn embedded_lifecycle_requests_preserve_explicit_workspace_roots() -> Resu
     let expected = Some(LegacyAppPathString::from_abs_paths(&config.workspace_roots));
     let thread_id = ThreadId::new();
     let start = thread_start_params_from_config(
+        crate::app_server_session::LaunchOverrides::for_session(
+            &config,
+            ThreadParamsMode::Embedded,
+        ),
         &config,
         ThreadParamsMode::Embedded,
         /*remote_cwd_override*/ None,
         /*session_start_source*/ None,
     );
     let resume = thread_resume_params_from_config(
+        crate::app_server_session::LaunchOverrides::for_session(
+            &config,
+            ThreadParamsMode::Embedded,
+        ),
         config.clone(),
         thread_id,
         ThreadParamsMode::Embedded,
@@ -279,6 +287,10 @@ async fn embedded_lifecycle_requests_preserve_explicit_workspace_roots() -> Resu
         crate::resume_permissions::ResumePermissions::CURRENT_CONFIG,
     );
     let fork = thread_fork_params_from_config(
+        crate::app_server_session::LaunchOverrides::for_session(
+            &config,
+            ThreadParamsMode::Embedded,
+        ),
         config,
         thread_id,
         ThreadParamsMode::Embedded,

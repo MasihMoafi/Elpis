@@ -29,6 +29,7 @@ use codex_hooks::hook_execution_mode_label;
 use codex_hooks::hook_handler_type_label;
 use codex_otel::HOOK_RUN_DURATION_METRIC;
 use codex_otel::HOOK_RUN_METRIC;
+use codex_protocol::SessionId;
 use codex_protocol::items::FunctionCallOutputItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ContentItem;
@@ -58,6 +59,7 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 use serde_json::Map;
 use serde_json::Value;
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 use tracing::instrument;
 
 use crate::context::ContextualUserFragment;
@@ -133,27 +135,31 @@ impl From<UserPromptSubmitOutcome> for ContextInjectingHookOutcome {
 pub(crate) async fn run_pending_session_start_hooks(
     sess: &Arc<Session>,
     turn_context: &Arc<TurnContext>,
+    cancellation_token: &CancellationToken,
 ) -> bool {
-    while let Some(session_start_source) = sess.take_pending_session_start_source().await {
+    while let Some(session_start_source) = sess.pending_session_start_source().await {
         // Spawned subagents can start fresh or fork their parent's history, so both
         // sources dispatch SubagentStart. Internal/system subagents skip start hooks.
-        let target = match &turn_context.session_source {
-            SessionSource::SubAgent(SubAgentSource::ThreadSpawn { agent_role, .. })
+        let subagent = lifecycle_subagent_hook_context(sess, turn_context);
+        let target = match (&turn_context.session_source, subagent) {
+            (_, Some(context))
                 if matches!(
                     session_start_source,
                     codex_hooks::SessionStartSource::Startup
                         | codex_hooks::SessionStartSource::Fork
                 ) =>
             {
-                let context = subagent_hook_context(sess, agent_role);
                 StartHookTarget::SubagentStart {
                     turn_id: turn_context.sub_id.clone(),
                     agent_id: context.agent_id,
                     agent_type: context.agent_type,
                 }
             }
-            SessionSource::SubAgent(_) => return false,
-            _ => StartHookTarget::SessionStart {
+            (_, Some(_)) | (SessionSource::SubAgent(_), None) => {
+                sess.take_pending_session_start_source().await;
+                return false;
+            }
+            (_, None) => StartHookTarget::SessionStart {
                 source: session_start_source,
             },
         };
@@ -172,7 +178,16 @@ pub(crate) async fn run_pending_session_start_hooks(
             &turn_context.initial_environments.refresh_readiness(),
         );
         let preview_runs = hooks.preview_session_start(&request);
-        if run_context_injecting_hook(
+        if cancellation_token.is_cancelled()
+            && preview_runs
+                .iter()
+                .any(|run| run.execution_mode == HookExecutionMode::Sync)
+        {
+            return true;
+        }
+        // Only the running turn consumes sources. Keep this one queued until
+        // its outcome is handled so forced teardown cannot skip a blocking hook.
+        let should_stop = run_context_injecting_hook(
             sess,
             turn_context,
             preview_runs,
@@ -180,8 +195,9 @@ pub(crate) async fn run_pending_session_start_hooks(
         )
         .await
         .record_additional_contexts(sess, turn_context)
-        .await
-        {
+        .await;
+        sess.take_pending_session_start_source().await;
+        if should_stop {
             return true;
         }
     }
@@ -246,6 +262,8 @@ pub(crate) async fn run_pre_tool_use_hooks(
             updated_input: None,
         };
     };
+
+    let reason = reason.trim_end_matches('.');
 
     if (tool_name.name() == "Bash" || tool_name.name() == "apply_patch")
         && let Some(command) = tool_input.get("command").and_then(Value::as_str)
@@ -380,35 +398,36 @@ pub(crate) async fn run_turn_stop_hooks(
     last_assistant_message: Option<String>,
 ) -> StopOutcome {
     let turn_context = &step_context.turn;
-    // Resolve the stop hook kind from the session source before building the
-    // request. Root turns run Stop; thread-spawned child turns run SubagentStop.
-    let (target, transcript_path) = match &turn_context.session_source {
-        SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-            agent_role,
-            parent_thread_id,
-            ..
-        }) => {
-            let context = subagent_hook_context(sess, agent_role);
+    let subagent = lifecycle_subagent_hook_context(sess, turn_context);
+    let (target, transcript_path) = match (&turn_context.session_source, subagent) {
+        (source, Some(context)) => {
             let agent_transcript_path = sess.hook_transcript_path().await;
-            let parent_transcript_path = match sess
-                .services
-                .thread_store
-                .read_thread(ReadThreadParams {
-                    thread_id: *parent_thread_id,
-                    include_archived: true,
-                    include_history: false,
-                })
-                .await
+            // A hosted session ID identifies the root, which may not be the immediate parent.
+            let parent_transcript_path = if let Some(parent_thread_id) =
+                source.parent_thread_id().or(turn_context.parent_thread_id)
             {
-                Ok(thread) => thread.rollout_path,
-                Err(error) => {
-                    tracing::warn!(
-                        parent_thread_id = %parent_thread_id,
-                        error = %error,
-                        "failed to resolve parent transcript path for subagent hook"
-                    );
-                    None
+                match sess
+                    .services
+                    .thread_store
+                    .read_thread(ReadThreadParams {
+                        thread_id: parent_thread_id,
+                        include_archived: true,
+                        include_history: false,
+                    })
+                    .await
+                {
+                    Ok(thread) => thread.rollout_path,
+                    Err(error) => {
+                        tracing::warn!(
+                            parent_thread_id = %parent_thread_id,
+                            error = %error,
+                            "failed to resolve parent transcript path for subagent hook"
+                        );
+                        None
+                    }
                 }
+            } else {
+                None
             };
             (
                 StopHookTarget::SubagentStop {
@@ -421,12 +440,12 @@ pub(crate) async fn run_turn_stop_hooks(
         }
         // Internal/synthetic subagents do not expose user-configured lifecycle
         // hooks, so there is no Stop or SubagentStop request to dispatch.
-        SessionSource::SubAgent(_) => return StopOutcome::default(),
-        SessionSource::Internal(InternalSessionSource::MemoryConsolidation) => (
+        (SessionSource::SubAgent(_), None) => return StopOutcome::default(),
+        (SessionSource::Internal(InternalSessionSource::MemoryConsolidation), None) => (
             StopHookTarget::MemoryConsolidation,
             sess.hook_transcript_path().await,
         ),
-        _ => (StopHookTarget::Stop, sess.hook_transcript_path().await),
+        (_, None) => (StopHookTarget::Stop, sess.hook_transcript_path().await),
     };
     let request_metadata = build_request_metadata(Some(step_context), turn_context);
     let request = codex_hooks::StopRequest {
@@ -454,6 +473,11 @@ pub(crate) async fn run_turn_stop_hooks(
 
 #[instrument(level = "trace", skip_all)]
 pub(crate) async fn run_session_end_hooks(sess: &Arc<Session>) {
+    // A hosted child can share the root's session ID without a SubAgent session source.
+    if sess.session_id() != SessionId::from(sess.thread_id()) {
+        return;
+    }
+
     // Building a turn can read plugins and skills from a remote executor. Check
     // the captured hook declarations before spending any of the shutdown deadline.
     let environments = sess.services.turn_environments.snapshot_now();
@@ -700,7 +724,6 @@ pub(crate) async fn run_legacy_after_agent_hook(
         misalignment: None,
         message,
         codex_error_info: Some(CodexErrorInfo::Other),
-        rejected_audio_file_ids: Vec::new(),
     });
     sess.send_event(turn_context, event).await;
     true
@@ -831,7 +854,7 @@ pub(crate) async fn drain_async_hook_results(
             .iter()
             .filter(|entry| entry.kind == HookOutputEntryKind::Context)
             .map(|entry| codex_hooks::HookContext {
-                text: entry.text.clone(),
+                payload: codex_hooks::HookContextPayload::Text(entry.text.clone()),
                 metadata: codex_protocol::models::ContentItemMetadata::command_hook(),
             })
             .collect::<Vec<_>>();
@@ -912,8 +935,34 @@ fn additional_context_messages(
 ) -> Vec<ResponseItem> {
     additional_contexts
         .into_iter()
-        .map(HookAdditionalContext::new)
-        .map(ContextualUserFragment::into)
+        .map(|context| match context.payload {
+            codex_hooks::HookContextPayload::Text(text) => {
+                ContextualUserFragment::into(HookAdditionalContext::new(text, context.metadata))
+            }
+            codex_hooks::HookContextPayload::EncryptedToolOutput {
+                name,
+                namespace,
+                encrypted_content,
+            } => ResponseItem::FunctionCallOutput {
+                id: None,
+                call_id: None,
+                name: Some(name),
+                namespace,
+                output: codex_protocol::models::FunctionCallOutputPayload::from_content_items(
+                    vec![
+                        codex_protocol::models::FunctionCallOutputContentItem::EncryptedContent {
+                            encrypted_content,
+                        },
+                    ],
+                ),
+                internal_chat_message_metadata_passthrough: Some(
+                    codex_protocol::models::InternalChatMessageMetadataPassthrough {
+                        content_item_metadata: Some(vec![context.metadata]),
+                        ..Default::default()
+                    },
+                ),
+            },
+        })
         .collect()
 }
 
@@ -1084,6 +1133,17 @@ fn hook_permission_mode(approval_policy: AskForApproval) -> String {
         }
     }
     .to_string()
+}
+
+/// Hosted workers keep the host's session source and inherit the root's session ID.
+fn lifecycle_subagent_hook_context(
+    sess: &Arc<Session>,
+    turn_context: &TurnContext,
+) -> Option<SubagentHookContext> {
+    if sess.is_hosted_worker() && !turn_context.session_source.is_non_root_agent() {
+        return Some(subagent_hook_context(sess, /*agent_role*/ &None));
+    }
+    thread_spawn_subagent_hook_context(sess, turn_context)
 }
 
 fn thread_spawn_subagent_hook_context(

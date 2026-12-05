@@ -3,6 +3,7 @@ use super::*;
 use crate::config::Config;
 use crate::config::ConfigOverrides;
 use crate::config::Constrained;
+use crate::config::GuardianInferenceProvider;
 use crate::config::NetworkProxySpec;
 use crate::config::PermissionProfileSnapshot;
 use crate::config::test_config;
@@ -28,6 +29,7 @@ use codex_guardian_context::ConversationTranscriptEntry;
 use codex_guardian_context::ConversationTranscriptEntryKind;
 use codex_guardian_reviewer::guardian_output_contract_prompt;
 use codex_history::RolloutItem;
+use codex_model_provider::ProviderAuthContext;
 use codex_model_provider::create_model_provider;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_5_5_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
@@ -41,6 +43,7 @@ use codex_protocol::ThreadId;
 use codex_protocol::TranscriptFormat;
 use codex_protocol::approvals::GuardianAssessmentAction;
 use codex_protocol::approvals::NetworkApprovalProtocol;
+use codex_protocol::config_types::AutoCompactTokenLimitScope;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::PermissionProfile;
@@ -203,7 +206,7 @@ fn guardian_exec_command_request(id: &str) -> GuardianApprovalRequest {
 }
 
 #[tokio::test]
-async fn isolated_review_returns_assessment_for_prepared_action() -> anyhow::Result<()> {
+async fn review_returns_assessment_for_prepared_action() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     let assessment = serde_json::json!({
@@ -241,12 +244,12 @@ async fn isolated_review_returns_assessment_for_prepared_action() -> anyhow::Res
         session,
     };
     let result = input
-        .assess_isolated(
+        .assess_with_transcript_reviewer(
             codex_guardian_reviewer::ReviewDeadline::Unlimited,
             &CancellationToken::new(),
         )
         .await
-        .expect("isolated assessment");
+        .expect("Guardian assessment");
     assert_eq!(result, serde_json::from_value(assessment)?);
     let request = mock.single_request();
     let rendered = serde_json::to_string(&request.input())?;
@@ -788,6 +791,7 @@ async fn guardian_mcp_uses_thread_permissions_for_an_unavailable_captured_enviro
         Arc::clone(&turn),
         &turn.initial_settings,
         &captured,
+        /*reviewed_action_root_turn_id*/ None,
     );
     let collected = collect_guardian_prompt_items_with_parent_turn(
         &session,
@@ -1357,7 +1361,7 @@ async fn guardian_reuse_respects_effective_policy_and_personality_opt_out(
         .auto_review
         .as_mut()
         .unwrap()
-        .policy = Some("changed action policy".to_string());
+        .policy = Some("changed action policy".into());
     let mut different_personality = changed_policy.clone();
     different_personality.personality = Some(codex_protocol::config_types::Personality::Pragmatic);
     let mut omit_personality = different_personality.clone();
@@ -2730,7 +2734,7 @@ async fn guardian_review_retries_two_parse_failures_then_approves() -> anyhow::R
         tracker: Arc::new(tokio::sync::Mutex::new(
             crate::turn_diff_tracker::TurnDiffTracker::new(),
         )),
-        call_id: "action".to_owned(),
+        call_id: "action".into(),
         tool_name: codex_tools::ToolName::namespaced("team", "send_message"),
         source: crate::tools::context::ToolCallSource::Direct,
         native_call: Some(native_call),
@@ -3454,25 +3458,224 @@ async fn guardian_review_session_config_preserves_context_overrides_for_same_eff
     config.model = Some("stale-parent-model".to_string());
     config.model_context_window = Some(128_000);
     config.model_auto_compact_token_limit = Some(100_000);
+    config.async_compaction_threshold_percent = 50;
+    config.features.enable(Feature::AsyncCompaction).unwrap();
     Arc::get_mut(&mut turn)
         .expect("turn should be unique")
         .config = Arc::new(config);
 
+    let mut context = GuardianReviewContext::from(&turn);
+    context.reasoning_summary = ReasoningSummary::Detailed;
+    context.personality = Some(codex_protocol::config_types::Personality::Friendly);
+    let (review_model, _) = resolve_review_model(session.as_ref(), &context)
+        .await
+        .unwrap();
     let guardian_config = guardian_review_session_config(
         session.as_ref(),
-        &GuardianReviewContext::from(&turn),
+        &context,
         ReviewRetrieval::ConversationHistory,
     )
     .await
     .expect("guardian config")
     .spawn_config;
 
+    let request = super::review_session::review_turn(
+        session.as_ref(),
+        &context,
+        &guardian_config,
+        &review_model,
+        Vec::new(),
+        serde_json::json!({}),
+    );
+    assert_eq!(
+        (
+            request.thread_settings.summary,
+            request.thread_settings.personality
+        ),
+        (Some(context.reasoning_summary), context.personality)
+    );
+    assert_eq!(
+        (
+            guardian_config.features.enabled(Feature::AsyncCompaction),
+            guardian_config.async_compaction_threshold_percent,
+        ),
+        (true, 50)
+    );
     assert_eq!(
         (
             guardian_config.model_context_window,
             guardian_config.model_auto_compact_token_limit,
         ),
         (Some(128_000), Some(100_000))
+    );
+}
+
+#[tokio::test]
+async fn guardian_review_session_config_uses_explicit_provider_catalog_limits_for_same_model_slug()
+{
+    let (session, mut turn) =
+        guardian_test_session_and_turn_with_base_url("http://localhost").await;
+    let auth_manager = Arc::clone(&session.services.auth_manager);
+    let auth = ProviderAuthContext {
+        credentials: Arc::clone(&auth_manager),
+        runtime_auth: None,
+    };
+    let mut provider = turn.config.model_provider.clone();
+    provider.base_url = Some("http://guardian.example/v1".to_owned());
+    provider.supports_websockets = true;
+    provider.request_max_retries = Some(4);
+    provider.stream_max_retries = Some(5);
+    let model = auth
+        .model_provider(provider.clone())
+        .approval_review_preferred_model();
+
+    let mut guardian_model = turn.model_info().model.as_ref().clone();
+    guardian_model.slug = model.to_owned();
+    guardian_model.default_reasoning_level = Some(ReasoningEffort::Low);
+    guardian_model.context_window = Some(128_000);
+    guardian_model.max_context_window = Some(128_000);
+    guardian_model.auto_compact_token_limit = Some(90_000);
+    let catalog = Arc::new(StaticModelsManager::new(
+        Some(auth_manager),
+        ModelsResponse {
+            models: vec![guardian_model],
+        },
+        codex_models_manager::ModelOrigin::ExplicitConfig,
+    ));
+
+    let mut config = (*turn.config).clone();
+    config.config_layer_stack = ConfigLayerStack::new(
+        Vec::new(),
+        Default::default(),
+        codex_config::ConfigRequirementsToml {
+            guardian_policy_config: Some("Managed Guardian policy.".to_owned()),
+            ..Default::default()
+        },
+    )
+    .expect("managed config stack");
+    config.guardian_policy_config = Some("Actor Guardian policy.".to_owned());
+    config.compact_prompt = Some("Actor compact prompt".to_owned());
+    config.model = Some(model.to_owned());
+    config.model_provider.supports_websockets = false;
+    config.model_context_window = Some(11_000);
+    config.async_compaction_threshold_percent = 50;
+    config.features.enable(Feature::AsyncCompaction).unwrap();
+    config
+        .features
+        .enable(Feature::AsyncCompactionRootOnly)
+        .unwrap();
+    config.model_auto_compact_token_limit = Some(8_000);
+    config.model_auto_compact_token_limit_scope = AutoCompactTokenLimitScope::BodyAfterPrefix;
+    config.tool_output_token_limit = Some(17);
+    config.model_provider.request_max_retries = Some(12);
+    config.model_provider.stream_max_retries = Some(13);
+    config.guardian_model_provider = Some(Arc::new(GuardianInferenceProvider {
+        id: "guardian-test-provider".to_owned(),
+        info: provider.clone(),
+    }));
+    session
+        .services
+        .thread_extension_data
+        .insert(GuardianInferenceContext::resolve(
+            &config,
+            config.guardian_model_provider.as_ref().unwrap(),
+            auth.clone(),
+            auth.model_provider(provider.clone()),
+            catalog,
+        ));
+    let turn_mut = Arc::get_mut(&mut turn).expect("turn should be unique");
+    turn_mut.config = Arc::new(config);
+    update_turn_settings_for_test(turn_mut, |settings| {
+        Arc::make_mut(&mut settings.model_info).slug = model.to_owned();
+    });
+    let mut context = GuardianReviewContext::from(&turn);
+    context.reasoning_effort = Some(ReasoningEffort::High);
+    context.reasoning_summary = ReasoningSummary::Detailed;
+    context.personality = Some(codex_protocol::config_types::Personality::Friendly);
+
+    let (review_model, model_info) = resolve_review_model(session.as_ref(), &context)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            model_info.resolved_context_window(),
+            model_info.auto_compact_token_limit()
+        ),
+        (Some(128_000), Some(90_000))
+    );
+
+    let guardian_config = guardian_review_session_config(
+        session.as_ref(),
+        &context,
+        ReviewRetrieval::ConversationHistory,
+    )
+    .await
+    .expect("guardian config")
+    .spawn_config;
+    let request = super::review_session::review_turn(
+        session.as_ref(),
+        &context,
+        &guardian_config,
+        &review_model,
+        Vec::new(),
+        serde_json::json!({}),
+    );
+    assert_eq!(
+        (
+            request.thread_settings.summary,
+            request.thread_settings.personality
+        ),
+        (Some(ReasoningSummary::default()), None)
+    );
+    assert_eq!(
+        (
+            guardian_config.async_compaction_threshold_percent,
+            guardian_config.features.enabled(Feature::AsyncCompaction),
+            guardian_config
+                .features
+                .enabled(Feature::AsyncCompactionRootOnly),
+        ),
+        (
+            crate::config::DEFAULT_ASYNC_COMPACTION_THRESHOLD_PERCENT,
+            false,
+            false
+        )
+    );
+    assert_eq!(
+        guardian_config.model.as_deref(),
+        Some(context.model_info.slug.as_str())
+    );
+    let instructions = guardian_config
+        .base_instructions
+        .as_deref()
+        .expect("review instructions");
+    assert!(instructions.contains("Managed Guardian policy."));
+    assert!(!instructions.contains("Actor Guardian policy."));
+    assert!(guardian_config.compact_prompt.is_none());
+    let mut expected_provider = provider;
+    expected_provider.request_max_retries = Some(1);
+    expected_provider.stream_max_retries = Some(1);
+    assert_eq!(
+        (
+            guardian_config.model_context_window,
+            guardian_config.model_auto_compact_token_limit,
+            guardian_config.model_auto_compact_token_limit_scope,
+            guardian_config.tool_output_token_limit,
+            guardian_config.model_reasoning_effort,
+            guardian_config.model_reasoning_summary,
+            guardian_config.personality,
+            guardian_config.model_provider,
+        ),
+        (
+            None,
+            None,
+            AutoCompactTokenLimitScope::Total,
+            None,
+            Some(ReasoningEffort::Low),
+            Some(ReasoningSummary::default()),
+            None,
+            expected_provider
+        )
     );
 }
 

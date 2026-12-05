@@ -302,6 +302,7 @@ async fn thread_list_repeated_cursor_returns_internal_error() -> Result<()> {
             multi_agent_version: None,
             history_mode: Default::default(),
             history_base: None,
+            inherited_history_visibility: Default::default(),
             subagent_history_start_ordinal: None,
             initial_window_id: ContextWindowId::new_uuid_v7(),
             runtime_workspace_roots: None,
@@ -554,6 +555,7 @@ async fn thread_delete_with_non_local_thread_store_does_not_create_local_persist
             multi_agent_version: None,
             history_mode: Default::default(),
             history_base: None,
+            inherited_history_visibility: Default::default(),
             subagent_history_start_ordinal: None,
             initial_window_id: ContextWindowId::new_uuid_v7(),
             runtime_workspace_roots: None,
@@ -740,7 +742,10 @@ async fn delete_thread(
     let response = client
         .request(ClientRequest::ThreadDelete {
             request_id: RequestId::Integer(request_id),
-            params: ThreadDeleteParams { thread_id },
+            params: ThreadDeleteParams {
+                thread_id,
+                saved_side_chat_ids: None,
+            },
         })
         .await?
         .map_err(|error| anyhow::anyhow!("thread/delete failed: {}", error.message))?;

@@ -20,13 +20,13 @@ use crate::config::Config;
 use crate::session::multi_agents::resolve_usage_hints;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
-use codex_prompts::ResolvedModelMessages;
+use codex_prompts::ResolvedMultiAgentMessages;
 use codex_protocol::AgentPath;
 use codex_protocol::error::CodexErr;
 use codex_protocol::openai_models::ReasoningEffort;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
+use codex_tool_call_id::ToolCallId;
 
 /// Child creation options; omitted overrides retain native MAv2 inheritance and role rules.
 pub struct ThreadCreateRequest {
@@ -36,6 +36,7 @@ pub struct ThreadCreateRequest {
     pub agent_type: Option<String>,
     pub model: Option<String>,
     pub reasoning_effort: Option<ReasoningEffort>,
+    pub service_tier: Option<String>,
 }
 
 pub(crate) struct ThreadSpawnRequest {
@@ -47,6 +48,7 @@ pub(crate) struct ThreadSpawnRequest {
     pub agent_type: Option<String>,
     pub model: Option<String>,
     pub reasoning_effort: Option<ReasoningEffort>,
+    pub service_tier: Option<String>,
 }
 
 impl ThreadSpawnRequest {
@@ -68,6 +70,7 @@ impl ThreadSpawnRequest {
                 agent_type: self.agent_type,
                 model: self.model,
                 reasoning_effort: self.reasoning_effort,
+                service_tier: self.service_tier,
             },
             self.message,
         ))
@@ -99,7 +102,7 @@ pub enum ThreadSpawnError {
 pub(crate) async fn spawn(
     session: &Session,
     step_context: &StepContext,
-    call_id: &str,
+    call_id: &ToolCallId,
     request: ThreadSpawnRequest,
 ) -> Result<ThreadSpawnResult, ThreadSpawnError> {
     let (request, message) = request.into_parts()?;
@@ -110,11 +113,24 @@ pub(crate) async fn spawn(
         input: AgentInput::Message {
             message,
             mode: MessageDeliveryMode::TriggerTurn,
+            source_tool_call_id: session
+                .services
+                .rollout_thread_trace
+                .is_enabled()
+                .then(|| call_id.clone()),
         },
         source: settings.source,
         options: settings.options,
     };
     let (agent, config) = session.services.agent_control.spawn(request).await?;
+    step_context
+        .turn
+        .session_telemetry
+        .record_multi_agent_spawned(
+            session.session_id(),
+            &step_context.turn.sub_id,
+            agent.thread_id,
+        );
     Ok(ThreadSpawnResult {
         agent,
         config,
@@ -136,6 +152,7 @@ pub(crate) async fn prepare(
         agent_type,
         model,
         reasoning_effort,
+        service_tier,
     } = request;
     let role_name = agent_type
         .as_deref()
@@ -150,6 +167,7 @@ pub(crate) async fn prepare(
             role_name,
             model: model.as_deref(),
             reasoning_effort,
+            service_tier,
         },
     )
     .await
@@ -169,7 +187,7 @@ pub(crate) async fn prepare(
         agent_role: prepared.role_name,
     });
     let multi_agent_v2_usage_hints = if matches!(fork_mode, Some(SpawnAgentForkMode::FullHistory))
-        && turn.multi_agent_version == MultiAgentVersion::V2
+        && turn.multi_agent_version.uses_v2_runtime()
     {
         let child_model_info = match config.model.as_deref() {
             Some(model) if model != turn.model_info().slug => Some(
@@ -181,10 +199,10 @@ pub(crate) async fn prepare(
             ),
             _ => None,
         };
-        let child_multi_agent_messages = ResolvedModelMessages::from_model(
-            child_model_info.as_ref().unwrap_or(turn.model_info()),
-        )
-        .multi_agent();
+        let child_multi_agent_messages = ResolvedMultiAgentMessages::for_roles(
+            turn.multi_agent_version,
+            Some(child_model_info.as_ref().unwrap_or(turn.model_info())),
+        );
         Some(resolve_usage_hints(
             &config.multi_agent_v2,
             child_multi_agent_messages,
@@ -198,6 +216,7 @@ pub(crate) async fn prepare(
             config,
             source: spawn_source,
             options: SpawnAgentOptions {
+                service_tier: prepared.service_tier,
                 request_country: step_context.settings.request_country().clone(),
                 fork_parent_spawn_call_id: fork_mode.as_ref().map(|_| call_id.to_string()),
                 fork_mode,

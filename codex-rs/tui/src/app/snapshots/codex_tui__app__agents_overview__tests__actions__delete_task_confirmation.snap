@@ -17,7 +17,7 @@ expression: "normalize_agent_center_snapshot(render_bottom_popup(&app.chat_widge
 
 
     › 1. Cancel
-      2. Permanently delete task and child agents
+      2. Permanently delete task and history
 
       enter select · esc back
 

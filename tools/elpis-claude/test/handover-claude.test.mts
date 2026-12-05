@@ -92,8 +92,7 @@ async function fixture(t: TestContext, { directMode = null, locks = false }: { d
     client.close();
     for (const pid of [old.pid, state().pid]) { if (pid !== undefined) try { process.kill(pid, "SIGTERM"); } catch {} }
     await pause(300);
-    if (directMode) assert.equal(spawnSync("gio", ["trash", root]).status, 0);
-    else removeTestTempDir(root);
+    removeTestTempDir(root);
   });
   await client.models();
   const id = (await client.createThread({ model: "claude/sonnet", cwd: root })).thread.id;
@@ -173,7 +172,7 @@ test("mixed configuration changes do not stop an unattached bridge", { timeout: 
 for (const mode of ["symlink", "public", "wrong-target"]) {
   test(`direct handover rejects a ${mode} marker`, { timeout: 15000 }, async (t) => {
     const root = createTestTempDir(path.join(os.tmpdir(), "edh-"));
-    t.after(() => assert.equal(spawnSync("gio", ["trash", root]).status, 0));
+    t.after(() => removeTestTempDir(root));
     const old = bundle(root, "a", true), next = bundle(root, "b", true);
     const home = path.join(root, "elpis");
     fs.mkdirSync(home);

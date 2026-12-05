@@ -7,6 +7,7 @@ use crate::app::tests::make_test_app_with_channels;
 use crate::app_command::AppCommand as Op;
 use crate::chatwidget::tests::helpers::normalize_snapshot_paths;
 use crate::chatwidget::tests::helpers::render_bottom_popup;
+use crate::clipboard_copy::worker::PasteSource;
 use crate::history_cell::HistoryRenderMode;
 use crate::history_cell::PlainHistoryCell;
 use codex_app_server_protocol::ItemCompletedNotification;
@@ -138,7 +139,7 @@ async fn configured_ctrl_space_submit_wins_over_transcript_selection() -> Result
 }
 
 #[tokio::test]
-async fn markdown_chord_and_remapped_find_work_in_transcript_selection() -> Result<()> {
+async fn markdown_shortcut_respects_remapped_find_and_explicit_chords() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
@@ -146,13 +147,15 @@ async fn markdown_chord_and_remapped_find_work_in_transcript_selection() -> Resu
     let size = Size::new(/*width*/ 80, /*height*/ 16);
     tui.terminal.resize(size)?;
 
-    for (config, prefix) in [
+    for (config, find, prefix) in [
         (
-            serde_json::json!({"pager": {"find": "c"}}),
+            serde_json::json!({"pager": {"find": "m"}}),
+            'm',
             KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
         ),
         (
-            serde_json::json!({"global": {"leader": "f6"}, "pager": {"find": "c"}}),
+            serde_json::json!({"global": {"leader": "f6"}, "pager": {"find": "c", "mark_markdown": "leader v"}}),
+            'c',
             KeyCode::F(6).into(),
         ),
     ] {
@@ -170,7 +173,7 @@ async fn markdown_chord_and_remapped_find_work_in_transcript_selection() -> Resu
         app.handle_tui_event(
             &mut tui,
             &mut server,
-            TuiEvent::Key(KeyCode::Char('c').into()),
+            TuiEvent::Key(KeyCode::Char(find).into()),
         )
         .await?;
         assert!(app.transcript_view.is_search_editing());
@@ -476,7 +479,7 @@ async fn plan_menu_allows_transcript_selection_and_copy_but_respects_popup_bound
         TuiEvent::Key(KeyEvent::new(KeyCode::Insert, KeyModifiers::CONTROL)),
     )
     .await?;
-    assert!(tui.clipboard.is_busy());
+    assert_eq!(tui.clipboard.copied_text(PasteSource::Clipboard), selected);
     assert!(app.chat_widget.has_active_modal());
     app.render_owned_transcript(&mut tui, size)?;
     let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
@@ -928,8 +931,7 @@ async fn raw_multiline_paste_defers_rendering_and_submits_once() -> Result<()> {
     let during_paste = screen(&tui);
     // Wait out Windows' active-paste timeout and accidental-Enter suppression window.
     tokio::time::advance(Duration::from_secs(/*secs*/ 1)).await;
-    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
-        .await?;
+    // The draw that flushes the paste should also display it.
     app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
         .await?;
     assert!(screen(&tui).contains("After paste"));

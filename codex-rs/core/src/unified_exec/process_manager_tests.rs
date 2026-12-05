@@ -3,6 +3,8 @@ use crate::sandboxing::ExecOptions;
 use crate::tools::handlers::unified_exec::preparation::ExecCommandLifetime;
 use crate::tools::handlers::unified_exec::preparation::ParsedExecCommand;
 use crate::unified_exec::clamp_yield_time;
+use crate::unified_exec::process_tests::Cleanup;
+use crate::unified_exec::process_tests::remote_process_with_cleanup;
 use codex_exec_server::ExecOutputStream;
 use codex_network_proxy::ManagedNetworkSandboxContext;
 use codex_network_proxy::NetworkProxyConfig;
@@ -377,61 +379,49 @@ fn initial_exec_yield_time_has_no_platform_floor() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn output_collection_stays_bounded_across_repeated_drains() {
-    let chunks: [&[u8]; 4] = [b"01234567", b"89ABCDEF", b"ghijklmnopq", b"rs"];
-    let output_buffer = Arc::new(tokio::sync::Mutex::new(OutputBuffers::<10>::default()));
-    let output_notify = Arc::new(Notify::new());
-    let output_closed = Arc::new(AtomicBool::new(false));
-    let output_closed_notify = Arc::new(Notify::new());
-    let cancellation_token = CancellationToken::new();
     let output = OutputHandles {
-        output_buffer: Arc::clone(&output_buffer),
-        output_notify: Arc::clone(&output_notify),
-        output_closed: Arc::clone(&output_closed),
-        output_closed_notify: Arc::clone(&output_closed_notify),
-        cancellation_token: cancellation_token.clone(),
+        output_buffer: Arc::new(tokio::sync::Mutex::new(OutputBuffers::<10>::default())),
+        output_notify: Arc::new(Notify::new()),
+        output_closed: CancellationToken::new(),
+        cancellation_token: CancellationToken::new(),
         collection_finished: CancellationToken::new(),
         drain_policy: OutputDrainPolicy::BoundedAfterExit,
     };
-
     let collect = UnifiedExecProcessManager::collect_output_until_deadline(
         &output,
         /*pause_state*/ None,
         Instant::now() + Duration::from_secs(5),
     );
-    let produce = async {
-        for chunk in chunks {
-            output_buffer
-                .lock()
-                .await
-                .push_chunk(ExecOutputStream::Stdout, chunk);
-            output_notify.notify_one();
-            tokio::time::timeout(Duration::from_secs(1), async {
-                loop {
-                    if output_buffer.lock().await.pending.retained_bytes() == 0 {
-                        break;
-                    }
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("collector should drain each chunk");
-        }
+    tokio::pin!(collect);
 
-        output_closed.store(true, Ordering::Release);
-        cancellation_token.cancel();
-        output_closed_notify.notify_waiters();
-        output_notify.notify_waiters();
-    };
-
-    let (collected, ()) = tokio::join!(collect, produce);
-    let mut expected = HeadTailBuffer::<10>::default();
+    let chunks: [&[u8]; 3] = [b"01234567", b"89ABCDEF", b"ghijklmnopq"];
     for chunk in chunks {
-        expected.push_chunk(chunk);
+        output
+            .output_buffer
+            .lock()
+            .await
+            .push_chunk(ExecOutputStream::Stdout, chunk);
+        output.output_notify.notify_waiters();
+        assert!(futures::poll!(collect.as_mut()).is_pending());
+        assert_eq!(output.output_buffer.lock().await.pending.total_bytes(), 0);
     }
-    assert_eq!(collected, expected);
-    assert_eq!(output_buffer.lock().await.transcript, expected);
+
+    // Closure alone must wake the post-exit wait and drain the last bytes.
+    output.cancellation_token.cancel();
+    assert!(futures::poll!(collect.as_mut()).is_pending());
+    output
+        .output_buffer
+        .lock()
+        .await
+        .push_chunk(ExecOutputStream::Stdout, b"rs");
+    output.output_closed.cancel();
+
+    let mut expected = HeadTailBuffer::<10>::default();
+    expected.push_chunk(b"0123456789ABCDEFghijklmnopqrs");
+    assert_eq!(collect.await, expected);
+    assert_eq!(output.output_buffer.lock().await.transcript, expected);
 }
 
 #[tokio::test]
@@ -444,20 +434,17 @@ async fn output_collection_preserves_omissions_from_drained_buffer() {
     expected.push_chunk(b"overflow");
     let output_buffer = Arc::new(tokio::sync::Mutex::new(buffered_output));
     let output_notify = Arc::new(Notify::new());
-    let output_closed = Arc::new(AtomicBool::new(true));
-    let output_closed_notify = Arc::new(Notify::new());
-    let cancellation_token = CancellationToken::new();
-    cancellation_token.cancel();
     let output = OutputHandles {
         output_buffer,
         output_notify,
-        output_closed,
-        output_closed_notify,
-        cancellation_token,
+        output_closed: CancellationToken::new(),
+        cancellation_token: CancellationToken::new(),
         collection_finished: CancellationToken::new(),
         drain_policy: OutputDrainPolicy::BoundedAfterExit,
     };
 
+    output.output_closed.cancel();
+    output.cancellation_token.cancel();
     let collected = UnifiedExecProcessManager::collect_output_until_deadline(
         &output,
         /*pause_state*/ None,
@@ -470,7 +457,7 @@ async fn output_collection_preserves_omissions_from_drained_buffer() {
 
 #[tokio::test]
 async fn network_denial_fallback_message_names_sandbox_network_proxy() {
-    let message = network_denial_message_for_session(/*session*/ None, /*deferred*/ None).await;
+    let message = network_denial_message(/*deferred*/ None);
 
     assert_eq!(
         message,
@@ -489,7 +476,7 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:
     use crate::tools::network_approval::build_blocked_request_observer;
     use codex_network_proxy::BlockedRequest;
     use codex_network_proxy::BlockedRequestArgs;
-    use codex_network_proxy::EnvironmentNetworkPolicy;
+    use codex_network_proxy::environment_policy_from_config;
     use codex_tools::ToolName;
 
     let (session, mut turn) = crate::session::tests::make_session_and_context().await;
@@ -513,7 +500,7 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:
         codex_protocol::models::PermissionProfileSnapshot::legacy(
             codex_protocol::models::PermissionProfile::workspace_write(),
         );
-    remote.config_mut().network_policy = Some(EnvironmentNetworkPolicy::from_config(
+    remote.config_mut().network_policy = Some(environment_policy_from_config(
         &codex_network_proxy::NetworkProxyConfig {
             enabled: true,
             ..Default::default()
@@ -557,10 +544,8 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:
             .execution_proxy()
             .remote_policy_decider(/*allow_local_binding*/ true)
             .expect("remote policy callback");
-        let finish = finish_deferred_network_approval_after_process_exit_for_session(
-            Some(&session),
-            approval.into_deferred(),
-        );
+        let finish =
+            finish_deferred_network_approval_after_process_exit(Some(approval.into_deferred()));
         tokio::pin!(finish);
         assert!(futures::poll!(&mut finish).is_pending());
 
@@ -593,6 +578,96 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:
     }
 
     Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_write_after_remote_exit_preserves_output_and_normal_cleanup() {
+    let (session, turn, _events) = crate::session::tests::make_session_and_context_with_rx().await;
+    let manager = &session.services.unified_exec_manager;
+    let context = UnifiedExecContext::new(
+        Arc::clone(&session),
+        crate::session::step_context::StepContext::for_test(Arc::clone(&turn)),
+        CancellationToken::new(),
+        "call".to_string(),
+    );
+    let environment = turn
+        .initial_environments
+        .primary()
+        .expect("primary environment");
+    let (process, mut observed) = remote_process_with_cleanup(
+        codex_exec_server::WriteStatus::StdinClosed,
+        /*terminate_error*/ None,
+        /*sandbox_type*/ None,
+    )
+    .await;
+    let process = Arc::new(process);
+    let process_id = manager.allocate_process_id().await;
+    start_streaming_output(&process, &context);
+    UnifiedExecProcessManager::handoff_to_exit_watcher(
+        Some(manager.process_store.lock().await),
+        /*pending_begin*/ None::<std::future::Ready<()>>,
+        Arc::clone(&process),
+        &context,
+        &["command".to_string()],
+        "command".to_string(),
+        environment.cwd().clone(),
+        environment.selection.environment_id.clone(),
+        super::super::TerminalPermissions::for_launch(
+            environment,
+            &turn,
+            super::super::TerminalSandboxSource::Native,
+            crate::sandboxing::SandboxPermissions::UseDefault,
+            /*additional_permissions*/ None,
+            /*internal_permissions*/ None,
+        ),
+        /*plugin_attribution*/ None,
+        Instant::now(),
+        process_id,
+        /*tty*/ false,
+        /*network_approval*/ None,
+        /*network_denial_monitor*/ None,
+        /*publication*/ None,
+        /*metrics_sidecar*/ None,
+        Arc::clone(&process.output_handles().output_buffer),
+        Arc::new(AtomicBool::new(false)),
+    );
+
+    // A rejected write ends collection without an exit report from the executor.
+    assert!(matches!(
+        process.write(b"input").await,
+        Err(UnifiedExecError::WriteToStdin)
+    ));
+    process
+        .output_handles()
+        .output_buffer
+        .lock()
+        .await
+        .push_chunk(ExecOutputStream::Stdout, b"final output");
+
+    // A surviving Code Mode call still has a live call token after its turn is cancelled.
+    let terminal = manager.resolve_terminal(process_id).await.unwrap();
+    let request = |input| WriteStdinRequest {
+        terminal: &terminal,
+        input,
+        yield_time_ms: MIN_YIELD_TIME_MS,
+        max_output_tokens: None,
+        truncation_policy: turn.model_info().truncation_policy.into(),
+        interaction_event: None,
+    };
+    context.step_context.turn_cancellation.cancel();
+    let write = manager.write_stdin(&context, request("stale")).await;
+    assert!(
+        matches!(write, Err(UnifiedExecError::Cancelled)),
+        "{write:?}"
+    );
+    let poll = manager.write_stdin(&context, request("")).await.unwrap();
+    assert_eq!(poll.raw_output, CapturedStream::from("final output"));
+
+    drop(terminal);
+    drop(process);
+    manager.release_process_id(process_id).await;
+    assert_eq!(observed.recv().await, Some(Cleanup::Terminate));
+    assert_eq!(observed.recv().await, None);
 }
 
 #[tokio::test]

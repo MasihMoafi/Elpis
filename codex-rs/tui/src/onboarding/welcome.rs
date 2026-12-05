@@ -18,6 +18,7 @@ use crate::empty_state_animation::WIDTH;
 use crate::empty_state_animation::render_mark;
 use crate::onboarding::onboarding_screen::KeyboardHandler;
 use crate::onboarding::onboarding_screen::StepStateProvider;
+use crate::tui::TuiEvent;
 
 use super::onboarding_screen::StepState;
 
@@ -48,6 +49,14 @@ impl WelcomeWidget {
 
     pub(crate) fn update_layout_area(&self, area: Rect) {
         self.layout_area.set(Some(area));
+    }
+
+    /// A resize or resume invalidates the previous measurement. Focus changes do not
+    /// alter a static mark or its reserved layout.
+    pub(super) fn handle_draw_event(&self, event: &TuiEvent, _focused: bool) {
+        if matches!(event, TuiEvent::Resize(_) | TuiEvent::Resume) {
+            self.layout_area.set(None);
+        }
     }
 }
 
@@ -182,6 +191,27 @@ mod tests {
         let mut buf = Buffer::empty(area);
         (&widget).render_ref(area, &mut buf);
         assert_eq!(visible(&buf), "  Welcome to Elpis");
+    }
+
+    #[test]
+    fn welcome_focus_resume_and_resize_preserve_static_layout() {
+        let widget = WelcomeWidget::new(false, true);
+        let area = Rect::new(0, 0, 80, 41);
+        let mut before = Buffer::empty(area);
+        widget.update_layout_area(area);
+        (&widget).render_ref(area, &mut before);
+        for (event, focused) in [(TuiEvent::FocusLost, false), (TuiEvent::Resume, true)] {
+            widget.handle_draw_event(&event, focused);
+            let mut after = Buffer::empty(area);
+            (&widget).render_ref(area, &mut after);
+            assert_eq!(after, before);
+        }
+        widget.handle_draw_event(&TuiEvent::Resize(ratatui::layout::Size::new(63, 41)), true);
+        let small = Rect::new(0, 0, 63, 41);
+        let mut after_resize = Buffer::empty(small);
+        (&widget).render_ref(small, &mut after_resize);
+        assert!(!has_mark(&after_resize));
+        assert_eq!(visible(&after_resize), "  Welcome to Elpis");
     }
 
     #[test]

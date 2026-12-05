@@ -22,9 +22,9 @@ use codex_protocol::protocol::ThreadRolledBackEvent;
 use codex_protocol::protocol::WorldStateItem;
 use codex_protocol::security_risk::SecurityRiskScore;
 use codex_protocol::turn_input::CyberAccessProgram;
-use codex_protocol_test_support::uuid_v7_item_id_generator_for_test;
 use codex_rollout::ModelContextScan;
 use codex_rollout::ModelContextScanProgress;
+use codex_thread_context_ids_test_support::thread_context_ids;
 use core_test_support::responses::strip_metadata_from_items;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -129,8 +129,10 @@ async fn sender_context_follows_its_delivery_through_checkpoint_and_rollback() {
     let mut live = ContextManager::for_session(
         /*root_capabilities_restricted*/ false,
         &crate::config::ManagedFeatures::from(codex_features::Features::with_defaults()),
+        /*reuse_parent_compaction*/ true,
         codex_guardian_context::ContextBudgeting::Fixed,
-        uuid_v7_item_id_generator_for_test(),
+        thread_context_ids(),
+        /*retention*/ None,
     );
     let mut items = Vec::new();
     let mut snapshots = Vec::new();
@@ -1671,7 +1673,10 @@ async fn bounded_replay_matches_full_replay_after_empty_turn_compactions(
         wake_items.retain(|item| {
             !matches!(
                 item,
-                RolloutItem::EventMsg(EventMsg::UserMessage(_) | EventMsg::TurnComplete(_))
+                RolloutItem::EventMsg {
+                    event: EventMsg::UserMessage(_) | EventMsg::TurnComplete(_),
+                    ..
+                }
             )
         });
         wake_items.push(RolloutItem::EventMsg(EventMsg::TurnAborted(
@@ -1791,14 +1796,22 @@ async fn reconstruct_attribution_ignores_previous_turn_terminal(evidence: Attrib
     current_context.turn_id = Some(expected.turn_id.clone());
     current_context.root_turn_id = expected.root_turn_id.clone();
     let mut rollout = completed_user_turn_rollout(turn_context.to_turn_context_item(), Vec::new());
-    let RolloutItem::EventMsg(EventMsg::TurnStarted(start)) = &mut rollout[0] else {
+    let RolloutItem::EventMsg {
+        event: EventMsg::TurnStarted(start),
+        ..
+    } = &mut rollout[0]
+    else {
         panic!("expected previous turn start");
     };
     start.turn_attribution = Some(older_attribution.clone());
     let mut late_terminal = rollout.pop().expect("previous turn completion");
     let mut current = completed_user_turn_rollout(current_context, Vec::new());
     current.pop().expect("current turn completion");
-    let RolloutItem::EventMsg(EventMsg::TurnStarted(start)) = &mut current[0] else {
+    let RolloutItem::EventMsg {
+        event: EventMsg::TurnStarted(start),
+        ..
+    } = &mut current[0]
+    else {
         panic!("expected current turn start");
     };
     start.turn_attribution = Some(expected.clone());
@@ -2053,9 +2066,9 @@ async fn reconstruct_history_legacy_compaction_without_replacement_history_does_
             complete: false,
         },
         codex_history::RetainedInputSource::Local(None),
-        &uuid_v7_item_id_generator_for_test(),
+        &thread_context_ids(),
     );
-    retained.record(&answer, &uuid_v7_item_id_generator_for_test());
+    retained.record(&answer, &thread_context_ids());
     let rollout_items = vec![
         RolloutItem::ResponseItem(user_message("before compact").into()),
         RolloutItem::ResponseItem(assistant_message("assistant reply").into()),

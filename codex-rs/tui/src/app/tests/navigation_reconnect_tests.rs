@@ -28,6 +28,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
         (Some(ThreadId::new()), true, true),
     ] {
         let (mut app, mut events, _) = make_test_app_with_channels().await;
+        crate::app::test_support::use_modal_agents_overview(&mut app);
         app.keymap.app.open_agents = vec![crate::key_hint::alt(KeyCode::Char('a'))];
         let child = ThreadId::new();
         let child_recap = recap::RecapProgress {
@@ -68,7 +69,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 );
             app.chat_widget
                 .restore_user_message_to_composer("old draft".into());
-            app.store_active_thread_receiver().await;
+            app.save_active_thread_state().await;
             app.chat_widget
                 .handle_key_event(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
             assert!(app.chat_widget.composer_is_empty());
@@ -212,6 +213,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                                 restored_previous.clone().unwrap()
                             };
                             if changed_child_permissions && thread.id != child.to_string() {
+                                thread.status = ThreadStatus::Active { active_flags: Vec::new() };
                                 thread.turns = vec![test_turn("saved", TurnStatus::InProgress, Vec::new())];
                             }
                             let (approval, sandbox) = if changed_child_permissions && thread.id != child.to_string() {
@@ -259,7 +261,8 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
         );
         app.app_server_backend_id = Some(session.backend_id());
         app.backend_registry.connect(&session);
-        let parked = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+        let parked =
+            crate::boxed_future!(crate::start_embedded_app_server_for_picker(&app.config)).await?;
         let parked_owner = parked.backend_id();
         app.backend_registry.connect(&parked);
         app.backend_registry.observe(session.backend_id(), added);
@@ -349,6 +352,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
         )
         .await?;
         let old_event_tx = app.app_event_tx.app_event_tx.clone();
+        app.agents_overview.active_refresh = Some((Uuid::new_v4(), parked_owner));
         crate::boxed_future!(app.finish_reconnect(
             &mut tui,
             &mut session,
@@ -402,6 +406,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
             Ok::<_, color_eyre::Report>(())
         })
         .await??;
+        assert!(app.agents_overview.initialized.contains(&parked_owner));
         assert!(
             app.backend_registry
                 .request_handle(session.backend_id())
@@ -643,7 +648,7 @@ async fn reconnect_daemon_command_center_after_socket_replacement_without_a_conv
                 agent_message_delta_notification(id, "new-turn", "new-item", "fresh delivery"),
             ));
             channel.sender.send(event).await?;
-            assert!(app.active_thread_rx.as_mut().unwrap().try_recv().is_ok());
+            assert!(app.active_thread_rx_mut().unwrap().try_recv().is_ok());
         }
         session.shutdown().await?;
         let methods = server.await??;

@@ -1,17 +1,22 @@
-//! One isolated verdict conversation per acting agent. Only a completed reusable turn
-//! returns its conversation to the slot; dropping a reservation retires its thread.
+//! One inbox and channel selection per live acting agent. Its isolated verdict
+//! conversation can be retired and replaced while the actor stays loaded.
 use std::sync::Arc;
+use std::sync::PoisonError;
 use std::sync::Weak;
 
 use anyhow::Context;
 use codex_analytics::GuardianReviewSessionKind;
 use codex_core::CodexThread;
 use codex_core::ThreadManager;
+use codex_core::guardian_review::AttachedReviewer;
+use codex_core::guardian_review::PreparedAssessment;
 use codex_core::guardian_review::PreparedGuardianContext;
 use codex_core::guardian_review::ReviewPreparationError;
 use codex_core::guardian_review::ReviewRetrieval;
+use codex_core::guardian_review::prepare_review_prewarm;
 use codex_guardian_reviewer::ReviewerTasks;
 use codex_guardian_reviewer::SessionDisposition;
+use codex_message_board::AgentMessageBoard;
 use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
 use tokio::sync::Mutex;
@@ -19,11 +24,14 @@ use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
 
 use crate::LiveRetrievalBinding;
-use crate::RootEvidence;
 use crate::conversation::Conversation;
 use crate::host::RootWorker;
+use crate::host::TreeDelivery;
 use crate::inbox::ActorInbox;
-use codex_message_board::AgentMessageBoard;
+
+#[cfg(test)]
+#[path = "actor_tests.rs"]
+mod tests;
 
 pub struct ActorReviewer {
     manager: Weak<ThreadManager>,
@@ -31,12 +39,23 @@ pub struct ActorReviewer {
     actor: ThreadId,
     path: AgentPath,
     retrieval: ReviewRetrieval,
+    // Release the tree on actor shutdown, even if a pending request still holds this reviewer.
+    delivery: std::sync::Mutex<Option<ActorDelivery>>,
     slot: Arc<Mutex<Option<Conversation>>>,
     lifetime: ReviewerTasks,
 }
 
+struct ActorDelivery {
+    tree: Arc<TreeDelivery>,
+    binding: Option<LiveRetrievalBinding>,
+}
+
+pub(super) enum Shutdown {
+    ThreadStop,
+    ShadowRetirement,
+}
+
 pub struct PreparedReviewer {
-    kind: GuardianReviewSessionKind,
     conversation: Conversation,
     slot: OwnedMutexGuard<Option<Conversation>>,
 }
@@ -47,7 +66,10 @@ impl PreparedReviewer {
     }
 
     pub fn finish(mut self, disposition: SessionDisposition) {
-        if disposition == SessionDisposition::Reusable {
+        if disposition == SessionDisposition::Reusable
+            && !self.conversation.thread.has_shutdown_status()
+        {
+            self.conversation.kind = GuardianReviewSessionKind::TrunkReused;
             *self.slot = Some(self.conversation);
         }
     }
@@ -60,6 +82,8 @@ impl ActorReviewer {
         actor: ThreadId,
         path: AgentPath,
         retrieval: ReviewRetrieval,
+        tree: Arc<TreeDelivery>,
+        cancellation: CancellationToken,
     ) -> Self {
         Self {
             manager,
@@ -67,15 +91,62 @@ impl ActorReviewer {
             actor,
             path,
             retrieval,
+            delivery: std::sync::Mutex::new(Some(ActorDelivery {
+                tree,
+                binding: None,
+            })),
             slot: Default::default(),
-            lifetime: Default::default(),
+            lifetime: ReviewerTasks {
+                cancellation,
+                ..Default::default()
+            },
         }
     }
 
-    pub(super) async fn shutdown(&self) {
+    pub(super) async fn shutdown(&self, reason: Shutdown) {
         self.lifetime.cancellation.cancel();
         self.lifetime.tasks.close();
         self.lifetime.tasks.wait().await;
+        match reason {
+            Shutdown::ThreadStop => {
+                if let Ok(mut slot) = self.slot.try_lock() {
+                    slot.take();
+                }
+            }
+            Shutdown::ShadowRetirement => {
+                // A reservation outlives its tracked preparation. Wait in the background
+                // so finish() cannot restore a retired board on a still-loaded child.
+                self.slot.lock().await.take();
+            }
+        }
+        let delivery = self
+            .delivery
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(binding) = delivery.and_then(|delivery| delivery.binding) {
+            binding.inbox.close();
+        }
+    }
+
+    pub(super) fn binding(
+        &self,
+        board: Arc<dyn AgentMessageBoard>,
+    ) -> Result<LiveRetrievalBinding, ReviewPreparationError> {
+        let mut current = self.delivery.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = current.as_mut().ok_or(ReviewPreparationError::Cancelled)?;
+        if let Some(binding) = &state.binding {
+            return Ok(binding.clone());
+        }
+        let published = state
+            .tree
+            .board
+            .get()
+            .ok_or(ReviewPreparationError::EvidenceUnavailable)?;
+        let binding =
+            LiveRetrievalBinding::new(board, self.actor, self.path.clone(), &published.delivery)
+                .map_err(|_| ReviewPreparationError::EvidenceUnavailable)?;
+        Ok(state.binding.insert(binding).clone())
     }
 
     #[expect(
@@ -119,7 +190,62 @@ impl ActorReviewer {
         });
     }
 
-    /// Reserve this actor's reviewer for one verdict without starting a model turn.
+    /// Warm the root conversation without routing evidence or starting a review.
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "prewarm and the first review must share a single conversation startup"
+    )]
+    pub(super) fn schedule_root_prewarm(self: &Arc<Self>) {
+        let actor = Arc::clone(self);
+        self.lifetime.tasks.spawn(async move {
+            let warm = async {
+                let manager = actor.manager.upgrade().context("Guardian host stopped")?;
+                let root = manager.get_thread(actor.actor).await?;
+                let setup = prepare_review_prewarm(&root, actor.retrieval.clone()).await?;
+                let worker = root.thread_extension_data().get::<RootWorker>()
+                    .context("Guardian board unavailable")?;
+                // A review may already own the slot or have left a reusable conversation.
+                if let Ok(mut slot) = actor.slot.try_lock()
+                    && slot.is_none()
+                {
+                    *slot = Some(actor.start(&manager, &setup, &worker).await?);
+                }
+                anyhow::Ok(())
+            };
+            if let Some(Err(_)) = actor.lifetime.cancellation.run_until_cancelled(warm).await {
+                tracing::debug!(actor = %actor.actor, "Guardian prewarm failed; will start on demand");
+            }
+        });
+    }
+
+    async fn start(
+        &self,
+        manager: &Arc<ThreadManager>,
+        setup: &PreparedGuardianContext,
+        worker: &RootWorker,
+    ) -> Result<Conversation, ReviewPreparationError> {
+        let binding = self.binding(Arc::clone(&worker.reader))?;
+        let stop = self.lifetime.cancellation.child_token();
+        let conversation = Conversation::start(
+            manager,
+            setup,
+            &self.lifetime,
+            binding,
+            stop.clone(),
+            worker.shadow,
+        )
+        .await
+        .map_err(|_| ReviewPreparationError::ReviewerUnavailable)?;
+        self.observe_inbox(
+            Arc::clone(&worker.reader),
+            &conversation.inbox,
+            Arc::clone(&conversation.thread),
+            stop,
+        );
+        Ok(conversation)
+    }
+
+    /// Drain this actor's current inbox without waiting for the housekeeper.
     pub async fn reserve(
         &self,
         setup: &PreparedGuardianContext,
@@ -127,6 +253,7 @@ impl ActorReviewer {
     ) -> Result<PreparedReviewer, ReviewPreparationError> {
         let _task = self.lifetime.tasks.token();
         let reserve = async {
+            let mut slot = self.slot.clone().lock_owned().await;
             let manager = self
                 .manager
                 .upgrade()
@@ -135,58 +262,24 @@ impl ActorReviewer {
                 .get_thread(self.root)
                 .await
                 .map_err(|_| ReviewPreparationError::EvidenceUnavailable)?;
-            let data = root.thread_extension_data();
-            let worker = data
+            let worker = root
+                .thread_extension_data()
                 .get::<RootWorker>()
                 .ok_or(ReviewPreparationError::EvidenceUnavailable)?;
-            let evidence = data
-                .get::<RootEvidence>()
-                .ok_or(ReviewPreparationError::EvidenceUnavailable)?;
-            let inbox = evidence.delivery.inbox(self.actor);
-            let mut slot = self.slot.clone().lock_owned().await;
-            let (mut conversation, kind) = match slot.take() {
+            let mut conversation = match slot.take() {
                 Some(previous)
-                    if Arc::ptr_eq(&previous.inbox, &inbox)
+                    if !previous.thread.has_shutdown_status()
                         && setup.matches_session_configuration(&previous.runtime) =>
                 {
-                    (previous, GuardianReviewSessionKind::TrunkReused)
+                    previous
                 }
-                _ => {
-                    let binding = LiveRetrievalBinding::new(
-                        worker.reader.clone(),
-                        self.actor,
-                        self.path.clone(),
-                    )
-                    .map_err(|_| ReviewPreparationError::EvidenceUnavailable)?;
-                    let stop = self.lifetime.cancellation.child_token();
-                    let conversation = Conversation::start(
-                        &manager,
-                        setup,
-                        &self.lifetime,
-                        binding,
-                        Arc::clone(&inbox),
-                        stop.clone(),
-                    )
-                    .await
-                    .map_err(|_| ReviewPreparationError::ReviewerUnavailable)?;
-                    self.observe_inbox(
-                        Arc::clone(&worker.reader),
-                        &inbox,
-                        Arc::clone(&conversation.thread),
-                        stop,
-                    );
-                    (conversation, GuardianReviewSessionKind::TrunkNew)
-                }
+                _ => self.start(&manager, setup, &worker).await?,
             };
             conversation
                 .deliver(self.actor, worker.reader.as_ref())
                 .await
                 .map_err(|_| ReviewPreparationError::DeliveryFailed)?;
-            Ok(PreparedReviewer {
-                conversation,
-                slot,
-                kind,
-            })
+            Ok(PreparedReviewer { conversation, slot })
         };
         tokio::select! {
             biased;
@@ -198,83 +291,41 @@ impl ActorReviewer {
     }
 }
 
-/// One intake request shared by all verdict attempts for the same action.
-struct BoundActorReview {
-    actor: Arc<ActorReviewer>,
-    routed: tokio::sync::watch::Receiver<Option<Arc<ActorInbox>>>,
-}
-
-impl codex_core::guardian_review::AttachedReviewer for ActorReviewer {
-    fn bind(self: Arc<Self>) -> codex_core::guardian_review::BoundReviewer {
-        let (routed, ready) = tokio::sync::watch::channel(None);
-        let actor = Arc::clone(&self);
-        self.lifetime.tasks.spawn(async move {
-            // Start capture at request time even if a previous verdict occupies the slot.
-            let catch_up = async {
-                let manager = actor.manager.upgrade().context("Guardian host stopped")?;
-                let root = manager.get_thread(actor.root).await?;
-                let evidence = root
-                    .thread_extension_data()
-                    .get::<RootEvidence>()
-                    .context("Guardian intake unavailable")?;
-                evidence.request_catch_up().await?.await?;
-                anyhow::Ok(evidence.delivery.inbox(actor.actor))
-            };
-            tokio::select! {
-                biased;
-                _ = routed.closed() => (),
-                _ = actor.lifetime.cancellation.cancelled() => (),
-                result = catch_up => {
-                    if let Ok(inbox) = result {
-                        routed.send_replace(Some(inbox));
-                    }
-                }
-            }
-        });
-        codex_core::guardian_review::BoundReviewer {
-            retrieval: self.retrieval.clone(),
-            preparation: Arc::new(BoundActorReview {
-                actor: self,
-                routed: ready,
-            }),
-        }
+impl AttachedReviewer for ActorReviewer {
+    fn retrieval(&self) -> ReviewRetrieval {
+        self.retrieval.clone()
     }
-}
 
-impl codex_core::guardian_review::ReviewerPreparation for BoundActorReview {
+    fn root_thread(&self) -> codex_extension_api::ExtensionFuture<'_, Option<Arc<CodexThread>>> {
+        Box::pin(async move {
+            if self.actor == self.root {
+                return None;
+            }
+            self.manager.upgrade()?.get_thread(self.root).await.ok()
+        })
+    }
+
     fn prepare<'a>(
         &'a self,
         setup: &'a PreparedGuardianContext,
         cancel: &'a CancellationToken,
     ) -> codex_extension_api::ExtensionFuture<
         'a,
-        Result<Box<dyn codex_core::guardian_review::PreparedAssessment>, ReviewPreparationError>,
+        Result<Box<dyn PreparedAssessment>, ReviewPreparationError>,
     > {
         Box::pin(async move {
-            let mut routed = self.routed.clone();
-            let inbox = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => return Err(ReviewPreparationError::Cancelled),
-                _ = setup.history_reset.cancelled() => return Err(ReviewPreparationError::Cancelled),
-                result = routed.wait_for(Option::is_some) => result.ok().and_then(|value| value.clone()),
-            }.ok_or(ReviewPreparationError::EvidenceUnavailable)?;
-            // All matching originals through the requested position are queued. The
-            // reservation drains this guardian's inbox before submitting the action.
-            let reviewer = self.actor.reserve(setup, cancel).await?;
-            if !Arc::ptr_eq(&inbox, &reviewer.conversation.inbox) {
-                return Err(ReviewPreparationError::EvidenceUnavailable);
-            }
-            Ok(Box::new(reviewer) as Box<dyn codex_core::guardian_review::PreparedAssessment>)
+            let reviewer = self.reserve(setup, cancel).await?;
+            Ok(Box::new(reviewer) as Box<dyn PreparedAssessment>)
         })
     }
 }
 
-impl codex_core::guardian_review::PreparedAssessment for PreparedReviewer {
+impl PreparedAssessment for PreparedReviewer {
     fn runtime(&self) -> &codex_core::guardian_review::GuardianReviewSession {
         &self.conversation.runtime
     }
     fn session_kind(&self) -> GuardianReviewSessionKind {
-        self.kind
+        self.conversation.kind
     }
     fn finish(self: Box<Self>, disposition: SessionDisposition) {
         PreparedReviewer::finish(*self, disposition);

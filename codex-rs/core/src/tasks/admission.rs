@@ -1,5 +1,5 @@
 //! Acquires host execution capacity without blocking the submission dispatcher.
-//! Input stays with the registered task until admission succeeds, so abort owns cleanup.
+//! Input stays on the turn context until admission succeeds, so abort owns cleanup.
 
 use std::sync::Arc;
 
@@ -13,10 +13,12 @@ use crate::agent::host::AgentTurnAdmission;
 use crate::agent::host::AgentTurnAdmissionRequest;
 use crate::hook_environment_executor::with_environment_hooks;
 use crate::hook_runtime::record_pending_input;
+use crate::session::SubmittedAdditionalContext;
 use crate::session::TurnInput;
 use crate::session::session::Session;
+use crate::session::turn::record_delivered_additional_context;
 use crate::session::turn::recordable_inputs;
-use crate::session::turn::run_hooks_and_record_inputs;
+use crate::session::turn::run_hooks_and_record_input_entries;
 use crate::session::turn_context::TurnContext;
 use crate::state::TaskKind;
 use crate::state::TurnState;
@@ -54,16 +56,22 @@ pub(super) async fn admit(
     // A cancelled/replaced task must never install its permit into a newer task,
     // even if recovery reused the turn ID.
     let mut active = session.active_turn.lock().await;
-    let task = active
+    let turn = active
         .as_mut()
-        .and_then(|turn| turn.task.as_mut())
+        .filter(|turn| turn.turn_id.as_deref() == Some(context.sub_id.as_str()))
+        .ok_or_else(|| CodexErr::new(CodexErrorDetails::TurnAborted))?;
+    let task = turn
+        .task
+        .as_mut()
         .filter(|task| Arc::ptr_eq(&task.turn_context, context))
         .filter(|_| !cancellation.is_cancelled())
         .ok_or_else(|| CodexErr::new(CodexErrorDetails::TurnAborted))?;
-    task._agent_execution_guard = Some(guard);
-    task.pending_initial_input.take().ok_or_else(|| {
+    let input = context.take_initial_input().ok_or_else(|| {
         CodexErr::Fatal("initial input missing from the task awaiting host admission".into())
-    })
+    })?;
+    task._agent_execution_guard = Some(guard);
+    turn.admitted = true;
+    Ok(input)
 }
 
 impl Session {
@@ -81,24 +89,23 @@ impl Session {
         self: &Arc<Self>,
         context: &Arc<TurnContext>,
         turn_state: &Mutex<TurnState>,
-        input: Option<Vec<TurnInput>>,
         abort_reason: Option<&TurnAbortReason>,
     ) -> Result<()> {
-        let Some(mut input) = input else {
+        let Some(input) = context.take_initial_input() else {
             return Ok(());
         };
-        input.extend(
-            self.input_queue
-                .take_pending_input_for_turn_state(turn_state)
-                .await,
-        );
+        let pending_input = self
+            .input_queue
+            .take_pending_input_for_turn_state(turn_state)
+            .await;
         let model_info = context.capture_current_model_info();
         if abort_reason != Some(&TurnAbortReason::Interrupted) {
-            run_hooks_and_record_inputs(
+            run_hooks_and_record_input_entries(
                 self,
                 context,
                 &model_info,
-                &input,
+                Some(&input),
+                &pending_input,
                 PersistContext::Standard,
             )
             .await?;
@@ -106,8 +113,28 @@ impl Session {
         }
 
         let mut input_error = None;
-        for item in recordable_inputs(self, &model_info, &input) {
-            let item = item?;
+        if input.is_empty() {
+            run_hooks_and_record_input_entries(
+                self,
+                context,
+                &model_info,
+                Some(&[]),
+                /*pending_input*/ &[],
+                PersistContext::Standard,
+            )
+            .await?;
+        }
+        let initial_context = context
+            .extension_data
+            .remove::<SubmittedAdditionalContext>();
+        for item in recordable_inputs(
+            self,
+            &model_info,
+            &input,
+            &pending_input,
+            initial_context.as_deref(),
+        ) {
+            let (item, additional_context) = item?;
             // The user must resubmit a prompt that still needs a submit hook.
             if matches!(item.as_ref(), TurnInput::UserInput { .. })
                 && with_environment_hooks(
@@ -124,6 +151,10 @@ impl Session {
                     self.reject_realtime_handoff(uuid).await;
                 }
                 continue;
+            }
+            if let Some(additional_context) = additional_context {
+                record_delivered_additional_context(self, context, &model_info, additional_context)
+                    .await;
             }
             if let Err(error) = record_pending_input(
                 self,

@@ -14,6 +14,6 @@ ignore = [
     "RUSTSEC-2026-0387", # crypto-bigint 0.5.5 via elliptic-curve 0.13.8 is used by age, AWS login, user verification, and WebRTC; timing leakage can affect private-key or session-secret operations; remove when these dependency paths use crypto-bigint >=0.7.6
     "RUSTSEC-2026-0441", # pin-utils 0.1.0 via AWS Smithy and loom under tokio-graceful; unmaintained with no patched release; remove when these paths drop pin-utils
     "RUSTSEC-2026-0543", # chrono 0.4.43 is unmaintained; used directly across the workspace and through sqlx; no patched release; remove when these paths migrate to jiff/time or drop chrono
-    # Reviewed 2026-12-01: AVX-512 backend is nightly-only; stable 1.95 cannot compile the affected code.
+    # Reviewed 2026-12-01: AVX-512 backend is nightly-only; stable 1.99 cannot compile the affected code.
     "RUSTSEC-2026-0620", # crypto_box and x25519 paths pin curve25519-dalek 4.x; remove when they move to >=5.1
 ]

@@ -9,6 +9,7 @@ async fn root_messages(thread: &CodexThread) -> Vec<GuardianRootMessage> {
     thread
         .guardian_root_snapshot()
         .await
+        .expect("read root snapshot")
         .expect("worker root snapshot")
         .messages
         .into_iter()
@@ -90,26 +91,25 @@ pub(crate) async fn handoff_scenario(native_history: bool) -> Result<Vec<Respons
         .await?;
     let root = test.session_configured.thread_id;
     let mut created = test.thread_manager.subscribe_thread_created();
-    // Allow the setup handoffs. Match the trailing native evidence output so
+    // Match the handoff output just before the closing approval marker so
     // historical calls cannot swallow the final command's separate denial.
     wiremock::Mock::given(wiremock::matchers::method("POST"))
         .and(wiremock::matchers::path("/v1/responses"))
         .and(|request: &wiremock::Request| {
             request_body(request).is_some_and(|body| {
+                let Some([.., output, closing]) = body["input"].as_array().map(Vec::as_slice) else {
+                    return false;
+                };
                 body["client_metadata"]["x-openai-subagent"] == "guardian"
-                    && body["input"]
-                        .as_array()
-                        .and_then(|items| items.last())
-                        .is_some_and(|item| {
-                            item["type"] == "function_call_output"
-                                && matches!(
-                                    item["call_id"].as_str(),
-                                    Some(
-                                        "spawn-alpha" | "spawn-leaf" | "spawn-beta" | "send-alpha"
-                                            | "followup-alpha"
-                                    )
-                                )
-                        })
+                    && closing["role"] == "user"
+                    && closing["content"][0]["text"]
+                        .as_str()
+                        .is_some_and(|text| text.starts_with(">>> APPROVAL REQUEST END"))
+                    && output["type"] == "function_call_output"
+                    && matches!(
+                        output["call_id"].as_str(),
+                        Some("spawn-alpha" | "spawn-leaf" | "spawn-beta" | "send-alpha" | "followup-alpha")
+                    )
             })
         })
         .respond_with(sse_response(sse(vec![
@@ -299,6 +299,31 @@ pub(crate) async fn handoff_scenario(native_history: bool) -> Result<Vec<Respons
         GuardianRootMessage::User("Check the deployment status.".to_owned()),
     ]);
     assert_eq!(root_messages(&beta).await, beta_messages);
+    let evidence = test.codex.capture_guardian_root_evidence().await?;
+    let evidence: codex_core::GuardianRootEvidence =
+        serde_json::from_slice(&serde_json::to_vec(&evidence)?)?;
+    for (path, worker) in [("/root/alpha/leaf", &leaf), ("/root/beta", &beta)] {
+        let mut projected = evidence.project(&AgentPath::try_from(path).expect("worker path"))?;
+        assert_eq!(
+            projected.authorization_version.root_runtime_id.take(),
+            Some(test.codex.agent_tree_id().into_bytes())
+        );
+        let mut native = worker
+            .guardian_root_snapshot()
+            .await?
+            .expect("worker snapshot");
+        // Request sources compare by identity. Compare their elastic output separately.
+        let elastic = |snapshot: &mut GuardianRootSnapshot| {
+            snapshot
+                .request_candidates
+                .take()
+                .expect("request candidates")
+                .prepare(ContextBudgeting::Elastic)
+                .messages
+        };
+        assert_eq!(elastic(&mut projected), elastic(&mut native));
+        assert_eq!(projected, native);
+    }
     assert!(
         review
             .single_request()
@@ -350,7 +375,11 @@ pub(crate) async fn handoff_scenario(native_history: bool) -> Result<Vec<Respons
     }}]))?;
     test.codex =
         crate::suite::guardian_checkpoint_migration::resume(&test, &test.codex, history).await?;
-    let snapshot = leaf.guardian_root_snapshot().await.expect("migrated root");
+    let snapshot = leaf
+        .guardian_root_snapshot()
+        .await
+        .expect("read root snapshot")
+        .expect("migrated root");
     let originals = snapshot
         .request_candidates
         .as_ref()

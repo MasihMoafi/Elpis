@@ -115,8 +115,11 @@ pub(super) struct Selection {
     pub(super) moved: bool,
     moved_vertically: bool,
     pointer_origin_row: u16,
+    origin_margin: Option<ratatui::layout::Alignment>,
     pub(super) resume_on_empty: bool,
     pub(super) pointer: Option<ScreenPosition>,
+    /// Pointer endpoints before a bidi sweep expands the contiguous copy range.
+    pub(super) mouse_endpoints: Option<(Anchor, Anchor)>,
     pub(super) pressed_link: Option<crate::terminal_hyperlinks::ReaderLink>,
     origin: (Anchor, Anchor),
     table_cell: Option<TableSelection>,
@@ -136,7 +139,9 @@ impl Selection {
             moved: true,
             moved_vertically: false,
             pointer_origin_row: 0,
+            origin_margin: None,
             resume_on_empty: false,
+            mouse_endpoints: None,
             pointer: None,
             pressed_link: None,
             origin: (cursor, cursor),
@@ -164,8 +169,23 @@ impl Selection {
         }
         self.start = start;
         self.end = end;
+        self.mouse_endpoints = None;
         self.origin = (start, end);
+        self.origin_margin = None;
         self.preferred_column = None;
+    }
+
+    pub(super) fn set_keyboard_block_range(
+        &mut self,
+        start: Anchor,
+        end: Anchor,
+        layout: Arc<TextLayout>,
+    ) {
+        self.snapshot.pinned.entry(start.key).or_insert(layout);
+        self.set_keyboard_range(start, end);
+        // A parent and child can have identical bounds but different clipboard syntax.
+        self.primary_owner = None;
+        self.pending_copy = None;
     }
 
     pub(super) fn set_keyboard_table_range(
@@ -218,6 +238,28 @@ impl Selection {
         self.unit = unit;
     }
 
+    /// Include each painted glyph crossed by a mouse drag.
+    fn include_swept_glyphs(&mut self) {
+        let (mut first, mut last) = (&mut self.start, &mut self.end);
+        if (first.index, first.offset) > (last.index, last.offset) {
+            std::mem::swap(&mut first, &mut last);
+        }
+        let same = first.key == last.key;
+        if let Some(layout) = self.snapshot.pinned.get(&first.key) {
+            let range = layout.visual_selection(Some(first.offset), same.then_some(last.offset));
+            first.offset = range.start;
+            if same {
+                last.offset = range.end;
+                return;
+            }
+        }
+        if let Some(layout) = self.snapshot.pinned.get(&last.key) {
+            last.offset = layout
+                .visual_selection(/*start*/ None, Some(last.offset))
+                .end;
+        }
+    }
+
     pub(super) fn unit(&self) -> SelectionUnit {
         self.unit
     }
@@ -261,7 +303,9 @@ impl TranscriptView {
             moved: false,
             moved_vertically: false,
             pointer_origin_row: 0,
+            origin_margin: None,
             resume_on_empty: false,
+            mouse_endpoints: None,
             pointer: None,
             pressed_link: None,
             origin: (start, end),
@@ -280,11 +324,11 @@ impl TranscriptView {
         clicks: u8,
     ) {
         self.copy_mode = None;
-        let Some((anchor, layout, layout_row)) = self.hit_test(column, row) else {
+        let unit = SelectionUnit::from_clicks(clicks);
+        let Some((anchor, layout, layout_row, range)) = self.hit_test(column, row, unit) else {
             return;
         };
         self.cancel_beginning();
-        let unit = SelectionUnit::from_clicks(clicks);
         let table_cell = if self.select_mode.is_none()
             && matches!(clicks, 1 | 3)
             && let Some(cell) = layout.table_cell_at(
@@ -307,7 +351,7 @@ impl TranscriptView {
             Some(table) => {
                 layout.table_cell_pointer_range(&table.ranges, layout_row, anchor.offset)
             }
-            None => unit.range(layout.text(), anchor.offset),
+            None => range,
         };
         let snapshot = self.capture_snapshot(cells);
         self.held_reading = None;
@@ -334,7 +378,9 @@ impl TranscriptView {
             moved: false,
             moved_vertically: false,
             pointer_origin_row: row,
+            origin_margin: layout.visual_margin(layout_row, column.saturating_sub(self.area.x)),
             resume_on_empty: was_following,
+            mouse_endpoints: None,
             pointer: Some(ScreenPosition::new(column, row)),
             pressed_link: None,
         });
@@ -392,7 +438,11 @@ impl TranscriptView {
     }
 
     pub(super) fn extend_selection(&mut self, column: u16, row: u16) {
-        let Some((end, layout, layout_row)) = self.hit_test(column, row) else {
+        let Some(selection) = &self.selection else {
+            return;
+        };
+        let Some((end, layout, layout_row, range)) = self.hit_test(column, row, selection.unit)
+        else {
             return;
         };
         let Some(mut selection) = self.selection.take() else {
@@ -424,10 +474,17 @@ impl TranscriptView {
             }
             selection.clear_table_cell_scope();
             let origin = selection.origin;
-            let range = selection.unit.range(layout.text(), end.offset);
-            selection.snapshot.pinned.entry(end.key).or_insert(layout);
+            if selection.unit == SelectionUnit::Character
+                && origin.0 == end
+                && selection.origin_margin.is_some()
+                && selection.origin_margin
+                    == layout.visual_margin(layout_row, column.saturating_sub(self.area.x))
+            {
+                return (end, end);
+            }
             let backwards = (self.resolve(&cells, end), end.offset)
                 < (self.resolve(&cells, origin.0), origin.0.offset);
+            selection.snapshot.pinned.entry(end.key).or_insert(layout);
             (
                 if backwards { origin.1 } else { origin.0 },
                 Anchor {
@@ -441,6 +498,12 @@ impl TranscriptView {
         selection.pointer = Some(ScreenPosition::new(column, row));
         selection.preferred_column = None;
         self.pin_selection_range(&cells, &mut selection);
+        let bounds = (selection.start, selection.end);
+        if selection.table_cell.is_none() && selection.unit != SelectionUnit::Line {
+            selection.include_swept_glyphs();
+        }
+        selection.mouse_endpoints =
+            (bounds != (selection.start, selection.end)).then_some((selection.origin.0, end));
         if previous != (selection.start, selection.end) || previous_head != table_head(&selection) {
             selection.primary_owner = None;
             selection.pending_copy = None;
@@ -465,7 +528,7 @@ impl TranscriptView {
         &mut self,
         cells: &[Arc<dyn HistoryCell>],
     ) -> Option<Vec<(Arc<TextLayout>, std::ops::Range<usize>)>> {
-        if !self.has_selection_range() {
+        if !self.has_selection_range() && self.marked_block().is_none() {
             return None;
         }
         let snapshot = self.snapshot_cells();
@@ -504,6 +567,12 @@ impl TranscriptView {
     }
 
     pub(crate) fn selected_text(&mut self, cells: &[Arc<dyn HistoryCell>]) -> Option<String> {
+        if let Some(block) = self.marked_block() {
+            let outer_prefix = block.outer_prefix;
+            let lines = self.selected_copy_lines(cells);
+            let text = crate::markdown_copy::block_selection(&lines, outer_prefix);
+            return (!text.is_empty()).then_some(text);
+        }
         if let Some(table) = self.table_selection() {
             let rectangle_rows = table.rectangle_rows();
             let lines = self.selected_copy_lines(cells);
@@ -577,10 +646,6 @@ impl TranscriptView {
             crate::clipboard_copy::CopyFormat,
         ) -> Result<crate::clipboard_copy::CopyStatus, String>,
     ) -> Result<crate::clipboard_copy::CopyStatus, String> {
-        let lines = self.selected_copy_lines(cells);
-        let rectangle_rows = self
-            .table_selection()
-            .and_then(TableSelection::rectangle_rows);
         let override_payload = self.copy_mode.as_ref().and_then(|mode| {
             if mode.whole {
                 mode.response.as_ref().map(|(_, text)| {
@@ -596,6 +661,13 @@ impl TranscriptView {
             }
         });
         let (text, format) = override_payload.unwrap_or_else(|| {
+            if self.marked_block().is_some() {
+                return (text.to_owned(), CopyFormat::Markdown);
+            }
+            let lines = self.selected_copy_lines(cells);
+            let rectangle_rows = self
+                .table_selection()
+                .and_then(TableSelection::rectangle_rows);
             let (serialized, format) =
                 crate::markdown_copy::selection(&lines, text, rectangle_rows.as_ref());
             if format == CopyFormat::Markdown {
@@ -811,6 +883,7 @@ impl TranscriptView {
             if selection.end != next {
                 selection.primary_owner = None;
             }
+            selection.mouse_endpoints = None;
             selection.end = next;
             selection.dragging = false;
             selection.preferred_column = column;
@@ -835,6 +908,11 @@ impl TranscriptView {
     }
 
     pub(crate) fn tick_selection(&mut self, cells: &[Arc<dyn HistoryCell>]) -> bool {
+        // A lost release can strand a Back to bottom press even without a text selection.
+        if crate::tui::mouse_capture_disabled() {
+            self.end_drag();
+            return false;
+        }
         let snapshot = self.snapshot_cells();
         let cells = snapshot.as_deref().unwrap_or(cells);
         let Some(selection) = self
@@ -884,6 +962,7 @@ impl TranscriptView {
         if let Some(prompt) = &self.pinned_prompt {
             prompt.highlight(start, end, buf);
         }
+        let marked_block = self.marked_block().is_some();
         for (y, visible) in self.visible.iter().enumerate() {
             if visible.index < start.index || visible.index > end.index {
                 continue;
@@ -904,9 +983,10 @@ impl TranscriptView {
                 self.area.width,
                 /*height*/ 1,
             );
-            if self.copy_mode.is_some() {
-                // Full-entry selections include final padding; partial ranges stay half-open.
-                let last = if begin == 0 && finish == visible.layout.text().len() {
+            if self.copy_mode.is_some() || marked_block {
+                // Block ranges end on the final logical line, even when it is marker-only.
+                let last = if marked_block || (begin == 0 && finish == visible.layout.text().len())
+                {
                     finish
                 } else {
                     finish.saturating_sub(/*rhs*/ 1)
@@ -947,29 +1027,44 @@ impl TranscriptView {
         }
     }
 
-    fn hit_test(&self, column: u16, row: u16) -> Option<(Anchor, Arc<TextLayout>, usize)> {
+    fn hit_test(
+        &self,
+        column: u16,
+        row: u16,
+        unit: SelectionUnit,
+    ) -> Option<(Anchor, Arc<TextLayout>, usize, Range<usize>)> {
         if let Some(prompt) = &self.pinned_prompt
             && row == prompt.area.y
         {
             let (anchor, layout) = prompt.hit_test(column);
             let row = layout.row_for_offset(anchor.offset);
-            return Some((anchor, layout, row));
+            let range = unit.range(layout.text(), anchor.offset);
+            return Some((anchor, layout, row, range));
         }
         let row = row.saturating_sub(self.area.y) as usize;
         let visible = self
             .visible
             .get(row.min(self.visible.len().saturating_sub(/*rhs*/ 1)))?;
+        let column = column.saturating_sub(self.area.x);
+        let hit = visible.layout.visual_hit(visible.row, column);
+        let offset = hit.as_ref().map_or_else(
+            || visible.layout.position_at(visible.row, column),
+            |bytes| bytes.start,
+        );
+        let range = match hit {
+            Some(bytes) if unit == SelectionUnit::Character => bytes,
+            _ => unit.range(visible.layout.text(), offset),
+        };
         Some((
             Anchor {
                 key: visible.key,
                 index: visible.index,
-                offset: visible
-                    .layout
-                    .position_at(visible.row, column.saturating_sub(self.area.x)),
+                offset,
                 row_bias: 0,
             },
             Arc::clone(&visible.layout),
             visible.row,
+            range,
         ))
     }
 
@@ -1026,13 +1121,17 @@ impl TranscriptView {
                 let row = layout
                     .row_for_offset(offset)
                     .saturating_add_signed(end.row_bias.saturating_neg());
-                let (next, row) = self.move_rows(cells, index, row, direction);
+                let target = self.move_rows(cells, index, row, direction);
+                if target == (index, row) {
+                    return Some(end);
+                }
+                let (next, row) = target;
                 index = next;
                 let next_layout = self.layout(cells, index)?;
-                let offset = next_layout.position_at(
-                    row,
-                    preferred_column.unwrap_or_else(|| layout.column_for_offset(offset)),
-                );
+                let column = preferred_column.unwrap_or_else(|| layout.column_for_offset(offset));
+                let offset = next_layout
+                    .visual_hit(row, column)
+                    .map_or_else(|| next_layout.position_at(row, column), |bytes| bytes.start);
                 row_bias = next_layout.row_for_offset(offset) as isize - row as isize;
                 offset
             }

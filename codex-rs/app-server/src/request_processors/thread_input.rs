@@ -25,7 +25,7 @@ pub(super) fn can_accept_direct_input(
             })
         );
     user_worker
-        || multi_agent_version != Some(MultiAgentVersion::V2)
+        || !multi_agent_version.is_some_and(MultiAgentVersion::uses_v2_runtime)
         || !matches!(
             session_source,
             SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
@@ -35,7 +35,7 @@ pub(super) fn can_accept_direct_input(
 pub(super) async fn ensure_direct_input_allowed(
     thread: &CodexThread,
 ) -> Result<(), JSONRPCErrorError> {
-    let config_snapshot = thread.config_snapshot().await;
+    let config_snapshot = thread.configured_snapshot().await;
     if !can_accept_direct_input(
         thread.multi_agent_version(),
         &config_snapshot.session_source,
@@ -56,33 +56,31 @@ mod tests {
     use codex_protocol::ThreadId;
 
     #[test]
-    fn v2_exec_worker_accepts_input_without_relaxing_owned_agents() {
-        for (agent_path, thread_source, expected) in [
-            (None, Some(ThreadSource::User), true),
-            (None, None, false),
-            (None, Some(ThreadSource::Subagent), false),
-            (Some(AgentPath::root()), Some(ThreadSource::User), false),
-        ] {
-            let source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                parent_thread_id: ThreadId::new(),
-                depth: 1,
-                agent_path,
-                agent_nickname: None,
-                agent_role: None,
-            });
-            assert_eq!(
-                can_accept_direct_input(
-                    Some(MultiAgentVersion::V2),
-                    &source,
-                    thread_source.as_ref()
-                ),
-                expected,
-            );
+    fn path_addressed_exec_workers_accept_input_without_relaxing_owned_agents() {
+        for version in [MultiAgentVersion::V2, MultiAgentVersion::V3] {
+            for (agent_path, thread_source, expected) in [
+                (None, Some(ThreadSource::User), true),
+                (None, None, false),
+                (None, Some(ThreadSource::Subagent), false),
+                (Some(AgentPath::root()), Some(ThreadSource::User), false),
+            ] {
+                let source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+                    parent_thread_id: ThreadId::new(),
+                    depth: 1,
+                    agent_path,
+                    agent_nickname: None,
+                    agent_role: None,
+                });
+                assert_eq!(
+                    can_accept_direct_input(Some(version), &source, thread_source.as_ref()),
+                    expected,
+                );
+            }
+            assert!(can_accept_direct_input(
+                Some(version),
+                &SessionSource::Exec,
+                None
+            ));
         }
-        assert!(can_accept_direct_input(
-            Some(MultiAgentVersion::V2),
-            &SessionSource::Exec,
-            None
-        ));
     }
 }

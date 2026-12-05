@@ -28,6 +28,14 @@ fn statusline_typescript_contract_matches_the_bundled_reference() -> color_eyre:
         "StatuslineState",
         "UiTree",
         "RowElement",
+        "ColElement",
+        "BoxElement",
+        "ListElement",
+        "ListItemElement",
+        "BadgeElement",
+        "IconElement",
+        "SpacerElement",
+        "CodeElement",
         "StatuslineItemId",
         "Color",
     ] {
@@ -58,14 +66,38 @@ fn generate_reference(output: &Path) -> color_eyre::Result<String> {
         "export type StatuslineItemId = {};",
         items.join(" | ")
     )?;
-    for name in ["Text", "Bold", "Italic", "Underline", "Link", "Row"] {
-        let tag = name.to_ascii_lowercase();
+    for name in [
+        "Text",
+        "Bold",
+        "Italic",
+        "Underline",
+        "Link",
+        "Row",
+        "Col",
+        "Box",
+        "List",
+        "ListItem",
+        "Badge",
+        "Icon",
+        "Spacer",
+        "Code",
+    ] {
+        if name == "Spacer" {
+            generated.push_str("/** If spacer support is unknown or absent for app.cli_version, return a literal string for the entire tree. */\n");
+        }
+        let tag = if name == "ListItem" {
+            "list-item".to_owned()
+        } else {
+            name.to_ascii_lowercase()
+        };
         writeln!(
             generated,
             "export type {name}Element = Extract<Element, {{ type: \"{tag}\" }}>;"
         )?;
     }
 
+    // Column boxes must exclude row-only props even when direction is dynamic.
+    generated.push_str("type BoxColumnProps = ColProps & { [K in Exclude<keyof RowProps, keyof ColProps>]?: never };\n");
     writeln!(generated, "export {}", RateLimitWindow::decl())?;
     generated.push_str(
         "export type ThemeColor = Extract<Color, \"primary\" | \"surface\" | \"accent\">;\n\

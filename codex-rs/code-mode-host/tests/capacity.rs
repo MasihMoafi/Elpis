@@ -7,6 +7,7 @@ use codex_code_mode::CodeModeNestedToolCall;
 use codex_code_mode::CodeModeSessionDelegate;
 use codex_code_mode::CodeModeSessionProvider;
 use codex_code_mode::CodeModeToolKind;
+use codex_code_mode::CodeModeToolResult;
 use codex_code_mode::ExecuteRequest;
 use codex_code_mode::FunctionCallOutputContentItem;
 use codex_code_mode::GrpcCodeModeSessionProvider;
@@ -42,7 +43,7 @@ impl CodeModeSessionDelegate for BlockingDelegate {
             tokio::select! {
                 permit = self.release.acquire() => {
                     permit.map_err(|error| error.to_string())?.forget();
-                    Ok(json!("done"))
+                    Ok(CodeModeToolResult::from(json!("done")))
                 }
                 _ = cancellation.cancelled() => Err("cancelled".to_string()),
             }
@@ -91,6 +92,7 @@ async fn assert_shared_capacity(
                 tool_name: ToolName::plain("block"),
                 description: String::new(),
                 kind: CodeModeToolKind::Function,
+                signature: None,
                 input_schema: None,
                 input_schema_max_bytes: None,
                 output_schema: None,

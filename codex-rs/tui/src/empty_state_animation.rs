@@ -1,4 +1,7 @@
-//! Static welcome mark using the geometry generated from the desktop Elpis SVG.
+//! The static Elpis mark and the fresh-session handoff state.
+//!
+//! The mark does not animate or consume clicks. The session handoff retains
+//! the 0.174 lifecycle while onboarding paints the accepted fixed geometry.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -13,7 +16,6 @@ pub(crate) fn render_mark(area: Rect, buffer: &mut Buffer) {
     if area.width != WIDTH || area.height != HEIGHT || area.intersection(buffer.area) != area {
         return;
     }
-    // The first frame contains the original silhouette; its lighting is unused.
     for (index, cell) in MARK[..FRAME_BYTES]
         .chunks_exact(4)
         .enumerate()
@@ -24,3 +26,40 @@ pub(crate) fn render_mark(area: Rect, buffer: &mut Buffer) {
             .set_fg(Color::Reset);
     }
 }
+
+#[derive(Default)]
+pub(crate) struct EmptyStateAnimation {
+    eligible: bool,
+}
+
+impl EmptyStateAnimation {
+    pub(crate) fn is_eligible(&self) -> bool {
+        self.eligible
+    }
+
+    pub(crate) fn start_fresh(&mut self) {
+        self.eligible = true;
+    }
+
+    pub(crate) fn continue_from(&mut self, source: &mut Self) {
+        let previous = std::mem::take(source);
+        self.eligible = if previous.is_eligible() {
+            previous.eligible
+        } else {
+            true
+        };
+    }
+
+    // There is no replay or clock for a static mark.
+    pub(crate) fn cancel_replay(&mut self) -> bool {
+        false
+    }
+
+    pub(crate) fn pause_clock(&mut self) {}
+
+    pub(crate) fn invalidate_window_size(&mut self) {}
+}
+
+#[cfg(test)]
+#[path = "empty_state_animation_tests.rs"]
+mod tests;

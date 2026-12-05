@@ -103,7 +103,7 @@ impl App {
                 );
                 return;
             };
-            let preset = self.model_catalog.models.iter().find(|preset| {
+            let preset = self.model_catalog.models().iter().find(|preset| {
                 preset.model == model
                     && effort.as_ref().is_none_or(|effort| {
                         *effort == preset.default_reasoning_effort
@@ -166,10 +166,11 @@ impl App {
             params.service_tier = match service_tier.as_ref() {
                 Some(tier) => Some(Some(tier.clone())),
                 None => service_tier_resolution::service_tier_update_for_core(
-                    self.chat_widget.config_ref(),
-                    &self.local_settings.notices,
+                    self.chat_widget.config_ref().service_tier.as_deref(),
+                    self.local_settings.notices.fast_default_opt_out,
+                    self.chat_widget.config_ref().features.get(),
                     &model,
-                    &self.model_catalog.models,
+                    self.model_catalog.models(),
                 ),
             };
             if !self.send_model_settings_update(app_server, params).await {
