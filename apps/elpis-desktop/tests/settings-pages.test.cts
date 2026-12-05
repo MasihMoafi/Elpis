@@ -4,6 +4,40 @@ const test = require('node:test'), assert = require('node:assert/strict');
 
 // ChatGPT's order (27 Oct): Personal, Integrations, Coding, Archived.
 
+test('adding hosted and local MCP servers sends the chosen connection and keeps rejected input', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  const mcp = { version: 'm1', write: { available: true }, servers: [] };
+  const f = await fixture({ routes: {
+    '/api/mcp': (body: { url?: string } | null) => body?.url === 'https://bad.test/mcp' ? { __http: 400, error: 'Invalid server URL' } : mcp,
+  } });
+  try {
+    const { page } = f; await openSettings(page, 'MCP servers');
+    const panel = page.getByRole('tabpanel', { name: 'MCP servers' });
+    await panel.getByRole('button', { name: 'Add MCP server' }).click();
+    const form = panel.getByRole('form', { name: 'Add MCP server' });
+    await form.getByLabel('Server name').fill('remote');
+    await form.getByRole('combobox', { name: 'Connection type' }).click();
+    await page.getByRole('option', { name: 'Hosted HTTP' }).click();
+    await form.getByLabel('Server URL').fill('https://bad.test/mcp');
+    await form.getByRole('button', { name: 'Save server' }).click();
+    await panel.getByRole('alert').filter({ hasText: 'Invalid server URL' }).waitFor();
+    assert.equal(await form.getByLabel('Server URL').inputValue(), 'https://bad.test/mcp');
+    await form.getByLabel('Server URL').fill('https://example.test/mcp');
+    await form.getByLabel('Bearer token environment variable (optional)').fill('MCP_TOKEN');
+    await form.getByRole('button', { name: 'Save server' }).click();
+    assert.deepEqual(f.posts.filter((post: { path: string }) => post.path === '/api/mcp').at(-1).body,
+      { version: 'm1', name: 'remote', action: 'add', transport: 'http', url: 'https://example.test/mcp', bearerTokenEnvVar: 'MCP_TOKEN' });
+    await panel.getByRole('button', { name: 'Add MCP server' }).click();
+    await form.getByLabel('Server name').fill('local');
+    await form.getByLabel('Command').fill('node');
+    await form.getByLabel('Arguments').fill('server.js');
+    await form.getByRole('button', { name: 'Save server' }).click();
+    assert.deepEqual(f.posts.filter((post: { path: string }) => post.path === '/api/mcp').at(-1).body,
+      { version: 'm1', name: 'local', action: 'add', command: 'node', args: ['server.js'] });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 // The import preview carries only names and types; only an explicit, available selection is submitted.
 test('Claude MCP import previews selections and handles a stale source without changing existing servers', async () => {
   const { fixture } = require('./parity-fixture.cts');

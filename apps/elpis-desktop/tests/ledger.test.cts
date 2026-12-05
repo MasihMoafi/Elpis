@@ -12,9 +12,9 @@ function state() {
   const connectors = ['alpha', 'middle', 'omega'].map((name, i) => ({ name, transport: i === 1 ? 'http' : 'stdio', enabled: true }));
   const plugins = [{ id: 'docs@proof', name: 'Docs', description: 'Write documentation', marketplace: 'proof', enabled: true }];
   const available = { id: 'review@proof', pluginName: 'review', name: 'Review', description: 'Review code', marketplace: 'proof', marketplaceName: 'proof', marketplacePath: '/catalog/.claude-plugin/marketplace.json', installed: false, enabled: false, installable: true, reason: null };
-  let markets: { name: string; displayName: string; path: string }[] = [], reject = false;
+  let markets: { name: string; displayName: string; path: string }[] = [], reject = false, pluginsEnabled = false;
   const snapshot = () => ({ skills: { data: [] }, plugins: { data: plugins, ...write }, connectors: { data: connectors, ...write } });
-  const catalog = () => ({ marketplaces: markets, plugins: markets.length ? [{ ...available }] : [], errors: [], nextCursor: null });
+  const catalog = () => ({ marketplaces: markets, plugins: markets.length ? [{ ...available }] : [], errors: [], nextCursor: null, officialCatalog: { available: true, pluginsEnabled } });
   const routes = {
     '/api/customize': snapshot,
     '/api/mcp': (body: Body) => {
@@ -37,6 +37,7 @@ function state() {
     },
     '/api/customize/marketplace': (body: Body) => {
       if (reject) return { __http: 400, error: 'Invalid marketplace source' };
+      if (body.action === 'enable-official') { pluginsEnabled = true; return {}; }
       if (body.action === 'add') markets = [{ name: 'proof', displayName: 'Proof marketplace', path: '/catalog/.claude-plugin/marketplace.json' }];
       else markets = [];
       return {};
@@ -74,6 +75,25 @@ test('LEDGER MCP switches persist first, middle and last rows; rejection restore
     await page.locator('.customize-item').filter({ hasText: 'middle' }).getByRole('alert').filter({ hasText: 'Settings changed' }).waitFor();
     await checked(toggle, false);
     s.reject(false); await toggle.click(); await checked(toggle, true);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('the official catalog can be enabled without entering a source and failures stay visible', async () => {
+  const s = state(), f = await fixture({ routes: s.routes });
+  try {
+    const { page } = f;
+    await ledger(page, 'Plugins');
+    await page.getByRole('button', { name: 'Add plugins', exact: true }).click();
+    const enable = page.getByRole('button', { name: 'Enable official plugins', exact: true });
+    s.reject(true); await enable.click();
+    await page.getByRole('alert').filter({ hasText: 'Invalid marketplace source' }).waitFor();
+    s.reject(false); await enable.click();
+    await page.getByText('Plugins enabled. The official catalog loads when the engine starts; closing and reopening a window may not restart it. Refresh this list after the engine restarts.', { exact: true }).waitFor();
+    assert.deepEqual(f.posts.filter(item => item.path === '/api/customize/marketplace').map(item => item.body), [
+      { action: 'enable-official', cwd: '/tmp/parity-fixture' },
+      { action: 'enable-official', cwd: '/tmp/parity-fixture' },
+    ]);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

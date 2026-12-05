@@ -6,6 +6,30 @@ import path from "node:path";
 import { createTestTempDir, removeTestTempDir } from "../tests/temp-root.cts";
 import { required, ROOT, CHILD, CREATED, fixture } from "./bridge.fixtures.mts";
 
+test("MCP additions accept hosted URLs and preserve local commands, rejecting invalid definitions without writing", async t => {
+  const { client, socket } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  await client.saveMcp({ version: "user-version", action: "add", name: "hosted", transport: "http", url: "https://example.test/mcp", bearerTokenEnvVar: "MCP_TOKEN" });
+  await client.saveMcp({ version: "user-version", action: "add", name: "unauthenticated", transport: "http", url: "http://localhost:3000/mcp" });
+  await client.saveMcp({ version: "user-version", action: "add", name: "local", command: "node", args: ["server.js"] });
+  const writes = () => socket.sent.filter(row => row.method === "config/batchWrite");
+  assert.deepEqual(writes().map(row => required(row.params).edits), [
+    [{ keyPath: "mcp_servers.hosted", value: { url: "https://example.test/mcp", bearer_token_env_var: "MCP_TOKEN" }, mergeStrategy: "replace" }],
+    [{ keyPath: "mcp_servers.unauthenticated", value: { url: "http://localhost:3000/mcp" }, mergeStrategy: "replace" }],
+    [{ keyPath: "mcp_servers.local", value: { command: "node", args: ["server.js"] }, mergeStrategy: "replace" }],
+  ]);
+  for (const url of ["not a url", "file:///tmp/server", "https://user:pass@example.test/mcp", "https://example.test/\npath"]) {
+    await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "http", url }), /URL/);
+  }
+  await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "http", url: "https://example.test", bearerTokenEnvVar: "BAD-NAME" }), /environment variable/);
+  await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "other", command: "node" }), /transport/);
+  await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "remote", transport: "http", url: "https://example.test" }), /already exists/);
+  await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "http", url: "https://example.test", command: "node" }), /fields/);
+  await assert.rejects(client.saveMcp({ version: "stale", action: "add", name: "bad", transport: "http", url: "https://example.test" }), /changed in another client/);
+  assert.equal(writes().length, 3);
+});
+
 test("providers report separate sign-in and usage per provider; MCP shows credential presence only", async () => {
   const { client, socket } = fixture();
   await client.initialize();

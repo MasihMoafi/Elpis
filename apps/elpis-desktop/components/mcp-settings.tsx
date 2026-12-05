@@ -9,6 +9,7 @@ import { Trash2 } from "lucide-react";
 import { PlusIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { SettingsEmpty, SettingsHeader, SettingsNotice } from "@/components/settings/rows";
@@ -59,7 +60,7 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
   const [selected, setSelected] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState({ name: "", command: "", args: "" });
+  const [draft, setDraft] = useState({ name: "", transport: "stdio", command: "", args: "", url: "", bearerTokenEnvVar: "" });
   const [removing, setRemoving] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
@@ -125,16 +126,15 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
   async function add(event: React.FormEvent) {
     event.preventDefault();
     try {
-      await save(draft.name.trim(), {
-        action: "add",
-        command: draft.command.trim(),
-        args: draft.args
-          .split("\n")
-          .map(arg => arg.trim())
-          .filter(Boolean),
+      await save(draft.name.trim(), draft.transport === "http" ? {
+        action: "add", transport: "http", url: draft.url.trim(),
+        ...(draft.bearerTokenEnvVar.trim() ? { bearerTokenEnvVar: draft.bearerTokenEnvVar.trim() } : {}),
+      } : {
+        action: "add", command: draft.command.trim(),
+        args: draft.args.split("\n").map(arg => arg.trim()).filter(Boolean),
       });
       setAdding(false);
-      setDraft({ name: "", command: "", args: "" });
+      setDraft({ name: "", transport: "stdio", command: "", args: "", url: "", bearerTokenEnvVar: "" });
     } catch {}
   }
   return (
@@ -232,15 +232,29 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
                 />
               </label>
               <label className="field">
-                Command
-                <Input
-                  value={draft.command}
-                  onChange={e => setDraft({ ...draft, command: e.target.value })}
-                  placeholder="/path/to/server or an executable name"
-                />
+                Connection type
+                <OptionSelect aria-label="Connection type" value={draft.transport} onChange={e => setDraft({ ...draft, transport: e.target.value })}>
+                  <option value="stdio">Local command</option>
+                  <option value="http">Hosted HTTP</option>
+                </OptionSelect>
               </label>
             </div>
-            <label className="field">
+            {draft.transport === "http" ? <>
+              <label className="field">
+                Server URL
+                <Input value={draft.url} onChange={e => setDraft({ ...draft, url: e.target.value })} placeholder="https://example.com/mcp" />
+              </label>
+              <label className="field">
+                Bearer token environment variable (optional)
+                <Input value={draft.bearerTokenEnvVar} onChange={e => setDraft({ ...draft, bearerTokenEnvVar: e.target.value })} placeholder="MCP_TOKEN" />
+              </label>
+              <p className="text-xs text-muted-foreground">For token authentication, set this environment variable before starting Elpis. Some servers use a separate sign-in flow.</p>
+            </> : <>
+              <label className="field">
+                Command
+                <Input value={draft.command} onChange={e => setDraft({ ...draft, command: e.target.value })} placeholder="/path/to/server or an executable name" />
+              </label>
+              <label className="field">
               Arguments
               <Textarea
                 value={draft.args}
@@ -248,12 +262,13 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
                 placeholder="One argument per line"
                 rows={2}
               />
-            </label>
+              </label>
+            </>}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={!draft.name.trim() || !draft.command.trim()}>
+              <Button type="submit" disabled={!draft.name.trim() || !(draft.transport === "http" ? draft.url.trim() : draft.command.trim())}>
                 Save server
               </Button>
             </div>
