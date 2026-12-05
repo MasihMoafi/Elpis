@@ -304,8 +304,8 @@ export class DesktopClient extends EventEmitter {
     return clientMcp.impl_saveMcp.call(this, this.#state, input);
   }
   async startMcpOauth(input?: unknown) { return clientMcp.impl_startMcpOauth.call(this, this.#state, input); }
-  async mcpOauthStatus(input?: unknown) { return clientMcp.impl_mcpOauthStatus(this.#state, input); }
-  async mcpOauthUrl(input?: unknown) { return clientMcp.impl_mcpOauthUrl(this.#state, input); }
+  mcpOauthStatus(input?: unknown) { return Promise.resolve().then(() => clientMcp.impl_mcpOauthStatus(this.#state, input)); }
+  mcpOauthUrl(input?: unknown) { return Promise.resolve().then(() => clientMcp.impl_mcpOauthUrl(this.#state, input)); }
   async contextFiles(id?: unknown) {
     return clientContext.impl_contextFiles.call(this, this.#state, id);
   }

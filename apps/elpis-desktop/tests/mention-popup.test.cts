@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
+const { Script } = require('node:vm');
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const { JSDOM } = require('jsdom');
@@ -13,7 +14,7 @@ test('mention results and loading or error text share one positioned popup', () 
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const module = { exports: {} as { OptionList: unknown } };
   const localRequire = (name: string) => name === '@/lib/slash' ? {} : require(name);
-  new Function('require', 'module', 'exports', compiled)(localRequire, module, module.exports);
+  new Script(compiled).runInNewContext({ require: localRequire, module, exports: module.exports });
   const html = renderToStaticMarkup(React.createElement(module.exports.OptionList, {
     id: 'mention-menu', label: 'Mentions', status: 'Some integrations could not be loaded.',
     options: [{ key: '0', name: 'writer', description: 'Skill' }], active: 0,
