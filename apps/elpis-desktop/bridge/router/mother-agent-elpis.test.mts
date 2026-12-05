@@ -126,6 +126,61 @@ test("the panel reports off, missing model, running and disconnected states with
   }
 });
 
+test("Elpis starts with the native default when no model or provider was configured", async () => {
+  const h = fixture(), mother = h.create();
+  try {
+    h.unsetDefaults();
+    h.setNativeDefault("chosen-background");
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const state = await panel<StateView>(mother, "state");
+    assert.equal(state.health.runtime?.state, "ready");
+    assert.equal(mother.snapshot().threadId, CHAT);
+    assert.deepEqual(mother.snapshot().roles, {
+      dispatch: { provider: "openai", model: "chosen-background" },
+      worker: { provider: "openai", model: "chosen-background" },
+    });
+    assert.equal(h.calls.find(call => call.method === "thread/start")?.params.model, "chosen-background");
+    assert.equal(h.calls.find(call => call.method === "thread/start")?.params.modelProvider, undefined);
+    assert.equal(h.workers.calls.find(call => call.method === "thread/start")?.params.model, "chosen-background");
+    assert.equal(state.paused, false);
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
+test("Elpis does not start on an arbitrary model when the native catalog has no default", async () => {
+  const h = fixture(), mother = h.create();
+  try {
+    h.unsetDefaults();
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const state = await panel<StateView>(mother, "state");
+    assert.equal(state.health.runtime?.state, "error");
+    assert.match(state.health.runtime?.detail ?? "", /choose a model/i);
+    assert.equal(mother.snapshot().threadId, null);
+    assert.equal(h.calls.some(call => call.method === "thread/start"), false);
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
+test("saved router roles take precedence over the native default", async () => {
+  const h = fixture(), mother = h.create();
+  try {
+    h.unsetDefaults();
+    h.setNativeDefault("chosen-main");
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, roles: roles("saved") });
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    assert.deepEqual(mother.snapshot().roles, roles("saved"));
+    assert.equal(h.calls.find(call => call.method === "thread/start")?.params.model, "router-saved");
+    assert.equal((await panel<StateView>(mother, "state")).health.runtime?.state, "ready");
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
 test("a router model saved in the agent panel replaces the running router session", async () => {
   const h = fixture({ fresh: true }),
     mother = h.create();

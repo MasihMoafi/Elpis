@@ -50,6 +50,7 @@ export function fixture({ fresh = false, native = false } = {}) {
     created = false,
     name = "",
     configured = true,
+    nativeDefault: string | null = null,
     archived = false;
   const socket = Object.assign(new EventEmitter(), {
     close() {},
@@ -66,7 +67,7 @@ export function fixture({ fresh = false, native = false } = {}) {
           result = {
             config: {
               model: configured ? "chosen-main" : null,
-              model_provider: "openai",
+              model_provider: configured ? "openai" : null,
               background_model: configured ? "chosen-background" : null,
               background_provider: "openai",
             },
@@ -89,6 +90,7 @@ export function fixture({ fresh = false, native = false } = {}) {
               model,
               displayName: model,
               supportedReasoningEfforts: [],
+              isDefault: model === nativeDefault,
             })),
           };
           break;
@@ -191,6 +193,9 @@ export function fixture({ fresh = false, native = false } = {}) {
     },
     unsetDefaults() {
       configured = false;
+    },
+    setNativeDefault(model: string) {
+      nativeDefault = model;
     },
     archiveExternally() {
       archived = true;
