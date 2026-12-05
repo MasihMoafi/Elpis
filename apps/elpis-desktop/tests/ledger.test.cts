@@ -136,14 +136,18 @@ test('ChatGPT app setup opens the provided URL and only refresh marks tools avai
     assert.equal(await page.getByRole('button', { name: 'Connect Unavailable', exact: true }).isDisabled(), true);
     await page.getByText('Not available in Elpis. No supported ChatGPT setup link is available.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Connect Slack', exact: true }).click();
-    await page.waitForFunction(() => window.__commands.some(command => command.action === 'external-url' && command.url === 'https://chatgpt.com/apps/slack/slack'));
+    await page.waitForFunction(() => {
+      const target = window as unknown as { __commands: { action: string; url?: string }[] };
+      return target.__commands.some(command => command.action === 'external-url' && command.url === 'https://chatgpt.com/apps/slack/slack');
+    });
     await page.getByText('Not available in Elpis', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Load more apps', exact: true }).click();
     await page.getByText('Other', { exact: true }).waitFor();
     fail = true; await page.getByRole('button', { name: 'Refresh app status', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: 'Apps unavailable' }).waitFor();
     fail = false; callable = true; await page.getByRole('button', { name: 'Refresh app status', exact: true }).click();
-    await page.getByText('Available in Elpis (last reported status)', { exact: true }).waitFor();
+    await page.locator('.customize-item').filter({ hasText: 'Slack' })
+      .getByText('Available in Elpis (last reported status)', { exact: true }).waitFor();
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

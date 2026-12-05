@@ -34,6 +34,7 @@ test('a callable ChatGPT app is selected and sent as a native app mention', asyn
     },
   });
   try {
+    await f.open(id);
     await f.composer.click(); await f.page.keyboard.type('use @Slack');
     await picker(f.page).getByRole('option', { name: /Slack/ }).waitFor(); await f.page.keyboard.press('Enter');
     await f.page.keyboard.press('Enter');

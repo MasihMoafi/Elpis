@@ -325,7 +325,7 @@ test("two plugins sharing a display name are told apart by their own names; a un
 test("hosted app directory pages and callable mentions use engine state, never an install URL as proof", async () => {
   const { appDirectory, callableApps } = await import("./app-directory.mts");
   const calls: { method: string; params: unknown }[] = [];
-  const rpc = async (method: string, params: any) => {
+  const rpc = async (method: string, params: unknown) => {
     calls.push({ method, params });
     if (method === "account/read") return { account: { type: "chatgpt" } };
     if (method === "app/list") return {
@@ -333,7 +333,7 @@ test("hosted app directory pages and callable mentions use engine state, never a
         { id: "slack", name: "Slack", isAccessible: false, isEnabled: true, installUrl: "https://chatgpt.com/apps/slack/slack" },
         { id: "bad", name: "Bad", isAccessible: false, isEnabled: true, installUrl: "https://chatgpt.com.evil.test/apps/a" },
       ],
-      nextCursor: params.cursor ? null : "next",
+      nextCursor: (params as { cursor?: string }).cursor ? null : "next",
     };
     if (method === "app/installed") return { apps: [
       { id: "slack", runtimeName: "Slack", enabled: true, callable: true },
