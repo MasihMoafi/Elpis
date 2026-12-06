@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { MODEL_LOGOS, type ModelLogo } from "@/lib/model-logos";
+import { MODEL_LOGOS } from "@/lib/model-logos";
 import { api, unreadable } from "@/lib/api";
 import { errorText } from "@/lib/error-text.mts";
 
@@ -271,9 +271,9 @@ export function tightest(limits: UsageLimit[]) {
 }
 
 // Antigravity artwork from https://antigravity.google/press.
-const subscriptionLogos: Record<string, ModelLogo> = {
-  ChatGPT: MODEL_LOGOS.openai,
-  Anthropic: MODEL_LOGOS.claude,
+const subscriptionLogos = {
+  ChatGPT: MODEL_LOGOS.openai!,
+  Anthropic: MODEL_LOGOS.claude!,
   Antigravity: { src: "/antigravity.svg", mono: false },
 };
 
