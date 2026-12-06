@@ -1558,7 +1558,10 @@ mod tests {
             .join("\n");
         assert!(rendered.contains("docs: unknown (1 tool)"), "{rendered}");
         assert!(rendered.contains("Tools: list"), "{rendered}");
-        assert!(rendered.contains("disabled: unknown (0 tools)"), "{rendered}");
+        assert!(
+            rendered.contains("disabled: unknown (0 tools)"),
+            "{rendered}"
+        );
     }
 
     fn test_absolute_path(path: &str) -> AbsolutePathBuf {
