@@ -118,7 +118,7 @@ export function UsageWindows({ status }: { status: UsageStatus }) {
         return (
           <li key={`${limit.limitId}:${index}`} className="usage-window">
             <div className="flex flex-wrap justify-between gap-x-3 text-sm">
-              {logo ? <img className="model-logo mono" src={logo.src} alt={name} /> : <span>{name}</span>}
+              <span>{name}</span>
               <span className={`usage-value${used >= 95 ? " critical" : used >= 80 ? " high" : ""}`}>
                 {known ? `${Math.round(used)}% used` : "Share not reported"}
               </span>
