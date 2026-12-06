@@ -71,6 +71,7 @@ export function mergeListedThreads(
   prepend = false,
 ): Thread[] {
   const updates = new Map(incoming.map(thread => [thread.id, thread]));
+  const router = incoming.find(thread => thread.motherAgent);
   const order = [
     ...new Set((prepend ? [...incoming, ...current] : [...current, ...incoming]).map(thread => thread.id)),
   ];
@@ -80,6 +81,7 @@ export function mergeListedThreads(
     .map(id => {
       const thread = { ...known.get(id), ...updates.get(id), id },
         parentThreadId = agentParentId(thread);
+      if (router && router.id !== id && thread.motherAgent) thread.motherAgent = false;
       return parentThreadId ? { ...thread, parentThreadId } : thread;
     });
 }
