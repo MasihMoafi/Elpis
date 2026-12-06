@@ -761,6 +761,11 @@ jobs:
           while IFS= read -r changed; do
             case "$changed" in
               .github/workflows/embedded-elpis-linux.yml|.github/workflows/tui-candidate-diagnostics.yml|tools/elpis-claude/test/full-access-tui.runtime.mts) ;;
+              codex-rs/tui/src/app/background_requests.rs)
+                # This known test-only rustfmt change is the only Rust difference allowed.
+                test "$RUNTIME_SHA" = e50ea0120012c8b0be33c5bd4c465217d955544c
+                test "$(git rev-parse "HEAD:$changed")" = "$(git rev-parse "de26433a57f6aac7ce4ed523f4b9f22a28ad3f54:$changed")"
+                ;;
               *) printf 'Runtime source changed: %s\n' "$changed" >&2; exit 1 ;;
             esac
           done < <(git diff --name-only "$RUNTIME_SHA" HEAD)
