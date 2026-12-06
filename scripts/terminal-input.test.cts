@@ -519,7 +519,9 @@ async function stopAppServer() {
   key('?');
   screen = await screenWhen(s => s.includes('Rename') && s.includes('Delete'), 'agents-help');
   pass('native agents help exposes rename and delete shortcuts');
-  key('Escape'); key('BSpace');
+  key('Escape');
+  await screenWhen(s => s.includes(firstTitlePrefix) && !s.includes('Task shortcuts'), 'agents-help-closed');
+  key('BSpace');
   await screenWhen(s => s.includes('Permanently delete'), 'delete-confirmation');
   key('Escape');
   await screenWhen(s => s.includes(firstTitlePrefix), 'delete-cancelled');
