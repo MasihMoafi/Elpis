@@ -169,7 +169,20 @@ async function worktreeMenu(label: string) {
   pass('worktree Start new creates a separate checkout with fresh conversation history');
   tmux('new-session', '-d', '-s', 'resumed', '-c', cwd, '-x', '110', '-y', '46', command(['resume', savedFork.id]));
   await screenWhen(screen => screen.includes('Working directory') && screen.includes('Use session directory'), 'resume-directory-picker', 'resumed');
-  key('Enter', 'resumed'); // Native default: restore the saved session directory.
+  // The startup input guard drains typeahead after the first frame. Observe navigation
+  // before confirming so an early Enter cannot disappear into that drain.
+  let nextProbe = 0;
+  await screenWhen(screen => {
+    if (screen.includes('› 2. Use current directory')) return true;
+    if (screen.includes('› 1. Use session directory') && Date.now() >= nextProbe) {
+      key('Down', 'resumed');
+      nextProbe = Date.now() + 1000;
+    }
+    return false;
+  }, 'resume-directory-responds', 'resumed');
+  key('Up', 'resumed');
+  await screenWhen(screen => screen.includes('› 1. Use session directory'), 'resume-session-selected', 'resumed');
+  key('Enter', 'resumed');
   await ready('resumed');
   // Replayed history can hide the cwd header; the next request verifies the exact saved cwd.
   await screenWhen(screen => screen.includes('FORK_READY') && screen.includes('Ask Elpis to do anything') && !screen.includes('esc to interrupt'), 'resumed-history-ready', 'resumed');
