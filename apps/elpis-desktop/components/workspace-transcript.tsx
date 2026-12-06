@@ -33,6 +33,7 @@ import type { useWorkspacePagesState } from "@/lib/use-workspace-pages-state";
 import type { View } from "@/lib/workspace-types";
 
 type Props = {
+  clearing: boolean;
   session: ReturnType<typeof useConversationSession>;
   runtime: ReturnType<typeof useRuntimeState>;
   history: ReturnType<typeof useTranscriptHistory>;
@@ -66,6 +67,7 @@ type Props = {
 };
 
 export function WorkspaceTranscript({
+  clearing,
   session,
   runtime,
   history,
@@ -129,6 +131,11 @@ export function WorkspaceTranscript({
       },
       [followingBottom, stickToBottom],
     ),
+  );
+  if (clearing) return (
+    <div className="chat-scroll-wrap">
+      <div className="chat-scroll"><div className="chat-content"><EmptyConversation /></div></div>
+    </div>
   );
   return (
     <div className="chat-scroll-wrap">
@@ -223,14 +230,8 @@ export function WorkspaceTranscript({
             />
           )}
           {!selectedWorkflow && !loading && !shownEntries.length && !activeTurn && (
-            <div className="empty-state">
-              {selected ? (
-                <>
-                  <h2>{selected.desktopAccess?.mode === "unavailable" ? "This chat’s messages are unavailable." : "This conversation has no messages yet."}</h2>
-                  <p>{selected.desktopAccess?.mode === "unavailable" ? "Restore its source file to read this conversation." : "Messages and tool activity appear here."}</p>
-                </>
-              ) : (
-                <>
+            selected ? <EmptyConversation unavailable={selected.desktopAccess?.mode === "unavailable"} /> : (
+              <div className="empty-state">
                   <BrandWordmark className="empty-mark" dark={dark} />
                   <h2>
                     {project ? (
@@ -251,9 +252,8 @@ export function WorkspaceTranscript({
                     )}
                   </h2>
                   {personal.showTip && <PersonalTip onOpen={personal.open} onDismiss={personal.dismiss} />}
-                </>
-              )}
-            </div>
+              </div>
+            )
           )}
           <WorkingPlacement.Provider value={workingHost}>{chatConversation}</WorkingPlacement.Provider>
           {selected && stoppedTurns[selected.id] && !activeTurn && (
@@ -336,6 +336,15 @@ export function WorkspaceTranscript({
           Loading conversation…
         </p>
       )}
+    </div>
+  );
+}
+
+function EmptyConversation({ unavailable = false }: { unavailable?: boolean }) {
+  return (
+    <div className="empty-state">
+      <h2>{unavailable ? "This chat’s messages are unavailable." : "This conversation has no messages yet."}</h2>
+      <p>{unavailable ? "Restore its source file to read this conversation." : "Messages and tool activity appear here."}</p>
     </div>
   );
 }

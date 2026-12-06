@@ -116,3 +116,45 @@ test('in the Elpis chat Edit sends the message again, and what cannot work there
     await f.close();
   }
 });
+
+test('Clear shows the empty chat before the bridge responds and restores the original on failure', async () => {
+  const original = chat('elpis', 'Elpis', { motherAgent: true });
+  const fresh = chat('fresh', 'Elpis', { motherAgent: true, previousElpisChatId: original.id });
+  const message = { turnId: 'earlier', item: { id: 'm1', type: 'agentMessage', text: 'Still recoverable' } };
+  let release: ((response: object) => void) | undefined;
+  let received: (() => void) | undefined;
+  const f = await fixture({
+    threads: [original, chat('chat-a', 'Ordinary chat'), fresh],
+    readyThreadId: 'chat-a',
+    routes: {
+      '/api/threads/elpis': () => ({ thread: original, data: [message], nextCursor: null }),
+      '/api/threads/fresh': () => ({ thread: fresh, data: [], nextCursor: null }),
+      '/api/mother-agent/clear': () => new Promise(resolve => { release = resolve; received?.(); }),
+    },
+  });
+  try {
+    const { page } = f;
+    await page.locator('aside.sidebar button[data-nav-page="mother"]').click();
+    const old = page.getByText('Still recoverable', { exact: true });
+    const empty = page.getByRole('heading', { name: 'This conversation has no messages yet.' });
+    await old.waitFor();
+    for (const result of [{ __http: 409, error: 'Router busy; try again' }, { thread: fresh }]) {
+      const sent = new Promise<void>(resolve => { received = resolve; });
+      await page.getByRole('button', { name: 'Clear chat', exact: true }).click();
+      await sent;
+      await empty.waitFor();
+      assert.equal(await old.isVisible(), false);
+      assert.equal(await page.locator('.composer-wrap').evaluate((node: HTMLElement) => node.inert), true);
+      assert.ok(release);
+      release(result);
+      if ('error' in result) {
+        await old.waitFor();
+        assert.equal(await page.locator('.composer-wrap').evaluate((node: HTMLElement) => node.inert), false);
+      }
+    }
+    await page.getByRole('button', { name: 'Previous chat', exact: true }).waitFor();
+    await empty.waitFor();
+    assert.equal(await old.isVisible(), false);
+    assert.deepEqual(f.errors, []);
+  } finally { release?.({ __http: 409, error: 'Closing fixture' }); await f.close(); }
+});
