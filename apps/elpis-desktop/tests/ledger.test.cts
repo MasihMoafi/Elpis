@@ -113,7 +113,7 @@ test('large plugin catalogs render in scroll batches and searching reaches unren
     '/api/customize/plugin': (body: Body) => {
       assert.equal(body.action, 'install');
       const plugin = available.find(item => item.id === body.id);
-      assert.ok(plugin);
+      if (!plugin) throw new Error('Unknown catalog plugin');
       plugin.installed = true;
       return { ...s.snapshot(), appsNeedingAuth: [] };
     },
