@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { WorkingMark } from "@/components/working-mark";
 import { ImprovementMark } from "@/components/improvement-activity";
 import { agentState, attentionLine, stateLabels } from "@/lib/agents";
+import { modelLogo, MODEL_LOGOS } from "@/lib/model-logos";
 import { isAgent, isAgentRun, title, type Thread } from "@/lib/api";
 import { chatOrigin, originLabel } from "@/lib/love-activity";
 import type { useLoveActivity } from "@/lib/use-love-activity";
@@ -156,6 +157,10 @@ export function createSidebarThreadRow({
       role = run ? runSummary(run) : undefined;
     const rowModel = run ? null : thread.model,
       provider = run ? null : thread.modelProvider;
+    const maker = modelLogo(rowModel) ?? (provider === "openai" ? MODEL_LOGOS.openai : null);
+    const titleIcon = depth > 0 && maker && maker === MODEL_LOGOS.openai
+      ? <img className="model-logo mono" src={maker.src} alt="OpenAI" />
+      : null;
     return (
       <ThreadActions
         key={thread.id}
@@ -256,6 +261,7 @@ export function createSidebarThreadRow({
                 {isAgent(thread) || workflowSteps.has(thread.id) || run ? (
                   <AgentIdentity
                     compact
+                    titleIcon={titleIcon}
                     metadataInTitle={depth > 0 && !run}
                     id={thread.id}
                     {...(colourSlot !== undefined ? { colourSlot } : {})}
@@ -266,9 +272,10 @@ export function createSidebarThreadRow({
                     {...(role !== undefined ? { role } : {})}
                   />
                 ) : (
-                  <span className="thread-title" title={name}>
-                    {name}
-                  </span>
+                  <>
+                    <span className="thread-title" title={name}>{name}</span>
+                    {titleIcon}
+                  </>
                 )}
               </>
               {!depth && parentLabel && (

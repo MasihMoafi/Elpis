@@ -117,7 +117,7 @@ export function WorkspaceChatPage({
           data-conversation-colour={colour}
           data-team-loading={awaitingTeam || undefined}
         >
-          {selected?.motherAgent && <ElpisBand threads={workspace.threads} />}
+          {selected?.motherAgent && <ElpisBand threads={workspace.threads} threadId={selected.id} previousId={selected.previousElpisChatId} onOpen={openThread} onError={setError} />}
           <WorkspaceTranscript
             session={session}
             runtime={runtime}

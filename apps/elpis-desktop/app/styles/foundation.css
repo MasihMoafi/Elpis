@@ -187,6 +187,7 @@ button:disabled { cursor:not-allowed; }
 .thread-list .thread-link > .thread-title, .thread-list .agent-identity-text > .thread-title { flex:0 1 auto; min-width:0; }
 .thread-list .thread-link > :not(.thread-title, .agent-identity), .thread-list .agent-identity-text > :not(.thread-title) { flex:0 1 auto; min-width:0; max-width:45%; }
 .thread-list .thread-link .agent-identity-text { flex:1 1 0; flex-direction:row; align-items:center; gap:8px; }
+.thread-list .thread-link img.model-logo { flex:none; }
 .thread-list .thread-row { height:var(--row-h); }
 .thread-list .thread-more { min-height:var(--row-h); }
 .thread-list .project-group, .thread-list .sidebar-group { margin-bottom:0; }
