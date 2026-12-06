@@ -21,7 +21,7 @@ test("clear opens a new router chat and keeps the original transcript accessible
     assert.notEqual(result.thread.id, CHAT);
     assert.equal(result.thread.motherAgent, true);
     assert.deepEqual(mother.snapshot().roles.dispatch, dispatch);
-    assert.equal(mother.snapshot().previousThreadId, CHAT);
+    assert.equal(result.thread.previousElpisChatId, CHAT);
     assert.equal((await h.client.readThread(result.thread.id, {})).data.length, 0);
     assert.equal((await h.client.readThread(CHAT, {})).data[0]?.item.id, "original");
     await assert.rejects(mother.clearChat(CHAT), /not the Elpis chat/);

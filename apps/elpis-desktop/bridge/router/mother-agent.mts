@@ -8,6 +8,7 @@ import { replacementEligibility } from "../../lib/turn-replacement.ts";
 import type { ChatMessage } from "./sources/elpis-chat-history.mts";
 import { elpisHome, existingSocket } from "../client-paths.mts";
 import { profileEnvironment } from "../profile-env.mts";
+import { KV } from "./sources/kv.mts";
 import { MotherApp } from "./app.mts";
 import { MotherChangeSchema, MotherSettingsFile, type MotherSettings } from "./settings.mts";
 import { storedSettingsVersion } from "./app/store.mts";
@@ -186,7 +187,7 @@ export class MotherAgent {
     });
     return { enabled, threadId, tickets };
   }
-  decorate<T extends { id: string }>(thread: T): T & { motherAgent?: boolean } {
+  decorate<T extends { id: string }>(thread: T): T & { motherAgent?: boolean; previousElpisChatId?: string } {
     const config = this.file.read();
     // A worker the router started is its own chat, never a subagent of Elpis: in DSH each Executor Session is an ordinary
     // Session (specs/router-chats.md R2; Masih, 10 Nov: "not a subagent!").
@@ -199,11 +200,12 @@ export class MotherAgent {
       readSettings(this.options.home).eval.model ??
       this.roles?.dispatch ??
       config.roles.dispatch;
+    const previousId = this.app?.store.get(KV.elpisChat.previous(thread.id));
     return {
       ...thread,
       name: "Elpis",
       motherAgent: true,
-      ...(config.previousThreadId ? { previousElpisChatId: config.previousThreadId } : {}),
+      ...(previousId ? { previousElpisChatId: previousId } : {}),
       ...(model
         ? {
             model: model.model,
@@ -487,10 +489,11 @@ export class MotherAgent {
         await this.stop();
         try {
           await client.renameThread(id, { name: "Elpis history · " + new Date().toISOString() });
-          this.file.write({ ...previous, previousThreadId: id, threadId: null, creating: false });
+          this.file.write({ ...previous, threadId: null, creating: false });
           await this.reconcile();
           const next = this.file.read().threadId;
           if (!next || next === id || !this.active) throw new BridgeError("Elpis could not open a fresh chat.", 503);
+          this.passive().store.set(KV.elpisChat.previous(next), id);
           return { thread: this.decorate(await client.readThreadMetadata(next)) };
         } catch (error) {
           await this.stop();
