@@ -48,9 +48,9 @@ export function ElpisBand({ threads, threadId, previousId, onOpen, onError }: {
         <span>{line.join(" · ")}</span>
       </div>
       {previousId && (
-        <Button variant="ghost" size="sm" onClick={() => onOpen({ id: previousId })}>Previous chat</Button>
+        <Button variant="ghost" size="sm" onClick={() => void onOpen({ id: previousId })}>Previous chat</Button>
       )}
-      <Button variant="ghost" size="sm" onClick={clear} disabled={clearing}
+      <Button variant="ghost" size="sm" onClick={() => void clear()} disabled={clearing}
         title="Start fresh and keep this conversation in Elpis history">
         {clearing ? "Clearing…" : "Clear chat"}
       </Button>
