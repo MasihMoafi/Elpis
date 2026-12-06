@@ -10,6 +10,27 @@ import { WebSocketServer } from "ws";
 import { CHAT, panel, fixture, roles } from "./mother-agent.fixtures.mts";
 import { elpisChatRefusal } from "./mother-agent.mts";
 
+test("clear opens a new router chat and keeps the original transcript accessible", async () => {
+  const h = fixture({ distinctChats: true }), mother = h.create();
+  try {
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const dispatch = mother.snapshot().roles.dispatch;
+    await h.client.appendUser(CHAT, { id: "original", text: "Earlier message" });
+    const result = await mother.clearChat(CHAT);
+    assert.notEqual(result.thread.id, CHAT);
+    assert.equal(result.thread.motherAgent, true);
+    assert.deepEqual(mother.snapshot().roles.dispatch, dispatch);
+    assert.equal(mother.snapshot().previousThreadId, CHAT);
+    assert.equal((await h.client.readThread(result.thread.id, {})).data.length, 0);
+    assert.equal((await h.client.readThread(CHAT, {})).data[0]?.item.id, "original");
+    await assert.rejects(mother.clearChat(CHAT), /not the Elpis chat/);
+    assert.equal(h.calls.some(call => call.method === "thread/archive" || call.method === "thread/delete"), false);
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
 test("restart guard follows real router sessions and delivery", async () => {
   const h = fixture(), mother = h.create();
   try {

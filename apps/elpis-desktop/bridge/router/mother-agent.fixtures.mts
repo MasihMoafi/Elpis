@@ -38,7 +38,7 @@ export async function panel<T>(
   }
 }
 
-export function fixture({ fresh = false, native = false } = {}) {
+export function fixture({ fresh = false, native = false, distinctChats = false } = {}) {
   const home = mkdtempSync(join(tmpdir(), "mother-bridge-")),
     workers = new FakeServer();
   if (!fresh) {
@@ -48,6 +48,7 @@ export function fixture({ fresh = false, native = false } = {}) {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   let adapterStarts = 0,
     created = false,
+    nextChat = 0,
     name = "",
     configured = true,
     archived = false;
@@ -97,7 +98,7 @@ export function fixture({ fresh = false, native = false } = {}) {
           // A chat that has just been started is not in the archive.
           archived = false;
           result = {
-            thread: { id: CHAT, name, status: { type: "idle" } },
+            thread: { id: distinctChats ? CHAT.slice(0, -1) + (++nextChat) : CHAT, name, status: { type: "idle" } },
             model: request.params.model,
             modelProvider: "openai",
           };
@@ -143,7 +144,7 @@ export function fixture({ fresh = false, native = false } = {}) {
           }
           result = {
             thread: {
-              id: CHAT,
+              id: distinctChats ? request.params.threadId : CHAT,
               name,
               path: join(home, archived ? "archived_sessions" : "sessions", `${CHAT}.jsonl`),
               status: { type: "idle" },
