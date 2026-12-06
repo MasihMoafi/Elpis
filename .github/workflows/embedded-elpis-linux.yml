@@ -450,6 +450,11 @@ jobs:
       - name: Real runtime evals and failing controls, without outside network
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
         run: sudo --preserve-env=PATH unshare -n sh -c 'ip link set lo up; bash scripts/release-runtime-evals.sh "$PWD/codex-rs/target/release/elpis"'
+      - name: Make offline fixture evidence readable
+        if: failure()
+        run: |
+          sudo chmod o+x /tmp/elpis-compact-instructions-* || true
+          sudo chmod o+r /tmp/elpis-compact-instructions-*/failure.txt /tmp/elpis-compact-instructions-*/requests.json || true
       - name: Preserve offline runtime diagnostics
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -784,6 +789,8 @@ jobs:
           node --test tools/elpis-claude/test/full-access-tui.runtime.mts 2>&1 | tee "$RUNNER_TEMP/tui-permissions.log" || failed=1
           node scripts/terminal-input.test.cts "$ELPIS_TEST_ENGINE" --launcher 2>&1 | tee "$RUNNER_TEMP/terminal-input.log" || failed=1
           sudo --preserve-env=PATH unshare -n sh -c 'ip link set lo up; node scripts/compact-instructions-runtime.test.cts "$1" local' sh "$ELPIS_TEST_ENGINE" 2>&1 | tee "$RUNNER_TEMP/compact-instructions.log" || failed=1
+          sudo chmod o+x /tmp/elpis-compact-instructions-* || true
+          sudo chmod o+r /tmp/elpis-compact-instructions-*/failure.txt /tmp/elpis-compact-instructions-*/requests.json || true
           exit "$failed"
       - name: Preserve focused diagnostic evidence
         if: always()

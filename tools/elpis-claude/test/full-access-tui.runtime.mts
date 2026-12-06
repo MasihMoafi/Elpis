@@ -15,7 +15,9 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 test('installed TUI follows shared defaults and keeps its own Ask choice across restart', { skip: !process.env.ELPIS_TEST_ENGINE, timeout: 120000 }, async t => {
   const engine = process.env.ELPIS_TEST_ENGINE;
   assert.ok(engine);
-  const root = await fs.mkdtemp(path.join(os.homedir(), '.cache/elpis-tests/full-access-tui-'));
+  const cache = path.join(os.homedir(), '.cache/elpis-tests');
+  await fs.mkdir(cache, { recursive: true });
+  const root = await fs.mkdtemp(path.join(cache, 'full-access-tui-'));
   const home = path.join(root, 'elpis'), work = path.join(root, 'work'), output = process.env.ELPIS_TUI_EVIDENCE ?? root;
   await fs.mkdir(home); await fs.mkdir(work); await fs.mkdir(output, { recursive: true });
   const socketName = `elpis-full-${process.pid}`;
