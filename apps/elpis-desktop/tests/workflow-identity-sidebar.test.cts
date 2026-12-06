@@ -103,7 +103,7 @@ for (const colorScheme of ['light']) test(`four saved workflows have distinct na
       assert.equal(await row(page, task.assignedThreadId).getAttribute('class').then(value => { assert.ok(value); return value.includes('child'); }), true);
       const parentX = await row(page, run.rootThreadId).locator('.thread-title').evaluate(el => el.getBoundingClientRect().x);
       const childX = await row(page, task.assignedThreadId).locator('.thread-title').evaluate(el => el.getBoundingClientRect().x);
-      assert.ok(childX >= parentX + 12, 'step text visibly indents beyond its parent, without a duplicate colour control');
+      assert.ok(Math.abs(childX - parentX) <= 1, 'workflow steps share the leading edge of their parent title');
       assert.equal(await sidebar(page).locator(`[data-thread-id="${task.assignedThreadId}"]`).count(), 1, 'no flat duplicate');
     }
     await page.mouse.move(800, 90);

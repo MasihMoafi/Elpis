@@ -89,7 +89,7 @@ test('mixed chats keep projects, pins, tabs and searches while linked agents fol
     await row(page, 'exec-run').waitFor();
     assert.equal(await project.locator('.thread-row[data-thread-id="exec-run"]').count(), 1, 'the linked agent appears once under its project parent');
     assert.equal(await row(page, 'child-run').count(), 1);
-    assert.equal(await row(page, 'exec-run').getByText('from Fix the parser', { exact: true }).count(), 1);
+    assert.match(await row(page, 'exec-run').locator('.thread-link').getAttribute('title') ?? '', /from Fix the parser$/);
     await toggle.press('Enter');
     assert.equal(await row(page, 'orphan-run').count(), 0, 'keyboard folds the background group');
     assert.equal(await row(page, 'exec-run').count(), 1, 'the linked branch is independent of the background group');
