@@ -76,7 +76,7 @@ for (const colorScheme of ['light']) test(`creator history uses the shared folde
         await row(id).waitFor();
         assert.equal(await row(id).evaluate((element: Element) => element.classList.contains('child')), true, 'the existing child row owns indentation');
         const positions = await Promise.all([row(parent), row(id)].map(node => node.locator('.thread-title').evaluate((element: Element) => element.getBoundingClientRect().x)));
-        assert.equal(positions[1] - positions[0], 14, 'one shared indent step');
+        assert.equal(positions[1] - positions[0], 0, 'child titles align with the parent title in every section');
       }
     }
     await row(children[0]).locator('.thread-link').click();

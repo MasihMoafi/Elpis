@@ -32,6 +32,8 @@ test('usage stays available in the sidebar without a duplicate in the chat box',
     }
     const usage = f.page.getByRole('button', { name: 'Usage and limits', exact: true });
     await usage.getByText('58% left', { exact: true }).waitFor();
+    await usage.getByRole('img', { name: 'ChatGPT', exact: true }).waitFor();
+    assert.equal(await usage.getByText('ChatGPT', { exact: true }).count(), 0);
     await usage.click();
     await f.page.getByRole('tabpanel', { name: 'Usage & limits', exact: true }).waitFor();
     await leaveSettings(f.page);

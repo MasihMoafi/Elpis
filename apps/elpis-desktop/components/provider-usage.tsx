@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
+import { modelLogo } from "@/lib/model-logos";
 import { api, unreadable } from "@/lib/api";
 import { errorText } from "@/lib/error-text.mts";
 
@@ -117,7 +118,7 @@ export function UsageWindows({ status }: { status: UsageStatus }) {
         return (
           <li key={`${limit.limitId}:${index}`} className="usage-window">
             <div className="flex flex-wrap justify-between gap-x-3 text-sm">
-              <span>{name}</span>
+              {logo ? <img className="model-logo mono" src={logo.src} alt={name} /> : <span>{name}</span>}
               <span className={`usage-value${used >= 95 ? " critical" : used >= 80 ? " high" : ""}`}>
                 {known ? `${Math.round(used)}% used` : "Share not reported"}
               </span>
@@ -295,15 +296,16 @@ export function UsagePanel({ refreshKey, onOpen }: { refreshKey: number; onOpen:
     >
       {rows.map(({ name, window }) => {
         const used = Math.max(0, Math.min(100, window!.usedPercent!));
+        const logo = name === "ChatGPT" ? modelLogo(name) : null;
         return (
           <span
             key={name}
             className={`usage-row${used >= 95 ? " critical" : used >= 80 ? " high" : ""}`}
-            title={[`${windowLabel(window!.windowDurationMins)} limit`, countdown(window!.resetsAt)]
+            title={[name, `${windowLabel(window!.windowDurationMins)} limit`, countdown(window!.resetsAt)]
               .filter(Boolean)
               .join(" · ")}
           >
-            <span>{name}</span>
+            {logo ? <img className="model-logo mono" src={logo.src} alt={name} /> : <span>{name}</span>}
             <span className="usage-left">{Math.round(100 - used)}% left</span>
             <i style={{ "--used": `${used}%` } as React.CSSProperties} />
           </span>

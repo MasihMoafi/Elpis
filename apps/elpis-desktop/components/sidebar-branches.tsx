@@ -52,18 +52,17 @@ export function createSidebarBranches({
     return (
       <>
         {children.map(child => threadBranch(child, depth, next))}
-        {moreChildren(parentId, depth)}
+        {moreChildren(parentId)}
       </>
     );
   }
-  function moreChildren(parentId: string, depth: number) {
+  function moreChildren(parentId: string) {
     const cursor = childCursors[parentId];
     return !searchTerm && cursor && !hidden.current.has(parentId) ? (
       <Button
         variant="ghost"
         size="xs"
         className="thread-more w-full justify-start"
-        style={{ paddingLeft: `${depth * 14}px` }}
         disabled={loadingChildren[parentId]}
         onClick={() => void loadChildren(parentId, cursor, false)}
       >
@@ -98,7 +97,7 @@ export function createSidebarBranches({
               {expanded[child.id] && runDescendants(child.id, depth + 1, next)}
             </div>
           ))}
-        {moreChildren(parentId, depth)}
+        {moreChildren(parentId)}
       </>
     );
   }
@@ -119,7 +118,7 @@ export function createSidebarBranches({
             {!searchTerm && workflowOpen(run) && (
               <>
                 {children.map(child => threadBranch(child, depth + 1, next, true))}
-                {workflowRoots.get(thread.id)?.id === run.id && moreChildren(thread.id, depth + 1)}
+                {workflowRoots.get(thread.id)?.id === run.id && moreChildren(thread.id)}
               </>
             )}
           </div>

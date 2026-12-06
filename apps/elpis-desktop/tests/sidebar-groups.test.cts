@@ -7,7 +7,7 @@ const { test } = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const path = require('node:path');
 const { fixture, CWD } = require('./parity-fixture.cts');
-const shots = process.env.ELPIS_PARITY_SHOTS;
+const shots = process.env.ELPIS_PARITY_SHOTS || process.env.ELPIS_REVIEW_SHOTS;
 type Box = { x: number; y: number; width: number; height: number };
 type Locator = { locator(selector: string): Locator; getByRole(role: string, options?: object): Locator; getByText(text: string, options?: object): Locator; first(): Locator; waitFor(options?: object): Promise<void>; click(options?: object): Promise<void>; hover(): Promise<void>; focus(): Promise<void>; press(key: string): Promise<void>; fill(value: string): Promise<void>; count(): Promise<number>; isDisabled(): Promise<boolean>; getAttribute(name: string): Promise<string | null>; allTextContents(): Promise<string[]>; all(): Promise<Locator[]>; textContent(): Promise<string | null>; boundingBox(): Promise<Box | null>; elementHandle(): Promise<Element>; evaluate<T>(fn: (el: HTMLElement) => T): Promise<T>; evaluateAll<T>(fn: (rows: HTMLElement[]) => T): Promise<T> };
 type Page = { locator(selector: string): Locator; getByRole(role: string, options?: object): Locator; waitForFunction<T>(fn: (value: T) => unknown, value?: T): Promise<unknown>; keyboard: { press(key: string): Promise<void>; type(text: string): Promise<void> }; mouse: { move(x: number, y: number, options?: { steps: number }): Promise<void> } };
@@ -22,7 +22,7 @@ const idsIn = (locator: Locator) => locator.locator('.thread-row').evaluateAll(r
 
 // Recorded spawned agents use subAgent.thread_spawn with snake_case lineage inside the source.
 // The native list also supplies parentThreadId; recorded runs share the same recursive chat tree.
-for (const colorScheme of ['light']) test(`recorded spawned agents nest under their chat without duplicate rows (${colorScheme})`, async () => {
+for (const colorScheme of ['light', 'dark']) test(`recorded spawned agents nest under their chat without duplicate rows (${colorScheme})`, async () => {
   const [first, second, third, fourth] = LISTED; assert.ok(first && second && third && fourth);
   const parent = { ...first, name: 'Recovery and chat priorities', source: 'vscode' };
   const spawned = (id: string, name: string, owner: string | null, depth: number) => ({ ...second, id, name, parentThreadId: owner,
@@ -53,13 +53,15 @@ for (const colorScheme of ['light']) test(`recorded spawned agents nest under th
     assert.deepEqual(await idsIn(recents(page)), [parent.id, child.id, grandchild.id, helper.id, leaf.id], 'agents appear immediately after their parent');
     for (const [thread, depth] of [[child, 1], [grandchild, 2], [helper, 2]] as const) {
       assert.equal(await allRows(thread.id).count(), 1, 'each agent has exactly one sidebar row');
-      assert.equal(await row(page, thread.id).evaluate(el => getComputedStyle(el).paddingLeft), `${depth * 14}px`);
+      assert.equal(await row(page, thread.id).evaluate(el => getComputedStyle(el).paddingLeft), '0px');
       const owner = depth === 2 ? child : parent;
       const label = await row(page, thread.id).locator('.thread-link').boundingBox();
       const ownerLabel = await row(page, owner.id).locator('.thread-link').boundingBox();
       assert.ok(label && ownerLabel);
-      assert.equal(label.x - ownerLabel.x, 14, 'the visible title is one level deeper, including leaves without chevrons');
+      assert.equal(label.x - ownerLabel.x, 0, 'nested names keep the same leading edge at every depth');
     }
+    assert.equal(await row(page, child.id).locator('.agent-model').count(), 0, 'routing details leave the title column available');
+    assert.doesNotMatch(await row(page, child.id).textContent() ?? '', /from Recovery and chat priorities/);
     assert.equal(await row(page, grandchild.id).getByRole('button', { name: /agents in/ }).count(), 0, 'an agent without children has no chevron');
     // Opening the history group must not duplicate the agents already visible in the chat tree.
     await aside(page).getByRole('button', { name: 'Agent runs (1)', exact: true }).click();
