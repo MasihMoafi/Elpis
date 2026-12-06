@@ -7,6 +7,10 @@ export function pauseBefore(start: unknown, end: unknown): start is number {
     (start - end >= HOUR || new Date(start).toDateString() !== new Date(end).toDateString())
   );
 }
+/** Router journal entries carry their date even at the start of the transcript. */
+export function showTurnTime(id: string, start: unknown, end: unknown): start is number {
+  return typeof start === "number" && (id.startsWith("router-") || pauseBefore(start, end));
+}
 /** ChatGPT's time line ("Yesterday 8:41 PM") above a turn that starts an hour or more after the one before, or on another day. */
 export function turnTime(at: number, now = new Date()): string {
   const date = new Date(at),

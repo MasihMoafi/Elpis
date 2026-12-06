@@ -16,7 +16,7 @@ import { TurnChanges } from "@/components/edit-rows";
 
 import { messageDomId } from "@/lib/message-reply";
 import { entryKey } from "@/lib/submitted-messages";
-import { pauseBefore, turnTime } from "@/lib/turn-time";
+import { showTurnTime, turnTime } from "@/lib/turn-time";
 
 /** The conversation as the ChatGPT app shows it: each user message, then the turn's work
  * collapsed into short activity lines, and once a turn ends everything before its final reply
@@ -135,10 +135,10 @@ export function Transcript({
         const start = turn.entries[0]?.startedAtMs,
           before = turns[index - 1]?.entries.at(-1),
           end = before?.completedAtMs ?? before?.startedAtMs;
-        const pause = pauseBefore(start, end);
+        const showTime = showTurnTime(turn.id, start, end);
         return (
           <Fragment key={turn.clientKey ?? turn.id}>
-            {pause && (
+            {showTime && (
               <div className="turn-time">
                 <time dateTime={new Date(start).toISOString()}>{turnTime(start)}</time>
               </div>

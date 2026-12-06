@@ -18,6 +18,7 @@ function client(overrides: Partial<ChatsClient> = {}) {
       return Promise.resolve(result);
     };
   const fake: ChatsClient = {
+    latestTurnStatus: () => Promise.resolve("completed"),
     listThreads: record("listThreads", {
       data: [
         { id: "a", name: "Fix the scraper", cwd: "/work/legal", model: "gpt-6-luna", updatedAt: 1_794_000_000, status: { type: "idle" } },
