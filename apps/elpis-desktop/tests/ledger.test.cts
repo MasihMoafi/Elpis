@@ -95,3 +95,49 @@ test('LEDGER installed plugins switch, retain saved state on failure, reload and
     assert.equal(s.plugins.length, 0); assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('large plugin catalogs render in scroll batches and searching reaches unrendered entries', async () => {
+  const s = state();
+  const available = Array.from({ length: 160 }, (_, index) => ({
+    id: `plugin-${index}@proof`, pluginName: `plugin-${index}`, name: `Plugin ${index}`,
+    description: 'Catalog entry', marketplace: 'proof', marketplaceName: 'proof',
+    marketplacePath: '/catalog', installed: false, enabled: false, installable: true, reason: null,
+  }));
+  const f = await fixture({ routes: {
+    ...s.routes,
+    '/api/customize/plugins': (_body: unknown, url: URL) => ({
+      marketplaces: [{ name: 'proof', displayName: 'Proof', path: '/catalog' }],
+      plugins: available.filter(plugin => plugin.name.includes(url.searchParams.get('search') || '')),
+      errors: [], nextCursor: null,
+    }),
+    '/api/customize/plugin': (body: Body) => {
+      assert.equal(body.action, 'install');
+      const plugin = available.find(item => item.id === body.id);
+      assert.ok(plugin);
+      plugin.installed = true;
+      return { ...s.snapshot(), appsNeedingAuth: [] };
+    },
+  } });
+  try {
+    const { page } = f;
+    await ledger(page, 'Plugins');
+    await page.getByRole('button', { name: 'Add plugins', exact: true }).click();
+    const catalog = page.getByRole('region', { name: 'Plugin catalog', exact: true });
+    await catalog.getByRole('button', { name: 'Install Plugin 0', exact: true }).waitFor();
+    assert.equal(await catalog.locator('.customize-item').count(), 50);
+    assert.equal(await catalog.getByRole('button', { name: 'Install Plugin 159', exact: true }).count(), 0);
+    await catalog.locator('.load-on-scroll').scrollIntoViewIfNeeded();
+    await catalog.getByRole('button', { name: 'Install Plugin 99', exact: true }).waitFor();
+    assert.equal(await catalog.locator('.customize-item').count(), 100);
+    await catalog.getByRole('textbox', { name: 'Search plugins', exact: true }).fill('Plugin 159');
+    await catalog.getByRole('button', { name: 'Search', exact: true }).click();
+    const install = catalog.getByRole('button', { name: 'Install Plugin 159', exact: true });
+    await install.waitFor();
+    assert.equal(await catalog.locator('.customize-item').count(), 1);
+    await install.click();
+    await catalog.getByText('Installed', { exact: true }).waitFor();
+    assert.deepEqual(f.posts.filter((post: { path: string }) => post.path === '/api/customize/plugin')
+      .map((post: { body: Body }) => post.body.id), ['plugin-159@proof']);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

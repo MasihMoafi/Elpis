@@ -175,9 +175,11 @@ export class CustomizePage {
       plugin => plugin.marketplacePath || plugin.installed || !local.has(plugin.pluginName),
     );
     // Two plugins with one display name (HyperFrames ships `hyperframes` and `core-skills` under one) say which is which.
-    const shown = snapshot.plugins.map(plugin => plugin.name);
+    const nameCounts = new Map<string, number>();
     for (const plugin of snapshot.plugins)
-      if (shown.filter(name => name === plugin.name).length > 1 && plugin.pluginName !== plugin.name)
+      nameCounts.set(plugin.name, (nameCounts.get(plugin.name) ?? 0) + 1);
+    for (const plugin of snapshot.plugins)
+      if ((nameCounts.get(plugin.name) ?? 0) > 1 && plugin.pluginName !== plugin.name)
         plugin.name = `${plugin.name} (${plugin.pluginName})`;
     return {
       ...snapshot,
