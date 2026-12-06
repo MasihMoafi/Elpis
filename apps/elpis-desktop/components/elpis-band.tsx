@@ -2,6 +2,7 @@ import { ElpisMarkIcon } from "@/components/elpis-icons";
 import { agentParentId } from "@/lib/agent-runs.mts";
 import { agentState } from "@/lib/agents";
 import type { Thread } from "@/lib/api";
+import { WorkingMark } from "@/components/working-mark";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -38,6 +39,7 @@ export function ElpisBand({ threads, previousId, clearing, onClear, onOpen }: {
       )}
       <Button variant="ghost" size="sm" onClick={onClear} disabled={clearing}
         title="Start fresh and keep this conversation in Elpis history">
+        {clearing && <WorkingMark />}
         {clearing ? "Clearing…" : "Clear chat"}
       </Button>
     </div>

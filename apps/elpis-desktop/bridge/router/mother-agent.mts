@@ -102,7 +102,7 @@ export class MotherAgent {
    * (11 Nov, Masih: "shows 0 progress bar, that animation lacks").
    */
   private beat(): void {
-    const busy = this.active && !!this.app?.working();
+    const busy = this.chatWorking();
     if (busy === !!this.workingTurn) return;
     const threadId = this.file.read().threadId;
     if (!threadId) return;
@@ -172,8 +172,11 @@ export class MotherAgent {
   }
   /** Router work is owned by this bridge and must finish before it can be closed for an update. */
   busy(): boolean {
+    return this.transitions > 0 || this.chatWorking();
+  }
+  private chatWorking(): boolean {
     const app = this.app;
-    return this.transitions > 0 || this.admissions > 0 || this.intakes > 0 || !!(this.active && app && (
+    return this.admissions > 0 || this.intakes > 0 || !!(this.active && app && (
       app.working() || app.workers.sessions.sending.size > 0 ||
       [...app.workers.sessions.agents.values()].some(agent => agent.status === "running")
     ));
@@ -560,7 +563,13 @@ export class MotherAgent {
   }
   private async admit<T>(work: () => Promise<T>): Promise<T> {
     this.admissions++;
-    try { return await work(); } finally { this.admissions--; }
+    try {
+      this.beat();
+      return await work();
+    } finally {
+      this.admissions--;
+      this.beat();
+    }
   }
   private writable(id: string): void {
     if (this.clearing) throw new BridgeError("Elpis is opening a fresh chat.", 409);
@@ -606,7 +615,7 @@ export class MotherAgent {
     this.intakes++;
     void app.pump().catch(error => {
       this.error = error instanceof Error ? error.message : "Elpis routing failed";
-    }).finally(() => { this.intakes--; });
+    }).finally(() => { this.intakes--; this.beat(); });
     return { turn: { id: entry.turnId }, routed: true };
   }
   /** The panel can configure a disabled Elpis without starting a session, worker, poll or model call. */

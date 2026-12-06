@@ -388,11 +388,14 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     beginImageReply,
   };
   const versionsShown = selected ? messageVersions[selected.id] : undefined;
+  const pendingRouterTurn = selected?.motherAgent && busy
+    ? shownEntries.findLast(entry => entry.clientPending && entry.clientTurnKey)?.turnId
+    : undefined;
   const chatConversation = useConversationTranscript({
     live,
     selected,
     shownEntries,
-    activeTurn,
+    activeTurn: activeTurn ?? pendingRouterTurn,
     desktop,
     openChanges: side.openChanges,
     threads,
