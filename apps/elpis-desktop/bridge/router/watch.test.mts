@@ -13,7 +13,8 @@ function setup(skip: (chat: Pick<Chat, "id" | "folder">) => boolean = () => fals
   const watch = new ChatWatch({
     chats: {
       list: () => Promise.resolve({ chats }),
-      latestTurnStatus: (id: string) => Promise.resolve(outcomes.get(id) ?? (chats.find(c => c.id === id)?.state === "failed" ? "failed" : "completed")),
+      latestTurnStatus: id =>
+        Promise.resolve(outcomes.get(id) ?? (chats.find(chat => chat.id === id)?.state === "failed" ? "failed" : "completed")),
       read: id =>
         id === "unreadable"
           ? Promise.reject(new Error("gone"))

@@ -161,6 +161,12 @@ export class DesktopClient extends EventEmitter {
   async listArchivedThreads(options: Parameters<typeof clientThreadList.impl_listArchivedThreads>[1] = {}) {
     return clientThreadList.impl_listArchivedThreads.call(this, this.#state, options);
   }
+  async latestTurnStatus(id: string) {
+    const page = await internal_rpc(this, this.#state, "thread/turns/list", {
+      threadId: id, limit: 1, sortDirection: "desc", itemsView: "notLoaded",
+    });
+    return page.data[0]?.status;
+  }
   async readThreadMetadata(id?: unknown) {
     return clientThreadList.impl_readThreadMetadata.call(this, this.#state, id);
   }
