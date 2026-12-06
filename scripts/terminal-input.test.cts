@@ -512,7 +512,7 @@ async function stopAppServer() {
   pass('Left lists tasks beneath their folders, in Codex project order');
   if (!reference) pass('each task retains its own selected model');
   tmux('resize-window', '-t', 'test', '-x', '40', '-y', '32');
-  screen = await screenWhen(s => s.includes('Agent command center') && (reference ? s.includes('Visible') : s.includes('GPT-5.5')), 'agents-40');
+  screen = await screenWhen(s => /command center/i.test(s) && (reference ? s.includes('Visible') : s.includes('GPT-5.5')), 'agents-40');
   assert(screen.includes('Visible'), 'the task title stays visible beside its model');
   pass(reference ? 'task name remains visible at 40 columns' : 'model and task name remain visible at 40 columns');
   tmux('resize-window', '-t', 'test', '-x', '80', '-y', '32');
