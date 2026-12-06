@@ -40,7 +40,8 @@ test('usage stays available in the sidebar without a duplicate in the chat box',
     assert.ok(icon && value && bar);
     assert.ok(Math.abs(icon.y + icon.height / 2 - value.y - value.height / 2) <= 1);
     assert.ok(Math.abs(icon.y + icon.height / 2 - bar.y - bar.height / 2) <= 1);
-    assert.ok(value.x - icon.x - icon.width <= 8 && value.x >= icon.x + icon.width);
+    assert.ok(bar.x - icon.x - icon.width <= 8 && bar.x >= icon.x + icon.width);
+    assert.ok(value.x - bar.x - bar.width <= 8 && value.x >= bar.x + bar.width);
     assert.equal(await usage.getByText('ChatGPT', { exact: true }).count(), 0);
     await usage.click();
     await f.page.getByRole('tabpanel', { name: 'Usage & limits', exact: true }).waitFor();
