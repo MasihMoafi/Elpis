@@ -11,6 +11,8 @@ export function useWorkspaceActions(props: Parameters<typeof useWorkspaceChatAct
     send,
     loadVersions,
     previous,
+    clearingChatId,
+    clearElpisChat,
     openSessionWindow,
     projectActions,
     assignProject,
@@ -60,6 +62,8 @@ export function useWorkspaceActions(props: Parameters<typeof useWorkspaceChatAct
   forward.loadVersions = loadVersions;
   return {
     ...previous,
+    clearingChatId,
+    clearElpisChat,
     openSessionWindow,
     projectActions,
     assignProject,

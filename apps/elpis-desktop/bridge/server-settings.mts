@@ -1,5 +1,6 @@
 import { BridgeError, object } from "./validate.mts";
 import { MAX_BRIDGE_MESSAGE_BYTES } from "./client-paths.mts";
+import { sidebarSubscriptions } from "./antigravity-usage.mts";
 import { appIdentity } from "./app-identity.mts";
 import { body, json, pageQuery } from "./server-http.mts";
 import { availableDefault } from "../lib/default-model.mts";
@@ -66,7 +67,7 @@ export async function handleSettingsRoutes(
     return true;
   }
   if (url.pathname === "/api/providers") {
-    json(response, 200, method === "GET" ? await client.providers() : await client.signIn(await body(request)));
+    json(response, 200, method === "GET" ? sidebarSubscriptions(client, await client.providers()) : await client.signIn(await body(request)));
     return true;
   }
   if (url.pathname === "/api/providers/claude-accounts") {
