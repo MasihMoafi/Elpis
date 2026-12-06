@@ -11,6 +11,13 @@ use std::net::Ipv6Addr;
 use std::process::Command;
 
 pub(super) fn resolve(_request_url: &str, origin: &RequestOrigin) -> SystemProxyDecision {
+    resolve_with(origin, gsettings)
+}
+
+fn resolve_with(
+    origin: &RequestOrigin,
+    gsettings: impl Fn(&[&str]) -> Option<String>,
+) -> SystemProxyDecision {
     let unavailable = || SystemProxyDecision::Unavailable {
         failure: super::RouteFailureClass::ProxyResolutionUnavailable,
     };
@@ -184,6 +191,41 @@ mod tests {
     use super::ignored_host;
     use super::parse_gvariant_string;
     use super::parse_gvariant_string_list;
+
+    #[test]
+    fn chat_and_usage_follow_gnome_while_excluded_hosts_stay_direct() {
+        for scheme in ["https", "wss"] {
+            let origin = super::RequestOrigin {
+                scheme: scheme.to_string(),
+                host: "chatgpt.com".to_string(),
+                port: 443,
+            };
+            let route = |mode: &str, ignored: &str| {
+                super::resolve_with(&origin, |args| {
+                    let value = match args {
+                        ["get", "org.gnome.system.proxy", "mode"] => mode,
+                        ["get", "org.gnome.system.proxy", "ignore-hosts"] => ignored,
+                        ["get", "org.gnome.system.proxy", "use-same-proxy"] => "false",
+                        ["get", "org.gnome.system.proxy.https", "host"] => "'127.0.0.1'",
+                        ["get", "org.gnome.system.proxy.https", "port"] => "3128",
+                        _ => return None,
+                    };
+                    Some(value.to_string())
+                })
+            };
+            assert_eq!(
+                route("'manual'", "['localhost']"),
+                super::SystemProxyDecision::Proxy {
+                    url: "http://127.0.0.1:3128".to_string(),
+                }
+            );
+            assert_eq!(route("'none'", "[]"), super::SystemProxyDecision::Direct);
+            assert_eq!(
+                route("'manual'", "['chatgpt.com']"),
+                super::SystemProxyDecision::Direct
+            );
+        }
+    }
 
     #[test]
     fn parses_gvariant_strings_and_lists() {
