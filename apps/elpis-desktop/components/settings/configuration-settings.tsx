@@ -206,7 +206,10 @@ function NetworkSettings({ settings }: { settings: ElpisSettings }) {
     <SettingsGroup title="Network">
       <SettingRow
         title="Codex connection"
-        description={reason || "Automatic uses a direct connection and can retry startup requests through a proxy. Use system proxy routes account checks and chats through your operating system’s settings. Linux supports GNOME manual proxy settings."}
+        description={
+          reason ||
+          "Automatic can retry startup requests through a proxy. Choose Use system proxy for account checks and chats. On Linux, configure the manual proxy in GNOME."
+        }
       >
         <Choice
           label="Codex connection"
