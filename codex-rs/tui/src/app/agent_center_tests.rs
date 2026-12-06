@@ -1398,7 +1398,10 @@ async fn live_center_rows_show_each_model_at_wide_and_narrow_widths() {
     let mut preset = crate::test_support::TEST_MODEL_PRESETS[0].clone();
     preset.model = String::from("claude/opus");
     preset.display_name = String::from("Opus 5.5 (Claude subscription)");
-    app.model_catalog = std::sync::Arc::new(crate::model_catalog::ModelCatalog::new(vec![preset]));
+    app.model_catalog = std::sync::Arc::new(crate::model_catalog::ModelCatalog::new(
+        vec![preset],
+        /*provider*/ None,
+    ));
     let threads = [
         ("First task", Some("claude/opus")),
         ("Second task", Some("model-a")),

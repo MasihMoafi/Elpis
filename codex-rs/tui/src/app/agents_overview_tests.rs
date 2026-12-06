@@ -2207,7 +2207,10 @@ async fn overview_names_models_from_the_catalog() {
     let mut preset = crate::test_support::TEST_MODEL_PRESETS[0].clone();
     preset.model = String::from("claude/opus");
     preset.display_name = String::from("Opus 5.5 (Claude subscription)");
-    app.model_catalog = Arc::new(crate::model_catalog::ModelCatalog::new(vec![preset]));
+    app.model_catalog = Arc::new(crate::model_catalog::ModelCatalog::new(
+        vec![preset],
+        /*provider*/ None,
+    ));
     let threads = [
         ("Claude task", Some("claude/opus"), 1),
         ("Other task", Some("model-a"), 2),

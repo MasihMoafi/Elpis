@@ -3,6 +3,43 @@
 use super::*;
 
 #[tokio::test]
+async fn default_selection_requires_an_attributed_default_provider() {
+    for mode in [
+        crate::ThreadParamsMode::Embedded,
+        crate::ThreadParamsMode::Remote,
+    ] {
+        for (catalog_provider, thread_provider, saves_default) in [
+            (Some("gateway"), "gateway", true),
+            (Some("gateway"), "foreign", false),
+            (None, "gateway", false),
+            (None, "foreign", false),
+        ] {
+            let (mut chat, mut events, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+            chat.thread_params_mode = mode;
+            let preset = get_available_model(&chat, "gpt-5.5");
+            chat.model_catalog = Arc::new(ModelCatalog::new(
+                vec![preset],
+                catalog_provider.map(str::to_owned),
+            ));
+            chat.set_model_provider(thread_provider);
+            while events.try_recv().is_ok() {}
+            let actions = chat.model_selection_actions(
+                "gpt-5.5".into(),
+                Some(ReasoningEffortConfig::High),
+                /*should_prompt_plan_mode_scope*/ false,
+            );
+            actions[0](&chat.app_event_tx);
+            let event = events.try_recv().expect("model selection event");
+            if saves_default {
+                assert_matches!(event, AppEvent::ApplyModelSelection { model, effort: Some(ReasoningEffortConfig::High) } if model == "gpt-5.5");
+            } else {
+                assert_matches!(event, AppEvent::SelectSessionModel { model, effort: Some(ReasoningEffortConfig::High), service_tier: None } if model == "gpt-5.5");
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn session_model_selection_accepts_final_choices_without_saving() {
     check_session_selection(/*alternate_provider*/ false).await;
 }

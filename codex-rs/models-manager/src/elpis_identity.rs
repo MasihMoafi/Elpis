@@ -25,7 +25,7 @@ pub(crate) fn name_elpis(mut model: ModelInfo) -> ModelInfo {
         .into_iter()
         .flatten()
         {
-            *text = rename(text);
+            *text = rename(text).into();
         }
     }
     model
@@ -106,7 +106,11 @@ mod tests {
             .and_then(|messages| messages.instructions_template)
             .unwrap_or_default();
         assert!(template.contains("Elpis"), "{template}");
-        assert_eq!(rename(&template), template, "a standalone Codex is left");
+        assert_eq!(
+            rename(&template),
+            template.as_str(),
+            "a standalone Codex is left"
+        );
 
         let own = "You are Codex, my way.".to_string();
         let kept = crate::model_info::with_config_overrides(
@@ -118,8 +122,9 @@ mod tests {
         );
         assert_eq!(
             kept.model_messages
-                .and_then(|messages| messages.instructions_template),
-            Some(own)
+                .and_then(|messages| messages.instructions_template)
+                .as_deref(),
+            Some(own.as_str())
         );
     }
 
