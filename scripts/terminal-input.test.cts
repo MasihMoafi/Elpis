@@ -524,7 +524,7 @@ async function stopAppServer() {
   key('BSpace');
   await screenWhen(s => s.includes('Permanently delete'), 'delete-confirmation');
   key('Escape');
-  await screenWhen(s => s.includes(firstTitlePrefix), 'delete-cancelled');
+  await screenWhen(s => s.includes(firstTitlePrefix) && !s.includes('Permanently delete'), 'delete-cancelled');
   assert(threadSettings().some(thread => thread.id === savedPermission.id && thread.name === 'Visible session sentinel'));
   pass('cancelling task deletion preserves the fixture session');
   if (!reference) {
@@ -533,6 +533,7 @@ async function stopAppServer() {
     assert(disposable, 'isolated second session exists before deletion');
     tmux('kill-session', '-t', 'second');
     key('Escape');
+    await screenWhen(s => !s.includes('Agent command center') && s.includes('Ask Elpis'), 'resume-composer-ready');
     type('/resume'); await pause(250); key('Enter');
     await screenWhen(s => s.includes('Resume') && s.includes('Visible session sentinel'), 'resume-picker');
     key('Right'); // Filter toolbar starts focused; toggle Cwd to All.
