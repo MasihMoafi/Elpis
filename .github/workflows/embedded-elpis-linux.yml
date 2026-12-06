@@ -8,7 +8,15 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, follow-check, ui, full, build]
+        options: [check, follow-check, ui, full, build, diagnostic]
+      runtime_run:
+        description: Run containing an unverified diagnostic runtime
+        required: false
+        type: string
+      runtime_sha:
+        description: Exact source commit recorded by the diagnostic runtime
+        required: false
+        type: string
   push:
     tags: ['v*']
     branches: [next]
@@ -715,3 +723,75 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
             --repo "$GITHUB_REPOSITORY" --notes-file .github/RELEASE_NOTES.md \
             --title "Elpis $GITHUB_REF_NAME"
+
+  diagnose:
+    if: github.event_name == 'workflow_dispatch' && inputs.verification == 'diagnostic'
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install terminal test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tmux ripgrep
+          npm ci --ignore-scripts --prefix tools/elpis-claude
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: unverified-diagnostic-runtime
+          path: ${{ runner.temp }}/candidate-runtime
+          run-id: ${{ inputs.runtime_run }}
+          github-token: ${{ github.token }}
+      - name: Verify runtime provenance and compatible source
+        env:
+          RUNTIME_SHA: ${{ inputs.runtime_sha }}
+        run: |
+          set -euo pipefail
+          runtime="$RUNNER_TEMP/candidate-runtime"
+          test "$(cat "$runtime/runtime-source.txt")" = "$RUNTIME_SHA"
+          (cd "$runtime" && sha256sum -c runtime-SHA256SUMS)
+          git cat-file -e "$RUNTIME_SHA^{commit}"
+          while IFS= read -r changed; do
+            case "$changed" in
+              .github/workflows/embedded-elpis-linux.yml|.github/workflows/tui-candidate-diagnostics.yml|tools/elpis-claude/test/full-access-tui.runtime.mts) ;;
+              *) printf 'Runtime source changed: %s\n' "$changed" >&2; exit 1 ;;
+            esac
+          done < <(git diff --name-only "$RUNTIME_SHA" HEAD)
+          chmod +x "$runtime/elpis" "$runtime/codex-code-mode-host" "$runtime/bwrap"
+          mkdir -p "$runtime/codex-resources"
+          cp "$runtime/bwrap" "$runtime/codex-resources/bwrap"
+      - name: Run isolated TUI and compaction diagnostics
+        env:
+          ELPIS_TEST_ENGINE: ${{ runner.temp }}/candidate-runtime/elpis
+          ELPIS_TEST_FRONTEND: ${{ runner.temp }}/candidate-runtime/elpis
+          ELPIS_TEST_TOOLS: ${{ github.workspace }}/tools/elpis-claude
+          ELPIS_TUI_EVIDENCE: ${{ runner.temp }}/tui-permissions
+        run: |
+          set -uo pipefail
+          failed=0
+          node --test tools/elpis-claude/test/full-access-tui.runtime.mts 2>&1 | tee "$RUNNER_TEMP/tui-permissions.log" || failed=1
+          node scripts/terminal-input.test.cts "$ELPIS_TEST_ENGINE" --launcher 2>&1 | tee "$RUNNER_TEMP/terminal-input.log" || failed=1
+          sudo --preserve-env=PATH unshare -n sh -c 'ip link set lo up; node scripts/compact-instructions-runtime.test.cts "$1" local' sh "$ELPIS_TEST_ENGINE" 2>&1 | tee "$RUNNER_TEMP/compact-instructions.log" || failed=1
+          exit "$failed"
+      - name: Preserve focused diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: focused-tui-diagnostics
+          path: |
+            ${{ runner.temp }}/tui-permissions
+            ${{ runner.temp }}/tui-permissions.log
+            ${{ runner.temp }}/terminal-input.log
+            ${{ runner.temp }}/compact-instructions.log
+            /tmp/elpis-terminal-input-*/*.txt
+            /tmp/elpis-compact-instructions-*/failure.txt
+            /tmp/elpis-compact-instructions-*/requests.json
+          if-no-files-found: warn
+          retention-days: 7
