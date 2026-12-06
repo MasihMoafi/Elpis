@@ -7,11 +7,13 @@ import { ChatWatch, LONG_LOOKS } from "./watch.mts";
 function setup(skip: (chat: Pick<Chat, "id" | "folder">) => boolean = () => false) {
   let chats: Chat[] = [];
   const last = new Map<string, ChatMessage>();
+  const outcomes = new Map<string, string>();
   const said: string[] = [];
   const ids: string[] = [];
   const watch = new ChatWatch({
     chats: {
       list: () => Promise.resolve({ chats }),
+      latestTurnStatus: (id: string) => Promise.resolve(outcomes.get(id) ?? (chats.find(c => c.id === id)?.state === "failed" ? "failed" : "completed")),
       read: id =>
         id === "unreadable"
           ? Promise.reject(new Error("gone"))
@@ -35,7 +37,7 @@ function setup(skip: (chat: Pick<Chat, "id" | "folder">) => boolean = () => fals
   const worksLong = async (id: string) => {
     for (let n = 0; n < LONG_LOOKS; n++) await look([chat(id, "working")]);
   };
-  return { watch, look, worksLong, said, ids, last };
+  return { watch, look, worksLong, said, ids, last, outcomes };
 }
 const chat = (id: string, state: Chat["state"], extra: Partial<Chat> = {}): Chat => ({
   id,
@@ -144,6 +146,7 @@ it("says a line again at the next look when writing it failed, and loses none", 
   const said: string[] = [];
   const watch = new ChatWatch({
     chats: {
+      latestTurnStatus: () => Promise.resolve("completed"),
       list: () => Promise.resolve({ chats }),
       read: id => Promise.resolve({ chat: chats.find(item => item.id === id)!, messages: [{ from: "agent" as const, text: `Done ${id}.` }] }),
     },
@@ -181,4 +184,16 @@ it("forgets a turn the router started once it failed, so his own short turn ther
   await look([chat("a", "working")]);
   await look([chat("a", "idle", { updated: "2026-11-11T09:00:00.000Z" })]);
   expect(said).toEqual(["Failed: “Chat a” stopped with an error."]);
+});
+
+it("waits for the saved turn outcome and reports interruption without quoting partial work", async () => {
+  const { look, worksLong, outcomes, said } = setup();
+  await worksLong("a");
+  outcomes.set("a", "inProgress");
+  await look([chat("a", "idle")]);
+  expect(said).toEqual([]);
+  outcomes.set("a", "interrupted");
+  await look([chat("a", "idle")]);
+  await look([chat("a", "idle")]);
+  expect(said).toEqual(["Stopped: “Chat a” was interrupted."]);
 });
