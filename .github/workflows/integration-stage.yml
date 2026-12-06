@@ -1,7 +1,7 @@
 name: Integration staging package
 on:
   push:
-    branches: [stage/elpis-integrations-20261206]
+    branches: [stage/elpis-integration-package-only]
 permissions:
   contents: read
   actions: read
