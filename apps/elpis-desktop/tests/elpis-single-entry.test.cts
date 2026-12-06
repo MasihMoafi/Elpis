@@ -159,3 +159,26 @@ test('Clear shows the empty chat before the bridge responds and restores the ori
     assert.deepEqual(f.errors, []);
   } finally { release?.({ __http: 409, error: 'Closing fixture' }); await f.close(); }
 });
+
+test('the router shows one animated working mark while its send is still in flight', async () => {
+  const router = chat('elpis', 'Elpis', { motherAgent: true });
+  const held = Promise.withResolvers<object>();
+  const f = await fixture({
+    threads: [router, chat('chat-a', 'Ordinary chat')], readyThreadId: 'chat-a',
+    routes: { '/api/threads/elpis/turns': () => held.promise },
+  });
+  try {
+    await f.page.locator('aside.sidebar button[data-nav-page="mother"]').click();
+    await f.page.getByPlaceholder('Ask Elpis about your chats, or hand it a job').waitFor();
+    await f.composer.fill('Sample router request');
+    await f.composer.press('Enter');
+    const mark = f.page.locator('.composer-working .turn-working .elpis-working-mark');
+    await mark.waitFor();
+    assert.equal(await mark.count(), 1);
+    const rotor = mark.locator('.elpis-working-rotor');
+    assert.equal(await rotor.evaluate((el: Element) => getComputedStyle(el).animationPlayState), 'running');
+    assert.notEqual(await rotor.evaluate((el: Element) => getComputedStyle(el).animationName), 'none');
+    held.resolve({ __http: 409, error: 'Router unavailable' });
+    await mark.waitFor({ state: 'hidden' });
+  } finally { held.resolve({ __http: 409, error: 'Closing fixture' }); await f.close(); }
+});
