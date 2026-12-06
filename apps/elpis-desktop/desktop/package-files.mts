@@ -31,6 +31,7 @@ export const productionFiles = [
   "bridge/resources/workflow-concurrency.mts",
   "bridge/import-chats.mts",
   "bridge/settings-files.mts",
+  "bridge/antigravity-usage.mts",
   "bridge/app-identity.mts",
   "desktop/sleep-blocker.cts",
   "bridge/session-context.mts",
