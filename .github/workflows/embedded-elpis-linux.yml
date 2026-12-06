@@ -765,7 +765,7 @@ jobs:
           git cat-file -e "$RUNTIME_SHA^{commit}"
           while IFS= read -r changed; do
             case "$changed" in
-              .github/workflows/embedded-elpis-linux.yml|.github/workflows/tui-candidate-diagnostics.yml|tools/elpis-claude/test/full-access-tui.runtime.mts) ;;
+              .github/workflows/embedded-elpis-linux.yml|.github/workflows/tui-candidate-diagnostics.yml|tools/elpis-claude/test/full-access-tui.runtime.mts|scripts/terminal-input.test.cts|scripts/compact-instructions-runtime.test.cts) ;;
               codex-rs/tui/src/app/background_requests.rs)
                 # This known test-only rustfmt change is the only Rust difference allowed.
                 test "$RUNTIME_SHA" = e50ea0120012c8b0be33c5bd4c465217d955544c
@@ -788,7 +788,20 @@ jobs:
           failed=0
           node --test tools/elpis-claude/test/full-access-tui.runtime.mts 2>&1 | tee "$RUNNER_TEMP/tui-permissions.log" || failed=1
           node scripts/terminal-input.test.cts "$ELPIS_TEST_ENGINE" --launcher 2>&1 | tee "$RUNNER_TEMP/terminal-input.log" || failed=1
-          sudo --preserve-env=PATH unshare -n sh -c 'ip link set lo up; node scripts/compact-instructions-runtime.test.cts "$1" local' sh "$ELPIS_TEST_ENGINE" 2>&1 | tee "$RUNNER_TEMP/compact-instructions.log" || failed=1
+          for mode in local token-budget remote-v2; do
+            sudo --preserve-env=PATH unshare -n sh -c 'ip link set lo up; node scripts/compact-instructions-runtime.test.cts "$1" "$2"' sh "$ELPIS_TEST_ENGINE" "$mode" 2>&1 | tee "$RUNNER_TEMP/compact-instructions-$mode.log" || failed=1
+            if sudo --preserve-env=PATH unshare -n sh -c 'ip link set lo up; node scripts/compact-instructions-runtime.test.cts "$1" "$2" --drop-instructions' sh "$ELPIS_TEST_ENGINE" "$mode" > "$RUNNER_TEMP/compact-instructions-$mode-control.log" 2>&1; then
+              echo "Negative control unexpectedly passed: $mode" >&2
+              failed=1
+            else
+              expected='custom compaction instructions never reached the provider'
+              if [ "$mode" = token-budget ]; then expected='custom must contain exactly one compaction request'; fi
+              if ! rg -Fq "$expected" "$RUNNER_TEMP/compact-instructions-$mode-control.log"; then
+                cat "$RUNNER_TEMP/compact-instructions-$mode-control.log"
+                failed=1
+              fi
+            fi
+          done
           sudo chmod o+rx /tmp/elpis-compact-instructions-* || true
           sudo chmod o+r /tmp/elpis-compact-instructions-*/failure.txt /tmp/elpis-compact-instructions-*/requests.json || true
           exit "$failed"
@@ -801,7 +814,7 @@ jobs:
             ${{ runner.temp }}/tui-permissions
             ${{ runner.temp }}/tui-permissions.log
             ${{ runner.temp }}/terminal-input.log
-            ${{ runner.temp }}/compact-instructions.log
+            ${{ runner.temp }}/compact-instructions-*.log
             /tmp/elpis-terminal-input-*/*.txt
             /tmp/elpis-compact-instructions-*/failure.txt
             /tmp/elpis-compact-instructions-*/requests.json

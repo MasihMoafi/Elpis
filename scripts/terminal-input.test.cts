@@ -239,6 +239,7 @@ async function stopAppServer() {
     key('Left');
     await screenWhen(s => s.includes('Agent command center') && s.includes('Editor test session'), 'automatic-title-agents');
     key('Escape');
+    await screenWhen(s => !s.includes('Agent command center') && s.includes('Ask Elpis'), 'automatic-title-returned');
     pass('generated conversation name appears in the agents view before any manual rename');
   }
   if (process.argv.includes('--automatic-name')) return;

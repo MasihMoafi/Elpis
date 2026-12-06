@@ -111,6 +111,15 @@ function baseGuidance(body: ModelRequest) {
   return text;
 }
 
+function developerGuidance(body: ModelRequest) {
+  return [
+    body.instructions || "",
+    ...(body.input || [])
+      .filter(item => item.type === "message" && item.role === "developer")
+      .map(messageText),
+  ];
+}
+
 function compactionRequest(name: string) {
   const matches = requests.filter(request => request.phase === name && (remote
     ? request.body.input?.some(item => item.type === "compaction_trigger")
@@ -167,8 +176,9 @@ async function run() {
     threadId: thread.id, ...(dropInstructions ? {} : { instructions }),
   });
   const custom = compactionRequest(phase);
-  assert(baseGuidance(custom).includes(instructions), "custom compaction instructions never reached the provider");
-  assert(baseGuidance(custom).startsWith(normalGuidance), "custom instructions replaced normal base guidance");
+  const guidance = developerGuidance(custom);
+  assert(guidance.some(text => text.includes(instructions)), "custom compaction instructions never reached the provider");
+  assert(guidance.some(text => text.includes(normalGuidance)), "custom instructions replaced normal base guidance");
   if (!remote) assert(JSON.stringify(custom.input).includes(summaryPrompt), "custom compaction replaced the normal summary prompt");
 
   phase = "bare-after";
