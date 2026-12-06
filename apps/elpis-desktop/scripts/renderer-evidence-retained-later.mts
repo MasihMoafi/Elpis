@@ -18,9 +18,9 @@ export const laterRetainedPins: Record<string, Pin> = {
         "reason": "Masih 29 Oct: \"those extra useless chats like the ones saying Task ID ... or chats I didn't start should not show in my side-bar chats. I want that place to be organized\". S18: Pinned, Projects, Groups and Recents list only his chats; Background runs and the sidebar Workflows section are off by default, so this test turns them on (orphans and broken-lineage chats are reached in Background runs)."
     },
     "tests/sidebar-groups.test.cjs": {
-        "blob": "c4425de147682591bffc5470b62756e2a0efd7b3",
-        "approval": "256e9f89109b9bcb6f03ca0557328e657a70f9d0",
-        "reason": "Masih 6 Dec requested minimal or zero chat indentation. Retain the prior scenarios and verify a common leading edge. Masih 29 Oct: \"those extra useless chats like the ones saying Task ID ... or chats I didn't start should not show in my side-bar chats. I want that place to be organized\". S18: Pinned, Projects, Groups and Recents list only his chats; Background runs and the sidebar Workflows section are off by default, so this test turns them on (orphans and broken-lineage chats are reached in Background runs)."
+        "blob": "ef2e3c25494e2ceb0c2dc87748e9c7959d369415",
+        "approval": "75d7eca37cc07cf92a9a648dcaeb0fbda7607b2e",
+        "reason": "Masih 29 Oct: \"those extra useless chats like the ones saying Task ID ... or chats I didn't start should not show in my side-bar chats. I want that place to be organized\". S18: Pinned, Projects, Groups and Recents list only his chats; Background runs and the sidebar Workflows section are off by default, so this test turns them on (orphans and broken-lineage chats are reached in Background runs)."
     },
     "tests/workflow-observer.test.cts": {
         "blob": "ce9413f242253cf0c57d89cb9a3ec5d7532270c4",
