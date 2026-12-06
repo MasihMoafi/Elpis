@@ -74,9 +74,20 @@ jobs:
           set -euo pipefail
           test "$(cat "$RUNNER_TEMP/engine/engine-tree.txt")" = cd09de4c9585f90847e668ac0a319e40b7245248
           chmod +x "$RUNNER_TEMP/engine/elpis" "$RUNNER_TEMP/engine/codex-code-mode-host" "$RUNNER_TEMP/engine/bwrap"
+          npm ci --prefix ../../tools/elpis-claude --omit=dev --ignore-scripts --no-audit --no-fund
+          mkdir -p "$RUNNER_TEMP/engine/tools"
+          cp -a ../../tools/elpis-claude "$RUNNER_TEMP/engine/tools/elpis-claude"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xauth
           ELPIS_ENGINE_BIN="$RUNNER_TEMP/engine/elpis" node scripts/smoke-launch.mts "$RUNNER_TEMP/candidate" --timeout=150 --evidence="$RUNNER_TEMP/smoke"
+      - name: Preserve remote smoke evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: integration-smoke-evidence
+          path: ${{ runner.temp }}/smoke
+          if-no-files-found: warn
+          retention-days: 7
       - name: Archive the exact verified package
         run: |
           set -euo pipefail
