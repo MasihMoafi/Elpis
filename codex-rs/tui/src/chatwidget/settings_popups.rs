@@ -46,13 +46,6 @@ impl ChatWidget {
             .unwrap_or_else(|| "provider default".to_string()),
         );
         local_values.insert(
-            "Voice settings",
-            self.config.realtime.voice.map_or_else(
-                || "default".to_string(),
-                |voice| voice.wire_name().to_string(),
-            ),
-        );
-        local_values.insert(
             "Keymap",
             if self.local_settings.tui.keymap == Default::default() {
                 "default"

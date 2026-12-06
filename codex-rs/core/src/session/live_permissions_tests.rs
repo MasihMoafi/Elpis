@@ -199,6 +199,7 @@ async fn child_configs(
             role_name: None,
             model: None,
             reasoning_effort: None,
+            service_tier: None,
         },
     )
     .await

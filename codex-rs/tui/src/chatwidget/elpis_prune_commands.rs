@@ -147,7 +147,7 @@ impl ChatWidget {
     pub(super) fn open_pruner_model_popup(&mut self) {
         if !self
             .model_catalog
-            .models
+            .models()
             .iter()
             .any(|preset| preset.show_in_picker && !Self::is_auto_model(&preset.model))
         {
@@ -215,7 +215,7 @@ impl ChatWidget {
         )];
         for preset in self
             .model_catalog
-            .models
+            .models()
             .iter()
             .filter(|preset| preset.show_in_picker && !Self::is_auto_model(&preset.model))
         {

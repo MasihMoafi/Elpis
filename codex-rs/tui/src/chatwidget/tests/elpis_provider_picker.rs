@@ -498,7 +498,9 @@ async fn openai_api_credits_picker_requires_a_bridged_model_and_identifies_its_r
     credits.model = MODEL.to_string();
     credits.display_name = "GPT-6.2 Sol".to_string();
     credits.is_default = false;
-    Arc::make_mut(&mut chat.model_catalog).models.push(credits);
+    let mut models = chat.model_catalog.models().to_vec();
+    models.push(credits);
+    Arc::make_mut(&mut chat.model_catalog).set_models(models);
     chat.open_elpis_provider_popup();
     let providers = render_bottom_popup(&chat, /*width*/ 120);
     assert!(providers.contains(NAME), "{providers}");
@@ -548,7 +550,9 @@ fn add_antigravity_model(chat: &mut ChatWidget) {
     agy.description = "Gemini through your Antigravity sign-in".to_string();
     agy.is_default = false;
     agy.supported_reasoning_efforts = Vec::new();
-    Arc::make_mut(&mut chat.model_catalog).models.insert(0, agy);
+    let mut models = chat.model_catalog.models().to_vec();
+    models.insert(0, agy);
+    Arc::make_mut(&mut chat.model_catalog).set_models(models);
 }
 
 /// Positive: with an `agy/` model in the list, the provider list offers Antigravity beside the

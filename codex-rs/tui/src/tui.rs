@@ -1019,10 +1019,11 @@ impl Tui {
             let colors =
                 crate::terminal_probe::default_colors(crate::terminal_probe::DEFAULT_TIMEOUT)
                     .ok()
-                    .flatten();
+                    .flatten()
+                    .map(crate::terminal_palette::DefaultColors::from);
             self.resume_events();
             if let Some(colors) = colors {
-                let changed = crate::terminal_palette::default_fg() != Some(colors.fg)
+                let changed = crate::terminal_palette::default_fg() != colors.fg
                     || crate::terminal_palette::default_bg() != Some(colors.bg);
                 crate::terminal_palette::set_default_colors_from_startup_probe(Some(colors));
                 if changed {

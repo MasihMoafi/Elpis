@@ -220,12 +220,6 @@ impl ChatComposer {
                 {
                     return InputResult::None;
                 }
-                if submit
-                    && let CommandItem::Builtin(command) = selected
-                    && self.reject_slash_command_if_unavailable(&SlashCommandItem::Builtin(command))
-                {
-                    return InputResult::None;
-                }
                 let popup_key = if submit { KeyCode::Enter.into() } else { key };
                 let result = self
                     .handle_key_event_with_slash_popup(

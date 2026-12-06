@@ -4268,7 +4268,9 @@ impl App {
                 self.chat_widget.defer_input_until_settings_applied();
             }
             AppEvent::OpenTerminalPreferences => {
+                self.chat_widget.config_panel_reasoning_summary = None;
                 self.chat_widget.open_terminal_preferences();
+                self.app_event_tx.send(AppEvent::RefreshConfigReasoningSummary);
             }
             AppEvent::ConfigPanelShortcut(command) => {
                 self.chat_widget.open_config_shortcut(command);

@@ -243,7 +243,6 @@ impl App {
             .mouse_scroll_speed
             .unwrap_or(crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED);
         view.mouse_wheel_acceleration = true;
-        view.primary_selection = self.right_click_paste_environment.primary;
         view.copy_on_select = self.local_settings.copy_on_select();
         view.copy_on_select_clear_selection =
             self.local_settings.tui.copy_on_select_clear_selection;

@@ -45,7 +45,7 @@ async fn reasoning_summary_saves_explicit_auto_for_new_chats() -> Result<()> {
         .await?;
     let server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let current = app.chat_widget.config_ref().model_reasoning_summary;
-    app.chat_widget.open_config_panel();
+    app.chat_widget.open_terminal_preferences();
     app.update_reasoning_summary(&server, /*requested*/ None)
         .await;
     assert_eq!(

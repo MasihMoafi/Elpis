@@ -77,7 +77,7 @@ async fn claude_accounts_empty_or_unloaded_has_no_picker_entry() {
         chat.claude_accounts = snapshot;
         chat.open_model_command_popup();
         assert!(!render_bottom_popup(&chat, 100).contains("Claude accounts…"));
-        chat.open_model_popup_with_presets(chat.model_catalog.models.clone());
+        chat.open_model_popup_with_presets(chat.model_catalog.models().to_vec());
         assert!(!render_bottom_popup(&chat, 100).contains("Claude accounts…"));
     }
 }

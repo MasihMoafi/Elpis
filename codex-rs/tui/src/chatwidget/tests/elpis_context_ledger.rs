@@ -319,7 +319,7 @@ fn luna_catalog(chat: &mut ChatWidget, max: bool) {
             },
         )
         .collect();
-    Arc::make_mut(&mut chat.model_catalog).models = vec![model];
+    Arc::make_mut(&mut chat.model_catalog).set_models(vec![model]);
 }
 
 #[tokio::test]
@@ -431,7 +431,7 @@ async fn a108_missing_catalog_unoffered_max_and_cancelled_or_failed_reads_never_
     for (width, height) in LEDGER_SCREENS {
         let (mut chat, mut rx, _ops) = make_chatwidget_manual(None).await;
         show_context_ledger(&mut chat);
-        Arc::make_mut(&mut chat.model_catalog).models.clear();
+        Arc::make_mut(&mut chat.model_catalog).set_models(Vec::new());
         ledger_screen(&chat, width, height);
         chat.open_pruner_model_popup();
         assert!(chat.bottom_pane.no_modal_or_popup_active());
