@@ -41,11 +41,12 @@ export function ElpisBand({ threads, threadId, previousId, onOpen, onError }: {
     `${chats.length} ${chats.length === 1 ? "chat" : "chats"}`,
   ].filter(Boolean);
   return (
-    <div className="elpis-band" role="status" aria-label="Your chats">
-      <ElpisMarkIcon size={16} />
-      <strong>Elpis</strong>
-      <span>{line.join(" · ")}</span>
-      <span className="ml-auto" />
+    <div className="elpis-band flex-wrap">
+      <div className="mr-auto flex items-center gap-2" role="status" aria-label="Your chats">
+        <ElpisMarkIcon size={16} />
+        <strong>Elpis</strong>
+        <span>{line.join(" · ")}</span>
+      </div>
       {previousId && (
         <Button variant="ghost" size="sm" onClick={() => onOpen({ id: previousId })}>Previous chat</Button>
       )}
