@@ -145,7 +145,7 @@ test('Clear shows the empty chat before the bridge responds and restores the ori
       await empty.waitFor();
       assert.equal(await old.isVisible(), false);
       assert.equal(await page.locator('.composer-wrap').evaluate((node: HTMLElement) => node.inert), true);
-      assert.ok(release);
+      if (!release) throw new Error("Missing held clear request");
       release(result);
       if ('error' in result) {
         await old.waitFor();
