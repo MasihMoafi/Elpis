@@ -272,9 +272,9 @@ export const retainedUpdates: Record<string, Record<string, Pin>> = {
             "reason": "Masih 27 Oct: \"it's ugly; showing all sorts of things it shouldn't. The workflow particularly.\" then \"Please fix them all\". Workflows drops Kahn's order, the critical path, the reading list, the key strip and wave labels (SPEC.md Workflows, Removed); the minimap starts hidden; the run clock is a small time in the header; patterns open from the pattern menu and the guide sits under the board. Only assertions on removed elements changed; the rest are kept."
         },
         "tests/sidebar-creators.test.cts": {
-            "blob": "b6730ffd94424c09523381ae7744f4a595842e2b",
-            "approval": "256e9f89109b9bcb6f03ca0557328e657a70f9d0",
-            "reason": "Masih 6 Dec requested minimal or zero chat indentation. Retain the prior scenarios and verify a common leading edge. Masih 29 Oct: \"those extra useless chats like the ones saying Task ID ... or chats I didn't start should not show in my side-bar chats. I want that place to be organized\". S18: Pinned, Projects, Groups and Recents list only his chats; Background runs and the sidebar Workflows section are off by default, so this test turns them on (orphans and broken-lineage chats are reached in Background runs)."
+            "blob": "35ac127fbcbb9dfb093a482bdbe68147a272b88f",
+            "approval": "75d7eca37cc07cf92a9a648dcaeb0fbda7607b2e",
+            "reason": "Masih 29 Oct: \"those extra useless chats like the ones saying Task ID ... or chats I didn't start should not show in my side-bar chats. I want that place to be organized\". S18: Pinned, Projects, Groups and Recents list only his chats; Background runs and the sidebar Workflows section are off by default, so this test turns them on (orphans and broken-lineage chats are reached in Background runs)."
         },
         "tests/browser-panel.test.cjs": {
             "blob": "beb411ca81a0cd2b14cc7b02944b1c9dc023d446",
