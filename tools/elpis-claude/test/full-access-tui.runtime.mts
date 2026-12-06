@@ -56,6 +56,10 @@ test('installed TUI follows shared defaults and keeps its own Ask choice across 
     assert.equal(await fs.stat(file).then(() => true, () => false), false, 'Ask command ran before approval');
     return /Would you like to run|Do you want to run/.test(await screen());
   }, 'Ask shows an approval request');
+  const waitForIdle = () => until(async () => {
+    const text = await screen();
+    return /^\s*›\s+Ask Elpis/m.test(text) && !/esc to interrupt/i.test(text);
+  }, 'the TUI turn finishes');
   await until(async () => {
     const text = await screen();
     if (/Hooks need review|Lifecycle hooks from config/.test(text)) { await key('Escape'); return false; }
@@ -67,7 +71,7 @@ test('installed TUI follows shared defaults and keeps its own Ask choice across 
     await until(async () => (await screen()).includes(name), 'typed command appears');
     await key('Enter');
     await until(async () => fs.stat(file).then(() => true, () => false), `TUI ${name}: command runs without approval`);
-    await until(async () => { const text = await screen(); return /Ask Elpis/.test(text) && !/esc to interrupt/i.test(text); }, 'the TUI turn finishes');
+    await waitForIdle();
     const text = await screen(); await fs.writeFile(path.join(output, `${name}.txt`), text);
     assert.doesNotMatch(text, /Would you like to run|Do you want to run/);
   };
@@ -79,6 +83,7 @@ test('installed TUI follows shared defaults and keeps its own Ask choice across 
   await waitForApproval(askFile);
   await fs.writeFile(path.join(output, 'default-ask.txt'), await screen());
   await assert.rejects(fs.stat(askFile)); await key('Escape');
+  await waitForIdle();
   await fs.writeFile(configFile, config('never'));
   await command('default-full-again');
   await type('/permissions'); await key('Enter');
@@ -91,7 +96,7 @@ test('installed TUI follows shared defaults and keeps its own Ask choice across 
     await type(`PERMISSION_FILE:${file}`); await until(async () => (await screen()).includes(name), 'the command is typed'); await key('Enter');
     await waitForApproval(file);
     await assert.rejects(fs.stat(file)); await fs.writeFile(path.join(output, `${name}.txt`), await screen()); await key('Escape');
-    await until(async () => /Ask Elpis/.test(await screen()), 'the denied turn ends');
+    await waitForIdle();
   };
   await fs.writeFile(configFile, config('never'));
   await asks('explicit-ask');
