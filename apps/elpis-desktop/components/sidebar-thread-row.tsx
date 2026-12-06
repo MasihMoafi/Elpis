@@ -185,12 +185,6 @@ export function createSidebarThreadRow({
                 data-thread-id={thread.id}
                 data-workflow-run={run?.id}
                 data-depth={depth}
-                style={
-                  {
-                    "--thread-depth": depth,
-                    ...(depth ? { paddingLeft: `${depth * 14}px` } : {}),
-                  } as React.CSSProperties
-                }
               />
             }
           />
@@ -216,7 +210,6 @@ export function createSidebarThreadRow({
                 <ChevronRight size={14} className={open ? "rotate-90" : undefined} />
               </Button>
             )}
-            {!canExpandAgents && depth > 0 && <span aria-hidden="true" className="size-6 shrink-0" />}
             <span className="conversation-state-slot">
               {state === "unread" ? (
                 <button
@@ -256,13 +249,14 @@ export function createSidebarThreadRow({
                 }
               }}
               onClick={event => clickRow(thread, event, () => model.setOpenedRunId(run?.id))}
-              title={name}
+              title={depth && parentLabel ? `${name} · ${parentLabel}` : name}
             >
               <ImprovementMark threadId={thread.id} />
               <>
                 {isAgent(thread) || workflowSteps.has(thread.id) || run ? (
                   <AgentIdentity
                     compact
+                    metadataInTitle={depth > 0 && !run}
                     id={thread.id}
                     {...(colourSlot !== undefined ? { colourSlot } : {})}
                     name={name}
@@ -277,7 +271,7 @@ export function createSidebarThreadRow({
                   </span>
                 )}
               </>
-              {parentLabel && (
+              {!depth && parentLabel && (
                 <span className="text-xs text-muted-foreground" title={parentLabel}>
                   {parentLabel}
                 </span>
