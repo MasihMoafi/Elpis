@@ -350,6 +350,22 @@ jobs:
       - name: Native permission regressions
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
         run: node scripts/permissions-runtime.test.cts "$PWD/codex-rs/target/release/elpis"
+      - name: TUI permissions through the shared bridge
+        if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
+        env:
+          ELPIS_TEST_ENGINE: ${{ github.workspace }}/codex-rs/target/release/elpis
+          ELPIS_TEST_FRONTEND: ${{ github.workspace }}/codex-rs/target/release/elpis
+          ELPIS_TEST_TOOLS: ${{ github.workspace }}/tools/elpis-claude
+          ELPIS_TUI_EVIDENCE: ${{ runner.temp }}/elpis-tui-permissions
+        run: node --test tools/elpis-claude/test/full-access-tui.runtime.mts
+      - name: Preserve TUI permission diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tui-permission-diagnostics
+          path: ${{ runner.temp }}/elpis-tui-permissions
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Code Mode permission regressions
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
         run: node scripts/permissions-runtime.test.cts "$PWD/codex-rs/target/release/elpis" --code-mode
