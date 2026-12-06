@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { FileRefLink } from "@/components/file-ref";
 import { api } from "@/lib/api";
-import { editable, reloadSettings, saveOptions, type ConfigOptions, type ElpisSettings } from "@/lib/settings-store";
+import { editable, reloadSettings, saveOptions, saveSettings, type ConfigOptions, type ElpisSettings } from "@/lib/settings-store";
 import {
   Choice,
   SaveFeedback,
@@ -194,6 +194,46 @@ function ConfigOptionsGroup({ settings }: { settings: ElpisSettings }) {
   );
 }
 
+function NetworkSettings({ settings }: { settings: ElpisSettings }) {
+  const saver = useSaver();
+  const features = settings.features;
+  const proxy = features?.data.find(feature => feature.key === "respect_system_proxy");
+  const fallback = features?.data.find(feature => feature.key === "system_proxy_fallback");
+  if (!features?.available || !proxy || !fallback) return null;
+  const mode = proxy.enabled ? "system" : fallback.enabled ? "automatic" : "direct";
+  const reason = proxy.reason || fallback.reason || (!editable(settings) && settings.write.reason);
+  return (
+    <SettingsGroup title="Network">
+      <SettingRow
+        title="Codex connection"
+        description={reason || "Automatic uses a direct connection and can retry startup requests through a proxy. Use system proxy routes account checks and chats through your operating system’s settings. Linux supports GNOME manual proxy settings."}
+      >
+        <Choice
+          label="Codex connection"
+          value={mode}
+          options={[
+            { value: "automatic", label: "Automatic" },
+            { value: "system", label: "Use system proxy" },
+            { value: "direct", label: "Direct" },
+          ]}
+          disabled={Boolean(reason) || !editable(settings) || saver.pending !== null}
+          onChange={next => void saver.run(
+            "network",
+            () => saveSettings("/settings", {
+              version: settings.version,
+              features: { respect_system_proxy: next === "system", system_proxy_fallback: next === "automatic" },
+            }),
+            "Proxy setting saved. Restart the Elpis runtime to apply it.",
+          )}
+        />
+      </SettingRow>
+      {saver.outcome && (
+        <SaveFeedback outcome={saver.outcome} onReload={() => void saver.run("reload", reloadSettings, "Settings reloaded.")} />
+      )}
+    </SettingsGroup>
+  );
+}
+
 export function ConfigurationSettings({ onOpenMother }: { onOpenMother?: (() => void) | undefined }) {
   const { models, error } = useModelCatalog();
   return (
@@ -205,6 +245,7 @@ export function ConfigurationSettings({ onOpenMother }: { onOpenMother?: (() => 
             <SettingsGroup title="Elpis">
               <ConfigFile />
             </SettingsGroup>
+            <NetworkSettings settings={settings} />
             <ConfigOptionsGroup settings={settings} />
             <CatalogNotice error={error} />
             <ModelSettings value={settings} models={models} />
