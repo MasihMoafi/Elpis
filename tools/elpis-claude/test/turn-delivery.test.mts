@@ -230,8 +230,9 @@ test("Subagents Off denies shell agents in Claude session options and survives r
   assert.doesNotMatch(enabled._meta.systemPrompt.append, /Subagents are disabled/);
 });
 
-for (const recover of [false, true]) test(`${recover ? 'recovering' : 'saving'} a new provider turn keeps history beyond 200 turns reachable`, { timeout: 20000 }, async t => {
-  const f = await fixture(t);
+for (const recover of [false, true]) test(`${recover ? 'recovering' : 'saving'} a new provider turn keeps history beyond 200 turns reachable`, { timeout: recover ? 30000 : 20000 }, async t => {
+  // SIGKILL can leave the chat-store lock until its 10-second stale interval expires.
+  const f = await fixture(t, {}, recover ? { connectOptions: { timeoutMs: 15000 } } : {});
   const store = f.store();
   const turns = Array.from({ length: 205 }, (_, index) => ({ id: `earlier-${index}`, startedAt: index + 1, status: 'completed', items: [{ id: `prompt-${index}`, type: 'userMessage', content: [{ type: 'text', text: `Earlier prompt ${index}` }] }] }));
   store[f.id] = { ...store[f.id], turns };
