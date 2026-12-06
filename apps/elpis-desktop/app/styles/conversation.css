@@ -107,14 +107,16 @@
 .markdown :not(pre) > code { unicode-bidi:isolate; }
 .usage-reset { font-size:var(--text-xs); color:var(--muted-foreground); margin:2px 0 0; }
 .usage-value.high { color:var(--warning, #b45309); } .usage-value.critical { color:var(--destructive); }
-.usage-summary { display:grid; gap:6px; width:100%; margin:0; padding:8px; border:0; background:none; color:var(--foreground); text-align:left; cursor:pointer; }
+.usage-summary { display:grid; grid-template-columns:minmax(0,1fr) max-content max-content; gap:6px; width:100%; margin:0; padding:8px; border:0; background:none; color:var(--foreground); text-align:left; cursor:pointer; }
 .usage-summary:hover { background:var(--hover); }
-.usage-row { display:grid; grid-template-columns:1fr auto; gap:4px 8px; font-size:var(--text-xs); }
-.usage-row .usage-left { color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
-.usage-row i { grid-column:1/-1; height:3px; border-radius:2px; background:linear-gradient(to right, var(--primary) var(--used), color-mix(in oklch, var(--foreground) 12%, transparent) var(--used)); }
+.usage-row { grid-column:1/-1; display:grid; grid-template-columns:subgrid; align-items:center; font-size:var(--text-xs); }
+.usage-row > :first-child { grid-area:1/2; justify-self:end; }
+.usage-row > .model-logo { display:block; }
+.usage-row .usage-left { grid-area:1/3; justify-self:end; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
+.usage-row i { grid-area:1/1; height:3px; border-radius:2px; background:linear-gradient(to right, var(--primary) var(--used), color-mix(in oklch, var(--foreground) 12%, transparent) var(--used)); }
 .usage-row.high i { background:linear-gradient(to right, var(--warning) var(--used), color-mix(in oklch, var(--foreground) 12%, transparent) var(--used)); }
 .usage-row.critical i { background:linear-gradient(to right, var(--destructive) var(--used), color-mix(in oklch, var(--foreground) 12%, transparent) var(--used)); }
-.usage-row-note { font-size:var(--text-xs); color:var(--muted-foreground); }
+.usage-row-note { grid-column:1/-1; font-size:var(--text-xs); color:var(--muted-foreground); }
 
 /* Workspace hierarchy and requests stay separate from the scrolling task list. */
 .workspace-header > .min-w-0 { order:1; }

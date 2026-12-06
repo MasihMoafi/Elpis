@@ -67,6 +67,8 @@ test("restart guard holds through appended message intake", async () => {
     await mother.send(CHAT, { text: "Inspect this project" });
     await reached;
     assert.equal(mother.busy(), true, "the accepted message is still waiting for its history read");
+    const status = mother.resumed(CHAT, { thread: { id: CHAT } }) as { activeTurnId?: string };
+    assert.ok(status.activeTurnId, "the window already shows Working during intake");
     armed = false; releaseRead();
     await waitFor(() => assert.ok([...h.workers.threads.values()][0]?.turns.length));
     assert.equal(mother.busy(), true, "routing remains protected after intake");
