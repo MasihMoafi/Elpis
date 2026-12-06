@@ -476,7 +476,10 @@ async fn injected_context_saves_accepted_permissions(revoke: bool) -> Result<()>
                 .as_ref()
                 .map(|profile| profile.id.clone()),
         )),
-        RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(applied)) => Some((
+        RolloutItem::EventMsg {
+            event: EventMsg::ThreadSettingsApplied(applied),
+            ..
+        } => Some((
             applied.thread_settings.approval_policy,
             applied
                 .thread_settings
