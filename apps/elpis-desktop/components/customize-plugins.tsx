@@ -155,6 +155,7 @@ function PluginCatalog({
   onReload: () => Promise<void>;
 }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null),
+    [visibleCount, setVisibleCount] = useState(50),
     [query, setQuery] = useState(""),
     [search, setSearch] = useState("");
   const [source, setSource] = useState(""),
@@ -179,7 +180,8 @@ function PluginCatalog({
         const result = await api<Catalog>(`/customize/plugins?${params}`);
         if (!Array.isArray(result.marketplaces) || !Array.isArray(result.plugins) || !Array.isArray(result.errors))
           throw unreadable("plugin catalog");
-        if (request.current === id)
+        if (request.current === id) {
+          if (!cursor) setVisibleCount(50);
           setCatalog(previous =>
             cursor && previous
               ? {
@@ -191,6 +193,7 @@ function PluginCatalog({
                 }
               : result,
           );
+        }
       } catch (error) {
         if (request.current === id) setFetchError(message(error));
       } finally {
@@ -303,7 +306,7 @@ function PluginCatalog({
         <SettingsEmpty title={search ? "No plugins match this search" : "No plugins available"} />
       )}
       <ul className="customize-list">
-        {catalog?.plugins.map(plugin => (
+        {catalog?.plugins.slice(0, visibleCount).map(plugin => (
           <CustomizeRow
             key={plugin.id}
             name={plugin.name}
@@ -332,8 +335,16 @@ function PluginCatalog({
           </CustomizeRow>
         ))}
       </ul>
-      {catalog?.nextCursor && (
-        <LoadOnScroll loading={busy} label="Loading more plugins" onLoad={() => void load(catalog.nextCursor!)} />
+      {catalog && (visibleCount < catalog.plugins.length || catalog.nextCursor) && (
+        <LoadOnScroll
+          key={visibleCount}
+          loading={busy}
+          label="Loading more plugins"
+          onLoad={() => {
+            if (visibleCount < catalog.plugins.length) setVisibleCount(count => count + 50);
+            else if (catalog.nextCursor) void load(catalog.nextCursor);
+          }}
+        />
       )}
       <section aria-label="Marketplaces" className="grid gap-3">
         <div className="customize-title">
