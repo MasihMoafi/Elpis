@@ -124,16 +124,16 @@ test('large plugin catalogs render in scroll batches and searching reaches unren
     await page.getByRole('button', { name: 'Add plugins', exact: true }).click();
     const catalog = page.getByRole('region', { name: 'Plugin catalog', exact: true });
     await catalog.getByRole('button', { name: 'Install Plugin 0', exact: true }).waitFor();
-    assert.equal(await catalog.locator('.customize-item').count(), 50);
+    assert.equal(await catalog.locator(':scope > ul.customize-list > .customize-item').count(), 50);
     assert.equal(await catalog.getByRole('button', { name: 'Install Plugin 159', exact: true }).count(), 0);
     await catalog.locator('.load-on-scroll').scrollIntoViewIfNeeded();
     await catalog.getByRole('button', { name: 'Install Plugin 99', exact: true }).waitFor();
-    assert.equal(await catalog.locator('.customize-item').count(), 100);
+    assert.equal(await catalog.locator(':scope > ul.customize-list > .customize-item').count(), 100);
     await catalog.getByRole('textbox', { name: 'Search plugins', exact: true }).fill('Plugin 159');
     await catalog.getByRole('button', { name: 'Search', exact: true }).click();
     const install = catalog.getByRole('button', { name: 'Install Plugin 159', exact: true });
     await install.waitFor();
-    assert.equal(await catalog.locator('.customize-item').count(), 1);
+    assert.equal(await catalog.locator(':scope > ul.customize-list > .customize-item').count(), 1);
     await install.click();
     await catalog.getByText('Installed', { exact: true }).waitFor();
     assert.deepEqual(f.posts.filter((post: { path: string }) => post.path === '/api/customize/plugin')
