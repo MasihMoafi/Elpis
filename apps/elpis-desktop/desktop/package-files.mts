@@ -118,6 +118,7 @@ export const productionFiles = [
   "bridge/spawn-links.mts",
   "bridge/session-creators.mts",
   "bridge/app-catalogs.mts",
+  "bridge/app-directory.mts",
   "bridge/customize-page.mts",
   "bridge/validate.mts",
   "bridge/server.mts",
