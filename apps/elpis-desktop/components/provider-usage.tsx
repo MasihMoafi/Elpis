@@ -283,7 +283,7 @@ export function UsagePanel({ refreshKey, onOpen }: { refreshKey: number; onOpen:
         ] as const
       )
         .map(([name, limits]) => ({ name, window: tightest([...(limits ?? [])]) }))
-        .filter(row => row.window)
+        .filter(row => row.window || (row.name === "Antigravity" && data.gemini?.state === "available"))
     : [];
   return (
     <button
@@ -295,13 +295,18 @@ export function UsagePanel({ refreshKey, onOpen }: { refreshKey: number; onOpen:
       onClick={onOpen}
     >
       {rows.map(({ name, window }) => {
-        const used = Math.max(0, Math.min(100, window!.usedPercent!));
+        if (!window) return (
+          <span key={name} className="usage-row">
+            <span>{name}</span><span className="usage-left">Usage not reported</span>
+          </span>
+        );
+        const used = Math.max(0, Math.min(100, window.usedPercent!));
         const logo = name === "ChatGPT" ? modelLogo(name) : null;
         return (
           <span
             key={name}
             className={`usage-row${used >= 95 ? " critical" : used >= 80 ? " high" : ""}`}
-            title={[name, `${windowLabel(window!.windowDurationMins)} limit`, countdown(window!.resetsAt)]
+            title={[name, `${windowLabel(window.windowDurationMins)} limit`, countdown(window.resetsAt)]
               .filter(Boolean)
               .join(" · ")}
           >
