@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Duration;
 use std::time::Instant;
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use tokio::sync::Semaphore;
 
 use http::HeaderValue;
@@ -29,7 +29,7 @@ use thiserror::Error;
 const SYSTEM_PROXY_SUCCESS_CACHE_TTL: Duration = Duration::from_secs(60);
 const SYSTEM_PROXY_UNAVAILABLE_CACHE_TTL: Duration = Duration::from_secs(5);
 const SYSTEM_PROXY_CACHE_MAX_ENTRIES: usize = 256;
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 static ASYNC_SYSTEM_PROXY_RESOLUTION_PERMIT: Semaphore = Semaphore::const_new(1);
 
 #[cfg(target_os = "linux")]
@@ -293,10 +293,10 @@ impl HttpClientFactory {
             return Ok(route);
         }
 
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
         return Ok(self.resolve_proxy_route(&request_url));
 
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         {
             let permit = ASYNC_SYSTEM_PROXY_RESOLUTION_PERMIT
                 .acquire()
@@ -552,7 +552,7 @@ impl RequestOrigin {
 }
 
 #[cfg_attr(
-    not(any(target_os = "windows", target_os = "macos")),
+    not(any(target_os = "windows", target_os = "macos", target_os = "linux")),
     allow(
         dead_code,
         reason = "Direct and Proxy are constructed only by platform-specific resolvers"

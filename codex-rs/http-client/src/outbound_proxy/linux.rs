@@ -7,6 +7,7 @@
 use super::RequestOrigin;
 use super::SystemProxyDecision;
 use std::net::IpAddr;
+use std::net::Ipv6Addr;
 use std::process::Command;
 
 pub(super) fn resolve(_request_url: &str, origin: &RequestOrigin) -> SystemProxyDecision {
@@ -78,6 +79,10 @@ pub(super) fn resolve(_request_url: &str, origin: &RequestOrigin) -> SystemProxy
         } else {
             String::new()
         };
+        let host = match host.parse::<Ipv6Addr>() {
+            Ok(address) => format!("[{address}]"),
+            Err(_) => host,
+        };
         return SystemProxyDecision::Proxy {
             url: format!("{scheme}://{auth}{host}:{port}"),
         };
@@ -121,7 +126,11 @@ fn parse_gvariant_string_list(value: &str) -> Vec<String> {
 }
 
 fn ignored_host(host: &str, rule: &str) -> bool {
-    let rule = rule.trim().trim_matches('.');
+    let rule = rule.trim().to_ascii_lowercase();
+    if rule == "*" {
+        return true;
+    }
+    let rule = rule.strip_prefix("*.").unwrap_or(&rule).trim_matches('.');
     if rule.is_empty() {
         return false;
     }
@@ -192,6 +201,10 @@ mod tests {
     fn ignores_exact_domains_suffixes_and_cidrs() {
         assert!(ignored_host("localhost", "localhost"));
         assert!(ignored_host("api.example.com", "example.com"));
+        assert!(ignored_host("api.example.com", "*.EXAMPLE.com"));
+        assert!(ignored_host("localhost", "*"));
+        assert!(ignored_host("fd00::7", "fd00::/8"));
+        assert!(!ignored_host("notexample.com", "*.example.com"));
         assert!(ignored_host("127.4.5.6", "127.0.0.0/8"));
         assert!(!ignored_host("chatgpt.com", "example.com"));
     }

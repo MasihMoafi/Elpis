@@ -46,3 +46,38 @@ test('SETTINGS: Configuration owns model edits and preserves custom model drafts
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Configuration saves the Codex system proxy choice and respects managed settings', async () => {
+  const { settingsBody } = require('./settings-fixture.cts');
+  const { chooseOption } = require('./controls.cts');
+  let flags = { respect_system_proxy: false, system_proxy_fallback: true }, managed = false;
+  const f = await fixture({ routes: {
+    '/api/settings': (body?: { features: typeof flags }) => {
+      if (body) flags = body.features;
+      return settingsBody({ features: { available: true, data: Object.entries(flags).map(([key, enabled]) => ({
+        key, enabled, reason: managed ? 'Managed policy controls this feature.' : null,
+      })) } });
+    },
+  } });
+  try {
+    await openSettings(f.page);
+    const tab = f.page.getByRole('tab', { name: 'Configuration', exact: true });
+    await tab.click();
+    const connection = f.page.getByRole('combobox', { name: 'Codex connection' });
+    await connection.waitFor();
+    assert.equal(await controlValue(connection), 'automatic');
+    for (const mode of ['system', 'direct']) {
+      await chooseOption(connection, mode);
+      await f.page.getByRole('status').filter({ hasText: 'Proxy setting saved' }).waitFor();
+      assert.equal(await controlValue(connection), mode);
+      assert.deepEqual(f.posts.filter((post: { path: string }) => post.path === '/api/settings').at(-1).body,
+        { version: 'v1', features: { respect_system_proxy: mode === 'system', system_proxy_fallback: false } });
+    }
+    managed = true;
+    await f.page.reload();
+    await openSettings(f.page);
+    await tab.click(); await connection.waitFor();
+    assert.equal(await controlValue(connection), 'direct');
+    assert.equal(await connection.isDisabled(), true);
+  } finally { await f.close(); }
+});
