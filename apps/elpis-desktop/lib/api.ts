@@ -5,6 +5,7 @@ export { isAgentRun, AGENT_RUN_NOTICE } from "./agent-runs.mts";
 export { SUBSCRIPTIONS, subscriptionOf };
 export type Thread = {
   motherAgent?: boolean;
+  previousElpisChatId?: string;
   id: string;
   cwd?: string;
   name?: string | null;

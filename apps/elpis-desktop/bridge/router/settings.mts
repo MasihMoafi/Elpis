@@ -21,6 +21,7 @@ const ConfigSchema = z
   .object({
     enabled: z.boolean().default(true),
     threadId: z.string().nullable().default(null),
+    previousThreadId: z.string().optional(),
     creating: z.boolean().default(false),
     roles: RolesSchema.default({ dispatch: null, worker: null }),
   })
@@ -65,6 +66,7 @@ export class MotherSettingsFile {
       enabled: value.enabled,
       threadId: value.threadId,
       creating: value.creating,
+      ...(value.previousThreadId ? { previousThreadId: value.previousThreadId } : {}),
       roles: value.roles,
     });
     mkdirSync(this.directory, { recursive: true, mode: 0o700 });

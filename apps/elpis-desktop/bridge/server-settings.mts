@@ -19,6 +19,12 @@ export async function handleSettingsRoutes(
     json(response, 200, main ? await client.saveSettings({ version: settings.version, main }) : settings);
     return true;
   }
+  if (url.pathname === "/api/mother-agent/clear" && method === "POST") {
+    const input = object(await body(request), ["threadId"]) as { threadId?: unknown };
+    if (typeof input.threadId !== "string") throw new BridgeError("Choose the Elpis chat");
+    json(response, 200, await state.mother.clearChat(input.threadId));
+    return true;
+  }
   if (url.pathname === "/api/mother-agent/tidy" && method === "POST") {
     object(await body(request), []);
     json(response, 200, await state.mother.tidy());

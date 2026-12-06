@@ -81,6 +81,7 @@ export class MotherAgent {
   private error: string | undefined;
   private closed = false;
   private archived = false;
+  private clearing = false;
   /** The turn the window was told of while the router works; nothing while it rests. */
   private workingTurn: string | undefined;
   private readonly pulse: ReturnType<typeof setInterval>;
@@ -202,6 +203,7 @@ export class MotherAgent {
       ...thread,
       name: "Elpis",
       motherAgent: true,
+      ...(config.previousThreadId ? { previousElpisChatId: config.previousThreadId } : {}),
       ...(model
         ? {
             model: model.model,
@@ -473,6 +475,34 @@ export class MotherAgent {
       return result;
     });
   }
+  /** Keep the old transcript available as an ordinary chat. Never archive its descendants. */
+  async clearChat(id: string) {
+    this.writable(id);
+    if (!this.active || this.busy()) throw new BridgeError("Wait until Elpis is idle to clear its chat.", 409);
+    this.clearing = true;
+    try {
+      return await this.serialized(async () => {
+        const previous = this.file.read();
+        const client = this.options.client;
+        await this.stop();
+        try {
+          await client.renameThread(id, { name: "Elpis history · " + new Date().toISOString() });
+          this.file.write({ ...previous, previousThreadId: id, threadId: null, creating: false });
+          await this.reconcile();
+          const next = this.file.read().threadId;
+          if (!next || next === id || !this.active) throw new BridgeError("Elpis could not open a fresh chat.", 503);
+          return { thread: this.decorate(await client.readThreadMetadata(next)) };
+        } catch (error) {
+          await this.stop();
+          this.file.write(previous);
+          await this.reconcile();
+          throw error;
+        }
+      });
+    } finally {
+      this.clearing = false;
+    }
+  }
   async tidy() {
     let config = this.file.read();
     if (config.enabled && !config.threadId && this.options.client.connected) {
@@ -530,6 +560,7 @@ export class MotherAgent {
     try { return await work(); } finally { this.admissions--; }
   }
   private writable(id: string): void {
+    if (this.clearing) throw new BridgeError("Elpis is opening a fresh chat.", 409);
     if (this.closed || !this.file.read().enabled)
       throw new BridgeError("Turn Elpis on in Settings → Configuration to send a goal.", 409);
     if (!this.owns(id)) throw new BridgeError("This is not the Elpis chat", 409);
