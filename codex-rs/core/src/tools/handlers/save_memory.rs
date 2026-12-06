@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
 
+use codex_code_mode::CodeModeToolResult;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
 use codex_tools::JsonSchema;
@@ -18,7 +19,6 @@ use codex_tools::ToolCall;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use serde::Deserialize;
-use serde_json::Value as JsonValue;
 use serde_json::json;
 
 use crate::function_tool::FunctionCallError;
@@ -78,13 +78,13 @@ impl ToolOutput for SaveMemoryOutput {
         FunctionToolOutput::from_text(message, Some(true)).to_response_item(call_id, payload)
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
         json!({
             "saved": self.memory_changed || self.checkpoint_changed,
             "status": if self.memory_changed || self.checkpoint_changed { "saved" } else { "no_changes_requested" },
             "memory_changed": self.memory_changed,
             "checkpoint_changed": self.checkpoint_changed,
-        })
+        }).into()
     }
 }
 
@@ -233,7 +233,7 @@ impl SaveMemoryHandler {
     }
 }
 
-impl<'call> codex_tools::ToolExecutor<ToolCall<'call>> for SaveMemoryHandler {
+impl codex_tools::ToolExecutor for SaveMemoryHandler {
     fn tool_name(&self) -> ToolName {
         ToolName::plain(TOOL_NAME)
     }
@@ -275,10 +275,7 @@ impl<'call> codex_tools::ToolExecutor<ToolCall<'call>> for SaveMemoryHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolCall<'call>) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, invocation: ToolCall<'a>) -> codex_tools::ToolExecutorFuture<'a> {
         Box::pin(self.save(invocation))
     }
 }
@@ -293,9 +290,36 @@ mod tests {
     use codex_tools::ToolCallSource;
     use codex_tools::ToolExecutor;
     use codex_utils_output_truncation::TruncationPolicy;
+    use serde_json::Value as JsonValue;
 
     const THREAD: &str = "019a0c4e-7b1e-7a41-9b4e-2f0d8c1a5e10";
     const TURN: &str = "current-turn";
+
+    #[test]
+    fn code_mode_output_reports_save_and_no_change_results() {
+        let payload = ToolPayload::Function {
+            arguments: "{}".to_string(),
+        };
+        for (memory_changed, checkpoint_changed, status) in [
+            (true, false, "saved"),
+            (false, true, "saved"),
+            (false, false, "no_changes_requested"),
+        ] {
+            let output = SaveMemoryOutput {
+                memory_changed,
+                checkpoint_changed,
+            };
+            assert_eq!(
+                output.code_mode_result(&payload),
+                CodeModeToolResult::from(json!({
+                    "saved": memory_changed || checkpoint_changed,
+                    "status": status,
+                    "memory_changed": memory_changed,
+                    "checkpoint_changed": checkpoint_changed,
+                }))
+            );
+        }
+    }
 
     fn message(role: &str, text: &str, turn_id: &str) -> ResponseItem {
         let mut item = ResponseItem::Message {

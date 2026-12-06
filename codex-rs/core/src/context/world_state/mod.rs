@@ -705,7 +705,7 @@ impl WorldState {
     ) -> (WorldStateSnapshot, Vec<WorldStateUpdate>) {
         let mut state = Self::default();
         state.add_section(section);
-        let (current, updates) = state.render_history_diff(previous, items);
+        let (current, updates, _) = state.render_history_diff_with_ids(previous, items);
         let mut snapshot = previous.cloned().unwrap_or_default();
         snapshot.remove_section(S::ID);
         snapshot.sections.extend(current.sections);

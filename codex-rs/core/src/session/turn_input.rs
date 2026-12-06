@@ -923,7 +923,7 @@ impl Session {
         let (context, step, graph) = match prepared {
             Ok(value) => value,
             Err(err) => {
-                self.clear_reserved_idle_turn(&reservation).await;
+                self.clear_taskless_turn(&reservation).await;
                 return Err(err);
             }
         };

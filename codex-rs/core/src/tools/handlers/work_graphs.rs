@@ -217,10 +217,7 @@ impl ToolExecutor<ToolInvocation> for RunAgentWorkGraphHandler {
         create_run_agent_work_graph_tool()
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(run_work_graph_call(invocation))
     }
 }
@@ -242,10 +239,7 @@ impl ToolExecutor<ToolInvocation> for ReportAgentWorkTaskHandler {
         create_report_agent_work_task_tool()
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(report_work_task_call(invocation))
     }
 }

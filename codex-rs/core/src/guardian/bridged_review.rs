@@ -49,13 +49,13 @@ pub(crate) async fn review(
         .services
         .thread_extension_data
         .get::<Arc<dyn crate::guardian_review::AttachedReviewer>>()
-        .map(|reviewer| Arc::clone(reviewer.as_ref()).bind());
+        .map(|reviewer| Arc::clone(reviewer.as_ref()));
     let host = ReviewRuntime {
         attached_reviewer,
         session: Arc::clone(&session),
         history_reset,
         context: context.clone(),
-        request: request.into(),
+        request: Arc::new(request.into()),
         reasons: ApprovalRequestReasons {
             approval: Some(reason),
             retry: None,

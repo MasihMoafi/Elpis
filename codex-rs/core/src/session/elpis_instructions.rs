@@ -17,7 +17,7 @@ impl Session {
     pub(crate) async fn elpis_context_files(&self) -> CodexResult<Vec<ContinuitySource>> {
         let config = {
             let state = self.state.lock().await;
-            self.build_effective_session_config(&state.session_configuration)
+            Self::build_effective_session_config(&state.session_configuration)
         };
         self.elpis_context_files_for_config(&config).await
     }
@@ -69,7 +69,7 @@ impl Session {
     ) -> CodexResult<Vec<ContinuitySource>> {
         let config = {
             let state = self.state.lock().await;
-            self.build_effective_session_config(&state.session_configuration)
+            Self::build_effective_session_config(&state.session_configuration)
         };
         let sources = self.elpis_context_files_for_config(&config).await?;
         let source = sources
@@ -100,7 +100,7 @@ impl Session {
         let (config, developer_instructions) = {
             let state = self.state.lock().await;
             (
-                self.build_effective_session_config(&state.session_configuration),
+                Self::build_effective_session_config(&state.session_configuration),
                 state.session_configuration.developer_instructions.clone(),
             )
         };

@@ -3326,7 +3326,7 @@ async fn try_run_sampling_request(
             )
             .await
     };
-    let mut stream = match stream_request(prompt)
+    let mut stream = match stream_request(Arc::clone(&prompt))
         .or_cancel(&cancellation_token)
         .await?
     {

@@ -570,7 +570,7 @@ impl InputQueue {
             if let TurnInput::UserInput {
                 client_id: Some(id),
                 ..
-            } = input
+            } = &input.input
                 && client_ids.contains(id)
             {
                 if !cancelled.contains(id) {
@@ -686,31 +686,34 @@ mod tests {
     use codex_user_input::ResolvedUserInput;
     use pretty_assertions::assert_eq;
 
-    fn queued_user_input(client_id: Option<&str>) -> TurnInput {
+    fn queued_user_input(client_id: Option<&str>) -> InputQueueEntry {
         TurnInput::UserInput {
             content: Vec::new(),
             client_id: client_id.map(str::to_owned),
             metadata: UserInputMetadata::default(),
         }
+        .into()
     }
 
     #[tokio::test]
     async fn cancel_pending_user_inputs_preserves_other_inputs_and_threads() {
         let queue = InputQueue::new();
         let turn = ActiveTurn::default();
-        let retained = vec![
-            queued_user_input(Some("keep")),
-            queued_user_input(None),
-            TurnInput::ResponseItem(ResponseItem::Other.into()),
-        ];
-        turn.turn_state.lock().await.pending_input.items = [
+        let retained = || {
+            let mut kept = queued_user_input(Some("keep"));
+            kept.additional_context = Some(SubmittedAdditionalContext(BTreeMap::new()));
             vec![
-                queued_user_input(Some("one")),
-                queued_user_input(Some("two")),
-            ],
-            retained.clone(),
-        ]
-        .concat();
+                kept,
+                queued_user_input(None),
+                TurnInput::ResponseItem(ResponseItem::Other.into()).into(),
+            ]
+        };
+        let mut pending = vec![
+            queued_user_input(Some("one")),
+            queued_user_input(Some("two")),
+        ];
+        pending.extend(retained());
+        turn.turn_state.lock().await.pending_input.items = pending;
         let active = Mutex::new(Some(turn));
         let other_turn = ActiveTurn::default();
         other_turn.turn_state.lock().await.pending_input.items =
@@ -725,7 +728,7 @@ mod tests {
             .await;
 
         assert_eq!(cancelled, vec!["one".to_owned(), "two".to_owned()]);
-        assert_eq!(queue.get_pending_input(&active).await.0, retained);
+        assert_eq!(queue.get_pending_input(&active).await.0, retained());
         assert_eq!(
             queue.get_pending_input(&other_active).await.0,
             vec![queued_user_input(Some("one"))]
@@ -736,10 +739,13 @@ mod tests {
     async fn cancel_pending_user_inputs_never_acknowledges_delivered_or_idle_inputs() {
         let queue = InputQueue::new();
         let turn = ActiveTurn::default();
-        let input = queued_user_input(Some("delivered"));
-        turn.turn_state.lock().await.pending_input.items = vec![input.clone()];
+        turn.turn_state.lock().await.pending_input.items =
+            vec![queued_user_input(Some("delivered"))];
         let active = Mutex::new(Some(turn));
-        assert_eq!(queue.get_pending_input(&active).await.0, vec![input]);
+        assert_eq!(
+            queue.get_pending_input(&active).await.0,
+            vec![queued_user_input(Some("delivered"))]
+        );
 
         assert!(
             queue
