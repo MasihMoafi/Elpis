@@ -1,5 +1,5 @@
-// Installed TUI under tmux, real native engine, local model. No Rust build.
-// ELPIS_TEST_ENGINE=/runtime/elpis-next [ELPIS_TEST_TOOLS=/runtime/tools/elpis-claude] node --test test/full-access-tui.runtime.mts
+// TUI under tmux, real native engine, local model. No Rust build.
+// ELPIS_TEST_ENGINE=/runtime/elpis-next [ELPIS_TEST_TOOLS=/runtime/tools/elpis-claude] [ELPIS_TEST_FRONTEND=/candidate/elpis-next] node --test test/full-access-tui.runtime.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -45,8 +45,9 @@ test('installed TUI follows shared defaults and keeps its own Ask choice across 
   const hash = createHash('sha256').update(home).digest('hex').slice(0, 16);
   assert.ok(process.getuid);
   runtimeState = path.join(os.tmpdir(), `elpis-bridge-${process.getuid()}`, hash, 'state.json');
-  const tui = path.join(os.homedir(), '.local/bin/elpis');
-  const launch = (args: string[] = []) => tmux('new-session', '-d', '-s', 'permissions', '-x', '110', '-y', '36', ['env', '-i', ...Object.entries(env).map(([key, value]) => `${key}=${quote(value)}`), quote(tui), '--remote', quote(endpoint), '--no-alt-screen', '-C', quote(work), ...args.map(quote)].join(' '));
+  const frontend = process.env.ELPIS_TEST_FRONTEND;
+  const tui = frontend || path.join(os.homedir(), '.local/bin/elpis');
+  const launch = (args: string[] = []) => tmux('new-session', '-d', '-s', 'permissions', '-x', '110', '-y', '36', ['env', '-i', ...Object.entries(env).map(([key, value]) => `${key}=${quote(value)}`), quote(tui), ...(frontend ? ['--elpis-local-bridge'] : []), '--remote', quote(endpoint), '--no-alt-screen', '-C', quote(work), ...args.map(quote)].join(' '));
   await launch();
   const screen = async () => (await tmux('capture-pane', '-pt', 'permissions')).stdout;
   const key = (...keys: string[]) => tmux('send-keys', '-t', 'permissions', ...keys);
