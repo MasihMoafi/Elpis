@@ -5078,6 +5078,67 @@ mod tests {
         assert!(first_index < second_index);
     }
 
+    #[tokio::test]
+    async fn resume_picker_renders_sessions_returned_for_all_providers() {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let request_sink = Arc::clone(&requests);
+        let loader = page_only_loader(move |request| {
+            request_sink.lock().unwrap().push(request);
+        });
+        let mut state = PickerState::new(
+            crate::backend_id::BackendId::new(),
+            FrameRequester::test_dummy(),
+            loader,
+            ProviderFilter::All,
+            /*show_all*/ true,
+            /*filter_cwd*/ None,
+            SessionPickerAction::Resume,
+        );
+        state.start_initial_load();
+        let request = requests.lock().unwrap()[0].clone();
+        let params = thread_list_params(
+            None,
+            None,
+            request.status,
+            request.provider_filter.clone(),
+            request.sort_key,
+            /*include_non_interactive*/ false,
+            /*use_state_db_only*/ false,
+        );
+        assert_eq!(params.model_providers, Some(Vec::new()));
+
+        // The server supplies the cross-provider rows; the picker must retain and render both.
+        deliver_page(
+            &mut state,
+            &request,
+            ok_page(
+                vec![
+                    make_row(
+                        "/first.jsonl",
+                        "2025-01-03T00:00:00Z",
+                        "First provider session",
+                    ),
+                    make_row(
+                        "/second.jsonl",
+                        "2025-01-02T00:00:00Z",
+                        "Other provider session",
+                    ),
+                ],
+                /*next_cursor*/ None,
+            ),
+        )
+        .await;
+        state.update_viewport(/*rows*/ 12, /*width*/ 80);
+        let rendered = render_picker_list(&state, /*width*/ 80, /*height*/ 12);
+        assert!(rendered.contains("First provider session"));
+        assert!(rendered.contains("Other provider session"));
+
+        state.set_query("Other provider".to_string());
+        let filtered = render_picker_list(&state, /*width*/ 80, /*height*/ 12);
+        assert!(filtered.contains("Other provider session"));
+        assert!(!filtered.contains("First provider session"));
+    }
+
     #[test]
     fn remote_thread_list_params_omit_provider_filter() {
         let params = thread_list_params(
