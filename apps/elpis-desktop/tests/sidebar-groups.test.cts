@@ -28,7 +28,7 @@ for (const colorScheme of ['light', 'dark']) test(`recorded spawned agents nest 
   const spawned = (id: string, name: string, owner: string | null, depth: number) => ({ ...second, id, name, parentThreadId: owner,
     model: depth === 1 ? "gpt-6-astra" : "claude/sonnet", modelProvider: "openai",
     source: { subAgent: { thread_spawn: { parent_thread_id: owner, depth, agent_path: `/root/${id}`, agent_nickname: 'Plato', agent_role: null } } } });
-  const child = spawned('accounts-finish', 'Finish accounts', parent.id, 1);
+  const child = { ...spawned('accounts-finish', 'Finish accounts', parent.id, 1), status: { type: 'active' } };
   const grandchild = spawned('accounts-review', 'Review accounts', child.id, 2);
   grandchild.parentThreadId = null; // Lineage survives list rows that omit the top-level parent field.
   const helper = { ...third, name: 'Desktop helper', source: 'appServer', parentThreadId: child.id };
@@ -56,13 +56,22 @@ for (const colorScheme of ['light', 'dark']) test(`recorded spawned agents nest 
       assert.equal(await allRows(thread.id).count(), 1, 'each agent has exactly one sidebar row');
       assert.equal(await row(page, thread.id).evaluate(el => getComputedStyle(el).paddingLeft), '0px');
       const owner = depth === 2 ? child : parent;
-      const label = await row(page, thread.id).locator('.thread-link').boundingBox();
-      const ownerLabel = await row(page, owner.id).locator('.thread-link').boundingBox();
+      const label = await row(page, thread.id).locator('.thread-title').boundingBox();
+      const ownerLabel = await row(page, owner.id).locator('.thread-title').boundingBox();
       assert.ok(label && ownerLabel);
       assert.equal(label.x - ownerLabel.x, 0, 'nested names keep the same leading edge at every depth');
     }
     const icon = row(page, child.id).getByRole('img', { name: 'OpenAI', exact: true });
     assert.equal(await icon.evaluate(el => (el as HTMLImageElement).naturalWidth > 0), true);
+    for (const thread of [child, helper]) {
+      const logo = await row(page, thread.id).getByRole('img', { name: 'OpenAI', exact: true }).boundingBox();
+      const title = await row(page, thread.id).locator('.thread-title').boundingBox();
+      assert.ok(logo && title);
+      assert.ok(logo.x + logo.width <= title.x, 'provider logos lead both idle and working chat titles');
+      assert.ok(Math.abs(logo.y + logo.height / 2 - title.y - title.height / 2) <= 1, 'logos and titles share their centerline');
+    }
+    const working = row(page, child.id).locator('.thread-dot[data-state="working"]');
+    assert.ok(await working.boundingBox(), 'working feedback remains visible beside the provider identity');
     assert.equal(await row(page, grandchild.id).getByRole('img', { name: 'OpenAI' }).count(), 0);
     assert.equal(await row(page, child.id).locator('.agent-model').count(), 0, 'routing details leave the title column available');
     assert.doesNotMatch(await row(page, child.id).textContent() ?? '', /from Recovery and chat priorities/);

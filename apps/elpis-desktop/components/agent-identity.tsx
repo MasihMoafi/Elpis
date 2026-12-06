@@ -61,7 +61,6 @@ export function AgentIdentity({
   detail,
   compact = false,
   metadataInTitle = false,
-  titleIcon,
   nameClassName,
   colourSlot,
 }: {
@@ -73,7 +72,6 @@ export function AgentIdentity({
   detail?: string | undefined;
   compact?: boolean;
   metadataInTitle?: boolean;
-  titleIcon?: React.ReactNode;
   nameClassName?: string;
   colourSlot?: number | undefined;
 }) {
@@ -129,7 +127,6 @@ export function AgentIdentity({
         >
           {name}
         </span>
-        {titleIcon}
         {runtime && !metadataInTitle && (
           <span className="agent-model block truncate text-xs text-muted-foreground" title={runtime}>
             {runtime}

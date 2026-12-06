@@ -158,9 +158,31 @@ export function createSidebarThreadRow({
     const rowModel = run ? null : thread.model,
       provider = run ? null : thread.modelProvider;
     const maker = modelLogo(rowModel) ?? (provider === "openai" ? MODEL_LOGOS.openai : null);
-    const titleIcon = depth > 0 && maker && maker === MODEL_LOGOS.openai
+    const providerIcon = depth > 0 && maker && maker === MODEL_LOGOS.openai
       ? <img className="model-logo mono" src={maker.src} alt="OpenAI" />
       : null;
+    const statusIndicator = state === "unread" ? (
+      <button
+        data-slot="thread-dot"
+        className="thread-dot conversation-status"
+        data-state={state}
+        aria-label="Unread response. Mark as read"
+        title="Unread response. Mark as read"
+        onClick={() => markRead(thread.id)}
+      />
+    ) : state === "idle" ? (
+      <span className="thread-dot" data-state={state} aria-hidden="true" />
+    ) : (
+      <span
+        className="thread-dot conversation-status"
+        role="img"
+        data-state={state}
+        aria-label={stateLabels[state]}
+        title={state === "working" ? undefined : stateLabels[state]}
+      >
+        {state === "working" && <WorkingMark threadId={thread.id} animatedEdges={false} />}
+      </span>
+    );
     return (
       <ThreadActions
         key={thread.id}
@@ -216,28 +238,7 @@ export function createSidebarThreadRow({
               </Button>
             )}
             <span className="conversation-state-slot">
-              {state === "unread" ? (
-                <button
-                  data-slot="thread-dot"
-                  className="thread-dot conversation-status"
-                  data-state={state}
-                  aria-label="Unread response. Mark as read"
-                  title="Unread response. Mark as read"
-                  onClick={() => markRead(thread.id)}
-                />
-              ) : state === "idle" ? (
-                <span className="thread-dot" data-state={state} aria-hidden="true" />
-              ) : (
-                <span
-                  className="thread-dot conversation-status"
-                  role="img"
-                  data-state={state}
-                  aria-label={stateLabels[state]}
-                  title={state === "working" ? undefined : stateLabels[state]}
-                >
-                  {state === "working" && <WorkingMark threadId={thread.id} animatedEdges={false} />}
-                </span>
-              )}
+              {providerIcon ?? statusIndicator}
             </span>
             <button
               data-slot="chat-row"
@@ -261,7 +262,6 @@ export function createSidebarThreadRow({
                 {isAgent(thread) || workflowSteps.has(thread.id) || run ? (
                   <AgentIdentity
                     compact
-                    titleIcon={titleIcon}
                     metadataInTitle={depth > 0 && !run}
                     id={thread.id}
                     {...(colourSlot !== undefined ? { colourSlot } : {})}
@@ -272,10 +272,7 @@ export function createSidebarThreadRow({
                     {...(role !== undefined ? { role } : {})}
                   />
                 ) : (
-                  <>
-                    <span className="thread-title" title={name}>{name}</span>
-                    {titleIcon}
-                  </>
+                  <span className="thread-title" title={name}>{name}</span>
                 )}
               </>
               {!depth && parentLabel && (
@@ -295,6 +292,9 @@ export function createSidebarThreadRow({
               )}
               {thread.forkedFromId && <span className="thread-nickname">Continued agent chat</span>}
             </button>
+            {providerIcon && state !== "idle" && (
+              <span className="conversation-activity-slot">{statusIndicator}</span>
+            )}
             {bookmarked && (
               <span className="thread-bookmark" role="img" aria-label="Bookmarked" title="Bookmarked">
                 <Bookmark size={13} fill="currentColor" aria-hidden="true" />
