@@ -12,6 +12,10 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serial_test::serial;
 
+fn enable_test_ambient_pet(chat: &mut ChatWidget) {
+    chat.install_test_ambient_pet_for_tests(false);
+}
+
 #[tokio::test]
 async fn finalized_voice_transcript_renders_beside_the_streamed_cell() {
     let (mut chat, _rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;

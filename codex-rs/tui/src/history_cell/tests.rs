@@ -42,7 +42,11 @@ async fn personal_welcome_tip_snapshot_and_remembered_dismissal() {
     let render = || {
         let cell = new_session_info(
             &config,
-            &crate::local_settings::LocalSettings::from(&config),
+            &crate::local_settings::LocalSettings::from_layers(
+                &config.codex_home,
+                &config.config_layer_stack,
+            )
+            .unwrap(),
             "gpt-5",
             "gpt-5",
             &session_configured_event("gpt-5"),
@@ -829,7 +833,11 @@ async fn session_info_first_event_suppresses_tooltips_and_nux() {
     config.show_tooltips = true;
     let cell = new_session_info(
         &config,
-        &crate::local_settings::LocalSettings::from(&config),
+        &crate::local_settings::LocalSettings::from_layers(
+            &config.codex_home,
+            &config.config_layer_stack,
+        )
+        .unwrap(),
         "gpt-5",
         "gpt-5",
         &session_configured_event("gpt-5"),

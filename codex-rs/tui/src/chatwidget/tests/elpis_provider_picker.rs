@@ -358,9 +358,9 @@ fn add_claude_subscription_model(chat: &mut ChatWidget) {
     claude.description = "Claude Code on your Pro/Max plan".to_string();
     claude.is_default = false;
     claude.supported_reasoning_efforts = Vec::new();
-    Arc::make_mut(&mut chat.model_catalog)
-        .models
-        .insert(0, claude);
+    let mut models = chat.model_catalog.models().to_vec();
+    models.insert(0, claude);
+    Arc::make_mut(&mut chat.model_catalog).set_models(models);
 }
 
 /// The names of the rows a rendered model list shows, in order: the lines between its search
@@ -526,13 +526,8 @@ async fn openai_api_credits_picker_requires_a_bridged_model_and_identifies_its_r
     assert_eq!(chat.config.model_provider_id, "openai");
     chat.set_model(MODEL);
     chat.thread_id = Some(ThreadId::new());
-    let status = lines_to_single_string(
-        &chat
-            .status_output_cell(
-                /*refreshing_rate_limits*/ false, /*request_id*/ None,
-            )
-            .display_lines(/*width*/ 120),
-    );
+    chat.show_status(None);
+    let status = chat.active_status.upgrade().unwrap().copy_text();
     assert!(
         status
             .lines()
@@ -629,13 +624,8 @@ async fn picking_an_antigravity_model_selects_it_with_provider_antigravity() {
     add_claude_subscription_model(&mut chat);
     add_antigravity_model(&mut chat);
     let status_text = |chat: &mut ChatWidget| {
-        lines_to_single_string(
-            &chat
-                .status_output_cell(
-                    /*refreshing_rate_limits*/ false, /*request_id*/ None,
-                )
-                .display_lines(/*width*/ 120),
-        )
+        chat.show_status(None);
+        chat.active_status.upgrade().unwrap().copy_text()
     };
     let before = status_text(&mut chat);
     assert!(!before.contains("Antigravity"), "{before}");
@@ -751,13 +741,8 @@ async fn a_claude_subscription_model_shows_claude_as_its_provider() {
     chat.config.model_provider_id = "openrouter".to_string();
     chat.thread_id = Some(ThreadId::new());
     let status_text = |chat: &mut ChatWidget| {
-        lines_to_single_string(
-            &chat
-                .status_output_cell(
-                    /*refreshing_rate_limits*/ false, /*request_id*/ None,
-                )
-                .display_lines(/*width*/ 120),
-        )
+        chat.show_status(None);
+        chat.active_status.upgrade().unwrap().copy_text()
     };
 
     chat.set_model("claude/opus");

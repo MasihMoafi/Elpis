@@ -29,8 +29,11 @@ where
 {
     let (tx, rx) = unbounded_channel();
     let header = startup_session_header(/*cwd*/ None);
+    let mut blossom = crate::empty_state_animation::EmptyStateAnimation::default();
+    blossom.start_fresh();
     StartupDraftPump {
         header,
+        blossom: std::cell::RefCell::new(blossom),
         bottom_pane: startup_draft_bottom_pane(
             AppEventSender::new(tx),
             FrameRequester::test_dummy(),

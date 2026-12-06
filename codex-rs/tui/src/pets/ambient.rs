@@ -28,6 +28,8 @@ use super::image_protocol::PetImageSupport;
 #[cfg(not(test))]
 use super::image_protocol::ProtocolSelection;
 use super::model::Animation;
+#[cfg(test)]
+use super::model::AnimationFrame;
 use super::model::Pet;
 
 const PET_TARGET_HEIGHT_PX: u16 = 75;

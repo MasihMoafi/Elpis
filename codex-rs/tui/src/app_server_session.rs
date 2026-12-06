@@ -5302,7 +5302,7 @@ mod tests {
         let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
         app_server
             .resume_thread(
-                &LocalSettings::from(&config),
+                &LocalSettings::from_layers(&config.codex_home, &config.config_layer_stack)?,
                 config.clone(),
                 thread_id,
                 ResumeModelSettings::RestoreFromThread,

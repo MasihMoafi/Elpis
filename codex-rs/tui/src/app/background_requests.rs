@@ -1500,7 +1500,7 @@ mod tests {
     }
 
     #[test]
-    fn mcp_inventory_maps_prefix_tool_names_by_server() {
+    fn mcp_inventory_renders_tools_under_their_servers() {
         let statuses = vec![
             McpServerStatus {
                 environment_id: None,
@@ -1546,23 +1546,19 @@ mod tests {
             },
         ];
 
-        let (tools, resources, resource_templates, auth_statuses) =
-            mcp_inventory_maps_from_statuses(statuses);
-        let mut resource_names = resources.keys().cloned().collect::<Vec<_>>();
-        resource_names.sort();
-        let mut template_names = resource_templates.keys().cloned().collect::<Vec<_>>();
-        template_names.sort();
-
-        assert_eq!(
-            tools.keys().cloned().collect::<Vec<_>>(),
-            vec!["mcp__docs__list".to_string()]
+        let cell = history_cell::new_mcp_tools_output_from_statuses(
+            &statuses,
+            McpServerStatusDetail::Full,
         );
-        assert_eq!(resource_names, vec!["disabled", "docs"]);
-        assert_eq!(template_names, vec!["disabled", "docs"]);
-        assert_eq!(
-            auth_statuses.get("disabled"),
-            Some(&McpAuthStatus::Unsupported)
-        );
+        let rendered = cell
+            .display_lines(100)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("docs: unknown (1 tool)"), "{rendered}");
+        assert!(rendered.contains("Tools: list"), "{rendered}");
+        assert!(rendered.contains("disabled: unknown (0 tools)"), "{rendered}");
     }
 
     fn test_absolute_path(path: &str) -> AbsolutePathBuf {

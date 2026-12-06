@@ -64,6 +64,7 @@ async fn create_thread(
             multi_agent_version: None,
             history_mode: ThreadHistoryMode::Paginated,
             history_base: None,
+            inherited_history_visibility: Default::default(),
             subagent_history_start_ordinal: None,
             attached_thread: false,
             initial_window_id: codex_protocol::ContextWindowId::new_uuid_v7(),

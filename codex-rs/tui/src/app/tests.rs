@@ -2756,7 +2756,7 @@ async fn open_agent_picker_selects_delegated_app_server_helper() -> Result<()> {
                 name: Some("delegated helper".to_string()),
                 turns: Vec::new(),
             }],
-            archived_thread_ids: std::collections::HashSet::new(),
+            archived_threads: std::collections::HashMap::new(),
         }),
     );
 

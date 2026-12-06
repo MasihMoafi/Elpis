@@ -25,9 +25,9 @@ fn add_bridged_model(chat: &mut ChatWidget, model: &str, efforts: &[ReasoningEff
             description: String::new(),
         })
         .collect();
-    Arc::make_mut(&mut chat.model_catalog)
-        .models
-        .insert(0, preset);
+    let mut models = chat.model_catalog.models().to_vec();
+    models.insert(0, preset);
+    Arc::make_mut(&mut chat.model_catalog).set_models(models);
 }
 
 fn effort_events(

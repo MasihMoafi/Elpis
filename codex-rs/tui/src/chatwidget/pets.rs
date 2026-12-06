@@ -79,6 +79,14 @@ pub(super) fn start_configured_pet_load_if_needed(
 }
 
 impl ChatWidget {
+    #[cfg(test)]
+    pub(crate) fn install_test_ambient_pet_for_tests(&mut self, animations_enabled: bool) {
+        self.ambient_pet = Some(crate::pets::test_ambient_pet(
+            self.frame_requester.clone(),
+            animations_enabled,
+        ));
+    }
+
     pub(super) fn tick_ambient_pet(&mut self) {
         use crate::pets::PetNotificationKind;
         use crate::terminal_program_status::ProgramStatus;

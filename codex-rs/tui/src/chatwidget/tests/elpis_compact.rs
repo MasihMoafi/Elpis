@@ -438,6 +438,7 @@ async fn empty_enter_does_not_force_compact_during_mcp_startup_without_a_reply()
         status: McpServerStartupState::Starting,
         error: None,
         failure_reason: None,
+        duration_ms: None,
     });
     chat.input_queue.user_turn_pending_start = true;
     assert!(chat.bottom_pane.is_task_running());

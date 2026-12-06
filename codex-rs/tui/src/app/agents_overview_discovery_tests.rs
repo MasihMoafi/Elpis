@@ -1432,6 +1432,7 @@ async fn overview_parked_lifecycle_reseeds_and_ignores_the_canceled_page() -> Re
         &parked,
         canceled_id,
         Ok(AgentsOverviewThreadRefresh {
+            unmaterialized_threads: Default::default(),
             cleared_unread: Vec::new(),
             threads: HashMap::from([(
                 archived_id,

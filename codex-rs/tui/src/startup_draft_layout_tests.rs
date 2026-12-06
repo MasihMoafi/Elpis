@@ -129,7 +129,10 @@ async fn owned_startup_ledger_uses_the_saved_width() -> anyhow::Result<()> {
         )
         .build()
         .await?;
-    let settings = crate::local_settings::LocalSettings::from(&config);
+    let settings = crate::local_settings::LocalSettings::from_layers(
+        &config.codex_home,
+        &config.config_layer_stack,
+    )?;
     let mut pump = crate::startup_draft::tests::quiet_startup_test_pump();
     pump.apply_settings(&settings, config.cwd.as_path());
     let layout = OwnedStartupLayout::new(&pump);

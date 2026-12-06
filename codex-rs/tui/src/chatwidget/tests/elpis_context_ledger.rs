@@ -608,14 +608,15 @@ async fn status_during_ledger_load(has_agents: bool) -> anyhow::Result<()> {
         has_agents,
     );
     chat.bind_manual_memory_loading(target.clone(), false, None);
-    let cell = chat.status_output_cell(false, None);
-    assert!(lines_to_single_string(&cell.display_lines(1_000)).contains("admitted: <none>"));
+    chat.show_status(None);
+    let report = chat.active_status.upgrade().unwrap();
+    assert!(report.copy_text().contains("admitted: <none>"));
     assert!(chat.apply_manual_memory_status_completion(
         &target,
         ManualMemoryStatusCompletion::Ready { status, sources },
     ));
     // Inspect the same card that was opened while its sources were still loading.
-    let rendered = lines_to_single_string(&cell.display_lines(1_000));
+    let rendered = lines_to_single_string(&report.display_lines(1_000));
     let agents = rendered
         .lines()
         .find(|line| line.contains("Agents.md"))
@@ -626,13 +627,7 @@ async fn status_during_ledger_load(has_agents: bool) -> anyhow::Result<()> {
     } else {
         assert!(agents.contains("admitted: <none>"), "{agents}");
     }
-    let copied = chat
-        .transcript
-        .last_status_copy_targets
-        .as_ref()
-        .unwrap()
-        .handle
-        .copy_text();
+    let copied = report.copy_text();
     let expected = if has_agents {
         "admitted: AGENTS.md"
     } else {
