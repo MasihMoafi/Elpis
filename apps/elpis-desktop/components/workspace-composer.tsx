@@ -22,6 +22,7 @@ import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { ComposerPanel, SideChatState } from "@/lib/use-composer-panels";
 
 type Props = {
+  clearing: boolean;
   entries: Entry[];
   session: ReturnType<typeof useConversationSession>;
   runtime: ReturnType<typeof useRuntimeState>;
@@ -59,6 +60,7 @@ type Props = {
 };
 
 export function WorkspaceComposer({
+  clearing,
   entries,
   session,
   runtime,
@@ -100,7 +102,7 @@ export function WorkspaceComposer({
   const selectedPlan = selected ? plans[selected.id] : undefined;
   const folder = (path?: string | null) => (path ? path.split("/").filter(Boolean).at(-1) || path : "");
   return (
-    <div className="composer-wrap">
+    <div className="composer-wrap" inert={clearing}>
       {sideChat && selected?.id === sideChat.parentId && (
         <SideChat
           key={`${sideChat.parentId}:${sideChat.question?.kind === "recap" ? sideChat.question.id : "side"}`}
