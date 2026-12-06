@@ -128,8 +128,10 @@ test('usage is one shared store whose reported values stay until sign-out; gatew
     if (!address || typeof address === 'string') throw new Error('Expected TCP server address');
     await page.goto(`http://127.0.0.1:${address.port}`);
     const panel = page.getByRole('button', { name: 'Usage and limits', exact: true });
-    await panel.filter({ hasText: 'Antigravity' }).waitFor();
-    assert.equal((await panel.innerText()).replace(/\s+/g, ' ').trim(), 'Anthropic 3% left Antigravity 70% left');
+    await panel.getByRole('img', { name: 'Antigravity', exact: true }).waitFor();
+    await panel.getByRole('img', { name: 'Antigravity', exact: true }).evaluate((image: HTMLImageElement) => image.decode());
+    assert.equal(await panel.locator('.usage-row img').evaluateAll((images: HTMLImageElement[]) => images.every(image => image.complete && image.naturalWidth > 0)), true);
+    assert.equal((await panel.innerText()).replace(/\s+/g, ' ').trim(), '3% left 70% left');
     const criticalRed = await panel.locator('.usage-row.critical i').evaluate((element: Element) => getComputedStyle(element).backgroundImage);
     assert.match(criticalRed, /rgb\(181, 16, 46\)/, 'critical usage uses the blood-red theme token');
     // A chat configured for "Never ask" and "Full access" starts in Full access.
@@ -158,11 +160,11 @@ test('usage is one shared store whose reported values stay until sign-out; gatew
     assert.equal(busiest, 1, 'one usage request at a time');
     assert.match(await card('gemini').innerText(), /30% used/);
     await leaveSettings(page);
-    assert.equal((await panel.innerText()).replace(/\s+/g, ' ').trim(), 'Anthropic 3% left Antigravity 70% left');
+    assert.equal((await panel.innerText()).replace(/\s+/g, ' ').trim(), '3% left 70% left');
 
     // Signing out clears that account's usage.
     claudeSignedOut = true; accountChanged(); await settled(startupRequests + 4);
-    await panel.filter({ hasNotText: 'Anthropic' }).waitFor();
+    await panel.getByRole('img', { name: 'Anthropic', exact: true }).waitFor({ state: 'hidden' });
     await openSettings(page);
     await page.getByRole('tab', { name: 'Usage & limits', exact: true }).click();
     await card('claude').getByText('Sign in with Claude Code to see Claude usage.').waitFor();
