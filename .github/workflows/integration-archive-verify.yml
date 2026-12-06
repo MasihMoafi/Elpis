@@ -1,0 +1,42 @@
+name: Verify integration staging archive
+on:
+  push:
+    branches: [stage/elpis-integrations-20261206]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: 9bd9a19431d42abe85b21b884807363f115869fc
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.1.0'
+          cache: npm
+          cache-dependency-path: apps/elpis-desktop/package-lock.json
+      - name: Require the successful package and smoke run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh run view 47620034457 --json status,conclusion --jq '[.status,.conclusion] | @tsv')" = $'completed\tsuccess'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: integration-staged-candidate
+          path: ${{ runner.temp }}/artifact
+          run-id: 47620034457
+          github-token: ${{ github.token }}
+      - name: Inspect the exact archived package
+        working-directory: apps/elpis-desktop
+        env:
+          SOURCE_COMMIT: 9bd9a19431d42abe85b21b884807363f115869fc
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/artifact" && sha256sum -c SHA256SUMS && tar -xzf elpis-integration-candidate.tar.gz)
+          npm ci --ignore-scripts --no-audit --no-fund
+          bash scripts/fetch-retained.sh
+          node --input-type=module -e 'import {verifyRendererReceipt,verifyPackagedSources,assertSourceCommit} from "./scripts/renderer-artifact-gate.mts"; import fs from "node:fs"; import path from "node:path"; import {createHash} from "node:crypto"; import assert from "node:assert/strict"; const d=path.join(process.env.RUNNER_TEMP,"artifact/candidate"), c=process.env.SOURCE_COMMIT; assertSourceCommit(process.cwd(),c); await verifyRendererReceipt({out:path.join(d,"app/out"),commit:c}); await verifyPackagedSources({destination:d,commit:c}); const m=JSON.parse(fs.readFileSync(path.join(d,"manifest.json"))); assert.equal(JSON.parse(fs.readFileSync(path.join(d,"app/package.json"))).commit,c); assert.equal(m.fileCount,m.files.length); const expected=new Set(m.files.map(f=>f.path)); assert.equal(expected.size,m.files.length); for(const f of m.files){const p=path.join(d,f.path), s=fs.lstatSync(p); assert(s.isFile() && !s.isSymbolicLink()); assert.equal(s.size,f.bytes); assert.equal(s.mode & 0o777,f.mode); assert.equal(createHash("sha256").update(fs.readFileSync(p)).digest("hex"),f.sha256);} function walk(dir,base=""){for(const ent of fs.readdirSync(dir,{withFileTypes:true})){const n=path.posix.join(base,ent.name),p=path.join(dir,ent.name); if(ent.isDirectory()) walk(p,n); else if(n!=="manifest.json") assert(expected.has(n),`unlisted file ${n}`);}} walk(d); console.log(`Verified ${expected.size} archived files for ${c}`);'
