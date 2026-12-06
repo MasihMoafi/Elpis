@@ -436,11 +436,22 @@ jobs:
             /tmp/elpis-wf-*/evidence.json
             /tmp/elpis-wf-*/*.txt
             /tmp/elpis-bridge-delegation-*/evidence.json
+            /tmp/elpis-terminal-input-*/*.txt
           if-no-files-found: error
           retention-days: 7
       - name: Real runtime evals and failing controls, without outside network
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
         run: sudo --preserve-env=PATH unshare -n sh -c 'ip link set lo up; bash scripts/release-runtime-evals.sh "$PWD/codex-rs/target/release/elpis"'
+      - name: Preserve offline runtime diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: offline-runtime-diagnostics
+          path: |
+            /tmp/elpis-compact-instructions-*/failure.txt
+            /tmp/elpis-compact-instructions-*/requests.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Clean offline installation
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
         run: bash tests/install/clean_linux.sh codex-rs/target/release
