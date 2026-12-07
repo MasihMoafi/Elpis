@@ -203,3 +203,26 @@ test('usage is one shared store whose reported values stay until sign-out; gatew
     assert.deepEqual(errors, []);
   } finally { await browser.close(); for (const client of clients) client.end(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
+
+test('an unavailable account lookup can recover the existing ChatGPT login', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  let available = false;
+  const f = await fixture({ routes: {
+    '/api/providers': () => ({
+      openai: { auth: available ? { state: 'signedIn', method: 'ChatGPT' } : { state: 'unknown' }, usage: [], usageError: null },
+      claude: { state: 'notConnected', models: [], usage: [] },
+      gemini: { state: 'notConnected', models: [], usage: [] }, openrouter: [],
+    }),
+  } });
+  try {
+    await f.page.getByRole('group', { name: /Account: sign-in state unavailable/ }).waitFor();
+    await openSettings(f.page);
+    await f.page.getByRole('tab', { name: 'Models & accounts', exact: true }).click();
+    const card = f.page.getByRole('tabpanel', { name: 'Models & accounts' }).locator('[data-provider="openai"]');
+    await card.getByText('Sign-in state unavailable').waitFor();
+    assert.equal(await card.getByRole('button', { name: 'Sign in with ChatGPT' }).count(), 0);
+    available = true;
+    await card.getByRole('button', { name: 'Retry account lookup' }).click();
+    await card.getByText('Signed in with ChatGPT', { exact: true }).waitFor();
+  } finally { await f.close(); }
+});

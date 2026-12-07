@@ -219,6 +219,10 @@ export function ProvidersSettings({
                   <Button variant="outline" disabled={busy} onClick={() => void account("signOut")}>
                     Sign out
                   </Button>
+                ) : data.openai.auth.state === "unknown" ? (
+                  <Button variant="outline" onClick={() => void loadAccounts()}>
+                    Retry account lookup
+                  </Button>
                 ) : (
                   <Button disabled={busy} onClick={() => void account("chatgpt")}>
                     Sign in with ChatGPT
