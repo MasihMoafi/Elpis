@@ -47,7 +47,27 @@ fn record_lines_with_diffs(
     diffs: &[Option<String>],
 ) -> Vec<Line<'static>> {
     let summary = crate::legacy_core::smart_prune_log::PruneLogSummary::from(record);
-    let mut lines = vec![safe_text(&record.heading()).bold().into(), Line::default()];
+    let total: Line<'static> = match (
+        summary.estimated_source_tokens,
+        summary.estimated_saved_tokens,
+    ) {
+        (Some(before), Some(saved)) => {
+            let share = if before == 0 {
+                0.0
+            } else {
+                saved as f64 * 100.0 / before as f64
+            };
+            format!("Estimated: saved {saved} of {before} tokens ({share:.1}%)")
+                .bold()
+                .into()
+        }
+        _ => "Estimated savings unavailable".dim().into(),
+    };
+    let mut lines = vec![
+        safe_text(&record.heading()).bold().into(),
+        total,
+        Line::default(),
+    ];
     if let Some(note) = &record.note {
         lines.push(safe_text(note).dim().into());
         lines.push(Line::default());
@@ -62,60 +82,83 @@ fn record_lines_with_diffs(
                     item.admitted_tokens,
                     safe_text(&item.decision)
                 )
+                .dim()
                 .into(),
             );
         } else {
             lines.push(safe_text(&item.decision).into());
         }
-        if let Some(compact) = &item.compact {
+        let comparison = diff
+            .as_deref()
+            .map(diff_display_lines)
+            .filter(|diff_lines| !diff_lines.is_empty());
+        if summary.estimated_saved_tokens.is_none() {
+            lines.push(
+                "Committed admission evidence is unavailable; what the main model received is unknown."
+                    .dim()
+                    .into(),
+            );
+        } else if let Some(diff_lines) = comparison {
             lines.push(Line::styled(
-                "Compact output received by the main model",
+                "Removed in red (-) · admitted or retained in green (+)",
                 crate::style::section_style(),
             ));
-            lines.extend(compact.split('\n').map(|line| Line::from(safe_text(line))));
+            lines.extend(diff_lines);
+        } else if let Some(compact) = &item.compact {
+            lines.push(Line::styled(
+                "Admitted output received by the main model",
+                crate::style::section_style(),
+            ));
+            lines.extend(compact.split('\n').map(admitted_display_line));
+            lines.push(
+                "A line-level comparison is unavailable for this record."
+                    .dim()
+                    .into(),
+            );
         } else {
-            lines.push("No compact output recorded.".dim().into());
-        }
-        lines.push(Line::styled(
-            "Original output",
-            crate::style::section_style(),
-        ));
-        lines.extend(
-            item.original
-                .split('\n')
-                .map(|line| Line::from(safe_text(line))),
-        );
-        if let Some(diff) = diff {
             lines.push(Line::styled(
-                "Changes (original → compact)",
+                "Original kept unchanged; Smart Prune removed nothing",
                 crate::style::section_style(),
             ));
-            lines.extend(diff.split('\n').map(|line| Line::from(safe_text(line))));
-        } else if item.compact.is_some() {
-            lines.push("Text changes unavailable for this record.".dim().into());
+            lines.extend(item.original.split('\n').map(admitted_display_line));
         }
         lines.push(Line::default());
     }
-    lines.push(
-        match (
-            summary.estimated_source_tokens,
-            summary.estimated_saved_tokens,
-        ) {
-            (Some(before), Some(saved)) => {
-                let share = if before == 0 {
-                    0.0
-                } else {
-                    saved as f64 * 100.0 / before as f64
-                };
-                format!("Estimated: saved {saved} of {before} tokens ({share:.1}%)")
-                    .bold()
-                    .into()
-            }
-            _ => "Estimated savings unavailable".dim().into(),
-        },
-    );
     lines.push(safe_text(&record.identifiers()).dim().into());
     lines
+}
+
+fn diff_display_lines(diff: &str) -> Vec<Line<'static>> {
+    let mut in_hunk = false;
+    diff.split('\n')
+        .filter_map(|line| {
+            if line.starts_with("@@") {
+                in_hunk = true;
+                return None;
+            }
+            if line.is_empty()
+                || line.starts_with('\\')
+                || line.starts_with("diff --git")
+                || line.starts_with("index ")
+                || (!in_hunk && (line.starts_with("---") || line.starts_with("+++")))
+            {
+                return None;
+            }
+            if let Some(removed) = line.strip_prefix('-') {
+                return Some(Line::from(format!("-{}", safe_text(removed))).red());
+            }
+            if let Some(admitted) = line.strip_prefix('+') {
+                return Some(admitted_display_line(admitted));
+            }
+            Some(admitted_display_line(
+                line.strip_prefix(' ').unwrap_or(line),
+            ))
+        })
+        .collect()
+}
+
+fn admitted_display_line(line: &str) -> Line<'static> {
+    Line::from(format!("+{}", safe_text(line))).green()
 }
 
 fn safe_text(text: &str) -> String {
@@ -225,7 +268,7 @@ impl ChatWidget {
                 if empty {
                     "No pruning attempts in this chat yet."
                 } else {
-                    "This chat · oldest first · Enter opens original and compact output"
+                    "This chat · oldest first · Enter opens pruning evidence"
                 }
                 .to_string(),
             ),
@@ -474,12 +517,12 @@ struct ComparisonCell {
 impl crate::render::renderable::Renderable for ComparisonCell {
     fn render(&self, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
         use ratatui::widgets::Widget;
-        ratatui::widgets::Paragraph::new(comparison_lines(&self.record, &self.diffs, area.width))
+        ratatui::widgets::Paragraph::new(comparison_lines(&self.record, &self.diffs))
             .wrap(ratatui::widgets::Wrap { trim: false })
             .render(area, buf);
     }
     fn desired_height(&self, width: u16) -> u16 {
-        ratatui::widgets::Paragraph::new(comparison_lines(&self.record, &self.diffs, width))
+        ratatui::widgets::Paragraph::new(comparison_lines(&self.record, &self.diffs))
             .wrap(ratatui::widgets::Wrap { trim: false })
             .line_count(width)
             .try_into()
@@ -487,83 +530,8 @@ impl crate::render::renderable::Renderable for ComparisonCell {
     }
 }
 
-fn comparison_lines(
-    record: &PruneLogRecord,
-    diffs: &[Option<String>],
-    width: u16,
-) -> Vec<Line<'static>> {
-    if width < 60 {
-        return record_lines_with_diffs(record, diffs);
-    }
-    let column = usize::from(width.saturating_sub(3)) / 2;
-    let wrap = |text: &str| -> Vec<String> {
-        text.split('\n')
-            .flat_map(|line| {
-                textwrap::wrap(&safe_text(line), column)
-                    .into_iter()
-                    .map(std::borrow::Cow::into_owned)
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    };
-    let summary = crate::legacy_core::smart_prune_log::PruneLogSummary::from(record);
-    let total = match (
-        summary.estimated_source_tokens,
-        summary.estimated_saved_tokens,
-    ) {
-        (Some(before), Some(saved)) => {
-            let share = if before == 0 {
-                0.0
-            } else {
-                saved as f64 * 100.0 / before as f64
-            };
-            format!("Estimated: saved {saved} of {before} tokens ({share:.1}%)")
-        }
-        _ => "Estimated savings unavailable".to_string(),
-    };
-    let mut lines = vec![
-        safe_text(&record.heading()).bold().into(),
-        total.bold().into(),
-    ];
-    if let Some(note) = &record.note {
-        lines.push(safe_text(note).dim().into());
-    }
-    for (item, diff) in record.items.iter().zip(diffs) {
-        lines.push(Line::default());
-        lines.push(safe_text(&item.description).bold().into());
-        lines.push(safe_text(&item.decision).dim().into());
-        let original_label = if summary.estimated_source_tokens.is_some() {
-            format!("Original output (~{} tokens)", item.source_tokens)
-        } else {
-            "Original output".to_string()
-        };
-        let compact_label = if summary.estimated_admitted_tokens.is_some() {
-            format!("Compact output (~{} tokens)", item.admitted_tokens)
-        } else {
-            "Compact output".to_string()
-        };
-        let original = wrap(&format!("{original_label}\n{}", item.original));
-        let compact = wrap(&format!(
-            "{compact_label}\n{}",
-            item.compact
-                .as_deref()
-                .unwrap_or("No compact output recorded.")
-        ));
-        for index in 0..original.len().max(compact.len()) {
-            let left = original.get(index).map(String::as_str).unwrap_or("");
-            let right = compact.get(index).map(String::as_str).unwrap_or("");
-            let pad = column.saturating_sub(crate::width::display_width(left));
-            lines.push(format!("{left}{} │ {right}", " ".repeat(pad)).into());
-        }
-        if let Some(diff) = diff {
-            lines.push("Changes (original → compact)".bold().into());
-            lines.extend(diff.split('\n').map(|line| Line::from(safe_text(line))));
-        } else if item.compact.is_some() {
-            lines.push("Text changes unavailable for this record.".dim().into());
-        }
-    }
-    lines.push(safe_text(&record.identifiers()).dim().into());
-    lines
+fn comparison_lines(record: &PruneLogRecord, diffs: &[Option<String>]) -> Vec<Line<'static>> {
+    record_lines_with_diffs(record, diffs)
 }
 
 impl ChatWidget {

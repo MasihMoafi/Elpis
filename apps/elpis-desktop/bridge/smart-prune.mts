@@ -31,5 +31,5 @@ export async function smartPruneDetail(
   if (!item) throw new BridgeError("Smart Prune tool output not found", 404);
   if (record.estimatedSavedTokens === null)
     throw new BridgeError("Committed Smart Prune evidence is unavailable", 404);
-  return { original: item.original, compact: item.compact };
+  return { original: item.original, compact: item.compact, diff: item.diff };
 }

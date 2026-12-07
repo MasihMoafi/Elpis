@@ -241,9 +241,12 @@ async fn smart_prune_log_list_and_open_record_snapshots() {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(detail.contains("Original output"));
-        assert!(detail.contains("Compact output"));
-        assert!(detail.contains("2 tests passed"));
+        assert!(detail.contains("Removed in red (-)"));
+        assert!(detail.contains("-test append_log ... ok"));
+        assert!(detail.contains("+2 tests passed"));
+        assert!(!detail.contains("Original output"));
+        assert!(!detail.contains("--- Original"));
+        assert!(!detail.contains("@@ -1,4 +1 @@"));
         assert!(detail.contains("50.0%"));
         assert_chatwidget_snapshot!(format!("smart_prune_log_record_{width}"), detail);
     }
@@ -312,6 +315,49 @@ fn smart_prune_log_record_puts_turn_ids_last_and_explains_removed_text() {
 }
 
 #[test]
+fn smart_prune_diff_rows_keep_signs_and_colors_without_diff_noise() {
+    let mut attempt = record("attempt-colors", "4");
+    attempt.items.truncate(1);
+    attempt.items[0].original = "shared start\nold wording\nshared end".to_string();
+    attempt.items[0].compact = Some("shared start\nnew wording\nshared end".to_string());
+    attempt.items[0].diff = Some(
+        "--- Original\n+++ Compact\n@@ -1,3 +1,3 @@\n shared start\n-old wording\n+new wording\n shared end\n--- kept dashes\n+++ kept plus\n\\ No newline at end of file".to_string(),
+    );
+    let lines = super::super::smart_prune_log::record_lines(&attempt);
+    let line = |expected: &str| {
+        lines
+            .iter()
+            .find(|line| line.to_string() == expected)
+            .unwrap_or_else(|| panic!("missing evidence line {expected:?}"))
+    };
+    assert_eq!(
+        line("-old wording").style.fg,
+        Some(ratatui::style::Color::Red)
+    );
+    assert_eq!(
+        line("--- kept dashes").style.fg,
+        Some(ratatui::style::Color::Red)
+    );
+    for admitted in [
+        "+new wording",
+        "+shared start",
+        "+shared end",
+        "+++ kept plus",
+    ] {
+        assert_eq!(line(admitted).style.fg, Some(ratatui::style::Color::Green));
+    }
+    let text = lines
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!text.contains("--- Original"));
+    assert!(!text.contains("+++ Compact"));
+    assert!(!text.contains("@@ -"));
+    assert!(!text.contains("No newline at end of file"));
+}
+
+#[test]
 fn missing_admission_never_claims_savings_and_notes_are_safe() {
     let mut attempt = record("missing", "3");
     attempt.admission_evidence_missing = true;
@@ -329,6 +375,11 @@ fn missing_admission_never_claims_savings_and_notes_are_safe() {
         lines
             .iter()
             .any(|line| line.contains("savings unavailable"))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("what the main model received is unknown"))
     );
     assert!(
         !lines
@@ -479,7 +530,7 @@ fn smart_prune_record_opens_at_the_start_of_a_long_original() {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(screen.contains("Original output"));
+        assert!(screen.contains("Removed in red (-)"));
         assert!(screen.contains("FIRST_ORIGINAL_LINE"));
         assert!(!screen.contains("LAST_ORIGINAL_LINE"));
     }
