@@ -584,6 +584,10 @@ struct RecordItemCell {
 }
 
 impl HistoryCell for RecordItemCell {
+    fn disclosure_after_first_line(&self) -> bool {
+        true
+    }
+
     fn activity_ids(&self) -> Vec<String> {
         vec![self.id.clone()]
     }

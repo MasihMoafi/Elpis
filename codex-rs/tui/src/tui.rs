@@ -644,6 +644,10 @@ pub(crate) enum OverlayInput {
 }
 
 impl OverlayInput {
+    fn needs_selectable_mouse(self, owned_screen: bool) -> bool {
+        owned_screen || self == Self::Transcript
+    }
+
     fn captures_mouse(self, owned_screen: bool) -> bool {
         match self {
             Self::Default => owned_screen,
@@ -789,6 +793,7 @@ impl Tui {
         }
         let transition = if owned {
             self.owned_screen = true;
+            ALTERNATE_SCREEN.set_force_mouse_capture(true);
             if self.is_alt_screen_active() {
                 ALTERNATE_SCREEN
                     .configure_input(self.terminal.backend_mut(), /*capture_mouse*/ true)
@@ -1104,6 +1109,8 @@ impl Tui {
             self.terminal.hide_cursor()?;
             self.terminal.clear()?;
         }
+        ALTERNATE_SCREEN
+            .set_force_mouse_capture(self.overlay_input.needs_selectable_mouse(self.owned_screen));
         let result = ALTERNATE_SCREEN.enter(
             self.terminal.backend_mut(),
             self.overlay_input.captures_mouse(self.owned_screen),

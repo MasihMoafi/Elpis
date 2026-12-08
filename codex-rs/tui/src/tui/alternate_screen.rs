@@ -24,11 +24,14 @@ use super::DisableAlternateScroll;
 use super::EnableAlternateScroll;
 use super::KeyboardRestore;
 use super::keyboard_modes;
+use super::tmux::MouseCapture;
 
 // Panic and exit cleanup cannot borrow Tui. Track the actual screen independently of its owner.
 pub(super) static ALTERNATE_SCREEN: AlternateScreen = AlternateScreen {
     active: AtomicBool::new(/*v*/ false),
     mouse_active: AtomicBool::new(/*v*/ false),
+    tmux_mouse_off: AtomicBool::new(/*v*/ false),
+    force_mouse_capture: AtomicBool::new(/*v*/ false),
     input_configured: AtomicBool::new(/*v*/ false),
     keyboard_active: AtomicBool::new(/*v*/ false),
     link_pointer: super::link_pointer::LinkPointer::new(),
@@ -39,6 +42,8 @@ pub(super) struct AlternateScreen {
     link_pointer: super::link_pointer::LinkPointer,
     active: AtomicBool,
     mouse_active: AtomicBool,
+    tmux_mouse_off: AtomicBool,
+    force_mouse_capture: AtomicBool,
     // Refresh alongside keyboard modes whenever this screen is entered or restored.
     // A cleanup/setup error must not make the next identical request look already applied.
     input_configured: AtomicBool,
@@ -84,12 +89,20 @@ impl AlternateScreen {
         // Stdout retains queued bytes on a flush error; cleanup must follow that pending entry.
         self.active.store(/*val*/ true, Ordering::Relaxed);
         writer.flush()?;
-        keyboard_modes::enable_keyboard_enhancement(writer);
+        let mouse_capture = keyboard_modes::enable_keyboard_enhancement(writer);
+        self.tmux_mouse_off.store(
+            mouse_capture == MouseCapture::DisabledByTmux,
+            Ordering::Relaxed,
+        );
         self.keyboard_active.store(
             !cfg!(windows) && !keyboard_modes::keyboard_enhancement_disabled(),
             Ordering::Relaxed,
         );
         self.configure_input(writer, capture_mouse)
+    }
+
+    pub(super) fn set_force_mouse_capture(&self, force: bool) {
+        self.force_mouse_capture.store(force, Ordering::Relaxed);
     }
 
     pub(super) fn configure_input(
@@ -99,9 +112,11 @@ impl AlternateScreen {
     ) -> Result<()> {
         self.input_configured
             .store(/*val*/ false, Ordering::Relaxed);
-        // The owned transcript needs reports for both controls and text selection. A tmux
-        // `mouse off` setting does not opt the application out of its own mouse handling.
-        let result = if capture_mouse {
+        // Selectable transcript surfaces need reports even when tmux mouse is off.
+        let result = if capture_mouse
+            && (self.force_mouse_capture.load(Ordering::Relaxed)
+                || !self.tmux_mouse_off.load(Ordering::Relaxed))
+        {
             // A partial write can already enable reporting; cleanup must still attempt to stop it.
             self.mouse_active.store(/*val*/ true, Ordering::Relaxed);
             execute!(writer, DisableAlternateScroll, EnablePointerCapture).and_then(|()| {
@@ -228,8 +243,10 @@ impl super::OverlayInput {
             return Ok(());
         }
         *self = next;
+        screen.set_force_mouse_capture(next.needs_selectable_mouse(owned));
         if let Err(error) = screen.configure_input(writer, next.captures_mouse(owned)) {
             *self = Self::Default;
+            screen.set_force_mouse_capture(owned);
             let _ = screen.configure_input(writer, owned);
             return Err(error);
         }

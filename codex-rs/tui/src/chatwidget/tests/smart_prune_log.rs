@@ -689,6 +689,14 @@ fn pruning_record_tool_result_can_collapse_by_mouse_and_expand_by_keyboard() {
                 .map(|x| (x, y))
         })
         .expect("visible collapse control");
+    let diff_row = expanded
+        .lines()
+        .position(|line| line.contains("-old wording"))
+        .expect("visible diff");
+    assert!(
+        usize::from(row) < diff_row,
+        "control precedes the tool output"
+    );
     view.handle_mouse(
         MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -708,6 +716,7 @@ fn pruning_record_tool_result_can_collapse_by_mouse_and_expand_by_keyboard() {
     assert!(!collapsed.contains("old wording"), "{collapsed}");
     assert!(!collapsed.contains("new wording"), "{collapsed}");
 
+    view.handle_key(KeyEvent::from(KeyCode::Esc), &cells);
     view.handle_key(KeyEvent::from(KeyCode::F(4)), &cells);
     view.handle_key(KeyEvent::from(KeyCode::Enter), &cells);
     buffer.reset();
