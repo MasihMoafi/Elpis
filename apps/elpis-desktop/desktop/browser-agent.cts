@@ -169,7 +169,10 @@ function createBrowserAgentImpl({
     const dom = async (action: string) => {
       guard(generation);
       const result = await wc.executeJavaScriptInIsolatedWorld(999, [
-        { code: `(() => { try { return (${pageOperationImpl.toString()})(${JSON.stringify(action)},${JSON.stringify(args)}); } catch (error) { return { browserTargetError: String(error.message) }; } })()` },
+        { code: `(() => {
+          try { return (${pageOperationImpl.toString()})(${JSON.stringify(action)},${JSON.stringify(args)}); }
+          catch (error) { return { browserTargetError: String(error.message) }; }
+        })()` },
       ]);
       guard(generation);
       if (result && typeof result === "object" && typeof result.browserTargetError === "string")
