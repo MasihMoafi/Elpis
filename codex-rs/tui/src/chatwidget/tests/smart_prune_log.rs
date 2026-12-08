@@ -248,7 +248,7 @@ async fn smart_prune_log_list_and_open_record_snapshots() {
         assert!(detail.contains("+2 tests passed"));
         assert!(!detail.contains("Original output"));
         assert!(!detail.contains("--- Original"));
-        assert!(!detail.contains("@@ -1,4 +1 @@"));
+        assert!(detail.contains("@@ -1,4 +1 @@"));
         assert!(detail.contains("50.0%"));
     }
 }
@@ -321,10 +321,9 @@ fn smart_prune_diff_rows_keep_signs_and_colors_without_diff_noise() {
     attempt.items.truncate(1);
     attempt.items[0].original = "shared start\nold wording\nshared end".to_string();
     attempt.items[0].compact = Some("shared start\nnew wording\nshared end".to_string());
-    attempt.items[0].diff = Some(
-        "--- Original\n+++ Compact\n@@ -1,3 +1,3 @@\n shared start\n-old wording\n+new wording\n shared end\n--- kept dashes\n+++ kept plus\n\\ No newline at end of file".to_string(),
-    );
-    let lines = super::super::smart_prune_log::record_lines(&attempt);
+    let diff = "--- Original\n+++ Compact\n@@ -1,3 +1,3 @@\n shared start\n-old wording\n+new wording\n shared end\n@@ -30,1 +30,1 @@\n--- kept dashes\n+++ kept plus\n\\ No newline at end of file";
+    let lines =
+        super::super::smart_prune_log::record_lines_with_diffs(&attempt, &[Some(diff.to_string())]);
     let line = |expected: &str| {
         lines
             .iter()
@@ -354,7 +353,14 @@ fn smart_prune_diff_rows_keep_signs_and_colors_without_diff_noise() {
         .join("\n");
     assert!(!text.contains("--- Original"));
     assert!(!text.contains("+++ Compact"));
-    assert!(!text.contains("@@ -"));
+    assert!(text.contains("@@ -1,3 +1,3 @@"));
+    assert!(text.contains("@@ -30,1 +30,1 @@"));
+    assert!(
+        line("@@ -1,3 +1,3 @@")
+            .style
+            .add_modifier
+            .contains(ratatui::style::Modifier::DIM)
+    );
     assert!(!text.contains("No newline at end of file"));
 }
 
@@ -724,4 +730,113 @@ fn pruning_record_tool_result_can_collapse_by_mouse_and_expand_by_keyboard() {
     let reopened = text(&buffer);
     assert!(reopened.contains("-old wording"), "{reopened}");
     assert!(reopened.contains("+new wording"), "{reopened}");
+}
+
+#[test]
+fn narrow_wrapped_record_selection_crosses_disclosure_without_copying_control() {
+    use crate::history_cell::HistoryRenderMode;
+    use crate::transcript_view::TranscriptView;
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+    let mut evidence = record("attempt-1", "1");
+    evidence.items.truncate(1);
+    evidence.items[0].description = "shell: a long tool heading that must wrap".into();
+    evidence.items[0].original = "shared\nold wording".into();
+    evidence.items[0].compact = Some("shared\nnew wording".into());
+    let diffs = evidence
+        .items
+        .iter()
+        .map(PruneLogItem::diff)
+        .collect::<Vec<_>>();
+    let (cells, activities) = super::super::smart_prune_log::record_cells(&evidence, &diffs);
+    let mut view = TranscriptView::default();
+    view.set_presentation(false, HistoryRenderMode::Rich);
+    view.expand_activities(activities);
+    view.jump_to_beginning(&cells);
+    let area = Rect::new(0, 0, 24, 35);
+    let mut buffer = Buffer::empty(area);
+    view.render(area, &mut buffer, &cells);
+    let rows = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+    let heading = rows
+        .iter()
+        .position(|row| row.contains("shell: a long"))
+        .unwrap() as u16;
+    let control = rows
+        .iter()
+        .position(|row| row.contains("Show less"))
+        .unwrap() as u16;
+    let diff = rows
+        .iter()
+        .position(|row| row.contains("-old wording"))
+        .unwrap() as u16;
+    assert!(heading < control && control < diff, "{rows:?}");
+    let down = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 0,
+        row: heading,
+        modifiers: KeyModifiers::NONE,
+    };
+    view.handle_mouse(down, &cells);
+    view.handle_mouse(
+        MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: 12,
+            row: diff,
+            ..down
+        },
+        &cells,
+    );
+    view.handle_mouse(
+        MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: 12,
+            row: diff,
+            ..down
+        },
+        &cells,
+    );
+    let selected = view.selected_text(&cells).expect("selected record text");
+    assert!(selected.contains("long tool heading"), "{selected}");
+    assert!(selected.contains("-old wording"), "{selected}");
+    assert!(!selected.contains("Show less"), "{selected}");
+}
+
+#[test]
+fn oversized_comparison_explains_limit_and_bounds_output_preview() {
+    let mut evidence = record("large", "1");
+    evidence.items.truncate(1);
+    evidence.items[0].original = "x".repeat(16 * 1024 * 1024);
+    evidence.items[0].compact = Some(format!("{}END_OF_OUTPUT", "é".repeat(200_000)));
+    let lines = super::super::smart_prune_log::record_lines(&evidence);
+    let text = lines
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("exceed 16 MiB"), "{text}");
+    assert!(text.contains("Output preview limited"), "{text}");
+    assert!(!text.contains("END_OF_OUTPUT"));
+    assert!(text.len() < 300_000);
+}
+
+#[test]
+fn large_diff_preview_discloses_truncation() {
+    let mut evidence = record("large-diff", "1");
+    evidence.items.truncate(1);
+    let diff = format!("@@ -1 +1 @@\n-{}\n+new", "x".repeat(300_000));
+    let lines = super::super::smart_prune_log::record_lines_with_diffs(&evidence, &[Some(diff)]);
+    let text = lines
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("@@ -1 +1 @@"));
+    assert!(text.contains("Comparison preview limited"));
+    assert!(text.len() < 300_000);
 }

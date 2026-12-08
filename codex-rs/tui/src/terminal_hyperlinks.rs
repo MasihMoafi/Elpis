@@ -50,6 +50,8 @@ pub(crate) struct TerminalHyperlink {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DestinationKind {
     Web,
+    // App actions participate in hit testing but are never emitted as terminal OSC 8 links.
+    AppAction,
     /// A generated visualization or a capability-validated spoken workspace artifact.
     TrustedFile,
 }
@@ -136,6 +138,14 @@ impl TerminalHyperlink {
         match self.destination_kind {
             DestinationKind::Web => web_destination(&self.destination),
             DestinationKind::TrustedFile => trusted_file_destination(&self.destination),
+            DestinationKind::AppAction => None,
+        }
+    }
+
+    pub(crate) fn action_destination(&self) -> Option<String> {
+        match self.destination_kind {
+            DestinationKind::AppAction => web_destination(&self.destination),
+            _ => self.terminal_destination(),
         }
     }
 }
@@ -199,6 +209,22 @@ impl HyperlinkLine {
         {
             self.hyperlinks
                 .push(TerminalHyperlink::web(start..end, destination));
+        }
+    }
+
+    /// Add an in-app action without advertising it as a terminal/browser hyperlink.
+    pub(crate) fn push_action_span(&mut self, span: Span<'static>, destination: &str) {
+        let start = self.width();
+        let width = display_width(span.content.as_ref());
+        self.push_span(span, None);
+        if width > 0
+            && let Some(destination) = web_destination(destination)
+        {
+            self.hyperlinks.push(TerminalHyperlink {
+                columns: start..start + width,
+                destination,
+                destination_kind: DestinationKind::AppAction,
+            });
         }
     }
 

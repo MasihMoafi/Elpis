@@ -1769,3 +1769,21 @@ async fn aggregate_smart_prune_notice_opens_the_current_chat_log() {
         ))
     );
 }
+
+#[tokio::test]
+async fn inline_ctrl_c_copies_keyboard_selection_without_changing_draft() -> Result<()> {
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let mut app = crate::app::test_support::make_test_app().await;
+    assert!(!tui.is_owned_screen());
+    app.chat_widget.apply_external_edit("copy me".into());
+    let copy = TuiEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(!app.handle_composer_copy_event(&mut tui, &copy, |_, _| unreachable!()));
+    app.chat_widget
+        .handle_key_event(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+    assert!(app.handle_composer_copy_event(&mut tui, &copy, |_, text| {
+        assert_eq!(text, "copy me");
+        Ok(crate::clipboard_copy::CopyStatus::Confirmed)
+    }));
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "copy me");
+    Ok(())
+}

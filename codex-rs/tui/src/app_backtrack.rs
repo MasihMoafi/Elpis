@@ -431,7 +431,11 @@ impl App {
                 tui.frame_requester()
                     .schedule_frame_in(std::time::Duration::from_millis(50));
             }
-            if close_overlay {
+            // The aggregate log opens in the bottom pane; expose it before dispatching
+            // the link. Individual records replace the overlay after their evidence loads.
+            let opens_log =
+                prune_link.as_deref() == Some(crate::chatwidget::smart_prune_log::INLINE_LOG_LINK);
+            if close_overlay || opens_log {
                 self.close_transcript_overlay(tui);
                 tui.frame_requester().schedule_frame();
             }
@@ -1595,5 +1599,25 @@ mod tests {
         let rendered = render_lines(&cell.display_lines(/*width*/ 80)).join("\n");
 
         insta::assert_snapshot!(rendered);
+    }
+    #[tokio::test]
+    async fn aggregate_prune_link_closes_transcript_before_opening_log() -> Result<()> {
+        let mut app = crate::app::test_support::make_test_app().await;
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        let mut overlay = Overlay::new_transcript(
+            Vec::new(),
+            crate::keymap::RuntimeKeymap::defaults().pager,
+            false,
+            crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED,
+        );
+        let Overlay::Transcript(transcript) = &mut overlay else {
+            panic!("expected transcript overlay");
+        };
+        transcript.pending_prune_link =
+            Some(crate::chatwidget::smart_prune_log::INLINE_LOG_LINK.to_string());
+        app.overlay = Some(overlay);
+        app.overlay_forward_event(&mut tui, TuiEvent::Draw)?;
+        assert!(app.overlay.is_none());
+        Ok(())
     }
 }

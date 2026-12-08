@@ -1,4 +1,5 @@
-//! Right-click CLIPBOARD and local X11 middle-click PRIMARY fallback for an editable composer.
+//! Keyboard, right-click CLIPBOARD, and local X11 middle-click PRIMARY text paste fallbacks.
+//! Keyboard paste also works in inline mode.
 //! Existing selection handlers run first. Only a draw may deliver a read, so real input
 //! invalidates pending paste before completion and is never replaced by clipboard text.
 
@@ -14,6 +15,7 @@ pub(super) struct PendingPaste {
     thread: Option<ThreadId>,
     draft: (String, usize),
     source: PasteSource,
+    by_key: bool,
     _request: Arc<()>,
 }
 
@@ -55,8 +57,10 @@ impl App {
         &self,
         tui: &tui::Tui,
         source: PasteSource,
+        by_key: bool,
     ) -> Option<(Option<ThreadId>, (String, usize))> {
         let allowed = match source {
+            PasteSource::Clipboard if by_key => !self.right_click_paste_environment.ssh,
             PasteSource::Clipboard => {
                 !self.transcript_view.has_selection_range()
                     && self
@@ -65,7 +69,7 @@ impl App {
             }
             PasteSource::Primary => self.right_click_paste_environment.primary,
         };
-        if !tui.is_owned_screen()
+        if (!tui.is_owned_screen() && !by_key)
             || self.overlay.is_some()
             || self.transcript_view.is_search_editing()
             || !allowed
@@ -74,7 +78,7 @@ impl App {
         }
         Some((
             self.current_displayed_thread_id(),
-            self.chat_widget.right_click_paste_target()?,
+            self.chat_widget.right_click_paste_target(by_key)?,
         ))
     }
 
@@ -84,10 +88,22 @@ impl App {
             MouseEventKind::Down(MouseButton::Middle) => PasteSource::Primary,
             _ => return,
         };
-        if !mouse.modifiers.is_empty() || self.pending_right_click_paste.is_some() {
+        if !mouse.modifiers.is_empty() {
             return;
         }
-        let Some((thread, draft)) = self.right_click_paste_target(tui, source) else {
+        self.start_paste(tui, source, /*by_key*/ false);
+    }
+
+    /// Fall back to text when the keyboard image-paste action finds no image.
+    pub(super) fn start_key_paste(&mut self, tui: &mut tui::Tui) {
+        self.start_paste(tui, PasteSource::Clipboard, /*by_key*/ true);
+    }
+
+    fn start_paste(&mut self, tui: &mut tui::Tui, source: PasteSource, by_key: bool) {
+        if self.pending_right_click_paste.is_some() {
+            return;
+        }
+        let Some((thread, draft)) = self.right_click_paste_target(tui, source, by_key) else {
             return;
         };
         match tui.clipboard.read_text(source, tui.frame_requester()) {
@@ -96,6 +112,7 @@ impl App {
                     thread,
                     draft,
                     source,
+                    by_key,
                     _request: request,
                 });
                 tui.frame_requester().schedule_frame();
@@ -121,6 +138,11 @@ impl App {
                     || mouse.kind == MouseEventKind::Up(button)
                     || (mouse.kind == MouseEventKind::Down(button) && mouse.modifiers.is_empty())
             }
+            TuiEvent::Key(key)
+                if pending.by_key && key.kind == crossterm::event::KeyEventKind::Release =>
+            {
+                true
+            }
             TuiEvent::Key(_) | TuiEvent::Paste(_) | TuiEvent::FocusLost | TuiEvent::Resume => false,
         };
         if !keep {
@@ -140,7 +162,9 @@ impl App {
             tui.clipboard.take_text_result();
             return event;
         };
-        let Some((thread, draft)) = self.right_click_paste_target(tui, pending.source) else {
+        let Some((thread, draft)) =
+            self.right_click_paste_target(tui, pending.source, pending.by_key)
+        else {
             self.pending_right_click_paste = None;
             return event;
         };

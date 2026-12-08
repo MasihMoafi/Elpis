@@ -13,11 +13,15 @@ use crossterm::event::MouseEventKind;
 
 impl ChatComposer {
     pub(crate) fn can_paste_on_right_click(&self) -> bool {
+        self.can_paste_by_key() && self.draft.textarea.mouse_selection_range().is_none()
+    }
+
+    /// A keyboard paste replaces a selection; right-click instead copies it.
+    pub(crate) fn can_paste_by_key(&self) -> bool {
         self.draft.input_enabled
             && !self.blocks_direct_input
             && self.history_search.is_none()
             && self.draft.textarea.vim_query().is_none()
-            && self.draft.textarea.mouse_selection_range().is_none()
     }
 
     pub(in crate::bottom_pane) fn finish_copy(

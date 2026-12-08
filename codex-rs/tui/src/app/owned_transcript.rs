@@ -24,7 +24,7 @@ impl App {
         event: &TuiEvent,
         copy: impl FnOnce(&mut tui::Tui, &str) -> Result<crate::clipboard_copy::CopyStatus, String>,
     ) -> bool {
-        if tui.is_owned_screen()
+        if (tui.is_owned_screen() || matches!(event, TuiEvent::Key(_)))
             && self.overlay.is_none()
             && !self.transcript_view.has_active_interaction()
             && let Some((char_count, result)) = self
@@ -32,7 +32,11 @@ impl App {
                 .copy_composer_selection(event, |text| copy(tui, text))
         {
             self.cancel_pending_key_chord();
-            self.transcript_view.show_copy_feedback(&result, char_count);
+            if tui.is_owned_screen() {
+                self.transcript_view.show_copy_feedback(&result, char_count);
+            } else {
+                self.chat_widget.show_clipboard_flash(&result);
+            }
             tui.frame_requester().schedule_frame();
             return true;
         }

@@ -119,25 +119,27 @@ fn record_item_lines(
             "Admitted output received by the main model",
             crate::style::section_style(),
         ));
-        lines.extend(compact.split('\n').map(admitted_display_line));
-        lines.push(
-            "A line-level comparison is unavailable for this record."
-                .dim()
-                .into(),
-        );
+        append_output_preview(&mut lines, compact);
+        let comparison_notice =
+            if item.original.len().saturating_add(compact.len()) > 16 * 1024 * 1024 {
+                "Line-level comparison unavailable: original and admitted output exceed 16 MiB."
+            } else {
+                "A line-level comparison is unavailable for this record."
+            };
+        lines.push(comparison_notice.dim().into());
     } else {
         lines.push(Line::styled(
             "Original kept unchanged; Smart Prune removed nothing",
             crate::style::section_style(),
         ));
-        lines.extend(item.original.split('\n').map(admitted_display_line));
+        append_output_preview(&mut lines, &item.original);
     }
     lines.push(Line::default());
     lines
 }
 
 #[cfg(test)]
-fn record_lines_with_diffs(
+pub(super) fn record_lines_with_diffs(
     record: &PruneLogRecord,
     diffs: &[Option<String>],
 ) -> Vec<Line<'static>> {
@@ -153,13 +155,41 @@ fn record_lines_with_diffs(
     lines
 }
 
+// Keep interactive layout bounded even when retained tool output contains huge lines or many rows.
+const MAX_PREVIEW_BYTES: usize = 256 * 1024;
+const MAX_PREVIEW_LINES: usize = 2_000;
+
+fn preview_lines(text: &str) -> (Vec<&str>, bool) {
+    let mut end = text.len().min(MAX_PREVIEW_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut source = text[..end].split('\n');
+    let lines = source.by_ref().take(MAX_PREVIEW_LINES).collect();
+    (lines, end < text.len() || source.next().is_some())
+}
+
+fn append_output_preview(lines: &mut Vec<Line<'static>>, text: &str) {
+    let (preview, truncated) = preview_lines(text);
+    lines.extend(preview.into_iter().map(admitted_display_line));
+    if truncated {
+        lines.push(
+            "Output preview limited; full evidence remains in the audit log."
+                .dim()
+                .into(),
+        );
+    }
+}
+
 fn diff_display_lines(diff: &str) -> Vec<Line<'static>> {
     let mut in_hunk = false;
-    diff.split('\n')
+    let (preview, truncated) = preview_lines(diff);
+    let mut lines: Vec<Line<'static>> = preview
+        .into_iter()
         .filter_map(|line| {
             if line.starts_with("@@") {
                 in_hunk = true;
-                return None;
+                return Some(Line::from(safe_text(line)).dim());
             }
             if line.is_empty()
                 || line.starts_with('\\')
@@ -179,7 +209,15 @@ fn diff_display_lines(diff: &str) -> Vec<Line<'static>> {
                 line.strip_prefix(' ').unwrap_or(line),
             ))
         })
-        .collect()
+        .collect();
+    if truncated {
+        lines.push(
+            "Comparison preview limited; full evidence remains in the audit log."
+                .dim()
+                .into(),
+        );
+    }
+    lines
 }
 
 fn admitted_display_line(line: &str) -> Line<'static> {
@@ -529,7 +567,7 @@ impl crate::history_cell::HistoryCell for SmartPruneSummaryCell {
     ) -> Vec<crate::terminal_hyperlinks::HyperlinkLine> {
         let mut line = crate::terminal_hyperlinks::HyperlinkLine::new(Line::default());
         for span in &self.0.spans {
-            line.push_span(span.clone(), Some(INLINE_LOG_LINK));
+            line.push_action_span(span.clone(), INLINE_LOG_LINK);
         }
         vec![line]
     }
@@ -547,7 +585,11 @@ pub(crate) struct SmartPruneCell(pub(crate) codex_protocol::elpis_smart_prune::S
 impl crate::history_cell::HistoryCell for SmartPruneCell {
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
         vec![Line::from(
-            format!("{} · view record", safe_text(&self.0.summary())).dim(),
+            format!(
+                "{} · open transcript to view record",
+                safe_text(&self.0.summary())
+            )
+            .dim(),
         )]
     }
     fn raw_lines(&self) -> Vec<Line<'static>> {
@@ -563,9 +605,13 @@ impl crate::history_cell::HistoryCell for SmartPruneCell {
             urlencoding::encode(&self.0.attempt_id),
             urlencoding::encode(&self.0.call_id)
         );
-        line.push_span(
-            format!("{} · view record", safe_text(&self.0.summary())).dim(),
-            Some(&url),
+        line.push_action_span(
+            format!(
+                "{} · open transcript to view record",
+                safe_text(&self.0.summary())
+            )
+            .dim(),
+            &url,
         );
         vec![line]
     }

@@ -404,7 +404,7 @@ impl TextLayout {
         }
     }
 
-    /// Resolve the displayed link using the same destination policy as terminal OSC-8 output.
+    /// Resolve displayed web links and in-app actions for transcript hit testing.
     pub(super) fn link_at(&self, row: usize, column: u16) -> Option<String> {
         let row = self.rows.get(row)?;
         let column = usize::from(column).checked_sub(row.first_column - row.prefix_columns)?;
@@ -412,7 +412,7 @@ impl TextLayout {
             .hyperlinks
             .iter()
             .find(|link| link.columns.contains(&column))?
-            .terminal_destination()
+            .action_destination()
     }
 
     fn visible_rows(&self, area: Rect, start_row: usize) -> impl Iterator<Item = (u16, &TextRow)> {

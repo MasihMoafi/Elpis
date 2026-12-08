@@ -755,7 +755,7 @@ pub(super) fn smart_prune_saved_context_notice_line(saved_tokens: u64) -> Option
             Span::styled("✂ ", Style::default().fg(Color::LightGreen)),
             Span::styled(
                 format!(
-                    "Smart Prune saved ~{} tokens · snip! · click or Alt+P, Enter to view log",
+                    "Smart Prune saved ~{} tokens · snip! · open transcript, then click or Alt+P, Enter for log",
                     fmt_tokens(saved_tokens)
                 ),
                 Style::default().fg(Color::LightGreen).bold(),
@@ -819,7 +819,7 @@ mod tests {
         let line = smart_prune_saved_context_notice_line(3_300).expect("Smart Prune flash");
         assert_eq!(
             plain_text(vec![line]),
-            "✂ Smart Prune saved ~3.3k tokens · snip! · click or Alt+P, Enter to view log"
+            "✂ Smart Prune saved ~3.3k tokens · snip! · open transcript, then click or Alt+P, Enter for log"
         );
         assert!(smart_prune_saved_context_notice_line(0).is_none());
     }

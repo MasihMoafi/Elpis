@@ -48,6 +48,7 @@ async fn pending_primary_paste_survives_release_but_not_other_input() {
             thread: None,
             draft: (String::new(), 0),
             source: PasteSource::Primary,
+            by_key: false,
             _request: Arc::new(()),
         });
         app.invalidate_right_click_paste(&TuiEvent::Mouse(MouseEvent {
@@ -58,4 +59,71 @@ async fn pending_primary_paste_survives_release_but_not_other_input() {
         }));
         assert_eq!(app.pending_right_click_paste.is_some(), keep);
     }
+}
+
+#[tokio::test]
+async fn inline_key_paste_keeps_terminal_mouse_policy_and_rejects_stale_input() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    app.local_settings.tui.right_click_paste = RightClickPaste::Off;
+    app.right_click_paste_environment = PasteEnvironment {
+        primary: false,
+        platform_default: true,
+        ssh: false,
+        wsl: false,
+        vscode: VscodeDetection::Other,
+    };
+    assert!(!tui.is_owned_screen());
+    assert!(
+        app.right_click_paste_target(&tui, PasteSource::Clipboard, true)
+            .is_some()
+    );
+    assert!(
+        app.right_click_paste_target(&tui, PasteSource::Clipboard, false)
+            .is_none()
+    );
+    app.right_click_paste_environment.ssh = true;
+    assert!(
+        app.right_click_paste_target(&tui, PasteSource::Clipboard, true)
+            .is_none()
+    );
+    app.right_click_paste_environment.ssh = false;
+    app.local_settings.tui.right_click_paste = RightClickPaste::On;
+    tui.set_owned_screen(true)?;
+    app.chat_widget.apply_external_edit("replace me".into());
+    app.chat_widget
+        .handle_key_event(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('a'),
+            crossterm::event::KeyModifiers::CONTROL,
+        ));
+    assert!(
+        app.right_click_paste_target(&tui, PasteSource::Clipboard, true)
+            .is_some()
+    );
+    assert!(
+        app.right_click_paste_target(&tui, PasteSource::Clipboard, false)
+            .is_none()
+    );
+    tui.set_owned_screen(false)?;
+
+    app.pending_right_click_paste = Some(PendingPaste {
+        thread: None,
+        draft: (String::new(), 0),
+        source: PasteSource::Clipboard,
+        by_key: true,
+        _request: Arc::new(()),
+    });
+    let key = crossterm::event::KeyEvent::new_with_kind(
+        crossterm::event::KeyCode::Char('v'),
+        crossterm::event::KeyModifiers::CONTROL,
+        crossterm::event::KeyEventKind::Release,
+    );
+    app.invalidate_right_click_paste(&TuiEvent::Key(key));
+    assert!(app.pending_right_click_paste.is_some());
+    app.invalidate_right_click_paste(&TuiEvent::Key(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Char('x'),
+        crossterm::event::KeyModifiers::NONE,
+    )));
+    assert!(app.pending_right_click_paste.is_none());
+    Ok(())
 }
