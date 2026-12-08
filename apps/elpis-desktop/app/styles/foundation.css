@@ -197,7 +197,8 @@ button:disabled { cursor:not-allowed; }
 /* In the sidebar tree the agent mark follows the name, so names step by the same indent as their status dots. */
 /* The badge sits in one right-hand column, whatever the title's width; the name truncates before it. */
 .thread-link .agent-identity { display:flex; flex:1 1 0; min-width:0; flex-direction:row-reverse; justify-content:space-between; align-items:center; gap:8px; }
-.thread-link .agent-mark { display:inline-flex; flex-shrink:0; }
+.thread-link .agent-mark { display:inline-flex; flex-shrink:0; width:20px; height:20px; }
+.thread-link .agent-mark > svg { width:14px; height:14px; }
 .thread-link .agent-identity-text { display:flex; flex-direction:column; min-width:0; }
 .sidebar-footer { flex-shrink:0; display:flex; align-items:center; gap:4px; padding-top:6px; border-top:1px solid var(--hairline); }
 /* The account row (components/account-row.tsx): avatar, name and plan; it only shows. */
