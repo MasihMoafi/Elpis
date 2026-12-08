@@ -100,6 +100,53 @@ WHERE thread_id = ?
         .transpose()
 }
 
+/// Apply only recovered Smart Prune items and their independent scan cursor. The ordinary
+/// projection checkpoint and all existing turn/item rows stay intact.
+pub(super) async fn apply_smart_prune_backfill(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    end_offset: u64,
+    changes: Vec<(u64, ThreadHistoryChangeSet)>,
+) -> ThreadStoreResult<()> {
+    let pool = store.thread_history_db().await?;
+    let mut transaction = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(thread_history_error)?;
+    let thread_id = thread_id.to_string();
+    let end_offset = sqlite_integer(end_offset, "Smart Prune backfill offset")?;
+    let projected_offset = sqlx::query_scalar::<_, i64>(
+        "SELECT next_rollout_byte_offset FROM thread_history_projection_state WHERE thread_id = ?",
+    )
+    .bind(&thread_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    .map_err(thread_history_error)?;
+    if projected_offset.is_none_or(|offset| offset < end_offset) {
+        // The projection was removed or reset while the file was being scanned.
+        return Ok(());
+    }
+    for (ordinal, change) in changes {
+        apply_change_set(
+            &mut transaction,
+            &thread_id,
+            sqlite_integer(ordinal, "Smart Prune rollout ordinal")?,
+            0,
+            0,
+            None,
+            change,
+        )
+        .await?;
+    }
+    sqlx::query("INSERT INTO thread_smart_prune_backfill (thread_id, next_byte_offset) VALUES (?, ?) ON CONFLICT(thread_id) DO UPDATE SET next_byte_offset = MAX(next_byte_offset, excluded.next_byte_offset)")
+        .bind(&thread_id)
+        .bind(end_offset)
+        .execute(&mut *transaction)
+        .await
+        .map_err(thread_history_error)?;
+    transaction.commit().await.map_err(thread_history_error)
+}
+
 pub(super) async fn apply_projection(
     store: &LocalThreadStore,
     thread_id: ThreadId,
@@ -430,7 +477,38 @@ WHERE thread_id = ?
         .map_err(thread_history_error)?;
     }
 
-    for item in changes.changed_items {
+    for mut item in changes.changed_items {
+        if item.turn_id.is_empty() && matches!(&item.item, ThreadItem::SmartPrune { .. }) {
+            // Smart Prune events do not include a turn ID. Their ordinal sits between the
+            // containing turn's start and end records, including for previously indexed turns.
+            let turn_id = sqlx::query_scalar::<_, String>(
+                "SELECT turn_id FROM thread_turns WHERE thread_id = ? AND rollout_ordinal <= ? AND (rollout_end_ordinal IS NULL OR rollout_end_ordinal >= ?) ORDER BY rollout_ordinal DESC LIMIT 1",
+            )
+            .bind(thread_id)
+            .bind(rollout_ordinal)
+            .bind(rollout_ordinal)
+            .fetch_optional(&mut **transaction)
+            .await
+            .map_err(thread_history_error)?;
+            let Some(turn_id) = turn_id else {
+                // Rolled-back turns are intentionally absent from the projection.
+                continue;
+            };
+            item.turn_id = turn_id;
+            let already_present = sqlx::query_scalar::<_, i64>(
+                "SELECT EXISTS(SELECT 1 FROM thread_items WHERE thread_id = ? AND (rollout_ordinal = ? OR (turn_id = ? AND item_id = ?)))",
+            )
+            .bind(thread_id)
+            .bind(rollout_ordinal)
+            .bind(&item.turn_id)
+            .bind(item.item.id())
+            .fetch_one(&mut **transaction)
+            .await
+            .map_err(thread_history_error)?;
+            if already_present != 0 {
+                continue;
+            }
+        }
         let created_at_ms =
             item.started_at_ms
                 .or(fallback_created_at_ms)

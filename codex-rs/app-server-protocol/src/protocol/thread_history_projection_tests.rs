@@ -1,4 +1,5 @@
 use codex_protocol::ThreadId;
+use codex_protocol::elpis_smart_prune::SmartPruneEvent;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageItem;
 use codex_protocol::items::TurnItem;
@@ -21,6 +22,30 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::protocol::v2::ThreadItem;
 use crate::protocol::v2::TurnError;
+
+#[test]
+fn projects_persisted_smart_prune_for_turn_resolution() {
+    let prune = SmartPruneEvent {
+        attempt_id: "attempt-1".into(),
+        call_id: "call-1".into(),
+        tool: "exec_command".into(),
+        occurred_at_ms: 123,
+        source_tokens: 3027,
+        admitted_tokens: 104,
+        kept: None,
+        failure_reason: None,
+    };
+    let changes = project(RolloutItem::EventMsg(EventMsg::SmartPrune(prune.clone())));
+    assert_eq!(changes.changed_items.len(), 1);
+    assert!(changes.changed_items[0].turn_id.is_empty());
+    assert_eq!(
+        changes.changed_items[0].item,
+        ThreadItem::SmartPrune {
+            id: prune.item_id(),
+            prune,
+        }
+    );
+}
 
 #[test]
 fn projects_turn_lifecycle_without_prior_builder_state() {
