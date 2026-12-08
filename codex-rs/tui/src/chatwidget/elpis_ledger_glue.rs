@@ -134,7 +134,27 @@ impl ChatWidget {
             .smart_prune_noticed_saved_tokens
             .max(notification.smart_prune.approx_saved_tokens);
         if !from_replay && let Some(line) = smart_prune_saved_context_notice_line(newly_saved) {
-            self.add_to_history(super::smart_prune_log::SmartPruneSummaryCell(line));
+            // A coalesced update can span several attempts. Link directly only
+            // when the new evidence accounts for this entire increase.
+            let attempt = notification
+                .smart_prune
+                .latest_attempt
+                .as_ref()
+                .filter(|a| {
+                    a.audit_path.is_some()
+                        && a.status == "admitted"
+                        && a.approx_saved_tokens == newly_saved
+                        && self
+                            .smart_prune
+                            .latest_attempt
+                            .as_ref()
+                            .map(|old| &old.attempt_id)
+                            != Some(&a.attempt_id)
+                });
+            self.add_to_history(super::smart_prune_log::SmartPruneSummaryCell(
+                line,
+                attempt.map(|a| a.attempt_id.clone()),
+            ));
         }
         self.smart_prune = notification.smart_prune;
         self.smart_prune_synced = true;

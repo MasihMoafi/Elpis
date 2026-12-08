@@ -568,10 +568,18 @@ fn aggregate_and_per_call_notices_open_their_own_targets_and_allow_drag_selectio
     };
     let notices: Vec<(Arc<dyn HistoryCell>, &str)> = vec![
         (
-            Arc::new(SmartPruneSummaryCell(Line::from(
-                "Smart Prune saved 6k tokens · snip!",
-            ))),
+            Arc::new(SmartPruneSummaryCell(
+                Line::from("Smart Prune saved 6k tokens · snip!"),
+                None,
+            )),
             INLINE_LOG_LINK,
+        ),
+        (
+            Arc::new(SmartPruneSummaryCell(
+                Line::from("Smart Prune saved 6k tokens · snip!"),
+                Some("attempt-1".into()),
+            )),
+            "https://elpis.invalid/smart-prune/attempt-1/",
         ),
         (
             Arc::new(SmartPruneCell(prune.clone())),

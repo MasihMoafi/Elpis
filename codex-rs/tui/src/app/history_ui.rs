@@ -308,7 +308,9 @@ impl App {
                             .thread_id()
                             .is_some_and(|id| id.to_string() == record.thread_id) =>
                     {
-                        record.items.retain(|item| item.call_id == call_id);
+                        if !call_id.is_empty() {
+                            record.items.retain(|item| item.call_id == call_id);
+                        }
                         if record.items.is_empty() {
                             self.chat_widget.add_error_message(
                                 "The requested Smart Prune tool record is unavailable.".into(),

@@ -548,9 +548,9 @@ impl ChatWidget {
 pub(crate) const INLINE_LINK_PREFIX: &str = "https://elpis.invalid/smart-prune/";
 pub(crate) const INLINE_LOG_LINK: &str = "https://elpis.invalid/smart-prune/log";
 
-/// Aggregate savings cover a snapshot, so the link opens the chat log rather than one call.
+/// Keep the original destination even as later notifications arrive.
 #[derive(Debug)]
-pub(crate) struct SmartPruneSummaryCell(pub(crate) Line<'static>);
+pub(crate) struct SmartPruneSummaryCell(pub(crate) Line<'static>, pub(crate) Option<String>);
 
 impl crate::history_cell::HistoryCell for SmartPruneSummaryCell {
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
@@ -566,8 +566,12 @@ impl crate::history_cell::HistoryCell for SmartPruneSummaryCell {
         _width: u16,
     ) -> Vec<crate::terminal_hyperlinks::HyperlinkLine> {
         let mut line = crate::terminal_hyperlinks::HyperlinkLine::new(Line::default());
+        let target = self
+            .1
+            .as_deref()
+            .map(|id| format!("{INLINE_LINK_PREFIX}{}/", urlencoding::encode(id)));
         for span in &self.0.spans {
-            line.push_action_span(span.clone(), INLINE_LOG_LINK);
+            line.push_action_span(span.clone(), target.as_deref().unwrap_or(INLINE_LOG_LINK));
         }
         vec![line]
     }
