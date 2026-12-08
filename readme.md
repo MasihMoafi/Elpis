@@ -57,7 +57,9 @@ Elpis treats both as one problem: the context an agent works in. With Elpis, two
 
 In one recorded coding task, tool results accounted for about 658,000 raw candidate tokens (96.3%). Most of the material the pruner could discard came from those results: a single search returned 18,930 characters, even though only a few matches mattered for the next step. The percentage describes **incoming material in that run**, not the share of every conversation that is safe to remove.
 
-![Historical run: tool output dominates incoming context; the chart follows it through 42 pruning passes and shows what was retained](website/assets/technical/sankey_context_flow.svg)
+![Of about 683,000 incoming tokens in one run, 658,000 came from tool results.](website/assets/technical/context-by-source.svg)
+
+[View the original flow chart for all 42 pruning passes.](website/assets/technical/sankey_context_flow.svg)
 
 ![Original screenshot: repeated tool calls gathering redundant context during a coding task](website/assets/technical/showcase-of-how-much-tool-calls.png)
 
