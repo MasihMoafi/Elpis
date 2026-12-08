@@ -36,16 +36,22 @@ export function pickRun(runs: Run[], commit: string): Run {
   throw new Error(`GitHub has no "Elpis desktop" run for ${short}: push it to a build/* branch and wait for the run.`);
 }
 
+const github = (cwd: string, args: string[]) => execFileSync('gh', args, { cwd, encoding: 'utf8', env: directEnv(), stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+/** A successful workflow includes the package tests as well as every renderer shard. */
+export function verifiedDesktopRun(commit: string, cwd = root): Run {
+  const runs: Run[] = JSON.parse(github(cwd, ['run', 'list', '--workflow', 'elpis-desktop.yml', '--commit', commit,
+    '--json', 'databaseId,status,conclusion,headSha,createdAt', '--limit', '20']) || '[]');
+  return pickRun(runs, commit);
+}
+
 /** Downloads and checks the build of `commit` into a new temporary folder: `out` is the renderer, `resources` the
  * generated bridge/resources. The caller removes `folder`. */
 export async function downloadBuild(commit: string, { cwd = root } = {}) {
-  const gh = (args: string[]) => execFileSync('gh', args, { cwd, encoding: 'utf8', env: directEnv(), stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  const runs: Run[] = JSON.parse(gh(['run', 'list', '--workflow', 'elpis-desktop.yml', '--commit', commit,
-    '--json', 'databaseId,status,conclusion,headSha,createdAt', '--limit', '20']) || '[]');
-  const run = pickRun(runs, commit);
+  const run = verifiedDesktopRun(commit, cwd);
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'elpis-actions-build-'));
   try {
-    try { gh(['run', 'download', String(run.databaseId), '--name', artifactName, '--dir', folder]); }
+    try { github(cwd, ['run', 'download', String(run.databaseId), '--name', artifactName, '--dir', folder]); }
     catch (error) {
       const said = error && typeof error === 'object' && 'stderr' in error ? String(error.stderr).trim() : String(error);
       throw new Error(`Could not download "${artifactName}" from run ${run.databaseId} (its build is kept 5 days; re-run it on GitHub if it expired): ${said}`);

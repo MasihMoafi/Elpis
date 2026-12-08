@@ -72,10 +72,12 @@ test('a usage refresh cannot show the previous ChatGPT account’s quota after a
     await panel.getByRole('button', { name: 'Refresh' }).click();
     await card.getByRole('alert').waitFor();
     assert.doesNotMatch(await card.innerText(), /42%|wham|https:/);
-    assert.equal(await f.page.getByRole('button', { name: 'Usage and limits' }).getByText('58% left').count(), 0);
+    await leaveSettings(f.page);
     const summary = f.page.getByRole('button', { name: 'Usage and limits', exact: true });
-    await summary.getByRole('img', { name: 'ChatGPT', exact: true }).waitFor();
-    await summary.getByText('Usage not reported', { exact: true }).first().waitFor();
+    const row = summary.getByRole('img', { name: 'ChatGPT', exact: true }).locator('..');
+    await row.getByText('Usage not reported', { exact: true }).waitFor();
+    assert.equal(await summary.getByText('58% left').count(), 0);
+    await summary.click();
     available = true;
     await panel.getByRole('button', { name: 'Refresh' }).click();
     await card.getByText('13% used').waitFor();
