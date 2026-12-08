@@ -21,6 +21,9 @@ on:
   pull_request:
     paths: ['codex-rs/**', 'tools/elpis-claude/**', 'scripts/**', 'tests/install/**', '.github/workflows/embedded-elpis-linux.yml']
 
+# Keep checkout source timestamps intact. A target cache may contain an older
+# feature/profile artifact even when its cache key names a newer source commit.
+# Cargo must perform its ordinary source and dependency freshness checks.
 permissions:
   contents: read
 
@@ -131,11 +134,6 @@ jobs:
             codex-rs/target
           key: elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
           restore-keys: elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
-      - name: Reuse only unchanged cached Rust sources
-        env:
-          CACHE_KEY: ${{ steps.cargo_cache.outputs.cache-matched-key }}
-        run: |
-          bash scripts/restore-cargo-cache-source-times.sh "$CACHE_KEY"
       - name: Check core, UI, CLI and their tests
         if: inputs.verification == 'check'
         working-directory: codex-rs
@@ -223,16 +221,10 @@ jobs:
           (cd "$directory" && sha256sum -c SHA256SUMS)
           echo "RUSTY_V8_ARCHIVE=$directory/$archive" >> "$GITHUB_ENV"
           echo "RUSTY_V8_SRC_BINDING_PATH=$directory/$binding" >> "$GITHUB_ENV"
-      - name: Reuse only unchanged cached Rust sources
-        env:
-          CACHE_KEY: ${{ steps.cargo_cache.outputs.cache-matched-key }}
-        run: |
-          bash scripts/restore-cargo-cache-source-times.sh "$CACHE_KEY"
       - name: Installer checks
         run: |
           node --test scripts/check-engine-openssl.test.mts
           bash tests/install/test_install.sh
-          bash tests/install/test_cache_source_times.sh
           node --test --test-concurrency=1 tests/install/install-engine.test.mts tests/install/prune-versions.test.mts
       - name: Install locked bridge dependencies
         working-directory: tools/elpis-claude
@@ -273,6 +265,8 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '4'
         run: |
+          # Discard protocol variants inherited from caches with rewritten source times.
+          cargo clean -p codex-app-server-protocol
           cargo build --release --locked -p codex-cli --bin codex -p codex-code-mode-host --bin codex-code-mode-host
           env -u CODEX_SKIP_BWRAP_BUILD cargo build --release --locked -p codex-bwrap --bin bwrap
           cp target/release/codex target/release/elpis
@@ -566,14 +560,11 @@ jobs:
           (cd "$directory" && sha256sum -c SHA256SUMS)
           echo "RUSTY_V8_ARCHIVE=$directory/$archive" >> "$GITHUB_ENV"
           echo "RUSTY_V8_SRC_BINDING_PATH=$directory/$binding" >> "$GITHUB_ENV"
-      - name: Reuse only unchanged cached Rust sources
-        env:
-          CACHE_KEY: ${{ steps.cargo_cache.outputs.cache-matched-key }}
-        run: |
-          bash scripts/restore-cargo-cache-source-times.sh "$CACHE_KEY"
       - name: Build the pinned sandbox the integration tests run under
         working-directory: codex-rs
         run: |
+          # Discard protocol variants inherited from caches with rewritten source times.
+          cargo clean -p codex-app-server-protocol
           # The split-off test job has no release build; without this bwrap the sandbox helper aborts (1 Nov trial run).
           env -u CODEX_SKIP_BWRAP_BUILD cargo build --release --locked -p codex-bwrap --bin bwrap
           mkdir -p target/release/codex-resources
@@ -615,6 +606,8 @@ jobs:
         if: ${{ !cancelled() && inputs.verification != 'ui' && inputs.verification != 'build' }}
         working-directory: codex-rs
         run: |
+          # Prove the persisted-event projector before testing history materialization.
+          cargo test --profile dev-small --locked -p codex-app-server-protocol --lib -- thread_items_list_round_trips smart_prune
           cargo test --profile dev-small --locked -p codex-core --lib -- \
             elpis_ memory_save save_memory smart_prune compact_instructions world_state build_agent_spawn_config work_graphs \
             refresh_runtime_config_follows_the_subagent_switch_in_the_same_chat \
@@ -631,8 +624,6 @@ jobs:
             rollout_lineage model_context list_items_reads_what_remains list_items_pages_whole_thread missing_source_recovers smart_prune_backfill
           cargo test --profile dev-small --locked -p codex-rollout --lib -- list_threads_db_keeps_missing_paginated_metadata_for_search
           cargo test --profile dev-small --locked -p codex-state --lib -- list_threads_searches_name_and_first_message_without_ascii_case
-          # Its history pages say the earliest part is missing (the desktop's note).
-          cargo test --profile dev-small --locked -p codex-app-server-protocol --lib -- thread_items_list_round_trips smart_prune
       - name: Context and session integration tests
         if: ${{ !cancelled() && inputs.verification != 'ui' && inputs.verification != 'build' }}
         working-directory: codex-rs

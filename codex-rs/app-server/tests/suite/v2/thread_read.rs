@@ -654,6 +654,21 @@ async fn smart_prune_paginated_thread_read_recovers_indexed_and_new_events() -> 
     store
         .persist_thread(thread_id, PersistContext::Standard)
         .await?;
+    // This fixture writes directly through the store, bypassing thread/start's metadata setup.
+    let rollout_path = store.live_rollout_path(thread_id).await?;
+    let mut metadata = codex_state::ThreadMetadataBuilder::new(
+        thread_id,
+        rollout_path,
+        chrono::Utc::now(),
+        ProtocolSessionSource::Cli,
+    );
+    metadata.history_mode = codex_protocol::protocol::ThreadHistoryMode::Paginated;
+    store
+        .state_db()
+        .await
+        .expect("state database")
+        .upsert_thread(&metadata.build("mock_provider"))
+        .await?;
     let command = |id: &str| {
         CoreTurnItem::CommandExecution(CommandExecutionItem {
             sandbox_type: None,

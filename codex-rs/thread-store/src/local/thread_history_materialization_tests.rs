@@ -81,6 +81,7 @@ async fn smart_prune_backfill_catches_old_projection_and_later_appends_once() {
         .persist_thread(thread_id, PersistContext::Standard)
         .await
         .expect("persist");
+    seed_smart_prune_test_metadata(&store, thread_id).await;
     let prune = |attempt: &str, call: &str| {
         RolloutItem::EventMsg(EventMsg::SmartPrune(SmartPruneEvent {
             attempt_id: attempt.into(),
@@ -157,6 +158,7 @@ async fn smart_prune_backfill_catches_old_projection_and_later_appends_once() {
         .persist_thread(child_id, PersistContext::Standard)
         .await
         .expect("persist child");
+    seed_smart_prune_test_metadata(&store, child_id).await;
 
     store
         .append_items(AppendThreadItemsParams {
@@ -252,6 +254,27 @@ async fn smart_prune_backfill_catches_old_projection_and_later_appends_once() {
         after_child, projected,
         "child reads must not rewind the parent cursor"
     );
+}
+
+async fn seed_smart_prune_test_metadata(store: &LocalThreadStore, thread_id: ThreadId) {
+    let rollout_path = store
+        .live_rollout_path(thread_id)
+        .await
+        .expect("rollout path");
+    let mut builder = codex_state::ThreadMetadataBuilder::new(
+        thread_id,
+        rollout_path,
+        Utc::now(),
+        SessionSource::Exec,
+    );
+    builder.history_mode = ThreadHistoryMode::Paginated;
+    store
+        .state_db()
+        .await
+        .expect("state database")
+        .upsert_thread(&builder.build("test-provider"))
+        .await
+        .expect("seed paginated thread metadata");
 }
 
 #[tokio::test]
