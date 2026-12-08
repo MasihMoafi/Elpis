@@ -554,7 +554,8 @@ impl App {
 
         if ThreadEventStore::op_can_change_pending_replay_state(&op) {
             self.chat_widget.add_info_message(
-                "There is no pending request to answer in this window. No response was sent.".into(),
+                "There is no pending request to answer in this window. No response was sent."
+                    .into(),
                 None,
             );
         } else {
