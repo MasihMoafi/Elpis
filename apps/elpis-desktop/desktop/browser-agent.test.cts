@@ -48,7 +48,7 @@ function fixture() {
               type: ({ mouseMoved: "mouseMove", mousePressed: "mouseDown", mouseReleased: "mouseUp" } as Record<
                 string,
                 string
-              >)[params.type],
+              >)[params.type] || params.type,
               modifiers: [],
               x: params.x,
               y: params.y,

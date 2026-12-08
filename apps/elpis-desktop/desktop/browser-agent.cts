@@ -218,8 +218,9 @@ function createBrowserAgentImpl({
         Down: "ArrowDown",
       };
       const name = aliases[raw] || raw;
-      if (special[name]) {
-        const [code, virtualKey] = special[name];
+      const found = special[name];
+      if (found) {
+        const [code, virtualKey] = found;
         return {
           key: name,
           code,
