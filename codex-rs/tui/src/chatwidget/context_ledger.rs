@@ -1196,10 +1196,10 @@ impl ChatWidget {
                 ),
             );
         }
+        if let (true, Some(window)) = (has_request_snapshot, context_window) {
+            lines.push(usage_bar_line(content_width, window, &attribution_segments));
+        }
         if !compact {
-            if let (true, Some(window)) = (has_request_snapshot, context_window) {
-                lines.push(usage_bar_line(content_width, window, &attribution_segments));
-            }
             // Elpis (5 Nov): the prompt cache's share, as the desktop Ledger's Prompt cache row.
             if cache_row
                 && let Some(info) = self.token_info.as_ref()

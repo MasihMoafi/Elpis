@@ -290,7 +290,9 @@ export function UsagePanel({ refreshKey, onOpen }: { refreshKey: number; onOpen:
         ] as const
       )
         .map(([name, limits]) => ({ name, window: tightest([...(limits ?? [])]) }))
-        .filter(row => row.window || (row.name === "Antigravity" && data.gemini?.state === "available"))
+        .filter(row => row.window
+          || (row.name === "ChatGPT" && data.openai?.auth?.state === "signedIn")
+          || (row.name === "Antigravity" && data.gemini?.state === "available"))
     : [];
   return (
     <button
