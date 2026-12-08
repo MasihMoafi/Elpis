@@ -450,8 +450,14 @@ fn tool_description(invocation: Option<&Value>) -> String {
     }
 }
 
+#[path = "smart_prune_log_claude.rs"]
+mod claude;
+
 /// Read one attempt, deriving replacements only from committed admission evidence.
 pub fn read_attempt(log_dir: &Path, attempt_id: &str) -> Result<PruneLogRecord> {
+    if attempt_id.starts_with("claude_") {
+        return claude::read(log_dir, attempt_id, None);
+    }
     project_attempt(
         log_dir,
         read_attempt_data(log_dir, attempt_id, false)?,
@@ -718,14 +724,15 @@ fn project_items(
 
 /// Existing machine-only attempts remain browsable. Corrupt entries are counted explicitly.
 pub fn load_chat(log_dir: &Path, thread_id: &str) -> Result<(Vec<PruneLogRecord>, usize)> {
+    let (mut records, mut unreadable) = claude::list(log_dir, thread_id)?;
     let directory = log_dir.join("smart-prune/attempts");
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((records, unreadable));
+        }
         Err(error) => return Err(error.into()),
     };
-    let mut records = Vec::new();
-    let mut unreadable = 0;
     for entry in entries {
         let entry = entry?;
         if entry.path().extension().and_then(|s| s.to_str()) != Some("json") {
@@ -933,6 +940,9 @@ pub fn load_page(log_dir: &Path, cursor: Option<&str>, limit: usize) -> Result<P
 
 /// A record can be opened only under the chat identity returned by the list.
 pub fn read_scoped(log_dir: &Path, attempt_id: &str, thread_id: &str) -> Result<PruneLogRecord> {
+    if attempt_id.starts_with("claude_") {
+        return claude::read(log_dir, attempt_id, Some(thread_id));
+    }
     anyhow::ensure!(valid_attempt_id(attempt_id), GlobalLogError::InvalidScope);
     let attempt = read_attempt_data(log_dir, attempt_id, true)?;
     anyhow::ensure!(

@@ -428,3 +428,88 @@ async fn the_session_page_shows_this_session_and_sends_no_text() {
 }
 
 const MIN_TOKENS_FOR_TEST: usize = codex_core::MIN_SOURCE_TOKENS;
+
+#[tokio::test]
+async fn scoped_notice_opens_only_its_committed_chat_and_tool_result() {
+    let mock = harness(true, compacting()).await;
+    let logs = tempfile::tempdir().expect("logs");
+    let proxy = start(
+        ProxyOptions {
+            upstream: mock.upstream.uri(),
+            log_dir: logs.path().join("claude-proxy"),
+            prune: true,
+        },
+        compacting(),
+    )
+    .await
+    .expect("proxy");
+    let first = uuid::Uuid::now_v7();
+    let other = uuid::Uuid::now_v7();
+    let notices = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&notices);
+    let (a, key) = proxy
+        .open_chat(first, move |n| seen.lock().unwrap().push(n.clone()))
+        .unwrap();
+    let (b, _) = proxy
+        .open_chat(other, |_| panic!("small result was not pruned"))
+        .unwrap();
+    let client = reqwest::Client::new();
+    let mut body = first_turn();
+    let send =
+        |url: String, data: Vec<u8>| client.post(format!("{url}/v1/messages")).body(data).send();
+    assert!(
+        send(a.clone(), body.to_string().into_bytes())
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    body["messages"][2]["content"][0]["content"] = json!("another chat");
+    assert!(
+        send(b, body.to_string().into_bytes())
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        tool_result(&mock.received().await[1])["content"],
+        json!("another chat")
+    );
+    let notice = notices.lock().unwrap().first().cloned().unwrap();
+    let id = format!("claude_{first}_{}", notice["admission"].as_str().unwrap());
+    let record =
+        codex_core::smart_prune_log::read_scoped(logs.path(), &id, &first.to_string()).unwrap();
+    assert_eq!(record.items[0].original, tool_output());
+    assert_eq!(record.items[0].call_id, notice["call"].as_str().unwrap());
+    assert!(
+        record.items[0]
+            .diff()
+            .unwrap()
+            .contains("[ELPIS SMART PRUNE]")
+    );
+    assert!(
+        codex_core::smart_prune_log::read_scoped(logs.path(), &id, &other.to_string()).is_err()
+    );
+    assert_eq!(
+        codex_core::smart_prune_log::load_chat(logs.path(), &first.to_string())
+            .unwrap()
+            .0
+            .len(),
+        1
+    );
+    assert!(
+        codex_core::smart_prune_log::load_chat(logs.path(), &other.to_string())
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    proxy.close_chat(&key);
+    assert_eq!(
+        send(a, body.to_string().into_bytes())
+            .await
+            .unwrap()
+            .status(),
+        reqwest::StatusCode::NOT_FOUND
+    );
+}

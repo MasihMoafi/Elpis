@@ -60,7 +60,7 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
         sessionId = live.id;
     else {
         const cwd = threadCwd.get(threadId) ?? process.cwd();
-        const proxy = prune ? await smartPruneProxy() : null;
+        const proxy = prune ? await smartPruneProxy(threadId) : null;
         const browser = appServers.some((s) => s.name === "elpis_browser");
         const options = { ...(ask && { settingSources: ["project", "local"] }), ...(browser && { allowedTools: ["mcp__elpis_browser"] }), ...(managedMain && { tools: [] }), ...(!subagents && { disallowedTools: SUBAGENT_TOOLS }), ...((managed || proxy) && { env: { ...environment, ...(proxy && { ANTHROPIC_BASE_URL: proxy, NO_PROXY: [process.env.NO_PROXY, "127.0.0.1", "localhost"].filter(Boolean).join(",") }) } }) };
         const _meta = {

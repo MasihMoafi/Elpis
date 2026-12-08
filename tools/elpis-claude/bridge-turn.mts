@@ -95,6 +95,18 @@ export function createProviderTurn({
     let status = "completed";
     let error = null;
     const agent = agentOf(claudeModel.get(threadId)) ?? AGENTS[0];
+    const stopPruneNotices = agent.key === "claude" ? smartPruneProxy.listen(threadId, saved => {
+      // A late admission can finish after a turn ends. It remains in the chat log,
+      // but never attach it to the next turn or a projected child lane.
+      if (!tools.has(saved.call)) return;
+      const attemptId = `claude_${threadId}_${saved.admission}`;
+      const item = { type: "smartPrune", id: `smart-prune:${attemptId}:${saved.call}`, prune: {
+        attemptId, callId: saved.call, tool: "Claude tool result", occurredAtMs: now(),
+        sourceTokens: saved.source, admittedTokens: saved.retained, kept: null, failureReason: null,
+      }};
+      items.push(item);
+      notify("item/completed", { threadId, turnId, item, completedAtMs: now() });
+    }) : () => {};
     const accountId = agent.key === "claude" ? claudeAccounts.activeId() : null;
     let lastClaudeMessageId = null;
     try {
@@ -388,6 +400,7 @@ export function createProviderTurn({
         void claudeTurn({ kind: "queued", params: { threadId, input: [{ type: "text", text: "The connection dropped before you could answer. Continue where you left off.", text_elements: [] }] } });
       }, RECONNECT_MS));
     }
+    stopPruneNotices();
     turnState.stopRecordWatch?.();
     sessionReady(null);
     // The ended turn answers for its sessions no more: a late approval from them is refused.

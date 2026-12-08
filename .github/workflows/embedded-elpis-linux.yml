@@ -654,6 +654,7 @@ jobs:
         if: ${{ !cancelled() && inputs.verification != 'ui' && inputs.verification != 'build' }}
         working-directory: codex-rs
         run: |
+          cargo test --profile dev-small --locked -p codex-elpis-claude-proxy --lib
           cargo test --profile dev-small --locked -p codex-elpis-gateway --lib
           cargo test --profile dev-small --locked -p codex-model-provider-info --lib
           cargo test --profile dev-small --locked -p codex-external-agent-migration --lib claude_home_follows_claude_config_dir

@@ -265,6 +265,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
     const live = sessions.get(tid);
     if (!live) return;
     sessions.delete(tid);
+    smartPruneProxy.release(tid);
     const key = acpKey(live.agent, live.accountId);
     const a = acps.get(key);
     if (a) {
