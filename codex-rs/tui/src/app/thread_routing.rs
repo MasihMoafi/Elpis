@@ -552,8 +552,15 @@ impl App {
             return Ok(());
         }
 
-        self.chat_widget
-            .add_error_message(format!("Not available in TUI yet for thread {thread_id}."));
+        if ThreadEventStore::op_can_change_pending_replay_state(&op) {
+            self.chat_widget.add_info_message(
+                "There is no pending request to answer in this window. No response was sent.".into(),
+                None,
+            );
+        } else {
+            self.chat_widget
+                .add_error_message(format!("Not available in TUI yet for thread {thread_id}."));
+        }
         Ok(())
     }
 
@@ -1128,7 +1135,9 @@ impl App {
                 self.chat_widget.add_error_message(format!(
                     "Failed to resolve app-server request for thread {thread_id}: {err}"
                 ));
-                Ok(false)
+                // This reply matched a request. Its transport error is already visible;
+                // do not submit the reply again through ordinary command routing.
+                Ok(true)
             }
         }
     }
