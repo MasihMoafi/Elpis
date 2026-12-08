@@ -67,6 +67,15 @@ impl TextArea {
             dragging: false,
             moved: true,
         });
+        if selection.unit != SelectionUnit::Character {
+            // Multi-click anchors cover the original word/line. Keyboard extension instead
+            // keeps the opposite edge fixed, allowing the selected range to shrink or reverse.
+            let start = selection.origin.start.min(self.cursor_pos);
+            let end = selection.origin.end.max(self.cursor_pos);
+            let anchor = if self.cursor_pos <= start { end } else { start };
+            selection.origin = anchor..anchor;
+            selection.unit = SelectionUnit::Character;
+        }
         selection.pending_copy = None;
         selection.dragging = false;
         selection.moved = true;
