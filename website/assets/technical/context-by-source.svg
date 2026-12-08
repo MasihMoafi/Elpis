@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="360" viewBox="0 0 800 360" role="img" aria-labelledby="title desc">
+<title id="title">Tool results supplied 96.3% of incoming tokens</title>
+<desc id="desc">One recorded coding task: of about 683,000 incoming tokens, 658,000 came from tools, 19,200 from dialogue and 6,300 from rules and goals. Across 42 passes the pruner evaluated 636,000 tool tokens and discarded about 621,000.</desc>
+<rect width="800" height="360" rx="14" fill="#19212b"/>
+<g font-family="DejaVu Sans, sans-serif">
+<text x="32" y="44" font-size="17" fill="#c6d0dc">ELPIS  /  ONE RECORDED CODING TASK</text>
+<text x="32" y="92" font-size="31" font-weight="bold" fill="#fff">Tool results supplied 96.3% of the input</text>
+<text x="32" y="130" font-size="20" fill="#d2dae4">About 683,000 incoming tokens, grouped by source</text>
+<svg x="32" y="152" width="736" height="43" viewBox="0 0 1000 43" preserveAspectRatio="none"><path fill="#edb65f" d="M0 0h963v43H0z"/><path fill="#76b8ef" d="M963 0h28v43h-28z"/><path fill="#c3cdd5" d="M991 0h9v43h-9z"/></svg>
+<g font-size="18" fill="#fff">
+<circle cx="39" cy="225" r="7" fill="#edb65f"/><text x="55" y="232">Tools · 658,000</text>
+<circle cx="288" cy="225" r="7" fill="#76b8ef"/><text x="304" y="232">Dialogue · 19,200</text>
+<circle cx="541" cy="225" r="7" fill="#c3cdd5"/><text x="557" y="232">Rules &amp; goals · 6,300</text>
+</g>
+<path stroke="#536070" d="M32 263h736"/>
+<text x="32" y="299" font-size="20" fill="#fff">Across 42 pruning passes, Elpis evaluated 636,000 tool tokens</text>
+<text x="32" y="329" font-size="20" fill="#fff">and discarded about 621,000.</text>
+</g></svg>
