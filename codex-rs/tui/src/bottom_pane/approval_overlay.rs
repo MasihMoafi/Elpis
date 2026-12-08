@@ -70,7 +70,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::widgets::Wrap;
 
 /// Request coming from the agent that needs user approval.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ApprovalRequest {
     Exec(ExecApprovalRequest),
     Permissions(PermissionsApprovalRequest),
@@ -78,7 +78,7 @@ pub(crate) enum ApprovalRequest {
     McpElicitation(McpElicitationApprovalRequest),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ExecApprovalRequest {
     pub kind: CommandExecutionApprovalKind,
     pub thread_id: ThreadId,
@@ -92,7 +92,7 @@ pub(crate) struct ExecApprovalRequest {
     pub additional_permissions: Option<AdditionalPermissionProfile>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PermissionsApprovalRequest {
     pub thread_id: ThreadId,
     pub thread_label: Option<String>,
@@ -102,7 +102,7 @@ pub(crate) struct PermissionsApprovalRequest {
     pub permissions: RequestPermissionProfile,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ApplyPatchApprovalRequest {
     pub thread_id: ThreadId,
     pub thread_label: Option<String>,
@@ -112,7 +112,7 @@ pub(crate) struct ApplyPatchApprovalRequest {
     pub changes: HashMap<PathBuf, FileChange>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct McpElicitationApprovalRequest {
     pub thread_id: ThreadId,
     pub thread_label: Option<String>,
@@ -208,7 +208,9 @@ impl ApprovalOverlay {
     }
 
     pub fn enqueue_request(&mut self, req: ApprovalRequest) {
-        self.queue.push(req);
+        if self.current_request.as_ref() != Some(&req) && !self.queue.contains(&req) {
+            self.queue.push(req);
+        }
     }
 
     fn dismiss_resolved_request(&mut self, request: &ResolvedAppServerRequest) -> bool {
@@ -1548,6 +1550,24 @@ mod tests {
             saw_deny,
             "expected deny shortcut to emit network policy deny decision"
         );
+    }
+
+    #[test]
+    fn replayed_approval_is_shown_once_while_distinct_requests_are_preserved() {
+        let (tx, mut rx) = unbounded_channel::<AppEvent>();
+        let first = make_exec_request();
+        let other_thread = make_exec_request();
+        let mut view = make_overlay(
+            first.clone(),
+            AppEventSender::new(tx),
+            Features::with_defaults(),
+        );
+        view.enqueue_request(first);
+        view.enqueue_request(other_thread.clone());
+        view.enqueue_request(other_thread.clone());
+
+        assert_eq!(view.queue, vec![other_thread]);
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
