@@ -169,9 +169,11 @@ function createBrowserAgentImpl({
     const dom = async (action: string) => {
       guard(generation);
       const result = await wc.executeJavaScriptInIsolatedWorld(999, [
-        { code: `(${pageOperationImpl.toString()})(${JSON.stringify(action)},${JSON.stringify(args)})` },
+        { code: `(() => { try { return (${pageOperationImpl.toString()})(${JSON.stringify(action)},${JSON.stringify(args)}); } catch (error) { return { browserTargetError: String(error.message) }; } })()` },
       ]);
       guard(generation);
+      if (result && typeof result === "object" && typeof result.browserTargetError === "string")
+        throw Error(result.browserTargetError);
       return result;
     };
     const press = (key: string) => {
@@ -191,6 +193,7 @@ function createBrowserAgentImpl({
             )[part.toLowerCase()],
         );
       const aliases = {
+        "-": "-",
         ArrowLeft: "Left",
         ArrowRight: "Right",
         ArrowUp: "Up",

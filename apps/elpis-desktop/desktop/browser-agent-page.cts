@@ -196,8 +196,18 @@ function pageOperationImpl(action: string, args: Args) {
   const x = Math.max(0, Math.min(innerWidth - 1, rect.x + rect.width / 2)),
     y = Math.max(0, Math.min(innerHeight - 1, rect.y + rect.height / 2));
   if (action === "point") {
-    const hit = document.elementFromPoint(x, y);
-    if (hit !== element && !element.contains(hit)) throw Error("The target is covered by another element.");
+    // Keep clicks on the requested element even when a floating toolbar covers its center.
+    for (const box of Array.from(element.getClientRects())) {
+      const left = Math.max(0, box.left), right = Math.min(innerWidth, box.right);
+      const top = Math.max(0, box.top), bottom = Math.min(innerHeight, box.bottom);
+      if (right <= left || bottom <= top) continue;
+      for (const [u, v] of [[0.5, 0.5], [0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]] as const) {
+        const px = left + u * (right - left), py = top + v * (bottom - top);
+        const hit = document.elementFromPoint(px, py);
+        if (hit && element.contains(hit)) return { x: px, y: py };
+      }
+    }
+    throw Error("The target is covered by another element.");
   }
   return { x, y };
 }
