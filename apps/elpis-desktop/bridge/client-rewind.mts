@@ -262,7 +262,6 @@ export async function impl_rewind(this: DesktopClient, clientState: ClientState,
         turn,
         files,
       );
-      clientState.owned.add(result.thread.id);
       return {
         ...result,
         thread: internal_decorate.call(this, clientState, result.thread),

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { runConnect } from "./client-connect.mts";
 import type { DesktopClientOptions } from "./client-options.mts";
 export type { DesktopClientOptions } from "./client-options.mts";
@@ -19,7 +20,7 @@ import { elpisHome } from "./client-paths.mts";
 import { ClientState } from "./client-state.mts";
 import type { ClientSocket, ClientStateOptions } from "./client-state.mts";
 import { ArchiveHistory } from "./client-archive-history.mts";
-import { internal_rpc } from "./client-rpc.mts";
+import { internal_forkOwned, internal_rpc } from "./client-rpc.mts";
 import { internal_bind, internal_reconnect } from "./client-connection.mts";
 import { internal_forgetSubscription } from "./client-thread-list.mts";
 
@@ -90,7 +91,11 @@ export class DesktopClient extends EventEmitter {
     const rewindSnapshots = new RewindSnapshots(rewindHome);
     const versions = new MessageVersions(path.join(rewindHome, "versions.json"));
     const rewindHistory = new RewindHistory(rewindHome, async (method: string, params: Record<string, unknown>) => {
-      const result = await internal_rpc(this, this.#state, method, params);
+      // A conversation restored to an earlier turn is a writable fork. Give it its
+      // own browser when creating it; a live resume cannot add missing tools.
+      const result = method === "thread/fork"
+        ? await internal_forkOwned(this, this.#state, `pending-${randomUUID()}`, params)
+        : await internal_rpc(this, this.#state, method, params);
       if (method === "thread/archive") internal_forgetSubscription.call(this, this.#state, params.threadId);
       return result as Awaited<ReturnType<ConstructorParameters<typeof RewindHistory>[1]>>;
     });
