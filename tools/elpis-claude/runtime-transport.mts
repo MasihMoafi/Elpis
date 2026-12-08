@@ -212,7 +212,11 @@ export let sharedEngine: EngineEntry | null = null;
 // from the memory guard (setpriv --pdeathsig execs the engine in place, so its pid and command line stay the engine's).
 export const setpriv = process.platform === "linux" ? ["/usr/bin/setpriv", "/bin/setpriv"].find(usable) : undefined;
 export const spawnEngine = (args: string[], options: SpawnOptions) => {
-    const direct = { ...options, env: directEnv(options.env ?? process.env) };
+    const parentEnv = options.env ?? process.env;
+    // Preserve the launcher's selected proxy for shared subscription chats; private and
+    // credits engines continue to connect directly.
+    const sharedChat = args.includes("--listen") && parentEnv.ELPIS_OPENAI_CREDITS_ONLY !== "1";
+    const direct = { ...options, env: sharedChat ? { ...parentEnv } : directEnv(parentEnv) };
     if (direct.env.ELPIS_OPENAI_CREDITS_ONLY === "1") {
         // The native engine stores thread metadata. The credit client owns inference.
         delete direct.env.OPENAI_CREDITS_API_KEY;
