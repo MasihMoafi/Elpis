@@ -53,6 +53,16 @@ Elpis treats both as one problem: the context an agent works in. With Elpis, two
 - **You choose what each agent sees.** The Context Ledger lists every instruction file, chosen file and memory with its token cost, and you include or exclude each one.
 - **Each agent owns what it writes.** In a workflow every agent has its own folder, a second agent checks its work, and the Mother agent reviews the combined result before anything reaches your project.
 
+### Where the context went
+
+In one recorded coding task, tool results accounted for about 658,000 raw candidate tokens (96.3%). Most of the material the pruner could discard came from those results: a single search returned 18,930 characters, even though only a few matches mattered for the next step. The percentage describes **incoming material in that run**, not the share of every conversation that is safe to remove.
+
+![Historical run: tool output dominates incoming context; the chart follows it through 42 pruning passes and shows what was retained](website/assets/technical/sankey_context_flow.svg)
+
+![Original screenshot: repeated tool calls gathering redundant context during a coding task](website/assets/technical/showcase-of-how-much-tool-calls.png)
+
+The chart records an older automatic pruning configuration. Current Smart Prune acts on fresh tool results before they enter history. [See the original search result beside its shortened version.](website/technical.md#historical-pruning-example)
+
 ## How it works
 
 Elpis keeps Codex's Rust engine, its tools and its sandbox, and adds its controls around the chosen model:
