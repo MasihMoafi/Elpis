@@ -15,7 +15,6 @@ use codex_app_server_protocol::project_rollout_line;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::EventMsg;
 use codex_rollout::RolloutItem;
-use codex_rollout::RolloutLine;
 
 use super::LocalThreadStore;
 use super::rollout_lineage::RolloutLineage;
@@ -181,7 +180,10 @@ fn scan_batches(
             if !mentions_prune {
                 continue;
             }
-            let Ok(line) = serde_json::from_slice::<RolloutLine>(&line) else {
+            let Ok(value) = serde_json::from_slice::<serde_json::Value>(&line) else {
+                continue;
+            };
+            let Ok(line) = codex_rollout::decode_rollout_line(value) else {
                 continue;
             };
             let Some(ordinal) = line.ordinal else {
@@ -211,6 +213,7 @@ fn backfill_error(error: impl std::fmt::Display) -> ThreadStoreError {
 mod tests {
     use super::*;
     use codex_protocol::elpis_smart_prune::SmartPruneEvent;
+    use codex_rollout::RolloutLine;
 
     #[tokio::test]
     async fn smart_prune_backfill_streams_compressed_suffix() {
