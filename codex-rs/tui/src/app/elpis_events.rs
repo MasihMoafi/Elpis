@@ -113,7 +113,11 @@ impl App {
                     let (detail_id, picker) = self.chat_widget.begin_local_smart_prune_detail();
                     let tx = self.app_event_tx.clone();
                     tokio::task::spawn_blocking(move || {
-                        let diffs = record.items.iter().map(|item| item.diff()).collect();
+                        let diffs = record
+                            .items
+                            .iter()
+                            .map(crate::legacy_core::smart_prune_log::PruneLogItem::diff)
+                            .collect();
                         tx.send(AppEvent::Elpis(
                             ElpisAppEvent::LocalSmartPruneRecordPrepared(
                                 detail_id, picker, record, diffs,
@@ -136,6 +140,12 @@ impl App {
                         &record,
                         diffs,
                         &self.keymap.pager,
+                        self.local_settings
+                            .copy_on_select(&codex_terminal_detection::terminal_info()),
+                        self.local_settings
+                            .tui
+                            .mouse_scroll_speed
+                            .unwrap_or(crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED),
                     ));
                     tui.frame_requester().schedule_frame();
                 }
@@ -195,7 +205,11 @@ impl App {
                             &thread_id,
                         )
                         .map(|record| {
-                            let diffs = record.items.iter().map(|item| item.diff()).collect();
+                            let diffs = record
+                                .items
+                                .iter()
+                                .map(crate::legacy_core::smart_prune_log::PruneLogItem::diff)
+                                .collect();
                             (record, diffs)
                         })
                         .map_err(|error| error.to_string())
@@ -232,6 +246,12 @@ impl App {
                             &record,
                             diffs,
                             &self.keymap.pager,
+                            self.local_settings
+                                .copy_on_select(&codex_terminal_detection::terminal_info()),
+                            self.local_settings
+                                .tui
+                                .mouse_scroll_speed
+                                .unwrap_or(crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED),
                         ));
                     }
                     Ok(_) => self.chat_widget.add_error_message(

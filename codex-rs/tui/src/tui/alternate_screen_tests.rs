@@ -15,7 +15,7 @@ struct KeyboardScreens {
 }
 
 #[test]
-fn refreshed_mouse_policy_applies_to_fullscreen_and_overlays() {
+fn mouse_capture_follows_owned_screen_and_overlay_input() {
     use super::super::OverlayInput;
 
     for owned in [false, true] {
@@ -28,37 +28,32 @@ fn refreshed_mouse_policy_applies_to_fullscreen_and_overlays() {
         screen
             .enter(&mut output, input.captures_mouse(owned))
             .unwrap();
-        for disabled in [true, false, true] {
-            screen
-                .mouse_capture_disabled
-                .store(disabled, Ordering::Relaxed);
-            for next in [
-                OverlayInput::Transcript,
-                OverlayInput::Usage,
-                OverlayInput::Onboarding,
-                OverlayInput::Default,
-                OverlayInput::StaticPager,
-            ] {
-                input.apply(&screen, &mut output, next, owned).unwrap();
-                terminal.process(&std::mem::take(&mut output));
-                let capture = match next {
-                    OverlayInput::Default => owned,
-                    OverlayInput::Transcript | OverlayInput::Usage => true,
-                    OverlayInput::StaticPager | OverlayInput::Onboarding => false,
-                };
-                let expected = if !disabled && capture {
-                    vt100::MouseProtocolMode::AnyMotion
-                } else {
-                    vt100::MouseProtocolMode::None
-                };
-                assert_eq!(
-                    (
-                        terminal.screen().alternate_screen(),
-                        terminal.screen().mouse_protocol_mode()
-                    ),
-                    (true, expected),
-                );
-            }
+        for next in [
+            OverlayInput::Transcript,
+            OverlayInput::Usage,
+            OverlayInput::Onboarding,
+            OverlayInput::Default,
+            OverlayInput::StaticPager,
+        ] {
+            input.apply(&screen, &mut output, next, owned).unwrap();
+            terminal.process(&std::mem::take(&mut output));
+            let capture = match next {
+                OverlayInput::Default => owned,
+                OverlayInput::Transcript | OverlayInput::Usage => true,
+                OverlayInput::StaticPager | OverlayInput::Onboarding => false,
+            };
+            let expected = if capture {
+                vt100::MouseProtocolMode::AnyMotion
+            } else {
+                vt100::MouseProtocolMode::None
+            };
+            assert_eq!(
+                (
+                    terminal.screen().alternate_screen(),
+                    terminal.screen().mouse_protocol_mode()
+                ),
+                (true, expected),
+            );
         }
         screen.leave(&mut output).unwrap();
     }
@@ -137,21 +132,12 @@ fn editor_handoff_balances_keyboard_stacks_if_editor_leaves_the_screen() {
     }
 }
 
-// Capture-specific tests must not inherit the tmux session running the test binary.
 fn enter_with_mouse_enabled(
     screen: &AlternateScreen,
     writer: &mut impl Write,
     capture_mouse: bool,
 ) -> Result<()> {
-    screen.enter(writer, capture_mouse)?;
-    if screen
-        .mouse_capture_disabled
-        .swap(/*val*/ false, Ordering::Relaxed)
-        && capture_mouse
-    {
-        screen.configure_input(writer, capture_mouse)?;
-    }
-    Ok(())
+    screen.enter(writer, capture_mouse)
 }
 
 struct FailOnce {

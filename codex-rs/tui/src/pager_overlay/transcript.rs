@@ -53,6 +53,13 @@ impl TranscriptOverlay {
         self.view.set_presentation(detailed, mode);
     }
 
+    pub(crate) fn show_collapsible_record(&mut self, activities: Vec<String>) {
+        self.view
+            .set_presentation(/*detailed*/ false, HistoryRenderMode::Rich);
+        self.view.expand_activities(activities);
+        self.view.jump_to_beginning(&self.cells);
+    }
+
     pub(crate) fn is_detailed(&self) -> bool {
         self.view.is_detailed()
     }

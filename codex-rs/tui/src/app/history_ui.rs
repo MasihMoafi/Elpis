@@ -287,6 +287,10 @@ impl App {
     }
 
     pub(crate) fn open_url_in_browser(&mut self, url: String) {
+        if url == crate::chatwidget::smart_prune_log::INLINE_LOG_LINK {
+            self.chat_widget.open_smart_prune_log();
+            return;
+        }
         if let Some(target) =
             url.strip_prefix(crate::chatwidget::smart_prune_log::INLINE_LINK_PREFIX)
         {
@@ -305,6 +309,12 @@ impl App {
                             .is_some_and(|id| id.to_string() == record.thread_id) =>
                     {
                         record.items.retain(|item| item.call_id == call_id);
+                        if record.items.is_empty() {
+                            self.chat_widget.add_error_message(
+                                "The requested Smart Prune tool record is unavailable.".into(),
+                            );
+                            return;
+                        }
                         self.app_event_tx.send(AppEvent::Elpis(
                             crate::elpis_app_event::ElpisAppEvent::OpenSmartPruneRecord(Box::new(
                                 record,

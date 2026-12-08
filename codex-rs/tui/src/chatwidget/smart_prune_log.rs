@@ -21,15 +21,20 @@ pub(crate) fn record_overlay(
     record: &PruneLogRecord,
     diffs: Vec<Option<String>>,
     keymap: &crate::keymap::PagerKeymap,
+    copy_on_select: bool,
+    mouse_scroll_speed: f64,
 ) -> Overlay {
-    Overlay::new_static_with_renderables(
-        vec![Box::new(ComparisonCell {
-            record: record.clone(),
-            diffs,
-        })],
-        "Smart Prune record".to_string(),
+    let (cells, activities) = record_cells(record, &diffs);
+    let mut overlay = Overlay::new_transcript(
+        cells,
         escape_first_pager_keymap(keymap),
-    )
+        copy_on_select,
+        mouse_scroll_speed,
+    );
+    if let Overlay::Transcript(transcript) = &mut overlay {
+        transcript.show_collapsible_record(activities);
+    }
+    overlay
 }
 
 #[cfg(test)]
@@ -37,15 +42,12 @@ pub(crate) fn record_lines(record: &PruneLogRecord) -> Vec<Line<'static>> {
     let diffs = record
         .items
         .iter()
-        .map(|item| item.diff())
+        .map(crate::legacy_core::smart_prune_log::PruneLogItem::diff)
         .collect::<Vec<_>>();
     record_lines_with_diffs(record, &diffs)
 }
 
-fn record_lines_with_diffs(
-    record: &PruneLogRecord,
-    diffs: &[Option<String>],
-) -> Vec<Line<'static>> {
+fn record_header_lines(record: &PruneLogRecord) -> Vec<Line<'static>> {
     let summary = crate::legacy_core::smart_prune_log::PruneLogSummary::from(record);
     let total: Line<'static> = match (
         summary.estimated_source_tokens,
@@ -72,57 +74,80 @@ fn record_lines_with_diffs(
         lines.push(safe_text(note).dim().into());
         lines.push(Line::default());
     }
-    for (item, diff) in record.items.iter().zip(diffs) {
-        lines.push(safe_text(&item.description).bold().into());
-        if summary.estimated_saved_tokens.is_some() {
-            lines.push(
-                format!(
-                    "~{} → ~{} tokens · {}",
-                    item.source_tokens,
-                    item.admitted_tokens,
-                    safe_text(&item.decision)
-                )
+    lines
+}
+
+fn record_item_lines(
+    record: &PruneLogRecord,
+    item: &crate::legacy_core::smart_prune_log::PruneLogItem,
+    diff: Option<&str>,
+) -> Vec<Line<'static>> {
+    let summary = crate::legacy_core::smart_prune_log::PruneLogSummary::from(record);
+    let mut lines = Vec::new();
+    lines.push(safe_text(&item.description).bold().into());
+    if summary.estimated_saved_tokens.is_some() {
+        lines.push(
+            format!(
+                "~{} → ~{} tokens · {}",
+                item.source_tokens,
+                item.admitted_tokens,
+                safe_text(&item.decision)
+            )
+            .dim()
+            .into(),
+        );
+    } else {
+        lines.push(safe_text(&item.decision).into());
+    }
+    let comparison = diff
+        .map(diff_display_lines)
+        .filter(|diff_lines| !diff_lines.is_empty());
+    if summary.estimated_saved_tokens.is_none() {
+        lines.push(
+            "Committed admission evidence is unavailable; what the main model received is unknown."
                 .dim()
                 .into(),
-            );
-        } else {
-            lines.push(safe_text(&item.decision).into());
-        }
-        let comparison = diff
-            .as_deref()
-            .map(diff_display_lines)
-            .filter(|diff_lines| !diff_lines.is_empty());
-        if summary.estimated_saved_tokens.is_none() {
-            lines.push(
-                "Committed admission evidence is unavailable; what the main model received is unknown."
-                    .dim()
-                    .into(),
-            );
-        } else if let Some(diff_lines) = comparison {
-            lines.push(Line::styled(
-                "Removed in red (-) · admitted or retained in green (+)",
-                crate::style::section_style(),
-            ));
-            lines.extend(diff_lines);
-        } else if let Some(compact) = &item.compact {
-            lines.push(Line::styled(
-                "Admitted output received by the main model",
-                crate::style::section_style(),
-            ));
-            lines.extend(compact.split('\n').map(admitted_display_line));
-            lines.push(
-                "A line-level comparison is unavailable for this record."
-                    .dim()
-                    .into(),
-            );
-        } else {
-            lines.push(Line::styled(
-                "Original kept unchanged; Smart Prune removed nothing",
-                crate::style::section_style(),
-            ));
-            lines.extend(item.original.split('\n').map(admitted_display_line));
-        }
-        lines.push(Line::default());
+        );
+    } else if let Some(diff_lines) = comparison {
+        lines.push(Line::styled(
+            "Removed in red (-) · admitted or retained in green (+)",
+            crate::style::section_style(),
+        ));
+        lines.extend(diff_lines);
+    } else if let Some(compact) = &item.compact {
+        lines.push(Line::styled(
+            "Admitted output received by the main model",
+            crate::style::section_style(),
+        ));
+        lines.extend(compact.split('\n').map(admitted_display_line));
+        lines.push(
+            "A line-level comparison is unavailable for this record."
+                .dim()
+                .into(),
+        );
+    } else {
+        lines.push(Line::styled(
+            "Original kept unchanged; Smart Prune removed nothing",
+            crate::style::section_style(),
+        ));
+        lines.extend(item.original.split('\n').map(admitted_display_line));
+    }
+    lines.push(Line::default());
+    lines
+}
+
+#[cfg(test)]
+fn record_lines_with_diffs(
+    record: &PruneLogRecord,
+    diffs: &[Option<String>],
+) -> Vec<Line<'static>> {
+    let mut lines = record_header_lines(record);
+    for (index, item) in record.items.iter().enumerate() {
+        lines.extend(record_item_lines(
+            record,
+            item,
+            diffs.get(index).and_then(Option::as_deref),
+        ));
     }
     lines.push(safe_text(&record.identifiers()).dim().into());
     lines
@@ -174,7 +199,7 @@ fn safe_text(text: &str) -> String {
 }
 
 impl ChatWidget {
-    pub(super) fn open_smart_prune_log(&mut self) {
+    pub(crate) fn open_smart_prune_log(&mut self) {
         let Some(thread_id) = self.thread_id() else {
             self.add_info_message(
                 "Smart Prune log is available after this chat starts.".to_string(),
@@ -483,13 +508,47 @@ impl ChatWidget {
 }
 
 pub(crate) const INLINE_LINK_PREFIX: &str = "https://elpis.invalid/smart-prune/";
+pub(crate) const INLINE_LOG_LINK: &str = "https://elpis.invalid/smart-prune/log";
+
+/// Aggregate savings cover a snapshot, so the link opens the chat log rather than one call.
+#[derive(Debug)]
+pub(crate) struct SmartPruneSummaryCell(pub(crate) Line<'static>);
+
+impl crate::history_cell::HistoryCell for SmartPruneSummaryCell {
+    fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
+        vec![self.0.clone()]
+    }
+
+    fn raw_lines(&self) -> Vec<Line<'static>> {
+        self.display_lines(u16::MAX)
+    }
+
+    fn display_hyperlink_lines(
+        &self,
+        _width: u16,
+    ) -> Vec<crate::terminal_hyperlinks::HyperlinkLine> {
+        let mut line = crate::terminal_hyperlinks::HyperlinkLine::new(Line::default());
+        for span in &self.0.spans {
+            line.push_span(span.clone(), Some(INLINE_LOG_LINK));
+        }
+        vec![line]
+    }
+    fn transcript_hyperlink_lines(
+        &self,
+        width: u16,
+    ) -> Vec<crate::terminal_hyperlinks::HyperlinkLine> {
+        self.display_hyperlink_lines(width)
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct SmartPruneCell(pub(crate) codex_protocol::elpis_smart_prune::SmartPruneEvent);
 
 impl crate::history_cell::HistoryCell for SmartPruneCell {
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
-        vec![Line::from(safe_text(&self.0.summary()).dim())]
+        vec![Line::from(
+            format!("{} · view record", safe_text(&self.0.summary())).dim(),
+        )]
     }
     fn raw_lines(&self) -> Vec<Line<'static>> {
         self.display_lines(u16::MAX)
@@ -504,34 +563,65 @@ impl crate::history_cell::HistoryCell for SmartPruneCell {
             urlencoding::encode(&self.0.attempt_id),
             urlencoding::encode(&self.0.call_id)
         );
-        line.push_span(safe_text(&self.0.summary()).dim(), Some(&url));
+        line.push_span(
+            format!("{} · view record", safe_text(&self.0.summary())).dim(),
+            Some(&url),
+        );
         vec![line]
+    }
+    fn transcript_hyperlink_lines(
+        &self,
+        width: u16,
+    ) -> Vec<crate::terminal_hyperlinks::HyperlinkLine> {
+        self.display_hyperlink_lines(width)
     }
 }
 
 #[derive(Debug)]
-struct ComparisonCell {
-    record: PruneLogRecord,
-    diffs: Vec<Option<String>>,
+struct RecordItemCell {
+    id: String,
+    lines: Vec<Line<'static>>,
 }
-impl crate::render::renderable::Renderable for ComparisonCell {
-    fn render(&self, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
-        use ratatui::widgets::Widget;
-        ratatui::widgets::Paragraph::new(comparison_lines(&self.record, &self.diffs))
-            .wrap(ratatui::widgets::Wrap { trim: false })
-            .render(area, buf);
+
+impl HistoryCell for RecordItemCell {
+    fn activity_ids(&self) -> Vec<String> {
+        vec![self.id.clone()]
     }
-    fn desired_height(&self, width: u16) -> u16 {
-        ratatui::widgets::Paragraph::new(comparison_lines(&self.record, &self.diffs))
-            .wrap(ratatui::widgets::Wrap { trim: false })
-            .line_count(width)
-            .try_into()
-            .unwrap_or(u16::MAX)
+
+    fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
+        self.lines.first().cloned().into_iter().collect()
+    }
+
+    fn transcript_lines(&self, _width: u16) -> Vec<Line<'static>> {
+        self.lines.clone()
+    }
+
+    fn raw_lines(&self) -> Vec<Line<'static>> {
+        self.lines.clone()
     }
 }
 
-fn comparison_lines(record: &PruneLogRecord, diffs: &[Option<String>]) -> Vec<Line<'static>> {
-    record_lines_with_diffs(record, diffs)
+pub(super) fn record_cells(
+    record: &PruneLogRecord,
+    diffs: &[Option<String>],
+) -> (Vec<std::sync::Arc<dyn HistoryCell>>, Vec<String>) {
+    use std::sync::Arc;
+    let mut cells: Vec<Arc<dyn HistoryCell>> = vec![Arc::new(
+        crate::history_cell::PlainHistoryCell::new(record_header_lines(record)),
+    )];
+    let mut activities = Vec::new();
+    for (index, item) in record.items.iter().enumerate() {
+        let id = format!("smart-prune-record:{}:{index}", record.attempt_id);
+        activities.push(id.clone());
+        cells.push(Arc::new(RecordItemCell {
+            id,
+            lines: record_item_lines(record, item, diffs.get(index).and_then(Option::as_deref)),
+        }));
+    }
+    cells.push(Arc::new(crate::history_cell::PlainHistoryCell::new(vec![
+        safe_text(&record.identifiers()).dim().into(),
+    ])));
+    (cells, activities)
 }
 
 impl ChatWidget {
@@ -611,6 +701,15 @@ impl crate::history_cell::HistoryCell for PrunedToolCell {
     fn activity_disclosure(&self, width: u16) -> Option<crate::history_cell::ActivityDisclosure> {
         self.inner.activity_disclosure(width)
     }
+    fn has_stable_transcript_height(&self) -> bool {
+        self.inner.has_stable_transcript_height()
+    }
+    fn transcript_animation_tick(&self) -> Option<u64> {
+        self.inner.transcript_animation_tick()
+    }
+    fn is_stream_continuation(&self) -> bool {
+        self.inner.is_stream_continuation()
+    }
     fn compact_hyperlink_lines(
         &self,
         width: u16,
@@ -638,6 +737,17 @@ impl crate::history_cell::HistoryCell for PrunedToolCell {
             return lines;
         }
         let mut lines = self.inner.transcript_hyperlink_lines(width);
+        lines.extend(self.rows(width));
+        lines
+    }
+    fn expanded_hyperlink_lines(
+        &self,
+        width: u16,
+    ) -> Vec<crate::terminal_hyperlinks::HyperlinkLine> {
+        if let Some(lines) = self.exec_lines(width, crate::history_cell::HistoryRenderMode::Rich) {
+            return lines;
+        }
+        let mut lines = self.inner.expanded_hyperlink_lines(width);
         lines.extend(self.rows(width));
         lines
     }

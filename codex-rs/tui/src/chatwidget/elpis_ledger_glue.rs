@@ -12,8 +12,7 @@ use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 
 use super::ChatWidget;
-use super::context_usage::SAVED_CONTEXT_FLASH_DURATION;
-use super::context_usage::smart_prune_saved_context_flash_line;
+use super::context_usage::smart_prune_saved_context_notice_line;
 use crate::app_event::AppEvent;
 use crate::elpis_ledger_events::ManualMemoryMutation;
 use crate::elpis_ledger_events::ManualMemoryRequestTarget;
@@ -127,13 +126,15 @@ impl ChatWidget {
             notification
                 .smart_prune
                 .approx_saved_tokens
-                .saturating_sub(self.smart_prune.approx_saved_tokens)
+                .saturating_sub(self.smart_prune_noticed_saved_tokens)
         } else {
             0
         };
-        if !from_replay && let Some(line) = smart_prune_saved_context_flash_line(newly_saved) {
-            self.bottom_pane
-                .show_footer_flash(line, SAVED_CONTEXT_FLASH_DURATION);
+        self.smart_prune_noticed_saved_tokens = self
+            .smart_prune_noticed_saved_tokens
+            .max(notification.smart_prune.approx_saved_tokens);
+        if !from_replay && let Some(line) = smart_prune_saved_context_notice_line(newly_saved) {
+            self.add_to_history(super::smart_prune_log::SmartPruneSummaryCell(line));
         }
         self.smart_prune = notification.smart_prune;
         self.smart_prune_synced = true;
@@ -209,6 +210,7 @@ impl ChatWidget {
     pub(super) fn reset_context_ledger_for_thread_change(&mut self) {
         self.smart_prune = codex_app_server_protocol::ThreadSmartPruneSnapshot::default();
         self.smart_prune_synced = false;
+        self.smart_prune_noticed_saved_tokens = 0;
         self.context_attribution = None;
         self.context_ledger.pending_smart_prune_enabled = None;
         self.context_ledger.projected_token_delta = 0;

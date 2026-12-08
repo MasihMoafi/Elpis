@@ -170,7 +170,7 @@ async fn bare_smart_prune_toggles_only_once_the_thread_state_is_known() {
 }
 
 #[tokio::test]
-async fn thread_update_syncs_the_switch_and_flashes_only_new_savings() {
+async fn thread_update_reports_new_savings_once_and_ignores_repeated_snapshots() {
     let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
     let thread_id = ThreadId::new();
     chat.thread_id = Some(thread_id);
@@ -190,20 +190,38 @@ async fn thread_update_syncs_the_switch_and_flashes_only_new_savings() {
     );
     assert!(chat.smart_prune_synced);
     assert!(chat.smart_prune.enabled);
-    let screen = render_bottom_popup(&chat, WIDTH);
-    assert!(!screen.contains("Smart Prune saved"), "{screen}");
+    assert!(
+        !history(&mut rx)
+            .iter()
+            .any(|line| line.contains("Smart Prune saved"))
+    );
 
-    // Positive: a later snapshot that saved more flashes the difference.
+    // An aggregate can cover multiple calls, so it reports savings and links to the log.
     chat.handle_server_notification(
         smart_prune_update(thread_id, /*enabled*/ true, 4_300),
         /*replay_kind*/ None,
     );
-    let screen = render_bottom_popup(&chat, WIDTH);
-    assert!(
-        screen.contains("✂ Smart Prune saved ~3.3k tokens · snip!"),
-        "{screen}"
+    let notices = history(&mut rx);
+    assert_eq!(
+        notices
+            .iter()
+            .filter(|line| line.contains("Smart Prune saved ~3.3k tokens · snip!"))
+            .count(),
+        1,
+        "{notices:?}"
     );
-    let _ = history(&mut rx);
+    // Duplicate and older snapshots must not repeat the notification on reconnect.
+    for saved in [4_300, 1_000, 4_300] {
+        chat.handle_server_notification(
+            smart_prune_update(thread_id, /*enabled*/ true, saved),
+            /*replay_kind*/ None,
+        );
+    }
+    assert!(
+        !history(&mut rx)
+            .iter()
+            .any(|line| line.contains("Smart Prune saved"))
+    );
 }
 
 #[tokio::test]

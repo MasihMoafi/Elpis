@@ -413,6 +413,12 @@ impl TranscriptView {
             || self.is_activity_focused()
     }
 
+    /// Open named activity disclosures before the first render of a read-only record.
+    pub(crate) fn expand_activities(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.disclosure.expanded.extend(ids);
+        self.cache.clear();
+    }
+
     pub(crate) fn is_detailed(&self) -> bool {
         self.detailed
     }

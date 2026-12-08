@@ -219,14 +219,16 @@ async fn smart_prune_log_list_and_open_record_snapshots() {
             })
             .expect("Enter opens an attempt");
         assert_eq!(opened.attempt_id, "attempt-1");
-        let crate::pager_overlay::Overlay::Static(mut pager) =
+        let crate::pager_overlay::Overlay::Transcript(mut pager) =
             super::super::smart_prune_log::record_overlay(
                 &opened,
-                opened.items.iter().map(|item| item.diff()).collect(),
+                opened.items.iter().map(PruneLogItem::diff).collect(),
                 &crate::keymap::RuntimeKeymap::defaults().pager,
+                /*copy_on_select*/ false,
+                crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED,
             )
         else {
-            panic!("static evidence pager");
+            panic!("collapsible evidence pager");
         };
         let area = Rect::new(0, 0, width, 35);
         let mut buffer = Buffer::empty(area);
@@ -248,7 +250,6 @@ async fn smart_prune_log_list_and_open_record_snapshots() {
         assert!(!detail.contains("--- Original"));
         assert!(!detail.contains("@@ -1,4 +1 @@"));
         assert!(detail.contains("50.0%"));
-        assert_chatwidget_snapshot!(format!("smart_prune_log_record_{width}"), detail);
     }
 }
 
@@ -510,14 +511,16 @@ fn smart_prune_record_opens_at_the_start_of_a_long_original() {
         "repeated line\n".repeat(120)
     );
     for width in [80, 120] {
-        let crate::pager_overlay::Overlay::Static(mut pager) =
+        let crate::pager_overlay::Overlay::Transcript(mut pager) =
             super::super::smart_prune_log::record_overlay(
                 &evidence,
-                evidence.items.iter().map(|item| item.diff()).collect(),
+                evidence.items.iter().map(PruneLogItem::diff).collect(),
                 &crate::keymap::RuntimeKeymap::defaults().pager,
+                /*copy_on_select*/ false,
+                crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED,
             )
         else {
-            panic!("static evidence pager");
+            panic!("collapsible evidence pager");
         };
         let area = Rect::new(0, 0, width, 18);
         let mut buffer = Buffer::empty(area);
@@ -534,4 +537,182 @@ fn smart_prune_record_opens_at_the_start_of_a_long_original() {
         assert!(screen.contains("FIRST_ORIGINAL_LINE"));
         assert!(!screen.contains("LAST_ORIGINAL_LINE"));
     }
+}
+
+#[test]
+fn aggregate_and_per_call_notices_open_their_own_targets_and_allow_drag_selection() {
+    use crate::chatwidget::smart_prune_log::{
+        INLINE_LOG_LINK, SmartPruneCell, SmartPruneSummaryCell,
+    };
+    use crate::history_cell::{HistoryCell, HistoryRenderMode};
+    use crate::transcript_view::{TranscriptView, ViewAction};
+    use codex_protocol::elpis_smart_prune::SmartPruneEvent;
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use std::sync::Arc;
+
+    let prune = SmartPruneEvent {
+        attempt_id: "attempt-1".into(),
+        call_id: "first".into(),
+        tool: "shell".into(),
+        occurred_at_ms: 1_790_000_000_000,
+        source_tokens: 6_300,
+        admitted_tokens: 182,
+        kept: Some("the failures".into()),
+        failure_reason: None,
+    };
+    let notices: Vec<(Arc<dyn HistoryCell>, &str)> = vec![
+        (
+            Arc::new(SmartPruneSummaryCell(Line::from(
+                "Smart Prune saved 6k tokens · snip!",
+            ))),
+            INLINE_LOG_LINK,
+        ),
+        (
+            Arc::new(SmartPruneCell(prune.clone())),
+            "https://elpis.invalid/smart-prune/attempt-1/first",
+        ),
+        (
+            Arc::new(SmartPruneCell(SmartPruneEvent {
+                call_id: "second".into(),
+                ..prune
+            })),
+            "https://elpis.invalid/smart-prune/attempt-1/second",
+        ),
+    ];
+    for detailed in [false, true] {
+        for (cell, target) in &notices {
+            let cells = vec![cell.clone()];
+            let mut view = TranscriptView::default();
+            view.set_presentation(detailed, HistoryRenderMode::Rich);
+            let area = Rect::new(0, 0, 120, 10);
+            let mut buffer = Buffer::empty(area);
+            view.render(area, &mut buffer, &cells);
+            let row = (0..area.height)
+                .find(|&y| {
+                    (0..area.width)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>()
+                        .contains("Smart Prune")
+                })
+                .expect("visible notice");
+            let down = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 2,
+                row,
+                modifiers: KeyModifiers::NONE,
+            };
+            view.handle_mouse(down, &cells);
+            let clicked = view.handle_mouse(
+                MouseEvent {
+                    kind: MouseEventKind::Up(MouseButton::Left),
+                    ..down
+                },
+                &cells,
+            );
+            assert!(matches!(clicked, Some(ViewAction::OpenLink(url)) if url == *target));
+
+            // Starting on the link and moving the pointer must select text, not open it.
+            let mut drag_view = TranscriptView::default();
+            drag_view.set_presentation(detailed, HistoryRenderMode::Rich);
+            drag_view.render(area, &mut buffer, &cells);
+            drag_view.handle_mouse(down, &cells);
+            drag_view.handle_mouse(
+                MouseEvent {
+                    kind: MouseEventKind::Drag(MouseButton::Left),
+                    column: 16,
+                    ..down
+                },
+                &cells,
+            );
+            let released = drag_view.handle_mouse(
+                MouseEvent {
+                    kind: MouseEventKind::Up(MouseButton::Left),
+                    column: 16,
+                    ..down
+                },
+                &cells,
+            );
+            assert!(!matches!(released, Some(ViewAction::OpenLink(_))));
+            assert!(
+                drag_view
+                    .selected_text(&cells)
+                    .is_some_and(|text| !text.is_empty())
+            );
+            drag_view.end_selection(&cells);
+            drag_view.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT), &cells);
+            let entered = drag_view.handle_key(KeyEvent::from(KeyCode::Enter), &cells);
+            assert!(matches!(entered, Some(ViewAction::OpenLink(url)) if url == *target));
+        }
+    }
+}
+
+#[test]
+fn pruning_record_tool_result_can_collapse_by_mouse_and_expand_by_keyboard() {
+    use crate::history_cell::HistoryRenderMode;
+    use crate::transcript_view::TranscriptView;
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+    let mut evidence = record("attempt-1", "1");
+    evidence.items.truncate(1);
+    evidence.items[0].original = "shared\nold wording".into();
+    evidence.items[0].compact = Some("shared\nnew wording".into());
+    let diffs = evidence
+        .items
+        .iter()
+        .map(PruneLogItem::diff)
+        .collect::<Vec<_>>();
+    let (cells, activities) = super::super::smart_prune_log::record_cells(&evidence, &diffs);
+    let mut view = TranscriptView::default();
+    view.set_presentation(false, HistoryRenderMode::Rich);
+    view.expand_activities(activities);
+    view.jump_to_beginning(&cells);
+    let area = Rect::new(0, 0, 100, 25);
+    let mut buffer = Buffer::empty(area);
+    view.render(area, &mut buffer, &cells);
+    let text = |buffer: &Buffer| {
+        (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let expanded = text(&buffer);
+    assert!(expanded.contains("-old wording"), "{expanded}");
+    assert!(expanded.contains("+new wording"), "{expanded}");
+    let (column, row) = (0..area.height)
+        .find_map(|y| {
+            (0..area.width)
+                .find(|&x| buffer[(x, y)].symbol() == "−")
+                .map(|x| (x, y))
+        })
+        .expect("visible collapse control");
+    view.handle_mouse(
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        },
+        &cells,
+    );
+    buffer.reset();
+    view.render(area, &mut buffer, &cells);
+    let collapsed = text(&buffer);
+    assert!(
+        collapsed.contains("shell: cargo test -p core"),
+        "{collapsed}"
+    );
+    assert!(!collapsed.contains("old wording"), "{collapsed}");
+    assert!(!collapsed.contains("new wording"), "{collapsed}");
+
+    view.handle_key(KeyEvent::from(KeyCode::F(4)), &cells);
+    view.handle_key(KeyEvent::from(KeyCode::Enter), &cells);
+    buffer.reset();
+    view.render(area, &mut buffer, &cells);
+    let reopened = text(&buffer);
+    assert!(reopened.contains("-old wording"), "{reopened}");
+    assert!(reopened.contains("+new wording"), "{reopened}");
 }

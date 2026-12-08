@@ -1753,3 +1753,19 @@ async fn fullscreen_composer_remote_images_leave_an_editable_prompt_row() -> Res
     tui.set_owned_screen(/*owned*/ false)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn aggregate_smart_prune_notice_opens_the_current_chat_log() {
+    let (mut app, mut events, _operations) = make_test_app_with_channels().await;
+    let thread_id = ThreadId::new();
+    attach_thread(&mut app, thread_id);
+    while events.try_recv().is_ok() {}
+    app.open_url_in_browser(crate::chatwidget::smart_prune_log::INLINE_LOG_LINK.to_string());
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::Elpis(crate::elpis_app_event::ElpisAppEvent::LoadSmartPruneLog(id, _))
+                if id == thread_id
+        ))
+    );
+}

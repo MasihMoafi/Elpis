@@ -1318,10 +1318,10 @@ async fn run_ratatui_app(
     let credit_model_is_available = if let Some(model) =
         startup_credit_model(&app_server_target, initial_config.model.as_deref())
     {
-        let request_handle = app_server
-            .as_ref()
-            .expect("startup app server is available")
-            .request_handle();
+        let Some(startup_session) = app_server.as_ref() else {
+            unreachable!("startup app server is available");
+        };
+        let request_handle = startup_session.request_handle();
         match startup_draft
             .run_until(
                 &mut tui,
