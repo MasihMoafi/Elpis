@@ -31,6 +31,7 @@ export type Tab = {
 };
 export type Options = {
   host: BrowserWindow;
+  parkingHost?: () => BrowserWindow;
   origin: string;
   WebContentsView: typeof View;
   session: { fromPartition: (partition: string) => Session };
