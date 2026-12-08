@@ -59,7 +59,7 @@ In one recorded coding task, tool results accounted for about 658,000 raw candid
 
 ![Historical run: tool output dominates incoming context; the chart follows it through 42 pruning passes and shows what was retained](website/assets/technical/sankey_context_flow.svg)
 
-![Elpis Smart Prune dashboard screenshot](website/assets/technical/dashboard-smart-prune-20261013.png)
+![Original screenshot: repeated tool calls gathering redundant context during a coding task](website/assets/technical/showcase-of-how-much-tool-calls.png)
 
 The chart records an older automatic pruning configuration. Current Smart Prune acts on fresh tool results before they enter history. [See the original search result beside its shortened version.](website/technical.md#historical-pruning-example)
 
