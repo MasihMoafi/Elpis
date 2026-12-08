@@ -331,7 +331,7 @@ impl ChatWidget {
                 if empty {
                     "No pruning attempts in this chat yet."
                 } else {
-                    "This chat · oldest first · Enter opens pruning evidence"
+                    "This chat · oldest first · Enter shows what was snipped"
                 }
                 .to_string(),
             ),

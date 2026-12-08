@@ -57,6 +57,23 @@ impl TextArea {
         }
     }
 
+    /// Extend the same selection used by mouse dragging from its original anchor.
+    pub(super) fn extend_selection(&mut self, movement: impl FnOnce(&mut Self)) {
+        let anchor = self.cursor_pos;
+        let mut selection = self.mouse_selection.take().unwrap_or(MouseSelection {
+            pending_copy: None,
+            origin: anchor..anchor,
+            unit: SelectionUnit::Character,
+            dragging: false,
+            moved: true,
+        });
+        selection.pending_copy = None;
+        selection.dragging = false;
+        selection.moved = true;
+        movement(self);
+        self.mouse_selection = Some(selection);
+    }
+
     pub(crate) fn mouse_selection_range(&self) -> Option<Range<usize>> {
         let origin = &self.mouse_selection.as_ref()?.origin;
         let range = origin.start.min(self.cursor_pos)..origin.end.max(self.cursor_pos);

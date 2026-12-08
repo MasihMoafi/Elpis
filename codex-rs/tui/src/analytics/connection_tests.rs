@@ -187,13 +187,14 @@ async fn account_lookup_failure_recovers_on_refresh_with_the_server_plan() {
     let http = crate::analytics::test_support::server().await;
     let (_home, local) = live(&http, "plus").await;
     let (client, server) = remote().await;
-    Mock::given(method("GET"))
+    // Keep the 503 in place through a possible system-proxy fallback; the
+    // explicit refresh below is the first opportunity for discovery to recover.
+    let failed_account = Mock::given(method("GET"))
         .and(wiremock::matchers::path("/backend-api/wham/accounts/check"))
         .respond_with(ResponseTemplate::new(/*s*/ 503))
         .with_priority(/*p*/ 1)
-        .expect(/*r*/ 1)
-        .up_to_n_times(/*n*/ 1)
-        .mount(&http)
+        .expect(1_u64..=2_u64)
+        .mount_as_scoped(&http)
         .await;
     let mut view = AnalyticsView::new(crate::keymap::RuntimeKeymap::defaults().list);
     view.open(
@@ -204,15 +205,16 @@ async fn account_lookup_failure_recovers_on_refresh_with_the_server_plan() {
     );
     crate::analytics::test_support::settle(&mut view).await;
     assert!(matches!(view.account, Load::Error(_)));
-    assert_eq!(
-        http.received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .map(|request| request.url.path())
-            .collect::<Vec<_>>(),
-        ["/backend-api/wham/accounts/check"]
-    );
+    let failed_requests = http.received_requests().await.unwrap();
+    assert!((1..=2).contains(&failed_requests.len()));
+    for request in &failed_requests {
+        assert_eq!(request.url.path(), "/backend-api/wham/accounts/check");
+        assert_eq!(
+            request.headers.get("chatgpt-account-id").unwrap(),
+            "account-a"
+        );
+    }
+    drop(failed_account);
     Mock::given(method("GET"))
         .and(wiremock::matchers::path("/backend-api/wham/accounts/check"))
         .and(header("chatgpt-account-id", "account-a"))

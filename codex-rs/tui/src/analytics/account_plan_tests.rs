@@ -114,29 +114,54 @@ async fn account_plan_lookup_recovers_from_unauthorized() {
 
 #[tokio::test]
 async fn failed_plan_discovery_can_retry_without_using_token_plan() {
-    for response in [
-        ResponseTemplate::new(/*s*/ 503),
-        ResponseTemplate::new(/*s*/ 200).set_body_string("invalid account response"),
-        ResponseTemplate::new(/*s*/ 200).set_body_json(json!({"accounts": [{"id": "account-a"}]})),
-        ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
-            "accounts": [{"id": "other-account", "plan_type": "enterprise"}]
-        })),
+    for (response, attempts) in [
+        (ResponseTemplate::new(/*s*/ 503), 1_u64..=2_u64),
+        (
+            ResponseTemplate::new(/*s*/ 200).set_body_string("invalid account response"),
+            1_u64..=1_u64,
+        ),
+        (
+            ResponseTemplate::new(/*s*/ 200)
+                .set_body_json(json!({"accounts": [{"id": "account-a"}]})),
+            1_u64..=1_u64,
+        ),
+        (
+            ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
+                "accounts": [{"id": "other-account", "plan_type": "enterprise"}]
+            })),
+            1_u64..=1_u64,
+        ),
     ] {
         let server = MockServer::start().await;
         let (_home, client) = live(&server, "plus").await;
-        Mock::given(method("GET"))
+        // A 503 may be retried through the system-proxy fallback before this
+        // lookup fails. Keep the failure active until the explicit retry.
+        let failed = Mock::given(method("GET"))
             .and(path("/backend-api/wham/accounts/check"))
             .respond_with(response)
             .with_priority(/*p*/ 1)
-            .expect(/*r*/ 1)
-            .up_to_n_times(/*n*/ 1)
-            .mount(&server)
+            .expect(attempts)
+            .mount_as_scoped(&server)
             .await;
         assert_eq!(
             client.session().await.err().unwrap(),
             "Couldn't load account plan. Press R to retry Analytics."
         );
-        assert_eq!(client.session().await.unwrap().kind, AccountKind::Consumer);
+        drop(failed);
+        Mock::given(method("GET"))
+            .and(path("/backend-api/wham/accounts/check"))
+            .and(header("chatgpt-account-id", "account-a"))
+            .respond_with(ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
+                "accounts": [{"id": "account-a", "plan_type": "enterprise"}]
+            })))
+            .with_priority(/*p*/ 1)
+            .expect(/*r*/ 1)
+            .mount(&server)
+            .await;
+        assert_eq!(
+            client.session().await.unwrap().kind,
+            AccountKind::Enterprise
+        );
         server.verify().await;
     }
 }

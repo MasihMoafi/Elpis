@@ -421,8 +421,22 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Real runtime evals and failing controls, without outside network
+        id: runtime_evals
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
         run: sudo --preserve-env=PATH unshare -n sh -c 'ip link set lo up; bash scripts/release-runtime-evals.sh "$PWD/codex-rs/target/release/elpis"'
+      - name: Preserve synthetic pruning sessions for terminal interaction review
+        if: steps.runtime_evals.outcome == 'success'
+        run: |
+          find /tmp -maxdepth 1 -type d -name 'elpis-prune-runtime-*' -printf '%f\0' |
+            sudo tar -C /tmp --null -T - -czf "$RUNNER_TEMP/smart-prune-fixtures.tar.gz"
+          sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/smart-prune-fixtures.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.runtime_evals.outcome == 'success'
+        with:
+          name: smart-prune-interaction-fixtures
+          path: ${{ runner.temp }}/smart-prune-fixtures.tar.gz
+          if-no-files-found: error
+          retention-days: 7
       - name: Clean offline installation
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
         run: bash tests/install/clean_linux.sh codex-rs/target/release

@@ -3,8 +3,9 @@
 //! It edits [`TextArea`] and attachments, routes popup keys, makes completed slash commands atomic,
 //! and handles Enter/newlines. It shows Luna Reserve's yellow arrow and detects unbracketed paste
 //! bursts, especially on Windows. Paste timing uses Tokio's clock so asynchronous flush deadlines
-//! and input classification share a clock, including in paused-time tests. Copy shortcuts and right
-//! clicks preserve selected draft text.
+//! and input classification share a clock, including in paused-time tests. Ctrl+A and Shift with
+//! movement keys select draft text; configured editor bindings take precedence. Keyboard and mouse
+//! selections share copy and replacement behavior, and copying preserves the draft.
 //! When enabled, fullscreen right-click paste requires an editable composer without a selection,
 //! search, or blocking view. The app reads clipboard text asynchronously and delivers a normal
 //! paste only while the same thread, draft, and cursor remain eligible. Intervening input or focus
