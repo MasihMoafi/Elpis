@@ -16,7 +16,7 @@ function fixture() {
         error?: string;
       }
     >(),
-    inputs: (string | { type: string; modifiers: string[]; x?: number; y?: number })[] = [],
+    inputs: (string | { type: string; modifiers: string[]; x?: number | undefined; y?: number | undefined })[] = [],
     scripts: { world: number; source: { code: string }[] }[] = [];
   let selected: string | undefined,
     count = 0;
@@ -42,7 +42,7 @@ function fixture() {
       debugger: {
         isAttached: () => true,
         attach() {},
-        sendCommand: async (method: string, params: { type: string; modifiers?: number; x?: number; y?: number }) => {
+        sendCommand: async (method: string, params: { type: string; modifiers?: number; x?: number | undefined; y?: number | undefined }) => {
           if (method === "Input.dispatchMouseEvent")
             inputs.push({
               type: ({ mouseMoved: "mouseMove", mousePressed: "mouseDown", mouseReleased: "mouseUp" } as Record<

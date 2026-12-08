@@ -264,7 +264,7 @@ function createBrowserAgentImpl({
       if (!details || modifiers.some(value => !value))
         throw Error("Unsupported key. Use a key name or chord such as Control+A.");
       const mask = modifiers.reduce(
-        (value, modifier) => value + ({ alt: 1, control: 2, meta: 4, shift: 8 } as Record<string, number>)[modifier!],
+        (value, modifier) => value + (({ alt: 1, control: 2, meta: 4, shift: 8 } as Record<string, number>)[modifier!] ?? 0),
         0,
       );
       const event = {
