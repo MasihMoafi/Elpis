@@ -698,7 +698,7 @@ async fn running_thread_resume_installs_additive_mcp_server_for_second_client() 
         .structured_content
         .expect("echo tool structured content");
     assert_eq!(structured_content["echoed"], json!("live resume"));
-    assert_eq!(structured_content["threadId"], json!(thread_id));
+    assert_eq!(structured_content["threadId"], json!(thread_id.clone()));
 
     send_request(
         &mut external,
