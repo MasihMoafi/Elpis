@@ -182,7 +182,6 @@ fn test_client(base_url: &str, path_style: PathStyle) -> Client {
         user_agent: None,
         chatgpt_account_id: None,
         chatgpt_account_is_fedramp: false,
-        account_routing_override: None,
         path_style,
     }
 }

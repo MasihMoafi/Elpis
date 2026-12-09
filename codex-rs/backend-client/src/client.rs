@@ -164,7 +164,6 @@ pub struct Client {
     user_agent: Option<HeaderValue>,
     chatgpt_account_id: Option<String>,
     chatgpt_account_is_fedramp: bool,
-    account_routing_override: Option<String>,
     path_style: PathStyle,
 }
 
@@ -212,16 +211,11 @@ impl Client {
         while base_url.ends_with('/') {
             base_url.pop();
         }
-        if base_url.starts_with("https://chatgpt.com")
-            || base_url.starts_with("https://chat.openai.com")
+        if (base_url.starts_with("https://chatgpt.com")
+            || base_url.starts_with("https://chat.openai.com"))
+            && !base_url.contains("/backend-api")
         {
-            // Account endpoints live directly under /backend-api. A model-route override such as
-            // /backend-api/codex/responses is not a base for them and otherwise produces a 404.
-            if let Ok(url) = url::Url::parse(&base_url) {
-                base_url = format!("{}/backend-api", url.origin().ascii_serialization());
-            } else if !base_url.contains("/backend-api") {
-                base_url = format!("{base_url}/backend-api");
-            }
+            base_url = format!("{base_url}/backend-api");
         }
         let path_style = PathStyle::from_base_url(&base_url);
         Self {
@@ -231,7 +225,6 @@ impl Client {
             user_agent: None,
             chatgpt_account_id: None,
             chatgpt_account_is_fedramp: false,
-            account_routing_override: None,
             path_style,
         }
     }
@@ -268,11 +261,6 @@ impl Client {
         self
     }
 
-    pub fn with_account_routing_override(mut self, routing: impl Into<String>) -> Self {
-        self.account_routing_override = Some(routing.into());
-        self
-    }
-
     pub fn with_path_style(mut self, style: PathStyle) -> Self {
         self.path_style = style;
         self
@@ -296,14 +284,6 @@ impl Client {
             && let Ok(name) = HeaderName::from_bytes(b"X-OpenAI-Fedramp")
         {
             h.insert(name, HeaderValue::from_static("true"));
-        }
-        if let Some(routing) = &self.account_routing_override
-            && routing != "NO_CONSTRAINT"
-            && let Ok(name) =
-                HeaderName::from_bytes(codex_model_provider::ACCOUNT_ROUTING_HEADER.as_bytes())
-            && let Ok(value) = HeaderValue::from_str(routing)
-        {
-            h.insert(name, value);
         }
         h
     }
@@ -1153,54 +1133,6 @@ mod tests {
     }
 
     #[test]
-    fn canonical_chatgpt_base_urls_are_normalized_to_the_account_api_root() {
-        for (input, expected) in [
-            ("https://chatgpt.com", "https://chatgpt.com/backend-api"),
-            (
-                "https://chatgpt.com/backend-api/",
-                "https://chatgpt.com/backend-api",
-            ),
-            (
-                "https://chatgpt.com/backend-api/codex/responses",
-                "https://chatgpt.com/backend-api",
-            ),
-            (
-                "https://chat.openai.com/backend-api/codex",
-                "https://chat.openai.com/backend-api",
-            ),
-        ] {
-            let client = Client::new(
-                input,
-                HttpClientFactory::new(codex_http_client::OutboundProxyPolicy::ReqwestDefault),
-            );
-            assert_eq!(client.base_url, expected);
-            assert_eq!(client.path_style, PathStyle::ChatGptApi);
-        }
-    }
-
-    #[test]
-    fn account_routing_override_uses_the_workspace_header() {
-        let routed = test_client("https://chatgpt.com/backend-api", PathStyle::ChatGptApi)
-            .with_account_routing_override("us_cr");
-        assert_eq!(
-            routed
-                .headers()
-                .get(codex_model_provider::ACCOUNT_ROUTING_HEADER)
-                .and_then(|value| value.to_str().ok()),
-            Some("us_cr")
-        );
-
-        let unrestricted = test_client("https://chatgpt.com/backend-api", PathStyle::ChatGptApi)
-            .with_account_routing_override("NO_CONSTRAINT");
-        assert!(
-            unrestricted
-                .headers()
-                .get(codex_model_provider::ACCOUNT_ROUTING_HEADER)
-                .is_none()
-        );
-    }
-
-    #[test]
     fn add_credits_nudge_email_uses_expected_paths_and_bodies() {
         let codex_client = test_client("https://example.test", PathStyle::CodexApi);
         assert_eq!(
@@ -1355,7 +1287,6 @@ mod tests {
             user_agent: None,
             chatgpt_account_id: None,
             chatgpt_account_is_fedramp: false,
-            account_routing_override: None,
             path_style,
         }
     }
