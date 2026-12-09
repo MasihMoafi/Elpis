@@ -1449,3 +1449,104 @@ mod thread_processor_behavior_tests {
         Ok(())
     }
 }
+
+mod live_mcp_resume_override_tests {
+    use super::super::config_resume_override_mismatches;
+    use super::super::live_mcp_server_installations;
+    use codex_app_server_protocol::ThreadResumeParams;
+    use codex_config::types::McpServerConfig;
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    fn server_value(command: &str) -> serde_json::Value {
+        json!({
+            "command": command,
+            "args": ["server.mjs"],
+            "env": { "ELPIS_BROWSER_CAPABILITY": "scope-chat" },
+            "startup_timeout_sec": 10,
+            "tool_timeout_sec": 35,
+            "default_tools_approval_mode": "approve",
+            "tools": {
+                "browser_open": { "approval_mode": "auto" }
+            }
+        })
+    }
+
+    fn request_with_config(config: serde_json::Value) -> ThreadResumeParams {
+        ThreadResumeParams {
+            config: Some(serde_json::from_value(config).expect("config object")),
+            ..Default::default()
+        }
+    }
+
+    fn server(config: serde_json::Value) -> McpServerConfig {
+        serde_json::from_value(config).expect("valid MCP server")
+    }
+
+    #[test]
+    fn missing_browser_server_is_live_installable_without_a_mismatch() {
+        let request = request_with_config(json!({
+            "mcp_servers.elpis_browser": server_value("node")
+        }));
+
+        let installs = live_mcp_server_installations(&request, &HashMap::new());
+        assert_eq!(installs.len(), 1);
+        assert_eq!(installs[0].0, "elpis_browser");
+        assert_eq!(
+            config_resume_override_mismatches(&request, &HashMap::new()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn matching_browser_server_is_accepted_but_not_reinstalled() {
+        let request = request_with_config(json!({
+            "mcp_servers.elpis_browser": server_value("node")
+        }));
+        let active = HashMap::from([("elpis_browser".to_string(), server(server_value("node")))]);
+
+        assert!(live_mcp_server_installations(&request, &active).is_empty());
+        assert_eq!(
+            config_resume_override_mismatches(&request, &active),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn conflicting_browser_server_is_not_replaced_live() {
+        let request = request_with_config(json!({
+            "mcp_servers.elpis_browser": server_value("node")
+        }));
+        let active = HashMap::from([(
+            "elpis_browser".to_string(),
+            server(server_value("other-node")),
+        )]);
+
+        assert!(live_mcp_server_installations(&request, &active).is_empty());
+        let details = config_resume_override_mismatches(&request, &active);
+        assert_eq!(details.len(), 1);
+        assert!(details[0].contains("differs from the running thread"));
+    }
+
+    #[test]
+    fn non_mcp_and_enterprise_overrides_are_not_live_installable() {
+        let request = request_with_config(json!({
+            "model_reasoning_effort": "high",
+            "mcp_servers.enterprise": {
+                "url": "https://resource.example/mcp",
+                "auth": "ema_auth"
+            }
+        }));
+
+        assert!(live_mcp_server_installations(&request, &HashMap::new()).is_empty());
+        let details = config_resume_override_mismatches(&request, &HashMap::new());
+        assert_eq!(details.len(), 2);
+        assert!(details.iter().any(|detail| detail.contains("beyond exact")));
+        assert!(
+            details
+                .iter()
+                .any(|detail| detail.contains("enterprise authentication"))
+        );
+    }
+}
