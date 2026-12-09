@@ -7,6 +7,44 @@ const RATE_LIMIT_RESET_REQUEST_TIMEOUT_ENV_VAR: &str =
     "CODEX_TEST_RATE_LIMIT_RESET_REQUEST_TIMEOUT_MS";
 
 impl AccountRequestProcessor {
+    /// Account endpoints belong to the selected ChatGPT workspace's backend, just like model
+    /// requests. Using only the configured bootstrap host misses workspaces routed elsewhere.
+    pub(super) async fn account_backend_client(
+        &self,
+        auth: &CodexAuth,
+        http_client_factory: codex_http_client::HttpClientFactory,
+    ) -> Result<BackendClient, JSONRPCErrorError> {
+        let config = self.load_latest_config().await;
+        let mut base_url = config.chatgpt_base_url.clone();
+        let mut routing_override = None;
+        if auth.is_chatgpt_auth() {
+            let routing = self
+                .auth_manager
+                .workspace_routing(
+                    auth,
+                    codex_login::WorkspaceRoutingRequest {
+                        provider_base_url: config.chatgpt_base_url.clone(),
+                        chatgpt_base_url: config.chatgpt_base_url.clone(),
+                        previously_routed: false,
+                        session: None,
+                    },
+                )
+                .await
+                .map_err(|err| {
+                    internal_error(format!("workspace routing discovery failed: {err}"))
+                })?;
+            if let Some(routing) = routing {
+                base_url = routed_chatgpt_base_url(&base_url, &routing.backend_origin)?;
+                routing_override = Some(routing.account_routing_override);
+            }
+        }
+        let client = BackendClient::from_auth(base_url, auth, http_client_factory);
+        Ok(match routing_override.as_deref() {
+            Some(routing) => client.with_account_routing_override(routing),
+            None => client,
+        })
+    }
+
     pub(super) async fn detailed_rate_limit_reset_credits(
         client: &BackendClient,
     ) -> Option<RateLimitResetCreditsSummary> {
@@ -111,12 +149,26 @@ impl AccountRequestProcessor {
             ));
         }
 
-        Ok(BackendClient::from_auth(
-            self.config.chatgpt_base_url.clone(),
-            &auth,
-            http_client_factory,
-        ))
+        self.account_backend_client(&auth, http_client_factory)
+            .await
     }
+}
+
+fn routed_chatgpt_base_url(
+    base_url: &str,
+    backend_origin: &str,
+) -> Result<String, JSONRPCErrorError> {
+    let mut url = url::Url::parse(base_url)
+        .map_err(|err| internal_error(format!("invalid ChatGPT backend URL: {err}")))?;
+    let backend = url::Url::parse(backend_origin)
+        .map_err(|err| internal_error(format!("invalid workspace backend origin: {err}")))?;
+    url.set_scheme(backend.scheme())
+        .map_err(|()| internal_error("invalid workspace backend scheme"))?;
+    url.set_host(backend.host_str())
+        .map_err(|()| internal_error("invalid workspace backend host"))?;
+    url.set_port(backend.port())
+        .map_err(|()| internal_error("invalid workspace backend port"))?;
+    Ok(url.into())
 }
 
 fn rate_limit_reset_credits_from_backend(
@@ -170,4 +222,29 @@ fn rate_limit_reset_credit_timestamp(timestamp: &str) -> Result<i64, String> {
     DateTime::parse_from_rfc3339(timestamp)
         .map(|timestamp| timestamp.timestamp())
         .map_err(|err| format!("failed to parse timestamp `{timestamp}`: {err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_routing_changes_only_the_chatgpt_backend_origin() {
+        assert_eq!(
+            routed_chatgpt_base_url(
+                "https://chatgpt.com/backend-api/codex/responses",
+                "https://gov.chatgpt.com",
+            )
+            .unwrap(),
+            "https://gov.chatgpt.com/backend-api/codex/responses"
+        );
+        assert_eq!(
+            routed_chatgpt_base_url(
+                "https://chatgpt.com/backend-api/",
+                "https://workspace.example:8443",
+            )
+            .unwrap(),
+            "https://workspace.example:8443/backend-api/"
+        );
+    }
 }

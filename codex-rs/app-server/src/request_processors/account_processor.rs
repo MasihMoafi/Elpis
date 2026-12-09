@@ -1205,11 +1205,9 @@ impl AccountRequestProcessor {
             ));
         }
 
-        let client = BackendClient::from_auth(
-            self.config.chatgpt_base_url.clone(),
-            &auth,
-            http_client_factory,
-        );
+        let client = self
+            .account_backend_client(&auth, http_client_factory)
+            .await?;
 
         let usage_request = async {
             if params.supports_luna_reserve
