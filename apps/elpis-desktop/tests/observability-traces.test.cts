@@ -106,7 +106,8 @@ test('Traces polls only active runs, keeps good data beside a later read error, 
     const view = page.getByRole('region', { name: 'Workflow traces' });
     await view.getByText('Now: Editing exporter', { exact: true }).waitFor();
     const firstReads = reads;
-    await page.clock.tick(4_200);
+    await page.clock.runFor(4_200);
+    for (const deadline = Date.now() + 1_000; reads === firstReads && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 25));
     assert.ok(reads > firstReads, 'an active trace polls');
     fail = true;
     await view.getByRole('button', { name: 'Refresh traces' }).click();
