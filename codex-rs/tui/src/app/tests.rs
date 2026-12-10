@@ -2823,7 +2823,7 @@ fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -
 }
 
 #[test]
-fn attach_live_thread_for_selection_rejects_empty_non_ephemeral_fallback_threads() -> Result<()> {
+fn attach_live_thread_for_selection_accepts_empty_non_ephemeral_threads_as_live() -> Result<()> {
     const WORKER_THREADS: usize = 1;
     const TEST_STACK_SIZE_BYTES: usize = 8 * 1024 * 1024;
 
@@ -2849,16 +2849,15 @@ fn attach_live_thread_for_selection_rejects_empty_non_ephemeral_fallback_threads
             /*is_closed*/ false,
         );
 
-        let err = app
+        let live_attached = app
             .attach_live_thread_for_selection(&mut app_server, thread_id)
-            .await
-            .expect_err("empty fallback should not attach as a blank replay-only thread");
+            .await?;
 
+        assert!(live_attached);
         assert_eq!(
-            err.to_string(),
-            format!("Agent thread {thread_id} is not yet available for replay or live attach.")
+            app.thread_event_channels[&thread_id].attachment(),
+            ThreadEventAttachment::Live
         );
-        assert!(!app.thread_event_channels.contains_key(&thread_id));
         Ok(())
     })
 }
