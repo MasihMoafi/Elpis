@@ -34,7 +34,7 @@ function StepMark({ state }: { state: TraceCheckpointState }) {
   }[state];
   return (
     <span className="trace-step-mark" aria-hidden="true">
-      <Icon size={13} strokeWidth={2.4} />
+      <Icon size={16} strokeWidth={2.2} />
     </span>
   );
 }
