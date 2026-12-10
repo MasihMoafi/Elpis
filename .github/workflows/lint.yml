@@ -12,7 +12,7 @@ jobs:
     name: workflows (actionlint)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: actionlint
         env:
           SHELLCHECK_OPTS: -S warning
@@ -33,7 +33,7 @@ jobs:
     name: scripts and website
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '26.1.0'
@@ -72,7 +72,7 @@ jobs:
       run:
         working-directory: apps/elpis-desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '26.1.0'
@@ -104,7 +104,7 @@ jobs:
       run:
         working-directory: apps/elpis-desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '26.1.0'
@@ -113,7 +113,7 @@ jobs:
     name: rust format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: cargo fmt --check
         working-directory: codex-rs
         run: cargo fmt --check

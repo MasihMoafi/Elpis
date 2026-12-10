@@ -42,7 +42,7 @@ jobs:
       CODEX_SKIP_BWRAP_BUILD: '1'
       CARGO_BUILD_JOBS: '2'
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install Rust and system dependencies
         run: |
           sudo apt-get update
@@ -98,7 +98,7 @@ jobs:
       CARGO_PROFILE_RELEASE_DEBUG: 'none'
       CARGO_PROFILE_RELEASE_STRIP: 'symbols'
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 50
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -170,7 +170,7 @@ jobs:
       CARGO_PROFILE_RELEASE_DEBUG: 'none'
       CARGO_PROFILE_RELEASE_STRIP: 'symbols'
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 50
       - uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
@@ -511,7 +511,7 @@ jobs:
       CARGO_INCREMENTAL: '0'
       RUST_TEST_THREADS: '1'
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 50
       - uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
@@ -690,7 +690,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: elpis-linux-x86_64
