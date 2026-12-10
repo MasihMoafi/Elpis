@@ -141,7 +141,7 @@ function resultSummary(result: unknown) {
   return summaryString(text(object.summary) ?? text(object.answer) ?? text(object.output) ?? text(object.result));
 }
 
-function resultEvidence(task: TraceTask, result: unknown): TraceEvidence[] {
+function resultEvidence(task: TraceTask, result: unknown, label = "Claimed result"): TraceEvidence[] {
   const object = resultObject(result);
   const evidence: TraceEvidence[] = [];
   const summary = resultSummary(result);
@@ -150,7 +150,7 @@ function resultEvidence(task: TraceTask, result: unknown): TraceEvidence[] {
   if (summary || file)
     evidence.push({
       kind: "result",
-      label: "Claimed result",
+      label,
       ...(summary ? { detail: clip(summary) } : {}),
       ...(file ? { path: file } : {}),
       ...(threadId ? { threadId } : {}),
@@ -244,7 +244,7 @@ function lane(task: TraceTask, checks: TraceTask[]): TraceLane {
   const criteriaEvidence: TraceEvidence[] = acceptanceCriteria.slice(0, 4).map(item => ({ kind: "proof", label: "Acceptance evidence", detail: clip(item, 240) }));
   if (instruction)
     criteriaEvidence.unshift({ kind: "brief", label: "Assignment", detail: clip(instruction, 300), ...(threadId ? { threadId } : {}) });
-  const checkEvidence = checks.flatMap(item => [...resultEvidence(item, item.result), ...failureEvidence(item)]).slice(0, 6);
+  const checkEvidence = checks.flatMap(item => [...resultEvidence(item, item.result, "Verifier result"), ...failureEvidence(item)]).slice(0, 6);
   const skippedCheck = task.unchecked === true
     ? "No independent check was requested; the person judges this result."
     : "No independent check was recorded.";
@@ -310,8 +310,9 @@ function decision(record: TraceRecord): TraceRun["latestDecision"] {
   const readable = decisions
     .map(item => resultObject(item))
     .filter((item): item is Record<string, unknown> => Boolean(item))
+    .filter(item => text(item.decision) !== "invalid")
     .map((item, index) => {
-      const reasons = strings(item.reasons);
+      const reasons = [text(item.reasons), ...strings(item.reasons)].filter((reason): reason is string => Boolean(reason));
       const summary = text(item.summary) ?? [text(item.decision), ...reasons].filter(Boolean).join(": ");
       return { at: number(item.at) ?? index, ...(number(item.at) !== undefined ? { exactAt: number(item.at) } : {}), summary };
     })
@@ -321,7 +322,7 @@ function decision(record: TraceRecord): TraceRun["latestDecision"] {
     ? {
         ...(latest.exactAt !== undefined ? { at: latest.exactAt } : {}),
         summary: clip(latest.summary!, 260),
-        count: decisions.length,
+        count: readable.length,
       }
     : undefined;
 }

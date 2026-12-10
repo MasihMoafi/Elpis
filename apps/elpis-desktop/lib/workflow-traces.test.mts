@@ -64,6 +64,7 @@ test("a checked writer becomes one lane with brief and work done, a claimed resu
   assert.equal(lane.checkpoints[2]!.evidence[0]!.detail, "Export fixed; focused regression test passes.");
   assert.equal(lane.checkpoints[2]!.evidence[0]!.path, "reports/export-fix.md");
   assert.equal(lane.checkpoints[3]!.summary, "Passed: empty rows and import regression checks.");
+  assert.equal(lane.checkpoints[3]!.evidence[0]!.label, "Verifier result");
   assert.deepEqual(trace.indicators, {
     lanes: 1,
     done: 1,
@@ -164,6 +165,31 @@ test("native work-graph tasks use dependencies, report fields and evidence, and 
   assert.equal(trace.indicators.verified, 0, "missing verification must not count as quality evidence");
 });
 
+test("Mother's fallback decision keeps its stored reason and invalid replan answers stay out of the roadmap", () => {
+  const trace = soleTrace([
+    run([writer()], {
+      status: "failed",
+      mother: {
+        decisions: [
+          { at: 1_100, kind: "replan", decision: "invalid", summary: "Ignored her answer — her answer was not JSON" },
+          {
+            at: 1_200,
+            taskId: "writer",
+            decision: "stop",
+            reasons: "Mother agent could not give a valid recovery decision. Choose a model and resume the failed nodes.",
+          },
+          { at: 1_300, kind: "replan", decision: "invalid", summary: "Ignored her answer — her answer was not JSON" },
+        ],
+      },
+    }),
+  ]);
+  assert.equal(
+    trace.latestDecision?.summary,
+    "stop: Mother agent could not give a valid recovery decision. Choose a model and resume the failed nodes.",
+  );
+  assert.equal(trace.latestDecision?.count, 1);
+});
+
 test("Mother cancellation is skipped work and her latest decision is one concise course correction", () => {
   const cancelled = writer({
     status: "cancelled",
@@ -176,7 +202,7 @@ test("Mother cancellation is skipped work and her latest decision is one concise
       status: "succeeded",
       mother: {
         decisions: [
-          { at: 1_100, decision: "retry", reasons: ["first route failed"] },
+          { at: 1_100, decision: "retry", reasons: "first route failed" },
           { at: 1_900, kind: "replan", summary: "Cancelled the duplicate writer and kept the narrower patch." },
         ],
       },
