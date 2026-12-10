@@ -1840,3 +1840,25 @@ async fn smart_prune_report_closes_to_draft_with_escape_or_mouse() -> Result<()>
     server.shutdown().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn diff_result_closes_with_escape_and_the_existing_pager_key() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    for key in [KeyCode::Esc, KeyCode::Char('q')] {
+        let cwd = app.chat_widget.config_ref().cwd.to_path_buf();
+        app.handle_event(
+            &mut tui,
+            &mut server,
+            AppEvent::DiffResult(cwd, "+example".into()),
+        )
+        .await?;
+        assert!(matches!(app.overlay, Some(Overlay::Static(_))));
+        app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(key.into()))
+            .await?;
+        assert!(app.overlay.is_none());
+    }
+    server.shutdown().await?;
+    Ok(())
+}
