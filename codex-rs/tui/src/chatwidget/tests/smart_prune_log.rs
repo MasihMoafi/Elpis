@@ -219,10 +219,11 @@ async fn smart_prune_log_list_and_open_record_snapshots() {
             })
             .expect("Enter opens an attempt");
         assert_eq!(opened.attempt_id, "attempt-1");
-        let crate::pager_overlay::Overlay::Transcript(mut pager) =
+        let crate::pager_overlay::Overlay::PruneReport(mut pager) =
             super::super::smart_prune_log::record_overlay(
                 &opened,
                 opened.items.iter().map(PruneLogItem::diff).collect(),
+                std::path::PathBuf::new(),
                 &crate::keymap::RuntimeKeymap::defaults().pager,
                 /*copy_on_select*/ false,
                 crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED,
@@ -517,10 +518,11 @@ fn smart_prune_record_opens_at_the_start_of_a_long_original() {
         "repeated line\n".repeat(120)
     );
     for width in [80, 120] {
-        let crate::pager_overlay::Overlay::Transcript(mut pager) =
+        let crate::pager_overlay::Overlay::PruneReport(mut pager) =
             super::super::smart_prune_log::record_overlay(
                 &evidence,
                 evidence.items.iter().map(PruneLogItem::diff).collect(),
+                std::path::PathBuf::new(),
                 &crate::keymap::RuntimeKeymap::defaults().pager,
                 /*copy_on_select*/ false,
                 crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED,

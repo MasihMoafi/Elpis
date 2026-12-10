@@ -70,10 +70,12 @@ impl App {
         key_event: KeyEvent,
     ) -> Option<KeyEvent> {
         self.transcript_view.set_keymap_bindings(&self.keymap);
-        if let Some(Overlay::Transcript(overlay)) = &mut self.overlay {
+        if let Some(Overlay::Transcript(overlay) | Overlay::PruneReport(overlay)) =
+            &mut self.overlay
+        {
             overlay.set_keymap_bindings(&self.keymap);
         }
-        if matches!(&self.overlay, Some(Overlay::Transcript(overlay)) if overlay.owns_interaction_key(key_event))
+        if matches!(&self.overlay, Some(Overlay::Transcript(overlay) | Overlay::PruneReport(overlay)) if overlay.owns_interaction_key(key_event))
             || (tui.is_owned_screen()
                 && self.overlay.is_none()
                 && self.chat_widget.no_modal_or_popup_active()
@@ -187,7 +189,9 @@ impl App {
     }
 
     fn set_key_chord_hint_override(&mut self, items: Option<Vec<(String, String)>>) {
-        if let Some(Overlay::Transcript(overlay)) = &mut self.overlay {
+        if let Some(Overlay::Transcript(overlay) | Overlay::PruneReport(overlay)) =
+            &mut self.overlay
+        {
             overlay.key_chord_hint = items.clone();
         }
         self.agents_overview
@@ -562,7 +566,10 @@ impl App {
                 .thread_id()
                 .is_some_and(|thread_id| app_server.has_older_history(thread_id));
             self.open_transcript_overlay(tui);
-            if find_transcript && let Some(Overlay::Transcript(overlay)) = &mut self.overlay {
+            if find_transcript
+                && let Some(Overlay::Transcript(overlay) | Overlay::PruneReport(overlay)) =
+                    &mut self.overlay
+            {
                 overlay.set_keymap_bindings(&self.keymap);
                 overlay.begin_search();
             }

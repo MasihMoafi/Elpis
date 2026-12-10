@@ -923,9 +923,10 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
         let transcript_owns_input = match (&event, &self.overlay) {
-            (TuiEvent::Key(key), Some(Overlay::Transcript(overlay))) => {
-                overlay.owns_interaction_key(*key)
-            }
+            (
+                TuiEvent::Key(key),
+                Some(Overlay::Transcript(overlay) | Overlay::PruneReport(overlay)),
+            ) => overlay.owns_interaction_key(*key),
             (TuiEvent::Key(key), None) => {
                 tui.is_owned_screen()
                     && self.chat_widget.no_modal_or_popup_active()
@@ -1053,7 +1054,10 @@ impl App {
         }
         if self.reconnect.offline
             && !self.chat_widget.keymap_contexts().is_warnings()
-            && !matches!(&self.overlay, Some(Overlay::Transcript(_)))
+            && !matches!(
+                &self.overlay,
+                Some(Overlay::Transcript(_) | Overlay::PruneReport(_))
+            )
             && let TuiEvent::Key(key) = &event
             && !(self.overlay.is_none()
                 && self.chat_widget.no_modal_or_popup_active()

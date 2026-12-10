@@ -408,3 +408,45 @@ fn paused_header_reservation_survives_copy_until_scroll_or_resize() {
         assert_eq!(view.area.y, 1);
     }
 }
+
+#[test]
+fn pinned_prompt_and_last_message_clicks_reach_distinct_user_turns() {
+    let cells = vec![
+        user("Earlier question"),
+        cell(&"older reply\n".repeat(25)),
+        user("My latest question"),
+        cell(&"new reply\n".repeat(25)),
+    ];
+    let mut view = TranscriptView::default();
+    let area = ratatui::layout::Rect::new(0, 0, 80, 7);
+    let mut buffer = ratatui::buffer::Buffer::empty(area);
+    let click = |view: &mut TranscriptView, column, row| {
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            view.handle_mouse(
+                MouseEvent {
+                    kind,
+                    column,
+                    row,
+                    modifiers: KeyModifiers::NONE,
+                },
+                &cells,
+            );
+        }
+    };
+    view.jump_to_entry(&cells, 1);
+    render(&mut view, &cells, 80, 6);
+    click(&mut view, 4, 0);
+    render(&mut view, &cells, 80, 6);
+    assert_eq!(view.visible.first().unwrap().index, 0);
+    view.render_follow_control(Some(ratatui::layout::Rect::new(0, 6, 80, 1)), &mut buffer);
+    let row: String = (0..80).map(|x| buffer[(x, 6)].symbol()).collect();
+    let (before, _) = row.split_once("My last message").unwrap();
+    let column = before.chars().count() as u16;
+    click(&mut view, column, 6);
+    render(&mut view, &cells, 80, 6);
+    assert_eq!(view.visible.first().unwrap().index, 2);
+    assert!(!view.is_following());
+}

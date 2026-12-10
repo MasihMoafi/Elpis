@@ -273,7 +273,7 @@ impl TranscriptView {
             return Some(ViewAction::Changed);
         }
         if mode == MouseMode::Interactive
-            && let Some(action) = self.handle_follow_control_mouse(event)
+            && let Some(action) = self.handle_follow_control_mouse(event, cells)
         {
             return Some(action);
         }
@@ -358,6 +358,23 @@ impl TranscriptView {
             MouseEventKind::Up(MouseButton::Left) if dragging => {
                 // Open only a stationary click. Dragging back to the origin is still selection,
                 // and wheel scrolling clears the pointer even when it cannot move the viewport.
+                let point = ScreenPosition::new(event.column, event.row);
+                if let Some(selection) = &self.selection
+                    && selection.pressed_prompt
+                    && !selection.moved
+                    && event.modifiers.is_empty()
+                    && selection.pointer == Some(point)
+                    && self.pinned_prompt.as_ref().is_some_and(|header| {
+                        header.area.contains(point) && header.key == selection.start.key
+                    })
+                {
+                    let key = selection.start.key;
+                    self.end_selection(cells);
+                    if let Some(index) = cells.iter().position(|cell| EntryKey::cell(cell) == key) {
+                        self.jump_to_entry(cells, index);
+                    }
+                    return Some(ViewAction::Changed);
+                }
                 let link = if mode == MouseMode::Interactive {
                     self.selection.as_mut().and_then(|selection| {
                         (inside
@@ -534,6 +551,14 @@ impl TranscriptView {
             .flatten();
         self.begin_selection(cells, event.column, event.row, clicks);
         if let Some(selection) = &mut self.selection {
+            selection.pressed_prompt = mode == MouseMode::Interactive
+                && clicks == 1
+                && event.modifiers.is_empty()
+                && self.pinned_prompt.as_ref().is_some_and(|header| {
+                    header
+                        .area
+                        .contains(ScreenPosition::new(event.column, event.row))
+                });
             selection.pressed_link = link;
         }
         Some(ViewAction::Changed)

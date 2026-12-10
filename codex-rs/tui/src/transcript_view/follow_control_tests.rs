@@ -320,12 +320,15 @@ fn hidden_control_does_not_consume_clicks_and_drag_out_cancels() {
     ));
     view.render_follow_control(/*area*/ None, &mut buf);
     assert!(
-        view.handle_follow_control_mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: area.x,
-            row: area.y,
-            modifiers: KeyModifiers::NONE,
-        })
+        view.handle_follow_control_mouse(
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: area.x,
+                row: area.y,
+                modifiers: KeyModifiers::NONE,
+            },
+            &cells
+        )
         .is_none()
     );
 }
