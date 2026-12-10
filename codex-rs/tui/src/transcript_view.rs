@@ -311,6 +311,8 @@ impl TranscriptView {
             self.extend_selection(pointer.x, pointer.y);
         }
         self.tail_visible = self.current_tail_is_visible(current_cells);
+        self.follow_control.has_prompt =
+            !self.tail_visible && prompt_header::last_prompt(current_cells).is_some();
         if self.tail_visible {
             self.unseen_activity = false;
         }

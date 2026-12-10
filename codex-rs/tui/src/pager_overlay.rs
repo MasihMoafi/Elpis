@@ -3,6 +3,7 @@
 //! Static content retains its generic pager. Transcript previews share the main conversation
 //! viewport, including its scrolling, selection, search and bounded text layouts.
 
+mod prune_report;
 mod scrolling;
 mod transcript;
 
@@ -52,6 +53,7 @@ pub(crate) fn escape_first_pager_keymap(pager: &PagerKeymap) -> PagerKeymap {
 
 pub(crate) enum Overlay {
     Transcript(TranscriptOverlay),
+    PruneReport(TranscriptOverlay),
     Static(StaticOverlay),
     Analytics(Box<crate::analytics::AnalyticsView>),
 }
@@ -63,12 +65,26 @@ impl Overlay {
         copy_on_select: bool,
         mouse_scroll_speed: f64,
     ) -> Self {
+        Self::Transcript(Self::transcript_pager(
+            cells,
+            keymap,
+            copy_on_select,
+            mouse_scroll_speed,
+        ))
+    }
+
+    pub(crate) fn transcript_pager(
+        cells: Vec<Arc<dyn HistoryCell>>,
+        keymap: PagerKeymap,
+        copy_on_select: bool,
+        mouse_scroll_speed: f64,
+    ) -> TranscriptOverlay {
         let mut overlay = TranscriptOverlay::new(cells, keymap);
         overlay.view.copy_on_select = copy_on_select;
         overlay.view.mouse_scroll_speed = mouse_scroll_speed;
         overlay.view.mouse_wheel_acceleration = true;
         overlay.view.primary_selection = crate::clipboard_copy::primary::available();
-        Self::Transcript(overlay)
+        overlay
     }
 
     pub(crate) fn new_static_with_lines(
@@ -89,13 +105,13 @@ impl Overlay {
 
     pub(crate) fn handle_event(&mut self, tui: &mut tui::Tui, event: TuiEvent) -> Result<()> {
         let input = match self {
-            Overlay::Transcript(_) => tui::OverlayInput::Transcript,
+            Overlay::Transcript(_) | Overlay::PruneReport(_) => tui::OverlayInput::Transcript,
             Overlay::Static(_) => tui::OverlayInput::StaticPager,
             Overlay::Analytics(_) => tui::OverlayInput::Usage,
         };
         tui.set_overlay_input(input)?;
         let result = match self {
-            Overlay::Transcript(o) => o.handle_event(tui, event),
+            Overlay::Transcript(o) | Overlay::PruneReport(o) => o.handle_event(tui, event),
             Overlay::Static(o) => o.handle_event(tui, event),
             Overlay::Analytics(o) => o.handle_event(tui, event),
         };
@@ -108,7 +124,7 @@ impl Overlay {
 
     pub(crate) fn is_done(&self) -> bool {
         match self {
-            Overlay::Transcript(o) => o.is_done(),
+            Overlay::Transcript(o) | Overlay::PruneReport(o) => o.is_done(),
             Overlay::Static(o) => o.is_done(),
             Overlay::Analytics(o) => o.is_done,
         }

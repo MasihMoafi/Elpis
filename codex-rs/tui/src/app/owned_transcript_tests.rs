@@ -1787,3 +1787,56 @@ async fn inline_ctrl_c_copies_keyboard_selection_without_changing_draft() -> Res
     assert_eq!(app.chat_widget.composer_text_with_pending(), "copy me");
     Ok(())
 }
+
+#[tokio::test]
+async fn smart_prune_report_closes_to_draft_with_escape_or_mouse() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    attach_thread(&mut app, ThreadId::new());
+    app.chat_widget
+        .apply_external_edit("unfinished prompt".into());
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    for close_with_mouse in [false, true] {
+        let mut pager = Overlay::transcript_pager(
+            vec![user_cell("Saved tool output")],
+            app.keymap.pager.clone(),
+            false,
+            1.0,
+        );
+        pager.show_collapsible_record(Vec::new(), std::path::PathBuf::new());
+        tui.enter_alt_screen()?;
+        app.overlay = Some(Overlay::PruneReport(pager));
+        app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
+            .await?;
+        let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+        let screen = buffer_text(buffer);
+        assert!(screen.contains("Close [esc]"));
+        assert!(!screen.contains("browse prompts"));
+        if close_with_mouse {
+            let x = (0..buffer.area.width)
+                .find(|&x| buffer[(x, 0)].symbol() == "C")
+                .unwrap();
+            for kind in [Down(Left), Up(Left)] {
+                let mouse = MouseEvent {
+                    column: x,
+                    row: 0,
+                    kind,
+                    modifiers: KeyModifiers::NONE,
+                };
+                app.handle_tui_event(&mut tui, &mut server, TuiEvent::Mouse(mouse))
+                    .await?;
+            }
+        } else {
+            app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::Esc.into()))
+                .await?;
+        }
+        assert!(app.overlay.is_none());
+        assert!(!app.backtrack.overlay_preview_active);
+        assert_eq!(
+            app.chat_widget.composer_text_with_pending(),
+            "unfinished prompt"
+        );
+    }
+    server.shutdown().await?;
+    Ok(())
+}

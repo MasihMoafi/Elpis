@@ -14,7 +14,9 @@ use unicode_width::UnicodeWidthStr;
 pub(super) struct FollowControl {
     area: Option<Rect>,
     pointer: Option<ScreenPosition>,
-    pressed: bool,
+    prompt_area: Option<Rect>,
+    pub(super) has_prompt: bool,
+    pressed: Option<Rect>,
 }
 
 impl TranscriptView {
@@ -27,11 +29,20 @@ impl TranscriptView {
             self.follow_control = FollowControl::default();
             return;
         };
-        let width = label.width() as u16;
+        let prompt_label = " My last message ";
+        let prompt_width = prompt_label.width() as u16;
+        let show_prompt = self.follow_control.has_prompt && area.width >= prompt_width + 5;
+        let label = if show_prompt {
+            self.follow_control_label(area.width - prompt_width - 1)
+                .unwrap_or(label)
+        } else {
+            label
+        };
+        let width = label.width() as u16 + if show_prompt { prompt_width + 1 } else { 0 };
         let target = Rect::new(
             area.x + (area.width - width) / 2,
             area.y,
-            width,
+            label.width() as u16,
             /*height*/ 1,
         );
         let hovered = self
@@ -41,6 +52,21 @@ impl TranscriptView {
         self.follow_control.area = Some(target);
         let style =
             crate::style::user_message_style().fg(crate::style::user_message_accent_color());
+        self.follow_control.prompt_area = show_prompt.then(|| {
+            let rect = Rect::new(target.right() + 1, target.y, prompt_width, 1);
+            let hovered = self
+                .follow_control
+                .pointer
+                .is_some_and(|point| rect.contains(point));
+            Paragraph::new(prompt_label)
+                .style(if hovered {
+                    style.reversed().bold()
+                } else {
+                    style
+                })
+                .render(rect, buf);
+            rect
+        });
         let style = if hovered {
             style.reversed().bold()
         } else {
@@ -80,27 +106,42 @@ impl TranscriptView {
             .find(|label| label.width() <= usize::from(width))
     }
 
-    pub(super) fn handle_follow_control_mouse(&mut self, event: MouseEvent) -> Option<ViewAction> {
+    pub(super) fn handle_follow_control_mouse(
+        &mut self,
+        event: MouseEvent,
+        cells: &[Arc<dyn HistoryCell>],
+    ) -> Option<ViewAction> {
         let control = &mut self.follow_control;
         let area = control.area?;
         let point = ScreenPosition::new(event.column, event.row);
-        let was_hovered = control.pointer.is_some_and(|point| area.contains(point));
-        let inside = area.contains(point);
+        let target = |point| {
+            [Some(area), control.prompt_area]
+                .into_iter()
+                .flatten()
+                .find(|rect| rect.contains(point))
+        };
+        let was_hovered = control.pointer.and_then(target);
+        let hovered = target(point);
         control.pointer = Some(point);
         match event.kind {
-            MouseEventKind::Down(MouseButton::Left) if inside => {
-                control.pressed = true;
+            MouseEventKind::Down(MouseButton::Left) if hovered.is_some() => {
+                control.pressed = hovered;
                 Some(ViewAction::Changed)
             }
-            MouseEventKind::Up(MouseButton::Left) if control.pressed => {
-                control.pressed = false;
-                if inside {
-                    self.jump_to_latest();
+            MouseEventKind::Up(MouseButton::Left) if control.pressed.is_some() => {
+                if control.pressed.take() == hovered {
+                    if hovered == Some(area) {
+                        self.jump_to_latest();
+                    } else if let Some(index) = prompt_header::last_prompt(cells) {
+                        self.jump_to_entry(cells, index);
+                    }
                 }
                 Some(ViewAction::Changed)
             }
-            MouseEventKind::Drag(MouseButton::Left) if control.pressed => Some(ViewAction::Changed),
-            MouseEventKind::Moved if inside != was_hovered => Some(ViewAction::Changed),
+            MouseEventKind::Drag(MouseButton::Left) if control.pressed.is_some() => {
+                Some(ViewAction::Changed)
+            }
+            MouseEventKind::Moved if hovered != was_hovered => Some(ViewAction::Changed),
             _ => None,
         }
     }
