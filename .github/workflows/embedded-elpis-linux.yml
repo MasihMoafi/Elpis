@@ -67,7 +67,7 @@ jobs:
           cargo run --locked -p codex-config-schema -- --out core/config.schema.json
           cargo test --locked -p codex-app-server-protocol --lib schema_fixtures_tests
           tar -czf ../schemas.tar.gz app-server-protocol/schema core/config.schema.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: candidate-schemas
           path: schemas.tar.gz
@@ -300,7 +300,7 @@ jobs:
           sha256sum elpis codex-code-mode-host bwrap > runtime-SHA256SUMS
       - name: Preserve unverified runtime for parallel terminal checks
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: unverified-diagnostic-runtime
           path: |
@@ -320,7 +320,7 @@ jobs:
           node ../scripts/user-config-isolation.test.cts "$PWD/target/release/elpis" 2>&1 | tee -a "$RUNNER_TEMP/elpis-config-checks.log"
       - name: Preserve configuration failure details immediately
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: candidate-config-diagnostics
           path: ${{ runner.temp }}/elpis-config-checks.log
@@ -337,7 +337,7 @@ jobs:
         run: node scripts/subagents-switch-runtime.test.cts "$PWD/codex-rs/target/release/elpis"
       - name: Preserve native Ledger evidence
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: candidate-ledger-native
           path: |
@@ -363,7 +363,7 @@ jobs:
           node --test --test-reporter=tap tools/elpis-claude/test/claude-turn-record.test.mts tools/elpis-claude/test/turn-delivery.test.mts | tee "$RUNNER_TEMP/elpis-claude-turn-checks.log"
       - name: Preserve Claude restart recovery diagnostics
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: claude-restart-recovery
           path: |
@@ -411,7 +411,7 @@ jobs:
           exit "$failed"
       - name: Preserve helper and checkout evidence
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: helper-checkout-evidence
           path: |
@@ -430,7 +430,7 @@ jobs:
           find /tmp -maxdepth 1 -type d -name 'elpis-prune-runtime-*' -printf '%f\0' |
             sudo tar -C /tmp --null -T - -czf "$RUNNER_TEMP/smart-prune-fixtures.tar.gz"
           sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/smart-prune-fixtures.tar.gz"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.runtime_evals.outcome == 'success'
         with:
           name: smart-prune-interaction-fixtures
@@ -468,7 +468,7 @@ jobs:
       - name: Clean Debian installation
         if: inputs.verification != 'ui' && inputs.verification != 'build'
         run: bash tests/install/clean_linux.sh "dist/elpis_${ELPIS_VERSION}_amd64.deb"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: inputs.verification != 'ui'
         with:
           name: elpis-linux-x86_64
@@ -593,7 +593,7 @@ jobs:
           fi
       - name: Preserve UI failures and rendering snapshots immediately
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: candidate-rendering-differences
           path: |
@@ -648,7 +648,7 @@ jobs:
             2>&1 | tee -a "$RUNNER_TEMP/elpis-integration-checks.log"
       - name: Preserve UI and integration check diagnostics
         if: ${{ !cancelled() && inputs.verification != 'build' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: candidate-check-diagnostics
           path: ${{ runner.temp }}/elpis-*-checks.log

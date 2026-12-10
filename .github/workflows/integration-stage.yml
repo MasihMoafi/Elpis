@@ -82,7 +82,7 @@ jobs:
           ELPIS_ENGINE_BIN="$RUNNER_TEMP/engine/elpis" node scripts/smoke-launch.mts "$RUNNER_TEMP/candidate" --timeout=150 --evidence="$RUNNER_TEMP/smoke"
       - name: Preserve remote smoke evidence
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: integration-smoke-evidence
           path: ${{ runner.temp }}/smoke
@@ -95,7 +95,7 @@ jobs:
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/artifact/elpis-integration-candidate.tar.gz" candidate
           cd "$RUNNER_TEMP/artifact"
           sha256sum elpis-integration-candidate.tar.gz > SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: integration-staged-candidate
           path: ${{ runner.temp }}/artifact
