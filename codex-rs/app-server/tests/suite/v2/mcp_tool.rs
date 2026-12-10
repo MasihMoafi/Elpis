@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Context;
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
@@ -639,7 +640,9 @@ async fn running_thread_resume_installs_additive_mcp_server_for_second_client() 
 
     let mut external = connect_websocket(bind_addr).await?;
     send_initialize_request(&mut external, /*id*/ 1, "external-creator").await?;
-    read_response_for_id(&mut external, /*id*/ 1).await?;
+    read_response_for_id(&mut external, /*id*/ 1)
+        .await
+        .context("waiting for external initialize response")?;
     send_request(
         &mut external,
         "thread/start",
@@ -650,13 +653,18 @@ async fn running_thread_resume_installs_additive_mcp_server_for_second_client() 
         })?),
     )
     .await?;
-    let started: ThreadStartResponse =
-        to_response(read_response_for_id(&mut external, /*id*/ 2).await?)?;
+    let started: ThreadStartResponse = to_response(
+        read_response_for_id(&mut external, /*id*/ 2)
+            .await
+            .context("waiting for thread start response")?,
+    )?;
     let thread_id = started.thread.id;
 
     let mut gui = connect_websocket(bind_addr).await?;
     send_initialize_request(&mut gui, /*id*/ 1, "desktop-gui").await?;
-    read_response_for_id(&mut gui, /*id*/ 1).await?;
+    read_response_for_id(&mut gui, /*id*/ 1)
+        .await
+        .context("waiting for desktop initialize response")?;
     send_request(
         &mut gui,
         "thread/resume",
@@ -672,8 +680,11 @@ async fn running_thread_resume_installs_additive_mcp_server_for_second_client() 
         })),
     )
     .await?;
-    let resumed: ThreadResumeResponse =
-        to_response(read_response_for_id(&mut gui, /*id*/ 2).await?)?;
+    let resumed: ThreadResumeResponse = to_response(
+        read_response_for_id(&mut gui, /*id*/ 2)
+            .await
+            .context("waiting for live thread resume response")?,
+    )?;
     assert_eq!(resumed.thread.id, thread_id);
 
     send_request(
@@ -688,8 +699,11 @@ async fn running_thread_resume_installs_additive_mcp_server_for_second_client() 
         })),
     )
     .await?;
-    let tool_response: McpServerToolCallResponse =
-        to_response(read_response_for_id(&mut gui, /*id*/ 3).await?)?;
+    let tool_response: McpServerToolCallResponse = to_response(
+        read_response_for_id(&mut gui, /*id*/ 3)
+            .await
+            .context("waiting for live MCP tool response")?,
+    )?;
     assert_eq!(
         tool_response.content,
         vec![json!({"type": "text", "text": "echo: live resume"})]
@@ -707,8 +721,11 @@ async fn running_thread_resume_installs_additive_mcp_server_for_second_client() 
         Some(json!({"threadId": thread_id.clone(), "includeTurns": false})),
     )
     .await?;
-    let external_read: ThreadReadResponse =
-        to_response(read_response_for_id(&mut external, /*id*/ 3).await?)?;
+    let external_read: ThreadReadResponse = to_response(
+        read_response_for_id(&mut external, /*id*/ 3)
+            .await
+            .context("waiting for external thread read response")?,
+    )?;
     assert_eq!(external_read.thread.id, thread_id);
 
     mcp_server_handle.abort();
