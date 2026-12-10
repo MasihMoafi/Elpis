@@ -667,7 +667,7 @@ impl App {
         let view = &mut self.transcript_view;
         if !browsing_needs_history
             && !view.needs_history(&self.transcript_cells)
-            && view.history != TranscriptHistoryState::LoadingBeginning
+            && !view.history.seeking_history_target()
         {
             return;
         }
@@ -675,7 +675,7 @@ impl App {
             && app_server.has_older_history(thread_id)
             && self.request_older_history_page(app_server, thread_id)
         {
-            if self.transcript_view.history != TranscriptHistoryState::LoadingBeginning {
+            if !self.transcript_view.history.seeking_history_target() {
                 self.transcript_view.history = TranscriptHistoryState::LoadingOlder;
             }
             tui.frame_requester().schedule_frame();

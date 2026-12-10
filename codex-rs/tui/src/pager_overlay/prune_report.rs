@@ -166,10 +166,7 @@ fn escaped(text: &str) -> String {
 }
 
 pub(super) fn report_html(cells: &[Arc<dyn HistoryCell>]) -> String {
-    let mut html = String::from(
-        r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Smart Prune report</title><style>
-:root{color-scheme:light dark;font:1rem/1.55 system-ui,sans-serif}body{max-width:60rem;margin:3rem auto;padding:0 1rem}details{border:1px solid GrayText;border-radius:.5rem;margin:1rem 0;padding:.7rem 1rem}summary{font-weight:650;cursor:pointer;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:.1rem .5rem}.removed{color:#902421;background:#ffefed}.admitted{color:#155233;background:#e2f6e8}@media(prefers-color-scheme:dark){.removed{color:#ffbeb6;background:#421e20}.admitted{color:#abebbd;background:#183629}}footer{font-size:.85rem;overflow-wrap:anywhere}p{margin:.4rem 0}</style><main><h1>Smart Prune</h1>"#,
-    );
+    let mut html = String::from(include_str!("prune_report_header.html"));
     for (index, cell) in cells.iter().enumerate() {
         let lines = cell.transcript_lines(u16::MAX);
         if index == 0 || index + 1 == cells.len() {
@@ -203,7 +200,7 @@ pub(super) fn report_html(cells: &[Arc<dyn HistoryCell>]) -> String {
             html.push_str("</details>");
         }
     }
-    html.push_str("</main></html>");
+    html.push_str("</main></body></html>");
     html
 }
 

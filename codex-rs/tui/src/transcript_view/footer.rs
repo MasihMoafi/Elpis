@@ -182,6 +182,7 @@ impl TranscriptView {
                 spans
             }
             TranscriptHistoryState::Partial => vec!["Earlier messages available.  ".dim()],
+            TranscriptHistoryState::LoadingLastPrompt => vec!["Finding your last message…  ".dim()],
             TranscriptHistoryState::LoadingOlder
             | TranscriptHistoryState::LoadingBeginning
             | TranscriptHistoryState::Complete
@@ -205,7 +206,9 @@ impl TranscriptView {
     pub(crate) fn is_loading_history(&self) -> bool {
         matches!(
             self.history,
-            TranscriptHistoryState::LoadingOlder | TranscriptHistoryState::LoadingBeginning
+            TranscriptHistoryState::LoadingOlder
+                | TranscriptHistoryState::LoadingBeginning
+                | TranscriptHistoryState::LoadingLastPrompt
         )
     }
 }

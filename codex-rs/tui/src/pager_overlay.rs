@@ -417,16 +417,25 @@ pub(crate) enum TranscriptHistoryState {
     Idle,
     LoadingOlder,
     LoadingBeginning,
+    LoadingLastPrompt,
     Partial,
     Failed,
     Complete,
 }
 
 impl TranscriptHistoryState {
+    pub(crate) fn seeking_history_target(self) -> bool {
+        matches!(self, Self::LoadingBeginning | Self::LoadingLastPrompt)
+    }
+
     pub(crate) fn has_unloaded_history(self) -> bool {
         matches!(
             self,
-            Self::LoadingOlder | Self::LoadingBeginning | Self::Partial | Self::Failed
+            Self::LoadingOlder
+                | Self::LoadingBeginning
+                | Self::LoadingLastPrompt
+                | Self::Partial
+                | Self::Failed
         )
     }
 }

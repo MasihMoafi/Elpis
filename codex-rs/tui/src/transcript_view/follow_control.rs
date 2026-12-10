@@ -132,8 +132,8 @@ impl TranscriptView {
                 if control.pressed.take() == hovered {
                     if hovered == Some(area) {
                         self.jump_to_latest();
-                    } else if let Some(index) = prompt_header::last_prompt(cells) {
-                        self.jump_to_entry(cells, index);
+                    } else {
+                        self.jump_to_last_prompt(cells);
                     }
                 }
                 Some(ViewAction::Changed)

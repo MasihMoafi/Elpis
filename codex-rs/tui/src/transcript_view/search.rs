@@ -637,6 +637,7 @@ impl TranscriptView {
                 && matches!(
                     self.history,
                     TranscriptHistoryState::LoadingOlder
+                        | TranscriptHistoryState::LoadingLastPrompt
                         | TranscriptHistoryState::LoadingBeginning
                         | TranscriptHistoryState::Partial
                         | TranscriptHistoryState::Failed
