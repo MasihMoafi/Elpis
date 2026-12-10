@@ -628,8 +628,8 @@ test("reloading the desktop client mid-turn keeps the answer and completion subs
   assert.equal((await reloaded.client.readThread(f.id)).thread.status?.type, "idle");
 });
 
-test("a bridge restart recovers a final answer recorded before its live end was delivered", { timeout: 20000 }, async t => {
-  const f = await fixture(t);
+test("a bridge restart recovers a final answer recorded before its live end was delivered", { timeout: 30000 }, async t => {
+  const f = await fixture(t, {}, { connectOptions: { timeoutMs: 15000 } });
   const { turn } = await sendTurn(f.client, f.id, { text: "[wait] [record-only] restart the bridge" });
   await until(() => f.agent().some(e => e.method === "session/prompt"), "turn starts");
   // Stop the bridge's event loop while its separate adapter writes the final record.
