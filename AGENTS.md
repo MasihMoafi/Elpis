@@ -17,6 +17,7 @@ model; Elpis owns the durable, inspectable working boundary.
   apps without a stated reason.
 - Claiming production readiness from unit tests, source inspection or a
   narrow smoke test.
+- Integrating with or depending on CloudRoom.
 
 ## Start here
 
