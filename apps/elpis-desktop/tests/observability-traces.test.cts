@@ -114,14 +114,16 @@ test('Traces polls only active runs, keeps good data beside a later read error, 
     await view.getByRole('alert').filter({ hasText: 'History temporarily unavailable' }).waitFor();
     assert.equal(await view.getByText('Now: Editing exporter', { exact: true }).count(), 1, 'a failed refresh does not erase the last good trace');
     fail = false;
+    const retryReads = reads;
     await view.getByRole('button', { name: 'Retry traces' }).click();
-    await view.getByText('Now: Editing exporter', { exact: true }).waitFor();
+    for (const deadline = Date.now() + 1_000; reads === retryReads && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 25));
+    await view.getByRole('alert').filter({ hasText: 'History temporarily unavailable' }).waitFor({ state: 'detached' });
     assert.equal(await view.getByText('History temporarily unavailable', { exact: true }).count(), 0);
   } finally { await f.close(); }
 });
 
 test('an empty Traces page says what appears here and keeps the other observability pages available', async () => {
-  const f = await fixture({ routes: { '/api/traces': () => traces([]) } });
+  const f = await fixture({ routes: { '/api/traces': () => traces([]), '/api/smart-prune': () => ({ data: [], nextCursor: null }) } });
   try {
     const { page } = f;
     await page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true }).click();
