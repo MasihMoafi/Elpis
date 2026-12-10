@@ -4702,6 +4702,18 @@ impl ThreadRequestProcessor {
         } else if let Ok(existing_thread_id) = ThreadId::from_string(&params.thread_id)
             && let Ok(existing_thread) = self.thread_manager.get_thread(existing_thread_id).await
         {
+            if !existing_thread.config().await.ephemeral
+                && let Some(rollout_path) = existing_thread.rollout_path()
+                && codex_rollout::existing_rollout_path(rollout_path.as_path())
+                    .await
+                    .is_none()
+            {
+                existing_thread.persist_rollout().await.map_err(|err| {
+                    internal_error(format!(
+                        "failed to materialize running thread {existing_thread_id} before resume: {err}"
+                    ))
+                })?;
+            }
             let source_thread = self
                 .read_stored_thread_for_resume(
                     &params.thread_id,
