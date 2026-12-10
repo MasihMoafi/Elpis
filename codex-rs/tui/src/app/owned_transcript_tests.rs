@@ -202,11 +202,14 @@ async fn older_page_loading_uses_the_status_row_without_moving_content_or_cursor
     attach_thread(&mut app, ThreadId::new());
     app.local_settings.tui.animations = false;
     app.chat_widget.apply_external_edit("draft".to_string());
-    app.transcript_cells = vec![Arc::new(crate::history_cell::PlainHistoryCell::new(
-        (1..=40)
-            .map(|row| format!("Transcript row {row:02}").into())
-            .collect(),
-    ))];
+    app.transcript_cells = vec![
+        user_cell("Show me the numbered rows."),
+        Arc::new(crate::history_cell::PlainHistoryCell::new(
+            (1..=40)
+                .map(|row| format!("Transcript row {row:02}").into())
+                .collect(),
+        )),
+    ];
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_owned_screen(/*owned*/ true)?;
     let mut snapshots = Vec::new();
