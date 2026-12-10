@@ -48,6 +48,27 @@ fn mouse(
 }
 
 #[test]
+fn output_only_history_offers_prompt_search_until_the_last_page() {
+    let cells = vec![cell("one\ntwo\nthree\nfour\nfive\nsix")];
+    let mut view = TranscriptView::default();
+    view.history = TranscriptHistoryState::Partial;
+    paint(&mut view, &cells, 60);
+    view.scroll(&cells, -2);
+    for (state, has_target) in [
+        (TranscriptHistoryState::Partial, true),
+        (TranscriptHistoryState::LoadingLastPrompt, true),
+        (TranscriptHistoryState::Complete, false),
+    ] {
+        view.history = state;
+        let buffer = paint(&mut view, &cells, 60);
+        let controls: String = (0..60).map(|x| buffer[(x, 3)].symbol()).collect();
+        assert!(controls.contains("Back to bottom"));
+        assert_eq!(controls.contains("My last message"), has_target);
+        assert_eq!(view.follow_control.prompt_area.is_some(), has_target);
+    }
+}
+
+#[test]
 fn empty_click_restores_following_but_not_an_existing_pause() {
     for following in [true, false] {
         let mut cells = vec![cell("one\ntwo\nthree\nfour")];
