@@ -41,12 +41,13 @@ The required behaviors of the terminal app (`elpis`), numbered 1–43 without ga
 ## Context control
 
 25. `/compact` matches Codex compaction; `/compact N` saves a pressure threshold. ([context.md §2](context.md#2-context-control-mechanisms-and-native-compaction))
-26. Smart Prune is experimental, optional and off by default, shortens only fresh tool output, never rewrites earlier history, and keeps every original in its audit log. ([context.md §2](context.md#2-context-control-mechanisms-and-native-compaction)) Its report opens the first tool comparison, folds the others, and offers a local HTML copy with expandable tools. Escape or clicking Close returns to the conversation.
-    While reading history, clicking the pinned prompt jumps to that prompt. Dragging selects its text. “My last message” jumps to the latest loaded user prompt, and “Back to bottom” resumes following new output.
+26. Smart Prune is experimental, optional and off by default, shortens only fresh tool output, never rewrites earlier history, and keeps every original in its audit log. ([context.md §2](context.md#2-context-control-mechanisms-and-native-compaction)) Its report opens the first tool comparison, folds the others, and offers a local HTML copy with expandable tools. Escape or clicking Close dismisses the report in one action.
 27. The model can fetch a pruned original back by call ID.
 28. `/context` reports estimated window use; Esc dismisses it without interrupting a running turn. ([context.md §4](context.md#context-accounting))
 
 ## Sessions
+
+While reading history, clicking the pinned prompt jumps to that prompt. Dragging selects its text. “My last message” finds the newest user prompt across history pages. “Back to bottom” resumes following new output.
 
 29. A session gets a generated title from its first message unless it already has a name; `/rename` saves a manual name. (session-title, session-rename)
 30. `/new` starts a separate thread and keeps the old one saved. (session-new)

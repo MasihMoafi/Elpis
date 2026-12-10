@@ -311,8 +311,9 @@ impl TranscriptView {
             self.extend_selection(pointer.x, pointer.y);
         }
         self.tail_visible = self.current_tail_is_visible(current_cells);
-        self.follow_control.has_prompt =
-            !self.tail_visible && prompt_header::last_prompt(current_cells).is_some();
+        self.follow_control.has_prompt = !self.tail_visible
+            && (self.history.has_unloaded_history()
+                || prompt_header::last_prompt(current_cells).is_some());
         if self.tail_visible {
             self.unseen_activity = false;
         }
@@ -515,8 +516,17 @@ impl TranscriptView {
         });
     }
 
+    /// A resumed history page can start in the tool output after the latest prompt.
+    pub(crate) fn jump_to_last_prompt(&mut self, cells: &[Arc<dyn HistoryCell>]) {
+        if let Some(index) = prompt_header::last_prompt(cells) {
+            self.jump_to_entry(cells, index);
+        } else if self.history.has_unloaded_history() {
+            self.history = TranscriptHistoryState::LoadingLastPrompt;
+        }
+    }
+
     pub(crate) fn cancel_beginning(&mut self) {
-        if self.history == TranscriptHistoryState::LoadingBeginning {
+        if self.history.seeking_history_target() {
             // Keep the in-flight page, but let the user's new navigation supersede the jump.
             self.history = TranscriptHistoryState::LoadingOlder;
         }
