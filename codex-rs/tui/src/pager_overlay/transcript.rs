@@ -54,12 +54,8 @@ impl TranscriptOverlay {
         self.view.set_presentation(detailed, mode);
     }
 
-    pub(crate) fn show_collapsible_record(
-        &mut self,
-        activities: Vec<String>,
-        directory: std::path::PathBuf,
-    ) {
-        self.report = Some(super::prune_report::ReportControls::new(directory));
+    pub(crate) fn show_collapsible_record(&mut self, activities: Vec<String>) {
+        self.report = Some(super::prune_report::ReportControls::default());
         self.view
             .set_presentation(/*detailed*/ false, HistoryRenderMode::Rich);
         // Open the first comparison for immediate reading. Sibling tools start folded.

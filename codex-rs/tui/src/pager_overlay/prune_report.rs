@@ -14,8 +14,8 @@ pub(super) enum ReportAction {
     OpenHtml,
 }
 
+#[derive(Default)]
 pub(super) struct ReportControls {
-    directory: PathBuf,
     close: Rect,
     open: Rect,
     pressed: Option<ReportAction>,
@@ -23,16 +23,6 @@ pub(super) struct ReportControls {
 }
 
 impl ReportControls {
-    pub(super) fn new(directory: PathBuf) -> Self {
-        Self {
-            directory,
-            close: Rect::default(),
-            open: Rect::default(),
-            pressed: None,
-            opening: None,
-        }
-    }
-
     pub(super) fn render(&mut self, area: Rect, buf: &mut Buffer) {
         Clear.render(area, buf);
         let close = " Close [esc] ";
@@ -113,12 +103,11 @@ impl ReportControls {
         if self.opening.is_some() {
             return;
         }
-        let directory = self.directory.clone();
         let cells = cells.to_vec();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         self.opening = Some(receiver);
         tokio::task::spawn_blocking(move || {
-            let _ = sender.send(open_report(&directory, &cells));
+            let _ = sender.send(open_report(&cells));
             frames.schedule_frame();
         });
     }
@@ -135,8 +124,15 @@ impl ReportControls {
     }
 }
 
-fn open_report(directory: &Path, cells: &[Arc<dyn HistoryCell>]) -> String {
-    let path = match save_html(directory, &report_html(cells)) {
+fn open_report(cells: &[Arc<dyn HistoryCell>]) -> String {
+    // Confined desktop browsers can read downloads, but may reject files under the app's hidden home.
+    let Some(downloads) =
+        dirs::download_dir().or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+    else {
+        return "Could not locate your Downloads folder".to_string();
+    };
+    let directory = downloads.join("Elpis").join("Smart Prune");
+    let path = match save_html(&directory, &report_html(cells)) {
         Ok(path) => path,
         Err(error) => return format!("Could not save HTML: {error}"),
     };
