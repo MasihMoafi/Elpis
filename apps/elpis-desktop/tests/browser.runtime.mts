@@ -194,6 +194,7 @@ try {
     await app.getByText('Agent is using this tab',{exact:true}).waitFor();
     const snapshot=await toolCall('browser_snapshot',{tabId:agentTab});
     const email=snapshot.nodes.find(node=>node.name==='Email');assert(email,'DOM node for Email');
+    await assert.rejects(toolCall('browser_click',{tabId:agentTab,selector:'#absent-target'}), /matched 0/);
     await toolCall('browser_type',{tabId:agentTab,nodeId:email.nodeId,text:'agent@example.com'});
     await toolCall('browser_press',{tabId:agentTab,key:'Tab'});
     await toolCall('browser_type',{tabId:agentTab,selector:'[name=password]',text:'fixture-only'});

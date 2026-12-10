@@ -17,6 +17,7 @@ mod rollout_migration;
 #[allow(dead_code)]
 mod rollout_lineage;
 mod search_threads;
+mod smart_prune_backfill;
 mod thread_attachments;
 mod thread_history;
 mod thread_history_materialization;
@@ -149,6 +150,7 @@ pub struct LocalThreadStore {
     live_recorders: Arc<Mutex<HashMap<ThreadId, LiveRecorderEntry>>>,
     pending_thread_metadata: pending_thread_metadata::PendingThreadMetadataRegistry,
     live_writer_locks: Arc<LiveWriterLocks>,
+    smart_prune_recovery_locks: Arc<LiveWriterLocks>,
     writer_lock_coordinator: Arc<WriterLockCoordinator>,
     state_db: Option<StateDbHandle>,
     thread_history_db: Arc<OnceCell<sqlx::SqlitePool>>,
@@ -267,6 +269,7 @@ impl LocalThreadStore {
             pending_thread_metadata:
                 pending_thread_metadata::PendingThreadMetadataRegistry::default(),
             live_writer_locks: Arc::new(LiveWriterLocks::default()),
+            smart_prune_recovery_locks: Arc::new(LiveWriterLocks::default()),
             writer_lock_coordinator,
             state_db,
             thread_history_db: Arc::new(OnceCell::new()),
@@ -298,12 +301,25 @@ impl LocalThreadStore {
         }
         self.thread_history_db
             .get_or_try_init(|| async {
-                codex_state::open_thread_history_db(&self.config.sqlite).await
+                let open_error = |err: String| ThreadStoreError::Internal {
+                    message: format!("failed to open thread history database: {err}"),
+                };
+                let pool = codex_state::open_thread_history_db(&self.config.sqlite)
+                    .await
+                    .map_err(|err| open_error(err.to_string()))?;
+                // This optional side index has its own cursor and does not change the history
+                // migration version, so older engines can keep using the same database.
+                sqlx::query("CREATE TABLE IF NOT EXISTS thread_smart_prune_backfill (thread_id TEXT PRIMARY KEY NOT NULL, next_byte_offset INTEGER NOT NULL)")
+                    .execute(&pool)
+                    .await
+                    .map_err(|err| open_error(err.to_string()))?;
+                sqlx::query("CREATE TRIGGER IF NOT EXISTS thread_smart_prune_backfill_cleanup AFTER DELETE ON thread_history_projection_state BEGIN DELETE FROM thread_smart_prune_backfill WHERE thread_id = OLD.thread_id; END")
+                    .execute(&pool)
+                    .await
+                    .map_err(|err| open_error(err.to_string()))?;
+                Ok::<_, ThreadStoreError>(pool)
             })
             .await
-            .map_err(|err| ThreadStoreError::Internal {
-                message: format!("failed to open thread history database: {err}"),
-            })
     }
 
     /// Read a local rollout-backed thread by path.

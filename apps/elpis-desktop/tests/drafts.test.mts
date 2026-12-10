@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readDraft, writeDraft } from '../lib/drafts.ts';
+import { readDraft, readDraftMentions, writeDraft } from '../lib/drafts.ts';
 
 function storage() {
   const values = new Map<string, string>();
@@ -28,4 +28,97 @@ test('storage failures are reported without throwing or claiming that the draft 
   assert.equal(readDraft('new', denied), '');
   assert.equal(writeDraft('new', 'Keep in memory', denied), false);
   assert.equal(writeDraft('new', '', denied), false);
+});
+
+test('drafts recover typed references independently and clear them with the text', () => {
+  const store = storage();
+  const skill = { name: 'writer', path: '/skills/writer/SKILL.md', kind: 'skill' as const };
+  const plugin = { name: 'Art', path: 'plugin://art@catalog' };
+  assert.equal(writeDraft('a', 'use @writer', store, [skill]), true);
+  assert.equal(writeDraft('b', 'use @Art', store, [plugin]), true);
+  assert.deepEqual(readDraftMentions('a', store), [skill]);
+  assert.deepEqual(readDraftMentions('b', store), [plugin]);
+  assert.equal(readDraft('a', store), 'use @writer');
+  assert.equal(writeDraft('a', '', store), true);
+  assert.deepEqual(readDraftMentions('a', store), []);
+  assert.deepEqual(readDraftMentions('b', store), [plugin]);
+  store.setItem('elpis-draft-v1:old', 'legacy text');
+  assert.equal(readDraft('old', store), 'legacy text');
+  assert.deepEqual(readDraftMentions('old', store), []);
+  store.setItem('elpis-draft-v2:old', 'corrupt');
+  assert.equal(readDraft('old', store), 'legacy text', 'a damaged new record preserves the old draft');
+});
+
+test('edited or malformed saved references cannot attach a different mention', () => {
+  const store = storage();
+  const skill = { name: 'writer', path: '/skills/writer/SKILL.md', kind: 'skill' as const };
+  assert.equal(writeDraft('a', '@writerly', store, [skill]), true);
+  assert.deepEqual(readDraftMentions('a', store), []);
+  store.setItem('elpis-draft-v2:bad', JSON.stringify({ text: '@writer', mentions: [{ name: 'writer', path: 3 }] }));
+  assert.deepEqual(readDraftMentions('bad', store), []);
+});
+
+test('writes keep the legacy draft current and ignore references from another version of the text', () => {
+  const store = storage();
+  const skill = { name: 'writer', path: '/skills/writer/SKILL.md', kind: 'skill' as const };
+  store.setItem('elpis-draft-v1:a', 'Saved before launch');
+  assert.equal(writeDraft('a', 'Edited during sign-in\nKeep this draft', store), true);
+  assert.equal(store.getItem('elpis-draft-v1:a'), 'Edited during sign-in\nKeep this draft');
+  assert.equal(writeDraft('a', 'use @writer', store, [skill]), true);
+  store.setItem('elpis-draft-v1:a', 'legacy client edited @writer');
+  assert.equal(readDraft('a', store), 'legacy client edited @writer');
+  assert.deepEqual(readDraftMentions('a', store), [], 'an unmatched metadata record cannot attach old refs');
+  assert.equal(writeDraft('b', 'other @writer', store, [skill]), true);
+  assert.deepEqual(readDraftMentions('b', store), [skill]);
+});
+
+test('interrupted writes and clears retain recoverable text and never attach stale metadata', () => {
+  const base = storage();
+  const skill = { name: 'writer', path: '/skills/writer/SKILL.md', kind: 'skill' as const };
+  assert.equal(writeDraft('a', 'old @writer', base, [skill]), true);
+  let blocked = 'elpis-draft-v2:a';
+  const failing = { ...base, setItem(key: string, value: string) { if (key === blocked) throw Error('denied'); base.setItem(key, value); },
+    removeItem(key: string) { if (key === blocked) throw Error('denied'); base.removeItem(key); } };
+  assert.equal(writeDraft('a', 'new @writer', failing, [skill]), false);
+  assert.equal(readDraft('a', base), 'new @writer');
+  assert.deepEqual(readDraftMentions('a', base), [], 'failed metadata write must not carry old bindings');
+  assert.equal(writeDraft('a', '', failing), false);
+  assert.equal(readDraft('a', base), 'new @writer', 'the clear cannot delete text when metadata deletion failed');
+  blocked = 'elpis-draft-v1:a';
+  assert.equal(writeDraft('a', '', failing), false);
+  assert.equal(readDraft('a', base), 'new @writer', 'failed text deletion leaves the text available');
+  assert.deepEqual(readDraftMentions('a', base), []);
+  const metadataUnavailable = { ...base, getItem(key: string) { if (key === 'elpis-draft-v2:a') throw Error('denied'); return base.getItem(key); } };
+  assert.equal(readDraft('a', metadataUnavailable), 'new @writer', 'an unreadable metadata key cannot hide the saved text');
+});
+
+test('a failed metadata rewrite cannot restore another reference with the same visible name', () => {
+  const base = storage();
+  const first = { name: 'design', path: 'plugin://design@first' };
+  const second = { name: 'design', path: 'plugin://design@second' };
+  assert.equal(writeDraft('a', 'use @design', base, [first]), true);
+  const failing = { ...base, setItem(key: string, value: string) {
+    if (key === 'elpis-draft-v2:a') throw Error('denied');
+    base.setItem(key, value);
+  } };
+  assert.equal(writeDraft('a', 'use @design', failing, [second]), false);
+  assert.equal(readDraft('a', base), 'use @design');
+  assert.deepEqual(readDraftMentions('a', base), []);
+});
+
+test('an existing v2-only draft created by an earlier release remains recoverable', () => {
+  const store = storage();
+  const skill = { name: 'writer', path: '/skills/writer/SKILL.md', kind: 'skill' as const };
+  store.setItem('elpis-draft-v2:old', JSON.stringify({ text: 'use @writer', mentions: [skill] }));
+  assert.equal(readDraft('old', store), 'use @writer');
+  assert.deepEqual(readDraftMentions('old', store), [skill]);
+});
+
+test('a stale mirrored record does not resurrect a cleared draft', () => {
+  const store = storage();
+  const skill = { name: 'writer', path: '/skills/writer/SKILL.md', kind: 'skill' as const };
+  assert.equal(writeDraft('a', 'use @writer', store, [skill]), true);
+  store.removeItem('elpis-draft-v1:a');
+  assert.equal(readDraft('a', store), '');
+  assert.deepEqual(readDraftMentions('a', store), []);
 });

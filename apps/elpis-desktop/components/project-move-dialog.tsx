@@ -12,6 +12,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
 } from "@/components/ui/alert-dialog";
+import { plainMessage } from "@/lib/use-workspace-notices";
 import type { Project } from "@/lib/projects";
 
 /** Where a new chat works, as in the ChatGPT app: the project named in the new-chat heading
@@ -103,4 +104,6 @@ export function MoveChatDialog({
 }
 
 export const message = (e: unknown) =>
-  e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(e);
+  plainMessage(
+    e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(e),
+  );

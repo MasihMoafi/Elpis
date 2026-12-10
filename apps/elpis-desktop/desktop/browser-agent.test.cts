@@ -16,7 +16,7 @@ function fixture() {
         error?: string;
       }
     >(),
-    inputs: (string | { type: string; modifiers: string[] })[] = [],
+    inputs: (string | { type: string; modifiers: string[]; x?: number | undefined; y?: number | undefined })[] = [],
     scripts: { world: number; source: { code: string }[] }[] = [];
   let selected: string | undefined,
     count = 0;
@@ -37,8 +37,36 @@ function fixture() {
       reload: () => inputs.push("reload"),
       stop() {},
       focus() {},
-      getZoomFactor: () => 1,
+      getZoomFactor: () => 1.5,
       sendInputEvent: (event: { type: string; modifiers: string[] }) => inputs.push(event),
+      debugger: {
+        isAttached: () => true,
+        attach() {},
+        sendCommand: async (method: string, params: { type: string; modifiers?: number; x?: number | undefined; y?: number | undefined }) => {
+          if (method === "Input.dispatchMouseEvent")
+            inputs.push({
+              type: ({ mouseMoved: "mouseMove", mousePressed: "mouseDown", mouseReleased: "mouseUp" } as Record<
+                string,
+                string
+              >)[params.type] || params.type,
+              modifiers: [],
+              x: params.x,
+              y: params.y,
+            });
+          if (method === "Input.dispatchKeyEvent") {
+            const names = [
+              [1, "alt"],
+              [2, "control"],
+              [4, "meta"],
+              [8, "shift"],
+            ] as const;
+            inputs.push({
+              type: params.type,
+              modifiers: names.filter(([bit]) => (params.modifiers || 0) & bit).map(([, name]) => name),
+            });
+          }
+        },
+      },
       insertText: async (text: string) => inputs.push(text),
       selectAll: () => inputs.push("selectAll"),
       executeJavaScriptInIsolatedWorld: async (world: number, source: { code: string }[]): Promise<unknown> => {
@@ -127,7 +155,8 @@ test("click/type/press dispatch native input; scroll and target lookup use the i
   await f.agent.call("browser_type", { tabId: "tab-1", selector: "#email", text: "agent@example.com" });
   await f.agent.call("browser_press", { tabId: "tab-1", key: "Control+A" });
   await f.agent.call("browser_scroll", { tabId: "tab-1", x: 50, y: 50, deltaY: 120 });
-  assert.equal(f.inputs.filter(item => (item as { type: string }).type === "mouseDown").length, 1);
+  const down = f.inputs.find(item => (item as { type: string }).type === "mouseDown") as { x: number; y: number };
+  assert.deepEqual([down.x, down.y], [10, 20], "CDP input stays in CSS coordinates at non-default zoom");
   assert.deepEqual(
     f.inputs.filter(item => typeof item === "string"),
     ["selectAll", "agent@example.com"],

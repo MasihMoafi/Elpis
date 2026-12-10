@@ -13,7 +13,7 @@ import {
 } from "./client-thread-list.mts";
 import { internal_chatModel } from "./client-context.mts";
 import { internal_mutate } from "./client-mutation.mts";
-import { internal_rpc } from "./client-rpc.mts";
+import { internal_browserOptions, internal_rpc } from "./client-rpc.mts";
 import type { DesktopClient } from "./client.mts";
 import type { ClientState } from "./client-state.mts";
 import type { MessageVersions } from "./message-versions.mts";
@@ -147,18 +147,16 @@ async function internal_turnIdsFrom(this: DesktopClient, clientState: ClientStat
   return at < 0 ? [fromTurnId] : ids.slice(at);
 }
 
+export type ForkableThread = {
+  id: string;
+  model?: unknown;
+  modelProvider?: unknown;
+  name?: string | null | undefined;
+  preview?: string | null | undefined;
+};
+
 /** An archived copy of the whole chat, under the same name; its ID. */
-async function internal_keepVersion(
-  this: DesktopClient,
-  clientState: ClientState,
-  thread: {
-    id: string;
-    model?: unknown;
-    modelProvider?: unknown;
-    name?: string | null | undefined;
-    preview?: string | null | undefined;
-  },
-) {
+async function internal_keepVersion(this: DesktopClient, clientState: ClientState, thread: ForkableThread) {
   const fork = await internal_rpc(this, clientState, "thread/fork", {
     threadId: thread.id,
     ...(thread.model ? { model: thread.model } : {}),
@@ -264,7 +262,6 @@ export async function impl_rewind(this: DesktopClient, clientState: ClientState,
         turn,
         files,
       );
-      clientState.owned.add(result.thread.id);
       return {
         ...result,
         thread: internal_decorate.call(this, clientState, result.thread),
@@ -352,6 +349,7 @@ export async function impl_resume(this: DesktopClient, clientState: ClientState,
           threadId: id,
           excludeTurns: true,
           initialTurnsPage: { limit: 1, sortDirection: "desc", itemsView: "summary" },
+          ...internal_browserOptions.call(this, clientState, id as string),
         }).catch(() => null));
   clientState.opened = id as string;
   void internal_releaseLeft.call(this, clientState, id);

@@ -45,6 +45,7 @@ export interface ChatStart {
   effort?: string | undefined;
 }
 export interface Chats {
+  latestTurnStatus(id: string): Promise<string | undefined>;
   /** One page of his chats, newest first; `next` continues after it when there are more. */
   list(options: {
     archived?: boolean;
@@ -65,6 +66,7 @@ export interface Chats {
 
 /** The part of the desktop client the router's chat tools use. */
 export interface ChatsClient {
+  latestTurnStatus(id: string): Promise<string | undefined>;
   listThreads(options: { limit: number; searchTerm?: string; cursor?: string }): Promise<unknown>;
   listArchivedThreads(options: { limit: number; cursor?: string }): Promise<unknown>;
   readThread(id: string, options: { limit: number; cursor?: string }): Promise<unknown>;
@@ -179,6 +181,7 @@ export function createChats(client: ChatsClient, workspace?: ChatWorkspace): Cha
     return { chat: chat(thread), messages: messages.slice(0, limit).reverse() };
   };
   return {
+    latestTurnStatus: id => client.latestTurnStatus(id),
     async list({ archived, search, limit, cursor }) {
       const page = { limit, ...(cursor ? { cursor } : {}) };
       const listed = ListSchema.parse(

@@ -2,9 +2,27 @@
 // files and the person's other chats), inserting the choice, and which choices the message still carries when sent.
 
 /** What a message carries for a mention: the engine's native `mention` input (name and path). */
-export type Mention = { name: string; path: string };
+export type Mention = { name: string; path: string; kind?: "skill" };
 /** One line of the picker: a file or a chat, `detail` being the words shown beside its name. */
-export type MentionItem = { kind: "file" | "chat"; name: string; detail: string; path: string };
+export type MentionItem = { kind: "file" | "chat" | "skill" | "plugin" | "connector" | "app"; name: string; detail: string; path: string };
+
+/** Only configured, enabled integrations have a runtime identity suitable for an explicit mention. */
+export function integrationMentions(snapshot: {
+  skills?: { data?: { id: string; name: string; path: string; enabled: boolean }[] };
+  plugins?: { data?: { id: string; name: string; enabled: boolean }[] };
+  connectors?: { data?: { name: string; enabled: boolean; transport: string }[] };
+}): MentionItem[] {
+  const skills: MentionItem[] = (snapshot.skills?.data ?? [])
+    .filter(s => s.enabled === true && typeof s.id === "string" && !!s.id && typeof s.path === "string" && /(?:^|[\\/])SKILL\.md$/i.test(s.path))
+    .map(s => ({ kind: "skill", name: s.id, detail: "Skill", path: s.path }));
+  const plugins: MentionItem[] = (snapshot.plugins?.data ?? [])
+    .filter(p => p.enabled === true && typeof p.id === "string" && !!p.id && typeof p.name === "string" && !!p.name)
+    .map(p => ({ kind: "plugin", name: p.name, detail: "Plugin", path: `plugin://${p.id}` }));
+  const connectors: MentionItem[] = (snapshot.connectors?.data ?? [])
+    .filter(c => c.enabled === true && (c.transport === "stdio" || c.transport === "http") && typeof c.name === "string" && !!c.name)
+    .map(c => ({ kind: "connector", name: c.name, detail: "Connector", path: `mcp://${c.name}` }));
+  return [...skills, ...plugins, ...connectors];
+}
 
 const SHOWN = 8,
   CHATS = 3;
@@ -56,6 +74,12 @@ export function rankFiles(files: string[], typed: string): string[] {
 export function rankMentions(items: MentionItem[], typed: string): MentionItem[] {
   const query = typed.toLowerCase();
   if (!query) {
+    if (items.some(item => item.kind !== "file" && item.kind !== "chat")) {
+      const selected: MentionItem[] = [];
+      for (const [kind, limit] of [["file", 2], ["skill", 2], ["plugin", 1], ["app", 1], ["connector", 1], ["chat", 1]] as const)
+        selected.push(...items.filter(item => item.kind === kind).slice(0, limit));
+      return [...selected, ...items.filter(item => !selected.includes(item))].slice(0, SHOWN);
+    }
     const files = items.filter(item => item.kind === "file"),
       chats = items.filter(item => item.kind === "chat");
     const chatCount = Math.min(chats.length, Math.max(CHATS, SHOWN - files.length));
@@ -83,7 +107,15 @@ export function insertMention(
 /** The picked mentions whose "@name" is still in the text, each once. */
 export function usedMentions(text: string, picked: Mention[]): Mention[] {
   const seen = new Set<string>();
-  return picked.filter(
-    mention => text.includes(`@${mention.name}`) && !seen.has(mention.path) && !!seen.add(mention.path),
-  );
+  return picked.filter(mention => {
+    const token = `@${mention.name}`;
+    let start = text.indexOf(token);
+    while (start !== -1) {
+      const before = start === 0 || /\s/.test(text[start - 1]!);
+      const after = start + token.length === text.length || /[\s,!?;\)\]}]/.test(text[start + token.length]!);
+      if (before && after && !seen.has(mention.path)) { seen.add(mention.path); return true; }
+      start = text.indexOf(token, start + 1);
+    }
+    return false;
+  });
 }

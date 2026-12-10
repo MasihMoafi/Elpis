@@ -53,6 +53,7 @@ use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod editing;
+mod elpis_selection;
 mod hyperlinks;
 mod mouse;
 mod single_line;
@@ -749,6 +750,11 @@ impl TextArea {
                 }
             );
             self.apply_vim_insert_action(VimAction::MoveLineEnd { move_down_at_eol });
+            return;
+        }
+
+        // User-configured editor bindings take precedence over keyboard selection.
+        if self.elpis_select(event) {
             return;
         }
 

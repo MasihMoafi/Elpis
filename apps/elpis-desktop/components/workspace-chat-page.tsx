@@ -60,6 +60,7 @@ export function WorkspaceChatPage({
     pages,
     panel,
     panelShown,
+    pendingDrafts,
     permissionMode,
     personal,
     planMode,
@@ -108,6 +109,7 @@ export function WorkspaceChatPage({
     workingHost,
     workingTeam,
   } = workspace;
+  const clearing = !!selected && workspace.clearingChatId === selected.id;
   const { colour } = useConversationColour(selected?.id ?? "");
   return (
     <ViewBoundary label="Chat" resetKey={selected?.id}>
@@ -117,8 +119,17 @@ export function WorkspaceChatPage({
           data-conversation-colour={colour}
           data-team-loading={awaitingTeam || undefined}
         >
-          {selected?.motherAgent && <ElpisBand threads={workspace.threads} />}
+          {selected?.motherAgent && (
+            <ElpisBand
+              threads={workspace.threads}
+              clearing={clearing}
+              onClear={() => void workspace.clearElpisChat()}
+              previousId={selected.previousElpisChatId}
+              onOpen={openThread}
+            />
+          )}
           <WorkspaceTranscript
+            clearing={clearing}
             session={session}
             runtime={runtime}
             history={history}
@@ -130,6 +141,7 @@ export function WorkspaceChatPage({
             earlier={earlier}
             personal={personal}
             shownEntries={shownEntries}
+            pendingDrafts={pendingDrafts}
             models={models}
             chatConversation={chatConversation}
             workingHost={workingHost}
@@ -152,6 +164,7 @@ export function WorkspaceChatPage({
             {transcriptAlerts}
           </WorkspaceTranscript>
           <WorkspaceComposer
+            clearing={clearing}
             entries={shownEntries}
             session={session}
             runtime={runtime}

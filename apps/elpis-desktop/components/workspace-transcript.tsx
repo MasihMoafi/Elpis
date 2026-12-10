@@ -29,10 +29,12 @@ import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useSidebarThreads } from "@/lib/use-sidebar-threads";
 import type { useTranscriptHistory } from "@/lib/use-transcript-history";
 import type { useTurnReplacementView } from "@/lib/use-turn-replacement-view";
+import { isReplacementPendingKey } from "@/lib/turn-replacement";
 import type { useWorkspacePagesState } from "@/lib/use-workspace-pages-state";
 import type { View } from "@/lib/workspace-types";
 
 type Props = {
+  clearing: boolean;
   session: ReturnType<typeof useConversationSession>;
   runtime: ReturnType<typeof useRuntimeState>;
   history: ReturnType<typeof useTranscriptHistory>;
@@ -44,6 +46,7 @@ type Props = {
   earlier: ReturnType<typeof createEarlierMessages>;
   personal: ReturnType<typeof usePersonal>;
   shownEntries: Entry[];
+  pendingDrafts: Record<string, boolean>;
   models: Model[];
   chatConversation: React.ReactNode;
   workingHost: HTMLDivElement | null;
@@ -66,6 +69,7 @@ type Props = {
 };
 
 export function WorkspaceTranscript({
+  clearing,
   session,
   runtime,
   history,
@@ -77,6 +81,7 @@ export function WorkspaceTranscript({
   earlier,
   personal,
   shownEntries,
+  pendingDrafts,
   models,
   chatConversation,
   workingHost,
@@ -99,6 +104,7 @@ export function WorkspaceTranscript({
 }: Props) {
   const {
     selected,
+    displayedThreadId,
     threads,
     loading,
     busy,
@@ -119,6 +125,8 @@ export function WorkspaceTranscript({
   const { earlierHeld, older } = earlier;
   const workflowIdentity = selectedWorkflow ? workflowCatalog.identities[selectedWorkflow.id] : undefined;
   const failedTurn = selected ? failedTurns[selected.id] : undefined;
+  const replacementPending =
+    !!selected && Object.keys(pendingDrafts).some(key => isReplacementPendingKey(key, selected.id));
   const failedInput = failedTurn ? replacementOptions.get(failedTurn.turnId) : undefined;
   useChatPageKeys(
     scroll,
@@ -130,11 +138,17 @@ export function WorkspaceTranscript({
       [followingBottom, stickToBottom],
     ),
   );
+  if (clearing) return (
+    <div className="chat-scroll-wrap">
+      <div className="chat-scroll"><div className="chat-content"><EmptyConversation /></div></div>
+    </div>
+  );
   return (
     <div className="chat-scroll-wrap">
       <div
         className="chat-scroll"
-        data-thread={selected?.id ?? ""}
+        data-thread={displayedThreadId ?? ""}
+        data-switching={loading && selected && displayedThreadId && displayedThreadId !== selected.id ? "" : undefined}
         aria-busy={awaitingTeam || undefined}
         ref={scroll}
         onClickCapture={event => {
@@ -223,14 +237,8 @@ export function WorkspaceTranscript({
             />
           )}
           {!selectedWorkflow && !loading && !shownEntries.length && !activeTurn && (
-            <div className="empty-state">
-              {selected ? (
-                <>
-                  <h2>{selected.desktopAccess?.mode === "unavailable" ? "This chat’s messages are unavailable." : "This conversation has no messages yet."}</h2>
-                  <p>{selected.desktopAccess?.mode === "unavailable" ? "Restore its source file to read this conversation." : "Messages and tool activity appear here."}</p>
-                </>
-              ) : (
-                <>
+            selected ? <EmptyConversation unavailable={selected.desktopAccess?.mode === "unavailable"} /> : (
+              <div className="empty-state">
                   <BrandWordmark className="empty-mark" dark={dark} />
                   <h2>
                     {project ? (
@@ -251,11 +259,15 @@ export function WorkspaceTranscript({
                     )}
                   </h2>
                   {personal.showTip && <PersonalTip onOpen={personal.open} onDismiss={personal.dismiss} />}
-                </>
-              )}
-            </div>
+              </div>
+            )
           )}
           <WorkingPlacement.Provider value={workingHost}>{chatConversation}</WorkingPlacement.Provider>
+          {replacementPending && !activeTurn && (
+            <p className="turn-stopped" role="status">
+              Replacing the conversation…
+            </p>
+          )}
           {selected && stoppedTurns[selected.id] && !activeTurn && (
             <p className="turn-stopped" role="status">
               Stopped. The reply above is where it was when the turn was stopped.
@@ -336,6 +348,15 @@ export function WorkspaceTranscript({
           Loading conversation…
         </p>
       )}
+    </div>
+  );
+}
+
+function EmptyConversation({ unavailable = false }: { unavailable?: boolean }) {
+  return (
+    <div className="empty-state">
+      <h2>{unavailable ? "This chat’s messages are unavailable." : "This conversation has no messages yet."}</h2>
+      <p>{unavailable ? "Restore its source file to read this conversation." : "Messages and tool activity appear here."}</p>
     </div>
   );
 }

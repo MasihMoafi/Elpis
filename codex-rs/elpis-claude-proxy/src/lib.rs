@@ -67,8 +67,14 @@ pub struct ProxyOptions {
     pub prune: bool,
 }
 
+struct Routes {
+    default: Arc<ProxyState>,
+    chats: std::sync::Mutex<HashMap<String, Arc<ProxyState>>>,
+}
+
 pub struct ProxyHandle {
     origin: String,
+    routes: Arc<Routes>,
 }
 
 impl ProxyHandle {
@@ -77,13 +83,52 @@ impl ProxyHandle {
         &self.origin
     }
 
+    /// Only the bridge control pipe can mint a route. The model's HTTP request
+    /// cannot choose a thread ID, and the private prefix never goes upstream.
+    pub fn open_chat(
+        &self,
+        thread: uuid::Uuid,
+        on_saved: impl Fn(&Value) + Send + Sync + 'static,
+    ) -> io::Result<(String, String)> {
+        let base = &self.routes.default;
+        let dir = base.log_dir.join("threads").join(thread.to_string());
+        let scope = uuid::Uuid::now_v7().to_string();
+        let scoped = Arc::new(ProxyState {
+            client: base.client.clone(),
+            upstream: base.upstream.clone(),
+            prune: base.prune,
+            decisions: Mutex::new(load_decisions(&dir)),
+            log_dir: dir,
+            thread_id: Some(thread),
+            on_saved: Some(Arc::new(on_saved)),
+            optimizer: Arc::clone(&base.optimizer),
+            stats: std::sync::Mutex::new(SessionStats::new()),
+        });
+        self.routes
+            .chats
+            .lock()
+            .map_err(|_| io::Error::other("scope registry unavailable"))?
+            .insert(scope.clone(), scoped);
+        Ok((format!("{}/chat/{scope}", self.origin), scope))
+    }
+
+    pub fn close_chat(&self, scope: &str) {
+        if let Ok(mut chats) = self.routes.chats.lock() {
+            chats.remove(scope);
+        }
+    }
+
     /// The live page of this session.
     pub fn page_url(&self) -> String {
         format!("{}{}", self.origin, session::PAGE_PATH)
     }
 }
 
+type SavedNotice = Arc<dyn Fn(&Value) + Send + Sync>;
+
 struct ProxyState {
+    thread_id: Option<uuid::Uuid>,
+    on_saved: Option<SavedNotice>,
     client: reqwest::Client,
     upstream: String,
     prune: bool,
@@ -105,6 +150,8 @@ pub async fn start(
         .build()
         .map_err(io::Error::other)?;
     let state = Arc::new(ProxyState {
+        thread_id: None,
+        on_saved: None,
         client,
         upstream: options.upstream.trim_end_matches('/').to_string(),
         prune: options.prune,
@@ -115,25 +162,49 @@ pub async fn start(
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let origin = format!("http://{}", listener.local_addr()?);
+    let routes = Arc::new(Routes {
+        default: state,
+        chats: std::sync::Mutex::new(HashMap::new()),
+    });
     let router = Router::new()
         .fallback(forward)
         .layer(DefaultBodyLimit::disable())
-        .with_state(state);
+        .with_state(Arc::clone(&routes));
     tokio::spawn(async move {
         if let Err(error) = axum::serve(listener, router).await {
             tracing::error!("elpis claude proxy stopped: {error}");
         }
     });
-    Ok(ProxyHandle { origin })
+    Ok(ProxyHandle { origin, routes })
 }
 
 async fn forward(
-    State(state): State<Arc<ProxyState>>,
+    State(routes): State<Arc<Routes>>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    let raw = uri.path_and_query().map_or("/", |path| path.as_str());
+    let (state, path) = if let Some(scoped) = raw.strip_prefix("/chat/") {
+        let Some((key, path)) = scoped.split_once('/') else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        let Some(path) = path.strip_prefix("v1/") else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        let state = routes
+            .chats
+            .lock()
+            .ok()
+            .and_then(|chats| chats.get(key).cloned());
+        let Some(state) = state else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        (state, format!("/v1/{path}"))
+    } else {
+        (Arc::clone(&routes.default), raw.to_owned())
+    };
     if method == Method::GET
         && (uri.path() == session::PAGE_PATH || uri.path().starts_with("/elpis/"))
     {
@@ -142,7 +213,7 @@ async fn forward(
         };
         return session::route(uri.path(), &stats, state.prune, &state.log_dir);
     }
-    let messages = method == Method::POST && uri.path() == "/v1/messages";
+    let messages = method == Method::POST && path.split('?').next() == Some("/v1/messages");
     if messages
         && let Ok(parsed) = serde_json::from_slice::<Value>(&body)
         && let Ok(mut stats) = state.stats.lock()
@@ -154,7 +225,6 @@ async fn forward(
     } else {
         body
     };
-    let path = uri.path_and_query().map_or("/", |path| path.as_str());
     let mut request = state
         .client
         .request(method, format!("{}{path}", state.upstream))
@@ -286,6 +356,7 @@ async fn decide(state: &ProxyState, body: &Value, pending: &[Candidate]) -> Deci
     }
     let record = serde_json::json!({
         "admission_id": admission_id,
+        "thread_id": state.thread_id.map(|id| id.to_string()),
         "status": status,
         "error": error,
         "model_slug": reply.as_ref().map(|reply| reply.model_slug.as_str()),
@@ -295,6 +366,18 @@ async fn decide(state: &ProxyState, body: &Value, pending: &[Candidate]) -> Deci
     });
     // An admission without a durable record would change a block that nobody can audit.
     let written = write_record(&state.log_dir, &admission_id, &record);
+    if written.is_ok()
+        && let Some(notify) = &state.on_saved
+    {
+        for item in &items {
+            if item["admitted"].is_string() {
+                notify(&serde_json::json!({
+                    "admission": admission_id, "call": item["tool_use_id"],
+                    "source": item["source_tokens"], "retained": item["admitted_tokens"]
+                }));
+            }
+        }
+    }
     if let Ok(mut stats) = state.stats.lock() {
         let model = reply.as_ref().map(|reply| reply.model_slug.as_str());
         for (outcome, source_tokens, sent_tokens) in checked {

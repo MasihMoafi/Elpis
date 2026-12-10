@@ -123,6 +123,7 @@ pub(in crate::local) async fn list_turns(
     let lineage = store
         .resolve_rollout_lineage(params.thread_id, /*initial_path*/ None)
         .await?;
+    super::super::smart_prune_backfill::recover_lineage(store, &lineage).await?;
     let pool = store.thread_history_db().await?;
     let page = page_turn_rows(
         pool,
@@ -194,6 +195,7 @@ pub(in crate::local) async fn list_items(
             None => return Err(error),
         },
     };
+    super::super::smart_prune_backfill::recover_lineage(store, &lineage).await?;
     let recovery_id = recovered_path
         .as_ref()
         .map(|_| lineage.segments[0].rollout_id);

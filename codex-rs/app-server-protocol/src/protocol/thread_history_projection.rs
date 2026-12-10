@@ -20,6 +20,20 @@ use crate::protocol::v2::TurnStatus;
 /// can preserve the first and latest timestamps for repeated item snapshots independently.
 pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
     match &line.item {
+        // Smart Prune is persisted as an event rather than ItemCompleted and does not carry a
+        // turn ID. The history store resolves its containing turn from the rollout ordinal.
+        RolloutItem::EventMsg(EventMsg::SmartPrune(prune)) => ThreadHistoryChangeSet {
+            changed_items: vec![ThreadHistoryItemChange {
+                turn_id: String::new(),
+                item: ThreadItem::SmartPrune {
+                    id: prune.item_id(),
+                    prune: prune.clone(),
+                },
+                started_at_ms: Some(prune.occurred_at_ms),
+                completed_at_ms: Some(prune.occurred_at_ms),
+            }],
+            ..Default::default()
+        },
         RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => ThreadHistoryChangeSet {
             changed_turns: vec![ThreadHistoryTurnMetadata {
                 turn_id: event.turn_id.clone(),

@@ -361,6 +361,16 @@ impl Client {
                 if error
                     .downcast_ref::<RouteAwareRequestError>()
                     .is_some_and(|error| error.is_connect() || error.is_timeout()) => {}
+            Ok(Err(RequestError::UnexpectedStatus { status, .. }))
+                if status != StatusCode::UNAUTHORIZED
+                    && (status.is_server_error()
+                        || matches!(
+                            status,
+                            StatusCode::FORBIDDEN
+                                | StatusCode::NOT_FOUND
+                                | StatusCode::REQUEST_TIMEOUT
+                                | StatusCode::TOO_MANY_REQUESTS
+                        )) => {}
             Err(_) => {}
             Ok(response) => return response,
         }

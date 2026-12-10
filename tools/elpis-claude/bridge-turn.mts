@@ -95,6 +95,18 @@ export function createProviderTurn({
     let status = "completed";
     let error = null;
     const agent = agentOf(claudeModel.get(threadId)) ?? AGENTS[0];
+    const stopPruneNotices = agent.key === "claude" ? smartPruneProxy.listen(threadId, saved => {
+      // A late admission can finish after a turn ends. It remains in the chat log,
+      // but never attach it to the next turn or a projected child lane.
+      if (!tools.has(saved.call)) return;
+      const attemptId = `claude_${threadId}_${saved.admission}`;
+      const item = { type: "smartPrune", id: `smart-prune:${attemptId}:${saved.call}`, prune: {
+        attemptId, callId: saved.call, tool: "Claude tool result", occurredAtMs: now(),
+        sourceTokens: saved.source, admittedTokens: saved.retained, kept: null, failureReason: null,
+      }};
+      items.push(item);
+      notify("item/completed", { threadId, turnId, item, completedAtMs: now() });
+    }) : () => {};
     const accountId = agent.key === "claude" ? claudeAccounts.activeId() : null;
     let lastClaudeMessageId = null;
     try {
@@ -104,6 +116,21 @@ export function createProviderTurn({
       sessionReady(sessionId);
       // The chat's updates draw into this turn; a subagent's come under its own ACP session and
       // draw into its child thread (see spawnSubagent). The turn hears only its own sessions.
+      let lastCheckpointCount = 0;
+      let lastCheckpointAt = 0;
+      const checkpointActiveItems = () => {
+        const liveItems = [...items, ...(lane.message ? [lane.message] : [])];
+        if (!liveItems.length) return;
+        const t = now();
+        const completedMsg = items.length > lastCheckpointCount && items.at(-1)?.type === "agentMessage";
+        if (!completedMsg && t - lastCheckpointAt < 3000) return;
+        lastCheckpointCount = items.length;
+        lastCheckpointAt = t;
+        const snapshot = clipTurn({ id: turnId, items: liveItems }).items;
+        updateStore((st) => {
+          if (st[threadId]?.active?.turnId === turnId) st[threadId].active.items = snapshot;
+        });
+      };
       const own: AcpHandlers = turnState.own = {};
       const drawUpdate = ({ sessionId: sid, update: u }: AcpUpdate) => {
         // A subagent's start and each change of its work state, on its parent's session (the subagents RFD form).
@@ -125,6 +152,7 @@ export function createProviderTurn({
           if (typeof u.messageId === "string" && u.messageId) lastClaudeMessageId = u.messageId;
         }
         into.update(u);
+        if (into === lane) checkpointActiveItems();
         if (followup && into === lane) {
           const origin = u.sessionUpdate === "usage_update" ? u._meta?.["_claude/origin"] : undefined;
           if (u.sessionUpdate === "usage_update" && wireObject(origin) && typeof origin.kind === "string" && AUTONOMOUS_ORIGINS.has(origin.kind)) (turnState.endFollowup as (result: { stopReason: string }) => void)({ stopReason: "end_turn" });
@@ -372,6 +400,7 @@ export function createProviderTurn({
         void claudeTurn({ kind: "queued", params: { threadId, input: [{ type: "text", text: "The connection dropped before you could answer. Continue where you left off.", text_elements: [] }] } });
       }, RECONNECT_MS));
     }
+    stopPruneNotices();
     turnState.stopRecordWatch?.();
     sessionReady(null);
     // The ended turn answers for its sessions no more: a late approval from them is refused.

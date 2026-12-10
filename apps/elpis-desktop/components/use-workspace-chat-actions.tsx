@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useConversationTranscript } from "@/components/use-conversation-transcript";
 import type { View } from "@/lib/workspace-types";
-import { type Thread } from "@/lib/api";
+import { api, type Thread } from "@/lib/api";
+import { errorText } from "@/lib/error-text.mts";
 import { createChatSend } from "@/lib/chat-send";
 import { createProjectActions } from "@/lib/project-actions";
 import { createEarlierMessages } from "@/lib/earlier-messages";
@@ -21,6 +22,8 @@ import { createWorkspaceControls } from "@/lib/workspace-controls";
 import type { WorkspaceConversation } from "./use-workspace-conversation";
 
 export function useWorkspaceChatActions(previous: WorkspaceConversation) {
+  const approvalInsteadRecoveries = useRef<Record<string, string>>({}),
+    approvalFailures = useRef<Record<string, string>>({});
   const {
     setError,
     projectState,
@@ -287,6 +290,8 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     runtime,
     request,
     restoreComposerFocus: origin => restoreComposerFocus(origin),
+    insteadRecoveries: approvalInsteadRecoveries,
+    failures: approvalFailures,
   });
   const earlier = createEarlierMessages({
     history,
@@ -300,6 +305,28 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     scroll,
     restoreScroll,
   });
+  const [clearingChatId, setClearingChatId] = useState<string | null>(null);
+  const clearingRequest = useRef(false);
+  async function clearElpisChat() {
+    const original = selectedRef.current;
+    if (!original?.motherAgent || clearingRequest.current) return;
+    clearingRequest.current = true;
+    setClearingChatId(original.id);
+    try {
+      const result = await api<{ thread: Thread }>("/mother-agent/clear", { threadId: original.id });
+      conversations.patchThread(original.id, { motherAgent: false });
+      conversations.upsertThread(result.thread);
+      if (selectedRef.current?.id === original.id && viewRef.current === "chat") {
+        setClearingChatId(result.thread.id);
+        await openThread(result.thread);
+      }
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      clearingRequest.current = false;
+      setClearingChatId(null);
+    }
+  }
   const openById = (id: string) => openThread(threads.find(thread => thread.id === id) || related[id] || { id });
   // The sidebar's Elpis opens its chat like any chat; the panel is reached from that chat's header.
   const showPage = (next: View) => {
@@ -361,11 +388,14 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     beginImageReply,
   };
   const versionsShown = selected ? messageVersions[selected.id] : undefined;
+  const pendingRouterTurn = selected?.motherAgent && busy
+    ? shownEntries.findLast(entry => entry.clientPending && entry.clientTurnKey)?.turnId
+    : undefined;
   const chatConversation = useConversationTranscript({
     live,
     selected,
     shownEntries,
-    activeTurn,
+    activeTurn: activeTurn ?? pendingRouterTurn,
     desktop,
     openChanges: side.openChanges,
     threads,
@@ -392,6 +422,8 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
   });
   const lastTurn = entries.at(-1)?.turnId;
   return {
+    clearingChatId,
+    clearElpisChat,
     setError,
     conversations,
     runtime,

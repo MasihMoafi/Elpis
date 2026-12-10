@@ -198,3 +198,106 @@ fn mouse_multiclick_preserves_the_initial_word_or_wrapped_line_when_reversing() 
         assert_eq!(&t.text()[t.mouse_selection_range().unwrap()], backward);
     }
 }
+
+#[test]
+fn keyboard_shrinks_multiclick_selection_before_replacing_it() {
+    for (clicks, text, initial, shortened, replaced) in [
+        (2, "cat dog", "cat", "ca", "Xt dog"),
+        (3, "cat\ndog", "cat\n", "cat", "X\ndog"),
+    ] {
+        let mut textarea = TextArea::new();
+        textarea.insert_str(text);
+        let area = Rect::new(0, 0, 20, 4);
+        let mut state = TextAreaState::default();
+        StatefulWidgetRef::render_ref(&&textarea, area, &mut Buffer::empty(area), &mut state);
+        let down = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 1,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(textarea.handle_mouse(down, state));
+        assert!(textarea.handle_mouse(
+            MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Left),
+                ..down
+            },
+            state
+        ));
+        textarea.last_click = Some((std::time::Instant::now(), down.column, down.row, clicks - 1));
+        assert!(textarea.handle_mouse(down, state));
+        assert!(textarea.handle_mouse(
+            MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Left),
+                ..down
+            },
+            state
+        ));
+        let range = textarea
+            .mouse_selection_range()
+            .expect("multi-click selection");
+        assert_eq!(&textarea.text()[range], initial);
+
+        textarea.input(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        let range = textarea
+            .mouse_selection_range()
+            .expect("shortened selection");
+        assert_eq!(&textarea.text()[range], shortened);
+        textarea.input(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE));
+        assert_eq!(textarea.text(), replaced);
+        assert_eq!(textarea.mouse_selection_range(), None);
+    }
+}
+
+#[test]
+fn keyboard_shrinks_backward_multiclick_drag_from_its_opposite_edge() {
+    for (clicks, row, expected_selected, replaced) in [
+        (2, 0, "ne two", "oX six\nnext"),
+        (3, 1, "ne two six\nnext", "oX"),
+    ] {
+        let mut textarea = TextArea::new();
+        textarea.insert_str("one two six\nnext");
+        let area = Rect::new(0, 0, 20, 4);
+        let mut state = TextAreaState::default();
+        StatefulWidgetRef::render_ref(&&textarea, area, &mut Buffer::empty(area), &mut state);
+        let down = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: if clicks == 2 { 5 } else { 1 },
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(textarea.handle_mouse(down, state));
+        assert!(textarea.handle_mouse(
+            MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Left),
+                ..down
+            },
+            state
+        ));
+        textarea.last_click = Some((std::time::Instant::now(), down.column, down.row, clicks - 1));
+        assert!(textarea.handle_mouse(down, state));
+        let drag = MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: 1,
+            row: 0,
+            ..down
+        };
+        assert!(textarea.handle_mouse(drag, state));
+        assert!(textarea.handle_mouse(
+            MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Left),
+                ..drag
+            },
+            state
+        ));
+
+        textarea.input(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+        let range = textarea
+            .mouse_selection_range()
+            .expect("shortened backward selection");
+        assert_eq!(&textarea.text()[range], expected_selected);
+        textarea.input(KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE));
+        assert_eq!(textarea.text(), replaced);
+        assert_eq!(textarea.mouse_selection_range(), None);
+    }
+}

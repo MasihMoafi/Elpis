@@ -32,6 +32,17 @@ test('usage stays available in the sidebar without a duplicate in the chat box',
     }
     const usage = f.page.getByRole('button', { name: 'Usage and limits', exact: true });
     await usage.getByText('58% left', { exact: true }).waitFor();
+    const logo = usage.getByRole('img', { name: 'ChatGPT', exact: true });
+    await logo.waitFor();
+    const [icon, value, bar] = await Promise.all([
+      logo.boundingBox(), usage.getByText('58% left').boundingBox(), logo.locator('..').locator('i').boundingBox(),
+    ]);
+    assert.ok(icon && value && bar);
+    assert.ok(Math.abs(icon.y + icon.height / 2 - value.y - value.height / 2) <= 1);
+    assert.ok(Math.abs(icon.y + icon.height / 2 - bar.y - bar.height / 2) <= 1);
+    assert.ok(bar.x - icon.x - icon.width <= 8 && bar.x >= icon.x + icon.width);
+    assert.ok(value.x - bar.x - bar.width <= 8 && value.x >= bar.x + bar.width);
+    assert.equal(await usage.getByText('ChatGPT', { exact: true }).count(), 0);
     await usage.click();
     await f.page.getByRole('tabpanel', { name: 'Usage & limits', exact: true }).waitFor();
     await leaveSettings(f.page);
@@ -61,7 +72,12 @@ test('a usage refresh cannot show the previous ChatGPT account’s quota after a
     await panel.getByRole('button', { name: 'Refresh' }).click();
     await card.getByRole('alert').waitFor();
     assert.doesNotMatch(await card.innerText(), /42%|wham|https:/);
-    assert.equal(await f.page.getByRole('button', { name: 'Usage and limits' }).getByText('58% left').count(), 0);
+    await leaveSettings(f.page);
+    const summary = f.page.getByRole('button', { name: 'Usage and limits', exact: true });
+    const row = summary.getByRole('img', { name: 'ChatGPT', exact: true }).locator('..');
+    await row.getByText('Usage not reported', { exact: true }).waitFor();
+    assert.equal(await summary.getByText('58% left').count(), 0);
+    await summary.click();
     available = true;
     await panel.getByRole('button', { name: 'Refresh' }).click();
     await card.getByText('13% used').waitFor();
@@ -118,8 +134,10 @@ test('usage is one shared store whose reported values stay until sign-out; gatew
     if (!address || typeof address === 'string') throw new Error('Expected TCP server address');
     await page.goto(`http://127.0.0.1:${address.port}`);
     const panel = page.getByRole('button', { name: 'Usage and limits', exact: true });
-    await panel.filter({ hasText: 'Antigravity' }).waitFor();
-    assert.equal((await panel.innerText()).replace(/\s+/g, ' ').trim(), 'Anthropic 3% left Antigravity 70% left');
+    await panel.getByRole('img', { name: 'Antigravity', exact: true }).waitFor();
+    await panel.getByRole('img', { name: 'Antigravity', exact: true }).evaluate((image: HTMLImageElement) => image.decode());
+    assert.equal(await panel.locator('.usage-row img').evaluateAll((images: HTMLImageElement[]) => images.every(image => image.complete && image.naturalWidth > 0)), true);
+    assert.equal((await panel.innerText()).replace(/\s+/g, ' ').trim(), '3% left 70% left');
     const criticalRed = await panel.locator('.usage-row.critical i').evaluate((element: Element) => getComputedStyle(element).backgroundImage);
     assert.match(criticalRed, /rgb\(181, 16, 46\)/, 'critical usage uses the blood-red theme token');
     // A chat configured for "Never ask" and "Full access" starts in Full access.
@@ -148,11 +166,11 @@ test('usage is one shared store whose reported values stay until sign-out; gatew
     assert.equal(busiest, 1, 'one usage request at a time');
     assert.match(await card('gemini').innerText(), /30% used/);
     await leaveSettings(page);
-    assert.equal((await panel.innerText()).replace(/\s+/g, ' ').trim(), 'Anthropic 3% left Antigravity 70% left');
+    assert.equal((await panel.innerText()).replace(/\s+/g, ' ').trim(), '3% left 70% left');
 
     // Signing out clears that account's usage.
     claudeSignedOut = true; accountChanged(); await settled(startupRequests + 4);
-    await panel.filter({ hasNotText: 'Anthropic' }).waitFor();
+    await panel.getByRole('img', { name: 'Anthropic', exact: true }).waitFor({ state: 'hidden' });
     await openSettings(page);
     await page.getByRole('tab', { name: 'Usage & limits', exact: true }).click();
     await card('claude').getByText('Sign in with Claude Code to see Claude usage.').waitFor();
@@ -189,4 +207,27 @@ test('usage is one shared store whose reported values stay until sign-out; gatew
     await page.locator('.settings-nav .search-field').screenshot({ path: '/tmp/elpis-settings-search.png' });
     assert.deepEqual(errors, []);
   } finally { await browser.close(); for (const client of clients) client.end(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+});
+
+test('an unavailable account lookup can recover the existing ChatGPT login', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  let available = false;
+  const f = await fixture({ routes: {
+    '/api/providers': () => ({
+      openai: { auth: available ? { state: 'signedIn', method: 'ChatGPT' } : { state: 'unknown' }, usage: [], usageError: null },
+      claude: { state: 'notConnected', models: [], usage: [] },
+      gemini: { state: 'notConnected', models: [], usage: [] }, openrouter: [],
+    }),
+  } });
+  try {
+    await f.page.getByRole('group', { name: /Account: sign-in state unavailable/ }).waitFor();
+    await openSettings(f.page);
+    await f.page.getByRole('tab', { name: 'Models & accounts', exact: true }).click();
+    const card = f.page.getByRole('tabpanel', { name: 'Models & accounts' }).locator('[data-provider="openai"]');
+    await card.getByText('Sign-in state unavailable').waitFor();
+    assert.equal(await card.getByRole('button', { name: 'Sign in with ChatGPT' }).count(), 0);
+    available = true;
+    await card.getByRole('button', { name: 'Retry account lookup' }).click();
+    await card.getByText('Signed in with ChatGPT', { exact: true }).waitFor();
+  } finally { await f.close(); }
 });

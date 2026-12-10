@@ -34,8 +34,10 @@ const valid = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z
 function createBrowserSessionsImpl({
   store,
   browserAgentSocket,
+  parkingHost,
 }: {
   store: StateStore;
+  parkingHost?: () => import("electron").BrowserWindow;
   browserAgentSocket?: Awaited<ReturnType<typeof import("./browser-agent.cts").startBrowserAgentSocket>> | undefined;
 }) {
   const entries = new Map<string, Entry>(),
@@ -97,6 +99,7 @@ function createBrowserSessionsImpl({
     const entry = { handlers, listeners, owner: null, restored: false, host: options.host } as Entry;
     entry.browser = createBrowser({
       ...options,
+      parkingHost,
       ipcMain: ipcMain as unknown as IpcMain,
       sessionId: id,
       presented: false,

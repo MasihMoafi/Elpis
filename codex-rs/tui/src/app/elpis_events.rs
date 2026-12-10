@@ -140,6 +140,12 @@ impl App {
                         &record,
                         diffs,
                         &self.keymap.pager,
+                        self.local_settings
+                            .copy_on_select(&codex_terminal_detection::terminal_info()),
+                        self.local_settings
+                            .tui
+                            .mouse_scroll_speed
+                            .unwrap_or(crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED),
                     ));
                     tui.frame_requester().schedule_frame();
                 }
@@ -240,6 +246,12 @@ impl App {
                             &record,
                             diffs,
                             &self.keymap.pager,
+                            self.local_settings
+                                .copy_on_select(&codex_terminal_detection::terminal_info()),
+                            self.local_settings
+                                .tui
+                                .mouse_scroll_speed
+                                .unwrap_or(crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED),
                         ));
                     }
                     Ok(_) => self.chat_widget.add_error_message(

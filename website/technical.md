@@ -44,6 +44,7 @@ dissolve, and coalescing responses. These changes are newer than the September 5
 
 - [Quickstart](#quickstart)
 - [What is Elpis](#what-is-elpis)
+- [Elpis vs. Codex](#elpis-vs-codex)
 - [Why Elpis](#why-elpis)
 - [Core Features](#core-features)
   - [Context engineering](#context-engineering)
@@ -91,6 +92,29 @@ first control layer around it. Change the provider without throwing away the pro
 Nothing about the project has to be explained twice.
 
 Different paths. Same roots. One shared project.
+
+## Elpis vs. Codex
+
+Elpis keeps OpenAI Codex's Rust turn loop, tool execution, patch handling, sessions, and OS sandbox. The controls below are the Elpis layer around that foundation.
+
+| Capability | Upstream Codex | Elpis |
+| --- | --- | --- |
+| Context admission | Loads instruction context automatically, without a per-item admission view in the terminal. | **Context Ledger** (`admission.toml`) shows every instruction file, memory, and chosen file with its token estimate and lets you include or exclude each row. |
+| Large tool outputs | Keeps raw outputs in history until truncation or compaction rewrites the conversation. | **Smart Prune** (experimental) shortens eligible fresh tool outputs before first admission, leaves earlier turns untouched so prompt caches stay valid, writes an fsynced audit log first, and returns the exact original output on any error. |
+| Multi-agent orchestration | Has helper agents, but no deterministic folder-scoped dependency graph. | **Work graphs** validate the dependency graph before execution, run dependency-ready agents in waves, isolate writers in worktrees and folder scopes, and keep checker evidence explicit. |
+| Model providers | Centers on OpenAI-compatible local use. | GPT, Claude, Gemini, and OpenRouter share one thread state through Elpis's provider adapters. |
+| Apps and observability | A terminal-first local interface. | One Rust engine backs the terminal app and the Linux desktop app, with a per-request timeline of tokens, tool calls, and cache hits. |
+
+### How Smart Prune works inside the turn loop
+
+`codex-rs/core/src/session/turn.rs` gathers completed tool results in `drain_in_flight`; admitted items are then written into history. Elpis inserts `optimize_pending_outputs` from `codex-rs/core/src/session/smart_prune.rs` directly between those two steps:
+
+1. Finished tool outputs enter a temporary pending list before touching conversation history.
+2. Deterministic gates skip non-text items, outputs under 1,024 estimated tokens, runtime failures, and post-tool hook feedback. Batches stay under 24,000 estimated tokens.
+3. Eligible outputs go to a separate optimizer call (`gpt-5.6-luna` by default, with a 180-second inactivity timeout) under a strict JSON schema requiring `compact` or `unchanged` for every call ID.
+4. Validation is all-or-nothing: a missing, duplicate, or invalid call ID rejects the batch, returns the raw outputs, and disables Smart Prune for the rest of that turn. A `compact` decision is accepted only when it saves at least 256 tokens and at least 20 percent.
+5. Before admission, `codex-rs/core/src/session/smart_prune_audit.rs` writes the exact original and compacted output into a private `.pending-*` directory, fsyncs the record, publishes it with an atomic rename under `logs/smart-prune/admissions`, and attaches a SHA-256 source pointer.
+6. The admitted output is appended after the existing history prefix. Because that prefix never changes, provider prompt caching stays intact.
 
 ## The desktop app
 

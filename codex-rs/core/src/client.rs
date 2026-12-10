@@ -446,6 +446,13 @@ enum WebsocketStreamOutcome {
     FallbackToHttp,
 }
 
+fn websocket_transport_unsupported(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::UPGRADE_REQUIRED | StatusCode::NOT_FOUND | StatusCode::GONE
+    )
+}
+
 /// Result of opening a WebRTC Realtime call.
 ///
 /// The SDP answer goes back to the client. The call id and auth headers stay on the server so the
@@ -1577,7 +1584,7 @@ impl ModelClientSession {
             {
                 Ok(_) => return Ok(()),
                 Err(ApiError::Transport(TransportError::Http { status, .. }))
-                    if status == StatusCode::UPGRADE_REQUIRED =>
+                    if websocket_transport_unsupported(status) =>
                 {
                     self.try_switch_fallback_transport(session_telemetry, model_info);
                     return Ok(());
@@ -1994,7 +2001,7 @@ impl ModelClientSession {
             {
                 Ok(_) => {}
                 Err(ApiError::Transport(TransportError::Http { status, .. }))
-                    if status == StatusCode::UPGRADE_REQUIRED =>
+                    if websocket_transport_unsupported(status) =>
                 {
                     return Ok(WebsocketStreamOutcome::FallbackToHttp);
                 }

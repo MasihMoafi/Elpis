@@ -11,6 +11,9 @@ use futures::StreamExt;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
 use tokio_tungstenite::WebSocketStream;
@@ -187,12 +190,27 @@ async fn account_lookup_failure_recovers_on_refresh_with_the_server_plan() {
     let http = crate::analytics::test_support::server().await;
     let (_home, local) = live(&http, "plus").await;
     let (client, server) = remote().await;
+    // Keep the 503 in place through a possible system-proxy fallback, and
+    // switch the same responder only when the user explicitly refreshes.
+    let recover = Arc::new(AtomicBool::new(false));
+    let response_recover = Arc::clone(&recover);
     Mock::given(method("GET"))
         .and(wiremock::matchers::path("/backend-api/wham/accounts/check"))
-        .respond_with(ResponseTemplate::new(/*s*/ 503))
+        .and(header("chatgpt-account-id", "account-a"))
+        .respond_with(move |_: &wiremock::Request| {
+            if response_recover.load(Ordering::SeqCst) {
+                ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
+                    "accounts": {"account-a": {"account": {
+                        "account_id": "account-a", "plan_type": "enterprise"
+                    }}},
+                    "account_ordering": ["account-a"]
+                }))
+            } else {
+                ResponseTemplate::new(/*s*/ 503)
+            }
+        })
         .with_priority(/*p*/ 1)
-        .expect(/*r*/ 1)
-        .up_to_n_times(/*n*/ 1)
+        .expect(2_u64..=3_u64)
         .mount(&http)
         .await;
     let mut view = AnalyticsView::new(crate::keymap::RuntimeKeymap::defaults().list);
@@ -204,25 +222,16 @@ async fn account_lookup_failure_recovers_on_refresh_with_the_server_plan() {
     );
     crate::analytics::test_support::settle(&mut view).await;
     assert!(matches!(view.account, Load::Error(_)));
-    assert_eq!(
-        http.received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .map(|request| request.url.path())
-            .collect::<Vec<_>>(),
-        ["/backend-api/wham/accounts/check"]
-    );
-    Mock::given(method("GET"))
-        .and(wiremock::matchers::path("/backend-api/wham/accounts/check"))
-        .and(header("chatgpt-account-id", "account-a"))
-        .respond_with(ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
-            "accounts": [{"id": "account-a", "plan_type": "enterprise"}]
-        })))
-        .with_priority(/*p*/ 1)
-        .expect(/*r*/ 1)
-        .mount(&http)
-        .await;
+    let failed_requests = http.received_requests().await.unwrap();
+    assert!((1..=2).contains(&failed_requests.len()));
+    for request in &failed_requests {
+        assert_eq!(request.url.path(), "/backend-api/wham/accounts/check");
+        assert_eq!(
+            request.headers.get("chatgpt-account-id").unwrap(),
+            "account-a"
+        );
+    }
+    recover.store(true, Ordering::SeqCst);
     Mock::given(method("GET"))
         .and(wiremock::matchers::path("/backend-api/wham/profiles/me"))
         .respond_with(ResponseTemplate::new(/*s*/ 200).set_body_json(json!({"stats": {}})))
@@ -247,6 +256,14 @@ async fn account_lookup_failure_recovers_on_refresh_with_the_server_plan() {
         view.account.ready(),
         Some(&codex_protocol::account::PlanType::Enterprise)
     );
+    let account_requests = http
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.url.path() == "/backend-api/wham/accounts/check")
+        .count();
+    assert_eq!(account_requests, failed_requests.len() + 1);
     for section in view.visible_sections() {
         if section.report().is_some() {
             assert!(view.sections[*section].history.ready().is_some());

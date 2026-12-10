@@ -135,6 +135,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     conversations,
     runtime,
     selectedRef,
+    displayedThreadIdRef: session.displayedThreadIdRef,
     request,
     tabsRef,
     refreshModels,
@@ -201,10 +202,11 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     !!knownModel?.inputModalities &&
     !knownModel.inputModalities.includes("image");
   const canSendFollowUp = !!selected && !!activeTurn && !continues;
+  const mutationBusy = busy || previous.rewindState.rewindBusy;
   const sendBlocked =
     readOnlyRun ||
     (!text.trim() && !attachments.length) ||
-    (busy && (!canSendFollowUp || shellMode)) ||
+    (mutationBusy && (!canSendFollowUp || shellMode)) ||
     dictating ||
     attaching ||
     imageBlocked ||
@@ -221,7 +223,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     continues,
     activeTurn,
     connected,
-    busy,
+    busy: mutationBusy,
     loading,
     itemCursor,
   });

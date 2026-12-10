@@ -1,4 +1,7 @@
-export { impl_customize, impl_pluginCatalog, impl_changePlugin, impl_changeMarketplace, impl_setGithubConnector, impl_setSkill, impl_deleteSkill, impl_undoSkillDelete, impl_hooks, impl_saveHook } from "./client-customize.mts";
+export {
+  impl_customize, impl_appDirectory, impl_appMentions, impl_pluginCatalog, impl_changePlugin, impl_changeMarketplace,
+  impl_setGithubConnector, impl_setSkill, impl_deleteSkill, impl_undoSkillDelete, impl_hooks, impl_saveHook,
+} from "./client-customize.mts";
 import { BridgeError, object, text } from "./validate.mts";
 import { BUILT_IN_KEY_PROVIDERS, acceptsPastedKey, configHome, privateConfigFile, providerDefinition, providerEdits, providerSettingsSnapshot } from "./provider-settings.mts";
 import { mcpSnapshot, optionEdits, providersSnapshot, settingsSnapshot } from "./elpis-features.mts";
@@ -191,7 +194,7 @@ export async function impl_savePruner(this: DesktopClient, clientState: ClientSt
 
 export async function impl_providers(this: DesktopClient, clientState: ClientState) {
   const [account, limits, read, models] = await Promise.all([
-    internal_rpc(this, clientState, "account/read", { refreshToken: false }).catch(error => ({ error: error.message })),
+    internal_rpc(this, clientState, "account/read", { refreshToken: false, skipWorkspaceRouting: true }).catch(error => ({ error: error.message })),
     internal_rpc(this, clientState, "account/rateLimits/read", {}).catch(error => ({ error: error.message })),
     internal_rpc(this, clientState, "config/read", { includeLayers: true }),
     internal_modelList.call(this, clientState, { limit: 100, includeHidden: false }).catch(() => null),

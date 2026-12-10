@@ -301,8 +301,14 @@ test('an update hands a running workflow to the newer runtime, which takes it wi
   await until('the provider receives the request before handover', () =>
     requests().some(r => r.kind === 'agent' && r.prompt === 'hand two SLOWONCE:15000'));
   await launch(newer); // the update
-  await until('the newer runtime serves', () => state().pid && state().pid !== oldPid, 30_000);
-  const served = Date.now(), newPid = state().pid;
+  let switched = state();
+  await until('the newer runtime serves', () => {
+    const current = state();
+    if (!current.pid || current.pid === oldPid) return false;
+    switched = current;
+    return true;
+  }, 30_000);
+  const served = Date.now(), newPid = switched.pid;
   await until('the newer runtime owns the run', () => file().owner?.pid === newPid, 10_000);
   const took = Date.now() - served;
   assert.ok(took <= 5000, `the newer runtime took the run after ${took} ms`);

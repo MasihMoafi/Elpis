@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { Entry, Thread } from "@/lib/api";
 import type { SubmittedMessage } from "@/lib/submitted-messages";
 
@@ -8,7 +8,12 @@ export function useConversationSession() {
   const [selected, setSelected] = useState<Thread | null>(null);
   const selectedRef = useRef<Thread | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [displayedThreadId, setDisplayedThreadId] = useState<string | null>(null);
+  const [displayedThreadId, setDisplayedThreadIdState] = useState<string | null>(null);
+  const displayedThreadIdRef = useRef<string | null>(null);
+  const setDisplayedThreadId = useCallback((id: string | null) => {
+    displayedThreadIdRef.current = id;
+    setDisplayedThreadIdState(id);
+  }, []);
   const [readIntent, setReadIntent] = useState<{ id: string; request: number } | null>(null);
   const [submissions, setSubmissions] = useState<SubmittedMessage[]>([]);
   const [busy, setBusy] = useState(false);
@@ -53,6 +58,7 @@ export function useConversationSession() {
     entries,
     setEntries,
     displayedThreadId,
+    displayedThreadIdRef,
     setDisplayedThreadId,
     readIntent,
     setReadIntent,

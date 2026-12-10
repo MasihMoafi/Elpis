@@ -94,8 +94,13 @@ Its Cargo rows still compile code and use CPU and disk.
 
 ## 7. Provider network environment
 
-Codex app-server children connect directly, with proxy variables cleared in both letter
-cases and Node's environment-proxy switch removed. The provider bridge retains its
+Settings → Configuration → Network sets the Codex connection for the desktop and terminal.
+Automatic starts direct and allows eligible startup requests to retry using the system proxy.
+Use system proxy applies the operating system’s proxy selection to account checks and chat
+traffic. On Linux, Elpis reads GNOME manual proxy settings and bypass rules. Direct turns off
+both system routing and startup proxy retries. Restart the shared Elpis runtime after a change.
+
+The bridge clears inherited proxy variables and Node's environment-proxy switch for Codex children. The provider bridge retains its
 inherited settings for Mother. Case, 12 Nov: ordinary chats and private helper engines
 inherited the paid VPN. Check all launch paths with
 `node --test tools/elpis-claude/test/native-proxy.test.mts`.

@@ -1,5 +1,6 @@
 import { BridgeError, object } from "./validate.mts";
 import { MAX_BRIDGE_MESSAGE_BYTES } from "./client-paths.mts";
+import { sidebarSubscriptions } from "./antigravity-usage.mts";
 import { appIdentity } from "./app-identity.mts";
 import { body, json, pageQuery } from "./server-http.mts";
 import { availableDefault } from "../lib/default-model.mts";
@@ -17,6 +18,12 @@ export async function handleSettingsRoutes(
     const [settings, models, providers] = await Promise.all([client.settings(), client.models(), client.providers()]);
     const main = settings.managed?.modelProvider ? null : availableDefault(settings.main, models.data, providers);
     json(response, 200, main ? await client.saveSettings({ version: settings.version, main }) : settings);
+    return true;
+  }
+  if (url.pathname === "/api/mother-agent/clear" && method === "POST") {
+    const input = object(await body(request), ["threadId"]) as { threadId?: unknown };
+    if (typeof input.threadId !== "string") throw new BridgeError("Choose the Elpis chat");
+    json(response, 200, await state.mother.clearChat(input.threadId));
     return true;
   }
   if (url.pathname === "/api/mother-agent/tidy" && method === "POST") {
@@ -60,7 +67,7 @@ export async function handleSettingsRoutes(
     return true;
   }
   if (url.pathname === "/api/providers") {
-    json(response, 200, method === "GET" ? await client.providers() : await client.signIn(await body(request)));
+    json(response, 200, method === "GET" ? sidebarSubscriptions(client, await client.providers()) : await client.signIn(await body(request)));
     return true;
   }
   if (url.pathname === "/api/providers/claude-accounts") {
@@ -91,12 +98,37 @@ export async function handleSettingsRoutes(
     );
     return true;
   }
+  if (url.pathname === "/api/mcp/oauth/start" && method === "POST") {
+    json(response, 200, await client.startMcpOauth(await body(request)));
+    return true;
+  }
+  if (url.pathname === "/api/mcp/oauth/status" && method === "POST") {
+    json(response, 200, await client.mcpOauthStatus(await body(request)));
+    return true;
+  }
+  if (url.pathname === "/api/mcp/oauth/open" && method === "POST") {
+    json(response, 200, await client.mcpOauthUrl(await body(request)));
+    return true;
+  }
   if (url.pathname === "/api/mcp") {
     json(response, 200, method === "GET" ? await client.mcp() : await client.saveMcp(await body(request)));
     return true;
   }
   if (url.pathname === "/api/customize" && method === "GET") {
     json(response, 200, await client.customize(url.searchParams.get("cwd") || undefined));
+    return true;
+  }
+  if (url.pathname === "/api/customize/apps" && method === "GET") {
+    const cursor = url.searchParams.get("cursor");
+    const refresh = url.searchParams.get("refresh");
+    if ([...url.searchParams.keys()].some(key => key !== "cursor" && key !== "refresh") || (refresh !== null && refresh !== "true"))
+      throw new BridgeError("Invalid app catalog request");
+    json(response, 200, await client.appDirectory({ ...(cursor !== null ? { cursor } : {}), ...(refresh ? { refresh: true } : {}) }));
+    return true;
+  }
+  if (url.pathname === "/api/customize/apps/mentions" && method === "GET") {
+    if ([...url.searchParams.keys()].some(key => key !== "threadId")) throw new BridgeError("Invalid app mentions request");
+    json(response, 200, await client.appMentions(url.searchParams.get("threadId")));
     return true;
   }
   if (url.pathname === "/api/customize/skill" && method === "POST") {

@@ -146,7 +146,22 @@ pub(crate) fn route(path: &str, stats: &SessionStats, prune: bool, log_dir: &Pat
 /// The totals of every record in the Elpis home, this session included.
 fn all_sessions(log_dir: &Path) -> Value {
     let (mut results, mut source, mut saved) = (0u64, 0u64, 0u64);
-    for entry in std::fs::read_dir(log_dir).into_iter().flatten().flatten() {
+    let chat_dirs = std::fs::read_dir(log_dir.join("threads"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| uuid::Uuid::parse_str(name).is_ok())
+        })
+        .map(|entry| entry.path());
+    for entry in std::iter::once(log_dir.to_owned())
+        .chain(chat_dirs)
+        .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
+    {
         let path = entry.path();
         if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
             continue;

@@ -86,6 +86,7 @@ export function OptionList({
   onHover,
   onPick,
   kind,
+  status,
 }: {
   id: string;
   label: string;
@@ -94,9 +95,12 @@ export function OptionList({
   onHover: (index: number) => void;
   onPick: (index: number) => void;
   /** The description is a kind (File, Chat), set at the right edge. */ kind?: boolean;
+  status?: string;
 }) {
   return (
-    <div className={`slash-menu hud-menu${kind ? " option-list-kind" : ""}`} role="listbox" id={id} aria-label={label}>
+    <div className={`slash-menu hud-menu${kind ? " option-list-kind" : ""}`}>
+      {status && <div role="status" className="hud-menu-title">{status}</div>}
+      <div role="listbox" id={id} aria-label={label}>
       {options.map((option, index) => (
         <div
           key={option.key}
@@ -115,6 +119,7 @@ export function OptionList({
           <span className="slash-description">{option.description}</span>
         </div>
       ))}
+      </div>
     </div>
   );
 }

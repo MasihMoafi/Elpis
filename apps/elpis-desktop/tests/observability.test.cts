@@ -44,7 +44,7 @@ test('Smart Prune history spans chats, pages attempts and opens the exact origin
         ? { data: [second], nextCursor: null, unreadable: 1 } : { data: [first], nextCursor: 'next', unreadable: 1 },
       '/api/smart-prune/chat-a/p1': () => { detailReads++; return { record: { ...first, items: [{ callId: 'c1', description: 'Build output',
         estimatedSourceTokens: 1200, estimatedAdmittedTokens: 200, decision: 'Replaced', kept: 'Compiler errors', original,
-        compact: 'Error: missing name', diff: '-Removed source line\n+Error: missing name' }] } }; },
+        compact: 'Error: missing name', diff: '--- Original\n+++ Compact\n@@ -1,3 +1,3 @@\n retained first\n-Removed source line\n+Error: missing name\n retained end' }] } }; },
       '/api/smart-prune/chat-b/p2': () => ({ record: { ...second, items: [{ callId: 'c2', description: 'Search output',
         estimatedSourceTokens: 1200, estimatedAdmittedTokens: 1200, decision: 'Original kept', kept: null, original: 'All search results', compact: null, diff: null }] } }),
     } });
@@ -60,15 +60,27 @@ test('Smart Prune history spans chats, pages attempts and opens the exact origin
       await history.getByRole('button', { name: /Docs audit/ }).waitFor();
       assert.equal(await history.getByRole('button', { name: /Parser audit/ }).count(), 1);
       await history.getByRole('button', { name: /Parser audit/ }).click();
-      await history.getByText('Error: missing name', { exact: true }).waitFor();
+      await history.locator('.diff-line.add .diff-text').filter({ hasText: 'Error: missing name' }).waitFor();
+      await history.locator('.diff-line.del .diff-text').filter({ hasText: 'Removed source line' }).waitFor();
+      await history.locator('.diff-line.ctx .diff-text').filter({ hasText: 'retained first' }).waitFor();
+      assert.equal(await history.locator('.diff-line.ctx .diff-sign').first().textContent(), '+');
+      const evidenceColors = await history.evaluate((el: HTMLElement) => [
+        '.diff-line.del .diff-sign', '.diff-line.del .diff-text', '.diff-line.add .diff-sign', '.diff-line.add .diff-text',
+        '.diff-line.ctx .diff-sign', '.diff-line.ctx .diff-text',
+      ].map(selector => getComputedStyle(el.querySelector(selector)!).color));
+      const destructive = colorScheme === 'light' ? 'rgb(181, 16, 46)' : 'rgb(255, 33, 71)';
+      const success = colorScheme === 'light' ? 'rgb(22, 112, 63)' : 'rgb(95, 211, 160)';
+      assert.deepEqual(evidenceColors, [destructive, destructive, success, success, success, success]);
+      assert.equal(await history.getByText('--- Original', { exact: true }).count(), 0, 'diff headers stay out of the evidence');
+      assert.equal(await history.getByText('@@ -1,3 +1,3 @@', { exact: true }).count(), 0, 'hunk noise stays out of the evidence');
+      await history.getByText('Full original output', { exact: true }).click();
       assert.equal(await history.locator('pre').first().textContent(), original);
-      await history.getByText('Text changes', { exact: true }).click();
-      await history.getByText('-Removed source line\n+Error: missing name', { exact: true }).waitFor();
       if (colorScheme === 'dark') await page.setViewportSize({ width: 390, height: 900 });
       assert.equal(await history.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth), true, 'comparison fits a narrow view');
       await history.getByRole('button', { name: 'Back to prune history' }).click();
       await history.getByRole('button', { name: /Docs audit/ }).click();
-      await history.getByText('Original kept; no compact version was used.').waitFor();
+      await history.getByText('Original kept unchanged', { exact: true }).waitFor();
+      await history.getByText('Smart Prune removed nothing; the main model received the original output.', { exact: true }).waitFor();
       assert.equal(await history.getByText('Error: missing name', { exact: true }).count(), 0, 'other-chat evidence is gone');
       assert.deepEqual(f.errors, []);
     } finally { await f.close(); }
@@ -107,7 +119,7 @@ test('Smart Prune empty, failed and recovered reads stay distinct; late detail c
     await history.getByRole('button', { name: /Current evidence/ }).click();
     await history.getByText('CURRENT RECORD', { exact: true }).waitFor();
     await history.getByText('Committed replacement evidence is unavailable.').waitFor();
-    assert.equal(await history.getByText('Original kept; no compact version was used.').count(), 0);
+    assert.equal(await history.getByText('Original kept unchanged', { exact: true }).count(), 0);
     assert.equal(await history.locator('meter').count(), 0, 'missing evidence does not claim a measured result');
     release?.();
     await page.waitForTimeout(100);

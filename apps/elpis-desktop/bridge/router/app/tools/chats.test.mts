@@ -29,6 +29,7 @@ function setup(sources: Record<string, { enabled: boolean }> = { "elpis-chat": {
       return Promise.resolve();
     };
   const chats: Chats = {
+    latestTurnStatus: () => Promise.resolve("completed"),
     list: ({ cursor }) => Promise.resolve(cursor ? { chats: [] } : { chats: CHATS, next: "more" }),
     read: (id, limit) => {
       const chat = CHATS.find(item => item.id === id);

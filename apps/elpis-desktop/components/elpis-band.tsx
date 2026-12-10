@@ -2,13 +2,21 @@ import { ElpisMarkIcon } from "@/components/elpis-icons";
 import { agentParentId } from "@/lib/agent-runs.mts";
 import { agentState } from "@/lib/agents";
 import type { Thread } from "@/lib/api";
+import { WorkingMark } from "@/components/working-mark";
+import { Button } from "@/components/ui/button";
 
 /**
  * The band at the top of the Elpis chat: its name and, in one line, what his chats are doing. It marks the chat as the
  * assistant's own place (11 Nov, Masih: "a different more attractive look ... so it's different from the rest") with
  * something he would otherwise ask for.
  */
-export function ElpisBand({ threads }: { threads: Thread[] }) {
+export function ElpisBand({ threads, previousId, clearing, onClear, onOpen }: {
+  threads: Thread[];
+  clearing: boolean;
+  onClear: () => void;
+  previousId?: string | undefined;
+  onOpen: (thread: Thread) => Promise<void>;
+}) {
   // His own chats: not the Elpis chat, and not the agents a chat started.
   const chats = threads.filter(thread => !thread.motherAgent && !agentParentId(thread));
   const count = (state: ReturnType<typeof agentState>) => chats.filter(thread => agentState(thread) === state).length;
@@ -20,10 +28,20 @@ export function ElpisBand({ threads }: { threads: Thread[] }) {
     `${chats.length} ${chats.length === 1 ? "chat" : "chats"}`,
   ].filter(Boolean);
   return (
-    <div className="elpis-band" role="status" aria-label="Your chats">
-      <ElpisMarkIcon size={16} />
-      <strong>Elpis</strong>
-      <span>{line.join(" · ")}</span>
+    <div className="elpis-band flex-wrap">
+      <div className="mr-auto flex items-center gap-2" role="status" aria-label="Your chats">
+        <ElpisMarkIcon size={16} />
+        <strong>Elpis</strong>
+        <span>{line.join(" · ")}</span>
+      </div>
+      {previousId && (
+        <Button variant="ghost" size="sm" onClick={() => void onOpen({ id: previousId })}>Previous chat</Button>
+      )}
+      <Button variant="ghost" size="sm" onClick={onClear} disabled={clearing}
+        title="Start fresh and keep this conversation in Elpis history">
+        {clearing && <WorkingMark />}
+        {clearing ? "Clearing…" : "Clear chat"}
+      </Button>
     </div>
   );
 }

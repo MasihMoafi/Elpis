@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { runConnect } from "./client-connect.mts";
 import type { DesktopClientOptions } from "./client-options.mts";
 export type { DesktopClientOptions } from "./client-options.mts";
@@ -19,7 +20,7 @@ import { elpisHome } from "./client-paths.mts";
 import { ClientState } from "./client-state.mts";
 import type { ClientSocket, ClientStateOptions } from "./client-state.mts";
 import { ArchiveHistory } from "./client-archive-history.mts";
-import { internal_rpc } from "./client-rpc.mts";
+import { internal_forkOwned, internal_rpc } from "./client-rpc.mts";
 import { internal_bind, internal_reconnect } from "./client-connection.mts";
 import { internal_forgetSubscription } from "./client-thread-list.mts";
 
@@ -90,7 +91,11 @@ export class DesktopClient extends EventEmitter {
     const rewindSnapshots = new RewindSnapshots(rewindHome);
     const versions = new MessageVersions(path.join(rewindHome, "versions.json"));
     const rewindHistory = new RewindHistory(rewindHome, async (method: string, params: Record<string, unknown>) => {
-      const result = await internal_rpc(this, this.#state, method, params);
+      // A conversation restored to an earlier turn is a writable fork. Give it its
+      // own browser when creating it; a live resume cannot add missing tools.
+      const result = method === "thread/fork"
+        ? await internal_forkOwned(this, this.#state, `pending-${randomUUID()}`, params)
+        : await internal_rpc(this, this.#state, method, params);
       if (method === "thread/archive") internal_forgetSubscription.call(this, this.#state, params.threadId);
       return result as Awaited<ReturnType<ConstructorParameters<typeof RewindHistory>[1]>>;
     });
@@ -161,6 +166,12 @@ export class DesktopClient extends EventEmitter {
   async listArchivedThreads(options: Parameters<typeof clientThreadList.impl_listArchivedThreads>[1] = {}) {
     return clientThreadList.impl_listArchivedThreads.call(this, this.#state, options);
   }
+  async latestTurnStatus(id: string) {
+    const page = await internal_rpc(this, this.#state, "thread/turns/list", {
+      threadId: id, limit: 1, sortDirection: "desc", itemsView: "notLoaded",
+    });
+    return page.data[0]?.status;
+  }
   async readThreadMetadata(id?: unknown) {
     return clientThreadList.impl_readThreadMetadata.call(this, this.#state, id);
   }
@@ -217,6 +228,12 @@ export class DesktopClient extends EventEmitter {
   }
   customize(cwd?: Parameters<typeof clientSettings.impl_customize>[1]) {
     return clientSettings.impl_customize.call(this, this.#state, cwd);
+  }
+  appDirectory(input?: unknown) {
+    return clientSettings.impl_appDirectory.call(this, this.#state, input);
+  }
+  appMentions(thread: unknown) {
+    return clientSettings.impl_appMentions.call(this, this.#state, thread);
   }
   pluginCatalog(input?: Parameters<typeof clientSettings.impl_pluginCatalog>[1]) {
     return clientSettings.impl_pluginCatalog.call(this, this.#state, input);
@@ -303,6 +320,9 @@ export class DesktopClient extends EventEmitter {
   async saveMcp(input?: unknown) {
     return clientMcp.impl_saveMcp.call(this, this.#state, input);
   }
+  async startMcpOauth(input?: unknown) { return clientMcp.impl_startMcpOauth.call(this, this.#state, input); }
+  mcpOauthStatus(input?: unknown) { return Promise.resolve().then(() => clientMcp.impl_mcpOauthStatus(this.#state, input)); }
+  mcpOauthUrl(input?: unknown) { return Promise.resolve().then(() => clientMcp.impl_mcpOauthUrl(this.#state, input)); }
   async contextFiles(id?: unknown) {
     return clientContext.impl_contextFiles.call(this, this.#state, id);
   }

@@ -4,10 +4,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 type Locator = { getByRole(role: string, options?: object): Locator; getByText(text: string): Locator; locator(selector: string): Locator; allInnerTexts(): Promise<string[]>; innerText(): Promise<string>; waitFor(options?: object): Promise<void>; click(): Promise<void>; fill(text: string): Promise<void>; inputValue(): Promise<string>; getAttribute(name: string): Promise<string | null>; first(): Locator; evaluate<T>(fn: (node: HTMLElement) => T): Promise<T> };
-type Page = Locator & { keyboard: { type(text: string): Promise<void>; press(key: string): Promise<void>; down(key: string): Promise<void>; up(key: string): Promise<void> }; waitForFunction(fn: () => boolean): Promise<void>; waitForEvent(name: 'filechooser'): Promise<{ element(): Locator; setFiles(file: { name: string; mimeType: string; buffer: Buffer }): Promise<void> }> };
-type Post = { path: string; body: { text: string; mentions?: { name: string; path: string }[] } };
+type Page = Locator & { reload(): Promise<unknown>; keyboard: { type(text: string): Promise<void>; press(key: string): Promise<void>; down(key: string): Promise<void>; up(key: string): Promise<void> }; waitForFunction(fn: () => boolean): Promise<void>; waitForEvent(name: 'filechooser'): Promise<{ element(): Locator; setFiles(file: { name: string; mimeType: string; buffer: Buffer }): Promise<void> }> };
+type Post = { path: string; body: { text: string; mentions?: { name: string; path: string; kind?: string }[] } };
 type Fixture = { page: Page; composer: Locator; errors: string[]; posts: Post[]; open(id: string): Promise<void>; close(): Promise<void> };
-const { fixture, CWD } = require('./parity-fixture.cts') as { fixture(options: { running?: boolean; colorScheme?: string }): Promise<Fixture>; CWD: string };
+const { fixture, CWD } = require('./parity-fixture.cts') as {
+  fixture(options: {
+    running?: boolean; colorScheme?: string; routes?: Record<string, () => unknown>; threads?: object[]; readyThreadId?: string;
+  }): Promise<Fixture>; CWD: string };
 
 async function using(options: { running?: boolean; colorScheme?: string }, run: (f: Fixture) => Promise<void>) {
   const f = await fixture(options);
@@ -19,6 +22,54 @@ const chosen = (list: Locator) => list.getByRole('option', { selected: true }).l
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
 const sent = (f: Fixture, suffix: string) => f.posts.filter(post => post.path === `/api/threads/chat-a/${suffix}`);
 const eventually = async <T,>(check: () => Promise<T>): Promise<T> => { const end = Date.now() + 4000; for (;;) { try { return await check(); } catch (error) { if (Date.now() > end) throw error; await new Promise(resolve => setTimeout(resolve, 50)); } } };
+
+test('a callable ChatGPT app is selected and sent as a native app mention', async () => {
+  const id = 'e4f07a20-21fa-4f13-a041-693c3fbfd287';
+  const f = await fixture({
+    readyThreadId: id,
+    threads: [{ id, name: 'Chat', cwd: CWD, model: 'gpt-test', modelProvider: 'openai', status: { type: 'idle' } }],
+    routes: {
+      '/api/customize': () => ({ skills: { data: [] }, plugins: { data: [] }, connectors: { data: [] } }),
+      '/api/customize/apps/mentions': () => ({ apps: [{ id: 'slack', name: 'Slack' }] }),
+    },
+  });
+  try {
+    await f.open(id);
+    await f.composer.click(); await f.page.keyboard.type('use @Slack');
+    await picker(f.page).getByRole('option', { name: /Slack/ }).waitFor(); await f.page.keyboard.press('Enter');
+    await f.page.keyboard.press('Enter');
+    await eventually(async () => {
+      const sent = f.posts.filter(post => post.path === `/api/threads/${id}/turns`);
+      assert.equal(sent.length, 1);
+      assert.deepEqual(sent[0]?.body.mentions, [{ name: 'Slack', path: 'app://slack' }]);
+    });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a selected skill survives switching chats, reload, and a refused send', async () => {
+  let attempts = 0;
+  const skill = { name: 'writer', path: '/skills/writer/SKILL.md', kind: 'skill' };
+  const f = await fixture({ routes: {
+    '/api/customize': () => ({ skills: { data: [{ id: 'writer', name: 'Writer', path: skill.path, enabled: true }] }, plugins: { data: [] }, connectors: { data: [] } }),
+    '/api/threads/chat-a/turns': () => ++attempts === 1 ? { __http: 503, error: 'Try again' } : { turn: { id: 'retry-turn' } },
+  } });
+  try {
+    await f.open('chat-a'); await f.composer.click(); await f.page.keyboard.type('use @writer');
+    await picker(f.page).getByRole('option', { name: /writer/ }).waitFor(); await f.page.keyboard.press('Enter');
+    await f.open('chat-b'); await f.open('chat-a');
+    assert.equal(await f.composer.inputValue(), 'use @writer ');
+    await f.page.reload(); await f.open('chat-a');
+    assert.equal(await f.composer.inputValue(), 'use @writer ');
+    await f.composer.click();
+    await f.page.keyboard.press('Enter');
+    await eventually(async () => { assert.equal(await f.composer.inputValue(), 'use @writer '); assert.equal(sent(f, 'turns').length, 1); });
+    assert.deepEqual(sent(f, 'turns')[0]?.body.mentions, [skill]);
+    await f.composer.click(); await f.page.keyboard.press('Enter');
+    await eventually(async () => { assert.equal(sent(f, 'turns').length, 2); });
+    assert.deepEqual(sent(f, 'turns')[1]?.body.mentions, [skill]);
+  } finally { await f.close(); }
+});
 
 test('typing @ lists the project files and the other chats; arrows move, Enter inserts, Escape closes', () => using({}, async f => {
   const { page, composer } = f;

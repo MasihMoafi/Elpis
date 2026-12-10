@@ -32,11 +32,13 @@ type CatalogPlugin = Plugin & {
 type Catalog = {
   marketplaces: { name: string; displayName: string; path: string | null }[];
   appCatalogs?: { app: string; label: string; added: boolean }[];
+  officialCatalog?: { available: boolean; pluginsEnabled: boolean };
   plugins: CatalogPlugin[];
   errors: string[];
   nextCursor: string | null;
 };
 const message = (error: unknown) => errorText(error);
+const official = (name: string) => ["openai-curated", "openai-api-curated", "openai-curated-remote"].includes(name);
 
 export function CustomizePlugins({
   cwd,
@@ -153,6 +155,7 @@ function PluginCatalog({
   onReload: () => Promise<void>;
 }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null),
+    [visibleCount, setVisibleCount] = useState(50),
     [query, setQuery] = useState(""),
     [search, setSearch] = useState("");
   const [source, setSource] = useState(""),
@@ -160,6 +163,7 @@ function PluginCatalog({
     [fetchError, setFetchError] = useState("");
   const [changing, setChanging] = useState<string | null>(null),
     [actionErrors, setActionErrors] = useState<Record<string, string>>({});
+  const [officialEnabled, setOfficialEnabled] = useState(false);
   const request = useRef(0),
     locked = useRef(false);
   const load = useCallback(
@@ -176,7 +180,8 @@ function PluginCatalog({
         const result = await api<Catalog>(`/customize/plugins?${params}`);
         if (!Array.isArray(result.marketplaces) || !Array.isArray(result.plugins) || !Array.isArray(result.errors))
           throw unreadable("plugin catalog");
-        if (request.current === id)
+        if (request.current === id) {
+          if (!cursor) setVisibleCount(50);
           setCatalog(previous =>
             cursor && previous
               ? {
@@ -188,6 +193,7 @@ function PluginCatalog({
                 }
               : result,
           );
+        }
       } catch (error) {
         if (request.current === id) setFetchError(message(error));
       } finally {
@@ -205,7 +211,7 @@ function PluginCatalog({
   }, [load, version]);
   const marketplace = async (
     key: string,
-    body: { action: "add"; source: string } | { action: "add-app"; app: string } | { action: "remove"; name: string },
+    body: { action: "add"; source: string } | { action: "add-app"; app: string } | { action: "enable-official" } | { action: "remove"; name: string },
   ) => {
     if (locked.current) return;
     locked.current = true;
@@ -213,6 +219,7 @@ function PluginCatalog({
     setActionErrors(previous => ({ ...previous, [key]: "" }));
     try {
       await api("/customize/marketplace", { ...body, ...(cwd ? { cwd } : {}) });
+      if (body.action === "enable-official") setOfficialEnabled(true);
       if (body.action !== "remove") setSource("");
       await Promise.all([load(), onReload()]);
     } catch (error) {
@@ -231,6 +238,25 @@ function PluginCatalog({
           <RefreshCw />
         </Button>
       </div>
+      {catalog?.officialCatalog?.available && !catalog.officialCatalog.pluginsEnabled && (
+        <div className="grid gap-2">
+          <p className="customize-note">
+            Enable plugins to use the OpenAI catalog, including Product Design. The catalog loads when the engine starts.
+          </p>
+          <div>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void marketplace("official", { action: "enable-official" })}>
+              Enable official plugins
+            </Button>
+          </div>
+        </div>
+      )}
+      {actionErrors.official && <SettingsNotice tone="alert">{actionErrors.official}</SettingsNotice>}
+      {officialEnabled && <SettingsNotice>Plugins enabled. The official catalog loads when the engine starts;
+        closing and reopening a window may not restart it. Refresh this list after the engine restarts.</SettingsNotice>}
+      {catalog?.officialCatalog?.pluginsEnabled && !catalog.marketplaces.some(market => official(market.name)) && (
+        <p className="customize-note">The official catalog is not available yet. It loads when the engine starts,
+          and can take time or depend on your network and account. Refresh to check again.</p>
+      )}
       {!!catalog?.appCatalogs?.some(item => !item.added) && (
         <div className="flex flex-wrap items-center gap-2">
           {catalog.appCatalogs
@@ -280,7 +306,7 @@ function PluginCatalog({
         <SettingsEmpty title={search ? "No plugins match this search" : "No plugins available"} />
       )}
       <ul className="customize-list">
-        {catalog?.plugins.map(plugin => (
+        {catalog?.plugins.slice(0, visibleCount).map(plugin => (
           <CustomizeRow
             key={plugin.id}
             name={plugin.name}
@@ -309,38 +335,50 @@ function PluginCatalog({
           </CustomizeRow>
         ))}
       </ul>
-      {catalog?.nextCursor && (
-        <LoadOnScroll loading={busy} label="Loading more plugins" onLoad={() => void load(catalog.nextCursor!)} />
+      {catalog && (visibleCount < catalog.plugins.length || catalog.nextCursor) && (
+        <LoadOnScroll
+          key={visibleCount}
+          loading={busy}
+          label="Loading more plugins"
+          onLoad={() => {
+            if (visibleCount < catalog.plugins.length) setVisibleCount(count => count + 50);
+            else if (catalog.nextCursor) void load(catalog.nextCursor);
+          }}
+        />
       )}
       <section aria-label="Marketplaces" className="grid gap-3">
         <div className="customize-title">
           <h2>Marketplaces</h2>
         </div>
-        <Disclosure className="grid gap-3">
+        <Disclosure>
           <DisclosureSummary className="cursor-pointer">Advanced: add from Git URL or folder</DisclosureSummary>
-          <p className="customize-note">
-            A Git URL (or owner/repo) or a folder on this computer that holds a Codex or Claude Code marketplace.
-          </p>
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={event => {
-              event.preventDefault();
-              if (source.trim() && !busy) void marketplace("add", { action: "add", source: source.trim() });
-            }}
-          >
-            <Input
-              className="flex-1"
-              aria-label="Marketplace source"
-              placeholder="https://github.com/heygen-com/hyperframes"
-              value={source}
-              maxLength={4096}
-              onChange={event => setSource(event.target.value)}
-            />
-            <Button type="submit" size="sm" variant="outline" disabled={busy || !source.trim()}>
-              Add marketplace
-            </Button>
-          </form>
-          {!source.trim() && <SettingsNotice>Enter a Git URL or folder to add a marketplace.</SettingsNotice>}
+          <div className="mt-3">
+            <div className="grid gap-3">
+              <p className="customize-note">
+                A Git URL (or owner/repo) or a folder on this computer that holds a Codex or Claude Code marketplace.
+              </p>
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={event => {
+                  event.preventDefault();
+                  if (source.trim() && !busy) void marketplace("add", { action: "add", source: source.trim() });
+                }}
+              >
+                <Input
+                  className="flex-1"
+                  aria-label="Marketplace source"
+                  placeholder="https://github.com/heygen-com/hyperframes"
+                  value={source}
+                  maxLength={4096}
+                  onChange={event => setSource(event.target.value)}
+                />
+                <Button type="submit" size="sm" variant="outline" disabled={busy || !source.trim()}>
+                  Add marketplace
+                </Button>
+              </form>
+            </div>
+            {!source.trim() && <SettingsNotice>Enter a Git URL or folder to add a marketplace.</SettingsNotice>}
+          </div>
         </Disclosure>
         {changing && <SettingsNotice>Updating marketplaces…</SettingsNotice>}
         {actionErrors.add && <SettingsNotice tone="alert">{actionErrors.add}</SettingsNotice>}
@@ -353,7 +391,7 @@ function PluginCatalog({
               description={market.path || "Remote catalog"}
               error={actionErrors[market.name]}
             >
-              <Button
+              {!official(market.name) && <Button
                 size="sm"
                 variant="ghost"
                 aria-label={`Remove ${market.displayName}`}
@@ -361,7 +399,7 @@ function PluginCatalog({
                 onClick={() => void marketplace(market.name, { action: "remove", name: market.name })}
               >
                 Remove
-              </Button>
+              </Button>}
             </CustomizeRow>
           ))}
         </ul>

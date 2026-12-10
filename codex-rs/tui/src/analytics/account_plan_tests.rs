@@ -5,6 +5,7 @@ use super::tests::sign_in;
 use super::*;
 use pretty_assertions::assert_eq;
 use serde_json::json;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use wiremock::Mock;
@@ -114,29 +115,65 @@ async fn account_plan_lookup_recovers_from_unauthorized() {
 
 #[tokio::test]
 async fn failed_plan_discovery_can_retry_without_using_token_plan() {
-    for response in [
-        ResponseTemplate::new(/*s*/ 503),
-        ResponseTemplate::new(/*s*/ 200).set_body_string("invalid account response"),
-        ResponseTemplate::new(/*s*/ 200).set_body_json(json!({"accounts": [{"id": "account-a"}]})),
-        ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
-            "accounts": [{"id": "other-account", "plan_type": "enterprise"}]
-        })),
+    for (response, attempts) in [
+        (ResponseTemplate::new(/*s*/ 503), 1_u64..=2_u64),
+        (
+            ResponseTemplate::new(/*s*/ 200).set_body_string("invalid account response"),
+            1_u64..=1_u64,
+        ),
+        (
+            ResponseTemplate::new(/*s*/ 200)
+                .set_body_json(json!({"accounts": [{"id": "account-a"}]})),
+            1_u64..=1_u64,
+        ),
+        (
+            ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
+                "accounts": [{"id": "other-account", "plan_type": "enterprise"}]
+            })),
+            1_u64..=1_u64,
+        ),
     ] {
         let server = MockServer::start().await;
         let (_home, client) = live(&server, "plus").await;
+        // A 503 may be retried through the system-proxy fallback. Use one
+        // responder for both phases: scoped mocks with differing priorities
+        // can deactivate the wrong mock when wiremock reorders its registry.
+        let recover = Arc::new(AtomicBool::new(false));
+        let response_recover = Arc::clone(&recover);
         Mock::given(method("GET"))
             .and(path("/backend-api/wham/accounts/check"))
-            .respond_with(response)
+            .and(header("chatgpt-account-id", "account-a"))
+            .respond_with(move |_: &wiremock::Request| {
+                if response_recover.load(Ordering::SeqCst) {
+                    ResponseTemplate::new(/*s*/ 200).set_body_json(json!({
+                        "accounts": {"account-a": {"account": {
+                            "account_id": "account-a", "plan_type": "enterprise"
+                        }}},
+                        "account_ordering": ["account-a"]
+                    }))
+                } else {
+                    response.clone()
+                }
+            })
             .with_priority(/*p*/ 1)
-            .expect(/*r*/ 1)
-            .up_to_n_times(/*n*/ 1)
+            .expect(2_u64..=3_u64)
             .mount(&server)
             .await;
         assert_eq!(
             client.session().await.err().unwrap(),
             "Couldn't load account plan. Press R to retry Analytics."
         );
-        assert_eq!(client.session().await.unwrap().kind, AccountKind::Consumer);
+        let failed_requests = server.received_requests().await.unwrap();
+        assert!(attempts.contains(&(failed_requests.len() as u64)));
+        recover.store(true, Ordering::SeqCst);
+        assert_eq!(
+            client.session().await.unwrap().kind,
+            AccountKind::Enterprise
+        );
+        assert_eq!(
+            server.received_requests().await.unwrap().len(),
+            failed_requests.len() + 1
+        );
         server.verify().await;
     }
 }

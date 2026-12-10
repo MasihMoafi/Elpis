@@ -298,8 +298,14 @@ if (process.argv.includes("--elpis-local-bridge")) {
     assert.ok((await c.call("thread/list", {})).result?.data?.length);
     // It gives the newer bundle new connections at once and its clients reconnect to that one.
     const state = () => { try { return JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { return {}; } };
-    await until(() => state().pid && state().pid !== running.pid && fs.existsSync(path.join(path.dirname(stateFile), "bridge.sock")), "the newer bundle takes over", 25000);
-    assert.equal(state().script, fs.realpathSync(path.join(second, "acp-bridge.mts")));
+    let switched = state();
+    await until(() => {
+      const current = state();
+      if (!current.pid || current.pid === running.pid || !fs.existsSync(path.join(path.dirname(stateFile), "bridge.sock"))) return false;
+      switched = current;
+      return true;
+    }, "the newer bundle takes over", 25000);
+    assert.equal(switched.script, fs.realpathSync(path.join(second, "acp-bridge.mts")));
     await until(() => c.ws.readyState !== WebSocket.OPEN, "the old bridge's clients were disconnected");
     assert.equal((await (await f.connect()).call("thread/read", { threadId: "chat", includeTurns: true })).result?.thread?.turns?.[0]?.items?.[0]?.text, "preserve this answer");
   });
@@ -316,9 +322,15 @@ if (process.argv.includes("--elpis-local-bridge")) {
     const running = state(), alive = () => startToken(running.pid) === running.token;
     const installedAt = Date.now();
     assert.equal((await f.launch(second)).exitCode, 0); // the install: a launcher of the newer bundle
-    await until(() => state().pid && state().pid !== running.pid, "the newer bundle serves new connections while the turn runs", 10000);
+    let switched = state();
+    await until(() => {
+      const current = state();
+      if (!current.pid || current.pid === running.pid) return false;
+      switched = current;
+      return true;
+    }, "the newer bundle serves new connections while the turn runs", 10000);
     t.diagnostic(`hand-over took ${Date.now() - installedAt} ms`);
-    assert.equal(state().script, fs.realpathSync(path.join(second, "acp-bridge.mts")));
+    assert.equal(switched.script, fs.realpathSync(path.join(second, "acp-bridge.mts")));
     assert.ok(alive(), "the old bridge keeps running its turn");
     await until(() => c.ws.readyState !== WebSocket.OPEN, "the old bridge's client is asked to reconnect");
     // The reconnecting client follows the running chat through the newer bridge and gets the turn's end.

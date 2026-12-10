@@ -1,0 +1,103 @@
+name: Integration staging package
+on:
+  push:
+    branches: [stage/elpis-integration-package-only]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: 9bd9a19431d42abe85b21b884807363f115869fc
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.1.0'
+          cache: npm
+          cache-dependency-path: apps/elpis-desktop/package-lock.json
+      - name: Confirm the source and successful renderer run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 9bd9a19431d42abe85b21b884807363f115869fc
+          test "$(gh run view 47618542632 --json headSha,status,conclusion --jq '[.headSha,.status,.conclusion] | @tsv')" = $'9bd9a19431d42abe85b21b884807363f115869fc\tcompleted\tsuccess'
+      - name: Install locked desktop dependencies and native runtime
+        working-directory: apps/elpis-desktop
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/electron/install.js
+          electron=$(node -p 'require("./node_modules/electron/package.json").version')
+          gyp="$(npm root -g)/npm/node_modules/node-gyp/bin/node-gyp.js"
+          (cd node_modules/node-pty && node "$gyp" rebuild --target="$electron" --dist-url=https://electronjs.org/headers --arch=x64)
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: renderer
+          path: ${{ runner.temp }}/renderer
+          run-id: 47618542632
+          github-token: ${{ github.token }}
+      - name: Verify the exact renderer and package closure
+        working-directory: apps/elpis-desktop
+        run: |
+          set -euo pipefail
+          cp -a "$RUNNER_TEMP/renderer/out" ./out
+          mkdir -p bridge/resources
+          cp -a "$RUNNER_TEMP/renderer/bridge/resources/." bridge/resources/
+          bash scripts/fetch-retained.sh
+          node --test desktop/package.test.mts
+          node --input-type=module -e 'import {verifyRendererReceipt,assertSourceCommit} from "./scripts/renderer-artifact-gate.mts"; assertSourceCommit(process.cwd(),process.env.GITHUB_SHA_OVERRIDE); await verifyRendererReceipt({commit:process.env.GITHUB_SHA_OVERRIDE});'
+        env:
+          GITHUB_SHA_OVERRIDE: 9bd9a19431d42abe85b21b884807363f115869fc
+      - name: Stage and verify the full package
+        working-directory: apps/elpis-desktop
+        env:
+          SOURCE_COMMIT: 9bd9a19431d42abe85b21b884807363f115869fc
+        run: |
+          set -euo pipefail
+          node desktop/package.mts --source "$PWD" --destination "$RUNNER_TEMP/candidate" --out-directory "$PWD/out"
+          node --input-type=module -e 'import {verifyRendererReceipt,verifyPackagedSources} from "./scripts/renderer-artifact-gate.mts"; import fs from "node:fs"; import path from "node:path"; import {createHash} from "node:crypto"; import assert from "node:assert/strict"; const d=path.join(process.env.RUNNER_TEMP,"candidate"), c=process.env.SOURCE_COMMIT; await verifyRendererReceipt({out:path.join(d,"app/out"),commit:c}); await verifyPackagedSources({destination:d,commit:c}); const m=JSON.parse(fs.readFileSync(path.join(d,"manifest.json"))); assert.equal(JSON.parse(fs.readFileSync(path.join(d,"app/package.json"))).commit,c); assert.equal(m.fileCount,m.files.length); for(const f of m.files){const p=path.join(d,f.path), s=fs.lstatSync(p); assert(s.isFile() && !s.isSymbolicLink()); assert.equal(s.size,f.bytes); assert.equal(s.mode & 0o777,f.mode); assert.equal(createHash("sha256").update(fs.readFileSync(p)).digest("hex"),f.sha256);}'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: elpis-engine-glibc-2.35
+          path: ${{ runner.temp }}/engine
+          run-id: 46607956894
+          github-token: ${{ github.token }}
+      - name: Smoke the candidate with a retained hosted engine
+        working-directory: apps/elpis-desktop
+        run: |
+          set -euo pipefail
+          test "$(cat "$RUNNER_TEMP/engine/engine-tree.txt")" = cd09de4c9585f90847e668ac0a319e40b7245248
+          chmod +x "$RUNNER_TEMP/engine/elpis" "$RUNNER_TEMP/engine/codex-code-mode-host" "$RUNNER_TEMP/engine/bwrap"
+          npm ci --prefix ../../tools/elpis-claude --omit=dev --ignore-scripts --no-audit --no-fund
+          mkdir -p "$RUNNER_TEMP/engine/tools"
+          cp -a ../../tools/elpis-claude "$RUNNER_TEMP/engine/tools/elpis-claude"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth
+          ELPIS_ENGINE_BIN="$RUNNER_TEMP/engine/elpis" node scripts/smoke-launch.mts "$RUNNER_TEMP/candidate" --timeout=150 --evidence="$RUNNER_TEMP/smoke"
+      - name: Preserve remote smoke evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: integration-smoke-evidence
+          path: ${{ runner.temp }}/smoke
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Archive the exact verified package
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/artifact"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/artifact/elpis-integration-candidate.tar.gz" candidate
+          cd "$RUNNER_TEMP/artifact"
+          sha256sum elpis-integration-candidate.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: integration-staged-candidate
+          path: ${{ runner.temp }}/artifact
+          if-no-files-found: error
+          retention-days: 7

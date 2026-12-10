@@ -1,4 +1,5 @@
 import { BridgeError, object, projectFolder, text } from "./validate.mts";
+import { appDirectory, callableApps } from "./app-directory.mts";
 import { appCatalogs, linkBundledCatalog } from "./app-catalogs.mts";
 import { pluginCatalogSnapshot, pluginsSnapshot, skillsSnapshot } from "./customize.mts";
 import { skillRoots } from "./skill-trash.mts";
@@ -63,6 +64,12 @@ export class CustomizePage {
     this.#trash = skillTrash;
     this.#appHome = appHome;
     this.#home = home;
+  }
+  appDirectory(input?: unknown) {
+    return appDirectory(this.#rpc, input);
+  }
+  async appMentions(thread: unknown) {
+    return { apps: await callableApps(this.#rpc, thread) };
   }
   /** Claude's Customize page: the skills found for a project, the installed plugins and the connectors (gh and MCP).
    * A part the engine can't give says why, and the others still show. */
@@ -175,12 +182,18 @@ export class CustomizePage {
       plugin => plugin.marketplacePath || plugin.installed || !local.has(plugin.pluginName),
     );
     // Two plugins with one display name (HyperFrames ships `hyperframes` and `core-skills` under one) say which is which.
-    const shown = snapshot.plugins.map(plugin => plugin.name);
+    const nameCounts = new Map<string, number>();
     for (const plugin of snapshot.plugins)
-      if (shown.filter(name => name === plugin.name).length > 1 && plugin.pluginName !== plugin.name)
+      nameCounts.set(plugin.name, (nameCounts.get(plugin.name) ?? 0) + 1);
+    for (const plugin of snapshot.plugins)
+      if ((nameCounts.get(plugin.name) ?? 0) > 1 && plugin.pluginName !== plugin.name)
         plugin.name = `${plugin.name} (${plugin.pluginName})`;
+    // A settings read failure must not hide already available plugin catalogs.
+    const settings = await Promise.resolve().then(() => this.#settings()).catch(() => null);
+    const pluginsFeature = settings?.features?.data?.find(feature => feature.key === "plugins");
     return {
       ...snapshot,
+      officialCatalog: { available: !!pluginsFeature, pluginsEnabled: pluginsFeature?.enabled === true },
       appCatalogs: appCatalogs(this.#appHome).map(({ app, label, name }) => ({
         app,
         label,
@@ -263,6 +276,13 @@ export class CustomizePage {
     const input = object(raw, ["action", "source", "name", "cwd", "app"]) as Input;
     // Validate the project folder before any engine mutation.
     projectFolder(input.cwd);
+    if (input.action === "enable-official") {
+      const { features } = await this.#settings();
+      if (!features?.data?.some(feature => feature.key === "plugins"))
+        throw new BridgeError("Plugin support is unavailable in this engine");
+      await this.#enablePlugins();
+      return {};
+    }
     if (input.action === "add") {
       const source = text(input.source, "marketplace source", 4096).trim();
       await this.#enablePlugins();

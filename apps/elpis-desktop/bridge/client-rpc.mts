@@ -33,7 +33,8 @@ export function internal_rpc<M extends string>(
           ),
         );
       },
-      DOWNLOADS.has(method) ? Math.max(client.timeoutMs, 600000) : client.timeoutMs,
+      DOWNLOADS.has(method) ? Math.max(client.timeoutMs, 600000) :
+        ["app/list", "app/installed"].includes(method) ? Math.max(client.timeoutMs, 100000) : client.timeoutMs,
     );
     clientState.pending.set(id, { resolve, reject, timer, method, reading });
     try {

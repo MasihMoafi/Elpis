@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { archivedSession } from "./client-protocol.mts";
 import { collaborationMode, modeOf, permissionMode, permissionSetting, reviewTarget } from "./client-permissions.mts";
 import { internal_attach, internal_decorate } from "./client-thread-list.mts";
-import { internal_rpc, internal_forkOwned } from "./client-rpc.mts";
+import { internal_browserOptions, internal_rpc, internal_forkOwned } from "./client-rpc.mts";
 import { internal_chatModel } from "./client-context.mts";
 import { internal_current, internal_effort, internal_startTurn } from "./client-rewind.mts";
 import { internal_mutate } from "./client-mutation.mts";
@@ -126,7 +126,11 @@ export async function impl_setServiceTier(this: DesktopClient, clientState: Clie
   return internal_mutate(clientState, id, async () => {
     const thread = await internal_current.call(this, clientState, id);
     if (!thread.desktopAccess.writable) throw new BridgeError("Only this agent's parent can change its speed.", 409);
-    const current = await internal_rpc(this, clientState, "thread/resume", { threadId: id, excludeTurns: true });
+    const current = await internal_rpc(this, clientState, "thread/resume", {
+      threadId: id,
+      excludeTurns: true,
+      ...internal_browserOptions.call(this, clientState, id as string),
+    });
     if (current.modelProvider !== "openai") throw new BridgeError("/fast is available for OpenAI models.", 409);
     const enabled = body.enabled ?? !["fast", "priority"].includes(current.serviceTier as string);
     let fastTier;
@@ -150,7 +154,11 @@ export async function impl_setServiceTier(this: DesktopClient, clientState: Clie
           ).data?.find((turn: { status?: string }) => turn.status === "inProgress")?.id
         : null;
     await internal_rpc(this, clientState, "thread/settings/update", { threadId: id, serviceTier });
-    const applied = await internal_rpc(this, clientState, "thread/resume", { threadId: id, excludeTurns: true });
+    const applied = await internal_rpc(this, clientState, "thread/resume", {
+      threadId: id,
+      excludeTurns: true,
+      ...internal_browserOptions.call(this, clientState, id as string),
+    });
     if (applied.serviceTier !== serviceTier)
       throw new BridgeError("Elpis did not apply the requested speed. Try again.", 409);
     if (turnId) {
@@ -209,47 +217,61 @@ export async function impl_setEffort(this: DesktopClient, clientState: ClientSta
   });
 }
 
+async function awaitSettingsUpdate(
+  client: DesktopClient,
+  clientState: ClientState,
+  id: unknown,
+  params: Record<string, unknown>,
+) {
+  let resolveApplied!: (value: unknown) => void;
+  const applied = new Promise(resolve => {
+    resolveApplied = resolve;
+  });
+  const waiters = clientState.settingsWaiters.get(id) ?? new Set();
+  waiters.add(resolveApplied);
+  clientState.settingsWaiters.set(id, waiters);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await internal_rpc(client, clientState, "thread/settings/update", params);
+    return await Promise.race([
+      applied,
+      new Promise(resolve => {
+        timer = setTimeout(resolve, clientState.settingsConfirmMs, null);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    waiters.delete(resolveApplied);
+    if (!waiters.size) clientState.settingsWaiters.delete(id);
+  }
+}
+
 export async function impl_setPermissions(this: DesktopClient, clientState: ClientState, id: unknown, raw: unknown) {
   const body = object(raw, ["permissions"]) as { permissions?: unknown };
   const mode = permissionMode(body.permissions);
   if (!mode) throw new BridgeError("Choose a permission mode: ask, auto, full or bypass");
   return internal_mutate(clientState, id, async () => {
     await internal_current.call(this, clientState, id);
-    let resolveApplied!: (value: unknown) => void;
-    const applied = new Promise(resolve => {
-      resolveApplied = resolve;
-    });
-    const waiters = clientState.settingsWaiters.get(id) ?? new Set();
-    waiters.add(resolveApplied);
-    clientState.settingsWaiters.set(id, waiters);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await internal_rpc(this, clientState, "thread/settings/update", {
+    // The engine publishes settings only when they change; an unchanged mode is read back instead.
+    const settings =
+      (await awaitSettingsUpdate(this, clientState, id, {
         threadId: id,
         ...permissionSetting(mode),
         elpisPermissionSource: "chat",
-      });
-      // The engine publishes settings only when they change; an unchanged mode is read back instead.
-      const settings =
-        (await Promise.race([
-          applied,
-          new Promise(resolve => {
-            timer = setTimeout(resolve, clientState.settingsConfirmMs, null);
-          }),
-        ])) ?? (await internal_rpc(this, clientState, "thread/resume", { threadId: id, excludeTurns: true }));
-      const now = modeOf(settings as Parameters<typeof modeOf>[0]);
-      if (now !== mode)
-        throw new BridgeError(
-          `Elpis did not apply ${mode} permissions to this chat; it is in ${now ?? "an unknown"} mode.`,
-          409,
-        );
-      if (now === "full" || now === "bypass") internal_allowWaiting.call(this, clientState, id);
-      return { permissions: now };
-    } finally {
-      clearTimeout(timer);
-      waiters.delete(resolveApplied);
-      if (!waiters.size) clientState.settingsWaiters.delete(id);
-    }
+      })) ??
+      (await internal_rpc(this, clientState, "thread/resume", {
+        threadId: id,
+        excludeTurns: true,
+        ...internal_browserOptions.call(this, clientState, id as string),
+      }));
+    const now = modeOf(settings as Parameters<typeof modeOf>[0]);
+    if (now !== mode)
+      throw new BridgeError(
+        `Elpis did not apply ${mode} permissions to this chat; it is in ${now ?? "an unknown"} mode.`,
+        409,
+      );
+    if (now === "full" || now === "bypass") internal_allowWaiting.call(this, clientState, id);
+    return { permissions: now };
   });
 }
 
@@ -268,8 +290,11 @@ export async function impl_setFolder(this: DesktopClient, clientState: ClientSta
   }
   return internal_mutate(clientState, id, async () => {
     await internal_current.call(this, clientState, id);
-    await internal_rpc(this, clientState, "thread/settings/update", { threadId: id, cwd });
-    const { thread: now } = await internal_rpc(this, clientState, "thread/read", { threadId: id, includeTurns: false });
+    await awaitSettingsUpdate(this, clientState, id, { threadId: id, cwd });
+    const { thread: now } = await internal_rpc(this, clientState, "thread/read", {
+      threadId: id,
+      includeTurns: false,
+    });
     if (now?.cwd !== cwd) throw new BridgeError(`Elpis did not move this chat to ${cwd}.`, 409);
     return { cwd };
   });

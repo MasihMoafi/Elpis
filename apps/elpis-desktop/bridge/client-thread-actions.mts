@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { PERMISSIONS, modeOf, permissionMode, permissionSetting } from "./client-permissions.mts";
 import { SOURCE_KINDS, internal_decorate, internal_forget, internal_itemsPage } from "./client-thread-list.mts";
 import { internal_browserOptions, internal_rpc, internal_forkOwned } from "./client-rpc.mts";
-import { internal_current } from "./client-rewind.mts";
+import { internal_current, type ForkableThread } from "./client-rewind.mts";
 import { internal_folderOf } from "./client-changes.mts";
 import { internal_mutate } from "./client-mutation.mts";
 import { internal_providerModel } from "./client-context.mts";
@@ -277,13 +277,7 @@ export async function impl_forkThread(this: DesktopClient, clientState: ClientSt
 async function internal_forkChat(
   this: DesktopClient,
   clientState: ClientState,
-  thread: {
-    id: string;
-    model?: unknown;
-    modelProvider?: unknown;
-    name?: string | null | undefined;
-    preview?: string | null | undefined;
-  },
+  thread: ForkableThread,
   lastTurnId: unknown,
   suffix = "fork",
   model: Record<string, unknown> = {},

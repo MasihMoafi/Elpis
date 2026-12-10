@@ -73,7 +73,8 @@ Elpis keeps Codex's Rust engine, its tools and its sandbox, and adds its control
 
   ![Workflows: the Mother agent designs a team, runs it and checks each agent's work](website/assets/technical/workflows.gif)
 
-- **Observability.** Every request, tool call, token and cache hit of a chat sits on one timeline: in the desktop app's Observability page, and in the terminal's `/dashboard` (next release).
+- **Observability & Codebase Health.** Every request, tool call, token and cache hit sits on one Trajectory timeline (desktop Observability page and terminal `/dashboard`), alongside a **Codebase** dashboard for any Git project: size, churn, duplicates, worktrees, Clean Code metrics (DRY blocks, function length/args, commented-out code, naming), bounded linter checks (`ruff`, `biome`, `oxlint`, `eslint`), and agent-readiness history.
+- **Read Aloud, Automations & Skills.** Hear replies with local Kokoro or supported API voices, schedule recurring prompts/workflows, and manage reusable `SKILL.md` skills and MCP servers directly in the desktop app.
 - **One app for every model.** GPT, Claude, Gemini and OpenRouter, through your ChatGPT or Claude subscription or an API key. You can switch models without losing the thread, and import chats from Claude Code and Codex.
 - **Two apps, one engine.** A desktop app (four themes, light and dark) and a terminal app share sessions and state. In the terminal, the Agent command center shows each helper under its parent chat.
 
@@ -129,6 +130,27 @@ The state of each item, with its check and evidence: [production.md](docs/specs/
 The tradeoff: outside a Git project the folders are instructions, not enforced.
 
 **What Elpis builds on, and what it adds.** Elpis is a fork of [OpenAI's Codex](https://github.com/openai/codex) (Apache-2.0). Its engine, about 2.3 million lines in `codex-rs/`, carries Elpis's changes but stays close to upstream. Outside the engine the repository holds about 360,000 lines, 13% of its code: the desktop app with its bridge, the workflows, the tools, the website and the scripts. The Context Ledger and the other terminal additions live inside `codex-rs/`. Elpis keeps the attribution and notices of upstream Codex ([LICENSE](LICENSE)). The Observability page is a port of the Trajectory view from [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (MIT); thank you to its authors.
+
+### Elpis vs. Codex
+
+Upstream Codex gives Elpis its Rust turn loop, tool execution, patch handling, sessions, and OS sandbox. Elpis keeps that execution foundation and adds the controls below.
+
+| Capability | Upstream Codex | Elpis |
+| --- | --- | --- |
+| Context admission | Loads instruction context automatically, without a per-item admission view in the terminal. | **Context Ledger** (`admission.toml`) shows instruction files, memories, and chosen files with token estimates, so you can include or exclude each item. |
+| Large tool outputs | Keeps raw outputs in history until truncation or compaction rewrites the conversation. | **Smart Prune** (experimental) shortens eligible fresh tool outputs before first admission, leaves earlier turns unchanged so prompt caches stay valid, writes an fsynced audit first, and returns the exact original output on any error. |
+| Multi-agent work | Has helper agents, but no deterministic folder-scoped dependency graph. | **Work graphs** validate the dependency graph, run dependency-ready agents in waves, isolate writers in worktrees and folder scopes, and keep checker evidence explicit. |
+| Models and providers | Centers on OpenAI-compatible local use. | GPT, Claude, Gemini, and OpenRouter share one thread state through Elpis's provider adapters. |
+| Interface and evidence | A terminal-first local interface. | One Rust engine backs the terminal app and the Linux desktop app, with a per-request Observability timeline of tokens, tool calls, and cache hits. |
+
+**How Smart Prune works inside the loop.** `codex-rs/core/src/session/turn.rs` gathers finished tool outputs in `drain_in_flight`; admitted items are then written into history. Elpis inserts `optimize_pending_outputs` from `codex-rs/core/src/session/smart_prune.rs` between those steps:
+
+1. A finished tool output waits in a pending list. Nothing enters history yet.
+2. Deterministic filters skip outputs under 1,024 estimated tokens, non-text items, runtime failures, and hook feedback. Error and policy text stays exact.
+3. Eligible outputs go to a separate optimizer call (`gpt-5.6-luna` by default), which must return a strict JSON decision (`compact` or `unchanged`) for every call ID.
+4. A missing, duplicate, or malformed call ID rejects the batch, returns the raw outputs, and turns Smart Prune off for the rest of that turn. A valid summary is accepted only if it saves at least 256 tokens and at least 20 percent.
+5. Before admission, `codex-rs/core/src/session/smart_prune_audit.rs` writes the exact original and compact text to a private pending directory, fsyncs the record, and publishes it with an atomic rename under `logs/smart-prune/admissions`.
+6. Only then is the shorter output appended after the existing history. Earlier turns never change, so the provider prompt cache remains valid.
 
 ## Evidence
 

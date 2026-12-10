@@ -55,6 +55,7 @@ pub(in crate::local) async fn list_timeline(
     let lineage = store
         .resolve_rollout_lineage(params.thread_id, /*initial_path*/ None)
         .await?;
+    super::super::smart_prune_backfill::recover_lineage(store, &lineage).await?;
     let pool = store.thread_history_db().await?;
     let cursor = params
         .cursor

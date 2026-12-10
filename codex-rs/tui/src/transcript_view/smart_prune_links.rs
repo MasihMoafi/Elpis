@@ -1,9 +1,12 @@
 //! Keyboard activation of the inline audit link while reading activity.
 use super::*;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 impl TranscriptView {
     pub(super) fn handle_prune_key(&mut self, key: KeyEvent) -> Option<ViewAction> {
+        if key.kind == KeyEventKind::Release {
+            return None;
+        }
         if key.code == KeyCode::Enter && key.modifiers.is_empty() {
             if let Some(url) = self.prune_focus.take() {
                 return Some(ViewAction::OpenLink(url));
@@ -12,8 +15,11 @@ impl TranscriptView {
         if key.code == KeyCode::Esc && self.prune_focus.take().is_some() {
             return Some(ViewAction::Changed);
         }
-        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
-            && (self.detailed || self.is_activity_focused() || self.prune_focus.is_some())
+        let focus_from_conversation =
+            key.code == KeyCode::Char('p') && key.modifiers == KeyModifiers::ALT;
+        if (focus_from_conversation
+            || (matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+                && (self.detailed || self.is_activity_focused() || self.prune_focus.is_some())))
             && !self.search.is_active()
             && self.selection.is_none()
             && self.copy_mode.is_none()

@@ -9,6 +9,7 @@ import { Trash2 } from "lucide-react";
 import { PlusIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { SettingsEmpty, SettingsHeader, SettingsNotice } from "@/components/settings/rows";
@@ -59,8 +60,10 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
   const [selected, setSelected] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState({ name: "", command: "", args: "" });
+  const [draft, setDraft] = useState({ name: "", transport: "stdio", command: "", args: "", url: "", bearerTokenEnvVar: "" });
   const [removing, setRemoving] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState<{ name: string; loginId: string } | null>(null);
+  const [startingSignIn, setStartingSignIn] = useState(false);
   const load = useCallback(async () => {
     try {
       setData(readMcp(await api<Mcp>("/mcp")));
@@ -71,6 +74,38 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (!signingIn) return;
+    let active = true;
+    const check = async () => {
+      try {
+        const result = await api<{ state: string }>("/mcp/oauth/status", signingIn);
+        if (!active || result.state === "pending" || result.state === "starting") return;
+        setSigningIn(null);
+        if (result.state === "completed") {
+          setNotice(`Sign-in completed for ${signingIn.name}. Start a new chat to use this connector.`);
+          await load();
+        } else setError(`Sign-in to ${signingIn.name} did not complete. Try again.`);
+      } catch (e) {
+        if (active) { setSigningIn(null); setError(message(e)); }
+      }
+    };
+    void check();
+    const timer = setInterval(() => void check(), 2000);
+    return () => { active = false; clearInterval(timer); };
+  }, [signingIn, load]);
+  async function signIn(name: string) {
+    setError("");
+    setNotice("");
+    setStartingSignIn(true);
+    try {
+      if (!window.elpisDesktop?.browser) throw Error("Open Elpis desktop to sign in to this connector.");
+      const { loginId } = await api<{ loginId: string }>("/mcp/oauth/start", { name });
+      await window.elpisDesktop.browser.command("mcp-oauth", { id: loginId, value: name });
+      setSigningIn({ name, loginId });
+    } catch (e) { setError(message(e)); }
+    finally { setStartingSignIn(false); }
+  }
   async function save(name: string, body: Record<string, unknown>) {
     setError("");
     try {
@@ -125,16 +160,15 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
   async function add(event: React.FormEvent) {
     event.preventDefault();
     try {
-      await save(draft.name.trim(), {
-        action: "add",
-        command: draft.command.trim(),
-        args: draft.args
-          .split("\n")
-          .map(arg => arg.trim())
-          .filter(Boolean),
+      await save(draft.name.trim(), draft.transport === "http" ? {
+        action: "add", transport: "http", url: draft.url.trim(),
+        ...(draft.bearerTokenEnvVar.trim() ? { bearerTokenEnvVar: draft.bearerTokenEnvVar.trim() } : {}),
+      } : {
+        action: "add", command: draft.command.trim(),
+        args: draft.args.split("\n").map(arg => arg.trim()).filter(Boolean),
       });
       setAdding(false);
-      setDraft({ name: "", command: "", args: "" });
+      setDraft({ name: "", transport: "stdio", command: "", args: "", url: "", bearerTokenEnvVar: "" });
     } catch {}
   }
   return (
@@ -232,15 +266,30 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
                 />
               </label>
               <label className="field">
-                Command
-                <Input
-                  value={draft.command}
-                  onChange={e => setDraft({ ...draft, command: e.target.value })}
-                  placeholder="/path/to/server or an executable name"
-                />
+                Connection type
+                <OptionSelect aria-label="Connection type" value={draft.transport} onChange={e => setDraft({ ...draft, transport: e.target.value })}>
+                  <option value="stdio">Local command</option>
+                  <option value="http">Hosted HTTP</option>
+                </OptionSelect>
               </label>
             </div>
-            <label className="field">
+            {draft.transport === "http" ? <>
+              <label className="field">
+                Server URL
+                <Input value={draft.url} onChange={e => setDraft({ ...draft, url: e.target.value })} placeholder="https://example.com/mcp" />
+              </label>
+              <label className="field">
+                Bearer token environment variable (optional)
+                <Input value={draft.bearerTokenEnvVar} onChange={e => setDraft({ ...draft, bearerTokenEnvVar: e.target.value })} placeholder="MCP_TOKEN" />
+              </label>
+              <p className="text-xs text-muted-foreground">For token authentication, set this environment variable
+                before starting Elpis. Some servers use a separate sign-in flow.</p>
+            </> : <>
+              <label className="field">
+                Command
+                <Input value={draft.command} onChange={e => setDraft({ ...draft, command: e.target.value })} placeholder="/path/to/server or an executable name" />
+              </label>
+              <label className="field">
               Arguments
               <Textarea
                 value={draft.args}
@@ -248,12 +297,13 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
                 placeholder="One argument per line"
                 rows={2}
               />
-            </label>
+              </label>
+            </>}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={!draft.name.trim() || !draft.command.trim()}>
+              <Button type="submit" disabled={!draft.name.trim() || !(draft.transport === "http" ? draft.url.trim() : draft.command.trim())}>
                 Save server
               </Button>
             </div>
@@ -295,6 +345,16 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
                 <Trash2 size={14} />
               </Button>
             </header>
+            {server.transport === "http" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" disabled={!server.enabled || startingSignIn || !!signingIn}
+                  onClick={() => void signIn(server.name)}>Sign in</Button>
+                {signingIn?.name === server.name && <>
+                  <span className="text-sm">Complete sign-in in your browser.</span>
+                  <Button variant="link" onClick={() => setSigningIn(null)}>Stop waiting</Button>
+                </>}
+              </div>
+            )}
             {server.credentials.some(item => !keyNames(server).includes(item.name)) && (
               <ul className="grid gap-1 text-sm">
                 {server.credentials.filter(item => !keyNames(server).includes(item.name)).map(item => (

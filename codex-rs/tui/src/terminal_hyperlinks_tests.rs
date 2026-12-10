@@ -65,3 +65,36 @@ fn decorated_hyperlinks_preserve_joined_emoji_columns() {
         ))]
     );
 }
+
+#[test]
+fn app_actions_remain_hit_testable_without_terminal_browser_links() {
+    let action = "https://elpis.invalid/smart-prune/attempt/call";
+    let external = "https://example.test/docs";
+    let mut line = HyperlinkLine::new(Line::default());
+    line.push_action_span("view record".into(), action);
+    line.push_span(" ".into(), None);
+    line.push_span("docs".into(), Some(external));
+
+    assert_eq!(
+        line.hyperlinks[0].action_destination().as_deref(),
+        Some(action)
+    );
+    assert_eq!(line.hyperlinks[0].terminal_destination(), None);
+    assert_eq!(
+        line.hyperlinks[1].terminal_destination().as_deref(),
+        Some(external)
+    );
+    let emitted = decorate_spans(&line)
+        .into_iter()
+        .map(|span| span.content.into_owned())
+        .collect::<String>();
+    assert!(!emitted.contains(action), "{emitted:?}");
+    let external_link = osc8_hyperlink(external, "docs");
+    assert!(emitted.contains(external_link.as_str()), "{emitted:?}");
+
+    let wrapped = adaptive_wrap_hyperlink_lines(&[line], RtOptions::new(8));
+    assert!(wrapped.iter().flat_map(|row| &row.hyperlinks).any(|link| {
+        link.action_destination().as_deref() == Some(action)
+            && link.terminal_destination().is_none()
+    }));
+}

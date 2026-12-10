@@ -15,7 +15,7 @@ import { DesktopClient } from "./client.mts";
 
 export function fixture(props: Parameters<typeof fixtureData>[0] = {}) {
   const data = fixtureData(props);
-  const { configRead, requirementsRead, prunerSupported, hooksList, threads, threadListPaging, omitWorkflowParentInList, replacementPages, promptPages, workflowRecords, browserConfig, archiveDirectory, clientOptions } = data;
+  const { configRead, requirementsRead, prunerSupported, hooksList, threads, threadListPaging, omitWorkflowParentInList, replacementPages, promptPages, workflowRecords, browserConfig, archiveDirectory, clientOptions, accountRoutingUnavailable, account } = data;
   let { pruner } = data;
   const socket = Object.assign(new EventEmitter(), {
     sent: [] as FixtureRequest[],
@@ -205,8 +205,20 @@ export function fixture(props: Parameters<typeof fixtureData>[0] = {}) {
         result = {};
         break;
       case "account/read":
+        if (accountRoutingUnavailable && request.params.skipWorkspaceRouting !== true) {
+          queueMicrotask(() =>
+            socket.emit(
+              "message",
+              JSON.stringify({
+                id: request.id,
+                error: { code: -32603, message: "workspace routing discovery failed" },
+              }),
+            ),
+          );
+          return;
+        }
         result = {
-          account: { type: "chatgpt", email: "person@example.com", planType: "pro" },
+          account: account === undefined ? { type: "chatgpt", email: "person@example.com", planType: "pro" } : account,
           requiresOpenaiAuth: true,
         };
         break;

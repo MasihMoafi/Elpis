@@ -246,7 +246,7 @@ async fn legacy_terminal_preserves_default_and_configured_editor_alt_bindings() 
         app.chat_widget.insert_str("abc def");
         let insert = KeyCode::Char('i').into();
         press(&mut app, &mut tui, &mut app_server, insert).await?;
-        press(&mut app, &mut tui, &mut app_server, ctrl('a')).await?;
+        press(&mut app, &mut tui, &mut app_server, KeyCode::Home.into()).await?;
         press(
             &mut app,
             &mut tui,

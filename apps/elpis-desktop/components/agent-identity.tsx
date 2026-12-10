@@ -60,6 +60,7 @@ export function AgentIdentity({
   role,
   detail,
   compact = false,
+  metadataInTitle = false,
   nameClassName,
   colourSlot,
 }: {
@@ -70,6 +71,7 @@ export function AgentIdentity({
   role?: string;
   detail?: string | undefined;
   compact?: boolean;
+  metadataInTitle?: boolean;
   nameClassName?: string;
   colourSlot?: number | undefined;
 }) {
@@ -119,10 +121,13 @@ export function AgentIdentity({
         </svg>
       </span>
       <span className="agent-identity-text flex min-w-0 flex-col">
-        <span className={`agent-name block truncate font-medium ${nameClassName || ""}`} title={name}>
+        <span
+          className={`agent-name block truncate font-medium ${nameClassName || ""}`}
+          title={metadataInTitle && runtime ? `${name} · ${runtime}` : name}
+        >
           {name}
         </span>
-        {runtime && (
+        {runtime && !metadataInTitle && (
           <span className="agent-model block truncate text-xs text-muted-foreground" title={runtime}>
             {runtime}
           </span>

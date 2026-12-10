@@ -1753,3 +1753,37 @@ async fn fullscreen_composer_remote_images_leave_an_editable_prompt_row() -> Res
     tui.set_owned_screen(/*owned*/ false)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn aggregate_smart_prune_notice_opens_the_current_chat_log() {
+    let (mut app, mut events, _operations) = make_test_app_with_channels().await;
+    let thread_id = ThreadId::new();
+    attach_thread(&mut app, thread_id);
+    while events.try_recv().is_ok() {}
+    app.open_url_in_browser(crate::chatwidget::smart_prune_log::INLINE_LOG_LINK.to_string());
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,
+            AppEvent::Elpis(crate::elpis_app_event::ElpisAppEvent::LoadSmartPruneLog(id, _))
+                if id == thread_id
+        ))
+    );
+}
+
+#[tokio::test]
+async fn inline_ctrl_c_copies_keyboard_selection_without_changing_draft() -> Result<()> {
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let mut app = crate::app::test_support::make_test_app().await;
+    assert!(!tui.is_owned_screen());
+    app.chat_widget.apply_external_edit("copy me".into());
+    let copy = TuiEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(!app.handle_composer_copy_event(&mut tui, &copy, |_, _| unreachable!()));
+    app.chat_widget
+        .handle_key_event(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+    assert!(app.handle_composer_copy_event(&mut tui, &copy, |_, text| {
+        assert_eq!(text, "copy me");
+        Ok(crate::clipboard_copy::CopyStatus::Confirmed)
+    }));
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "copy me");
+    Ok(())
+}

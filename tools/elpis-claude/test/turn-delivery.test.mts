@@ -230,8 +230,9 @@ test("Subagents Off denies shell agents in Claude session options and survives r
   assert.doesNotMatch(enabled._meta.systemPrompt.append, /Subagents are disabled/);
 });
 
-for (const recover of [false, true]) test(`${recover ? 'recovering' : 'saving'} a new provider turn keeps history beyond 200 turns reachable`, { timeout: 20000 }, async t => {
-  const f = await fixture(t);
+for (const recover of [false, true]) test(`${recover ? 'recovering' : 'saving'} a new provider turn keeps history beyond 200 turns reachable`, { timeout: recover ? 30000 : 20000 }, async t => {
+  // SIGKILL can leave the chat-store lock until its 10-second stale interval expires.
+  const f = await fixture(t, {}, recover ? { connectOptions: { timeoutMs: 15000 } } : {});
   const store = f.store();
   const turns = Array.from({ length: 205 }, (_, index) => ({ id: `earlier-${index}`, startedAt: index + 1, status: 'completed', items: [{ id: `prompt-${index}`, type: 'userMessage', content: [{ type: 'text', text: `Earlier prompt ${index}` }] }] }));
   store[f.id] = { ...store[f.id], turns };
@@ -627,8 +628,8 @@ test("reloading the desktop client mid-turn keeps the answer and completion subs
   assert.equal((await reloaded.client.readThread(f.id)).thread.status?.type, "idle");
 });
 
-test("a bridge restart recovers a final answer recorded before its live end was delivered", { timeout: 20000 }, async t => {
-  const f = await fixture(t);
+test("a bridge restart recovers a final answer recorded before its live end was delivered", { timeout: 30000 }, async t => {
+  const f = await fixture(t, {}, { connectOptions: { timeoutMs: 15000 } });
   const { turn } = await sendTurn(f.client, f.id, { text: "[wait] [record-only] restart the bridge" });
   await until(() => f.agent().some(e => e.method === "session/prompt"), "turn starts");
   // Stop the bridge's event loop while its separate adapter writes the final record.

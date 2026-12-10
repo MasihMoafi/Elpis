@@ -23,7 +23,7 @@ export function family<V, A extends unknown[] = [string]>(
 }
 
 export const KV = {
-  elpisChat: { cursor: family<string>("elpis-chat-cursor:") },
+  elpisChat: { cursor: family<string>("elpis-chat-cursor:"), previous: family<string>("elpis-chat-previous:") },
   /** Store: current database schema version. */
   store: { schema: record<number>("schema") },
   /** Settings: current revision, per-block revision, and saved settings snapshots (including the current one). */

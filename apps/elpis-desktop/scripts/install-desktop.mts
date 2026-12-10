@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { records, requirePass } from './gate-guards.mts';
 import { assertSourceCommit, verifyPackagedSources, verifyRendererReceipt } from './renderer-artifact-gate.mts';
-import { downloadBuild, placeResources } from './actions-build.mts';
+import { downloadBuild, placeResources, verifiedDesktopRun } from './actions-build.mts';
 import { durableSourceCheckout } from '../bridge/improve-source.mts';
 import { pruneVersions } from '../../../scripts/prune-versions.mts';
 
@@ -69,11 +69,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) try {
   const destination = path.join(os.homedir(), '.local/lib/elpis-desktop/versions', `${name}-${commit.slice(0, 9)}`);
   if (fs.existsSync(destination)) throw new Error(`${destination} already exists.`);
   let build: Awaited<ReturnType<typeof downloadBuild>> | undefined;
-  if (localOut) { assertRendererCommit(root, commit); await verifyRendererReceipt({ root, commit }); }
+  if (localOut) { verifiedDesktopRun(commit, root); assertRendererCommit(root, commit); await verifyRendererReceipt({ root, commit }); }
   else { build = await downloadBuild(commit); placeResources(build.resources, root); }
   try {
-    // The package list is checked against what the entry points import before anything is installed (22 Oct: an unlisted module kept Elpis from opening).
-    if (fs.existsSync(path.join(root, 'desktop/package.test.mts'))) execFileSync(process.execPath, ['--test', 'desktop/package.test.mts'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
     assertSourceCommit(root, commit);
     execFileSync(process.execPath, ['desktop/package.mts', '--source', '.', '--destination', destination, '--link-runtime',
       '--electron-dist', electron, '--ws-directory', 'node_modules/ws', ...(build ? ['--out-directory', build.out] : [])], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });

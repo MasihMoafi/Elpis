@@ -116,3 +116,69 @@ test('in the Elpis chat Edit sends the message again, and what cannot work there
     await f.close();
   }
 });
+
+test('Clear shows the empty chat before the bridge responds and restores the original on failure', async () => {
+  const original = chat('elpis', 'Elpis', { motherAgent: true });
+  const fresh = chat('fresh', 'Elpis', { motherAgent: true, previousElpisChatId: original.id });
+  const message = { turnId: 'earlier', item: { id: 'm1', type: 'agentMessage', text: 'Still recoverable' } };
+  let release: ((response: object) => void) | undefined;
+  let received: (() => void) | undefined;
+  const f = await fixture({
+    threads: [original, chat('chat-a', 'Ordinary chat'), fresh],
+    readyThreadId: 'chat-a',
+    routes: {
+      '/api/threads/elpis': () => ({ thread: original, data: [message], nextCursor: null }),
+      '/api/threads/fresh': () => ({ thread: fresh, data: [], nextCursor: null }),
+      '/api/mother-agent/clear': () => new Promise(resolve => { release = resolve; received?.(); }),
+    },
+  });
+  try {
+    const { page } = f;
+    await page.locator('aside.sidebar button[data-nav-page="mother"]').click();
+    const old = page.getByText('Still recoverable', { exact: true });
+    const empty = page.getByRole('heading', { name: 'This conversation has no messages yet.' });
+    await old.waitFor();
+    for (const result of [{ __http: 409, error: 'Router busy; try again' }, { thread: fresh }]) {
+      const sent = new Promise<void>(resolve => { received = resolve; });
+      await page.getByRole('button', { name: 'Clear chat', exact: true }).click();
+      await sent;
+      await empty.waitFor();
+      assert.equal(await old.isVisible(), false);
+      assert.equal(await page.getByRole('button', { name: 'Clearing…' }).locator('.elpis-working-mark').isVisible(), true);
+      assert.equal(await page.locator('.composer-wrap').evaluate((node: HTMLElement) => node.inert), true);
+      if (!release) throw new Error("Missing held clear request");
+      release(result);
+      if ('error' in result) {
+        await old.waitFor();
+        assert.equal(await page.locator('.composer-wrap').evaluate((node: HTMLElement) => node.inert), false);
+      }
+    }
+    await page.getByRole('button', { name: 'Previous chat', exact: true }).waitFor();
+    await empty.waitFor();
+    assert.equal(await old.isVisible(), false);
+    assert.deepEqual(f.errors, []);
+  } finally { release?.({ __http: 409, error: 'Closing fixture' }); await f.close(); }
+});
+
+test('the router shows one animated working mark while its send is still in flight', async () => {
+  const router = chat('elpis', 'Elpis', { motherAgent: true });
+  const held = Promise.withResolvers<object>();
+  const f = await fixture({
+    threads: [router, chat('chat-a', 'Ordinary chat')], readyThreadId: 'chat-a',
+    routes: { '/api/threads/elpis/turns': () => held.promise },
+  });
+  try {
+    await f.page.locator('aside.sidebar button[data-nav-page="mother"]').click();
+    await f.page.getByPlaceholder('Ask Elpis about your chats, or hand it a job').waitFor();
+    await f.composer.fill('Sample router request');
+    await f.composer.press('Enter');
+    const mark = f.page.locator('.composer-working .turn-working .elpis-working-mark');
+    await mark.waitFor();
+    assert.equal(await mark.count(), 1);
+    const rotor = mark.locator('.elpis-working-rotor');
+    assert.equal(await rotor.evaluate((el: Element) => getComputedStyle(el).animationPlayState), 'running');
+    assert.notEqual(await rotor.evaluate((el: Element) => getComputedStyle(el).animationName), 'none');
+    held.resolve({ __http: 409, error: 'Router unavailable' });
+    await mark.waitFor({ state: 'hidden' });
+  } finally { held.resolve({ __http: 409, error: 'Closing fixture' }); await f.close(); }
+});

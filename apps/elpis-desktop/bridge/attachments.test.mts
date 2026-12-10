@@ -252,6 +252,24 @@ test("mentions become native mention items after the text, never count as conten
     assert.throws(() => attachmentInput("hi", [], bad), /mention/i);
   }
 });
+test("selected integrations carry their native types and malformed kinds fail", () => {
+  const mentions = [
+    { name: "writer", path: "/skills/writer/SKILL.md", kind: "skill" },
+    { name: "Art", path: "plugin://art@catalog" },
+    { name: "docs", path: "mcp://docs" },
+    { name: "Slack", path: "app://slack" },
+  ];
+  assert.deepEqual(attachmentInput("use them", [], mentions).slice(1), [
+    { type: "skill", name: "writer", path: "/skills/writer/SKILL.md" },
+    { type: "mention", name: "Art", path: "plugin://art@catalog" },
+    { type: "mention", name: "docs", path: "mcp://docs" },
+    { type: "mention", name: "Slack", path: "app://slack" },
+  ]);
+  for (const bad of [
+    { name: "writer", path: "/work/file.txt", kind: "skill" },
+    { name: "writer", path: "/skills/writer/SKILL.md", kind: "unknown" },
+  ]) assert.throws(() => attachmentInput("hi", [], [bad]), /mention/i);
+});
 test("send and steer carry mentions to the native input", async t => {
   const { socket, client } = fixture();
   t.after(() => client.close());
@@ -267,6 +285,15 @@ test("send and steer carry mentions to the native input", async t => {
     type: "mention",
     name: "src/app.ts",
     path: "/work/src/app.ts",
+  });
+  const skill = { name: "writer", path: "/skills/writer/SKILL.md", kind: "skill" };
+  await client.send(ID, { text: "use @writer", mentions: [skill] });
+  assert.deepEqual(socket.sent.findLast(r => r.method === "turn/start")!.params.input.at(-1), {
+    type: "skill", name: "writer", path: "/skills/writer/SKILL.md",
+  });
+  await client.steer(ID, { text: "use @writer", expectedTurnId: "turn", mentions: [skill] });
+  assert.deepEqual(socket.sent.findLast(r => r.method === "turn/steer")!.params.input.at(-1), {
+    type: "skill", name: "writer", path: "/skills/writer/SKILL.md",
   });
   socket.sent.length = 0;
   await assert.rejects(client.send(ID, { text: "draft", mentions: [{ name: "a" }] }), /mention/i);

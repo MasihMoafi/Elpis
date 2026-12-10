@@ -61,12 +61,15 @@ use codex_exec_server::EnvironmentManager;
 use codex_feedback::CodexFeedback;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageItem;
+use codex_protocol::items::CommandExecutionItem;
+use codex_protocol::items::CommandExecutionStatus;
 use codex_protocol::items::TurnItem as CoreTurnItem;
 use codex_protocol::items::UserMessageItem;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::protocol::AgentMessageEvent;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::ExecCommandSource;
 use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::SessionSource as ProtocolSessionSource;
 use codex_protocol::protocol::ThreadMemoryMode;
@@ -94,6 +97,7 @@ use serde_json::json;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use tempfile::TempDir;
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -600,6 +604,215 @@ async fn thread_turns_list_supports_requested_items_view() -> Result<()> {
     assert_eq!(not_loaded.completed_at, full.completed_at);
     assert_eq!(not_loaded.duration_ms, full.duration_ms);
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn smart_prune_paginated_thread_read_recovers_indexed_and_new_events() -> Result<()> {
+    let server = create_mock_responses_server_repeating_assistant("Done").await;
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri()).write(home.path())?;
+    let thread_id = codex_protocol::ThreadId::default();
+    let sqlite = codex_state::SqliteConfig::new_for_testing(home.path().abs());
+    let state_db = codex_state::StateRuntime::init(sqlite.clone(), "mock_provider".into()).await?;
+    let store = LocalThreadStore::new(
+        LocalThreadStoreConfig {
+            codex_home: home.path().to_path_buf(),
+            sqlite: sqlite.clone(),
+            default_model_provider_id: "mock_provider".into(),
+        },
+        Some(state_db),
+    );
+    store
+        .create_thread(CreateThreadParams {
+            creator_user_id: None,
+            creator_account_id: None,
+            session_id: thread_id.into(),
+            thread_id,
+            extra_config: None,
+            forked_from_id: None,
+            parent_thread_id: None,
+            source: ProtocolSessionSource::Cli,
+            thread_source: None,
+            originator: "test_originator".into(),
+            base_instructions: BaseInstructions::default(),
+            dynamic_tools: Vec::new(),
+            selected_capability_roots: Vec::new(),
+            multi_agent_version: None,
+            history_mode: codex_protocol::protocol::ThreadHistoryMode::Paginated,
+            history_base: None,
+            subagent_history_start_ordinal: None,
+            initial_window_id: Uuid::now_v7().to_string(),
+            runtime_workspace_roots: None,
+            metadata: ThreadPersistenceMetadata {
+                cwd: Some(home.path().to_path_buf()),
+                model_provider: "mock_provider".into(),
+                memory_mode: ThreadMemoryMode::Enabled,
+            },
+        })
+        .await?;
+    store
+        .persist_thread(thread_id, PersistContext::Standard)
+        .await?;
+    // This fixture writes directly through the store, bypassing thread/start's metadata setup.
+    let rollout_path = store.live_rollout_path(thread_id).await?;
+    let mut metadata = codex_state::ThreadMetadataBuilder::new(
+        thread_id,
+        rollout_path,
+        chrono::Utc::now(),
+        ProtocolSessionSource::Cli,
+    );
+    metadata.history_mode = codex_protocol::protocol::ThreadHistoryMode::Paginated;
+    store
+        .state_db()
+        .await
+        .expect("state database")
+        .upsert_thread(&metadata.build("mock_provider"))
+        .await?;
+    let command = |id: &str| {
+        CoreTurnItem::CommandExecution(CommandExecutionItem {
+            sandbox_type: None,
+            model_context: None,
+            id: id.into(),
+            plugin_id: None,
+            script_path: None,
+            process_id: None,
+            command: vec!["echo".into(), "diagnostic".into()],
+            cwd: home.path().abs().into(),
+            parsed_cmd: Vec::new(),
+            source: ExecCommandSource::Agent,
+            interaction_input: None,
+            status: CommandExecutionStatus::Completed,
+            aggregated_output: Some("original tool output".into()),
+            exit_code: Some(0),
+            duration: Some(Duration::from_millis(12)),
+        })
+    };
+    let prune = |attempt: &str, call: &str| {
+        RolloutItem::EventMsg(EventMsg::SmartPrune(
+            codex_protocol::elpis_smart_prune::SmartPruneEvent {
+                attempt_id: attempt.into(),
+                call_id: call.into(),
+                tool: "exec_command".into(),
+                occurred_at_ms: 123,
+                source_tokens: 3027,
+                admitted_tokens: 104,
+                kept: None,
+                failure_reason: None,
+            },
+        ))
+    };
+    let response: codex_protocol::models::ResponseItem = serde_json::from_value(json!({
+        "type": "function_call_output", "call_id": "call-1", "output": "compact output"
+    }))?;
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id,
+            // The real rollout places SmartPrune after command completion and before the final answer.
+            items: vec![
+                paginated_turn_started("turn-1"),
+                paginated_completed_item(
+                    thread_id,
+                    "turn-1",
+                    CoreTurnItem::UserMessage(UserMessageItem {
+                        id: "user-1".into(),
+                        client_id: None,
+                        content: Vec::new(),
+                    }),
+                ),
+                paginated_completed_item(thread_id, "turn-1", command("call-1")),
+                prune("attempt-1", "call-1"),
+                RolloutItem::ResponseItem(response.into()),
+                paginated_completed_item(
+                    thread_id,
+                    "turn-1",
+                    CoreTurnItem::AgentMessage(AgentMessageItem {
+                        id: "agent-1".into(),
+                        content: vec![AgentMessageContent::Text {
+                            text: "Finished.".into(),
+                        }],
+                        phase: Some(MessagePhase::FinalAnswer),
+                        memory_citation: None,
+                        delivery: None,
+                        questions: None,
+                    }),
+                ),
+                paginated_turn_completed("turn-1"),
+                paginated_turn_started("turn-2"),
+                paginated_completed_item(thread_id, "turn-2", command("call-2")),
+                prune("attempt-2", "call-2"),
+                prune("attempt-2", "call-2"),
+                paginated_turn_completed("turn-2"),
+            ],
+        })
+        .await?;
+    store.shutdown_thread(thread_id).await?;
+    let pool = codex_state::open_thread_history_db(&sqlite).await?;
+    let indexed: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM thread_items WHERE thread_id = ? AND item_type = 'smartPrune'",
+    )
+    .bind(thread_id.to_string())
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(
+        indexed, 2,
+        "new projection must retain both events without duplicates"
+    );
+    // Simulate an index written by the old projector: the rollout still contains the event.
+    sqlx::query("DELETE FROM thread_items WHERE thread_id = ? AND item_id = ?")
+        .bind(thread_id.to_string())
+        .bind("smart-prune:attempt-1:call-1")
+        .execute(&pool)
+        .await?;
+    sqlx::query("DELETE FROM thread_smart_prune_backfill WHERE thread_id = ?")
+        .bind(thread_id.to_string())
+        .execute(&pool)
+        .await?;
+
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
+    for _ in 0..2 {
+        let id = mcp
+            .send_thread_read_request(ThreadReadParams {
+                thread_id: thread_id.to_string(),
+                include_turns: true,
+            })
+            .await?;
+        let ThreadReadResponse { thread } =
+            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+        assert_eq!(thread.turns.len(), 2);
+        assert!(matches!(
+            &thread.turns[0].items[0],
+            ThreadItem::UserMessage { .. }
+        ));
+        for (turn, index, expected_attempt, expected_call) in [
+            (&thread.turns[0], 1, "attempt-1", "call-1"),
+            (&thread.turns[1], 0, "attempt-2", "call-2"),
+        ] {
+            assert!(
+                matches!(&turn.items[index], ThreadItem::CommandExecution { id, .. } if id == expected_call)
+            );
+            assert!(
+                matches!(&turn.items[index + 1], ThreadItem::SmartPrune { prune, .. } if prune.attempt_id == expected_attempt && prune.call_id == expected_call)
+            );
+        }
+        assert_eq!(thread.turns[0].items.len(), 4);
+        assert!(matches!(
+            &thread.turns[0].items[3],
+            ThreadItem::AgentMessage { .. }
+        ));
+        assert_eq!(thread.turns[1].items.len(), 2);
+    }
+    let recovered: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM thread_items WHERE thread_id = ? AND item_type = 'smartPrune'",
+    )
+    .bind(thread_id.to_string())
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(recovered, 2);
     Ok(())
 }
 

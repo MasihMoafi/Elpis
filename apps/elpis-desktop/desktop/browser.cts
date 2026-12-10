@@ -31,6 +31,7 @@ function createBrowserImpl({
   sessionId,
   onChange,
   presented = true,
+  parkingHost,
 }: Options) {
   const tabs = new Map<string, Tab>();
   let activeId: string | null = null,
@@ -41,6 +42,15 @@ function createBrowserImpl({
     fullView = 0,
     disposed = false,
     presentation = 0;
+  const parents = new WeakMap<object, import("electron").BrowserWindow>();
+  const parentOf = (view: object) => parents.get(view) || host;
+  const moveView = (view: import("electron").WebContentsView, nextHost: import("electron").BrowserWindow) => {
+    const current = parentOf(view);
+    if (current === nextHost) return;
+    if (!current.isDestroyed()) current.contentView.removeChildView(view);
+    nextHost.contentView.addChildView(view);
+    parents.set(view, nextHost);
+  };
   const browserSession = session.fromPartition("persist:elpis-browser");
   browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   browserSession.setPermissionCheckHandler(() => false);
@@ -135,8 +145,17 @@ function createBrowserImpl({
     const rectangle = bounds ? nativeBounds(bounds, host.webContents.getZoomFactor(), size) : null;
     for (const tab of tabs.values()) {
       const show = presented && visible && !obscured && tab.id === activeId && !!rectangle;
-      if (show) tab.view.setBounds(rectangle);
-      tab.view.setVisible(show);
+      let target = host;
+      if (!show && tab.agent && parkingHost) target = parkingHost();
+      moveView(tab.view, target);
+      if (target === host) {
+        if (show) tab.view.setBounds(rectangle);
+        tab.view.setVisible(show);
+      } else {
+        const parked = target.getContentBounds();
+        tab.view.setBounds({ x: 0, y: 0, width: parked.width, height: parked.height });
+        tab.view.setVisible(true);
+      }
     }
   }
   function focusInput() {
@@ -165,7 +184,9 @@ function createBrowserImpl({
     const order = [...tabs.keys()],
       index = order.indexOf(id as string);
     tabs.delete(id as string);
-    if (!host.isDestroyed()) host.contentView.removeChildView(tab.view);
+    const parent = parentOf(tab.view);
+    if (!parent.isDestroyed()) parent.contentView.removeChildView(tab.view);
+    parents.delete(tab.view);
     const webContents = tab.view.webContents;
     if (webContents && !webContents.isDestroyed()) webContents.close({ waitForBeforeUnload: false });
     if (activeId === id) {
@@ -189,6 +210,7 @@ function createBrowserImpl({
     if (tabs.size >= 20) throw Error("Close a browser tab before opening another (20 tab limit).");
     const tab = createTabView(ctx, WebContentsView, PRELOAD, { id, restoring, owned });
     const view = tab.view;
+    parents.set(view, host);
     tabs.set(tab.id, tab);
     if (after && tabs.has(after)) {
       const order = [...tabs.entries()].filter(([id]) => id !== tab.id),
@@ -351,6 +373,30 @@ function createBrowserImpl({
         await openExternal(url);
         break;
       }
+      case "mcp-oauth": {
+        // Fetch the one-time address from the authenticated bridge; do not accept an address from the renderer.
+        const name = input.value;
+        const loginId = input.id;
+        if (typeof name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(name) ||
+            typeof loginId !== "string" || !loginId || loginId.length > 200 || !openExternal)
+          throw Error("Invalid connector sign-in.");
+        const response = await host.webContents.session.fetch(`${origin}/api/mcp/oauth/open`, {
+          method: "POST", credentials: "include", redirect: "error",
+          headers: { "Content-Type": "application/json", Origin: origin },
+          body: JSON.stringify({ name, loginId }),
+        });
+        if (!response.ok) throw Error("Connector sign-in expired. Start again.");
+        const reply: unknown = await response.json();
+        const raw = reply && typeof reply === "object" && "url" in reply ? reply.url : null;
+        if (typeof raw !== "string" || raw.length > 16384) throw Error("Invalid connector sign-in address.");
+        let url: URL;
+        try {
+          url = new URL(raw);
+          if (!(["http:", "https:"].includes(url.protocol)) || url.username || url.password) throw Error();
+        } catch { throw Error("Invalid connector sign-in address."); }
+        await openExternal(url.href);
+        break;
+      }
       case "external":
         if (tab && /^https?:/.test(tab.url) && openExternal) void openExternal(tab.url);
         break;
@@ -445,8 +491,10 @@ function createBrowserImpl({
       if (nextHost !== host) {
         detach();
         for (const tab of tabs.values()) {
-          if (!host.isDestroyed()) host.contentView.removeChildView(tab.view);
+          const parent = parentOf(tab.view);
+          if (!parent.isDestroyed()) parent.contentView.removeChildView(tab.view);
           nextHost.contentView.addChildView(tab.view);
+          parents.set(tab.view, nextHost);
         }
         host = nextHost;
         attach();
@@ -480,7 +528,9 @@ function createBrowserImpl({
       ipcMain.removeListener("elpis:browser:page", comments.pageMessage);
       detach();
       for (const tab of tabs.values()) {
-        if (!host.isDestroyed()) host.contentView.removeChildView(tab.view);
+        const parent = parentOf(tab.view);
+        if (!parent.isDestroyed()) parent.contentView.removeChildView(tab.view);
+        parents.delete(tab.view);
         if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false });
       }
       tabs.clear();

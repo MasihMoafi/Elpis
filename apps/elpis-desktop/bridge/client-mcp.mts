@@ -8,6 +8,63 @@ import type { ClientState } from "./client-state.mts";
 
 const MCP_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** The engine owns OAuth discovery, callback validation and credential storage. */
+export async function impl_startMcpOauth(this: DesktopClient, state: ClientState, raw: unknown) {
+  const input = object(raw, ["name"]) as { name?: unknown };
+  if (typeof input.name !== "string" || !MCP_NAME.test(input.name)) throw new BridgeError("Choose a hosted server.");
+  const name = input.name;
+  const current = await this.mcp();
+  if (!current.servers.some(server => server.name === name && server.transport === "http"))
+    throw new BridgeError("Choose a configured hosted server.");
+  const attempt = { started: Date.now(), state: "starting" as const, early: [] as { loginId: string; success: boolean }[] };
+  state.mcpOauth.set(name, attempt);
+  try {
+    let result;
+    try { result = await internal_rpc(this, state, "mcpServer/oauth/login", { name }); }
+    catch { throw new BridgeError("Could not start connector sign-in. Check that the server supports MCP OAuth and try again.", 502); }
+    let url: URL;
+    try {
+      url = new URL(result.authorizationUrl);
+      if (!(["http:", "https:"].includes(url.protocol)) || url.username || url.password || result.authorizationUrl.length > 16384)
+        throw Error();
+    } catch { throw new BridgeError("The server returned an invalid authorization address.", 502); }
+    if (!result.loginId || result.loginId.length > 200) throw new BridgeError("The server returned an invalid sign-in ID.", 502);
+    if (state.mcpOauth.get(name) !== attempt) throw new BridgeError("A newer sign-in was started.", 409);
+    if (state.closed) throw new BridgeError("Elpis disconnected during sign-in. Try again.", 503);
+    const completed = attempt.early.find(item => item.loginId === result.loginId);
+    state.mcpOauth.set(name, { ...attempt, loginId: result.loginId, url: url.href,
+      state: completed ? completed.success ? "completed" : "failed" : "pending", early: [] });
+    return { loginId: result.loginId };
+  } catch (error) {
+    if (state.mcpOauth.get(name) === attempt) state.mcpOauth.delete(name);
+    throw error;
+  }
+}
+
+function oauthAttempt(state: ClientState, raw: unknown) {
+  const input = object(raw, ["name", "loginId"]) as { name?: unknown; loginId?: unknown };
+  if (typeof input.name !== "string" || !MCP_NAME.test(input.name) || typeof input.loginId !== "string")
+    throw new BridgeError("Invalid sign-in request.");
+  const attempt = state.mcpOauth.get(input.name);
+  if (!attempt || attempt.loginId !== input.loginId || Date.now() - attempt.started > 600000)
+    throw new BridgeError("This sign-in has expired. Start again.", 409);
+  return attempt;
+}
+
+export function impl_mcpOauthStatus(state: ClientState, raw: unknown) {
+  const attempt = oauthAttempt(state, raw);
+  return { state: state.closed && attempt.state === "pending" ? "failed" : attempt.state };
+}
+
+/** Only the desktop main process consumes this one-time URL to open the system browser. */
+export function impl_mcpOauthUrl(state: ClientState, raw: unknown) {
+  const attempt = oauthAttempt(state, raw);
+  if (!attempt.url) throw new BridgeError("This sign-in address has already been opened.", 409);
+  const url = attempt.url;
+  delete attempt.url;
+  return { url };
+}
+
 /** Preview exposes no commands, URLs, environment or header values. */
 export async function impl_previewClaudeMcp(this: DesktopClient, clientState: ClientState) {
   const current = await this.mcp();
@@ -67,6 +124,9 @@ export async function impl_saveMcp(this: DesktopClient, clientState: ClientState
     "name",
     "command",
     "args",
+    "transport",
+    "url",
+    "bearerTokenEnvVar",
     "enabled",
     "backend",
     "model",
@@ -84,13 +144,34 @@ export async function impl_saveMcp(this: DesktopClient, clientState: ClientState
   let edits;
   if (input.action === "add") {
     if (exists) throw new BridgeError("A server with this name already exists", 409);
-    const command = text(input.command, "command", 4096).trim();
-    const args = input.args === undefined ? [] : input.args;
-    if (!Array.isArray(args) || args.length > 64) throw new BridgeError("Give at most 64 arguments");
+    if (input.transport !== undefined && input.transport !== "stdio" && input.transport !== "http")
+      throw new BridgeError("Choose a supported transport");
+    let value;
+    if (input.transport === "http") {
+      if (input.command !== undefined || input.args !== undefined) throw new BridgeError("Invalid HTTP server fields");
+      const url = text(input.url, "server URL", 4096).trim();
+      try {
+        const parsed = new URL(url);
+        if (!(["http:", "https:"].includes(parsed.protocol)) || parsed.username || parsed.password || /[\0\r\n]/.test(url))
+          throw Error();
+      } catch {
+        throw new BridgeError("Enter a valid HTTP or HTTPS server URL without embedded credentials");
+      }
+      const token = input.bearerTokenEnvVar;
+      if (token !== undefined && (typeof token !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(token)))
+        throw new BridgeError("Enter a valid bearer token environment variable name");
+      value = { url, ...(token === undefined ? {} : { bearer_token_env_var: token }) };
+    } else {
+      if (input.url !== undefined || input.bearerTokenEnvVar !== undefined) throw new BridgeError("Invalid local server fields");
+      const command = text(input.command, "command", 4096).trim();
+      const args = input.args === undefined ? [] : input.args;
+      if (!Array.isArray(args) || args.length > 64) throw new BridgeError("Give at most 64 arguments");
+      value = { command, args: args.map(arg => text(arg, "argument", 4096)) };
+    }
     edits = [
       {
         keyPath: key,
-        value: { command, args: args.map(arg => text(arg, "argument", 4096)) },
+        value,
         mergeStrategy: "replace",
       },
     ];

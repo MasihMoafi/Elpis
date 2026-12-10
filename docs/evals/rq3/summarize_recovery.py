@@ -1,10 +1,10 @@
 """Inspect the resource-limited reruns without invoking any model."""
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
-from pathlib import Path
 import re
+from datetime import UTC, datetime
+from pathlib import Path
 
 
 def read(path):
@@ -145,7 +145,7 @@ for task in plan['tasks']:
     for key in ('UV_PYTHON', 'UV_PYTHON_DOWNLOADS', 'INSTALLER_DOWNLOAD_URL'):
         assert off['grader_env'][key] == on['grader_env'][key]
     assert len(off['argv']) == len(on['argv'])
-    assert [(a, b) for a, b in zip(off['argv'], on['argv']) if a != b] == [
+    assert [(a, b) for a, b in zip(off['argv'], on['argv'], strict=True) if a != b] == [
         ('features.automatic_context_pruning=false', 'features.automatic_context_pruning=true')]
     pairs.append({'task': task['name'], 'off_reward': off['reward'], 'on_reward': on['reward'],
                   'both_grades_valid': off['grade_valid'] and on['grade_valid'],
@@ -154,7 +154,7 @@ for task in plan['tasks']:
                   'bootstrap_environment_identical': off['grader_env'] == on['grader_env'],
                   'only_pruning_invocation_flag_differs': True})
 
-output = {'generated_at': datetime.now(timezone.utc).isoformat(),
+output = {'generated_at': datetime.now(UTC).isoformat(),
           'scope': 'New two-task recovery cohort; one execution per arm; descriptive only',
           'plan_sha256': sha(args.plan), 'generator_sha256': sha(Path(__file__)),
           'main': plan['main'], 'pruner': plan['pruner'],

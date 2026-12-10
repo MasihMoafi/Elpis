@@ -2,7 +2,7 @@
 // another day, and reads like ChatGPT's ("Yesterday 8:41 PM").
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pauseBefore, turnTime } from '../lib/turn-time.ts';
+import { pauseBefore, showTurnTime, turnTime } from '../lib/turn-time.ts';
 
 const at = (day: number, hour: number, minute: number) => new Date(2026, 10, day, hour, minute).getTime();
 
@@ -20,4 +20,12 @@ test('the line names today, yesterday, a weekday this week, else the date', () =
   assert.match(turnTime(at(5, 20, 41), now), /^Yesterday 8:41\s?PM$/i);
   assert.match(turnTime(at(3, 10, 0), now), /^Tuesday 10:00\s?AM$/i);
   assert.match(turnTime(at(20, 10, 0) - 30 * 86_400_000, now), /^Oct 21, 10:00\s?AM$/i);
+});
+
+test('router journal entries show their date on the first turn and on adjacent notices', () => {
+  const start = at(5, 20, 43);
+  assert.equal(showTurnTime('router-first', start, undefined), true);
+  assert.equal(showTurnTime('router-next', start, start), true);
+  assert.equal(showTurnTime('router-undated', undefined, start), false);
+  assert.equal(showTurnTime('ordinary', start, start), false);
 });

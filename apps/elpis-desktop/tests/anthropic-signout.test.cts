@@ -75,8 +75,9 @@ test('Anthropic card: Sign out and Sign in change only Elpis; usage and the mode
   };
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}`);
-    await page.getByRole('button', { name: 'Usage and limits', exact: true }).filter({ hasText: 'Anthropic' }).waitFor();
-    assert.equal(await usageRows(), 'ChatGPT 90% left Anthropic 60% left');
+    await page.getByRole('button', { name: 'Usage and limits', exact: true }).getByRole('img', { name: 'Anthropic', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Usage and limits', exact: true }).getByRole('img', { name: 'ChatGPT' }).waitFor();
+    assert.equal(await usageRows(), '90% left 60% left');
     const first = await pickerOptions();
     assert.ok(first.some((name: string) => /Opus/.test(name)), `Claude models are in the picker: ${JSON.stringify(first)}`);
     assert.ok(first.some((name: string) => /Luna/.test(name)), `other models are too: ${JSON.stringify(first)}`);
@@ -125,8 +126,9 @@ test('Anthropic card: Sign out and Sign in change only Elpis; usage and the mode
     await page.getByRole('tab', { name: 'Usage & limits', exact: true }).click();
     await page.getByRole('tabpanel', { name: 'Usage & limits', exact: true }).locator('.usage-card[data-provider="claude"]').getByText('Signed out in Elpis. Sign in under Models & accounts to see Claude usage.').waitFor();
     await leaveSettings(page);
-    await page.getByRole('button', { name: 'Usage and limits', exact: true }).filter({ hasNotText: 'Anthropic' }).waitFor();
-    assert.equal(await usageRows(), 'ChatGPT 90% left');
+    await page.getByRole('button', { name: 'Usage and limits', exact: true }).getByRole('img', { name: 'Anthropic', exact: true }).waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Usage and limits', exact: true }).getByRole('img', { name: 'ChatGPT' }).waitFor();
+    assert.equal(await usageRows(), '90% left');
     const without = await pickerOptions();
     assert.ok(without.length > 0 && without.every((name: string) => !/Opus|Claude/.test(name)), `no Claude models in the picker: ${JSON.stringify(without)}`);
 
@@ -138,7 +140,7 @@ test('Anthropic card: Sign out and Sign in change only Elpis; usage and the mode
     assert.deepEqual(posts, [{ action: 'anthropicSignOut' }, { action: 'anthropicSignIn' }]);
     assert.deepEqual(await card.getByRole('button').allInnerTexts(), ['Sign out']);
     await leaveSettings(page);
-    await page.getByRole('button', { name: 'Usage and limits', exact: true }).filter({ hasText: 'Anthropic' }).waitFor();
+    await page.getByRole('button', { name: 'Usage and limits', exact: true }).getByRole('img', { name: 'Anthropic', exact: true }).waitFor();
     const again = await pickerOptions();
     assert.ok(again.some((name: string) => /Opus/.test(name)), `Claude models are back in the picker: ${JSON.stringify(again)}`);
 

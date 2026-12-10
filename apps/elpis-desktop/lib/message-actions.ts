@@ -2,7 +2,7 @@ import { announceScrollIntent } from "@/lib/scroll-intent";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { RestoreMode } from "@/components/rewind-dialog";
 import { api, unreadable, type Entry, type Thread } from "@/lib/api";
-import type { replacementEligibility, MessageVersion } from "@/lib/turn-replacement";
+import { replacementPendingKey, type replacementEligibility, type MessageVersion } from "@/lib/turn-replacement";
 import type { useComposerState } from "@/lib/use-composer-state";
 import type { useConversationList } from "@/lib/use-conversation-list";
 import type { useDraftStore, useSubmitOnce } from "@/lib/use-drafts";
@@ -93,7 +93,7 @@ export function createMessageActions({
         `/threads/${encodeURIComponent(thread.id)}/revert`,
         { beforeTurnId: turnId, text: replacement, ...(overrides?.model ? { model: overrides.model } : {}) },
       );
-    const result = editKey ? await submitDraft(editKey, sendReplacement) : await sendReplacement();
+    const result = await submitDraft(editKey ?? replacementPendingKey(thread.id, turnId), sendReplacement);
     if (result.rewound && result.sendError) {
       saveDraft(`recovery-${thread.id}`, replacement);
       if (selectedRef.current?.id === thread.id) await loadThread(thread);
@@ -136,7 +136,21 @@ export function createMessageActions({
   // 3 Nov, Masih: "delete should be available too - to delete messages". The conversation goes back to before this
   // message (the engine can only cut a conversation at a point); files stay; Undo brings it back until the next send.
   async function deleteFrom(turnId: string) {
-    await switchRewind({ action: "restore", beforeTurnId: turnId, mode: "conversation" });
+    const thread = selectedRef.current;
+    if (!thread) return;
+    const index = entries.findIndex(entry => entry.turnId === turnId);
+    if (index < 0) throw new Error("This message is no longer in the conversation.");
+    const stale = new Set(entries.slice(index).map(entry => entry.turnId));
+    const before = entries;
+    stickToBottom.current = true;
+    announceScrollIntent();
+    setEntries(prev => prev.filter(entry => !stale.has(entry.turnId)));
+    try {
+      await switchRewind({ action: "restore", beforeTurnId: turnId, mode: "conversation" });
+    } catch (error) {
+      if (selectedRef.current?.id === thread.id) setEntries(before);
+      throw error;
+    }
     focusComposer();
   }
   /** The chat on screen gives way to `next` (a rewound copy or another version): read afresh, and the old one leaves the list. */

@@ -10,6 +10,27 @@ import { WebSocketServer } from "ws";
 import { CHAT, panel, fixture, roles } from "./mother-agent.fixtures.mts";
 import { elpisChatRefusal } from "./mother-agent.mts";
 
+test("clear opens a new router chat and keeps the original transcript accessible", async () => {
+  const h = fixture({ distinctChats: true }), mother = h.create();
+  try {
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const dispatch = mother.snapshot().roles.dispatch;
+    await h.client.appendUser(CHAT, { id: "original", text: "Earlier message" });
+    const result = await mother.clearChat(CHAT);
+    assert.notEqual(result.thread.id, CHAT);
+    assert.equal(result.thread.motherAgent, true);
+    assert.deepEqual(mother.snapshot().roles.dispatch, dispatch);
+    assert.equal(result.thread.previousElpisChatId, CHAT);
+    assert.equal((await h.client.readThread(result.thread.id, {})).data.length, 0);
+    assert.equal((await h.client.readThread(CHAT, {})).data[0]?.item.id, "original");
+    await assert.rejects(mother.clearChat(CHAT), /not the Elpis chat/);
+    assert.equal(h.calls.some(call => call.method === "thread/archive" || call.method === "thread/delete"), false);
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
 test("restart guard follows real router sessions and delivery", async () => {
   const h = fixture(), mother = h.create();
   try {
@@ -46,6 +67,8 @@ test("restart guard holds through appended message intake", async () => {
     await mother.send(CHAT, { text: "Inspect this project" });
     await reached;
     assert.equal(mother.busy(), true, "the accepted message is still waiting for its history read");
+    const status = mother.resumed(CHAT, { thread: { id: CHAT } }) as { activeTurnId?: string };
+    assert.ok(status.activeTurnId, "the window already shows Working during intake");
     armed = false; releaseRead();
     await waitFor(() => assert.ok([...h.workers.threads.values()][0]?.turns.length));
     assert.equal(mother.busy(), true, "routing remains protected after intake");
@@ -123,6 +146,61 @@ test("the panel reports off, missing model, running and disconnected states with
     await mother.close();
     h.client.close();
     rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
+test("Elpis starts with the native default when no model or provider was configured", async () => {
+  const h = fixture(), mother = h.create();
+  try {
+    h.unsetDefaults();
+    h.setNativeDefault("chosen-background");
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const state = await panel<StateView>(mother, "state");
+    assert.equal(state.health.runtime?.state, "ready");
+    assert.equal(mother.snapshot().threadId, CHAT);
+    assert.deepEqual(mother.snapshot().roles, {
+      dispatch: { provider: "openai", model: "chosen-background" },
+      worker: { provider: "openai", model: "chosen-background" },
+    });
+    assert.equal(h.calls.find(call => call.method === "thread/start")?.params.model, "chosen-background");
+    assert.equal(h.calls.find(call => call.method === "thread/start")?.params.modelProvider, undefined);
+    assert.equal(h.workers.calls.find(call => call.method === "thread/start")?.params.model, "chosen-background");
+    assert.equal(state.paused, false);
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
+test("Elpis does not start on an arbitrary model when the native catalog has no default", async () => {
+  const h = fixture(), mother = h.create();
+  try {
+    h.unsetDefaults();
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const state = await panel<StateView>(mother, "state");
+    assert.equal(state.health.runtime?.state, "error");
+    assert.match(state.health.runtime?.detail ?? "", /choose a model/i);
+    assert.equal(mother.snapshot().threadId, null);
+    assert.equal(h.calls.some(call => call.method === "thread/start"), false);
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
+test("saved router roles take precedence over the native default", async () => {
+  const h = fixture(), mother = h.create();
+  try {
+    h.unsetDefaults();
+    h.setNativeDefault("chosen-main");
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, roles: roles("saved") });
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    assert.deepEqual(mother.snapshot().roles, roles("saved"));
+    assert.equal(h.calls.find(call => call.method === "thread/start")?.params.model, "router-saved");
+    assert.equal((await panel<StateView>(mother, "state")).health.runtime?.state, "ready");
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
   }
 });
 
@@ -621,6 +699,31 @@ test("an edited message of the Elpis chat is sent again as a new message with wh
     await mother.close();
     h.client.close();
     rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
+test("the router refuses integrations it cannot activate, before saving a message", async () => {
+  const h = fixture(), mother = h.create();
+  try {
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const before = (await h.client.readThread(CHAT)).data.length;
+    for (const mention of [
+      { name: "writer", path: "/skills/writer/SKILL.md", kind: "skill" },
+      { name: "plugin", path: "plugin://plugin@catalog" },
+      { name: "server", path: "mcp://server" },
+      { name: "app", path: "app://app-id" },
+    ]) await assert.rejects(mother.send(CHAT, { text: "Use it", mentions: [mention] }), /cannot activate.*regular chat/i);
+    assert.equal((await h.client.readThread(CHAT)).data.length, before);
+    const stored = await h.client.appendUser(CHAT, { id: "old-skill", text: "Use writer", content: [
+      { type: "text", text: "Use writer" }, { type: "skill", name: "writer", path: "/skills/writer/SKILL.md" },
+    ] });
+    await assert.rejects(mother.resend(CHAT, { beforeTurnId: stored.turnId, text: "Use it again" }), /cannot activate.*regular chat/i);
+    assert.equal((await h.client.readThread(CHAT)).data.length, before + 1, "resend cannot silently flatten a stored skill");
+    const accepted = await mother.send(CHAT, { text: "Look at the file", mentions: [{ name: "file", path: "/project/file" }] });
+    assert.equal(accepted.routed, true);
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
   }
 });
 

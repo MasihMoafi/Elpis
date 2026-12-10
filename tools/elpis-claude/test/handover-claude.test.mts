@@ -102,7 +102,10 @@ async function fixture(t: TestContext, { directMode = null, locks = false }: { d
     const installedAt = Date.now();
     const from = connection.length;
     await launch(second, nextEnv);
-    await until(() => state().pid && state().pid !== old.pid, "the newer bundle serves while the Claude turn works", 10000);
+    await until(() => {
+      const current = state();
+      return Boolean(current.pid && current.pid !== old.pid);
+    }, "the newer bundle serves while the Claude turn works", 10000);
     t.diagnostic(`hand-over took ${Date.now() - installedAt} ms`);
     assert.ok(oldAlive(), "the old bridge keeps the working turn");
     // The desktop is asked to reconnect and does so by itself, as the app does.
@@ -302,6 +305,9 @@ test("a second update joins the current bridge until its predecessor finishes", 
   fs.writeFileSync(release, "");
   await until(() => !oldAlive(), "the first bridge finishes", 10000);
   assert.equal((await launchResult(third, nextEnv)).code, 0);
-  await until(() => state().pid !== current && state().pid !== undefined, "the deferred update can take over after the predecessor exits", 10000);
+  await until(() => {
+    const next = state();
+    return next.pid !== undefined && next.pid !== current;
+  }, "the deferred update can take over after the predecessor exits", 10000);
   await until(async () => client.connected && (await client.resume(idle, {}).catch(() => null))?.thread.id === idle, "the chat opens after the deferred update", 10000);
 });

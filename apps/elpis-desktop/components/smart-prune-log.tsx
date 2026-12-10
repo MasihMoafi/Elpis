@@ -71,7 +71,7 @@ export function SmartPruneLog() {
       </div>
       {selected ? (
         detailError ? <p role="alert">{detailError} <Button variant="ghost" onClick={() => setDetailRevision(value => value + 1)}>Retry</Button></p>
-          : !current ? <p role="status">Loading original and compact output…</p>
+          : !current ? <p role="status">Loading pruning evidence…</p>
             : <div className="space-y-4">
               <p>{current.timestamp} · {current.model} · {current.reasoningEffort}{current.turnNumber !== null ? ` · Turn ${current.turnNumber}` : ""}</p>
               <Tokens record={current} />

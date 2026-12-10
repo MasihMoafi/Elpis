@@ -44,7 +44,7 @@ export type Dependencies = {
     announceLimits: (agent: ProviderAgent | undefined, send: (method: string, params: {
         rateLimits: RateLimit;
     }) => void) => void;
-    smartPruneProxy: () => Promise<string | null>;
+    smartPruneProxy: ReturnType<typeof import("./prune-proxy.mts").createPruneProxy>;
     recordAccounts: () => Promise<void>;
     fullFor: (threadId: string) => boolean;
     cancelRelays: (client: BridgeClient, threadId?: string, turnId?: string) => void;

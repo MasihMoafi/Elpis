@@ -1,6 +1,6 @@
 "use strict";
 const { tools: toolsImpl, pageOperation: pageOperationImpl, validate }: typeof import("./browser-agent-page.cts") = require("./browser-agent-page.cts");
-import type { WebContentsView, InputEvent } from "electron";
+import type { WebContentsView } from "electron";
 export type Args = {
   [key: string]: string | number | boolean;
   selector: string;
@@ -169,12 +169,82 @@ function createBrowserAgentImpl({
     const dom = async (action: string) => {
       guard(generation);
       const result = await wc.executeJavaScriptInIsolatedWorld(999, [
-        { code: `(${pageOperationImpl.toString()})(${JSON.stringify(action)},${JSON.stringify(args)})` },
+        { code: `(() => {
+          try { return (${pageOperationImpl.toString()})(${JSON.stringify(action)},${JSON.stringify(args)}); }
+          catch (error) { return { browserTargetError: String(error.message) }; }
+        })()` },
       ]);
+      guard(generation);
+      if (result && typeof result === "object" && typeof result.browserTargetError === "string")
+        throw Error(result.browserTargetError);
+      return result;
+    };
+    const input = async (method: string, params: Record<string, unknown>) => {
+      guard(generation);
+      const debugger_ = wc.debugger;
+      if (!debugger_.isAttached()) {
+        try {
+          debugger_.attach("1.3");
+        } catch (error) {
+          if (!/already attached/i.test(String((error as Error).message))) throw error;
+        }
+      }
+      const result = await debugger_.sendCommand(method, params);
       guard(generation);
       return result;
     };
-    const press = (key: string) => {
+    const keyDetails = (raw: string) => {
+      const special: Record<string, [string, number]> = {
+        Enter: ["Enter", 13],
+        Tab: ["Tab", 9],
+        Escape: ["Escape", 27],
+        Space: ["Space", 32],
+        Backspace: ["Backspace", 8],
+        Delete: ["Delete", 46],
+        Home: ["Home", 36],
+        End: ["End", 35],
+        PageUp: ["PageUp", 33],
+        PageDown: ["PageDown", 34],
+        ArrowLeft: ["ArrowLeft", 37],
+        ArrowUp: ["ArrowUp", 38],
+        ArrowRight: ["ArrowRight", 39],
+        ArrowDown: ["ArrowDown", 40],
+      };
+      const aliases: Record<string, string> = {
+        "-": "-",
+        Left: "ArrowLeft",
+        Right: "ArrowRight",
+        Up: "ArrowUp",
+        Down: "ArrowDown",
+      };
+      const name = aliases[raw] || raw;
+      const found = special[name];
+      if (found) {
+        const [code, virtualKey] = found;
+        return {
+          key: name,
+          code,
+          windowsVirtualKeyCode: virtualKey,
+          text: name === "Enter" ? "\r" : name === "Space" ? " " : undefined,
+        };
+      }
+      if (/^F(?:[1-9]|1[0-2])$/.test(name)) {
+        const number = Number(name.slice(1));
+        return { key: name, code: name, windowsVirtualKeyCode: 111 + number, text: undefined };
+      }
+      if (/^[a-zA-Z]$/.test(name))
+        return {
+          key: name,
+          code: `Key${name.toUpperCase()}`,
+          windowsVirtualKeyCode: name.toUpperCase().charCodeAt(0),
+          text: name,
+        };
+      if (/^[0-9]$/.test(name))
+        return { key: name, code: `Digit${name}`, windowsVirtualKeyCode: name.charCodeAt(0), text: name };
+      if (name === "-") return { key: "-", code: "Minus", windowsVirtualKeyCode: 189, text: "-" };
+      return null;
+    };
+    const press = async (key: string) => {
       const parts = key.split("+"),
         raw = parts.pop()!,
         modifiers = parts.map(
@@ -190,35 +260,28 @@ function createBrowserAgentImpl({
               }) as Record<string, string>
             )[part.toLowerCase()],
         );
-      const aliases = {
-        ArrowLeft: "Left",
-        ArrowRight: "Right",
-        ArrowUp: "Up",
-        ArrowDown: "Down",
-        Escape: "Escape",
-        Space: "Space",
-        Enter: "Enter",
-        Tab: "Tab",
-        Backspace: "Backspace",
-        Delete: "Delete",
-        Home: "Home",
-        End: "End",
-        PageUp: "PageUp",
-        PageDown: "PageDown",
-      };
-      const keyCode =
-        (aliases as Record<string, string>)[raw] || (/^(?:[a-zA-Z0-9]|F(?:[1-9]|1[0-2]))$/.test(raw) ? raw : null);
-      if (!keyCode || modifiers.some(value => !value))
+      const details = keyDetails(raw);
+      if (!details || modifiers.some(value => !value))
         throw Error("Unsupported key. Use a key name or chord such as Control+A.");
-      wc.sendInputEvent({ type: "keyDown", keyCode, modifiers: modifiers as NonNullable<InputEvent["modifiers"]> });
-      // Electron keyDown does not insert a printable character by itself.
-      if ((raw.length === 1 || raw === "Space") && !modifiers.some(value => value !== "shift"))
-        wc.sendInputEvent({
-          type: "char",
-          keyCode: raw === "Space" ? " " : raw,
-          modifiers: modifiers as NonNullable<InputEvent["modifiers"]>,
-        });
-      wc.sendInputEvent({ type: "keyUp", keyCode, modifiers: modifiers as NonNullable<InputEvent["modifiers"]> });
+      const mask = modifiers.reduce(
+        (value, modifier) => value + (({ alt: 1, control: 2, meta: 4, shift: 8 } as Record<string, number>)[modifier!] ?? 0),
+        0,
+      );
+      const event = {
+        key: details.key,
+        code: details.code,
+        windowsVirtualKeyCode: details.windowsVirtualKeyCode,
+        nativeVirtualKeyCode: details.windowsVirtualKeyCode,
+        modifiers: mask,
+      };
+      const shiftedLetter = modifiers.includes("shift") && /^[a-z]$/.test(details.text || "");
+      const text = shiftedLetter ? details.text!.toUpperCase() : details.text;
+      await input("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        ...event,
+        ...(text && !modifiers.some(value => value && value !== "shift") ? { text } : {}),
+      });
+      await input("Input.dispatchKeyEvent", { type: "keyUp", ...event });
     };
     switch (name) {
       case "browser_navigate": {
@@ -234,13 +297,24 @@ function createBrowserAgentImpl({
       case "browser_snapshot":
         return dom("snapshot");
       case "browser_click": {
-        const point = args.selector || args.nodeId ? await dom("point") : args,
-          zoom = wc.getZoomFactor();
+        const point = args.selector || args.nodeId ? await dom("point") : args;
         guard(generation);
-        const position = { x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) };
-        wc.sendInputEvent({ type: "mouseMove", ...position });
-        wc.sendInputEvent({ type: "mouseDown", ...position, button: "left", clickCount: 1 });
-        wc.sendInputEvent({ type: "mouseUp", ...position, button: "left", clickCount: 1 });
+        const position = { x: Math.round(point.x), y: Math.round(point.y) };
+        await input("Input.dispatchMouseEvent", { type: "mouseMoved", ...position, button: "none" });
+        await input("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          ...position,
+          button: "left",
+          buttons: 1,
+          clickCount: 1,
+        });
+        await input("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          ...position,
+          button: "left",
+          buttons: 0,
+          clickCount: 1,
+        });
         break;
       }
       case "browser_type":
@@ -252,7 +326,7 @@ function createBrowserAgentImpl({
       case "browser_press":
         if (args.selector || args.nodeId) await dom("focus");
         guard(generation);
-        press(args.key);
+        await press(args.key);
         break;
       case "browser_scroll":
         return dom("scroll");

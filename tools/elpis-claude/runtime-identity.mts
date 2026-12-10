@@ -46,9 +46,12 @@ export function differingNames(recorded: BridgeState | null, env: NodeJS.Process
 export function codeIdentity(bridgeScript: string, node = process.execPath) {
     const script = fs.realpathSync(bridgeScript);
     const dir = path.dirname(script);
-    const files: Record<string, string> = {};
-    for (const name of fs.readdirSync(dir).filter((n) => (n.endsWith(".mjs") || n.endsWith(".mts")) || n === "package.json" || n === "package-lock.json").sort())
-        files[name] = sha(fs.readFileSync(path.join(dir, name)));
+    const hasher = createHash("sha256");
+    hasher.update(script).update("\0");
+    for (const name of fs.readdirSync(dir).filter((n) => (n.endsWith(".mjs") || n.endsWith(".mts")) || n === "package.json" || n === "package-lock.json").sort()) {
+        const data = fs.readFileSync(path.join(dir, name));
+        hasher.update(name).update("\0").update(String(data.length)).update("\0").update(data).update("\0");
+    }
     let modules = null;
     try {
         const adapter = JSON.parse(fs.readFileSync(path.join(dir, "node_modules/@agentclientprotocol/claude-agent-acp/package.json"), "utf8"));
@@ -75,7 +78,8 @@ export function codeIdentity(bridgeScript: string, node = process.execPath) {
         throw new Error(`node ${node} is not usable: ${(e as Error).message}`);
     }
     // The script's own path too: its helpers (adapters, MCP server) load from beside it for as long as the bridge lives.
-    return { hash: sha(JSON.stringify({ script, files, modules, engine, runtime })).slice(0, 16), script, engine: engine.path };
+    hasher.update(JSON.stringify({ modules, engine, runtime }));
+    return { hash: hasher.digest("hex").slice(0, 16), script, engine: engine.path };
 }
 // "tui-pointer-20261019-78ef58f2" for an installed bundle, the folder otherwise.
 export const versionOf = (script: string | null | undefined) => /\/versions\/([^/]+)\//.exec(script ?? "")?.[1] ?? path.dirname(script ?? "");

@@ -7,6 +7,7 @@ use chrono::Utc;
 use codex_app_server_protocol::McpToolCallResult;
 use codex_app_server_protocol::ThreadItem;
 use codex_protocol::ThreadId;
+use codex_protocol::elpis_smart_prune::SmartPruneEvent;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageItem;
 use codex_protocol::items::CommandExecutionItem;
@@ -55,6 +56,8 @@ use crate::AppendThreadItemsParams;
 use crate::CreateThreadParams;
 use crate::DeleteThreadParams;
 use crate::ForkBoundary;
+use crate::ItemSortKey;
+use crate::ListItemsParams;
 use crate::ListThreadsParams;
 use crate::ListTurnsParams;
 use crate::PersistContext;
@@ -67,6 +70,212 @@ use crate::StoredTurnStatus;
 use crate::ThreadPersistenceMetadata;
 use crate::ThreadSortKey;
 use crate::ThreadStore;
+
+#[tokio::test]
+async fn smart_prune_backfill_catches_old_projection_and_later_appends_once() {
+    let home = TempDir::new().expect("temp dir");
+    let store = projection_store(home.path()).await;
+    let thread_id = ThreadId::default();
+    create_paginated_thread(&store, thread_id).await;
+    store
+        .persist_thread(thread_id, PersistContext::Standard)
+        .await
+        .expect("persist");
+    seed_smart_prune_test_metadata(&store, thread_id).await;
+    let prune = |attempt: &str, call: &str| {
+        RolloutItem::EventMsg(EventMsg::SmartPrune(SmartPruneEvent {
+            attempt_id: attempt.into(),
+            call_id: call.into(),
+            tool: "exec_command".into(),
+            occurred_at_ms: 123,
+            source_tokens: 3027,
+            admitted_tokens: 104,
+            kept: None,
+            failure_reason: None,
+        }))
+    };
+    let user = |id: &str| {
+        TurnItem::UserMessage(UserMessageItem {
+            id: id.into(),
+            client_id: None,
+            content: Vec::new(),
+        })
+    };
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id,
+            items: vec![
+                turn_started("turn-1"),
+                completed_item(thread_id, "turn-1", user("user-1")),
+                prune("attempt-1", "call-1"),
+                turn_completed("turn-1"),
+            ],
+        })
+        .await
+        .expect("append first turn");
+    let pool = store.thread_history_db().await.expect("history database");
+    // Simulate the old engine's already-advanced checkpoint with its missing event row.
+    sqlx::query("DELETE FROM thread_items WHERE thread_id = ? AND item_type = 'smartPrune'")
+        .bind(thread_id.to_string())
+        .execute(pool)
+        .await
+        .expect("old projection");
+    let params = ListItemsParams {
+        thread_id,
+        turn_id: None,
+        include_archived: false,
+        position: None,
+        page_size: 100,
+        sort_direction: SortDirection::Asc,
+        sort_key: ItemSortKey::CreatedAtOrdinal,
+        after_updated_at_ordinal: None,
+    };
+    let first = store
+        .list_items(params.clone())
+        .await
+        .expect("recover old turn");
+    assert_eq!(
+        first
+            .items
+            .iter()
+            .map(|item| item.item_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["user-1", "smart-prune:attempt-1:call-1"]
+    );
+    assert_eq!(first.items[1].turn_id, "turn-1");
+
+    let fork_base = prepare_paginated_fork(
+        &store,
+        thread_id,
+        ForkBoundary::ThroughTurn("turn-1".to_string()),
+    )
+    .await
+    .history_base
+    .expect("fork base");
+    let child_id = ThreadId::default();
+    create_paginated_subagent_thread(&store, child_id, Some(fork_base), None).await;
+    store
+        .persist_thread(child_id, PersistContext::Standard)
+        .await
+        .expect("persist child");
+    seed_smart_prune_test_metadata(&store, child_id).await;
+
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id,
+            items: vec![
+                turn_started("turn-2"),
+                completed_item(thread_id, "turn-2", user("user-2")),
+                prune("attempt-2", "call-2"),
+                turn_completed("turn-2"),
+            ],
+        })
+        .await
+        .expect("append second turn");
+    // An older concurrently running engine may advance the ordinary checkpoint again.
+    sqlx::query("DELETE FROM thread_items WHERE thread_id = ? AND item_id = ?")
+        .bind(thread_id.to_string())
+        .bind("smart-prune:attempt-2:call-2")
+        .execute(pool)
+        .await
+        .expect("old engine suffix");
+    // Simulate an old parent projection for a child whose visible history ends at turn 1.
+    sqlx::query("DELETE FROM thread_items WHERE thread_id = ? AND item_id = ?")
+        .bind(thread_id.to_string())
+        .bind("smart-prune:attempt-1:call-1")
+        .execute(pool)
+        .await
+        .expect("old parent prefix");
+    sqlx::query("DELETE FROM thread_smart_prune_backfill WHERE thread_id = ?")
+        .bind(thread_id.to_string())
+        .execute(pool)
+        .await
+        .expect("reset recovery cursor");
+    let child_params = ListItemsParams {
+        thread_id: child_id,
+        ..params.clone()
+    };
+    let child = store
+        .list_items(child_params.clone())
+        .await
+        .expect("recover fork prefix");
+    assert_eq!(
+        child
+            .items
+            .iter()
+            .map(|item| item.item_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["user-1", "smart-prune:attempt-1:call-1"]
+    );
+    let fork_cursor: i64 = sqlx::query_scalar(
+        "SELECT next_byte_offset FROM thread_smart_prune_backfill WHERE thread_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .fetch_one(pool)
+    .await
+    .expect("fork recovery cursor");
+    assert_eq!(
+        u64::try_from(fork_cursor).expect("nonnegative cursor"),
+        fork_base.end_byte_offset
+    );
+    for _ in 0..2 {
+        let page = store
+            .list_items(params.clone())
+            .await
+            .expect("recover new suffix");
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|item| item.item_id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "user-1",
+                "smart-prune:attempt-1:call-1",
+                "user-2",
+                "smart-prune:attempt-2:call-2"
+            ]
+        );
+        assert_eq!(page.items[3].turn_id, "turn-2");
+    }
+    let (backfill, projected): (i64, i64) = sqlx::query_as(
+        "SELECT b.next_byte_offset, p.next_rollout_byte_offset FROM thread_smart_prune_backfill b JOIN thread_history_projection_state p USING(thread_id) WHERE b.thread_id = ?",
+    ).bind(thread_id.to_string()).fetch_one(pool).await.expect("cursors");
+    assert_eq!(backfill, projected);
+    let child_again = store.list_items(child_params).await.expect("reread fork");
+    assert_eq!(child_again.items.len(), 2);
+    let after_child: i64 = sqlx::query_scalar(
+        "SELECT next_byte_offset FROM thread_smart_prune_backfill WHERE thread_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .fetch_one(pool)
+    .await
+    .expect("cursor after child reread");
+    assert_eq!(
+        after_child, projected,
+        "child reads must not rewind the parent cursor"
+    );
+}
+
+async fn seed_smart_prune_test_metadata(store: &LocalThreadStore, thread_id: ThreadId) {
+    let rollout_path = store
+        .live_rollout_path(thread_id)
+        .await
+        .expect("rollout path");
+    let mut builder = codex_state::ThreadMetadataBuilder::new(
+        thread_id,
+        rollout_path,
+        Utc::now(),
+        SessionSource::Exec,
+    );
+    builder.history_mode = ThreadHistoryMode::Paginated;
+    store
+        .state_db()
+        .await
+        .expect("state database")
+        .upsert_thread(&builder.build("test-provider"))
+        .await
+        .expect("seed paginated thread metadata");
+}
 
 #[tokio::test]
 async fn paginated_history_without_state_db_does_not_initialize_sqlite() {

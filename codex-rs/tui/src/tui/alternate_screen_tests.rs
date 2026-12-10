@@ -15,7 +15,7 @@ struct KeyboardScreens {
 }
 
 #[test]
-fn refreshed_mouse_policy_applies_to_fullscreen_and_overlays() {
+fn tmux_mouse_off_keeps_capture_for_selectable_transcripts_only() {
     use super::super::OverlayInput;
 
     for owned in [false, true] {
@@ -29,9 +29,7 @@ fn refreshed_mouse_policy_applies_to_fullscreen_and_overlays() {
             .enter(&mut output, input.captures_mouse(owned))
             .unwrap();
         for disabled in [true, false, true] {
-            screen
-                .mouse_capture_disabled
-                .store(disabled, Ordering::Relaxed);
+            screen.tmux_mouse_off.store(disabled, Ordering::Relaxed);
             for next in [
                 OverlayInput::Transcript,
                 OverlayInput::Usage,
@@ -41,12 +39,9 @@ fn refreshed_mouse_policy_applies_to_fullscreen_and_overlays() {
             ] {
                 input.apply(&screen, &mut output, next, owned).unwrap();
                 terminal.process(&std::mem::take(&mut output));
-                let capture = match next {
-                    OverlayInput::Default => owned,
-                    OverlayInput::Transcript | OverlayInput::Usage => true,
-                    OverlayInput::StaticPager | OverlayInput::Onboarding => false,
-                };
-                let expected = if !disabled && capture {
+                let requested = next.captures_mouse(owned);
+                let selectable = owned || next == OverlayInput::Transcript;
+                let expected = if requested && (!disabled || selectable) {
                     vt100::MouseProtocolMode::AnyMotion
                 } else {
                     vt100::MouseProtocolMode::None
@@ -137,18 +132,13 @@ fn editor_handoff_balances_keyboard_stacks_if_editor_leaves_the_screen() {
     }
 }
 
-// Capture-specific tests must not inherit the tmux session running the test binary.
 fn enter_with_mouse_enabled(
     screen: &AlternateScreen,
     writer: &mut impl Write,
     capture_mouse: bool,
 ) -> Result<()> {
     screen.enter(writer, capture_mouse)?;
-    if screen
-        .mouse_capture_disabled
-        .swap(/*val*/ false, Ordering::Relaxed)
-        && capture_mouse
-    {
+    if screen.tmux_mouse_off.swap(false, Ordering::Relaxed) && capture_mouse {
         screen.configure_input(writer, capture_mouse)?;
     }
     Ok(())

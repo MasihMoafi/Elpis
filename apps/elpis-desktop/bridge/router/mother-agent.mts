@@ -8,6 +8,7 @@ import { replacementEligibility } from "../../lib/turn-replacement.ts";
 import type { ChatMessage } from "./sources/elpis-chat-history.mts";
 import { elpisHome, existingSocket } from "../client-paths.mts";
 import { profileEnvironment } from "../profile-env.mts";
+import { KV } from "./sources/kv.mts";
 import { MotherApp } from "./app.mts";
 import { MotherChangeSchema, MotherSettingsFile, type MotherSettings } from "./settings.mts";
 import { storedSettingsVersion } from "./app/store.mts";
@@ -81,6 +82,7 @@ export class MotherAgent {
   private error: string | undefined;
   private closed = false;
   private archived = false;
+  private clearing = false;
   /** The turn the window was told of while the router works; nothing while it rests. */
   private workingTurn: string | undefined;
   private readonly pulse: ReturnType<typeof setInterval>;
@@ -100,7 +102,7 @@ export class MotherAgent {
    * (11 Nov, Masih: "shows 0 progress bar, that animation lacks").
    */
   private beat(): void {
-    const busy = this.active && !!this.app?.working();
+    const busy = this.chatWorking();
     if (busy === !!this.workingTurn) return;
     const threadId = this.file.read().threadId;
     if (!threadId) return;
@@ -170,8 +172,11 @@ export class MotherAgent {
   }
   /** Router work is owned by this bridge and must finish before it can be closed for an update. */
   busy(): boolean {
+    return this.transitions > 0 || this.chatWorking();
+  }
+  private chatWorking(): boolean {
     const app = this.app;
-    return this.transitions > 0 || this.admissions > 0 || this.intakes > 0 || !!(this.active && app && (
+    return this.admissions > 0 || this.intakes > 0 || !!(this.active && app && (
       app.working() || app.workers.sessions.sending.size > 0 ||
       [...app.workers.sessions.agents.values()].some(agent => agent.status === "running")
     ));
@@ -185,7 +190,7 @@ export class MotherAgent {
     });
     return { enabled, threadId, tickets };
   }
-  decorate<T extends { id: string }>(thread: T): T & { motherAgent?: boolean } {
+  decorate<T extends { id: string }>(thread: T): T & { motherAgent?: boolean; previousElpisChatId?: string } {
     const config = this.file.read();
     // A worker the router started is its own chat, never a subagent of Elpis: in DSH each Executor Session is an ordinary
     // Session (specs/router-chats.md R2; Masih, 10 Nov: "not a subagent!").
@@ -198,10 +203,12 @@ export class MotherAgent {
       readSettings(this.options.home).eval.model ??
       this.roles?.dispatch ??
       config.roles.dispatch;
+    const previousId = this.app?.store.get(KV.elpisChat.previous(thread.id));
     return {
       ...thread,
       name: "Elpis",
       motherAgent: true,
+      ...(previousId ? { previousElpisChatId: previousId } : {}),
       ...(model
         ? {
             model: model.model,
@@ -341,11 +348,21 @@ export class MotherAgent {
       settings = await client.settings();
     // The router decides what every worker does, so it follows the main model, never the cheap background one.
     const inherited = settings.main;
-    const fallback: RoleModel = {
-      provider: inherited.provider ?? settings.main.provider ?? "",
-      model: inherited.model ?? "",
-    };
     const saved = this.app?.store.settings() ?? readSettings(home);
+    const needsDefault = (!saved.eval.model && !config.roles.dispatch) ||
+      (!saved.executor.model && !config.roles.worker);
+    // config/read can omit the native defaults. model/list marks the default chosen by the engine; never guess a
+    // model from catalog order when no default is marked. Explicitly saved router roles remain authoritative.
+    let defaultModel = inherited.model;
+    if (needsDefault && !defaultModel) {
+      const catalog = await client.models();
+      const defaults = catalog.data.filter(model => (model as { isDefault?: boolean }).isDefault === true);
+      if (defaults.length === 1) defaultModel = defaults[0]?.model ?? null;
+    }
+    const fallback: RoleModel = {
+      provider: settings.managed.modelProvider ?? inherited.provider ?? "openai",
+      model: defaultModel ?? "",
+    };
     const roles = {
       dispatch: saved.eval.model ?? config.roles.dispatch ?? fallback,
       worker: saved.executor.model ?? config.roles.worker ?? fallback,
@@ -369,7 +386,10 @@ export class MotherAgent {
       this.file.write({ ...config, creating: true });
       const created = await client.createThread({
         model: this.roles.dispatch.model,
-        provider: this.roles.dispatch.provider,
+        // Omitting the implicit provider lets the engine apply its native default; the settings provider catalog can
+        // be empty even though the built-in OpenAI provider is available.
+        ...(this.roles.dispatch.provider === "openai" && !settings.providers.some(p => p.id === "openai") &&
+        !settings.managed.modelProvider && !inherited.provider ? {} : { provider: this.roles.dispatch.provider }),
       });
       config = this.file.write({ ...config, creating: false, threadId: created.thread.id });
     }
@@ -460,6 +480,35 @@ export class MotherAgent {
       return result;
     });
   }
+  /** Keep the old transcript available as an ordinary chat. Never archive its descendants. */
+  async clearChat(id: string) {
+    this.writable(id);
+    if (!this.active || this.busy()) throw new BridgeError("Wait until Elpis is idle to clear its chat.", 409);
+    this.clearing = true;
+    try {
+      return await this.serialized(async () => {
+        const previous = this.file.read();
+        const client = this.options.client;
+        await this.stop();
+        try {
+          await client.renameThread(id, { name: "Elpis history · " + new Date().toISOString() });
+          this.file.write({ ...previous, threadId: null, creating: false });
+          await this.reconcile();
+          const next = this.file.read().threadId;
+          if (!next || next === id || !this.active) throw new BridgeError("Elpis could not open a fresh chat.", 503);
+          this.passive().store.set(KV.elpisChat.previous(next), id);
+          return { thread: this.decorate(await client.readThreadMetadata(next)) };
+        } catch (error) {
+          await this.stop();
+          this.file.write(previous);
+          await this.reconcile();
+          throw error;
+        }
+      });
+    } finally {
+      this.clearing = false;
+    }
+  }
   async tidy() {
     let config = this.file.read();
     if (config.enabled && !config.threadId && this.options.client.connected) {
@@ -514,9 +563,16 @@ export class MotherAgent {
   }
   private async admit<T>(work: () => Promise<T>): Promise<T> {
     this.admissions++;
-    try { return await work(); } finally { this.admissions--; }
+    try {
+      this.beat();
+      return await work();
+    } finally {
+      this.admissions--;
+      this.beat();
+    }
   }
   private writable(id: string): void {
+    if (this.clearing) throw new BridgeError("Elpis is opening a fresh chat.", 409);
     if (this.closed || !this.file.read().enabled)
       throw new BridgeError("Turn Elpis on in Settings → Configuration to send a goal.", 409);
     if (!this.owns(id)) throw new BridgeError("This is not the Elpis chat", 409);
@@ -538,11 +594,16 @@ export class MotherAgent {
     blocks: () => NonNullable<ChatMessage["content"]>,
   ) {
     this.writable(id);
+    const content = blocks();
+    // The router stores user content then creates a text-only trigger for a different worker. It cannot activate
+    // explicit native integration references, so refuse them before storing or dispatching the message.
+    if (content.some(block => block.type === "skill" ||
+      (block.type === "mention" && /^(?:plugin|mcp|app):\/\//.test(block.path))))
+      throw new BridgeError("Elpis router chat cannot activate selected skills, plugins, or connectors yet. Use a regular chat, or remove the integration mention.", 400);
     await this.chooseRouter(input);
     await this.start();
     const app = this.app;
     if (!app) throw new BridgeError(this.error ?? "Elpis is unavailable", 503);
-    const content = blocks();
     const message =
       content
         .flatMap(block =>
@@ -554,7 +615,7 @@ export class MotherAgent {
     this.intakes++;
     void app.pump().catch(error => {
       this.error = error instanceof Error ? error.message : "Elpis routing failed";
-    }).finally(() => { this.intakes--; });
+    }).finally(() => { this.intakes--; this.beat(); });
     return { turn: { id: entry.turnId }, routed: true };
   }
   /** The panel can configure a disabled Elpis without starting a session, worker, poll or model call. */

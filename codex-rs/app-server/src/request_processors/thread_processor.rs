@@ -32,6 +32,8 @@ use codex_app_server_protocol::ThreadSection;
 use codex_app_server_protocol::ThreadSectionAppearance;
 use codex_app_server_protocol::ThreadSectionMoveParams;
 use codex_app_server_protocol::ThreadSectionMoveResponse;
+use codex_config::types::McpServerAuth;
+use codex_config::types::McpServerConfig;
 use codex_config::types::WindowsSandboxModeToml;
 use codex_core::smart_prune_log;
 use codex_extension_api::ExtensionDataInit;
@@ -150,9 +152,107 @@ struct ThreadRevertRuntimeSnapshot {
     client_mcp_extensions: ClientMcpExtensions,
 }
 
+fn exact_mcp_server_override_entries(
+    request: &ThreadResumeParams,
+) -> Vec<(String, Result<McpServerConfig, serde_json::Error>)> {
+    request
+        .config
+        .as_ref()
+        .map(|config| {
+            config
+                .iter()
+                .filter_map(|(key, value)| {
+                    let name = key.strip_prefix("mcp_servers.")?;
+                    if name.is_empty() || name.contains('.') {
+                        return None;
+                    }
+                    Some((
+                        name.to_string(),
+                        serde_json::from_value::<McpServerConfig>(value.clone()),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn config_override_has_non_mcp_keys(request: &ThreadResumeParams) -> bool {
+    request.config.as_ref().is_some_and(|config| {
+        config.keys().any(|key| {
+            key.strip_prefix("mcp_servers.")
+                .is_none_or(|name| name.is_empty() || name.contains('.'))
+        })
+    })
+}
+
+fn config_resume_override_mismatches(
+    request: &ThreadResumeParams,
+    active_mcp_servers: &HashMap<String, McpServerConfig>,
+) -> Vec<String> {
+    let Some(config) = request.config.as_ref() else {
+        return Vec::new();
+    };
+    if config.is_empty() {
+        return Vec::new();
+    }
+    let mut details = Vec::new();
+    if config_override_has_non_mcp_keys(request) {
+        details.push(
+            "config overrides beyond exact mcp_servers.<name> entries were provided and ignored while running"
+                .to_string(),
+        );
+    }
+    for (name, parsed) in exact_mcp_server_override_entries(request) {
+        let server = match parsed {
+            Ok(server) => server,
+            Err(error) => {
+                details.push(format!(
+                    "MCP server override `{name}` is invalid and cannot be installed while running: {error}"
+                ));
+                continue;
+            }
+        };
+        if matches!(server.auth, McpServerAuth::EmaAuth) || server.ema_registration().is_some() {
+            details.push(format!(
+                "MCP server override `{name}` uses enterprise authentication and cannot be installed while running"
+            ));
+            continue;
+        }
+        match active_mcp_servers.get(&name) {
+            Some(active) if active == &server => {}
+            Some(_) => details.push(format!(
+                "MCP server override `{name}` differs from the running thread's server and was ignored"
+            )),
+            None => {}
+        }
+    }
+    details
+}
+
+fn live_mcp_server_installations(
+    request: &ThreadResumeParams,
+    active_mcp_servers: &HashMap<String, McpServerConfig>,
+) -> Vec<(String, McpServerConfig)> {
+    exact_mcp_server_override_entries(request)
+        .into_iter()
+        .filter_map(|(name, parsed)| {
+            let server = parsed.ok()?;
+            if matches!(server.auth, McpServerAuth::EmaAuth) || server.ema_registration().is_some()
+            {
+                return None;
+            }
+            if active_mcp_servers.contains_key(&name) {
+                return None;
+            }
+            Some((name, server))
+        })
+        .collect()
+}
+
 fn collect_resume_override_mismatches(
     request: &ThreadResumeParams,
     config_snapshot: &ThreadConfigSnapshot,
+    active_config_mcp_servers: &HashMap<String, McpServerConfig>,
 ) -> Vec<String> {
     let mut mismatch_details = Vec::new();
 
@@ -255,10 +355,10 @@ fn collect_resume_override_mismatches(
         ));
     }
 
-    if request.config.is_some() {
-        mismatch_details
-            .push("config overrides were provided and ignored while running".to_string());
-    }
+    mismatch_details.extend(config_resume_override_mismatches(
+        request,
+        active_config_mcp_servers,
+    ));
     if request.base_instructions.is_some() {
         mismatch_details
             .push("baseInstructions override was provided and ignored while running".to_string());
@@ -4602,6 +4702,18 @@ impl ThreadRequestProcessor {
         } else if let Ok(existing_thread_id) = ThreadId::from_string(&params.thread_id)
             && let Ok(existing_thread) = self.thread_manager.get_thread(existing_thread_id).await
         {
+            if !existing_thread.config().await.ephemeral
+                && let Some(rollout_path) = existing_thread.rollout_path()
+                && codex_rollout::existing_rollout_path(rollout_path.as_path())
+                    .await
+                    .is_none()
+            {
+                existing_thread.persist_rollout().await.map_err(|err| {
+                    internal_error(format!(
+                        "failed to materialize running thread {existing_thread_id} before resume: {err}"
+                    ))
+                })?;
+            }
             let source_thread = self
                 .read_stored_thread_for_resume(
                     &params.thread_id,
@@ -4645,8 +4757,53 @@ impl ThreadRequestProcessor {
                     active_path.display()
                 )));
             }
+            let current_config = existing_thread.config().await;
+            let live_installs =
+                live_mcp_server_installations(params, current_config.mcp_servers.get());
+            let mut live_install_failures = Vec::new();
+            if !live_installs.is_empty() {
+                let install_names = live_installs
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let mut next_config = current_config.as_ref().clone();
+                let mut servers = next_config.mcp_servers.get().clone();
+                for (name, server) in live_installs {
+                    servers.insert(name, server);
+                }
+                if next_config.mcp_servers.set(servers).is_err() {
+                    warn!(
+                        "thread/resume MCP server additions rejected by constraints for loaded thread {existing_thread_id}"
+                    );
+                    live_install_failures.push(format!(
+                        "MCP server override(s) {install_names} were rejected by the running thread's constraints"
+                    ));
+                } else {
+                    match existing_thread
+                        .refresh_mcp_config(current_config.clone(), next_config)
+                        .await
+                    {
+                        codex_core::ConfigRefreshOutcome::Published => {}
+                        outcome => {
+                            warn!(
+                                "thread/resume MCP server additions were not published for loaded thread {existing_thread_id}: {outcome:?}"
+                            );
+                            live_install_failures.push(format!(
+                                "MCP server override(s) {install_names} were not published to the running thread"
+                            ));
+                        }
+                    }
+                }
+            }
             let config_snapshot = existing_thread.config_snapshot().await;
-            let mismatch_details = collect_resume_override_mismatches(params, &config_snapshot);
+            let active_config = existing_thread.config().await;
+            let mut mismatch_details = collect_resume_override_mismatches(
+                params,
+                &config_snapshot,
+                active_config.mcp_servers.get(),
+            );
+            mismatch_details.extend(live_install_failures);
             if !mismatch_details.is_empty() {
                 let has_subscribers = !self
                     .thread_state_manager

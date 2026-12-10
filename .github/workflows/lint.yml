@@ -86,6 +86,8 @@ jobs:
           npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
       - name: Build the bridge resources the bridge imports
         run: node bridge/build-resources.mts
+      - name: Preserve launcher-selected shared chat routing and private engine isolation
+        run: node --test ../../tools/elpis-claude/test/native-proxy.test.mts
       - name: Renderer typecheck (clean)
         run: npm run -s typecheck -- --incremental false
       - name: Strict type checks, lint and duplication against the baseline

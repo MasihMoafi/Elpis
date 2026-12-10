@@ -28,7 +28,7 @@ import { createEngine } from "./shared-runtime.mts";
 import { CREDIT_METADATA_PROVIDER } from "./runtime-process.mts";
 import { drainProxy, trackRequests, handoverMessage } from "./handover.mts";
 import { setSignedOut } from "./anthropic-signout.mts";
-import { recordedClaudeEnd } from "./claude-turn-record.mts";
+import { recordedClaudeEnd, recoveredProviderActiveTurn } from "./claude-turn-record.mts";
 import { execFile } from "node:child_process";
 import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -218,21 +218,29 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
       claimProvider(threadId);
     }
     // A followup (A37) has no prompt of its own to find in Claude's record.
-    if (!saved || !active?.userItems?.length || active.cwd === undefined || (saved.agent ?? "claude") !== "claude") return;
-    const project = active.cwd.replace(/[^a-zA-Z0-9]/g, "-");
-    const file = join(claudeAccounts.configDir(saved.claudeAccountId ?? "default"), "projects", project, `${saved.session}.jsonl`);
-    const final = await recordedClaudeEnd(file, active.transcriptOffset ?? 0, active.inputs ?? []);
-    if (!final) return;
-    const completedAt = Math.floor(now() / 1000);
-    const turn = { id: active.turnId, items: [...active.userItems, { type: "agentMessage", id: final.id ?? randomUUID(), text: final.text }], itemsView: "full", status: "completed", error: null,
-      startedAt: active.startedAt, startedAtMs: active.startedAtMs ?? active.startedAt * 1000, completedAt, durationMs: (completedAt - active.startedAt) * 1000 };
+    if (!saved || !active) return;
+    let turn: TranscriptTurn | null = null;
+    if ((saved.agent ?? "claude") === "claude") {
+      if (!active.userItems?.length || active.cwd === undefined) return;
+      const project = active.cwd.replace(/[^a-zA-Z0-9]/g, "-");
+      const file = join(claudeAccounts.configDir(saved.claudeAccountId ?? "default"), "projects", project, `${saved.session}.jsonl`);
+      const final = await recordedClaudeEnd(file, active.transcriptOffset ?? 0, active.inputs ?? []);
+      if (!final) return;
+      const completedAt = Math.floor(now() / 1000);
+      turn = { id: active.turnId, items: [...active.userItems, { type: "agentMessage", id: final.id ?? randomUUID(), text: final.text }], itemsView: "full", status: "completed", error: null,
+        startedAt: active.startedAt, startedAtMs: active.startedAtMs ?? active.startedAt * 1000, completedAt, durationMs: (completedAt - active.startedAt) * 1000 };
+    } else {
+      turn = recoveredProviderActiveTurn(saved, processAlive, Math.floor(now() / 1000));
+    }
+    if (!turn) return;
+    const settled = turn;
     await updateStore(st => {
       if (st[threadId]?.active?.turnId !== active.turnId) return;
       const { active: _active, ...rest } = st[threadId];
-      st[threadId] = { ...rest, turns: [...(rest.turns ?? []).filter(row => row.id !== turn.id), clipTurn(turn)] };
+      st[threadId] = { ...rest, turns: [...(rest.turns ?? []).filter(row => row.id !== settled.id), clipTurn(settled)] };
     });
-    for (const item of turn.items) notify("item/completed", { threadId, turnId: turn.id, item });
-    notify("turn/completed", { threadId, turn });
+    for (const item of settled.items) notify("item/completed", { threadId, turnId: settled.id, item });
+    notify("turn/completed", { threadId, turn: settled });
     notify("thread/status/changed", { threadId, status: { type: "idle" } });
   }
   const isBridged = (m: unknown): m is string => !!agentOf(m);
@@ -257,6 +265,7 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
     const live = sessions.get(tid);
     if (!live) return;
     sessions.delete(tid);
+    smartPruneProxy.release(tid);
     const key = acpKey(live.agent, live.accountId);
     const a = acps.get(key);
     if (a) {

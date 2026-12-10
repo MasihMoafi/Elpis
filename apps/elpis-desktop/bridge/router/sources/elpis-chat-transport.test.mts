@@ -60,6 +60,27 @@ test("desktop history transport reads native pages in intake order and stops at 
   );
 });
 
+test("stored skill references survive reopening and are described without claiming activation", async () => {
+  const home = mkdtempSync(join(tmpdir(), "router-skill-history-"));
+  try {
+    const skill = { type: "skill" as const, name: "writer", path: "/skills/writer/SKILL.md" };
+    new ElpisChatHistory(home).append(CHAT, { id: "skill", text: "Use writer", content: [
+      { type: "text", text: "Use writer" }, skill,
+      { type: "mention", name: "file", path: "/project/file" },
+    ] }, "", "user");
+    const entries = new ElpisChatHistory(home).merge(CHAT, { data: [] });
+    const item = entries[0]!.item as { content: unknown[] };
+    assert.deepEqual(item.content[1], skill);
+    const transport = createElpisChatTransport({
+      readThread: async () => ({ thread: { id: CHAT }, data: entries }),
+      appendAssistant: async () => "sent",
+    });
+    const message = (await transport.read(CHAT, undefined))[0]!;
+    assert.match(message.text, /Skill reference \(not activated\): writer: \/skills\/writer\/SKILL\.md/);
+    assert.match(message.text, /file: \/project\/file/);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 test("history transport refuses another chat, repeated cursors, malformed user content, and aborted reads", async () => {
   const client = {
     readThread: async () => ({ thread: { id: CHAT }, data: [user("1")], nextCursor: "same" }),

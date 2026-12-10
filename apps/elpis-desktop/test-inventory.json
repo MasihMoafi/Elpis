@@ -1,5 +1,6 @@
 {
   "fast": [
+    "tests/codebase-metrics.test.mts",
     "tests/working-shapes.test.mts",
     "tests/love-spot-leave.test.cts",
     "tests/router-history.test.mts",
@@ -35,6 +36,7 @@
     "tests/renderer-artifact-gate.test.mts",
     "tests/media-renderer.test.mts",
     "tests/mentions.test.mts",
+    "tests/mention-popup.test.cts",
     "tests/message-copy.test.mts",
     "tests/nav-history.test.mts",
     "tests/panel-tabs.test.mts",
@@ -524,7 +526,8 @@
     "tests/file-opening-performance.test.cts",
     "tests/rendering-performance.test.cts",
     "tests/elpis-single-entry.test.cts",
-    "tests/sidebar-default-speech.test.cts"
+    "tests/sidebar-default-speech.test.cts",
+    "tests/chat-horizontal-overflow.test.cts"
   ],
   "opt-in": [
     "tests/screen-capture-electron.test.cts",

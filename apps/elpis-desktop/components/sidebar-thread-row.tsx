@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { WorkingMark } from "@/components/working-mark";
 import { ImprovementMark } from "@/components/improvement-activity";
 import { agentState, attentionLine, stateLabels } from "@/lib/agents";
+import { modelLogo, MODEL_LOGOS } from "@/lib/model-logos";
 import { isAgent, isAgentRun, title, type Thread } from "@/lib/api";
 import { chatOrigin, originLabel } from "@/lib/love-activity";
 import type { useLoveActivity } from "@/lib/use-love-activity";
@@ -156,6 +157,32 @@ export function createSidebarThreadRow({
       role = run ? runSummary(run) : undefined;
     const rowModel = run ? null : thread.model,
       provider = run ? null : thread.modelProvider;
+    const maker = modelLogo(rowModel) ?? (provider === "openai" ? MODEL_LOGOS.openai : null);
+    const providerIcon = depth > 0 && maker && maker === MODEL_LOGOS.openai
+      ? <img className="model-logo mono" src={maker.src} alt="OpenAI" />
+      : null;
+    const statusIndicator = state === "unread" ? (
+      <button
+        data-slot="thread-dot"
+        className="thread-dot conversation-status"
+        data-state={state}
+        aria-label="Unread response. Mark as read"
+        title="Unread response. Mark as read"
+        onClick={() => markRead(thread.id)}
+      />
+    ) : state === "idle" ? (
+      <span className="thread-dot" data-state={state} aria-hidden="true" />
+    ) : (
+      <span
+        className="thread-dot conversation-status"
+        role="img"
+        data-state={state}
+        aria-label={stateLabels[state]}
+        title={state === "working" ? undefined : stateLabels[state]}
+      >
+        {state === "working" && <WorkingMark threadId={thread.id} animatedEdges={false} />}
+      </span>
+    );
     return (
       <ThreadActions
         key={thread.id}
@@ -185,12 +212,6 @@ export function createSidebarThreadRow({
                 data-thread-id={thread.id}
                 data-workflow-run={run?.id}
                 data-depth={depth}
-                style={
-                  {
-                    "--thread-depth": depth,
-                    ...(depth ? { paddingLeft: `${depth * 14}px` } : {}),
-                  } as React.CSSProperties
-                }
               />
             }
           />
@@ -216,30 +237,8 @@ export function createSidebarThreadRow({
                 <ChevronRight size={14} className={open ? "rotate-90" : undefined} />
               </Button>
             )}
-            {!canExpandAgents && depth > 0 && <span aria-hidden="true" className="size-6 shrink-0" />}
             <span className="conversation-state-slot">
-              {state === "unread" ? (
-                <button
-                  data-slot="thread-dot"
-                  className="thread-dot conversation-status"
-                  data-state={state}
-                  aria-label="Unread response. Mark as read"
-                  title="Unread response. Mark as read"
-                  onClick={() => markRead(thread.id)}
-                />
-              ) : state === "idle" ? (
-                <span className="thread-dot" data-state={state} aria-hidden="true" />
-              ) : (
-                <span
-                  className="thread-dot conversation-status"
-                  role="img"
-                  data-state={state}
-                  aria-label={stateLabels[state]}
-                  title={state === "working" ? undefined : stateLabels[state]}
-                >
-                  {state === "working" && <WorkingMark threadId={thread.id} animatedEdges={false} />}
-                </span>
-              )}
+              {providerIcon ?? statusIndicator}
             </span>
             <button
               data-slot="chat-row"
@@ -256,13 +255,14 @@ export function createSidebarThreadRow({
                 }
               }}
               onClick={event => clickRow(thread, event, () => model.setOpenedRunId(run?.id))}
-              title={name}
+              title={depth && parentLabel ? `${name} · ${parentLabel}` : name}
             >
               <ImprovementMark threadId={thread.id} />
               <>
                 {isAgent(thread) || workflowSteps.has(thread.id) || run ? (
                   <AgentIdentity
                     compact
+                    metadataInTitle={depth > 0 && !run}
                     id={thread.id}
                     {...(colourSlot !== undefined ? { colourSlot } : {})}
                     name={name}
@@ -272,12 +272,10 @@ export function createSidebarThreadRow({
                     {...(role !== undefined ? { role } : {})}
                   />
                 ) : (
-                  <span className="thread-title" title={name}>
-                    {name}
-                  </span>
+                  <span className="thread-title" title={name}>{name}</span>
                 )}
               </>
-              {parentLabel && (
+              {!depth && parentLabel && (
                 <span className="text-xs text-muted-foreground" title={parentLabel}>
                   {parentLabel}
                 </span>
@@ -294,6 +292,9 @@ export function createSidebarThreadRow({
               )}
               {thread.forkedFromId && <span className="thread-nickname">Continued agent chat</span>}
             </button>
+            {providerIcon && state !== "idle" && (
+              <span className="conversation-activity-slot">{statusIndicator}</span>
+            )}
             {bookmarked && (
               <span className="thread-bookmark" role="img" aria-label="Bookmarked" title="Bookmarked">
                 <Bookmark size={13} fill="currentColor" aria-hidden="true" />

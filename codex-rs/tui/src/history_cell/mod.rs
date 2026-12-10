@@ -267,6 +267,11 @@ pub(crate) trait HistoryCell: std::fmt::Debug + Send + Sync + Any {
         Some(ActivityDisclosure::Generic)
     }
 
+    /// Keep a long activity's disclosure just after its first heading line.
+    fn disclosure_after_first_line(&self) -> bool {
+        false
+    }
+
     fn display_lines_for_mode(&self, width: u16, mode: HistoryRenderMode) -> Vec<Line<'static>> {
         match mode {
             HistoryRenderMode::Rich => visible_lines(self.display_hyperlink_lines(width)),

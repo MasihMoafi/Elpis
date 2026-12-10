@@ -321,3 +321,56 @@ test("two plugins sharing a display name are told apart by their own names; a un
   ]);
   assert.ok(names.includes("notes"), names.join());
 });
+
+test("hosted app directory pages and callable mentions use engine state, never an install URL as proof", async () => {
+  const { appDirectory, callableApps } = await import("./app-directory.mts");
+  const calls: { method: string; params: unknown }[] = [];
+  const rpc = async (method: string, params: unknown) => {
+    calls.push({ method, params });
+    if (method === "account/read") return { account: { type: "chatgpt" } };
+    if (method === "app/list") return {
+      data: [
+        { id: "slack", name: "Slack", isAccessible: false, isEnabled: true, installUrl: "https://chatgpt.com/apps/slack/slack" },
+        { id: "bad", name: "Bad", isAccessible: false, isEnabled: true, installUrl: "https://chatgpt.com.evil.test/apps/a" },
+      ],
+      nextCursor: (params as { cursor?: string }).cursor ? null : "next",
+    };
+    if (method === "app/installed") return { apps: [
+      { id: "slack", runtimeName: "Slack", enabled: true, callable: true },
+      { id: "disabled", runtimeName: "No", enabled: false, callable: true },
+      { id: "pending", runtimeName: "Pending", enabled: true, callable: false },
+    ] };
+    if (method === "app/read") return { apps: [{ id: "slack", name: "Slack" }], missingAppIds: [] };
+    throw Error(method);
+  };
+  const first = await appDirectory(rpc, {});
+  assert.equal(first.nextCursor, "next");
+  assert.deepEqual(calls.find(c => c.method === "account/read")?.params, { refreshToken: false, skipWorkspaceRouting: true });
+  assert.equal(first.apps[0]?.callable, true);
+  assert.equal(first.apps[1]?.installUrl, null);
+  await appDirectory(rpc, { cursor: "next" });
+  assert(calls.some(c => c.method === "app/list" && (c.params as { cursor?: string }).cursor === "next"));
+  const mentions = await callableApps(rpc, "e4f07a20-21fa-4f13-a041-693c3fbfd287");
+  assert.deepEqual(mentions, [{ id: "slack", name: "Slack" }]);
+  assert(calls.some(c => c.method === "app/installed" && (c.params as { threadId?: string }).threadId));
+  await assert.rejects(callableApps(async () => { throw Error("offline"); }, "e4f07a20-21fa-4f13-a041-693c3fbfd287"), /offline/);
+});
+
+test("hosted apps distinguish sign-in, invalid status, repeated pages and metadata failure", async () => {
+  const { appDirectory, callableApps } = await import("./app-directory.mts");
+  const noAccount = await appDirectory(async method => {
+    assert.equal(method, "account/read");
+    return { account: null };
+  });
+  assert.deepEqual(noAccount, { signedIn: false, apps: [], nextCursor: null });
+  const rpc = async (method: string) => {
+    if (method === "account/read") return { account: { type: "chatgpt" } };
+    if (method === "app/list") return { data: [], nextCursor: "repeat" };
+    if (method === "app/installed") return { apps: [{ id: "live", runtimeName: "Runtime name", enabled: true, callable: true }] };
+    throw Error("metadata unavailable");
+  };
+  await assert.rejects(appDirectory(rpc, { cursor: "repeat" }), /repeated a page/);
+  assert.deepEqual(await callableApps(rpc, "e4f07a20-21fa-4f13-a041-693c3fbfd287"), [{ id: "live", name: "Runtime name" }]);
+  await assert.rejects(callableApps(async () => ({ apps: [{ id: "bad", enabled: true }] }), "e4f07a20-21fa-4f13-a041-693c3fbfd287"), /invalid app status/);
+  await assert.rejects(callableApps(rpc, "not-a-thread"), /Invalid thread ID/);
+});

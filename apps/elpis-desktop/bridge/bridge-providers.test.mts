@@ -1,3 +1,4 @@
+import { antigravityLimits } from "./antigravity-usage.mts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -5,6 +6,76 @@ import os from "node:os";
 import path from "node:path";
 import { createTestTempDir, removeTestTempDir } from "../tests/temp-root.cts";
 import { required, ROOT, CHILD, CREATED, fixture } from "./bridge.fixtures.mts";
+
+test("hosted MCP sign-in matches an early completion by login ID and never opens an unconfigured server", async t => {
+  const { client, socket } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  const send = socket.send;
+  socket.send = raw => {
+    const request = JSON.parse(raw);
+    if (request.method !== "mcpServer/oauth/login") return send(raw);
+    socket.sent.push(request);
+    socket.emit("message", JSON.stringify({ method: "mcpServer/oauthLogin/completed", params: { name: "remote", loginId: "old-login", success: false } }));
+    socket.emit("message", JSON.stringify({ method: "mcpServer/oauthLogin/completed", params: { name: "remote", threadId: null, loginId: "new-login", success: true } }));
+    socket.emit("message", JSON.stringify({ id: request.id, result: { authorizationUrl: "https://identity.test/authorize?state=secret", loginId: "new-login" } }));
+  };
+  await assert.rejects(client.startMcpOauth({ name: "missing" }), /hosted/);
+  await assert.rejects(client.startMcpOauth({ name: "rag" }), /hosted/);
+  const started = await client.startMcpOauth({ name: "remote" });
+  assert.deepEqual(started, { loginId: "new-login" });
+  assert.deepEqual(await client.mcpOauthStatus({ name: "remote", loginId: "new-login" }), { state: "completed" });
+  await assert.rejects(client.mcpOauthUrl({ name: "remote", loginId: "wrong" }), /sign-in/);
+  assert.equal((await client.mcpOauthUrl({ name: "remote", loginId: "new-login" })).url, "https://identity.test/authorize?state=secret");
+  await assert.rejects(client.mcpOauthUrl({ name: "remote", loginId: "new-login" }), /sign-in/);
+});
+
+test("hosted MCP sign-in reports failure and rejects invalid authorization URLs", async t => {
+  const { client, socket } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  let url = "https://identity.test/authorize";
+  const send = socket.send;
+  socket.send = raw => {
+    const request = JSON.parse(raw);
+    if (request.method !== "mcpServer/oauth/login") return send(raw);
+    socket.sent.push(request);
+    socket.emit("message", JSON.stringify({ id: request.id, result: { authorizationUrl: url, loginId: "login-1" } }));
+  };
+  await client.startMcpOauth({ name: "remote" });
+  socket.emit("message", JSON.stringify({ method: "mcpServer/oauthLogin/completed",
+    params: { name: "remote", loginId: "login-1", success: false, error: "private provider token" } }));
+  assert.deepEqual(await client.mcpOauthStatus({ name: "remote", loginId: "login-1" }), { state: "failed" });
+  url = "javascript:alert(1)";
+  await assert.rejects(client.startMcpOauth({ name: "remote" }), /authorization/);
+});
+
+test("MCP additions accept hosted URLs and preserve local commands, rejecting invalid definitions without writing", async t => {
+  const { client, socket } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  await client.saveMcp({ version: "user-version", action: "add", name: "hosted", transport: "http", url: "https://example.test/mcp", bearerTokenEnvVar: "MCP_TOKEN" });
+  await client.saveMcp({ version: "user-version", action: "add", name: "unauthenticated", transport: "http", url: "http://localhost:3000/mcp" });
+  await client.saveMcp({ version: "user-version", action: "add", name: "local", command: "node", args: ["server.js"] });
+  const writes = () => socket.sent.filter(row => row.method === "config/batchWrite");
+  assert.deepEqual(writes().map(row => required(row.params).edits), [
+    [{ keyPath: "mcp_servers.hosted", value: { url: "https://example.test/mcp", bearer_token_env_var: "MCP_TOKEN" }, mergeStrategy: "replace" }],
+    [{ keyPath: "mcp_servers.unauthenticated", value: { url: "http://localhost:3000/mcp" }, mergeStrategy: "replace" }],
+    [{ keyPath: "mcp_servers.local", value: { command: "node", args: ["server.js"] }, mergeStrategy: "replace" }],
+  ]);
+  for (const url of ["not a url", "file:///tmp/server", "https://user:pass@example.test/mcp", "https://example.test/\npath"]) {
+    await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "http", url }), /URL/);
+  }
+  await assert.rejects(
+    client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "http",
+      url: "https://example.test", bearerTokenEnvVar: "BAD-NAME" }), /environment variable/,
+  );
+  await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "other", command: "node" }), /transport/);
+  await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "remote", transport: "http", url: "https://example.test" }), /already exists/);
+  await assert.rejects(client.saveMcp({ version: "user-version", action: "add", name: "bad", transport: "http", url: "https://example.test", command: "node" }), /fields/);
+  await assert.rejects(client.saveMcp({ version: "stale", action: "add", name: "bad", transport: "http", url: "https://example.test" }), /changed in another client/);
+  assert.equal(writes().length, 3);
+});
 
 test("providers report separate sign-in and usage per provider; MCP shows credential presence only", async () => {
   const { client, socket } = fixture();
@@ -133,6 +204,29 @@ test("providers report separate sign-in and usage per provider; MCP shows creden
     [{ keyPath: "mcp_servers.whispertype.env.WHISPERTYPE_BACKEND", value: "codex", mergeStrategy: "replace" }],
   );
   delete process.env.APP_TEST_OPENROUTER_KEY;
+  client.close();
+});
+
+test("providers keep the local ChatGPT sign-in when workspace routing is unavailable", async () => {
+  const { client, socket } = fixture({ accountRoutingUnavailable: true });
+  await client.initialize();
+  const providers = await client.providers();
+  assert.deepEqual(providers.openai.auth, {
+    state: "signedIn",
+    method: "ChatGPT",
+    email: "person@example.com",
+    plan: "pro",
+  });
+  const read = required(socket.sent.find(message => message.method === "account/read"));
+  assert.equal(required(read.params).skipWorkspaceRouting, true);
+  client.close();
+});
+
+test("providers still report signed out when no local account exists and workspace routing is unavailable", async () => {
+  const { client } = fixture({ accountRoutingUnavailable: true, account: null });
+  await client.initialize();
+  const providers = await client.providers();
+  assert.deepEqual(providers.openai.auth, { state: "signedOut" });
   client.close();
 });
 
@@ -398,4 +492,14 @@ test("saved replies use the model recorded in each turn context and never guess 
   assert.ok("model" in first);
   assert.equal(first.model, "gpt-6.1-sol");
   client.close();
+});
+
+test("Antigravity reports remaining fractions independently of chat activity", () => {
+  const groups = [{ name: "Pro", buckets: [
+    { window: "weekly", remaining_fraction: 0.94 }, { window: "5h", remaining_fraction: 0 },
+  ] }, { name: "Flash", buckets: [{ window: "weekly" }] }];
+  const [pro, flash] = antigravityLimits(JSON.stringify({ command: { data: { groups } } }));
+  assert.equal(pro?.primary?.usedPercent, 100);
+  assert.equal(pro?.secondary?.usedPercent, 6);
+  assert.equal(flash?.secondary?.usedPercent, null);
 });

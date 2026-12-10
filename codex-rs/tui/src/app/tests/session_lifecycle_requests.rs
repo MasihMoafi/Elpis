@@ -44,6 +44,30 @@ pub(super) type RecordedRequests = Arc<Mutex<Vec<JSONRPCRequest>>>;
 pub(super) type RecordingAppServer = (AppServerSession, RecordedRequests, JoinHandle<Result<()>>);
 
 #[tokio::test]
+async fn stale_approval_explains_that_no_response_was_sent() -> Result<()> {
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let (mut server, _requests, proxy) = start_recording_app_server(
+        &app.config,
+        /*blocked_thread_list*/ None,
+        /*failed_thread_name*/ None,
+    )
+    .await?;
+    let thread_id = server.start_thread(&app.config).await?.session.thread_id;
+    app.submit_thread_op(
+        &mut server,
+        thread_id,
+        AppCommand::PatchApproval {
+            id: "already-resolved".into(),
+            decision: codex_app_server_protocol::FileChangeApprovalDecision::Accept,
+        },
+    )
+    .await?;
+    assert!(next_history_message(&mut events).contains("No response was sent"));
+    proxy.abort();
+    Ok(())
+}
+
+#[tokio::test]
 async fn daybreak_selection_persists_and_confirms_each_selection() -> Result<()> {
     use codex_protocol::openai_models::ModelAccessPrograms;
     use codex_protocol::turn_input::CyberAccessProgram;

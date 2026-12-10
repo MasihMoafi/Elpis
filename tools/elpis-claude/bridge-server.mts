@@ -14,7 +14,7 @@ import { ClaudeAccounts } from "./claude-accounts.mts";
 import { WorkflowRunner, noticeText } from "./workflow-runner.mts";
 import { bridgeExecutor } from "./workflow-agents.mts";
 import { connectAppServer } from "./app-server-connection.mts";
-import { spawn } from "node:child_process";
+import { createPruneProxy } from "./prune-proxy.mts";
 import { readFileSync } from "node:fs";
 import { appendLog } from "./log-redaction.mts";
 import { join, dirname } from "node:path";
@@ -123,22 +123,7 @@ const { AGENTS, agentOf, signedOutModel, refuseSignedOut, acpErrorMessage, RECON
 // Smart Prune for Claude chats: the proxy `elpis claude` runs (`elpis claude --serve`), started
 // once and shared. It shrinks large tool results before Anthropic sees them; a Claude chat's
 // requests go through it while that chat's Smart Prune switch is on.
-let pruneProxy: Promise<string | null> | null = null;
-function smartPruneProxy() {
-  pruneProxy ??= new Promise<string | null>((resolve) => {
-    const proxy = spawn(process.env.ELPIS_ENGINE_BIN ?? `${HOME}/.local/bin/elpis`, ["claude", "--serve", "--no-browser"], { stdio: ["pipe", "pipe", "ignore"] });
-    let out = "";
-    proxy.stdout.on("data", (d) => {
-      out += d;
-      const i = out.indexOf("\n");
-      if (i >= 0) { const origin = out.slice(0, i).trim(); log(`smart prune proxy at ${origin}`); resolve(origin); }
-    });
-    proxy.on("error", (e) => { log(`smart prune proxy: ${e.message}`); resolve(null); });
-    proxy.on("exit", (code) => { log(`smart prune proxy exited (${code})`); pruneProxy = null; resolve(null); });
-    setTimeout(() => resolve(null), 30_000);
-  });
-  return pruneProxy;
-}
+const smartPruneProxy = createPruneProxy(process.env.ELPIS_ENGINE_BIN ?? `${HOME}/.local/bin/elpis`, log);
 
 // The account each subscription is signed in with; Elpis's /status reads this file.
 const ACCOUNTS = `${STATE_DIR}/accounts.json`;

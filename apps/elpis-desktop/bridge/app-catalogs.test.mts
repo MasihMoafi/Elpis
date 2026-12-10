@@ -149,3 +149,28 @@ test("adding a marketplace from a Git URL or folder turns plugins on first, so i
   await assert.rejects(f.client.changeMarketplace({ action: "add", source: "   " }));
   assert.equal(f.saved.length, 1, "an empty source changes nothing");
 });
+
+test("enabling the built-in official catalog enables plugins without replacing other marketplaces", async t => {
+  const f = setup(t);
+  f.listed.push("existing");
+  assert.equal((await f.client.pluginCatalog()).officialCatalog.pluginsEnabled, false);
+  await f.client.changeMarketplace({ action: "enable-official" });
+  assert.deepEqual(f.saved, [{ version: "v1", features: { plugins: true } }]);
+  assert.deepEqual(sent(f.socket, "marketplace/add"), [], "the engine owns the reserved official catalog");
+  assert.deepEqual((await f.client.pluginCatalog()).marketplaces.map(item => item.name), ["existing"]);
+  assert.equal((await f.client.pluginCatalog()).officialCatalog.pluginsEnabled, true);
+});
+
+test("enabling the official catalog reports an unavailable engine or a rejected settings write", async t => {
+  const f = setup(t);
+  Object.assign(f.client, { settings: async () => ({ version: "v1", features: { data: [] } }) });
+  assert.equal((await f.client.pluginCatalog()).officialCatalog.available, false);
+  await assert.rejects(f.client.changeMarketplace({ action: "enable-official" }), /unavailable/);
+  assert.equal(f.saved.length, 0);
+  Object.assign(f.client, {
+    settings: async () => ({ version: "v1", features: { data: [{ key: "plugins", enabled: false }] } }),
+    saveSettings: async () => { throw new Error("Settings write rejected"); },
+  });
+  await assert.rejects(f.client.changeMarketplace({ action: "enable-official" }), /Settings write rejected/);
+  assert.deepEqual(sent(f.socket, "marketplace/add"), []);
+});

@@ -38,7 +38,7 @@ export async function panel<T>(
   }
 }
 
-export function fixture({ fresh = false, native = false } = {}) {
+export function fixture({ fresh = false, native = false, distinctChats = false } = {}) {
   const home = mkdtempSync(join(tmpdir(), "mother-bridge-")),
     workers = new FakeServer();
   if (!fresh) {
@@ -48,8 +48,10 @@ export function fixture({ fresh = false, native = false } = {}) {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   let adapterStarts = 0,
     created = false,
+    nextChat = 0,
     name = "",
     configured = true,
+    nativeDefault: string | null = null,
     archived = false;
   const socket = Object.assign(new EventEmitter(), {
     close() {},
@@ -66,7 +68,7 @@ export function fixture({ fresh = false, native = false } = {}) {
           result = {
             config: {
               model: configured ? "chosen-main" : null,
-              model_provider: "openai",
+              model_provider: configured ? "openai" : null,
               background_model: configured ? "chosen-background" : null,
               background_provider: "openai",
             },
@@ -89,6 +91,7 @@ export function fixture({ fresh = false, native = false } = {}) {
               model,
               displayName: model,
               supportedReasoningEfforts: [],
+              isDefault: model === nativeDefault,
             })),
           };
           break;
@@ -97,7 +100,7 @@ export function fixture({ fresh = false, native = false } = {}) {
           // A chat that has just been started is not in the archive.
           archived = false;
           result = {
-            thread: { id: CHAT, name, status: { type: "idle" } },
+            thread: { id: distinctChats ? CHAT.slice(0, -1) + (++nextChat) : CHAT, name, status: { type: "idle" } },
             model: request.params.model,
             modelProvider: "openai",
           };
@@ -143,7 +146,7 @@ export function fixture({ fresh = false, native = false } = {}) {
           }
           result = {
             thread: {
-              id: CHAT,
+              id: distinctChats ? request.params.threadId : CHAT,
               name,
               path: join(home, archived ? "archived_sessions" : "sessions", `${CHAT}.jsonl`),
               status: { type: "idle" },
@@ -191,6 +194,9 @@ export function fixture({ fresh = false, native = false } = {}) {
     },
     unsetDefaults() {
       configured = false;
+    },
+    setNativeDefault(model: string) {
+      nativeDefault = model;
     },
     archiveExternally() {
       archived = true;

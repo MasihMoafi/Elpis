@@ -4,12 +4,15 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Context;
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
 use app_test_support::create_fake_rollout_with_session_and_thread_source;
 use app_test_support::create_final_assistant_message_sse_response;
 use app_test_support::create_mock_responses_server_sequence;
+use app_test_support::to_response;
+use app_test_support::write_models_cache;
 use axum::Router;
 use codex_app_server_protocol::CapabilityRootLocation;
 use codex_app_server_protocol::ClientInfo;
@@ -83,6 +86,11 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::connection_handling_websocket::connect_websocket;
+use super::connection_handling_websocket::read_response_for_id;
+use super::connection_handling_websocket::send_initialize_request;
+use super::connection_handling_websocket::send_request;
+use super::connection_handling_websocket::spawn_websocket_server;
 use super::exec_server_test_support::accept_exec_server_environment;
 use super::exec_server_test_support::read_exec_server_json;
 
@@ -618,6 +626,110 @@ async fn assert_full_access_form_elicitation_is_declined(
     mcp_server_handle.abort();
     let _ = mcp_server_handle.await;
 
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn running_thread_resume_installs_additive_mcp_server_for_second_client() -> Result<()> {
+    let responses_server = responses::start_mock_server().await;
+    let (mcp_server_url, mcp_server_handle) = start_mcp_server(/*sensitive_action*/ None).await?;
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new(&responses_server.uri()).write(codex_home.path())?;
+    write_models_cache(codex_home.path()).await?;
+    let (_process, bind_addr) = spawn_websocket_server(codex_home.path()).await?;
+
+    let mut external = connect_websocket(bind_addr).await?;
+    send_initialize_request(&mut external, /*id*/ 1, "external-creator").await?;
+    read_response_for_id(&mut external, /*id*/ 1)
+        .await
+        .context("waiting for external initialize response")?;
+    send_request(
+        &mut external,
+        "thread/start",
+        /*id*/ 2,
+        Some(serde_json::to_value(ThreadStartParams {
+            model: Some("mock-model".to_string()),
+            ..Default::default()
+        })?),
+    )
+    .await?;
+    let started: ThreadStartResponse = to_response(
+        read_response_for_id(&mut external, /*id*/ 2)
+            .await
+            .context("waiting for thread start response")?,
+    )?;
+    let thread_id = started.thread.id;
+
+    let mut gui = connect_websocket(bind_addr).await?;
+    send_initialize_request(&mut gui, /*id*/ 1, "desktop-gui").await?;
+    read_response_for_id(&mut gui, /*id*/ 1)
+        .await
+        .context("waiting for desktop initialize response")?;
+    send_request(
+        &mut gui,
+        "thread/resume",
+        /*id*/ 2,
+        Some(json!({
+            "threadId": thread_id.clone(),
+            "excludeTurns": true,
+            "config": {
+                "mcp_servers.tool_server": {
+                    "url": format!("{mcp_server_url}/mcp")
+                }
+            }
+        })),
+    )
+    .await?;
+    let resumed: ThreadResumeResponse = to_response(
+        read_response_for_id(&mut gui, /*id*/ 2)
+            .await
+            .context("waiting for live thread resume response")?,
+    )?;
+    assert_eq!(resumed.thread.id, thread_id);
+
+    send_request(
+        &mut gui,
+        "mcpServer/tool/call",
+        /*id*/ 3,
+        Some(json!({
+            "threadId": thread_id.clone(),
+            "server": TEST_SERVER_NAME,
+            "tool": TEST_TOOL_NAME,
+            "arguments": {"message": "live resume"}
+        })),
+    )
+    .await?;
+    let tool_response: McpServerToolCallResponse = to_response(
+        read_response_for_id(&mut gui, /*id*/ 3)
+            .await
+            .context("waiting for live MCP tool response")?,
+    )?;
+    assert_eq!(
+        tool_response.content,
+        vec![json!({"type": "text", "text": "echo: live resume"})]
+    );
+    let structured_content = tool_response
+        .structured_content
+        .expect("echo tool structured content");
+    assert_eq!(structured_content["echoed"], json!("live resume"));
+    assert_eq!(structured_content["threadId"], json!(thread_id.clone()));
+
+    send_request(
+        &mut external,
+        "thread/read",
+        /*id*/ 3,
+        Some(json!({"threadId": thread_id.clone(), "includeTurns": false})),
+    )
+    .await?;
+    let external_read: ThreadReadResponse = to_response(
+        read_response_for_id(&mut external, /*id*/ 3)
+            .await
+            .context("waiting for external thread read response")?,
+    )?;
+    assert_eq!(external_read.thread.id, thread_id);
+
+    mcp_server_handle.abort();
+    let _ = mcp_server_handle.await;
     Ok(())
 }
 

@@ -140,7 +140,7 @@ export function useWorkspaceState() {
   }, [ready, connected]);
   const editDraft = (value: string) => {
     setText(value);
-    saveDraft(selectedRef.current?.id || newDraftKey.current, value);
+    saveDraft(selectedRef.current?.id || newDraftKey.current, value, [...pickedMentions.current.values()]);
   };
   const attachmentState = useComposerAttachments({
     selectedRef,

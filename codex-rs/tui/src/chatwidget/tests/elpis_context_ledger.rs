@@ -239,6 +239,10 @@ async fn a107_details_follow_the_width_and_wrapped_height_budget() -> anyhow::Re
                 && text.contains("CONTEXT WINDOW"),
             "{text}"
         );
+        assert!(
+            text.contains('░'),
+            "missing context bar at {width}x{height}: {text}"
+        );
         // At 120 columns the conversation retains 72 columns and the wrapped details fit
         // in 40 rows. Only the 80-column fixture needs the compact Ledger.
         let details_fit = width >= 120;

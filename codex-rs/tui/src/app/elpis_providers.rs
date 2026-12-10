@@ -54,9 +54,8 @@ impl App {
                     && self.chat_widget.replace_model_catalog(presets.clone())
                 {
                     self.model_catalog = self.chat_widget.model_catalog();
-                    if let Ok(models) = self.model_catalog.try_list_models() {
-                        app_server.set_available_models(models);
-                    }
+                    let Ok(models) = self.model_catalog.try_list_models();
+                    app_server.set_available_models(models);
                 }
                 self.chat_widget
                     .finish_elpis_models_loading(request_id, provider_id, result);

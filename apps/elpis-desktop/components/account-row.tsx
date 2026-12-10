@@ -21,6 +21,8 @@ function whoIs(data: ReturnType<typeof useProviderUsage>["data"], error: string)
   }
   if (data.claude?.state === "connected" && !data.claude.signedOut)
     return { name: "Anthropic", plan: null, label: "Account: Claude subscription" };
+  if (auth?.state === "unknown")
+    return { name: "Account unavailable", plan: null, label: "Account: sign-in state unavailable" };
   return { name: "Not signed in", plan: null, label: "Account: not signed in" };
 }
 

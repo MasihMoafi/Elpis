@@ -133,9 +133,7 @@ test('question answers survive chat and Needs-input navigation, retain failures 
   control.failAnswers = false; control.holdAnswer = true; await card.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect.poll(() => posts.filter(post => post.path === '/api/approvals/approval-a').length).toBe(2);
   await open('b'); await expect(inputs.nth(0)).toHaveValue('Answer B'); await expect(inputs.nth(0)).toBeEnabled();
-  await open('a'); await expect(inputs.nth(0)).toHaveValue('Answer A'); await expect(inputs.nth(0)).toBeDisabled(); await expect(inputs.nth(1)).toBeDisabled();
-  await expect(card.getByRole('button', { name: 'Submit', exact: true })).toBeDisabled();
-  await card.getByRole('button', { name: 'Submit', exact: true }).evaluate((button: HTMLElement) => button.click());
+  await open('a'); await expect(card).toHaveCount(0);
   assert.equal(posts.filter(post => post.path === '/api/approvals/approval-a').length, 2);
   await open('b'); await inputs.nth(0).fill('Newer answer B');
   const answerResponse = page.waitForResponse((response: { url(): string; status(): number }) => response.url().endsWith('/api/approvals/approval-a') && response.status() === 200);

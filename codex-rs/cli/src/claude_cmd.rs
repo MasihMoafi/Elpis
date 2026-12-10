@@ -57,8 +57,30 @@ impl ClaudeCommand {
         if self.serve {
             println!("{}", proxy.origin());
             // Serve until the bridge that started this closes stdin (or exits).
-            let mut stdin = tokio::io::stdin();
-            let _ = tokio::io::copy(&mut stdin, &mut tokio::io::sink()).await;
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+            while let Some(line) = lines.next_line().await? {
+                let Ok(msg) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    continue;
+                };
+                if let Some(scope) = msg["close"].as_str() {
+                    proxy.close_chat(scope);
+                } else if let Some(thread) = msg["open"].as_str().and_then(|id| id.parse().ok()) {
+                    let result = proxy.open_chat(thread, move |notice| {
+                        println!("{}", serde_json::json!({"thread": thread, "saved": notice}));
+                    });
+                    match result {
+                        Ok((url, scope)) => println!(
+                            "{}",
+                            serde_json::json!({"id": msg["id"], "url": url, "scope": scope})
+                        ),
+                        Err(_) => println!(
+                            "{}",
+                            serde_json::json!({"id": msg["id"], "error": "scope unavailable"})
+                        ),
+                    }
+                }
+            }
             return Ok(());
         }
         let page = proxy.page_url();

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Unified Automated Evaluation Runner & Benchmark Suite for Elpis."""
 import argparse
+import contextlib
 import importlib.util
 import json
 import os
 import sys
-from typing import Dict, List, Any, Optional
+from typing import Any
 
 BENCHMARK_DIR = os.path.dirname(os.path.abspath(__file__))
 TASKS_DIR = os.path.abspath(os.path.join(BENCHMARK_DIR, "..", "tasks"))
@@ -13,7 +14,13 @@ SAMPLE_TRACES_DIR = os.path.join(BENCHMARK_DIR, "sample_traces")
 
 # Import score_context from local directory
 sys.path.insert(0, BENCHMARK_DIR)
-from score_context import extract_rollout_metrics, compare_rollouts, format_terminal_comparison, format_markdown_table
+from score_context import (
+    compare_rollouts,
+    extract_rollout_metrics,
+    format_markdown_table,
+    format_terminal_comparison,
+)
+
 
 def load_module_from_file(module_name: str, file_path: str):
     spec = importlib.util.spec_from_file_location(module_name, file_path)
@@ -23,7 +30,7 @@ def load_module_from_file(module_name: str, file_path: str):
     spec.loader.exec_module(mod)
     return mod
 
-def run_task1(target_dir: Optional[str] = None, trace_path: Optional[str] = None) -> Dict[str, Any]:
+def run_task1(target_dir: str | None = None, trace_path: str | None = None) -> dict[str, Any]:
     """Execute Task 1: Multi-file AST refactoring evaluation."""
     task1_dir = os.path.join(TASKS_DIR, "task1_ast_refactor")
     verify_script = os.path.join(task1_dir, "verify.py")
@@ -51,7 +58,7 @@ def run_task1(target_dir: Optional[str] = None, trace_path: Optional[str] = None
         "context_metrics": context_metrics
     }
 
-def run_task2(trace_path: Optional[str] = None) -> Dict[str, Any]:
+def run_task2(trace_path: str | None = None) -> dict[str, Any]:
     """Execute Task 2: Multi-turn prompt-cache persistence test."""
     task2_dir = os.path.join(TASKS_DIR, "task2_cache_persistence")
     verify_script = os.path.join(task2_dir, "verify_cache.py")
@@ -63,10 +70,8 @@ def run_task2(trace_path: Optional[str] = None) -> Dict[str, Any]:
     verify_mod = load_module_from_file("task2_verify", verify_script)
     thresholds = None
     if os.path.exists(scenario_path):
-        try:
-            thresholds = json.load(open(scenario_path)).get("acceptance_thresholds")
-        except Exception:
-            pass
+        with contextlib.suppress(Exception), open(scenario_path) as f:
+            thresholds = json.load(f).get("acceptance_thresholds")
 
     rollout_data = verify_mod.parse_rollout_for_cache(trace_path)
     result = verify_mod.verify_cache_persistence(rollout_data, thresholds)
@@ -81,7 +86,7 @@ def run_task2(trace_path: Optional[str] = None) -> Dict[str, Any]:
         "details": result
     }
 
-def run_task3(corpus_dir: Optional[str] = None) -> Dict[str, Any]:
+def run_task3(corpus_dir: str | None = None) -> dict[str, Any]:
     """Execute Task 3: Agent-Grep vs Ripgrep context efficiency test."""
     task3_dir = os.path.join(TASKS_DIR, "task3_agent_grep_efficiency")
     score_script = os.path.join(task3_dir, "score_efficiency.py")
@@ -105,7 +110,7 @@ def run_task3(corpus_dir: Optional[str] = None) -> Dict[str, Any]:
         "details": result
     }
 
-def generate_markdown_summary(summary: Dict[str, Any]) -> str:
+def generate_markdown_summary(summary: dict[str, Any]) -> str:
     md = [
         "# Elpis Automated Benchmark Evaluation Suite Report",
         "",

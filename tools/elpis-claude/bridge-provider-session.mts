@@ -50,16 +50,29 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
     // MCP servers are fixed when a session is created, so changed app servers reload it.
     const mcp = JSON.stringify(appServers);
     const environmentKey = JSON.stringify(environment);
+    const want = claudeModel.get(threadId)?.slice(agent.prefix.length);
+    const wantMode = managedMain ? "bypassPermissions" : claudeModeOf(threadId, agent.key, ask);
+    const wantEffort = claudeEffort.get(threadId) ?? null;
+    let applied: { model?: string | null; mode?: string | null; effort?: string | null } | null = null;
     if (followup)
         sessionId = req.sessionId as string;
     else if (live && (live.accountId ?? null) === accountId && live.mode === mode && live.sandbox === sandbox && live.subagents === subagents && live.agent === agent.key && live.prune === prune && live.instructions === instructions && (live.mcp ?? "[]") === mcp && (live.environment ?? '{}') === environmentKey)
         sessionId = live.id;
     else {
         const cwd = threadCwd.get(threadId) ?? process.cwd();
-        const proxy = prune ? await smartPruneProxy() : null;
+        const proxy = prune ? await smartPruneProxy(threadId) : null;
         const browser = appServers.some((s) => s.name === "elpis_browser");
         const options = { ...(ask && { settingSources: ["project", "local"] }), ...(browser && { allowedTools: ["mcp__elpis_browser"] }), ...(managedMain && { tools: [] }), ...(!subagents && { disallowedTools: SUBAGENT_TOOLS }), ...((managed || proxy) && { env: { ...environment, ...(proxy && { ANTHROPIC_BASE_URL: proxy, NO_PROXY: [process.env.NO_PROXY, "127.0.0.1", "localhost"].filter(Boolean).join(",") }) } }) };
-        const _meta = { systemPrompt: { append: instructions }, elpis: { sandbox }, claudeCode: { options, emitRawSDKMessages: [{ type: "system", subtype: "init" }] } };
+        const _meta = {
+            systemPrompt: { append: instructions },
+            elpis: {
+                sandbox,
+                ...(want ? { initialModel: want } : {}),
+                initialMode: wantMode,
+                ...(wantEffort ? { initialEffort: wantEffort } : {}),
+            },
+            claudeCode: { options, emitRawSDKMessages: [{ type: "system", subtype: "init" }] },
+        };
         devChars.set(threadId, instructions.length);
         log(`Elpis instructions for ${agent.speaker}: ${instructions.length} chars`);
         await storeChain();
@@ -83,8 +96,12 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
             acp.loading.delete(saved);
         }
         if (!sessionId) {
-            sessionId = (await acp.call("session/new", { cwd, mcpServers, _meta })).sessionId;
+            const created = await acp.call("session/new", { cwd, mcpServers, _meta });
+            sessionId = created.sessionId;
             freshSession = true;
+            applied = created._meta?.elpisApplied ?? null;
+            if (applied?.model && want && applied.model === want) sessionModel.set(sessionId, want);
+            if (applied?.mode && applied.mode === wantMode) sessionMode.set(sessionId, wantMode);
             log(`session ${sessionId} for thread ${threadId} in ${cwd} (${ask ? "Elpis asks" : "full access"}, policy ${policy}, subagents ${subagents ? "on" : "off"})`);
         }
         live = { id: sessionId, mode, sandbox, subagents, agent: agent.key, accountId, prune, instructions, mcp, environment: environmentKey };
@@ -94,14 +111,12 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
     }
     if (!followup) {
         updateStore((st) => { st[threadId] = { ...st[threadId], model: claudeModel.get(threadId), effort: claudeEffort.get(threadId) ?? null }; });
-        const want = claudeModel.get(threadId)?.slice(agent.prefix.length);
         if (want && sessionModel.get(sessionId) !== want) {
             await acp.call("session/set_config_option", { sessionId, configId: "model", value: want });
             sessionModel.set(sessionId, want);
             log(`session ${sessionId} model -> ${want}`);
         }
         // The router has no built-in tools at all (tools: [] above); Plan mode would only block its routing tools.
-        const wantMode = managedMain ? "bypassPermissions" : claudeModeOf(threadId, agent.key, ask);
         if (sessionMode.get(sessionId) !== wantMode) {
             await acp.call("session/set_mode", { sessionId, modeId: wantMode })
                 .then(() => { sessionMode.set(sessionId, wantMode); log(`session ${sessionId} mode -> ${wantMode}`); })
@@ -117,8 +132,9 @@ export async function prepareProviderSession({ log, SUBAGENT_TOOLS, SUBAGENTS_DI
             });
         }
         const effort = claudeEffort.get(threadId);
+        const alreadyAppliedEffort = freshSession && applied?.effort === (effort ?? null);
         const known = (await catalogFor(agent)).efforts[want as string];
-        if (effort && (!known || known.levels.some((l) => l.reasoningEffort === effort) || (agent.key === "openai-credits" && effort === "default")))
+        if (effort && !alreadyAppliedEffort && (!known || known.levels.some((l) => l.reasoningEffort === effort) || (agent.key === "openai-credits" && effort === "default")))
             await acp.call("session/set_config_option", { sessionId, configId: "effort", value: effort }).catch((e) => log(`effort ${effort}: ${e.message}`));
     }
     turnState.sessionId = sessionId;

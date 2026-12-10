@@ -61,7 +61,7 @@ test("a destroyed sign-in popup closes safely after Electron detaches its webCon
   await new Promise<void>(resolve => setImmediate(resolve));
 });
 
-function identityFixture(requireBlank = false, initialFailure?: Error) {
+function identityFixture(requireBlank = false, initialFailure?: Error, parkingHost?: () => unknown) {
   let release!: () => void;
   let blankLoaded = false;
   const identity = new Promise<void>(resolve => {
@@ -107,7 +107,10 @@ function identityFixture(requireBlank = false, initialFailure?: Error) {
   });
   class View {
     webContents = wc;
-    setVisible() {}
+    visible = false;
+    setVisible(value: boolean) {
+      this.visible = value;
+    }
     setBounds() {}
   }
   const origin = "http://127.0.0.1:4000";
@@ -118,9 +121,18 @@ function identityFixture(requireBlank = false, initialFailure?: Error) {
     focus() {},
     getZoomFactor: () => 1,
   });
+  const children = new Set<object>();
   const host = Object.assign(new EventEmitter(), {
     getContentBounds: () => ({ width: 1320, height: 900 }),
-    contentView: { addChildView() {}, removeChildView() {} },
+    contentView: {
+      addChildView(view: object) {
+        children.add(view);
+      },
+      removeChildView(view: object) {
+        children.delete(view);
+      },
+      children: () => children,
+    },
     webContents: root,
     isDestroyed: () => false,
   });
@@ -138,6 +150,7 @@ function identityFixture(requireBlank = false, initialFailure?: Error) {
     WebContentsView: View,
     session,
     origin,
+    parkingHost,
     ipcMain: {
       handle: (name: string, handler: (event: unknown, input: unknown) => Promise<unknown>) =>
         handlers.set(name, handler),
@@ -148,7 +161,7 @@ function identityFixture(requireBlank = false, initialFailure?: Error) {
   });
   const command = (id: string, action: string, data: Record<string, string> = {}) =>
     handlers.get("elpis:browser")!({ sender: root, senderFrame: root.mainFrame }, { id, action, ...data });
-  return { browser, command, loads, release, wc };
+  return { browser, command, loads, release, wc, host, children };
 }
 
 test("initializing a tab does not replace its requested address with the blank document", async () => {
@@ -345,6 +358,13 @@ test("external-url opens Claude and OpenAI sign-in URLs and refuses unrelated UR
     handlers = new Map<string, (event: unknown, input: unknown) => Promise<unknown>>();
   const root = Object.assign(new EventEmitter(), {
     mainFrame: { url: origin },
+    session: { fetch: async (_url: string, options: { body: string }) => {
+      const body = JSON.parse(options.body);
+      if (body.loginId === "unsafe") return { ok: true, json: async () => ({ url: "file:///etc/passwd" }) };
+      return body.loginId === "login-1"
+        ? { ok: true, json: async () => ({ url: "https://identity.test/authorize?state=secret" }) }
+        : { ok: false };
+    } },
     isDestroyed: () => false,
     focus() {},
     send() {},
@@ -404,5 +424,42 @@ test("external-url opens Claude and OpenAI sign-in URLs and refuses unrelated UR
   const refused = (await invoke("https://example.com/phishing")) as { error?: string };
   assert.match(refused.error ?? "", /Claude or OpenAI/);
   assert.equal(opened.length, 2);
+  const command = (input: unknown, sender = root) => handlers.get("elpis:browser")!({ sender, senderFrame: root.mainFrame }, input);
+  await command({ action: "mcp-oauth", id: "login-1", value: "remote", url: "https://evil.test" });
+  assert.equal(opened.at(-1), "https://identity.test/authorize?state=secret", "opens only the bridge-provided URL");
+  const bad = await command({ action: "mcp-oauth", id: "bad", value: "remote" }) as { error?: string };
+  assert.match(bad.error ?? "", /sign-in/);
+  const unsafe = await command({ action: "mcp-oauth", id: "unsafe", value: "remote" }) as { error?: string };
+  assert.match(unsafe.error ?? "", /address/);
+  const untrusted = await command({ action: "mcp-oauth", id: "login-1", value: "remote" }, {} as typeof root) as { error?: string };
+  assert.match(untrusted.error ?? "", /only to Elpis/);
+  assert.equal(opened.length, 3);
   browser.dispose();
+});
+
+test("a hidden agent tab parks in the live invisible host instead of losing its surface", async () => {
+  const parkedChildren = new Set<object>();
+  const parking = Object.assign(new EventEmitter(), {
+    getContentBounds: () => ({ width: 1320, height: 900 }),
+    contentView: {
+      addChildView(view: object) {
+        parkedChildren.add(view);
+      },
+      removeChildView(view: object) {
+        parkedChildren.delete(view);
+      },
+    },
+    isDestroyed: () => false,
+  });
+  const { browser, children, release } = identityFixture(false, undefined, () => parking);
+  try {
+    browser.open("https://example.com/", { agent: true });
+    assert.equal(children.size, 0, "the hidden agent view leaves the visible window");
+    assert.equal(parkedChildren.size, 1, "the hidden agent view stays attached to a live surface");
+  } finally {
+    release();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    browser.dispose();
+  }
+  assert.equal(parkedChildren.size, 0);
 });

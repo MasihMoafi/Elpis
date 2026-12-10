@@ -186,14 +186,21 @@ impl TranscriptView {
             .primary_hint(KeymapContext::Global, "open_transcript");
         Some(self.cache.get(cell, width, presentation, || {
             if disclosure {
+                let mut activity = if expanded {
+                    cell.expanded_hyperlink_lines(width)
+                } else {
+                    cell.compact_hyperlink_lines(width)
+                };
+                let auxiliary =
+                    if expanded && cell.disclosure_after_first_line() && activity.len() > 1 {
+                        activity.split_off(1)
+                    } else {
+                        Vec::new()
+                    };
                 activity_layout(
                     ActivityTranscriptLines {
-                        activity: if expanded {
-                            cell.expanded_hyperlink_lines(width)
-                        } else {
-                            cell.compact_hyperlink_lines(width)
-                        },
-                        auxiliary: Vec::new(),
+                        activity,
+                        auxiliary,
                         disclosure: cell.activity_disclosure(width),
                     },
                     width,

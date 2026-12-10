@@ -137,7 +137,7 @@ export function createChatSend({
     const sentText = outgoing,
       sentAttachments = [...files];
     const sentMentions = own === undefined ? usedMentions(outgoing, [...pickedMentions.current.values()]) : [];
-    pickedMentions.current = new Map();
+    if (own === undefined) pickedMentions.current = new Map();
     const originalId = selected?.id || newDraftKey.current,
       originalRequest = request.current,
       browserDraft = `draft:${tabsRef.current.activeId}`;
@@ -192,7 +192,8 @@ export function createChatSend({
         noteStartedMode(result.thread.id, result.permissions ?? newMode);
         updateSubmission({ scope: thread.id });
         await browser.adoptSession(browserDraft, thread.id);
-        saveDraft(thread.id, originalRequest === request.current ? textRef.current : sentText);
+        saveDraft(thread.id, originalRequest === request.current ? textRef.current : sentText,
+          originalRequest === request.current ? [...pickedMentions.current.values()] : sentMentions);
         saveAttachments(thread.id, originalRequest === request.current ? attachmentsRef.current : sentAttachments);
         if (originalRequest === request.current) {
           saveDraft(originalId, "");
@@ -266,7 +267,7 @@ export function createChatSend({
           const hasNewerForkDraft =
             (!!forkDraft.trim() && forkDraft !== sentText) || savedAttachments(result.thread.id).length > 0;
           const targetKey = hasNewerForkDraft ? `recovery-${result.thread.id}` : result.thread.id;
-          saveDraft(targetKey, sentText);
+          saveDraft(targetKey, sentText, sentMentions);
           saveAttachments(targetKey, sentAttachments);
           upsertThread(result.thread);
           setRuntimeNotices(previous => ({
@@ -302,16 +303,16 @@ export function createChatSend({
       }
     } catch (e) {
       updateSubmission({ failed: true });
-      for (const mention of sentMentions) pickedMentions.current.set(mention.path, mention);
       if (clearsComposer) {
         const key = errorThreadId || originalId,
           shown = (selectedRef.current?.id || newDraftKey.current) === key;
         if (shown && !textRef.current.trim() && !attachmentsRef.current.length) {
           setText(sentText);
           setAttachments(sentAttachments);
+          pickedMentions.current = new Map(sentMentions.map(mention => [mention.path, mention]));
         }
         const target = !savedDraft(key).trim() && !savedAttachments(key).length ? key : `recovery-${key}`;
-        saveDraft(target, sentText);
+        saveDraft(target, sentText, sentMentions);
         saveAttachments(target, sentAttachments);
       }
       if (errorThreadId) setRuntimeNotices(previous => ({ ...previous, [errorThreadId!]: errorText(e) }));

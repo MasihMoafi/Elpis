@@ -1,5 +1,5 @@
 import type React from "react";
-import { Zap } from "lucide-react";
+import { LoaderCircle, Zap } from "lucide-react";
 import { PermissionsMenu, PlanPill, PlusMenu, type PermissionMode } from "@/components/composer-controls";
 import { ContextUsage } from "@/components/context-usage";
 import { Dictation } from "@/components/dictation";
@@ -108,6 +108,7 @@ export function ComposerControls({
   const { setPlan, permissionsLocked, choosePermissions, setOverride, saveEffort } = settings;
   const { chooseFast } = commands;
   const { ready, connected, setFailedTurns } = runtime;
+  const stopping = !!selected && !!activeTurn && runtime.stoppingTurns[selected.id] === activeTurn;
   const { text, textRef, shellMode, setShellMode, composerRef, dictating, setDictating, voiceBusy, setVoiceBusy } =
     composer;
   const { attachments, attaching } = attachmentsState;
@@ -249,14 +250,19 @@ export function ComposerControls({
               variant="secondary"
               className="stop-button shrink-0 gap-1.5"
               aria-label="Stop response"
-              title="Stop response: stops the agent’s current turn."
-              disabled={!ready || !connected}
+              data-stopping={stopping ? "" : undefined}
+              title={
+                stopping
+                  ? "Stop requested. Waiting for the agent’s current turn to stop."
+                  : "Stop response: stops the agent’s current turn."
+              }
+              disabled={!ready || !connected || stopping}
               onClick={() => {
                 if (selected) void stop(selected);
               }}
             >
-              <StopIcon size={16} aria-hidden="true" />
-              <span className="composer-action-label">Stop response</span>
+              {stopping ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> : <StopIcon size={16} aria-hidden="true" />}
+              <span className="composer-action-label" aria-live="polite">{stopping ? "Stopping…" : "Stop response"}</span>
             </Button>
           )}
           <Button

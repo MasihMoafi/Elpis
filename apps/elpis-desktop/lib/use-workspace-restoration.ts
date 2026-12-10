@@ -27,18 +27,20 @@ export function useWorkspaceRestoration({
   restoreTabs,
   setError,
 }: Inputs) {
-  const { setText } = composer,
-    { savedDraft } = drafts,
+  const { setText, pickedMentions } = composer,
+    { savedDraft, savedMentions } = drafts,
     { restoreAttachments } = attachments;
   const { setProjects, setWorkflowProjectId, projectChatsRef, setProjectChats } = projects;
   useEffect(() => {
     setText(savedDraft(newDraftKey.current));
+    pickedMentions.current = new Map(savedMentions(newDraftKey.current).map(mention => [mention.path, mention]));
   }, [savedDraft]);
   useEffect(() => {
     try {
       const stored = readProjects();
       newDraftKey.current = "new";
       setText(savedDraft(newDraftKey.current));
+      pickedMentions.current = new Map(savedMentions(newDraftKey.current).map(mention => [mention.path, mention]));
       restoreAttachments(newDraftKey.current);
       setProjects(stored.projects);
       setWorkflowProjectId(stored.selectedId);
@@ -53,6 +55,7 @@ export function useWorkspaceRestoration({
     if (shown && !shown.threadId && shown.draftKey) {
       newDraftKey.current = shown.draftKey;
       setText(savedDraft(shown.draftKey));
+      pickedMentions.current = new Map(savedMentions(shown.draftKey).map(mention => [mention.path, mention]));
       restoreAttachments(shown.draftKey);
     }
   }, []);

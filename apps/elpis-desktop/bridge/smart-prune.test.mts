@@ -44,10 +44,10 @@ test("global and inline history use the native projection and never admit an unc
   assert.deepEqual(f.sent.at(-1)?.params, { cursor: "earlier", limit: 50 });
   assert.equal(page.unreadable, 1);
   assert.equal("items" in page.data[0]!, false);
-  assert.deepEqual(await smartPruneDetail(f.client, "chat-1", "p1", "call-1"), { original: "ORIGINAL", compact: "COMPACT" });
+  assert.deepEqual(await smartPruneDetail(f.client, "chat-1", "p1", "call-1"), { original: "ORIGINAL", compact: "COMPACT", diff: "-ORIGINAL\n+COMPACT" });
   f.setRecord({ ...record, estimatedAdmittedTokens: 100, estimatedSavedTokens: 0,
-    items: [{ ...record.items[0]!, decision: "kept", compact: null, estimatedAdmittedTokens: 100 }] });
-  assert.deepEqual(await smartPruneDetail(f.client, "chat-1", "p1", "call-1"), { original: "ORIGINAL", compact: null });
+    items: [{ ...record.items[0]!, decision: "kept", compact: null, diff: null, estimatedAdmittedTokens: 100 }] });
+  assert.deepEqual(await smartPruneDetail(f.client, "chat-1", "p1", "call-1"), { original: "ORIGINAL", compact: null, diff: null });
   f.setRecord({ ...record, estimatedSavedTokens: null });
   await assert.rejects(smartPruneDetail(f.client, "chat-1", "p1", "call-1"), /evidence is unavailable/);
 });
@@ -89,6 +89,6 @@ test("global and inline HTTP history require authentication and use the same sco
   assert.equal(listed.data[0].attemptId, "p1");
   assert.equal("items" in listed.data[0], false);
   assert.deepEqual(await (await fetch(origin + endpoints[1], { headers })).json(), { record });
-  assert.deepEqual(await (await fetch(origin + endpoints[2], { headers })).json(), { original: "ORIGINAL", compact: "COMPACT" });
+  assert.deepEqual(await (await fetch(origin + endpoints[2], { headers })).json(), { original: "ORIGINAL", compact: "COMPACT", diff: "-ORIGINAL\n+COMPACT" });
   assert.equal((await fetch(origin + "/api/smart-prune/chat-2/p1", { headers })).status, 502);
 });

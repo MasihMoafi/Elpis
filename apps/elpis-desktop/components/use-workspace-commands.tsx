@@ -2,6 +2,7 @@
 
 import { flushSync } from "react-dom";
 import { useEffect } from "react";
+import { chatProvider } from "@/lib/api";
 import { newChatFolder } from "@/lib/preferences";
 import { useSlashMenu } from "@/components/slash-menu";
 import { useMentionMenu } from "@/components/mention-menu";
@@ -189,7 +190,11 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
     cwd: chatFolder || undefined,
     threads,
     currentId: selected?.id,
+    integrationsEnabled: !selected?.motherAgent,
+    appsEnabled: !!selected && !selected.motherAgent && chatProvider(turnModel, selected.modelProvider, providerSettings?.main.provider) === "openai",
     onPick: result => {
+      for (const [path, mention] of pickedMentions.current)
+        if (mention.name === result.mention.name && path !== result.mention.path) pickedMentions.current.delete(path);
       pickedMentions.current.set(result.mention.path, result.mention);
       flushSync(() => editDraft(result.text));
       setCaret(result.caret);

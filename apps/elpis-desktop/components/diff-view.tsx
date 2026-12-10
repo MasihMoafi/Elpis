@@ -17,9 +17,9 @@ export function Counts({ added, removed }: { added: number; removed: number }) {
 
 /** A diff's lines, numbered and coloured. The Changes tab and an edit row in the chat both draw their lines with this,
  * so the two read the same. Wrap it in `.diff-body` to scroll. */
-export function DiffLines({ lines, path, plain = false }: { lines: DiffLine[]; path?: string; plain?: boolean }) {
+export function DiffLines({ lines, path, plain = false, admission = false }: { lines: DiffLine[]; path?: string; plain?: boolean; admission?: boolean }) {
   return (
-    <div className={`diff-lines${plain ? " plain" : ""}`} tabIndex={-1} onKeyDown={selectPaneContent}>
+    <div className={`diff-lines${plain ? " plain" : ""}${admission ? " admission" : ""}`} tabIndex={-1} onKeyDown={selectPaneContent}>
       {lines
         .slice(0, DIFF_LINE_LIMIT)
         .filter(line => !plain || line.kind !== "hunk")
@@ -45,7 +45,7 @@ export function DiffLines({ lines, path, plain = false }: { lines: DiffLine[]; p
                 </>
               )}
               <span className="diff-sign" aria-hidden={!plain}>
-                {line.kind === "add" ? "+" : line.kind === "del" ? (plain ? "-" : "−") : ""}
+                {line.kind === "add" || (admission && line.kind === "ctx") ? "+" : line.kind === "del" ? (plain ? "-" : "−") : ""}
               </span>
               <span className="diff-text">{line.text || " "}</span>
             </div>

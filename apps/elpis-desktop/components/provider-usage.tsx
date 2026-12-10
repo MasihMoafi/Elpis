@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
+import { MODEL_LOGOS } from "@/lib/model-logos";
 import { api, unreadable } from "@/lib/api";
 import { errorText } from "@/lib/error-text.mts";
 
@@ -269,6 +270,13 @@ export function tightest(limits: UsageLimit[]) {
   return windows.sort((a, b) => b.usedPercent! - a.usedPercent!)[0] ?? null;
 }
 
+// Antigravity artwork from https://antigravity.google/press.
+const subscriptionLogos = {
+  ChatGPT: MODEL_LOGOS.openai!,
+  Anthropic: MODEL_LOGOS.claude!,
+  Antigravity: { src: "/antigravity.svg", mono: false },
+};
+
 /** The sidebar's usage, as the ChatGPT app's "Usage 73% left": each account's share left on its tightest limit,
  * loaded at start and every five minutes; selecting it opens Usage & limits. */
 export function UsagePanel({ refreshKey, onOpen }: { refreshKey: number; onOpen: () => void }) {
@@ -282,7 +290,9 @@ export function UsagePanel({ refreshKey, onOpen }: { refreshKey: number; onOpen:
         ] as const
       )
         .map(([name, limits]) => ({ name, window: tightest([...(limits ?? [])]) }))
-        .filter(row => row.window)
+        .filter(row => row.window
+          || (row.name === "ChatGPT" && data.openai?.auth?.state === "signedIn")
+          || (row.name === "Antigravity" && data.gemini?.state === "available"))
     : [];
   return (
     <button
@@ -294,16 +304,23 @@ export function UsagePanel({ refreshKey, onOpen }: { refreshKey: number; onOpen:
       onClick={onOpen}
     >
       {rows.map(({ name, window }) => {
-        const used = Math.max(0, Math.min(100, window!.usedPercent!));
+        const logo = subscriptionLogos[name];
+        const brand = <img className={`model-logo${logo.mono ? " mono" : ""}`} src={logo.src} alt={name} />;
+        if (!window) return (
+          <span key={name} className="usage-row">
+            {brand}<span className="usage-left">Usage not reported</span>
+          </span>
+        );
+        const used = Math.max(0, Math.min(100, window.usedPercent!));
         return (
           <span
             key={name}
             className={`usage-row${used >= 95 ? " critical" : used >= 80 ? " high" : ""}`}
-            title={[`${windowLabel(window!.windowDurationMins)} limit`, countdown(window!.resetsAt)]
+            title={[name, `${windowLabel(window.windowDurationMins)} limit`, countdown(window.resetsAt)]
               .filter(Boolean)
               .join(" · ")}
           >
-            <span>{name}</span>
+            {brand}
             <span className="usage-left">{Math.round(100 - used)}% left</span>
             <i style={{ "--used": `${used}%` } as React.CSSProperties} />
           </span>

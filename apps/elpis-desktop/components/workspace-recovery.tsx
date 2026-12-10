@@ -16,9 +16,9 @@ type Props = {
 
 export function WorkspaceRecovery({ session, composer, attachmentsState, drafts, editDraft }: Props) {
   const { selected } = session,
-    { text } = composer,
+    { text, pickedMentions } = composer,
     { attachments, setAttachments } = attachmentsState;
-  const { savedDraft, saveDraft, saveAttachments } = drafts;
+  const { savedDraft, savedMentions, saveDraft, saveAttachments } = drafts;
   const recoveredEdit = selected ? savedDraft(`recovery-${selected.id}`) : "";
   const recoveryAttachments = selected ? (drafts.heldAttachments(`recovery-${selected.id}`) ?? []) : [];
   return (
@@ -43,6 +43,7 @@ export function WorkspaceRecovery({ session, composer, attachmentsState, drafts,
                   : undefined
               }
               onClick={() => {
+                pickedMentions.current = new Map(savedMentions(`recovery-${selected.id}`).map(mention => [mention.path, mention]));
                 saveDraft(`recovery-${selected.id}`, "");
                 saveAttachments(`recovery-${selected.id}`, []);
                 editDraft(recoveredEdit);

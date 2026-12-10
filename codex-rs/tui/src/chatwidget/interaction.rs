@@ -40,8 +40,13 @@ impl ChatWidget {
     }
 
     /// Snapshot only the editable paste target, without changing pending submissions.
-    pub(crate) fn right_click_paste_target(&self) -> Option<(String, usize)> {
-        self.bottom_pane.can_paste_on_right_click().then(|| {
+    pub(crate) fn right_click_paste_target(&self, by_key: bool) -> Option<(String, usize)> {
+        let allowed = if by_key {
+            self.bottom_pane.can_paste_by_key()
+        } else {
+            self.bottom_pane.can_paste_on_right_click()
+        };
+        allowed.then(|| {
             (
                 self.bottom_pane.composer_text(),
                 self.bottom_pane.composer_cursor(),
