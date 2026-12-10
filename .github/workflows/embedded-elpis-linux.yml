@@ -640,6 +640,7 @@ jobs:
           cargo test --profile dev-small --locked -p codex-app-server --lib -- live_mcp_resume_override_tests
           cargo test --profile dev-small --locked -p codex-app-server --test all -- \
             running_thread_resume_installs_additive_mcp_server_for_second_client \
+            running_thread_resume_materializes_persistent_thread_before_first_turn \
             elpis_instructions_read turn_settings_update smart_prune_log smart_prune_paginated_thread_read thread_missing_source thread_read_paginated_carrier_persists_before_first_turn \
             thread_register_copied_codex_rollout_lists_reads_resumes_and_forks_idempotently \
             thread_register_rejects_external_and_malformed_rollouts \
