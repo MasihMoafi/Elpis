@@ -223,7 +223,6 @@ async fn smart_prune_log_list_and_open_record_snapshots() {
             super::super::smart_prune_log::record_overlay(
                 &opened,
                 opened.items.iter().map(PruneLogItem::diff).collect(),
-                std::path::PathBuf::new(),
                 &crate::keymap::RuntimeKeymap::defaults().pager,
                 /*copy_on_select*/ false,
                 crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED,
@@ -522,7 +521,6 @@ fn smart_prune_record_opens_at_the_start_of_a_long_original() {
             super::super::smart_prune_log::record_overlay(
                 &evidence,
                 evidence.items.iter().map(PruneLogItem::diff).collect(),
-                std::path::PathBuf::new(),
                 &crate::keymap::RuntimeKeymap::defaults().pager,
                 /*copy_on_select*/ false,
                 crate::transcript_view::DEFAULT_MOUSE_SCROLL_SPEED,

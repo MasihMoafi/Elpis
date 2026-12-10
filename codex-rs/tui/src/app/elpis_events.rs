@@ -139,11 +139,6 @@ impl App {
                     self.overlay = Some(crate::chatwidget::smart_prune_log::record_overlay(
                         &record,
                         diffs,
-                        self.chat_widget
-                            .config_ref()
-                            .codex_home
-                            .as_path()
-                            .join("logs/smart-prune/reports"),
                         &self.keymap.pager,
                         self.local_settings
                             .copy_on_select(&codex_terminal_detection::terminal_info()),
@@ -250,11 +245,6 @@ impl App {
                         self.overlay = Some(crate::chatwidget::smart_prune_log::record_overlay(
                             &record,
                             diffs,
-                            self.chat_widget
-                                .config_ref()
-                                .codex_home
-                                .as_path()
-                                .join("logs/smart-prune/reports"),
                             &self.keymap.pager,
                             self.local_settings
                                 .copy_on_select(&codex_terminal_detection::terminal_info()),

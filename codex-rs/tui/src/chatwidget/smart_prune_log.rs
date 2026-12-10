@@ -20,7 +20,6 @@ pub(crate) const GLOBAL_LOG_VIEW_ID: &str = "smart-prune-global-log";
 pub(crate) fn record_overlay(
     record: &PruneLogRecord,
     diffs: Vec<Option<String>>,
-    report_dir: std::path::PathBuf,
     keymap: &crate::keymap::PagerKeymap,
     copy_on_select: bool,
     mouse_scroll_speed: f64,
@@ -32,7 +31,7 @@ pub(crate) fn record_overlay(
         copy_on_select,
         mouse_scroll_speed,
     );
-    pager.show_collapsible_record(activities, report_dir);
+    pager.show_collapsible_record(activities);
     Overlay::PruneReport(pager)
 }
 

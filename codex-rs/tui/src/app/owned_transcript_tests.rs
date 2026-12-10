@@ -1803,7 +1803,7 @@ async fn smart_prune_report_closes_to_draft_with_escape_or_mouse() -> Result<()>
             false,
             1.0,
         );
-        pager.show_collapsible_record(Vec::new(), std::path::PathBuf::new());
+        pager.show_collapsible_record(Vec::new());
         tui.enter_alt_screen()?;
         app.overlay = Some(Overlay::PruneReport(pager));
         app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
