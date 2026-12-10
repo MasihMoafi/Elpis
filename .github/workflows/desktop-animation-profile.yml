@@ -26,7 +26,7 @@ jobs:
           cache: npm
           cache-dependency-path: apps/elpis-desktop/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: renderer
           run-id: 44066984171

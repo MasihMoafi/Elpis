@@ -64,7 +64,7 @@ jobs:
           if command -v pacman; then pacman -Syu --noconfirm --needed curl xorg-server-xvfb xorg-xauth gtk3 nss alsa-lib libxss libxtst mesa libsecret which; fi
       - name: The release's files
         if: matrix.way == 'deb' || matrix.way == 'appimage'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-files
           path: /dl
