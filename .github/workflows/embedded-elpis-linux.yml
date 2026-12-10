@@ -49,7 +49,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config
           rustup toolchain install 1.95.0 --profile minimal --no-self-update
       - id: schema_cache
-        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry
@@ -125,7 +125,7 @@ jobs:
           (cd "$directory" && sha256sum -c SHA256SUMS)
           echo "RUSTY_V8_ARCHIVE=$directory/$archive" >> "$GITHUB_ENV"
           echo "RUSTY_V8_SRC_BINDING_PATH=$directory/$binding" >> "$GITHUB_ENV"
-      - uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: cargo_cache
         with:
           path: |
@@ -173,7 +173,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           fetch-depth: 50
-      - uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: cargo_cache
         with:
           path: |
@@ -514,7 +514,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           fetch-depth: 50
-      - uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: cargo_cache
         with:
           path: |
