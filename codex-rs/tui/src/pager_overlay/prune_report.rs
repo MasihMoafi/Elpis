@@ -19,6 +19,7 @@ pub(super) struct ReportControls {
     close: Rect,
     open: Rect,
     pressed: Option<ReportAction>,
+    opening: Option<tokio::sync::oneshot::Receiver<String>>,
 }
 
 impl ReportControls {
@@ -28,6 +29,7 @@ impl ReportControls {
             close: Rect::default(),
             open: Rect::default(),
             pressed: None,
+            opening: None,
         }
     }
 
@@ -103,18 +105,47 @@ impl ReportControls {
         }
     }
 
-    pub(super) fn open_html(&self, cells: &[Arc<dyn HistoryCell>]) -> String {
-        let path = match save_html(&self.directory, &report_html(cells)) {
-            Ok(path) => path,
-            Err(error) => return format!("Could not save HTML: {error}"),
-        };
-        let Ok(url) = url::Url::from_file_path(&path) else {
-            return format!("Saved {}", path.display());
-        };
-        match webbrowser::open(url.as_str()) {
-            Ok(()) => format!("Opened {}", path.display()),
-            Err(error) => format!("Saved {} · Browser could not open: {error}", path.display()),
+    pub(super) fn open_html(
+        &mut self,
+        cells: &[Arc<dyn HistoryCell>],
+        frames: crate::tui::FrameRequester,
+    ) {
+        if self.opening.is_some() {
+            return;
         }
+        let directory = self.directory.clone();
+        let cells = cells.to_vec();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        self.opening = Some(receiver);
+        tokio::task::spawn_blocking(move || {
+            let _ = sender.send(open_report(&directory, &cells));
+            frames.schedule_frame();
+        });
+    }
+
+    pub(super) fn take_notice(&mut self) -> Option<String> {
+        use tokio::sync::oneshot::error::TryRecvError;
+        let notice = match self.opening.as_mut()?.try_recv() {
+            Ok(notice) => notice,
+            Err(TryRecvError::Closed) => "Could not finish opening the report".to_string(),
+            Err(TryRecvError::Empty) => return None,
+        };
+        self.opening = None;
+        Some(notice)
+    }
+}
+
+fn open_report(directory: &Path, cells: &[Arc<dyn HistoryCell>]) -> String {
+    let path = match save_html(directory, &report_html(cells)) {
+        Ok(path) => path,
+        Err(error) => return format!("Could not save HTML: {error}"),
+    };
+    let Ok(url) = url::Url::from_file_path(&path) else {
+        return format!("Saved {}", path.display());
+    };
+    match webbrowser::open(url.as_str()) {
+        Ok(()) => format!("Opened {}", path.display()),
+        Err(error) => format!("Saved {} · Browser could not open: {error}", path.display()),
     }
 }
 
@@ -140,7 +171,7 @@ pub(super) fn report_html(cells: &[Arc<dyn HistoryCell>]) -> String {
 :root{color-scheme:light dark;font:1rem/1.55 system-ui,sans-serif}body{max-width:60rem;margin:3rem auto;padding:0 1rem}details{border:1px solid GrayText;border-radius:.5rem;margin:1rem 0;padding:.7rem 1rem}summary{font-weight:650;cursor:pointer;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:.1rem .5rem}.removed{color:#902421;background:#ffefed}.admitted{color:#155233;background:#e2f6e8}@media(prefers-color-scheme:dark){.removed{color:#ffbeb6;background:#421e20}.admitted{color:#abebbd;background:#183629}}footer{font-size:.85rem;overflow-wrap:anywhere}p{margin:.4rem 0}</style><main><h1>Smart Prune</h1>"#,
     );
     for (index, cell) in cells.iter().enumerate() {
-        let lines = cell.raw_lines();
+        let lines = cell.transcript_lines(u16::MAX);
         if index == 0 || index + 1 == cells.len() {
             if index > 0 {
                 html.push_str("<footer>");

@@ -142,6 +142,7 @@ impl App {
                         self.chat_widget
                             .config_ref()
                             .codex_home
+                            .as_path()
                             .join("logs/smart-prune/reports"),
                         &self.keymap.pager,
                         self.local_settings
@@ -252,6 +253,7 @@ impl App {
                             self.chat_widget
                                 .config_ref()
                                 .codex_home
+                                .as_path()
                                 .join("logs/smart-prune/reports"),
                             &self.keymap.pager,
                             self.local_settings

@@ -204,6 +204,11 @@ impl TranscriptOverlay {
     }
 
     pub(crate) fn handle_event(&mut self, tui: &mut tui::Tui, event: TuiEvent) -> Result<()> {
+        if let Some(report) = &mut self.report
+            && let Some(notice) = report.take_notice()
+        {
+            self.notice = Some(notice);
+        }
         if let Some(completion) = tui.clipboard.poll()
             && let Some(follow) =
                 self.view
@@ -235,7 +240,10 @@ impl TranscriptOverlay {
             use super::prune_report::ReportAction;
             match action {
                 ReportAction::Close => self.is_done = true,
-                ReportAction::OpenHtml => self.notice = Some(report.open_html(&self.cells)),
+                ReportAction::OpenHtml => {
+                    report.open_html(&self.cells, tui.frame_requester());
+                    self.notice = Some("Opening HTML…".to_string());
+                }
                 ReportAction::Press => {}
             }
             tui.frame_requester().schedule_frame();

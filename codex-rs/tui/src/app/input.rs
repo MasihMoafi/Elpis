@@ -207,7 +207,7 @@ impl App {
         use crate::keymap::KeymapContextSet;
 
         if let Some(overlay) = &self.overlay {
-            let context = if matches!(overlay, Overlay::Transcript(view) if view.is_search_editing())
+            let context = if matches!(overlay, Overlay::Transcript(view) | Overlay::PruneReport(view) if view.is_search_editing())
             {
                 KeymapContext::Editor
             } else {
