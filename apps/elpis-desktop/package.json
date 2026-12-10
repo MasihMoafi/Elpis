@@ -62,7 +62,7 @@
     "@codemirror/view": "6.43.15"
   },
   "devDependencies": {
-    "@agentclientprotocol/sdk": "1.7.0",
+    "@agentclientprotocol/sdk": "2.12.1",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@tailwindcss/postcss": "4.3.0",
     "@types/jsdom": "21.1.7",
