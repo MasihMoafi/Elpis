@@ -144,6 +144,7 @@ test('Observability shows the selected chat as the Trajectory page, names it, an
     const nav = page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true });
     // Negative: no chat selected, so the page asks for one instead of showing another chat's history.
     await nav.click();
+    await page.getByRole('radio', { name: 'Trajectory', exact: true }).click();
     await page.getByText('Choose a chat to see its trajectory or its project.').waitFor();
     assert.equal(await page.locator('.observability iframe').count(), 0);
 
@@ -155,6 +156,7 @@ test('Observability shows the selected chat as the Trajectory page, names it, an
     await page.reload(); await page.locator('.startup-splash').waitFor({ state: 'detached' });
     await page.locator(`aside [data-thread-id="${id}"] .thread-link`).click();
     await page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true }).click();
+    await page.getByRole('radio', { name: 'Trajectory', exact: true }).click();
     const frame = page.frameLocator('.observability iframe');
     await frame.getByText('List the files').first().waitFor({ timeout: 20000 });
     const text = await frame.locator('body').innerText();

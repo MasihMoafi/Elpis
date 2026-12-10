@@ -91,8 +91,9 @@ function allocate(identities: Identities, id: string, preferred: string, colour?
   return { id, name, colour: colour ?? leastUsed ?? WORKFLOW_COLOURS[0] };
 }
 
-/** One desktop owner for draft/run identity. Saved engine metadata supplies membership; names never mutate threads. */
-export function useWorkflowCatalog(enabled: boolean) {
+/** One desktop owner for draft/run identity. Saved engine metadata supplies membership; names never mutate threads.
+ * A caller that already read run records passes them as sourceRuns so this hook does not read the same history again. */
+export function useWorkflowCatalog(enabled: boolean, sourceRuns?: WorkflowRun[]) {
   const [identities, setIdentities] = useState<Identities>({}),
     current = useRef<Identities>({});
   const [runs, setRuns] = useState<WorkflowRun[]>([]),
@@ -131,28 +132,38 @@ export function useWorkflowCatalog(enabled: boolean) {
     }
     setHydrated(true);
   }, []);
+  const synchronize = useCallback(
+    (records: WorkflowRun[]) => {
+      const listed = records.filter(run => typeof run.id === "string" && typeof run.rootThreadId === "string");
+      let next = current.current;
+      for (const run of [...listed].sort(
+        (a, b) => (a.startedAt ?? a.createdAt ?? 0) - (b.startedAt ?? b.createdAt ?? 0),
+      )) {
+        if (next[run.id]?.rootThreadId === run.rootThreadId) continue;
+        next = {
+          ...next,
+          [run.id]: {
+            ...(next[run.id] ?? allocate(next, run.id, run.name || "Workflow")),
+            rootThreadId: run.rootThreadId,
+          },
+        };
+      }
+      if (next !== current.current) commit(next);
+      setRuns(listed);
+    },
+    [commit],
+  );
   const refresh = useCallback(() => {
     if (pending.current) return pending.current;
     const task = (async () => {
       try {
+        if (sourceRuns) {
+          synchronize(sourceRuns);
+          return;
+        }
         const result = await api<{ data?: WorkflowRun[] }>("/workflows/history");
         if (!Array.isArray(result.data)) return;
-        const listed = result.data.filter(run => typeof run.id === "string" && typeof run.rootThreadId === "string");
-        let next = current.current;
-        for (const run of [...listed].sort(
-          (a, b) => (a.startedAt ?? a.createdAt ?? 0) - (b.startedAt ?? b.createdAt ?? 0),
-        )) {
-          if (next[run.id]?.rootThreadId === run.rootThreadId) continue;
-          next = {
-            ...next,
-            [run.id]: {
-              ...(next[run.id] ?? allocate(next, run.id, run.name || "Workflow")),
-              rootThreadId: run.rootThreadId,
-            },
-          };
-        }
-        if (next !== current.current) commit(next);
-        setRuns(listed);
+        synchronize(result.data);
       } catch (cause) {
         setError(errorText(cause));
       }
@@ -161,7 +172,7 @@ export function useWorkflowCatalog(enabled: boolean) {
     });
     pending.current = task;
     return task;
-  }, [commit]);
+  }, [sourceRuns, synchronize]);
   useEffect(() => {
     if (enabled && hydrated) void refresh();
   }, [enabled, hydrated, refresh]);

@@ -85,7 +85,7 @@ export function OtherWorkspacePages({
       )}
       {view === "observability" && (
         <ViewBoundary label="Observability">
-          <ObservabilityView {...(selected ? { threadId: selected.id } : {})} chats={threads} />
+          <ObservabilityView {...(selected ? { threadId: selected.id } : {})} chats={threads} onOpenThread={onOpenThread} />
         </ViewBoundary>
       )}
       {view === "customize" && (

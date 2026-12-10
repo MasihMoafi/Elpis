@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/combobox";
 import { CodebaseProjectPicker, useCodebaseProject } from "@/components/codebase-project-picker";
 import { SmartPruneLog } from "@/components/smart-prune-log";
+import { ObservabilityTraces } from "@/components/observability-traces";
 import { api, title, type Thread } from "@/lib/api";
 
 const recency = (chat: Thread) => chat.recencyAt ?? chat.updatedAt ?? chat.createdAt ?? 0;
@@ -75,21 +76,33 @@ function ProjectHealth({ threadId }: { threadId: string }) {
   );
 }
 
-/** Observability is the TUI's /dashboard page (apps/elpis-trajectory, DeepSeek Harness's Trajectory tab), served by the
- * bridge with a chat's rollout (5 Nov, Masih: "it already was there", A132, R33). It opens on the selected chat; its
- * Chat menu names the chat shown and picks any other, newest first (5 Nov: "observability doesn't show which session it's
- * observing! I can't pick?"). */
-export function ObservabilityView({ threadId, chats }: { threadId?: string; chats: Thread[] }) {
+/** Observability opens on Traces, the workflow roadmap. Trajectory is the TUI's /dashboard page (apps/elpis-trajectory,
+ * DeepSeek Harness's Trajectory tab), served by the bridge with a chat's rollout (5 Nov, Masih: "it already was there",
+ * A132, R33). Its Chat menu names the chat shown and picks any other, newest first (5 Nov: "observability doesn't show
+ * which session it's observing! I can't pick?"). */
+export function ObservabilityView({
+  threadId,
+  chats,
+  onOpenThread,
+}: {
+  threadId?: string;
+  chats: Thread[];
+  onOpenThread: (threadId: string) => void;
+}) {
   const [picked, setPicked] = useState(threadId);
   const [query, setQuery] = useState("");
-  // Trajectory shows what the chat did; Codebase shows the project it works in (11 Nov, Masih: "see that to the end").
-  const [page, setPage] = useState<"trajectory" | "codebase" | "prune">("trajectory");
+  // Traces is the management roadmap; Trajectory is the forensic detail underneath it.
+  const [page, setPage] = useState<"traces" | "trajectory" | "codebase" | "prune">("traces");
   useEffect(() => {
     if (threadId) setPicked(threadId);
   }, [threadId]);
   const rows = [...chats].filter(chat => !chat.parentThreadId).sort((a, b) => recency(b) - recency(a));
   const current = chats.find(chat => chat.id === picked) ?? null;
   const codebase = useCodebaseProject(picked, page === "codebase");
+  const openTrajectory = (id: string) => {
+    setPicked(id);
+    setPage("trajectory");
+  };
   const pageSwitch = (
     <Segmented
       label="Observability page"
@@ -97,12 +110,20 @@ export function ObservabilityView({ threadId, chats }: { threadId?: string; chat
       value={page}
       onChange={setPage}
       options={[
+        { value: "traces", label: "Traces" },
         { value: "trajectory", label: "Trajectory" },
         { value: "codebase", label: "Codebase" },
         { value: "prune", label: "Smart Prune" },
       ]}
     />
   );
+  if (page === "traces")
+    return (
+      <div className="observability" data-view="observability" aria-label="Observability">
+        <div className="observability-bar">{pageSwitch}</div>
+        <ObservabilityTraces onOpenThread={onOpenThread} onOpenTrajectory={openTrajectory} />
+      </div>
+    );
   if (page === "prune") return (
     <div className="observability" data-view="observability" aria-label="Observability">
       <div className="observability-bar">{pageSwitch}</div>

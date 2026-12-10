@@ -35,29 +35,7 @@ export const stoppedLine = (
       ]
     : [];
 
-export const plainActivity = (value: string) => {
-  const clean = value
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/[*_#>]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return (clean.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? clean).slice(0, 120);
-};
-
-export const currentActivity = (task: { progress?: { text?: string; title?: string; at?: number }[] }) => {
-  const recent = [...(task.progress ?? [])].reverse().find(item => item.text?.trim() || item.title?.trim());
-  if (!recent) return "";
-  const text = recent.text || recent.title || "",
-    sentences = text
-      .match(/.*?[.!?](?=\s|$)|.+$/g)
-      ?.map(sentence => sentence.trim())
-      .filter(Boolean) ?? [text];
-  const active =
-    sentences.find(sentence => /\b(?:I am|I['’]m|we are|we['’]re)\b/i.test(sentence)) ?? sentences[0] ?? "";
-  const plain = plainActivity(active).replace(/^(?:I am|I['’]m|we are|we['’]re)\s+/i, "");
-  return plain ? plain.charAt(0).toUpperCase() + plain.slice(1) : "";
-};
+export { plainActivity, currentActivity } from "../../lib/progress-activity.ts";
 
 /** Polls can return the same run repeatedly. Keep React's state references when the visible data did not change. */
 export const sameData = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);

@@ -81,7 +81,7 @@ export type FixtureGraph = {
   rootThreadId: string;
   name?: string;
   status?: string;
-  tasks: { id: string; title?: string; assignedThreadId?: string; status?: string }[];
+  tasks: { id: string; title?: string; assignedThreadId?: string; status?: string; [key: string]: unknown }[];
 };
 
 export type ApprovalEvent =

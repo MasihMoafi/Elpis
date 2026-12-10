@@ -60,7 +60,7 @@ async function measureEdges(page: import('playwright-core').Page, name: string):
     const content = {
       Workflows: '.canvas-header > form',
       'Love Spot': '.love-spot-content',
-      Observability: '.observability > .settings-notice',
+      Observability: '.observability > .traces',
       Customize: '.customize',
       Lab: 'main .page-scroll > :first-child',
       Settings: '.settings-page .settings-group',

@@ -11,6 +11,7 @@ const START_WAIT = 15 * 60_000;
 /** How long one reading of the map is shared: it pages every chat and agent run, so refreshes close together reuse it. */
 const MAP_SHARED_MS = 1500;
 const maps = new WeakMap<object, Map<boolean, { at: number; graph: Promise<unknown> }>>();
+const traces = new WeakMap<object, { at: number; value: Promise<unknown> }>();
 /** The whole chat list is paged at most once in this time (W8: the open Map paged every chat each 5 s), unless a chat
  * changed: a chat that starts, ends a turn, changes state, is renamed, archived or deleted is read again at once. */
 const CHATS_KEPT_MS = 15_000;
@@ -137,6 +138,20 @@ async function readSessionsMap(state: import("./server-http.mts").ServerState, a
   };
 }
 
+/** Traces share the Map's paged chat reading, then project the workflow records already kept by the bridge. The
+ * 1.5 s share only coalesces duplicate renderer refreshes; it is not a state store. */
+function workflowTraces(state: import("./server-http.mts").ServerState): Promise<unknown> {
+  const recent = traces.get(state.client);
+  if (recent && Date.now() - recent.at < MAP_SHARED_MS) return recent.value;
+  const value = (async () => {
+    const threads = await chatList(state.client);
+    return state.client.traces({ threads });
+  })();
+  traces.set(state.client, { at: Date.now(), value });
+  value.catch(() => traces.delete(state.client));
+  return value;
+}
+
 export type ScheduledWorkflowJob = {
   taskId: string;
   title: string;
@@ -233,6 +248,10 @@ export async function handleWorkflowRoutes(
   const { client, options, experimentLab, automations, workflowDispatcher } = state;
   if (url.pathname === "/api/sessions-map" && method === "GET") {
     json(response, 200, await sessionsMap(state, url.searchParams.get("all") === "1"));
+    return true;
+  }
+  if (url.pathname === "/api/traces" && method === "GET") {
+    json(response, 200, await workflowTraces(state));
     return true;
   }
   if (url.pathname === "/api/canvas/plan" && method === "POST") {

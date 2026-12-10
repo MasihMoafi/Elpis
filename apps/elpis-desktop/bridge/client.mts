@@ -362,6 +362,9 @@ export class DesktopClient extends EventEmitter {
   async workflowHistory() {
     return clientWorkflows.impl_workflowHistory.call(this, this.#state);
   }
+  async traces(options?: Parameters<typeof clientWorkflows.impl_traces>[1]) {
+    return clientWorkflows.impl_traces.call(this, this.#state, options);
+  }
   async removeWorkflowHistory(id?: unknown, body?: unknown) {
     return clientWorkflows.impl_removeWorkflowHistory.call(this, this.#state, id, body);
   }

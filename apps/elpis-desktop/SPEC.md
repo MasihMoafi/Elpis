@@ -1,6 +1,6 @@
 # Elpis desktop requirements
 
-These are the required behaviors, numbered 1–91 without gaps; refer to one as "SPEC item N". The IDs in parentheses are the older request IDs that code, tests and REQUESTS.md still cite. [ES.md](../../ES.md) records current state and open decisions; [REQUESTS.md](../../REQUESTS.md) records requests. Project rules are in [MASIH-RULES.md](../../docs/MASIH-RULES.md), the design system in [DESIGN.md](DESIGN.md), and verification in [TESTING.md](TESTING.md).
+These are the required behaviors, numbered 1–92 without gaps; refer to one as "SPEC item N". The IDs in parentheses are the older request IDs that code, tests and REQUESTS.md still cite. [ES.md](../../ES.md) records current state and open decisions; [REQUESTS.md](../../REQUESTS.md) records requests. Project rules are in [MASIH-RULES.md](../../docs/MASIH-RULES.md), the design system in [DESIGN.md](DESIGN.md), and verification in [TESTING.md](TESTING.md).
 
 ## Sidebar and chat list
 
@@ -104,6 +104,10 @@ Sidebar section headings use the theme accent and show their item counts when fo
 91. An automation on the Scheduled page can hold a model, its provider and an effort, chosen with the message box's pickers; its card names the model (12 Nov, Masih: "whichever but mostly codex models and never anthropic's"). A run starts its chat on that model and effort: every run for "a new chat every run", the first run for "one chat". A chat that already exists keeps its own model, and the card names it. Without a model a run uses the app's default at run time, and the editor says so; tasks saved earlier run as before. A model missing from the current list, or whose subscription has reached its limit, is never replaced: the run is recorded as failed with one line naming the model and what to do, as in item 63. A run never judges its model while Elpis is not connected to its runtime (14 Nov: two runs missed overnight failed at the app's start as "not in the current model list"): it waits up to 3 minutes for the connection and the model list, then runs; if Elpis never connects, the run fails with a line saying so. The agents' automation tools take and list the same fields.
    Pausing or deleting an automation revokes deliveries waiting for reconnection and unclaimed workflow offers, including pause followed by resume. Already-started deliveries can finish without rearming a paused task. Check: `bridge/schedule.test.mts`.
    Editing a title or resaving an equivalent recurrence preserves an overdue run across reconnection and restart; actual timing or status changes recalculate it. Check: `bridge/schedule.test.mts`.
+
+## Observability
+
+92. Observability opens on Traces: a read-only roadmap projection of the same desktop workflow and native work-graph records History owns. Each agent lane shows only Brief, Work, Result and, when required, Check; verifier work folds into the lane it checks. Checkpoints distinguish engine-observed state, worker claims, verifier confirmation, skipped or missing independent proof, blocked work and Mother-cancelled work. Runs pair quantity and quality indicators (lanes done with independent checks passed), surface repairs and Mother’s latest course correction, and on failure name the exact lane and checkpoint, one readable reason and one next action. Evidence stays bounded and opens the owning chat’s trajectory; raw tool and token detail remains in Trajectory. The projection adds no parallel state store, and a failed refresh preserves the last good trace. (TR1)
 
 ## Router (the Elpis tab)
 

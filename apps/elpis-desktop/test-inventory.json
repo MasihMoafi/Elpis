@@ -146,7 +146,8 @@
     "tests/sidebar-fill.test.mts",
     "bridge/default-model.test.mts",
     "tests/account-plan.test.mts",
-    "bridge/provider-availability.test.mts"
+    "bridge/provider-availability.test.mts",
+    "lib/workflow-traces.test.mts"
   ],
   "bridge": [
     "bridge/custom-characters.test.mts",
@@ -283,7 +284,8 @@
     "bridge/provider-keys.test.mts",
     "bridge/file-paging.test.mts",
     "bridge/rollout-performance.test.mts",
-    "bridge/local-speech.test.mts"
+    "bridge/local-speech.test.mts",
+    "bridge/bridge-traces.test.mts"
   ],
   "desktop": [
     "desktop/app-menu.test.cts",
@@ -527,7 +529,8 @@
     "tests/rendering-performance.test.cts",
     "tests/elpis-single-entry.test.cts",
     "tests/sidebar-default-speech.test.cts",
-    "tests/chat-horizontal-overflow.test.cts"
+    "tests/chat-horizontal-overflow.test.cts",
+    "tests/observability-traces.test.cts"
   ],
   "opt-in": [
     "tests/screen-capture-electron.test.cts",

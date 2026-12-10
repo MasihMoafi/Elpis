@@ -5,6 +5,7 @@ import { MOTHER_MODEL, WORKFLOW_PRESETS, workflowPreset } from "./workflow-prese
 import { agentOutput } from "./agent-output.mts";
 import path from "node:path";
 import { workflowRoute } from "./workflow-models.mts";
+import { projectWorkflowTraces } from "../lib/workflow-traces.ts";
 
 import { internal_current, internal_effort } from "./client-rewind.mts";
 import { internal_decorate } from "./client-thread-list.mts";
@@ -29,13 +30,15 @@ export type FinishedWorkflow = {
   } | null;
 };
 
-async function internal_workflowRecords(this: DesktopClient, clientState: ClientState) {
+type WorkflowSourceThread = { source?: unknown; parentThreadId?: unknown };
+
+async function internal_workflowRecords(this: DesktopClient, clientState: ClientState, listedThreads?: WorkflowSourceThread[]) {
   const saved = await clientState.workflowRuns.list();
-  const threads = (await this.listThreads({ limit: 100, includeAgentRuns: true })).data ?? [];
+  const threads = listedThreads ?? (await this.listThreads({ limit: 100, includeAgentRuns: true })).data ?? [];
   const roots = new Set(
     threads
       .filter(thread => {
-        const other = subAgentSource(thread.source)?.other;
+        const other = subAgentSource(thread.source as Parameters<typeof subAgentSource>[0])?.other;
         return typeof other === "string" && other.startsWith("work_graph:");
       })
       .map((thread: { parentThreadId?: unknown }) => thread.parentThreadId)
@@ -48,6 +51,13 @@ async function internal_workflowRecords(this: DesktopClient, clientState: Client
   }
   const byId = new Map([...native, ...saved].map(record => [record.id, record]));
   return [...byId.values()].sort((a, b) => (b.startedAt ?? b.createdAt ?? 0) - (a.startedAt ?? a.createdAt ?? 0));
+}
+
+/** The read-only roadmap projection over the same records History shows. It adds no store and no execution behavior. */
+export async function impl_traces(this: DesktopClient, clientState: ClientState, options?: { threads?: WorkflowSourceThread[] }) {
+  const records = await internal_workflowRecords.call(this, clientState, options?.threads);
+  const history = await clientState.workflowHistory.list(records);
+  return { data: projectWorkflowTraces(history.data), generatedAt: Date.now() };
 }
 
 export async function impl_workflowHistory(this: DesktopClient, clientState: ClientState) {
