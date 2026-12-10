@@ -76,7 +76,7 @@ jobs:
 
       - name: Retain schema compiler outputs
         if: always() && steps.schema_cache.outputs.cache-hit != 'true' && steps.schema_cache.outputs.cache-primary-key != ''
-        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry
@@ -144,7 +144,7 @@ jobs:
         run: cargo test --profile dev-small --locked -p codex-core --lib -- disabled_delegate_stays_disabled_when_v2_is_enabled_at_startup
       - name: Retain compiler outputs
         if: always() && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
-        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry
@@ -488,7 +488,7 @@ jobs:
       - name: Retain compiled outputs after checks
         # UI-only runs do not rebuild release outputs, so must not label that cache with their source SHA.
         if: always() && inputs.verification != 'ui' && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
-        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry
@@ -675,7 +675,7 @@ jobs:
           du -sh . || true
       - name: Retain test build outputs
         if: always() && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
-        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry
