@@ -141,6 +141,10 @@ jobs:
       - name: Read-only child follow across app-server connections
         if: inputs.verification == 'follow-check'
         working-directory: codex-rs
+        run: cargo test --profile dev-small --locked -p codex-app-server --test all -- websocket_read_only_follow_delivers_child_events_across_connections_and_reconnect
+      - name: Disabled delegation stays disabled at startup
+        if: inputs.verification == 'follow-check'
+        working-directory: codex-rs
         run: cargo test --profile dev-small --locked -p codex-core --lib -- disabled_delegate_stays_disabled_when_v2_is_enabled_at_startup
       - name: Retain compiler outputs
         if: always() && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
