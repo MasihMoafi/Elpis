@@ -33,7 +33,7 @@
     "check:install": "node scripts/pre-install.mts"
   },
   "dependencies": {
-    "@base-ui/react": "1.7.0",
+    "@base-ui/react": "1.9.0",
     "@excalidraw/excalidraw": "0.18.1",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/addon-web-links": "0.12.0",
@@ -41,25 +41,25 @@
     "@xyflow/react": "12.12.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
-    "katex": "0.16.47",
-    "lucide-react": "1.37.0",
-    "next": "16.2.6",
+    "katex": "0.19.1",
+    "lucide-react": "1.89.0",
+    "next": "16.5.1",
     "node-pty": "1.1.0",
     "proper-lockfile": "4.1.2",
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
     "rehype-highlight": "7.0.2",
     "rehype-katex": "7.0.1",
     "remark-gfm": "4.0.1",
     "remark-math": "6.0.0",
     "rrule": "2.8.1",
-    "tailwind-merge": "3.6.0",
+    "tailwind-merge": "3.7.3",
     "ws": "8.23.2",
     "zod": "4.6.7",
-    "@codemirror/commands": "6.11.1",
+    "@codemirror/commands": "6.11.2",
     "@codemirror/state": "6.7.6",
-    "@codemirror/view": "6.43.15"
+    "@codemirror/view": "6.44.2"
   },
   "overrides": {
     "@excalidraw/mermaid-to-excalidraw": "3.6.0"
