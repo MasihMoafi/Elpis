@@ -18,7 +18,10 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
   const root = await fs.mkdtemp(path.join(profiles, 'session-browsers-'));
   const shots = process.env.ELPIS_BROWSER_SESSION_SHOTS;
   const f = await fixture({ desktop: false, routes: { '/api/trash': body => ({ trashed: body.threadIds }) } });
+  const requests: string[] = [];
   const site = http.createServer((req, res) => {
+    requests.push(req.url ?? "");
+    res.setHeader("cache-control", "no-store");
     res.setHeader('content-type', 'text/html');
     res.end(`<title>Page ${req.url}</title><script>window.browserIdentityAtLoad = navigator.userAgentData?.brands.map(item => item.brand)</script><style>:root{color-scheme:light dark}body{background:Canvas;color:CanvasText}</style><h1>Session page ${req.url}</h1><input aria-label="Session note"><button class="btn" onclick="const heading=document.querySelector('h1');heading.textContent=document.querySelector('input').value;heading.dataset.saved='true'">Save</button>`);
   });
@@ -152,8 +155,13 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
     await address().waitFor(); assert.equal(await address().inputValue(), `${base}/a-next`);
     await page.getByRole('form', { name: 'Browser navigation' }).getByRole('button', { name: 'Back', exact: true }).click();
     await page.getByRole('tab', { name: 'Page /a', exact: true }).waitFor();
+    // Six more saved agent tabs make seven inactive pages beside the person's selected page.
+    for (let i = 0; i < 6; i++) {
+      const { tabId } = await call('a', 'browser_open', { url: `${base}/idle-${i}` });
+      await call('a', 'browser_wait', { tabId, selector: 'button' });
+    }
     await electron.evaluate(() => (global as BrowserGlobal).sessionWindows.flushBrowsers());
-    await electron.close(); electron = null; ({ electron, page } = await launch());
+    await electron.close(); electron = null; requests.length = 0; ({ electron, page } = await launch());
     await select('chat-a'); assert.equal(await address().inputValue(), `${base}/a`);
     assert.equal((await state()).tabs[0]?.canGoForward, true, 'forward history survives app restart');
     const restored = await electron.evaluate(async ({ webContents }, url) => {
@@ -168,6 +176,16 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
     }, `${base}/a`);
     assert.deepEqual(restored.history, ['about:blank', `${base}/a`, `${base}/a-next`], 'restoration leaves no temporary page in history');
     assert.ok(restored.brands.includes('Google Chrome'), 'the restored page has Chrome identity from its first load');
+    assert.ok(!requests.some(url => url === '/a-agent' || url.startsWith('/idle-')), 'inactive restored tabs must make zero page requests');
+    const resumed = await electron.evaluate(() => { const socket = (global as BrowserGlobal).browserSocket; return { path: socket.path, token: socket.scope('chat-a') }; });
+    await callBrowser(resumed.path, 'browser_wait', { tabId: agentA, selector: 'button' }, resumed.token);
+    assert.ok(requests.includes('/a-agent'), 'agent access resumes its requested tab');
+    await page.getByRole('tab', { name: 'Page /idle-0', exact: true }).click();
+    const requestedBy = Date.now() + 5000;
+    while (!requests.includes('/idle-0') && Date.now() < requestedBy) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(requests.includes('/idle-0'), 'selecting an inactive tab loads the page');
+    assert.ok(!requests.some(url => /^\/idle-[1-5]$/.test(url)), 'using one tab must not load its siblings');
+    await page.getByRole('tab', { name: 'Page /a', exact: true }).click();
     await page.getByRole('form', { name: 'Browser navigation' }).getByRole('button', { name: 'Forward', exact: true }).click();
     await page.getByRole('tab', { name: 'Page /a-next', exact: true }).waitFor();
     await page.getByRole('form', { name: 'Browser navigation' }).getByRole('button', { name: 'Back', exact: true }).click(); await page.getByRole('tab', { name: 'Page /a', exact: true }).waitFor();
