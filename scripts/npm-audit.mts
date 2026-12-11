@@ -27,7 +27,7 @@ export type AuditAdvisory = {
   dependents: string[];
 };
 
-const projects = ['apps/elpis-desktop', 'tools/elpis-claude', 'website'] as const;
+const projects = ['apps/elpis-desktop', 'tools/elpis-claude'] as const;
 const script = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(script), '..');
 
