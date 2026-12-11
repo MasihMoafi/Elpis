@@ -51,6 +51,8 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
     const initial = await state();
     const background = await electron.evaluate(() => { const target = global as BrowserGlobal; return { path: target.browserSocket.path, capability: target.browserSocket.scope('first-background'), other: target.browserSocket.scope('other-background') }; });
     const backgroundCall = <N extends keyof BrowserResults>(name: N, args: object = {}) => callBrowser(background.path, name, args, background.capability) as Promise<BrowserResults[N]>;
+    const windowCount = () => electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+    const windowsBefore = await windowCount();
     const backgroundTab = (await backgroundCall('browser_open', { url: `${base}/background` })).tabId;
     await backgroundCall('browser_wait', { tabId: backgroundTab, selector: 'button' });
     const backgroundPage = await backgroundCall('browser_snapshot', { tabId: backgroundTab });
@@ -61,6 +63,7 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
     await backgroundCall('browser_wait', { tabId: backgroundTab, selector: 'h1[data-saved]' });
     assert.match((await backgroundCall('browser_snapshot', { tabId: backgroundTab })).text, /FIRST_BACKGROUND_PROOF/);
     const content = (await backgroundCall('browser_screenshot', { tabId: backgroundTab })).content[0]; assert.ok(content); assert.equal(content.type, 'image');
+    assert.equal(await windowCount(), windowsBefore, 'hidden agent browsing must not create another window');
     await assert.rejects(callBrowser(background.path, 'browser_snapshot', { tabId: backgroundTab }, background.other), /closed/);
     assert.equal((await state()).sessionId, initial.sessionId, 'background input does not switch the shown session');
     assert.equal((await state()).tabs.length, 0);
