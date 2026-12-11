@@ -834,6 +834,8 @@ impl Tui {
                 self.owned_screen,
             )
         } else {
+            ALTERNATE_SCREEN
+                .inline_mouse(self.terminal.backend_mut(), input.captures_mouse(false))?;
             self.overlay_input = input;
             Ok(())
         }

@@ -1184,6 +1184,13 @@ impl App {
                     self.refresh_agents_overview_conversation(app_server, tui.frame_requester());
                     self.refresh_agents_overview_usage(app_server, tui.frame_requester());
                     let rendered_area = self.render_chat_widget_frame(tui, screen_size)?;
+                    if !tui.is_owned_screen() {
+                        tui.set_overlay_input(if self.chat_widget.has_inline_pointer_controls() {
+                            tui::OverlayInput::Picker
+                        } else {
+                            tui::OverlayInput::Default
+                        })?;
+                    }
                     if tui.is_owned_screen()
                         && self.transcript_view.history
                             != crate::pager_overlay::TranscriptHistoryState::Failed
@@ -1226,7 +1233,13 @@ impl App {
                         self.app_event_tx.send(AppEvent::LaunchExternalEditor);
                     }
                 }
-                TuiEvent::Mouse(mouse) => self.start_right_click_paste(tui, mouse),
+                TuiEvent::Mouse(mouse) => {
+                    if !tui.is_owned_screen() && self.chat_widget.handle_active_view_mouse(mouse) {
+                        tui.frame_requester().schedule_frame();
+                    } else {
+                        self.start_right_click_paste(tui, mouse);
+                    }
+                }
                 TuiEvent::FocusLost => {}
             }
         }
