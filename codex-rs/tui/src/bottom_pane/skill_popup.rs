@@ -89,7 +89,6 @@ impl SkillPopup {
 
     pub(crate) fn calculate_required_height(&self, _width: u16) -> u16 {
         let matches = self.filtered();
-        let indices: Vec<_> = matches.iter().map(|m| m.0).collect();
         let rows = self.rows_from_matches(matches);
         let visible = rows.len().clamp(1, MAX_POPUP_ROWS);
         (visible as u16).saturating_add(/*rhs*/ 3)
