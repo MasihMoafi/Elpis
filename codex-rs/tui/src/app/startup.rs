@@ -127,6 +127,23 @@ pub(super) fn startup_model(
 }
 
 impl App {
+    /// Refresh the input owner before waiting for the next event, including after a server
+    /// event dismisses a pager or opens a picker without a keyboard or draw event.
+    pub(super) fn sync_chat_pointer_input(&mut self, tui: &mut tui::Tui) -> std::io::Result<()> {
+        if self.overlay.is_some() {
+            return Ok(());
+        }
+        if !tui.is_owned_screen() && tui.is_alt_screen_active() {
+            self.close_transcript_overlay(tui);
+        }
+        let input = if !tui.is_owned_screen() && self.chat_widget.has_inline_pointer_controls() {
+            tui::OverlayInput::Picker
+        } else {
+            tui::OverlayInput::Default
+        };
+        tui.set_overlay_input(input)
+    }
+
     /// Keep explicit local launch choices available for new sessions and reconnect recovery.
     pub(super) fn remember_launch_permissions(&mut self) {
         if self.app_server_target.thread_params_mode()
@@ -1157,15 +1174,8 @@ See the Codex keymap documentation for supported actions and examples."
             Ok(exit_reason)
         } else {
             loop {
-                // Reconnect can dismiss an overlay from the server-event path.
-                if app.overlay.is_none() {
-                    if !tui.is_owned_screen() && tui.is_alt_screen_active() {
-                        app.close_transcript_overlay(tui);
-                    } else if let Err(err) =
-                        tui.set_overlay_input(crate::tui::OverlayInput::Default)
-                    {
-                        break Err(err.into());
-                    }
+                if let Err(err) = app.sync_chat_pointer_input(tui) {
+                    break Err(err.into());
                 }
                 if app.pending_open_resume_picker {
                     app.pending_open_resume_picker = false;

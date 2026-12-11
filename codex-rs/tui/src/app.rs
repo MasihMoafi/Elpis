@@ -1184,13 +1184,6 @@ impl App {
                     self.refresh_agents_overview_conversation(app_server, tui.frame_requester());
                     self.refresh_agents_overview_usage(app_server, tui.frame_requester());
                     let rendered_area = self.render_chat_widget_frame(tui, screen_size)?;
-                    if !tui.is_owned_screen() {
-                        tui.set_overlay_input(if self.chat_widget.has_inline_pointer_controls() {
-                            tui::OverlayInput::Picker
-                        } else {
-                            tui::OverlayInput::Default
-                        })?;
-                    }
                     if tui.is_owned_screen()
                         && self.transcript_view.history
                             != crate::pager_overlay::TranscriptHistoryState::Failed
