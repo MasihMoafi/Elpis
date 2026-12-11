@@ -1,0 +1,66 @@
+{
+  "apps/elpis-desktop": {
+    "katex": {
+      "reason": "Low-severity conditional gadget only: exploitation needs a separate prototype-pollution primitive or control of renderer options. Elpis passes fixed KaTeX options, and no such prototype-pollution primitive is known in the locked tree.",
+      "advisories": [
+        "GHSA-238p-pmpm-9mq7"
+      ]
+    },
+    "nanoid": {
+      "reason": "Excalidraw calls nanoid either with no argument or with the fixed positive integer 40. The affected loops and integer-overflow paths require caller-controlled negative, zero, fractional, or huge sizes; Elpis exposes no such size input.",
+      "advisories": [
+        "GHSA-28wg-ghj8-5hjv",
+        "GHSA-2v37-7h3g-55p8",
+        "GHSA-mwcw-c2x4-8c55",
+        "GHSA-xwg4-73v4-xw9w"
+      ]
+    },
+    "next": {
+      "reason": "Elpis uses Next only to build a static export with images.unoptimized; the desktop bridge serves those static files over loopback. No Next server, middleware or proxy, Server Actions, image-optimization API, ISR or SSG cache, Edge runtime route, next/og route, or networked development server ships. Next 16.5.1 is not currently a safe fix because exact renderer measurement showed continuous renderer restarts and repeated bridge requests; re-evaluate once a fixed Next or React release passes that gate.",
+      "advisories": [
+        "GHSA-2464-fhr4-w9xw",
+        "GHSA-2xp9-vwfh-vxw4",
+        "GHSA-39w2-rjm5-chcv",
+        "GHSA-4633-3j49-mh5q",
+        "GHSA-4c39-4ccg-62r3",
+        "GHSA-4jqv-mc3x-m676",
+        "GHSA-673q-mjm6-r5xr",
+        "GHSA-68g3-v927-f742",
+        "GHSA-6gpp-xcg3-4w24",
+        "GHSA-7qx7-33qx-rqx2",
+        "GHSA-89xv-2m56-2m9x",
+        "GHSA-955p-x3mx-jcvp",
+        "GHSA-cjq9-62q9-8jv4",
+        "GHSA-f3mh-rxg3-f5g2",
+        "GHSA-f87g-xv8r-7p7x",
+        "GHSA-m99w-x7hq-7vfj",
+        "GHSA-mcj8-r9mp-w47p",
+        "GHSA-p293-qw3h-jr36",
+        "GHSA-p3m5-59mp-jv5r",
+        "GHSA-p9j2-gv94-2wf4",
+        "GHSA-pc58-hwjq-p385",
+        "GHSA-q8wf-6r8g-63ch",
+        "GHSA-rhh4-g77r-r9qj",
+        "GHSA-vc7v-qv4w-wrv8",
+        "GHSA-vcvr-r3jv-pc5j"
+      ]
+    },
+    "postcss": {
+      "reason": "Present only inside Next's build-time CSS pipeline. Elpis compiles trusted repository CSS at release/build time and never processes attacker-controlled CSS through the shipped application.",
+      "advisories": [
+        "GHSA-6g55-p6wh-862q",
+        "GHSA-fxqj-rqcc-2cmp",
+        "GHSA-qx2v-qp2m-jg93",
+        "GHSA-r28c-9q8g-f849"
+      ]
+    },
+    "sharp": {
+      "reason": "Present only as Next's optional image-processing dependency. Elpis sets images.unoptimized and ships no Next image-optimization server, so sharp does not process attacker-controlled images at runtime.",
+      "advisories": [
+        "GHSA-f88m-g3jw-g9cj",
+        "GHSA-rgj7-g3m4-5g8c",
+        "GHSA-wq5f-xc86-pv6w"
+      ]
+    }
+  }
+}

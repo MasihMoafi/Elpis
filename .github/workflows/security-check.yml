@@ -1,5 +1,5 @@
 name: Security Check
-# The one place cargo audit runs: on every push and pull request, and weekly on a tree that did not change.
+# The one place dependency security audits run: on every push and pull request, and weekly on a tree that did not change.
 
 on:
   push:
@@ -25,3 +25,15 @@ jobs:
         working-directory: codex-rs
         # codex-rs/.cargo/audit.toml lists the accepted advisories, each with its reason.
         run: cargo audit
+
+  npm-audit:
+    name: npm production audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.1.0'
+      - name: Audit JavaScript production dependencies
+        # scripts/npm-audit-accepted.json lists the accepted advisories, each with its evidence.
+        run: node scripts/npm-audit.mts
