@@ -538,7 +538,7 @@ impl ChatWidget {
         };
         if self.bottom_pane.has_view(ELPIS_PROVIDER_SELECTION_VIEW_ID) {
             self.bottom_pane
-                .replace_selection_view_if_present(ELPIS_PROVIDER_SELECTION_VIEW_ID, params);
+                .replace_model_picker_if_present(ELPIS_PROVIDER_SELECTION_VIEW_ID, params);
         } else {
             self.bottom_pane.show_selection_view(params);
         }
