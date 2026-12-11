@@ -5,7 +5,7 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build, install and run the package as Omarchy would
         run: |
           pacman -Syu --noconfirm --needed base-devel namcap xorg-server-xvfb
