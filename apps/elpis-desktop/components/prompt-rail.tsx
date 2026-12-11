@@ -203,6 +203,15 @@ export function PromptRail({
       let frame = 0,
         passes = 0,
         stable = 0;
+      const viewport = scroller.current;
+      const release = () => {
+        cancelAnimationFrame(frame);
+        setTarget(current => current === target ? null : current);
+      };
+      // A click on the bottom arrow starts a smooth scroll. Its first frame can still have
+      // the old scrollTop, so release the prompt immediately when the user acts again.
+      const intents = ["pointerdown", "wheel", "keydown"];
+      for (const name of intents) viewport.addEventListener(name, release, { passive: true });
       // Measured from the first frame: the page restores its reading position after this effect when older turns arrive.
       let positionedTop: number | null = null;
       const superseded = () => {
@@ -226,7 +235,7 @@ export function PromptRail({
             0,
             Math.min(
               root.scrollHeight - root.clientHeight,
-              root.scrollTop + element.getBoundingClientRect().top - root.getBoundingClientRect().top - 16,
+              root.scrollTop + element.getBoundingClientRect().top - root.getBoundingClientRect().top - (parseFloat(getComputedStyle(root).paddingTop) || 0),
             ),
           );
           stable = Math.abs(root.scrollTop - top) < 2 ? stable + 1 : 0;
@@ -236,6 +245,7 @@ export function PromptRail({
       };
       frame = requestAnimationFrame(settle);
       return () => {
+        for (const name of intents) viewport.removeEventListener(name, release);
         cancelAnimationFrame(frame);
         turn.style.contentVisibility = visibility;
       };
