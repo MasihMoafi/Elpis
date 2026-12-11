@@ -51,7 +51,7 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
     const initial = await state();
     const background = await electron.evaluate(() => { const target = global as BrowserGlobal; return { path: target.browserSocket.path, capability: target.browserSocket.scope('first-background'), other: target.browserSocket.scope('other-background') }; });
     const backgroundCall = <N extends keyof BrowserResults>(name: N, args: object = {}) => callBrowser(background.path, name, args, background.capability) as Promise<BrowserResults[N]>;
-    const windowCount = () => electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+    const windowCount = () => electron!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
     const windowsBefore = await windowCount();
     const backgroundTab = (await backgroundCall('browser_open', { url: `${base}/background` })).tabId;
     await backgroundCall('browser_wait', { tabId: backgroundTab, selector: 'button' });
