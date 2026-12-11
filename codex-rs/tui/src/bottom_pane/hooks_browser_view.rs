@@ -53,6 +53,7 @@ pub(crate) struct HooksBrowserView {
     entry: HooksListEntry,
     page: HooksBrowserPage,
     state: ScrollState,
+    pointer: crate::picker_pointer::PickerPointer<(HooksBrowserPage, usize)>,
     complete: bool,
     app_event_tx: AppEventSender,
     keymap: ListKeymap,
@@ -88,6 +89,7 @@ impl HooksBrowserView {
             entry,
             page: HooksBrowserPage::Events,
             state: ScrollState::new(),
+            pointer: Default::default(),
             complete: false,
             app_event_tx,
             keymap,
@@ -612,6 +614,26 @@ impl BottomPaneView for HooksBrowserView {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
 
+    fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        use crate::picker_pointer::PointerAction;
+        match self.pointer.event(event) {
+            Some(PointerAction::Activate((page, index)))
+                if self.page == page && index < self.page_len() =>
+            {
+                self.state.selected_idx = Some(index);
+                match page {
+                    HooksBrowserPage::Events => self.open_selected_event(),
+                    HooksBrowserPage::Handlers(event) => self.toggle_selected_hook(event),
+                }
+            }
+            Some(PointerAction::Up) => self.move_up(),
+            Some(PointerAction::Down) => self.move_down(),
+            Some(_) => {}
+            None => return false,
+        }
+        true
+    }
+
     fn handle_key_event(&mut self, key_event: KeyEvent) {
         match key_event {
             _ if self.keymap.move_up.is_pressed(key_event) => self.move_up(),
@@ -928,6 +950,33 @@ mod tests {
         assert_snapshot!("hooks_browser_events", render_lines(&view, /*width*/ 112));
         view.keymap.accept.clear();
         assert!(!render_lines(&view, /*width*/ 112).contains("enter details"));
+    }
+
+    #[test]
+    fn click_opens_the_painted_event_after_scrolling() {
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let mut view = view();
+        let index = view.event_rows().len() - 1;
+        view.state.selected_idx = Some(index);
+        let expected = view.selected_event().unwrap();
+        let area = Rect::new(3, 2, 40, 16);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let row = (area.y..area.bottom())
+            .find(|y| buf[(area.x, *y)].symbol() == "›")
+            .unwrap();
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            assert!(view.handle_mouse_event(MouseEvent {
+                kind,
+                column: area.x + 3,
+                row,
+                modifiers: KeyModifiers::NONE
+            }));
+        }
+        assert_eq!(view.page, HooksBrowserPage::Handlers(expected));
     }
 
     #[test]

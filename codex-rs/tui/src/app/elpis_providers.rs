@@ -129,9 +129,10 @@ impl App {
         };
         let home = self.config.codex_home.to_path_buf();
         tokio::spawn(async move {
-            let result =
-                crate::chatwidget::load_elpis_provider_models(home, provider_id.clone(), provider)
-                    .await;
+            let result = crate::app_server_session::picker_deadline(
+                crate::chatwidget::load_elpis_provider_models(home, provider_id.clone(), provider),
+            )
+            .await;
             tx.send(AppEvent::Elpis(
                 crate::elpis_app_event::ElpisAppEvent::Provider(ElpisProviderEvent::ModelsLoaded {
                     provider_id,

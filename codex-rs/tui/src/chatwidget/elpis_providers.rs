@@ -544,6 +544,32 @@ impl ChatWidget {
         }
     }
 
+    pub(super) fn invalidate_provider_picker_cache(&mut self) {
+        self.provider_picker_cache.clear();
+        self.picker_can_use_startup_catalog = false;
+        self.model_popup_request_id = None;
+        self.bottom_pane
+            .dismiss_view_by_id(ELPIS_PROVIDER_MODELS_VIEW_ID);
+        self.bottom_pane
+            .dismiss_view_by_id(ELPIS_PROVIDER_LOADING_VIEW_ID);
+    }
+
+    fn cached_picker_models(&self, provider: &str) -> Option<Vec<ModelPreset>> {
+        if let Some(models) = self.provider_picker_cache.get(provider) {
+            return Some(models.clone());
+        }
+        // Startup knows the app-server provider, not every configured provider.
+        if !self.picker_can_use_startup_catalog
+            || elpis_catalog_provider().as_deref() != Some(provider)
+        {
+            return None;
+        }
+        self.model_catalog.try_list_models().ok().filter(|rows| {
+            rows.iter()
+                .any(|m| m.show_in_picker && !is_bridged_model(&m.model))
+        })
+    }
+
     /// Shows a "loading" picker while the App lists `provider_id`'s models, and returns the id
     /// its reply must carry. The picker keeps the popup stack occupied, so input queued behind
     /// `/model` waits until a model is picked or the picker is cancelled, instead of leaving for
@@ -556,6 +582,14 @@ impl ChatWidget {
         // invalidates this lookup.
         self.model_popup_request_id = Some(request_id);
         self.model_catalog_error = None;
+        if let Some(models) = self.cached_picker_models(provider_id) {
+            self.show_provider_model_rows(
+                provider_id.to_string(),
+                Ok(models),
+                Some("Refreshing models…".into()),
+            );
+            return request_id;
+        }
         self.bottom_pane.show_selection_view(SelectionViewParams {
             view_id: Some(ELPIS_PROVIDER_LOADING_VIEW_ID),
             title: Some("Choose a mind".to_string()),
@@ -586,10 +620,27 @@ impl ChatWidget {
             return;
         }
         self.model_popup_request_id = None;
-        if self
+        if let Ok(models) = &result {
+            self.provider_picker_cache
+                .insert(provider_id.clone(), models.clone());
+        }
+        let loading = self
             .bottom_pane
-            .dismiss_active_view_if_id(ELPIS_PROVIDER_LOADING_VIEW_ID)
+            .dismiss_active_view_if_id(ELPIS_PROVIDER_LOADING_VIEW_ID);
+        if !loading && self.bottom_pane.active_view_id() != Some(ELPIS_PROVIDER_MODELS_VIEW_ID) {
+            return;
+        }
+        if let Err(error) = &result
+            && let Some(models) = self.cached_picker_models(&provider_id)
         {
+            self.show_provider_model_rows(
+                provider_id,
+                Ok(models),
+                Some(format!(
+                    "Refresh failed: {error}. Showing last known models."
+                )),
+            );
+        } else {
             self.open_elpis_provider_models(provider_id, result);
         }
     }
@@ -602,10 +653,25 @@ impl ChatWidget {
         provider_id: String,
         result: Result<Vec<ModelPreset>, String>,
     ) {
+        self.show_provider_model_rows(provider_id, result, None);
+    }
+
+    fn show_provider_model_rows(
+        &mut self,
+        provider_id: String,
+        result: Result<Vec<ModelPreset>, String>,
+        notice: Option<String>,
+    ) {
         let is_active = provider_id == self.config.model_provider_id;
         let current_model = self.current_model().to_string();
         let bridged = bridged_provider(&provider_id);
-        let catalog = self.model_catalog.try_list_models().unwrap_or_default();
+        let catalog = match &result {
+            Ok(models) if !models.is_empty() => models.clone(),
+            _ if self.picker_can_use_startup_catalog => {
+                self.model_catalog.try_list_models().unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
         let bridged_rows: Vec<SelectionItem> = bridged
             .map(|bridged| bridged.presets(&catalog))
             .unwrap_or_default()
@@ -696,6 +762,28 @@ impl ChatWidget {
         let first_model = elpis_rows.len();
         items.splice(0..0, bridged_rows);
         items.splice(0..0, elpis_rows.into_iter().map(|(_, item)| item));
+        let refresh_failed = failed
+            || notice
+                .as_deref()
+                .is_some_and(|text| text.starts_with("Refresh failed:"));
+        if refresh_failed {
+            let provider = provider_id.clone();
+            items.push(SelectionItem {
+                name: "Retry refresh".into(),
+                search_value: Some("Retry refresh".into()),
+                actions: vec![Box::new(move |tx| {
+                    send(
+                        tx,
+                        ElpisProviderEvent::Browse {
+                            provider_id: provider.clone(),
+                        },
+                    )
+                })],
+                dismiss_on_select: true,
+                ..Default::default()
+            });
+        }
+        let subtitle = notice.unwrap_or(subtitle);
         let mut header = vec![
             Line::from("Choose a mind".bold()),
             Line::from(if failed {
@@ -711,7 +799,7 @@ impl ChatWidget {
             .iter()
             .position(|item| item.is_current)
             .or((items.len() > first_model).then_some(first_model));
-        self.bottom_pane.show_selection_view(SelectionViewParams {
+        let params = SelectionViewParams {
             view_id: Some(ELPIS_PROVIDER_MODELS_VIEW_ID),
             items,
             header: Box::new(Paragraph::new(header).wrap(Wrap { trim: false })),
@@ -719,7 +807,13 @@ impl ChatWidget {
             search_placeholder: Some("Search models".to_string()),
             initial_selected_idx,
             ..SelectionViewParams::picker()
-        });
+        };
+        if self.bottom_pane.active_view_id() == Some(ELPIS_PROVIDER_MODELS_VIEW_ID) {
+            self.bottom_pane
+                .refresh_selection_preserving_row(ELPIS_PROVIDER_MODELS_VIEW_ID, params);
+        } else {
+            self.bottom_pane.show_selection_view(params);
+        }
     }
 
     /// Ask for a provider's key in the terminal, shown as bullets while it is typed.

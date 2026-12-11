@@ -1297,6 +1297,11 @@ impl BottomPaneView for ListSelectionView {
         self.view_id
     }
 
+    fn selected_row_label(&self) -> Option<&str> {
+        let item = self.active_items().get(self.selected_actual_idx()?)?;
+        Some(item.search_value.as_deref().unwrap_or(&item.name))
+    }
+
     fn selected_index(&self) -> Option<usize> {
         self.selected_actual_idx()
     }

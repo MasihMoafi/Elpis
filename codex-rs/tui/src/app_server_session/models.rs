@@ -46,6 +46,15 @@ pub(crate) async fn list_live_models(
         .map_err(|err| err.to_string())
 }
 
+/// Bound the interactive wait independently of the provider's transport retries.
+pub(crate) async fn picker_deadline<T>(
+    request: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::time::timeout(std::time::Duration::from_secs(8), request)
+        .await
+        .map_err(|_| "provider did not respond in 8 seconds".to_string())?
+}
+
 impl AppServerSession {
     pub(crate) fn set_available_models(&mut self, models: Vec<ModelPreset>) {
         if let Some(default) = models
@@ -78,7 +87,8 @@ impl AppServerSession {
     ) {
         let request_handle = self.request_handle();
         tokio::spawn(async move {
-            let result = list_live_models(request_handle, request_id, model_provider).await;
+            let result =
+                picker_deadline(list_live_models(request_handle, request_id, model_provider)).await;
             app_event_tx.send(AppEvent::Elpis(ElpisAppEvent::Provider(
                 ElpisProviderEvent::ModelsLoaded {
                     provider_id,
