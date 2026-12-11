@@ -168,6 +168,7 @@ function createBrowserImpl({
   });
   function place() {
     if (disposed || host.isDestroyed()) return;
+    if (presented && visible && !obscured) active()?.resume?.();
     const size = host.getContentBounds();
     const rectangle = bounds ? nativeBounds(bounds, host.webContents.getZoomFactor(), size) : null;
     for (const tab of tabs.values()) {
@@ -226,7 +227,7 @@ function createBrowserImpl({
   // An agent's tab opens behind the person's tab; it is shown only when he has none.
   function open(
     url = "about:blank",
-    { focus = false, after = null, id = null, restoring = null, agent: owned = false }: OpenOptions = {},
+    { focus = false, after = null, id = null, restoring = null, deferred = false, agent: owned = false }: OpenOptions = {},
   ) {
     const target = browserUrl(url, origin);
     if (tabs.size >= 20) throw Error("Close a browser tab before opening another (20 tab limit).");
@@ -245,29 +246,31 @@ function createBrowserImpl({
     // Electron needs a renderer for the identity override, but can restore history only before its first load.
     // Restore onto a temporary blank entry, set the identity, then select the saved entry and remove the temporary one.
     let initializing = true;
-    const initial = restoring
-      ? wc.navigationHistory.restore({
-          entries: [...restoring.entries, { url: "about:blank", title: "New tab" }],
-          index: restoring.entries.length,
+    function initialize() {
+      const initial = restoring
+        ? wc.navigationHistory.restore({
+            entries: [...restoring.entries, { url: "about:blank", title: "New tab" }],
+            index: restoring.entries.length,
+          })
+        : wc.loadURL("about:blank");
+      tab.identityReady = initial
+        .then(() => {
+          initializing = false;
+          if (!disposed && tabs.has(tab.id) && !wc.isDestroyed()) return presentPageAsChrome(wc);
         })
-      : wc.loadURL("about:blank");
-    tab.identityReady = initial
-      .then(() => {
-        initializing = false;
-        if (!disposed && tabs.has(tab.id) && !wc.isDestroyed()) return presentPageAsChrome(wc);
-      })
-      .catch((error: unknown) => {
-        initializing = false;
-        const aborted =
-          error instanceof Error &&
-          (("code" in error && error.code === "ERR_ABORTED") || ("errno" in error && error.errno === -3));
-        if (!disposed && tabs.has(tab.id) && !wc.isDestroyed() && !aborted) {
-          tab.loading = false;
-          tab.error = "The browser could not initialize this tab.";
-          emit();
-        }
-        throw error;
-      });
+        .catch((error: unknown) => {
+          initializing = false;
+          const aborted =
+            error instanceof Error &&
+            (("code" in error && error.code === "ERR_ABORTED") || ("errno" in error && error.errno === -3));
+          if (!disposed && tabs.has(tab.id) && !wc.isDestroyed() && !aborted) {
+            tab.loading = false;
+            tab.error = "The browser could not initialize this tab.";
+            emit();
+          }
+          throw error;
+        });
+    }
     agent.observe(tab);
     wireTab(
       ctx,
@@ -276,6 +279,23 @@ function createBrowserImpl({
       (params, page) => pageMenu(ctx, comments, page, params),
       (event, input, page) => keyboard(ctx, event, input, page),
     );
+    if (deferred) {
+      // Restore labels and history first. No remote page or identity setup until use.
+      tab.url = target;
+      tab.resume = () => {
+        delete tab.resume;
+        initialize();
+        if (restoring) {
+          tab.identityReady = tab.identityReady.then(() => {
+            if (!disposed && tabs.has(tab.id) && !wc.isDestroyed() && !tab.navigation)
+              wc.navigationHistory.goToIndex(restoring.index);
+          });
+          void tab.identityReady.catch(() => {});
+        } else navigate(tab, target);
+      };
+      return tab.id;
+    }
+    initialize();
     if (!tab.agent) select(tab.id, focus);
     else if (active()) place();
     else select(tab.id, null);
@@ -332,6 +352,10 @@ function createBrowserImpl({
       if (!current) throw Error("Open a browser tab first.");
       return current;
     };
+    if (tab?.resume && ["back", "forward", "reload", "hardReload", "navigate"].includes(input.action)) {
+      tab.resume();
+      await tab.identityReady;
+    }
     const annotated = comments.command(input, need, current);
     if (annotated !== undefined) return annotated ? { ...snapshot(), result: annotated.result } : snapshot();
     switch (input.action) {

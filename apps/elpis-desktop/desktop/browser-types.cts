@@ -23,6 +23,7 @@ export type Tab = {
   failure: ReturnType<typeof import("./browser-policy.cts").loadFailure> | null;
   view: View;
   identityReady: Promise<void>;
+  resume?: () => void;
   navigation: number;
   pendingHistory: RestoreHistory | null;
   comments: Comment[];
@@ -95,5 +96,6 @@ export type OpenOptions = {
   after?: string | null;
   id?: string | null;
   restoring?: RestoreHistory | null;
+  deferred?: boolean;
   agent?: boolean;
 };

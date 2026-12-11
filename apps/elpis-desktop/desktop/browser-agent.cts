@@ -25,6 +25,7 @@ type AgentTab = {
   error?: string | null;
   view: WebContentsView;
   identityReady?: Promise<void>;
+  resume?: () => void;
   navigation?: number;
 };
 type Log = { level: unknown; message: string; line: unknown; source: string };
@@ -148,6 +149,7 @@ function createBrowserAgentImpl({
       throw Error(
         "This is the person’s tab: you may read it, not navigate it or send it input. Open your own tab with browser_open.",
       );
+    tab.resume?.();
     if (tab.identityReady) {
       await tab.identityReady;
       guard(generation);

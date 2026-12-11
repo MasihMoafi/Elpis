@@ -28,7 +28,7 @@ async function restoreTabsImpl(
   setVisible: (shown: boolean) => void,
 ) {
   if (!saved || !Array.isArray(saved.tabs)) return;
-  const preparations: Promise<void>[] = [];
+  let first: string | undefined;
   for (const item of saved.tabs.slice(0, 20)) {
     try {
       const history =
@@ -40,34 +40,23 @@ async function restoreTabsImpl(
           ? item.history.map(entry => ({ ...entry, url: browserUrl(entry.url, ctx.origin) }))
           : null;
       const pending = history ? { entries: history, index: item.historyIndex } : null;
-      const id = ctx.open(item.url, { id: item.id, restoring: pending, agent: item.agent === true }),
+      const id = ctx.open(item.url, { id: item.id, restoring: pending, deferred: true, agent: item.agent === true }),
         tab = ctx.tabs.get(id)!,
         wc = tab.view.webContents;
       if (typeof item.title === "string") tab.title = item.title.slice(0, 200);
       if (typeof item.customTitle === "string") tab.customTitle = item.customTitle.trim().slice(0, 200) || null;
       if (item.muted === true) wc.setAudioMuted(true);
       if (Number.isFinite(item.zoom) && item.zoom >= 0.25 && item.zoom <= 5) wc.setZoomFactor(item.zoom);
-      // Start the saved entry after identity setup; do not wait for the remote site to switch chats.
-      if (pending) {
-        preparations.push(
-          tab.identityReady
-            .then(() => {
-              if (!ctx.disposed() && ctx.tabs.has(id) && !wc.isDestroyed() && tab.navigation === 0) {
-                wc.navigationHistory.goToIndex(pending.index);
-              }
-            })
-            .catch(() => {}),
-        );
-      }
+      first ??= id;
     } catch {
       /* An unavailable or previously blocked address must not expose another session. */
     }
   }
-  if (ctx.tabs.has(saved.activeId)) setActive(saved.activeId);
+  if (first) setActive(ctx.tabs.has(saved.activeId) ? saved.activeId : first);
   setVisible(saved.visible === true && ctx.tabs.size > 0);
   ctx.place();
   ctx.emit();
-  await Promise.all(preparations);
+  await ctx.active()?.identityReady.catch(() => {});
 }
 export declare const savedBrowser: typeof savedBrowserImpl;
 export declare const restoreTabs: typeof restoreTabsImpl;
