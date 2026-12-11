@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
+import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Button } from "@/components/ui/button";
 import { PruneActions, SmartPruneOutput, dismissPrune } from "@/components/smart-prune";
 import { api } from "@/lib/api";
@@ -75,8 +76,13 @@ export function SmartPruneLog() {
       onKeyDown={event => selected && dismissPrune(event, closeDetail)}>
       {selected && <PruneActions label="Back to prune history" close={closeDetail} report={current ? {
         title: current.chatTitle || "Pruning report",
-        summary: [current.timestamp, current.model, current.estimatedSavedTokens === null ? "Savings unavailable" : count(current.estimatedSavedTokens) + " estimated tokens saved", current.note].filter(Boolean).join(" · "),
-        tools: current.items.map(item => ({ title: item.description || item.callId, summary: [item.decision, item.kept && "Kept: " + item.kept].filter(Boolean).join(" · "), original: item.original, compact: item.compact, diff: item.diff })),
+        summary: [current.timestamp, current.model,
+          current.estimatedSavedTokens === null ? "Savings unavailable" : count(current.estimatedSavedTokens) + " estimated tokens saved",
+          current.note].filter(Boolean).join(" · "),
+        tools: current.items.map(item => ({
+          title: item.description || item.callId, summary: [item.decision, item.kept && "Kept: " + item.kept].filter(Boolean).join(" · "),
+          original: item.original, compact: item.compact, diff: item.diff,
+        })),
       } : null} />}
       <div className="mb-4 flex items-center gap-2">
         {!selected && (
@@ -91,14 +97,14 @@ export function SmartPruneLog() {
               <p>{current.timestamp} · {current.model} · {current.reasoningEffort}{current.turnNumber !== null ? ` · Turn ${current.turnNumber}` : ""}</p>
               <Tokens record={current} />
               {current.note && <p className="text-muted-foreground">{current.note}</p>}
-              {current.items.map(item => <section key={item.callId} className="space-y-2 border-t border-border pt-4" aria-label={item.description || item.callId}>
-                <h3 className="font-medium">{item.description || item.callId}</h3>
+              {current.items.map((item, index) => <Disclosure key={item.callId} open={index === 0} className="space-y-2 border-t border-border pt-4">
+                <DisclosureSummary>{item.description || item.callId}</DisclosureSummary>
                 <p className="text-xs text-muted-foreground">{item.decision}{item.kept ? ` · Kept: ${item.kept}` : ""}</p>
                 {current.estimatedSavedTokens !== null && <p className="text-xs text-muted-foreground">
                   {count(item.estimatedSourceTokens)} → {count(item.estimatedAdmittedTokens)} estimated tokens
                 </p>}
                 <SmartPruneOutput original={item.original} compact={item.compact} diff={item.diff} unavailable={current.estimatedSavedTokens === null} />
-              </section>)}
+              </Disclosure>)}
               {!current.items.length && <p>No tool-output comparison was recorded for this attempt.</p>}
             </div>
       ) : (

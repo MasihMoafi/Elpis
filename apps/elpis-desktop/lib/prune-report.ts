@@ -11,10 +11,20 @@ export function pruneReportHtml(report: PruneReport): string {
   const tools = report.tools.map(tool => {
     const lines = parseDiff(tool.diff ?? "").filter(line => line.kind === "add" || line.kind === "del" || line.kind === "ctx");
     const changes = lines.map(line => `<span class="${line.kind}">${line.kind === "del" ? "−" : "+"} ${escape(line.text)}</span>`).join("\n");
-    return `<section><h2>${escape(tool.title)}</h2><p>${escape(tool.summary)}</p>${changes ? `<details><summary>What changed</summary><p>− removed · + admitted or retained</p><pre>${changes}</pre></details>` : ""}${fold("Original output", tool.original)}${tool.compact === null ? "" : fold("Admitted output", tool.compact)}</section>`;
+    const comparison = changes
+      ? `<details><summary>What changed</summary><p>− removed · + admitted or retained</p><pre>${changes}</pre></details>`
+      : "";
+    const admitted = tool.compact === null ? "" : fold("Admitted output", tool.compact);
+    return `<section><h2>${escape(tool.title)}</h2><p>${escape(tool.summary)}</p>${comparison}${fold("Original output", tool.original)}${admitted}</section>`;
   }).join("");
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(report.title)} · Smart Prune</title><style>
-:root{font:100%/1.55 system-ui;color-scheme:light dark}body{margin:auto;max-width:58rem;padding:2rem 1rem;overflow-wrap:anywhere}section{border-top:1px solid GrayText;margin-top:1.5rem}summary{cursor:pointer;font-weight:600;padding:.5rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#19232e;color:#f6f7fa;border-radius:.5rem;padding:1rem}.del{color:#ffaaa8}.add,.ctx{color:#9ce6b8}summary:focus-visible{outline:2px solid Highlight}
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escape(report.title)} · Smart Prune</title><style>
+:root{font:100%/1.55 system-ui;color-scheme:light dark}
+body{margin:auto;max-width:58rem;padding:2rem 1rem;overflow-wrap:anywhere}
+section{border-top:1px solid GrayText;margin-top:1.5rem}
+summary{cursor:pointer;font-weight:600;padding:.5rem 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#19232e;color:#f6f7fa;border-radius:.5rem;padding:1rem}
+.del{color:#ffaaa8}.add,.ctx{color:#9ce6b8}summary:focus-visible{outline:2px solid Highlight}
 </style><main><p>Elpis · Smart Prune</p><h1>${escape(report.title)}</h1><p>${escape(report.summary)}</p>${tools}</main></html>`;
 }
 

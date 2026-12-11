@@ -418,9 +418,10 @@ export function PromptRail({
           style={{ top: hovered.top }}
         >
           <div className="prompt-preview-heading">
-            <button type="button" data-preview-text className="prompt-preview-title truncate text-left font-medium hover:underline" onClick={() => select(preview)}>
+            <Button type="button" variant="ghost" size="content" data-preview-text
+              className="prompt-preview-title block truncate text-left font-medium hover:underline" onClick={() => select(preview)}>
               {firstLine(preview.text)}
-            </button>
+            </Button>
             <button
               type="button"
               className="prompt-bookmark btn btn-ghost btn-square btn-xs"
