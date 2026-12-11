@@ -61,6 +61,7 @@ jobs:
           node scripts/js-guard.mts
           node scripts/emit-compat-js.mts --check
           node --test scripts/js-guard.test.mts
+          node --test scripts/npm-audit.test.mts
       - name: Website and README page
         run: node --test website/tests/site.test.mts
   strict:
