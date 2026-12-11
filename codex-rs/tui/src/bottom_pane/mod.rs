@@ -321,6 +321,7 @@ pub(crate) struct BottomPane {
     /// when no status row exists, it renders as its own footer row.
     unified_exec_footer: UnifiedExecFooter,
     /// Preview of pending steers and queued drafts shown above the composer.
+    question_entry: crate::picker_pointer::PickerPointer<()>,
     pending_input_preview: PendingInputPreview,
     /// Inactive threads with pending approval requests.
     pending_thread_approvals: PendingThreadApprovals,
@@ -394,6 +395,7 @@ impl BottomPane {
             inline_banner: None,
             status_timer: crate::status_indicator_widget::StatusTimer::default(),
             unified_exec_footer: UnifiedExecFooter::new(),
+            question_entry: Default::default(),
             pending_input_preview: PendingInputPreview::new(),
             pending_thread_approvals: PendingThreadApprovals::new(),
             esc_backtrack_hint: false,
@@ -1827,6 +1829,21 @@ impl BottomPane {
         if self.warnings_active() {
             return false;
         }
+        if self.view_stack.is_empty()
+            && let Some(q) = self.questions.as_mut()
+        {
+            if q.expanded {
+                return q.handle_mouse_event(event);
+            }
+            if q.unanswered_count() > 0
+                && let Some(action) = self.question_entry.event(event)
+            {
+                if matches!(action, crate::picker_pointer::PointerAction::Activate(())) {
+                    q.set_expanded(true);
+                }
+                return true;
+            }
+        }
         let Some(view) = self.view_stack.last_mut() else {
             return false;
         };
@@ -2382,7 +2399,10 @@ impl BottomPane {
             if let Some(summary) = question_summary {
                 flex.push(
                     /*flex*/ 0,
-                    RenderableItem::Owned(Box::new(Paragraph::new(summary))),
+                    RenderableItem::Owned(Box::new(questions::QuestionEntry {
+                        lines: summary,
+                        hits: &self.question_entry,
+                    })),
                 );
             }
             let mut flex2 = FlexRenderable::new();

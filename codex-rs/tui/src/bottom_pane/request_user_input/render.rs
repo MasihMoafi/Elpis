@@ -247,6 +247,7 @@ impl RequestUserInputOverlay {
     }
 
     pub(super) fn render_ui_at(&self, area: Rect, buf: &mut Buffer, now: Instant) {
+        self.pointer.rows.borrow_mut().clear();
         if area.width == 0 || area.height == 0 {
             return;
         }
@@ -305,6 +306,12 @@ impl RequestUserInputOverlay {
                     &options_state,
                     option_rows.len().max(1),
                     "No options",
+                    |rect, i| {
+                        self.pointer
+                            .rows
+                            .borrow_mut()
+                            .push((rect, (self.request.item_id.clone(), self.current_idx, i)))
+                    },
                 );
             }
         }
@@ -415,6 +422,7 @@ pub(in crate::bottom_pane) fn render_rows_bottom_aligned(
     state: &ScrollState,
     max_results: usize,
     empty_message: &str,
+    mut hit: impl FnMut(Rect, usize),
 ) {
     if area.width == 0 || area.height == 0 {
         return;
@@ -427,17 +435,26 @@ pub(in crate::bottom_pane) fn render_rows_bottom_aligned(
             scratch[(x, y)] = buf[(area.x + x, area.y + y)].clone();
         }
     }
-    let rendered_height = render_rows(
+    let mut hits = Vec::new();
+    let rendered_height = crate::bottom_pane::selection_popup_common::render_wrapped_with_hits(
         scratch_area,
         &mut scratch,
         rows,
         state,
         max_results,
         empty_message,
-    );
+        Default::default(),
+        |rect, i| hits.push((rect, i)),
+    )
+    .lines;
 
     let visible_height = rendered_height.min(area.height);
     let y_offset = area.height.saturating_sub(visible_height);
+    for (mut rect, i) in hits {
+        rect.x += area.x;
+        rect.y += area.y + y_offset;
+        hit(rect, i);
+    }
     for y in 0..visible_height {
         for x in 0..area.width {
             buf[(area.x + x, area.y + y_offset + y)] = scratch[(x, y)].clone();

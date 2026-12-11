@@ -635,3 +635,36 @@ fn oversized_question_ids_keep_questions_answerable_without_echoing_the_id() {
     };
     assert_eq!(reply, "> Question\n\nAnswer");
 }
+
+#[test]
+fn selecting_other_with_a_click_opens_notes_without_sending_an_answer() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::buffer::Buffer;
+    let mut editor = editor();
+    editor.set_expanded(true);
+    editor.navigate(true);
+    let area = Rect::new(2, 2, 70, 16);
+    let mut buf = Buffer::empty(area);
+    editor.render(area, &mut buf);
+    let y = (area.y..area.bottom())
+        .find(|y| {
+            let row: String = (area.x..area.right())
+                .map(|x| buf[(x, *y)].symbol())
+                .collect();
+            row.contains("Other")
+        })
+        .unwrap();
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        assert!(editor.handle_mouse_event(MouseEvent {
+            kind,
+            column: area.x + 5,
+            row: y,
+            modifiers: KeyModifiers::NONE
+        }));
+    }
+    assert!(editor.other_selected());
+    assert!(editor.submission.is_none());
+}

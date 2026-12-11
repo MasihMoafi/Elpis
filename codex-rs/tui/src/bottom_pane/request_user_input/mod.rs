@@ -137,6 +137,7 @@ struct AnswerState {
 }
 
 pub(crate) struct RequestUserInputOverlay {
+    pointer: crate::picker_pointer::PickerPointer<(String, usize, usize)>,
     app_event_tx: AppEventSender,
     request: ToolRequestUserInputParams,
     // Queue of incoming requests to process after the current one.
@@ -207,6 +208,7 @@ impl RequestUserInputOverlay {
             composer,
             answers: Vec::new(),
             current_idx: 0,
+            pointer: Default::default(),
             focus: Focus::Options,
             done: false,
             pending_submission_draft: None,
@@ -1199,7 +1201,34 @@ impl BottomPaneView for RequestUserInputOverlay {
             && self.interrupt_turn_keys.is_pressed(key_event)
     }
 
+    fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        use crate::picker_pointer::PointerAction;
+        if self.confirm_unanswered.is_some() {
+            self.pointer.cancel();
+            return false;
+        }
+        match self.pointer.event(event) {
+            Some(PointerAction::Activate((id, question, index)))
+                if self.request.item_id == id
+                    && self.current_idx == question
+                    && index < self.options_len() =>
+            {
+                self.snooze_auto_resolution();
+                self.focus = Focus::Options;
+                if let Some(a) = self.current_answer_mut() {
+                    a.options_state.selected_idx = Some(index);
+                }
+                self.select_current_option(false);
+            }
+            Some(PointerAction::Up) => self.handle_key_event(KeyEvent::from(KeyCode::Up)),
+            Some(PointerAction::Down) => self.handle_key_event(KeyEvent::from(KeyCode::Down)),
+            Some(_) => {}
+            None => return false,
+        }
+        true
+    }
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        self.pointer.cancel();
         if key_event.kind == KeyEventKind::Release {
             return;
         }
