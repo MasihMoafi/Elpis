@@ -68,7 +68,7 @@ for (const colorScheme of ['light', 'dark']) test(`Traces opens first with the r
       ['Brief', 'what was asked'],
       ['Work', 'what is happening'],
       ['Result', 'what the worker claims'],
-      ['Check', 'what independent verification proves'],
+      ['Check', 'what independent verification confirms'],
     ]);
     const run = view.locator('.trace-run').first();
     await run.getByText('Export repair review', { exact: true }).waitFor();

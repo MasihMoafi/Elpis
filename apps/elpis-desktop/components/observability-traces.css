@@ -6,6 +6,7 @@
 .traces-step-help { display:flex; flex-wrap:wrap; gap:2px 10px; margin:0; color:var(--muted-foreground); font-size:var(--text-small); line-height:1.3; }
 .traces-step-help div { display:flex; gap:4px; min-width:0; }
 .traces-step-help dt { color:var(--subtle-foreground); font-weight:600; }
+.traces-step-help dt::after { content:":"; }
 .traces-step-help dd { margin:0; }
 .traces-loading { margin:0; color:var(--muted-foreground); font-size:var(--text-base); }
 .trace-runs, .trace-lanes, .trace-steps, .trace-evidence-list ul { margin:0; padding:0; list-style:none; }

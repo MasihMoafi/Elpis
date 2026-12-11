@@ -22,7 +22,7 @@ const STEP_HELP: [string, string][] = [
   ["Brief", "what was asked"],
   ["Work", "what is happening"],
   ["Result", "what the worker claims"],
-  ["Check", "what independent verification proves"],
+  ["Check", "what independent verification confirms"],
 ];
 const statusText = (status: string) => STATUS_TEXT[status] ?? "Working";
 const laneKind = (kind: string) => KIND_TEXT[kind] ?? kind;
