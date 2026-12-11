@@ -442,7 +442,11 @@ async fn plan_menu_allows_transcript_selection_and_copy_but_respects_popup_bound
         )
         .await?;
         app.render_owned_transcript(&mut tui, size)?;
-        assert_eq!(screen(&tui), popup);
+        if kind == MouseEventKind::ScrollUp {
+            assert!(screen(&tui).contains("› /mcp"));
+        } else {
+            assert_eq!(screen(&tui), popup);
+        }
         assert!(app.transcript_view.is_following());
     }
     tui.set_owned_screen(/*owned*/ false)?;

@@ -175,6 +175,17 @@ impl BottomPaneView for UserVerificationView {
             .with(crate::keymap::KeymapContext::List)
     }
 
+    fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        if !matches!(self.state, UserVerificationState::Prompt) {
+            return false;
+        }
+        let handled = self.list.handle_mouse_event(event);
+        if let Some(idx) = self.list.take_last_selected_index() {
+            self.apply_selection(idx);
+        }
+        handled
+    }
+
     fn handle_key_event(&mut self, key_event: KeyEvent) {
         if self.try_handle_shortcut(&key_event) {
             return;

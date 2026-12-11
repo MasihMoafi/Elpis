@@ -44,30 +44,28 @@ pub(super) fn render_rows(
     max_results: usize,
     empty_message: &str,
 ) -> u16 {
-    let body = area.inset(Insets::vh(u16::from(area.height >= 3), /*h*/ 0));
-    let rendered = rows::render_rows_with_col_width_mode(
-        body,
+    render_rows_with_hits(
+        area,
         buf,
         rows,
         state,
         max_results,
         empty_message,
-        COLUMNS,
-    );
-    picker_style::render_scroll_indicators(area, buf, rendered);
-    rendered.lines.saturating_add(/*rhs*/ 2).min(area.height)
+        |_, _| {},
+    )
 }
 
-pub(super) fn render_rows_single_line(
+pub(super) fn render_rows_with_hits(
     area: Rect,
     buf: &mut Buffer,
     rows: &[GenericDisplayRow],
     state: &ScrollState,
     max_results: usize,
     empty_message: &str,
+    hit: impl FnMut(Rect, usize),
 ) -> u16 {
     let body = area.inset(Insets::vh(u16::from(area.height >= 3), /*h*/ 0));
-    let rendered = rows::render_rows_single_line_with_col_width_mode(
+    let rendered = rows::render_wrapped_with_hits(
         body,
         buf,
         rows,
@@ -75,6 +73,31 @@ pub(super) fn render_rows_single_line(
         max_results,
         empty_message,
         COLUMNS,
+        hit,
+    );
+    picker_style::render_scroll_indicators(area, buf, rendered);
+    rendered.lines.saturating_add(/*rhs*/ 2).min(area.height)
+}
+
+pub(super) fn render_rows_single_line_with_hits(
+    area: Rect,
+    buf: &mut Buffer,
+    rows: &[GenericDisplayRow],
+    state: &ScrollState,
+    max_results: usize,
+    empty_message: &str,
+    hit: impl FnMut(Rect, usize),
+) -> u16 {
+    let body = area.inset(Insets::vh(u16::from(area.height >= 3), /*h*/ 0));
+    let rendered = rows::render_single_with_hits(
+        body,
+        buf,
+        rows,
+        state,
+        max_results,
+        empty_message,
+        COLUMNS,
+        hit,
     );
     picker_style::render_scroll_indicators(area, buf, rendered);
     rendered.lines.saturating_add(/*rhs*/ 2).min(area.height)

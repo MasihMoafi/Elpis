@@ -39,7 +39,7 @@ use crate::style::user_message_style;
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
 use super::picker_rows::measure_rows_height;
-use super::picker_rows::render_rows;
+use super::picker_rows::render_rows_with_hits;
 use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
 use super::selection_popup_common::GenericDisplayRow;
@@ -61,6 +61,7 @@ pub(crate) struct ExperimentalFeaturesView {
     discovery_status: String,
     thread_id: ThreadId,
     write_rx: Option<oneshot::Receiver<Result<FeatureWriteResult, String>>>,
+    pointer: crate::picker_pointer::PickerPointer<String>,
     state: ScrollState,
     complete: bool,
     app_event_tx: AppEventSender,
@@ -90,6 +91,7 @@ impl ExperimentalFeaturesView {
             unconfirmed: Vec::new(),
             initial_enabled: features.iter().map(|item| item.enabled).collect(),
             features,
+            pointer: Default::default(),
             state: ScrollState::new(),
             complete: false,
             app_event_tx,
@@ -374,7 +376,25 @@ impl BottomPaneView for ExperimentalFeaturesView {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
 
+    fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        use crate::picker_pointer::PointerAction;
+        match self.pointer.event(event) {
+            Some(PointerAction::Activate(key)) => {
+                if let Some(idx) = self.features.iter().position(|item| item.key == key) {
+                    self.state.selected_idx = Some(idx);
+                    self.toggle_selected();
+                }
+            }
+            Some(PointerAction::Up) => self.move_up(),
+            Some(PointerAction::Down) => self.move_down(),
+            Some(PointerAction::Handled) => {}
+            None => return false,
+        }
+        true
+    }
+
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        self.pointer.cancel();
         match key_event {
             _ if self.keymap.move_up.is_pressed(key_event) => self.move_up(),
             _ if self.keymap.move_down.is_pressed(key_event) => self.move_down(),
@@ -416,6 +436,7 @@ impl BottomPaneView for ExperimentalFeaturesView {
 
 impl Renderable for ExperimentalFeaturesView {
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.rows.borrow_mut().clear();
         if area.height == 0 || area.width == 0 {
             return;
         }
@@ -446,13 +467,19 @@ impl Renderable for ExperimentalFeaturesView {
         header.render(header_area, buf);
 
         if render_area.height > 0 && (!rows.is_empty() || self.catalog_rx.is_none()) {
-            render_rows(
+            render_rows_with_hits(
                 render_area,
                 buf,
                 &rows,
                 &self.state,
                 MAX_POPUP_ROWS,
                 "  No experimental features available for now",
+                |rect, i| {
+                    self.pointer
+                        .rows
+                        .borrow_mut()
+                        .push((rect, self.features[i].key.clone()))
+                },
             );
         }
 

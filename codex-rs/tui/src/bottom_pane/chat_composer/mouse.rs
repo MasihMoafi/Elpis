@@ -70,11 +70,14 @@ impl ChatComposer {
         self.draft.textarea.end_mouse_drag();
     }
 
-    pub(crate) fn command_popup_mouse(&mut self, event: MouseEvent) -> Option<bool> {
-        if let super::ActivePopup::Command(popup) = &mut self.popups.active {
-            popup.mouse(event)
-        } else {
-            None
+    pub(crate) fn suggestion_popup_mouse(&mut self, event: MouseEvent) -> Option<bool> {
+        use super::ActivePopup;
+        match &mut self.popups.active {
+            ActivePopup::Command(p) => p.mouse(event),
+            ActivePopup::File(p) => p.mouse(event),
+            ActivePopup::Skill(p) => p.mouse(event),
+            ActivePopup::MentionV2(p) => p.mouse(event),
+            ActivePopup::None => None,
         }
     }
     pub(crate) fn prepare_mouse(&mut self, event: MouseEvent) -> bool {
