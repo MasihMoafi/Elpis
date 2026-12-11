@@ -1,0 +1,54 @@
+name: Desktop title bar mouse verification
+on:
+  push:
+    branches: ['check/desktop-titlebar-native']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-click:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: e544511be4c4688fd76760f3f201724752556bff
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.1.0'
+          cache: npm
+          cache-dependency-path: apps/elpis-desktop/package-lock.json
+      - name: Install test dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node bridge/build-resources.mts
+          node node_modules/electron/install.js
+          npm install --prefix "$RUNNER_TEMP/desktop-test" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          sudo apt-get install -y --no-install-recommends xdotool xvfb dbus-x11 || { sudo apt-get update && sudo apt-get install -y --no-install-recommends xdotool xvfb dbus-x11; }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: renderer-unverified
+          run-id: 48796079752
+          github-token: ${{ github.token }}
+          path: apps/elpis-desktop/out
+      - name: Click the real update button and verify the restarted app
+        env:
+          APP_UPDATE_PRIVATE_SESSION: '1'
+          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/desktop-test/node_modules/playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          APP_UPDATE_EVIDENCE_DIR: ${{ runner.temp }}/update-evidence
+        run: |
+          test "$(cat out/.commit)" = "$(git rev-parse HEAD)"
+          mkdir -p "$HOME/.cache/elpis-tests"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' node --test --test-name-pattern='installed update restarts real main' tests/app-update-native.test.cts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: titlebar-click-proof
+          path: ${{ runner.temp }}/update-evidence
+          retention-days: 5
+          if-no-files-found: ignore
