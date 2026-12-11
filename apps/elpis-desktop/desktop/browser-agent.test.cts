@@ -92,6 +92,7 @@ function fixture() {
     origin: "http://127.0.0.1:4000",
     emit() {},
     prepare() {},
+    capture: async tab => tab.view.webContents.capturePage(),
   });
   return { agent, tabs, inputs, scripts, user: (url: string) => open(url), selected: () => selected };
 }

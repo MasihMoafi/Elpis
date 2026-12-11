@@ -7,7 +7,9 @@ process.on('unhandledRejection', error => { console.error(error); app.exit(1); }
 const { createSessionWindows, sessionWindowMenu } = require('../desktop/session-windows.cts');
 const { createStateStore } = require('../desktop/state.cts');
 const { startQuickEntry } = require('../desktop/quick-entry.cts');
+const { allowHiddenBrowserInput } = require('../desktop/main-profile.cts');
 app.setPath('userData', process.env.SESSION_WINDOW_PROFILE);
+allowHiddenBrowserInput(app.commandLine);
 app.commandLine.appendSwitch('disable-gpu');
 app.whenReady().then(async () => {
   const store = createStateStore(path.join(app.getPath('userData'), 'workspace.json'));

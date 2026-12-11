@@ -31,7 +31,6 @@ function createBrowserImpl({
   sessionId,
   onChange,
   presented = true,
-  parkingHost,
 }: Options) {
   const tabs = new Map<string, Tab>();
   let activeId: string | null = null,
@@ -42,15 +41,6 @@ function createBrowserImpl({
     fullView = 0,
     disposed = false,
     presentation = 0;
-  const parents = new WeakMap<object, import("electron").BrowserWindow>();
-  const parentOf = (view: object) => parents.get(view) || host;
-  const moveView = (view: import("electron").WebContentsView, nextHost: import("electron").BrowserWindow) => {
-    const current = parentOf(view);
-    if (current === nextHost) return;
-    if (!current.isDestroyed()) current.contentView.removeChildView(view);
-    nextHost.contentView.addChildView(view);
-    parents.set(view, nextHost);
-  };
   const browserSession = session.fromPartition("persist:elpis-browser");
   browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   browserSession.setPermissionCheckHandler(() => false);
@@ -130,11 +120,48 @@ function createBrowserImpl({
     select,
   };
   const comments = createComments(ctx);
+  const liveCaptures = new Set<string>();
+  const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const captureBounds = (size: Rectangle, width: number, height: number): Rectangle => ({
+    x: size.width - 1,
+    y: size.height - 1,
+    width,
+    height,
+  });
+  async function captureTab(tab: { id: string; view: Tab["view"] }) {
+    const wc = tab.view.webContents;
+    if (presented && visible && !obscured && tab.id === activeId && tab.view.getVisible()) return wc.capturePage();
+    if (disposed || host.isDestroyed() || wc.isDestroyed()) throw Error("This browser tab is closed.");
+    const previous = tab.view.getBounds(),
+      size = host.getContentBounds(),
+      width = previous.width || size.width,
+      height = previous.height || size.height;
+    if (!size.width || !size.height || !width || !height) throw Error("The browser window is not ready.");
+    liveCaptures.add(tab.id);
+    try {
+      tab.view.setBounds(captureBounds(size, width, height));
+      tab.view.setVisible(true);
+      await Promise.race([
+        wc
+          .executeJavaScript(
+            "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))",
+          )
+          .catch(() => false),
+        wait(400),
+      ]);
+      return await wc.capturePage();
+    } finally {
+      tab.view.setBounds(previous);
+      liveCaptures.delete(tab.id);
+      place();
+    }
+  }
   const agent = createBrowserAgent({
     tabs,
     open,
     origin,
     emit,
+    capture: captureTab,
     prepare(id: string) {
       if (comments.annotating() && id === activeId) comments.setAnnotating(false);
     },
@@ -144,18 +171,14 @@ function createBrowserImpl({
     const size = host.getContentBounds();
     const rectangle = bounds ? nativeBounds(bounds, host.webContents.getZoomFactor(), size) : null;
     for (const tab of tabs.values()) {
-      const show = presented && visible && !obscured && tab.id === activeId && !!rectangle;
-      let target = host;
-      if (!show && tab.agent && parkingHost) target = parkingHost();
-      moveView(tab.view, target);
-      if (target === host) {
-        if (show) tab.view.setBounds(rectangle);
-        tab.view.setVisible(show);
-      } else {
-        const parked = target.getContentBounds();
-        tab.view.setBounds({ x: 0, y: 0, width: parked.width, height: parked.height });
-        tab.view.setVisible(true);
+      if (liveCaptures.has(tab.id)) {
+        const capture = tab.view.getBounds();
+        tab.view.setBounds(captureBounds(size, capture.width, capture.height));
+        continue;
       }
+      const show = presented && visible && !obscured && tab.id === activeId && !!rectangle;
+      if (show) tab.view.setBounds(rectangle);
+      tab.view.setVisible(show);
     }
   }
   function focusInput() {
@@ -184,9 +207,8 @@ function createBrowserImpl({
     const order = [...tabs.keys()],
       index = order.indexOf(id as string);
     tabs.delete(id as string);
-    const parent = parentOf(tab.view);
-    if (!parent.isDestroyed()) parent.contentView.removeChildView(tab.view);
-    parents.delete(tab.view);
+    liveCaptures.delete(tab.id);
+    if (!host.isDestroyed()) host.contentView.removeChildView(tab.view);
     const webContents = tab.view.webContents;
     if (webContents && !webContents.isDestroyed()) webContents.close({ waitForBeforeUnload: false });
     if (activeId === id) {
@@ -210,7 +232,6 @@ function createBrowserImpl({
     if (tabs.size >= 20) throw Error("Close a browser tab before opening another (20 tab limit).");
     const tab = createTabView(ctx, WebContentsView, PRELOAD, { id, restoring, owned });
     const view = tab.view;
-    parents.set(view, host);
     tabs.set(tab.id, tab);
     if (after && tabs.has(after)) {
       const order = [...tabs.entries()].filter(([id]) => id !== tab.id),
@@ -491,10 +512,8 @@ function createBrowserImpl({
       if (nextHost !== host) {
         detach();
         for (const tab of tabs.values()) {
-          const parent = parentOf(tab.view);
-          if (!parent.isDestroyed()) parent.contentView.removeChildView(tab.view);
+          if (!host.isDestroyed()) host.contentView.removeChildView(tab.view);
           nextHost.contentView.addChildView(tab.view);
-          parents.set(tab.view, nextHost);
         }
         host = nextHost;
         attach();
@@ -527,10 +546,9 @@ function createBrowserImpl({
       ipcMain.removeListener("elpis:browser:layout", layout);
       ipcMain.removeListener("elpis:browser:page", comments.pageMessage);
       detach();
+      liveCaptures.clear();
       for (const tab of tabs.values()) {
-        const parent = parentOf(tab.view);
-        if (!parent.isDestroyed()) parent.contentView.removeChildView(tab.view);
-        parents.delete(tab.view);
+        if (!host.isDestroyed()) host.contentView.removeChildView(tab.view);
         if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false });
       }
       tabs.clear();

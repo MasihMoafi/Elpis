@@ -26,6 +26,7 @@ function createTabViewImpl(
       plugins: true,
       webviewTag: false,
       focusOnNavigation: owned !== true,
+      backgroundThrottling: owned !== true,
       // A launch with --remote-debugging-port=0 (Playwright, agent-driven instances) marks every page as automated (navigator.webdriver); sign-in pages refuse that.
       disableBlinkFeatures: "AutomationControlled",
     },
