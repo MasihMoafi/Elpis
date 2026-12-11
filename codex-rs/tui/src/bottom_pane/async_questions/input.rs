@@ -108,6 +108,17 @@ impl AsyncQuestions {
             &state,
             rows.len(),
             "",
+            |rect, i| {
+                self.pointer.rows.borrow_mut().push((
+                    rect,
+                    (
+                        self.state.pending[self.state.current_idx]
+                            .question_id
+                            .clone(),
+                        i,
+                    ),
+                ))
+            },
         );
         let margin = Rect::new(
             area.x,
@@ -152,7 +163,25 @@ impl BottomPaneView for AsyncQuestions {
         !self.handles_key_as_editing(key) && self.keymap.chat.interrupt_turn.is_pressed(key)
     }
 
+    fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        use crate::picker_pointer::PointerAction;
+        match self.pointer.event(event) {
+            Some(PointerAction::Activate((id, index)))
+                if self.expanded
+                    && self.current_answer().is_some_and(|a| a.question_id == id)
+                    && index < self.options_len() =>
+            {
+                self.select_option(index)
+            }
+            Some(PointerAction::Up) => self.handle_key_event(KeyEvent::from(KeyCode::Up)),
+            Some(PointerAction::Down) => self.handle_key_event(KeyEvent::from(KeyCode::Down)),
+            Some(_) => {}
+            None => return false,
+        }
+        true
+    }
     fn handle_key_event(&mut self, key: KeyEvent) {
+        self.pointer.cancel();
         if key.kind == KeyEventKind::Repeat && self.other_selector == Some(key.code) {
             return;
         }

@@ -65,6 +65,7 @@ pub(crate) enum QuestionSubmission {
 }
 
 pub(crate) struct AsyncQuestions {
+    pointer: crate::picker_pointer::PickerPointer<(String, usize)>,
     app_event_tx: AppEventSender,
     state: QuestionState,
     pub(crate) expanded: bool,
@@ -101,6 +102,7 @@ impl AsyncQuestions {
         composer.set_footer_hint_override(Some(Vec::new()));
         Self {
             app_event_tx,
+            pointer: Default::default(),
             state: QuestionState::default(),
             expanded: false,
             has_queued_messages: false,

@@ -91,3 +91,28 @@ impl BottomPane {
         Some(lines)
     }
 }
+
+/// The collapsed question remains a keyboard entry point and owns only its visible text.
+pub(super) struct QuestionEntry<'a> {
+    pub(super) lines: Vec<Line<'static>>,
+    pub(super) hits: &'a crate::picker_pointer::PickerPointer<()>,
+}
+impl Renderable for QuestionEntry<'_> {
+    fn desired_height(&self, _width: u16) -> u16 {
+        self.lines.len() as u16
+    }
+    fn render(&self, area: Rect, buf: &mut Buffer) {
+        let mut hits = self.hits.rows.borrow_mut();
+        hits.clear();
+        for (i, line) in self.lines.iter().take(usize::from(area.height)).enumerate() {
+            let rect = Rect::new(
+                area.x,
+                area.y + i as u16,
+                area.width.min(line.width() as u16),
+                1,
+            );
+            hits.push((rect, ()));
+            line.render(rect, buf);
+        }
+    }
+}
