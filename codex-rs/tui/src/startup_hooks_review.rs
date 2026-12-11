@@ -79,7 +79,11 @@ pub(crate) async fn maybe_run_startup_hooks_review(
         return Ok(StartupHooksReviewOutcome::Continue);
     }
 
-    run_startup_hooks_review_app(app_server, tui, config, entry).await
+    let previous = tui.overlay_input;
+    tui.set_overlay_input(crate::tui::OverlayInput::Picker)?;
+    let outcome = run_startup_hooks_review_app(app_server, tui, config, entry).await;
+    let restored = tui.set_overlay_input(previous);
+    outcome.and_then(|outcome| restored.map(|()| outcome))
 }
 
 async fn run_startup_hooks_review_app(
@@ -129,63 +133,67 @@ async fn run_startup_hooks_review_app(
                 if matches!(key_event.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
                     view.handle_key_event(key_event);
                 }
-                let Some(selection) = selected_choice(&mut view) else {
-                    draw_view(tui, &view)?;
+            }
+            TuiEvent::Mouse(mouse) => {
+                if !view.handle_mouse_event(mouse) {
                     continue;
-                };
-                match selection {
-                    StartupHooksReviewSelection::ReviewHooks => {
-                        return Ok(StartupHooksReviewOutcome::OpenHooksBrowser(entry));
-                    }
-                    StartupHooksReviewSelection::ContinueWithoutTrusting => {
-                        return Ok(StartupHooksReviewOutcome::Continue);
-                    }
-                    StartupHooksReviewSelection::TrustAllAndContinue => {
+                }
+            }
+            TuiEvent::Paste(_) | TuiEvent::FocusLost => continue,
+            TuiEvent::Draw | TuiEvent::Resume | TuiEvent::Resize(_) | TuiEvent::FocusGained => {
+                draw_view(tui, &view)?;
+                continue;
+            }
+        }
+        let Some(selection) = selected_choice(&mut view) else {
+            draw_view(tui, &view)?;
+            continue;
+        };
+        match selection {
+            StartupHooksReviewSelection::ReviewHooks => {
+                return Ok(StartupHooksReviewOutcome::OpenHooksBrowser(entry));
+            }
+            StartupHooksReviewSelection::ContinueWithoutTrusting => {
+                return Ok(StartupHooksReviewOutcome::Continue);
+            }
+            StartupHooksReviewSelection::TrustAllAndContinue => {
+                view = selection_view(
+                    &entry,
+                    trust_all_error.as_deref(),
+                    /*trusting_all*/ true,
+                    app_event_tx.clone(),
+                    &keymap,
+                );
+                draw_view(tui, &view)?;
+                let result = write_hook_trusts(
+                    app_server.request_handle(),
+                    entry
+                        .hooks
+                        .iter()
+                        .filter(|hook| hook_needs_review(hook))
+                        .map(|hook| HookTrustUpdate {
+                            key: hook.key.clone(),
+                            current_hash: hook.current_hash.clone(),
+                        })
+                        .collect(),
+                )
+                .await
+                .map(|_| ())
+                .map_err(|err| format!("Failed to trust hooks: {}", format_config_error(&err)));
+                match result {
+                    Ok(()) => return Ok(StartupHooksReviewOutcome::Continue),
+                    Err(err) => {
+                        trust_all_error = Some(err);
                         view = selection_view(
                             &entry,
                             trust_all_error.as_deref(),
-                            /*trusting_all*/ true,
+                            /*trusting_all*/ false,
                             app_event_tx.clone(),
                             &keymap,
                         );
                         draw_view(tui, &view)?;
-                        let result = write_hook_trusts(
-                            app_server.request_handle(),
-                            entry
-                                .hooks
-                                .iter()
-                                .filter(|hook| hook_needs_review(hook))
-                                .map(|hook| HookTrustUpdate {
-                                    key: hook.key.clone(),
-                                    current_hash: hook.current_hash.clone(),
-                                })
-                                .collect(),
-                        )
-                        .await
-                        .map(|_| ())
-                        .map_err(|err| {
-                            format!("Failed to trust hooks: {}", format_config_error(&err))
-                        });
-                        match result {
-                            Ok(()) => return Ok(StartupHooksReviewOutcome::Continue),
-                            Err(err) => {
-                                trust_all_error = Some(err);
-                                view = selection_view(
-                                    &entry,
-                                    trust_all_error.as_deref(),
-                                    /*trusting_all*/ false,
-                                    app_event_tx.clone(),
-                                    &keymap,
-                                );
-                                draw_view(tui, &view)?;
-                            }
-                        }
                     }
                 }
-            }
-            TuiEvent::Paste(_) | TuiEvent::FocusLost | TuiEvent::Mouse(_) => {}
-            TuiEvent::Draw | TuiEvent::Resume | TuiEvent::Resize(_) | TuiEvent::FocusGained => {
-                draw_view(tui, &view)?;
             }
         }
     }
@@ -406,6 +414,44 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn startup_click_can_continue_without_trusting_but_cannot_grant_trust() {
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let (tx, _rx) = unbounded_channel::<AppEvent>();
+        let mut view = selection_view(
+            &entry(),
+            None,
+            false,
+            AppEventSender::new(tx),
+            &RuntimeKeymap::defaults(),
+        );
+        for (label, expected) in [
+            ("Trust all and continue", None),
+            (
+                "Continue without trusting",
+                Some(StartupHooksReviewSelection::ContinueWithoutTrusting),
+            ),
+        ] {
+            let output = render_lines(&view, 80);
+            let row = output
+                .lines()
+                .position(|line| line.contains(label))
+                .expect("painted choice") as u16;
+            for kind in [
+                MouseEventKind::Down(MouseButton::Left),
+                MouseEventKind::Up(MouseButton::Left),
+            ] {
+                assert!(view.handle_mouse_event(MouseEvent {
+                    kind,
+                    column: 8,
+                    row,
+                    modifiers: crossterm::event::KeyModifiers::NONE
+                }));
+            }
+            assert_eq!(selected_choice(&mut view), expected);
+        }
     }
 
     #[test]
