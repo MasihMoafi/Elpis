@@ -1564,21 +1564,23 @@ impl BottomPane {
     pub(crate) fn refresh_selection_preserving_row(
         &mut self,
         view_id: &'static str,
-        mut params: list_selection_view::SelectionViewParams,
+        params: list_selection_view::SelectionViewParams,
     ) {
-        if let Some(label) = self
+        let label = self
             .view_stack
             .last()
             .filter(|view| view.view_id() == Some(view_id))
             .and_then(|view| view.selected_row_label())
-            && let Some(index) = params
-                .items
-                .iter()
-                .position(|item| item.search_value.as_deref().unwrap_or(&item.name) == label)
+            .map(str::to_owned);
+        if self.replace_selection_view_if_present(view_id, params)
+            && let Some(label) = label
+            && let Some(view) = self
+                .view_stack
+                .last_mut()
+                .filter(|view| view.view_id() == Some(view_id))
         {
-            params.initial_selected_idx = Some(index);
+            view.select_visible_row_by_label(&label);
         }
-        self.replace_selection_view_if_present(view_id, params);
     }
 
     pub(crate) fn selected_index_for_active_view(&self, view_id: &'static str) -> Option<usize> {
