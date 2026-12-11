@@ -140,7 +140,7 @@ impl ChatWidget {
 
     pub(crate) fn on_claude_account_selected(&mut self, snapshot: ClaudeAccountsReadResponse) {
         self.claude_accounts_request_id = None;
-        self.model_popup_request_id = None;
+        self.invalidate_provider_picker_cache();
         let label = snapshot
             .accounts
             .iter()

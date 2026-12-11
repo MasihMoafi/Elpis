@@ -64,15 +64,24 @@ impl Layout {
     }
 }
 
+#[cfg(test)]
 pub(super) fn render(source: &str, display: bool) -> Option<String> {
+    render_with_width(source, display).map(|(text, _)| text)
+}
+
+pub(super) fn render_with_width(source: &str, display: bool) -> Option<(String, Option<usize>)> {
     let mut parser = MathParser {
         remaining: source.trim(),
         depth: 0,
         display,
         stack_annotations: display,
+        has_matrix: false,
     };
     let result = parser.sequence(SequenceEnd::Input)?;
-    (!result.rows.iter().all(|row| row.trim().is_empty())).then(|| result.rows.join("\n"))
+    (!result.rows.iter().all(|row| row.trim().is_empty())).then(|| {
+        let width = (parser.has_matrix || result.rows.len() > 1).then(|| result.width());
+        (result.rows.join("\n"), width)
+    })
 }
 
 struct MathParser<'a> {
@@ -80,6 +89,7 @@ struct MathParser<'a> {
     depth: usize,
     display: bool,
     stack_annotations: bool,
+    has_matrix: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]

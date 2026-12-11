@@ -772,3 +772,36 @@ async fn a_claude_subscription_model_shows_claude_as_its_provider() {
     assert!(!text.contains("Claude subscription"), "{text}");
     assert!(text.contains("openrouter"), "{text}");
 }
+
+#[tokio::test]
+async fn provider_picker_keeps_known_options_through_delay_failure_and_cancel() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    let home = tempfile::tempdir().unwrap();
+    add_keyless_vendor(&mut chat, home.path());
+    let cold = chat.begin_elpis_models_loading(VENDOR);
+    chat.finish_elpis_models_loading(cold, VENDOR.to_string(), Ok(vec![fixture_preset()]));
+    chat.handle_key_event(KeyCode::Esc.into());
+    let warm = chat.begin_elpis_models_loading(VENDOR);
+    let popup = render_bottom_popup(&chat, 120);
+    assert!(
+        popup.contains("Fixture Model") && popup.contains("Refreshing models"),
+        "{popup}"
+    );
+    chat.finish_elpis_models_loading(warm, VENDOR.to_string(), Err("offline".into()));
+    let popup = render_bottom_popup(&chat, 120);
+    assert!(
+        popup.contains("Fixture Model")
+            && popup.contains("Retry refresh")
+            && popup.contains("offline"),
+        "{popup}"
+    );
+    chat.handle_key_event(KeyCode::Esc.into());
+    let pending = chat.begin_elpis_models_loading(VENDOR);
+    chat.handle_key_event(KeyCode::Esc.into());
+    chat.finish_elpis_models_loading(pending, VENDOR.to_string(), Ok(Vec::new()));
+    assert!(!render_bottom_popup(&chat, 120).contains("Choose a mind"));
+    chat.invalidate_provider_picker_cache();
+    chat.begin_elpis_models_loading(VENDOR);
+    assert!(!render_bottom_popup(&chat, 120).contains("Fixture Model"));
+}
