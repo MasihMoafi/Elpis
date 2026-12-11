@@ -236,6 +236,22 @@ fn pointer_event(kind: MouseEventKind, column: u16, row: u16) -> TuiEvent {
 }
 
 #[tokio::test]
+async fn event_loop_keeps_native_pointer_capture_until_the_picker_closes() -> Result<()> {
+    let (mut app, _events, _operations) = make_test_app_with_channels().await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_alt_screen_enabled(false);
+    app.chat_widget.apply_external_edit("/m".to_string());
+    for _ in 0..2 {
+        app.sync_chat_pointer_input(&mut tui)?;
+        assert!(tui.overlay_input == crate::tui::OverlayInput::Picker);
+    }
+    app.chat_widget.apply_external_edit(String::new());
+    app.sync_chat_pointer_input(&mut tui)?;
+    assert!(tui.overlay_input == crate::tui::OverlayInput::Default);
+    Ok(())
+}
+
+#[tokio::test]
 async fn plan_menu_allows_transcript_wheel_scrolling_and_keeps_keyboard_ownership() -> Result<()> {
     for close in [KeyCode::Esc, KeyCode::Enter] {
         let (mut app, mut events, _operations) = make_test_app_with_channels().await;
