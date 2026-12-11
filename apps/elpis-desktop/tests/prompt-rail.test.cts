@@ -279,7 +279,7 @@ test('large-chat navigation preserves a visited message edit while older turns b
 });
 
 test('clicking the displayed newest prompt or My last message lands on that user message, not the end of its reply', async () => {
-  const chat: Prompt[] = Array.from({ length: 4 }, (_, i) => [`t${i}`, `Request ${i}`, 'Long answer.\n\n'.repeat(100)]);
+  const chat: Prompt[] = Array.from({ length: 4 }, (_, i) => [`t${i}`, `Request ${i}`, `Answer to request ${i}.\n\n` + 'Long answer.\n\n'.repeat(100)]);
   const f = await fixture({ chat, width: 1280, height: 700 });
   try {
     await f.open('chat-a');
