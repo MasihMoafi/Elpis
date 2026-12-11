@@ -1,6 +1,6 @@
 "use strict";
 const { tools: toolsImpl, pageOperation: pageOperationImpl, validate }: typeof import("./browser-agent-page.cts") = require("./browser-agent-page.cts");
-import type { WebContentsView } from "electron";
+import type { NativeImage, WebContentsView } from "electron";
 export type Args = {
   [key: string]: string | number | boolean;
   selector: string;
@@ -59,12 +59,14 @@ function createBrowserAgentImpl({
   origin,
   emit,
   prepare,
+  capture,
 }: {
   tabs: Map<string, AgentTab>;
   open: (url: string, options: { agent: boolean }) => string;
   origin: string;
   emit: () => void;
   prepare: (id: string) => void;
+  capture: (tab: { id: string; view: WebContentsView }) => Promise<NativeImage>;
 }) {
   let enabled = true,
     tabId: string | null = null,
@@ -334,7 +336,7 @@ function createBrowserAgentImpl({
         // DOM updates can precede Chromium's displayed frame (as with annotation captures).
         await new Promise(resolve => setTimeout(resolve, 150));
         guard(generation);
-        const image = await wc.capturePage();
+        const image = await capture(tab);
         guard(generation);
         if (!image || image.isEmpty()) throw Error("The browser returned an empty screenshot.");
         const scaled = image.getSize?.().width > 1600 ? image.resize({ width: 1600 }) : image;

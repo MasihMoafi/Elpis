@@ -93,31 +93,10 @@ function createSessionWindowsImpl({
     nativeTheme,
   } = electron;
   const windows = new Set<BrowserWindow>();
-  let parking: BrowserWindow | undefined;
-  const parkingHost = () => {
-    if (!parking || parking.isDestroyed()) {
-      parking = new BrowserWindow({
-        width: 1320,
-        height: 900,
-        show: false,
-        opacity: 0,
-        frame: false,
-        focusable: false,
-        skipTaskbar: true,
-        resizable: false,
-        minimizable: false,
-        maximizable: false,
-        backgroundColor: "#000000",
-      });
-      parking.setIgnoreMouseEvents(true);
-      parking.showInactive();
-    }
-    return parking;
-  };
   const savedText = new WeakSet<BrowserWindow>();
   const openers = new Map<BrowserWindow, WindowOpeners>();
   const windowIpc = createWindowIpc(globalIpc);
-  const browsers = createBrowserSessions({ store, browserAgentSocket, parkingHost });
+  const browsers = createBrowserSessions({ store, browserAgentSocket });
   const documents = createDocuments();
   browserAgentSocket?.setDocuments((id: unknown, name: unknown, args: unknown) => documents.call(id, name, args));
   const screenCapture = createScreenCapture({ desktopCapturer: electron.desktopCapturer, Menu });
