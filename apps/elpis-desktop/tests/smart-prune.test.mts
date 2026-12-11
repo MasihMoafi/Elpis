@@ -30,3 +30,16 @@ test('a live prune delivered twice is one row, and a late prune stays in its own
   assert.deepEqual(entries.map(entry => `${entry.turnId}:${entry.item.id}`), ['t4:command-1', 't4:prune-1', 't5:next-user', 't4:prune-2']);
   assert.equal(mergeLiveItem(entries, ...event, 'chat-b'), entries, 'another chat\'s event changes nothing');
 });
+
+test('standalone HTML keeps hostile tool text inert and makes original, admitted and changed lines independently readable', async () => {
+  const { pruneReportHtml } = await import('../lib/prune-report.ts');
+  const html = pruneReportHtml({ title: 'Compile <example>', summary: 'Three → one', tools: [
+    { title: 'Inspect', summary: 'Kept the diagnostic', original: '</pre><script>alert(1)</script>', compact: 'warning & hint',
+      diff: '--- before\n+++ after\n@@ -1 +1 @@\n-old\n+new' },
+  ] });
+  assert.ok(!html.includes('<script>'));
+  assert.ok(html.includes('&lt;/pre&gt;&lt;script&gt;'));
+  assert.ok(html.includes('warning &amp; hint'));
+  for (const title of ['What changed','Original output','Admitted output']) assert.ok(html.includes('<summary>' + title + '</summary>'));
+  assert.ok(html.includes('− old') && html.includes('+ new'));
+});

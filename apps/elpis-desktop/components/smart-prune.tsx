@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, unreadable } from "@/lib/api";
 import { openPrune, pruneOf, pruneSummary, type PruneTarget } from "@/lib/smart-prune";
+import { savePruneReport, type PruneReport } from "@/lib/prune-report";
 import { parseDiff } from "@/lib/diff";
 import { DiffLines } from "@/components/diff-view";
 import { Button } from "@/components/ui/button";
@@ -29,7 +30,23 @@ export function SmartPruneLine({ value, mediaBase }: { value: unknown; mediaBase
   );
 }
 
-export function SmartPruneDetail({ target }: { target: PruneTarget }) {
+export function PruneActions({ close, label, report }: { close: () => void; label: string; report: PruneReport | null }) {
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
+  return <div className="sticky top-0 z-10 mb-3 flex flex-wrap gap-2 border-b border-border bg-background py-2">
+    <Button ref={back} type="button" size="sm" variant="outline" onClick={close}>{label}</Button>
+    <Button type="button" size="sm" variant="ghost" disabled={!report} onClick={() => report && savePruneReport(report)}>Save HTML</Button>
+  </div>;
+}
+
+export function dismissPrune(event: KeyboardEvent<HTMLElement>, close: () => void) {
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  event.preventDefault();
+  event.stopPropagation();
+  close();
+}
+
+export function SmartPruneDetail({ target, close }: { target: PruneTarget; close: () => void }) {
   const [detail, setDetail] = useState<{ original: string; compact: string | null; diff: string | null } | null>(null),
     [error, setError] = useState("");
   useEffect(() => {
@@ -53,7 +70,11 @@ export function SmartPruneDetail({ target }: { target: PruneTarget }) {
     };
   }, [target]);
   return (
-    <section aria-label="Smart Prune comparison" className="h-full overflow-auto p-4 text-sm">
+    <section aria-label="Smart Prune comparison" tabIndex={-1} onKeyDown={event => dismissPrune(event, close)} className="h-full overflow-auto px-4 pb-4 text-sm">
+      <PruneActions label="Close report" close={close} report={detail ? {
+        title: target.prune.tool, summary: pruneSummary(target.prune),
+        tools: [{ title: target.prune.tool, summary: target.prune.failureReason ?? target.prune.kept ?? "", ...detail }],
+      } : null} />
       <p className="mb-4 text-xs text-muted-foreground">{pruneSummary(target.prune)}</p>
       {error ? (
         <p role="alert">{error}</p>
@@ -76,11 +97,13 @@ export function SmartPruneOutput({ original, compact, diff, unavailable = false 
   return <div className="space-y-4">
     {hasComparison ? (
       <section className="min-w-0" aria-label="Removed and admitted text">
-        <h3 className="mb-2 font-medium">What Smart Prune removed and admitted</h3>
+        <Disclosure open>
+        <DisclosureSummary>What Smart Prune removed and admitted</DisclosureSummary>
         <p className="mb-2 text-xs text-muted-foreground"><span className="text-destructive">- removed</span> · <span className="text-success">+ admitted or retained</span></p>
         <div className="overflow-hidden rounded-md border border-border">
           <DiffLines lines={rows} plain admission />
         </div>
+        </Disclosure>
       </section>
     ) : compactVisible ? (
       <section className="min-w-0" aria-label="Admitted output">

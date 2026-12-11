@@ -318,6 +318,7 @@ export function WorkspaceTranscript({
           scroller={scroll}
           threadId={selected?.id ?? null}
           entries={shownEntries}
+          showLatest={awayFromBottom && selected?.id === displayedThreadId && !loading}
           shownOnly={!!selected?.motherAgent}
           onLoadEarlier={older}
           onNavigate={() => {

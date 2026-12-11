@@ -277,3 +277,30 @@ test('large-chat navigation preserves a visited message edit while older turns b
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('clicking the displayed newest prompt or My last message lands on that user message, not the end of its reply', async () => {
+  const chat: Prompt[] = Array.from({ length: 4 }, (_, i) => [`t${i}`, `Request ${i}`, 'Long answer.\n\n'.repeat(100)]);
+  const f = await fixture({ chat, width: 1280, height: 700 });
+  try {
+    await f.open('chat-a');
+    const scroll = f.page.locator('.chat-scroll');
+    const goUp = () => scroll.evaluate((el: HTMLElement) => { el.scrollTop = 0; });
+    const atPrompt = () => f.page.waitForFunction(() => {
+      const root = document.querySelector('.chat-scroll'), prompt = root?.querySelectorAll('.message.user').item(3);
+      if (!root || !prompt) return false;
+      const y = prompt.getBoundingClientRect().top - root.getBoundingClientRect().top;
+      return y >= -2 && y < 85 && root.scrollHeight - root.scrollTop - root.clientHeight > 200;
+    }, { timeout: 3500 });
+    await goUp();
+    await marksOf(f.page).last().hover();
+    await f.page.locator('.prompt-preview-title').click();
+    await atPrompt();
+    await f.page.setViewportSize({ width: 760, height: 700 });
+    await goUp();
+    await f.page.getByRole('button', { name: 'My last message', exact: true }).click();
+    await atPrompt();
+    await f.page.getByRole('button', { name: 'Scroll to bottom', exact: true }).click();
+    await f.page.getByRole('button', { name: 'My last message', exact: true }).waitFor({ state: 'detached' });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
