@@ -329,6 +329,8 @@ test("tab menu commands insert beside the target and preserve renamed/muted page
   assert.equal(restored.state().tabs[0]!.muted, true);
   assert.equal(restored.pages[0]!.muted, true, "restore actually mutes the native page");
   await restored.command("rename", { id: first!.id, text: "   " });
+  await restored.command("select", { id: first!.id });
+  await new Promise<void>(resolve => setImmediate(resolve)); // No page can publish a title before its first load.
   restored.pages[0]!.emit("page-title-updated", {}, "Fresh page title");
   assert.equal(restored.state().tabs[0]!.title, "Fresh page title", "clearing a custom name resumes page titles");
   assert.match((await restored.command("rename", { id: first!.id, text: "x".repeat(201) })).error, /Invalid/);
