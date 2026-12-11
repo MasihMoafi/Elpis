@@ -70,6 +70,13 @@ impl ChatComposer {
         self.draft.textarea.end_mouse_drag();
     }
 
+    pub(crate) fn command_popup_mouse(&mut self, event: MouseEvent) -> Option<bool> {
+        if let super::ActivePopup::Command(popup) = &mut self.popups.active {
+            popup.mouse(event)
+        } else {
+            None
+        }
+    }
     pub(crate) fn prepare_mouse(&mut self, event: MouseEvent) -> bool {
         if !self.draft.input_enabled
             || self.blocks_direct_input

@@ -20,6 +20,12 @@ impl ChatWidget {
     }
 
     pub(crate) fn handle_active_view_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        if let Some(activate) = self.bottom_pane.command_popup_mouse(event) {
+            if activate {
+                self.handle_key_event(KeyEvent::from(KeyCode::Enter));
+            }
+            return true;
+        }
         let handled = self.bottom_pane.handle_active_view_mouse(event);
         if handled && self.bottom_pane.no_modal_or_popup_active() {
             self.on_modal_or_popup_closed();
