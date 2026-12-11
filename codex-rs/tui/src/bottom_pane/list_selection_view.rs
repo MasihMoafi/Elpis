@@ -1302,6 +1302,16 @@ impl BottomPaneView for ListSelectionView {
         Some(item.search_value.as_deref().unwrap_or(&item.name))
     }
 
+    fn select_visible_row_by_label(&mut self, label: &str) {
+        if let Some(index) = self.filtered_indices.iter().position(|&idx| {
+            let item = &self.active_items()[idx];
+            Self::item_is_enabled(item)
+                && item.search_value.as_deref().unwrap_or(&item.name) == label
+        }) {
+            self.state.selected_idx = Some(index);
+        }
+    }
+
     fn selected_index(&self) -> Option<usize> {
         self.selected_actual_idx()
     }

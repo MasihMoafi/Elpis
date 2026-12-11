@@ -665,15 +665,16 @@ impl ChatWidget {
         let is_active = provider_id == self.config.model_provider_id;
         let current_model = self.current_model().to_string();
         let bridged = bridged_provider(&provider_id);
-        let catalog = match &result {
-            Ok(models) if !models.is_empty() => models.clone(),
-            _ if self.picker_can_use_startup_catalog => {
-                self.model_catalog.try_list_models().unwrap_or_default()
-            }
-            _ => Vec::new(),
-        };
         let bridged_rows: Vec<SelectionItem> = bridged
-            .map(|bridged| bridged.presets(&catalog))
+            .map(|bridged| match &result {
+                Ok(models) if !models.is_empty() => bridged.presets(models),
+                _ if self.picker_can_use_startup_catalog => self
+                    .model_catalog
+                    .try_list_models()
+                    .map(|models| bridged.presets(&models))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            })
             .unwrap_or_default()
             .into_iter()
             .map(|preset| self.catalog_model_item(preset))

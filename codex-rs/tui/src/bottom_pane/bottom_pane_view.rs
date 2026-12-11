@@ -69,11 +69,12 @@ pub(crate) trait BottomPaneView: Renderable {
         None
     }
 
-    /// Actual item index for list-based views that want to preserve selection
-    /// across external refreshes.
+    /// Identify the highlighted choice across a refresh that may reorder visible rows.
     fn selected_row_label(&self) -> Option<&str> {
         None
     }
+
+    fn select_visible_row_by_label(&mut self, _label: &str) {}
 
     fn selected_index(&self) -> Option<usize> {
         None

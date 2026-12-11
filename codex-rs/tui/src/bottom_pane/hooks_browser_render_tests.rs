@@ -39,7 +39,15 @@ fn wide_titles_preserve_reverse_video_selection_and_dim_index() {
     );
     let mut buf = Buffer::empty(area);
 
-    render_line_rows(area, &mut buf, vec![row], ScrollState::new());
+    let mut painted = Vec::new();
+    render_line_rows(
+        area,
+        &mut buf,
+        vec![row],
+        ScrollState::new(),
+        |rect, item| painted.push((rect, item)),
+    );
+    assert_eq!(painted, vec![(area, 0)]);
 
     assert_eq!(
         buf.content
