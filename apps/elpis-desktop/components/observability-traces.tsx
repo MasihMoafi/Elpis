@@ -18,6 +18,12 @@ const activeRun = (run: TraceRun) => !FINISHED.has(run.status) || run.indicators
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const STATUS_TEXT: Record<string, string> = { succeeded: "Finished", completed: "Finished", failed: "Failed", cancelled: "Cancelled", stopped: "Stopped" };
 const KIND_TEXT: Record<string, string> = { implement: "Writer", fix: "Fix", explore: "Explore", verify: "Check", join: "Join" };
+const STEP_HELP: [string, string][] = [
+  ["Brief", "what was asked"],
+  ["Work", "what is happening"],
+  ["Result", "what the worker claims"],
+  ["Check", "what independent verification proves"],
+];
 const statusText = (status: string) => STATUS_TEXT[status] ?? "Working";
 const laneKind = (kind: string) => KIND_TEXT[kind] ?? kind;
 
@@ -277,9 +283,19 @@ export function ObservabilityTraces({
   return (
     <section className="traces" aria-label="Workflow traces">
       <div className="traces-toolbar">
-        <div className="traces-summary" role="status">
-          <span>{working} working</span>
-          <span data-attention={attention > 0 || undefined}>{attention} need you</span>
+        <div className="traces-heading">
+          <div className="traces-summary" role="status">
+            <span>{working} working</span>
+            <span data-attention={attention > 0 || undefined}>{attention} need you</span>
+          </div>
+          <dl className="traces-step-help">
+            {STEP_HELP.map(([step, help]) => (
+              <div key={step}>
+                <dt>{step}</dt>
+                <dd>{help}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
         <Button variant="ghost" size="sm" disabled={refreshing} onClick={() => void load()}>
           <RefreshCw />

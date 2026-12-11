@@ -60,6 +60,16 @@ for (const colorScheme of ['light', 'dark']) test(`Traces opens first with the r
     const view = page.getByRole('region', { name: 'Workflow traces' });
     await view.waitFor();
     assert.equal(await page.getByRole('radio', { name: 'Traces', exact: true }).getAttribute('aria-checked'), 'true', 'Traces is the observability home');
+    const stepHelp = await view.locator('.traces-step-help > div').evaluateAll((items: HTMLElement[]) => items.map(item => [
+      item.querySelector('dt')?.textContent,
+      item.querySelector('dd')?.textContent,
+    ]));
+    assert.deepEqual(stepHelp, [
+      ['Brief', 'what was asked'],
+      ['Work', 'what is happening'],
+      ['Result', 'what the worker claims'],
+      ['Check', 'what independent verification proves'],
+    ]);
     const run = view.locator('.trace-run').first();
     await run.getByText('Export repair review', { exact: true }).waitFor();
     assert.equal(await run.getByText('Engine workflow name', { exact: true }).count(), 0, 'his workflow name replaces the engine name');
