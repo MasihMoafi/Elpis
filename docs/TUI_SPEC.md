@@ -47,7 +47,7 @@ The required behaviors of the terminal app (`elpis`), numbered 1–43 without ga
 
 ## Sessions
 
-Visible options in the provider, model, reasoning and other shared selection menus accept a click on the displayed row. Checkbox rows toggle without confirming the whole dialog; clicking a slash suggestion follows its Enter action. Session rows in the resume picker reopen the clicked conversation. A drag across choices must not activate one.
+Visible options in the provider, model, reasoning and other shared selection menus accept a click on the displayed row. Checkbox rows toggle without confirming the whole dialog; clicking a slash suggestion follows its Enter action. Session rows in the resume picker reopen the clicked conversation. Its filter, status and sort options accept a click; on narrow screens the displayed value cycles. A drag across choices must not activate one.
 
 While reading history, clicking the pinned prompt jumps to that prompt. Dragging selects its text. “My last message” finds the newest user prompt across history pages. “Back to bottom” resumes following new output.
 
