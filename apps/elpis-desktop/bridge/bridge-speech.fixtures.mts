@@ -19,7 +19,6 @@ export async function useForSpeechFixture(
     local: string[] = [];
   const kokoro = {
     available: () => true,
-    warm() {},
     close() {},
     async speak(value: string) {
       local.push(value);

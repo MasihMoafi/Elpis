@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import updateModule from "./app-updates.cts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,7 +8,7 @@ import path from "node:path";
 import http from "node:http";
 import net from "node:net";
 import { createHash } from "node:crypto";
-import { ensureInstalledRuntime } from "./runtime.mts";
+import { ensureInstalledRuntime, selectedDesktopEngine } from "./runtime.mts";
 
 for (const packaged of [false, true])
   test(`desktop reuses ${packaged ? "packaged" : "legacy"} installation and keeps explicit sockets external`, async () => {
@@ -171,6 +173,18 @@ test("a cold GUI starts the recorded complete installation when the terminal sel
     await ensureInstalledRuntime({ env });
     assert.equal(fs.readFileSync(result, "utf8"), path.join(complete, "package/bin/codex"));
     assert.equal(fs.realpathSync(selector), path.join(frontend, "package/bin/codex"));
+    const running = fs.readFileSync(result, "utf8");
+    const app = Object.assign(new EventEmitter(), { getAppPath: () => home });
+    const updates = updateModule.createAppUpdates({
+      app: app as unknown as Parameters<typeof updateModule.createAppUpdates>[0]["app"],
+      engineLauncher: selector, desktopLauncher: path.join(home, "absent"), restart: async () => {},
+    });
+    try {
+      updates.setRunningEngine(running, file => selectedDesktopEngine(file, env));
+      assert.equal(updates.status().available, false, "restarting would use the engine already running");
+      updates.setRunningEngine(path.join(home, "different-engine"));
+      assert.equal(updates.status().engine, true, "a genuinely different engine is still actionable");
+    } finally { updates.dispose(); }
     await assert.rejects(ensureInstalledRuntime({ env: { ...env, ELPIS_ENGINE_BIN: selector } }), /missing its provider bridge/);
     for (const invalid of [frontend, path.dirname(versions)]) {
       fs.writeFileSync(path.join(middle, "source.json"), JSON.stringify({ previous_bundle: invalid }));

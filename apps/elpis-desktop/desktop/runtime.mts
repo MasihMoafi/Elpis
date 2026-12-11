@@ -47,7 +47,7 @@ export async function ensureInstalledRuntime({ env = process.env } = {}) {
         /* unknown: keep it */
       }
       try {
-        selected = fs.realpathSync(path.join(env.HOME || os.homedir(), ".local", "bin", "elpis-next"));
+        selected = selectedDesktopEngine(fs.realpathSync(path.join(env.HOME || os.homedir(), ".local", "bin", "elpis-next")), env);
       } catch {
         /* none selected */
       }
@@ -65,12 +65,14 @@ export async function ensureInstalledRuntime({ env = process.env } = {}) {
   } catch {
     throw new Error("Install Elpis before opening the app. The Elpis runtime executable could not be found.");
   }
-  await startRuntime(env, env.ELPIS_ENGINE_BIN ? engine : desktopEngine(engine, env.HOME || os.homedir()));
+  await startRuntime(env, selectedDesktopEngine(engine, env));
 }
 
-/** The terminal selector can name a frontend without a provider bridge. On cold start, follow
- * only its recorded predecessors inside the same installation directory; never mix engine and bridge versions. */
-function desktopEngine(selected: string, home: string): string {
+/** The terminal selector can name a frontend without a provider bridge. Follow
+ * only its recorded predecessors inside the same installation directory; update notices use the same choice. */
+export function selectedDesktopEngine(selected: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (env.ELPIS_ENGINE_BIN) return selected;
+  const home = env.HOME || os.homedir();
   let engine = selected;
   const seen = new Set<string>();
   while (!hasProviderBridge(engine)) {

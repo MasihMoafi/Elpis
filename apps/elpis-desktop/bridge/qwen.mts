@@ -106,12 +106,6 @@ export function createReaderWorker(env: NodeJS.ProcessEnv = process.env, kokoro?
     available,
     voices: () => Promise.resolve(voices),
     defaultVoice,
-    busy: () => waiting > 0 || jobs.size > 0,
-    async warm() {
-      if (!available()) return;
-      await start();
-      releaseWhenIdle();
-    },
     async stream(text: string, voice: string | null, signal?: AbortSignal, speed = 1) {
       if (!text.trim() || text.length > 4000) throw new BridgeError("Read aloud takes up to 4000 characters at a time.");
       if (!available()) throw new BridgeError("Install the local GPU reader before using this voice.", 503);

@@ -44,6 +44,7 @@ function createAppUpdatesImpl({
   restart: (target: string) => Promise<unknown>;
 }) {
   const appRoot = resolved(runningApp) ?? runningApp;
+  let selectEngine = (file: string) => file;
   let engine = runningEngine,
     state: State | undefined,
     pending: Promise<void> | null = null,
@@ -57,7 +58,7 @@ function createAppUpdatesImpl({
     const desktop = resolved(desktopLauncher),
       selectedEngine = resolved(engineLauncher);
     const desktopChanged = !!desktop && path.join(path.dirname(desktop), "app") !== appRoot;
-    const engineChanged = !!engine && !!selectedEngine && selectedEngine !== engine;
+    const engineChanged = !!engine && !!selectedEngine && selectEngine(selectedEngine) !== engine;
     const next = {
       available: desktopChanged || engineChanged,
       desktop: desktopChanged,
@@ -126,8 +127,9 @@ function createAppUpdatesImpl({
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    setRunningEngine(value: string | null | undefined) {
-      if (value) engine = value;
+    setRunningEngine(value: string | null | undefined, select?: (file: string) => string) {
+      if (select) selectEngine = select;
+      if (value) engine = resolved(value) ?? value;
       refresh();
     },
     attach({
