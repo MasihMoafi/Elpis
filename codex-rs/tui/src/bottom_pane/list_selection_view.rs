@@ -1297,6 +1297,30 @@ impl BottomPaneView for ListSelectionView {
         self.view_id
     }
 
+    fn transfer_model_picker_clicks(&mut self, next: &mut ListSelectionView) {
+        // The old frame is still on screen until the replacement renders. Keep input only for
+        // an unchanged provider/model in the same slot. Never carry a press onto a new action.
+        let mut pointer = std::mem::take(&mut self.pointer);
+        pointer.retain_targets(|target| {
+            let ListTarget::Item(None, idx) = *target else {
+                return false;
+            };
+            let (Some(old), Some(new)) =
+                (self.active_items().get(idx), next.active_items().get(idx))
+            else {
+                return false;
+            };
+            old.search_value.is_some()
+                && old.search_value == new.search_value
+                && old.name == new.name
+                && Self::item_is_enabled(old)
+                && Self::item_is_enabled(new)
+                && !old.require_explicit_confirmation
+                && !new.require_explicit_confirmation
+        });
+        next.pointer = pointer;
+    }
+
     fn selected_row_label(&self) -> Option<&str> {
         let item = self.active_items().get(self.selected_actual_idx()?)?;
         Some(item.search_value.as_deref().unwrap_or(&item.name))
@@ -1776,6 +1800,69 @@ mod tests {
 
     fn new_view(params: SelectionViewParams, tx: AppEventSender) -> ListSelectionView {
         ListSelectionView::new(params, tx, crate::keymap::RuntimeKeymap::defaults().list)
+    }
+
+    #[test]
+    fn refresh_accepts_the_still_painted_model_but_never_a_replacement_at_its_position() {
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        for (next_labels, press_before, expected) in [
+            (["A", "B"], true, Some("B")),
+            (["A", "B"], false, Some("B")),
+            (["B", "A"], true, None),
+            (["B", "C"], false, None),
+        ] {
+            let (tx, mut rx) = unbounded_channel();
+            let make = |labels: [&'static str; 2]| {
+                new_view(
+                    SelectionViewParams {
+                        items: labels
+                            .into_iter()
+                            .map(|name| SelectionItem {
+                                name: name.into(),
+                                search_value: Some(name.into()),
+                                actions: vec![Box::new(move |tx| {
+                                    tx.send(AppEvent::UpdateModel(name.into()))
+                                })],
+                                ..Default::default()
+                            })
+                            .collect(),
+                        ..Default::default()
+                    },
+                    AppEventSender::new(tx.clone()),
+                )
+            };
+            let mut view = make(["A", "B"]);
+            let area = Rect::new(0, 0, 50, 12);
+            view.render(area, &mut Buffer::empty(area));
+            let (rect, _) = *view
+                .pointer
+                .rows
+                .borrow()
+                .iter()
+                .find(|(_, key)| matches!(key, ListTarget::Item(None, 1)))
+                .unwrap();
+            let event = |kind| MouseEvent {
+                kind,
+                column: rect.x,
+                row: rect.y,
+                modifiers: KeyModifiers::NONE,
+            };
+            let press = event(MouseEventKind::Down(MouseButton::Left));
+            if press_before {
+                view.handle_mouse_event(press);
+            }
+            let mut next = make(next_labels);
+            view.transfer_model_picker_clicks(&mut next);
+            if !press_before {
+                next.handle_mouse_event(press);
+            }
+            next.handle_mouse_event(event(MouseEventKind::Up(MouseButton::Left)));
+            let received = rx.try_recv().ok().and_then(|msg| match msg {
+                AppEvent::UpdateModel(name) => Some(name),
+                _ => None,
+            });
+            assert_eq!(received.as_deref(), expected);
+        }
     }
 
     #[test]

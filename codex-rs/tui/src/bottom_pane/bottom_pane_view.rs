@@ -69,7 +69,13 @@ pub(crate) trait BottomPaneView: Renderable {
         None
     }
 
-    /// Identify the highlighted choice across a refresh that may reorder visible rows.
+    /// Transfer still-valid painted targets before a model picker is replaced.
+    fn transfer_model_picker_clicks(
+        &mut self,
+        _next: &mut super::list_selection_view::ListSelectionView,
+    ) {
+    }
+
     fn selected_row_label(&self) -> Option<&str> {
         None
     }

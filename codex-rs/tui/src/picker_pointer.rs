@@ -24,6 +24,13 @@ impl<K> Default for PickerPointer<K> {
     }
 }
 impl<K: Clone + Eq> PickerPointer<K> {
+    pub(crate) fn retain_targets(&mut self, unchanged: impl Fn(&K) -> bool) {
+        self.rows.get_mut().retain(|(_, key)| unchanged(key));
+        if self.pressed.as_ref().is_some_and(|key| !unchanged(key)) {
+            self.cancel();
+        }
+    }
+
     pub(crate) fn cancel(&mut self) {
         self.pressed = None;
     }
