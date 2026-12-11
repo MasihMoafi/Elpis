@@ -83,7 +83,9 @@ pub(crate) async fn maybe_run_startup_hooks_review(
     tui.set_overlay_input(crate::tui::OverlayInput::Picker)?;
     let outcome = run_startup_hooks_review_app(app_server, tui, config, entry).await;
     let restored = tui.set_overlay_input(previous);
-    outcome.and_then(|outcome| restored.map(|()| outcome))
+    let outcome = outcome?;
+    restored?;
+    Ok(outcome)
 }
 
 async fn run_startup_hooks_review_app(
