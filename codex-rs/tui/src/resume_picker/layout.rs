@@ -8,12 +8,12 @@ use ratatui::style::Stylize;
 use ratatui::text::Line;
 
 use super::PickerState;
+use super::ToolbarStrip;
 use super::list_viewport_width;
 use super::render_list;
 use super::render_picker_footer;
 use super::render_transcript_loading_overlay;
 use super::search_line;
-use super::toolbar_for_width;
 
 pub(super) struct PickerAreas {
     header: Rect,
@@ -68,7 +68,9 @@ pub(super) fn render(frame: &mut crate::custom_terminal::Frame, state: &PickerSt
     };
     frame.render_widget_ref(&Line::from(state.action.title().bold()), chrome(header));
     let toolbar = chrome(toolbar);
-    frame.render_widget_ref(&toolbar_for_width(state, toolbar.width), toolbar);
+    let strip = ToolbarStrip::for_width(state, toolbar.width);
+    strip.record(state, toolbar);
+    frame.render_widget_ref(&strip.line, toolbar);
     let search = chrome(search);
     frame.render_widget_ref(&search_line(state, search.width), search);
     let list = Rect::new(

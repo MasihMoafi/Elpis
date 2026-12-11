@@ -41,7 +41,8 @@ fn tmux_mouse_off_keeps_capture_for_selectable_transcripts_only() {
                 input.apply(&screen, &mut output, next, owned).unwrap();
                 terminal.process(&std::mem::take(&mut output));
                 let requested = next.captures_mouse(owned);
-                let selectable = owned || matches!(next, OverlayInput::Picker | OverlayInput::Transcript);
+                let selectable =
+                    owned || matches!(next, OverlayInput::Picker | OverlayInput::Transcript);
                 let expected = if requested && (!disabled || selectable) {
                     vt100::MouseProtocolMode::AnyMotion
                 } else {
