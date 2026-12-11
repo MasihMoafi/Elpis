@@ -10,7 +10,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui::widgets::WidgetRef;
 
-use super::picker_rows::render_rows_single_line;
+use super::picker_rows::render_rows_single_line_with_hits;
 use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
 use super::selection_popup_common::GenericDisplayRow;
@@ -30,6 +30,7 @@ pub(crate) struct FileSearchPopup {
     /// Cached matches; paths relative to the search dir.
     matches: Vec<FileMatch>,
     /// Shared selection/scroll state.
+    pointer: crate::picker_pointer::PickerPointer<PathBuf>,
     state: ScrollState,
 }
 
@@ -40,6 +41,7 @@ impl FileSearchPopup {
             pending_query: String::new(),
             waiting: true,
             matches: Vec::new(),
+            pointer: Default::default(),
             state: ScrollState::new(),
         }
     }
@@ -83,6 +85,22 @@ impl FileSearchPopup {
     }
 
     /// Move selection cursor up.
+    pub(crate) fn mouse(&mut self, event: crossterm::event::MouseEvent) -> Option<bool> {
+        use crate::picker_pointer::PointerAction;
+        match self.pointer.event(event)? {
+            PointerAction::Activate(key) => {
+                if let Some(idx) = self.matches.iter().position(|m| m.path == key) {
+                    self.state.selected_idx = Some(idx);
+                    return Some(true);
+                }
+            }
+            PointerAction::Up => self.move_up(),
+            PointerAction::Down => self.move_down(),
+            PointerAction::Handled => {}
+        }
+        Some(false)
+    }
+
     pub(crate) fn move_up(&mut self) {
         let len = self.matches.len();
         self.state.move_up_wrap(len);
@@ -116,6 +134,7 @@ impl FileSearchPopup {
 
 impl WidgetRef for &FileSearchPopup {
     fn render_ref(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.rows.borrow_mut().clear();
         // Convert matches to GenericDisplayRow, translating indices to usize at the UI boundary.
         let rows_all: Vec<GenericDisplayRow> = if self.matches.is_empty() {
             Vec::new()
@@ -184,13 +203,19 @@ impl WidgetRef for &FileSearchPopup {
             "  no matches"
         };
 
-        render_rows_single_line(
+        render_rows_single_line_with_hits(
             area,
             buf,
             &rows_all,
             &self.state,
             MAX_POPUP_ROWS,
             empty_message,
+            |rect, i| {
+                self.pointer
+                    .rows
+                    .borrow_mut()
+                    .push((rect, self.matches[i].path.clone()))
+            },
         );
     }
 }

@@ -8,7 +8,7 @@ use ratatui::text::Line;
 use ratatui::widgets::Widget;
 use ratatui::widgets::WidgetRef;
 
-use super::picker_rows::render_rows_single_line;
+use super::picker_rows::render_rows_single_line_with_hits;
 use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
 use super::selection_popup_common::GenericDisplayRow;
@@ -62,6 +62,7 @@ const MENTION_NAME_TRUNCATE_LEN: usize = 28;
 pub(crate) struct SkillPopup {
     query: String,
     mentions: Vec<MentionItem>,
+    pointer: crate::picker_pointer::PickerPointer<usize>,
     state: ScrollState,
 }
 
@@ -70,11 +71,13 @@ impl SkillPopup {
         Self {
             query: String::new(),
             mentions,
+            pointer: Default::default(),
             state: ScrollState::new(),
         }
     }
 
     pub(crate) fn set_mentions(&mut self, mentions: Vec<MentionItem>) {
+        self.pointer.cancel();
         self.mentions = mentions;
         self.clamp_selection();
     }
@@ -85,9 +88,27 @@ impl SkillPopup {
     }
 
     pub(crate) fn calculate_required_height(&self, _width: u16) -> u16 {
-        let rows = self.rows_from_matches(self.filtered());
+        let matches = self.filtered();
+        let indices: Vec<_> = matches.iter().map(|m| m.0).collect();
+        let rows = self.rows_from_matches(matches);
         let visible = rows.len().clamp(1, MAX_POPUP_ROWS);
         (visible as u16).saturating_add(/*rhs*/ 3)
+    }
+
+    pub(crate) fn mouse(&mut self, event: crossterm::event::MouseEvent) -> Option<bool> {
+        use crate::picker_pointer::PointerAction;
+        match self.pointer.event(event)? {
+            PointerAction::Activate(key) => {
+                if let Some(idx) = self.filtered_items().iter().position(|i| *i == key) {
+                    self.state.selected_idx = Some(idx);
+                    return Some(true);
+                }
+            }
+            PointerAction::Up => self.move_up(),
+            PointerAction::Down => self.move_down(),
+            PointerAction::Handled => {}
+        }
+        Some(false)
     }
 
     pub(crate) fn move_up(&mut self) {
@@ -200,6 +221,7 @@ impl SkillPopup {
 
 impl WidgetRef for SkillPopup {
     fn render_ref(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.rows.borrow_mut().clear();
         let (list_area, hint_area) = if area.height > 1 {
             let [list_area, hint_area] =
                 Layout::vertical([Constraint::Length(area.height - 1), Constraint::Length(1)])
@@ -208,14 +230,17 @@ impl WidgetRef for SkillPopup {
         } else {
             (area, None)
         };
-        let rows = self.rows_from_matches(self.filtered());
-        render_rows_single_line(
+        let matches = self.filtered();
+        let indices: Vec<_> = matches.iter().map(|m| m.0).collect();
+        let rows = self.rows_from_matches(matches);
+        render_rows_single_line_with_hits(
             list_area,
             buf,
             &rows,
             &self.state,
             MAX_POPUP_ROWS,
             "no matches",
+            |rect, i| self.pointer.rows.borrow_mut().push((rect, indices[i])),
         );
         if let Some(hint_area) = hint_area {
             let hint_area = Rect {

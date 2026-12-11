@@ -67,6 +67,7 @@ fn live_picker_frame_snapshots() {
             "no matches",
             SearchMode::Results,
             "",
+            |_, _| {},
         );
         insta::assert_snapshot!(name, text(&buffer));
     }
@@ -91,6 +92,7 @@ fn selection_covers_the_row_and_empty_filter_clears_previous_results() {
         "no matches",
         SearchMode::Results,
         "",
+        |_, _| {},
     );
     let selected_y = (0..buffer.area.height)
         .find(|y| buffer[(0, *y)].symbol() == "›")
@@ -120,6 +122,7 @@ fn selection_covers_the_row_and_empty_filter_clears_previous_results() {
         "loading...",
         SearchMode::FilesystemOnly,
         "new-query",
+        |_, _| {},
     );
     insta::assert_snapshot!("empty_filter", text(&buffer));
     assert!(buffer.content.iter().all(|cell| {
@@ -146,6 +149,7 @@ fn filesystem_columns_use_terminal_cell_widths() {
         &rows,
         &ScrollState::new(),
         "no matches",
+        |_, _| {},
     );
     let columns = (0..buffer.area.height)
         .map(|y| {
@@ -197,6 +201,7 @@ fn long_mentions_leave_room_for_distinguishing_parent_paths() {
                 scroll_top: first_file,
             },
             "no matches",
+            |_, _| {},
         );
         insta::assert_snapshot!(name, text(&buffer));
     }

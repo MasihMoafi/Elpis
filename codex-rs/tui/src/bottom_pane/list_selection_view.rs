@@ -1773,6 +1773,7 @@ mod tests {
                     .into_iter()
                     .map(|name| SelectionItem {
                         name: name.to_string(),
+                        search_value: Some(name.to_string()),
                         actions: vec![Box::new(move |tx| {
                             tx.send(AppEvent::UpdateModel(name.to_owned()))
                         })],

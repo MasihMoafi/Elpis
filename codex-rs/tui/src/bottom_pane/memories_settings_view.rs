@@ -28,7 +28,7 @@ use crate::style::user_message_style;
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
 use super::picker_rows::measure_rows_height;
-use super::picker_rows::render_rows;
+use super::picker_rows::render_rows_with_hits;
 use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
 use super::selection_popup_common::GenericDisplayRow;
@@ -62,6 +62,7 @@ enum MemoriesMenuItem {
 
 pub(crate) struct MemoriesSettingsView {
     items: Vec<MemoriesMenuItem>,
+    pointer: crate::picker_pointer::PickerPointer<(bool, usize)>,
     state: ScrollState,
     reset_confirmation: Option<ScrollState>,
     complete: bool,
@@ -97,6 +98,7 @@ impl MemoriesSettingsView {
                     description: "Clear local memory files and summaries without changing existing threads",
                 },
             ],
+            pointer: Default::default(),
             state: ScrollState::new(),
             reset_confirmation: None,
             complete: false,
@@ -320,7 +322,35 @@ impl BottomPaneView for MemoriesSettingsView {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
 
+    fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        use crate::picker_pointer::PointerAction;
+        match self.pointer.event(event) {
+            Some(PointerAction::Activate(key)) => {
+                if let Some(idx) = (key.0 == self.reset_confirmation.is_some()
+                    && key.1 < self.visible_len())
+                .then_some(key.1)
+                {
+                    self.active_state_mut().selected_idx = Some(idx);
+                    // A click may highlight a destructive choice; Enter confirms it.
+                    if self.reset_confirmation.is_none() {
+                        if matches!(self.items.get(idx), Some(MemoriesMenuItem::Action { .. })) {
+                            self.open_reset_confirmation();
+                        } else {
+                            self.toggle_selected();
+                        }
+                    }
+                }
+            }
+            Some(PointerAction::Up) => self.move_up(),
+            Some(PointerAction::Down) => self.move_down(),
+            Some(PointerAction::Handled) => {}
+            None => return false,
+        }
+        true
+    }
+
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        self.pointer.cancel();
         match key_event {
             _ if self.keymap.move_up.is_pressed(key_event) => self.move_up(),
             _ if self.keymap.move_down.is_pressed(key_event) => self.move_down(),
@@ -389,6 +419,7 @@ impl MemoriesSettingsView {
 
 impl Renderable for MemoriesSettingsView {
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.rows.borrow_mut().clear();
         if area.height == 0 || area.width == 0 {
             return;
         }
@@ -435,13 +466,19 @@ impl Renderable for MemoriesSettingsView {
         header.render(header_area, buf);
 
         if render_area.height > 0 {
-            render_rows(
+            render_rows_with_hits(
                 render_area,
                 buf,
                 &rows,
                 self.active_state(),
                 MAX_POPUP_ROWS,
                 "  No memory settings available",
+                |rect, i| {
+                    self.pointer
+                        .rows
+                        .borrow_mut()
+                        .push((rect, (self.reset_confirmation.is_some(), i)))
+                },
             );
         }
         if self.reset_confirmation.is_none() {
