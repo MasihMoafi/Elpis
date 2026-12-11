@@ -1814,6 +1814,15 @@ impl BottomPane {
     }
 
     /// Only the topmost view receives pointer input, matching keyboard ownership.
+    pub(crate) fn command_popup_mouse(
+        &mut self,
+        event: crossterm::event::MouseEvent,
+    ) -> Option<bool> {
+        if self.has_active_view() || self.questions.as_ref().is_some_and(|q| q.expanded) {
+            return None;
+        }
+        self.composer.command_popup_mouse(event)
+    }
     pub(crate) fn handle_active_view_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         if self.warnings_active() {
             return false;

@@ -47,6 +47,8 @@ The required behaviors of the terminal app (`elpis`), numbered 1–43 without ga
 
 ## Sessions
 
+Visible options in the provider, model, reasoning and other shared selection menus accept a click on the displayed row. Checkbox rows toggle without confirming the whole dialog; clicking a slash suggestion follows its Enter action. Session rows in the resume picker reopen the clicked conversation. A drag across choices must not activate one.
+
 While reading history, clicking the pinned prompt jumps to that prompt. Dragging selects its text. “My last message” finds the newest user prompt across history pages. “Back to bottom” resumes following new output.
 
 29. A session gets a generated title from its first message unless it already has a name; `/rename` saves a manual name. (session-title, session-rename)

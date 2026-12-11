@@ -638,6 +638,7 @@ pub(crate) enum OverlayInput {
     #[default]
     Default,
     Onboarding,
+    Picker,
     Transcript,
     StaticPager,
     Usage,
@@ -645,14 +646,14 @@ pub(crate) enum OverlayInput {
 
 impl OverlayInput {
     fn needs_selectable_mouse(self, owned_screen: bool) -> bool {
-        owned_screen || self == Self::Transcript
+        owned_screen || matches!(self, Self::Transcript | Self::Picker)
     }
 
     fn captures_mouse(self, owned_screen: bool) -> bool {
         match self {
             Self::Default => owned_screen,
             Self::Onboarding | Self::StaticPager => false,
-            Self::Transcript | Self::Usage => true,
+            Self::Transcript | Self::Usage | Self::Picker => true,
         }
     }
 }

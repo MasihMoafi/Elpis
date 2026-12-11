@@ -32,6 +32,7 @@ fn tmux_mouse_off_keeps_capture_for_selectable_transcripts_only() {
             screen.tmux_mouse_off.store(disabled, Ordering::Relaxed);
             for next in [
                 OverlayInput::Transcript,
+                OverlayInput::Picker,
                 OverlayInput::Usage,
                 OverlayInput::Onboarding,
                 OverlayInput::Default,
@@ -40,7 +41,7 @@ fn tmux_mouse_off_keeps_capture_for_selectable_transcripts_only() {
                 input.apply(&screen, &mut output, next, owned).unwrap();
                 terminal.process(&std::mem::take(&mut output));
                 let requested = next.captures_mouse(owned);
-                let selectable = owned || next == OverlayInput::Transcript;
+                let selectable = owned || matches!(next, OverlayInput::Picker | OverlayInput::Transcript);
                 let expected = if requested && (!disabled || selectable) {
                     vt100::MouseProtocolMode::AnyMotion
                 } else {

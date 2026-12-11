@@ -643,7 +643,8 @@ async fn run_session_picker_with_loader(
                             state.open_pending_transcript_if_ready();
                         }
                     }
-                    TuiEvent::FocusLost | TuiEvent::Mouse(_) => {}
+                    TuiEvent::FocusLost => state.pointer.cancel(),
+                    TuiEvent::Mouse(mouse) => if let Some(selection)=state.pointer_selection(mouse){return Ok(selection);},
                 }
             }
             Some(event) = background_events.next() => {
@@ -842,23 +843,28 @@ fn sort_key_label(sort_key: ThreadSortKey) -> &'static str {
 
 /// RAII guard that ensures we leave the alt-screen on scope exit.
 struct AltScreenGuard<'a> {
+    previous: crate::tui::OverlayInput,
     tui: &'a mut Tui,
 }
 
 impl<'a> AltScreenGuard<'a> {
     fn enter(tui: &'a mut Tui) -> Self {
+        let previous = tui.overlay_input;
         let _ = tui.enter_alt_screen();
-        Self { tui }
+        let _ = tui.set_overlay_input(crate::tui::OverlayInput::Picker);
+        Self { tui, previous }
     }
 }
 
 impl Drop for AltScreenGuard<'_> {
     fn drop(&mut self) {
+        let _ = self.tui.set_overlay_input(self.previous);
         let _ = self.tui.leave_alt_screen();
     }
 }
 
 struct PickerState {
+    pointer: crate::picker_pointer::PickerPointer<ThreadId>,
     clock_format: ClockFormat,
     use_theme_colors: bool,
     copy_on_select: bool,
@@ -1062,6 +1068,7 @@ impl PickerState {
         action: SessionPickerAction,
     ) -> Self {
         Self {
+            pointer: Default::default(),
             clock_format: ClockFormat::system(),
             use_theme_colors: true,
             copy_on_select: false,
@@ -1263,7 +1270,64 @@ impl PickerState {
         }
     }
 
+    fn accept_row(&mut self) -> Option<SessionSelection> {
+        if let Some(row) = self.filtered_rows.get(self.selected) {
+            let path = row.path.clone();
+            if let Some(thread_id) = row.thread_id {
+                if self.status == SessionStatus::Archived {
+                    self.request_unarchive(thread_id);
+                    return None;
+                }
+                return Some(self.action.selection(SessionTarget {
+                    path,
+                    thread_id,
+                    cwd: row.cwd.clone(),
+                    history_mode: self.thread_history_modes.get(&thread_id).copied(),
+                }));
+            }
+            self.inline_error = Some(match path {
+                Some(path) => {
+                    format!("Failed to read session metadata from {}", path.display())
+                }
+                None => String::from("Failed to read session metadata from selected session"),
+            });
+            self.request_frame();
+        }
+        None
+    }
+
+    fn pointer_selection(
+        &mut self,
+        mouse: crossterm::event::MouseEvent,
+    ) -> Option<SessionSelection> {
+        use crate::picker_pointer::PointerAction;
+        if self.delete_state != delete::DeleteState::Idle
+            || !matches!(self.archive_state, archive::ArchiveState::Idle)
+            || self.is_transcript_loading()
+        {
+            self.pointer.cancel();
+            return None;
+        }
+        match self.pointer.event(mouse)? {
+            PointerAction::Activate(id) => {
+                self.selected = self
+                    .filtered_rows
+                    .iter()
+                    .position(|r| r.thread_id == Some(id))?;
+                return self.accept_row();
+            }
+            PointerAction::Up => self.selected = self.selected.saturating_sub(1),
+            PointerAction::Down => {
+                self.selected = (self.selected + 1).min(self.filtered_rows.len().saturating_sub(1))
+            }
+            PointerAction::Handled => return None,
+        }
+        self.ensure_selected_visible();
+        self.request_frame();
+        None
+    }
     async fn handle_key(&mut self, key: KeyEvent) -> Result<Option<SessionSelection>> {
+        self.pointer.cancel();
         self.inline_error = None;
         if self.delete_state != delete::DeleteState::Idle {
             return Ok(self.handle_delete_key(key));
@@ -1336,32 +1400,7 @@ impl PickerState {
             }
             _ if self.keymap.list.accept.is_pressed(key)
                 && !matches!(self.archive_state, archive::ArchiveState::Idle) => {}
-            _ if self.keymap.list.accept.is_pressed(key) => {
-                if let Some(row) = self.filtered_rows.get(self.selected) {
-                    let path = row.path.clone();
-                    if let Some(thread_id) = row.thread_id {
-                        if self.status == SessionStatus::Archived {
-                            self.request_unarchive(thread_id);
-                            return Ok(None);
-                        }
-                        return Ok(Some(self.action.selection(SessionTarget {
-                            path,
-                            thread_id,
-                            cwd: row.cwd.clone(),
-                            history_mode: self.thread_history_modes.get(&thread_id).copied(),
-                        })));
-                    }
-                    self.inline_error = Some(match path {
-                        Some(path) => {
-                            format!("Failed to read session metadata from {}", path.display())
-                        }
-                        None => {
-                            String::from("Failed to read session metadata from selected session")
-                        }
-                    });
-                    self.request_frame();
-                }
-            }
+            _ if self.keymap.list.accept.is_pressed(key) => return Ok(self.accept_row()),
             _ if allow_plain_char_navigation && self.keymap.list.move_up.is_pressed(key) => {
                 if self.selected > 0 {
                     self.selected -= 1;
@@ -2787,6 +2826,7 @@ fn footer_hints_width(
 }
 
 fn render_list(frame: &mut crate::custom_terminal::Frame, area: Rect, state: &PickerState) {
+    state.pointer.rows.borrow_mut().clear();
     if area.height == 0 {
         return;
     }
@@ -2827,6 +2867,7 @@ fn render_list(frame: &mut crate::custom_terminal::Frame, area: Rect, state: &Pi
         let is_expanded =
             is_selected && row.thread_id.is_some() && state.expanded_thread_id == row.thread_id;
         let is_zebra = row_idx.is_multiple_of(2);
+        let top = y;
         for line in render_session_lines(row, state, is_selected, is_expanded, is_zebra, area.width)
         {
             if y >= content_area.y.saturating_add(content_area.height) {
@@ -2834,6 +2875,13 @@ fn render_list(frame: &mut crate::custom_terminal::Frame, area: Rect, state: &Pi
             }
             frame.render_widget_ref(&line, Rect::new(area.x, y, area.width, 1));
             y = y.saturating_add(1);
+        }
+        if let Some(id) = row.thread_id {
+            state
+                .pointer
+                .rows
+                .borrow_mut()
+                .push((Rect::new(area.x, top, area.width, y - top), id));
         }
         if state.density == SessionListDensity::Comfortable
             && y < content_area.y.saturating_add(content_area.height)

@@ -46,8 +46,8 @@ use super::selection_popup_common::ColumnWidthConfig;
 pub(crate) use super::selection_popup_common::ColumnWidthMode;
 use super::selection_popup_common::GenericDisplayRow;
 use super::selection_popup_common::measure_rows_height_with_col_width_mode;
-use super::selection_popup_common::render_rows_single_line_with_col_width_mode;
-use super::selection_popup_common::render_rows_with_col_width_mode;
+use super::selection_popup_common::render_single_with_hits;
+use super::selection_popup_common::render_wrapped_with_hits;
 pub(crate) use super::selection_row_layout::SelectionDescriptionLayout;
 use super::selection_tabs::SelectionTab;
 use super::selection_tabs::render_tab_bar;
@@ -291,6 +291,12 @@ impl Default for SelectionViewParams {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListTarget {
+    Tab(usize),
+    Item(Option<usize>, usize),
+}
+
 /// Runtime state for rendering and interacting with a list-based selection popup.
 ///
 /// This type is the single authority for filtered index mapping between
@@ -321,6 +327,8 @@ pub(crate) struct ListSelectionView {
     name_column_width: Option<usize>,
     filtered_indices: Vec<usize>,
     last_selected_actual_idx: Option<usize>,
+    pointer: crate::picker_pointer::PickerPointer<ListTarget>,
+
     rendered_item_count: std::cell::Cell<usize>,
     header: Box<dyn Renderable>,
     header_view_all_hint: Option<ShortcutHint>,
@@ -465,6 +473,8 @@ impl ListSelectionView {
             name_column_width: params.name_column_width,
             filtered_indices: Vec::new(),
             last_selected_actual_idx: None,
+            pointer: Default::default(),
+
             rendered_item_count: std::cell::Cell::new(0),
             header,
             header_view_all_hint: params.header_view_all_hint,
@@ -735,6 +745,10 @@ impl ListSelectionView {
         } else {
             (active_idx + 1) % len
         };
+        self.set_tab(next_idx);
+    }
+
+    fn set_tab(&mut self, next_idx: usize) {
         self.active_tab_idx = Some(next_idx);
         self.search_query.clear();
         self.rendered_item_count.set(/*val*/ 0);
@@ -1092,7 +1106,45 @@ impl BottomPaneView for ListSelectionView {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
 
+    fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        use crate::picker_pointer::PointerAction;
+        match self.pointer.event(event) {
+            None => return false,
+            Some(PointerAction::Handled) => {}
+            Some(PointerAction::Up) => self.move_up(),
+            Some(PointerAction::Down) => self.move_down(),
+            Some(PointerAction::Activate(ListTarget::Tab(tab))) => {
+                if Some(tab) != self.active_tab_idx {
+                    self.set_tab(tab);
+                }
+            }
+            Some(PointerAction::Activate(ListTarget::Item(tab, actual))) => {
+                if tab != self.active_tab_idx {
+                    return true;
+                }
+                let Some(i) = self.filtered_indices.iter().position(|v| *v == actual) else {
+                    return true;
+                };
+                let item = &self.active_items()[actual];
+                if item.is_disabled || item.disabled_reason.is_some() {
+                    return true;
+                }
+                let explicit = item.require_explicit_confirmation;
+                let previous = self.state.selected_idx;
+                self.state.selected_idx = Some(i);
+                if previous != Some(i) {
+                    self.fire_selection_changed();
+                }
+                if !explicit {
+                    self.accept(SelectionActionKind::Primary);
+                }
+            }
+        }
+        true
+    }
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        self.pointer.cancel();
+
         // Searchable lists reserve printable characters for query input. This
         // keeps vim-style plain j/k/h/l useful in non-search lists without
         // making those letters impossible to type into a filter.
@@ -1343,6 +1395,7 @@ impl Renderable for ListSelectionView {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.rows.borrow_mut().clear();
         self.rendered_item_count.set(/*val*/ 0);
         if area.height == 0 || area.width == 0 {
             return;
@@ -1470,12 +1523,16 @@ impl Renderable for ListSelectionView {
 
         // -- Tabs --
         if tab_height > 0 {
-            render_tab_bar(
+            let tabs = render_tab_bar(
                 &self.tabs,
                 self.active_tab_idx.unwrap_or(/*default*/ 0),
                 tabs_area,
                 buf,
             );
+            self.pointer
+                .rows
+                .borrow_mut()
+                .extend(tabs.into_iter().map(|(i, r)| (r, ListTarget::Tab(i))));
         }
 
         // -- Search bar --
@@ -1501,7 +1558,7 @@ impl Renderable for ListSelectionView {
                 height: list_area.height,
             };
             let rendered_rows = match self.row_display {
-                SelectionRowDisplay::Wrapped => render_rows_with_col_width_mode(
+                SelectionRowDisplay::Wrapped => render_wrapped_with_hits(
                     render_area,
                     buf,
                     &rows,
@@ -1509,8 +1566,14 @@ impl Renderable for ListSelectionView {
                     render_area.height as usize,
                     "no matches",
                     column_width,
+                    |rect, i| {
+                        self.pointer.rows.borrow_mut().push((
+                            rect,
+                            ListTarget::Item(self.active_tab_idx, self.filtered_indices[i]),
+                        ))
+                    },
                 ),
-                SelectionRowDisplay::SingleLine => render_rows_single_line_with_col_width_mode(
+                SelectionRowDisplay::SingleLine => render_single_with_hits(
                     render_area,
                     buf,
                     &rows,
@@ -1518,6 +1581,12 @@ impl Renderable for ListSelectionView {
                     render_area.height as usize,
                     "no matches",
                     column_width,
+                    |rect, i| {
+                        self.pointer.rows.borrow_mut().push((
+                            rect,
+                            ListTarget::Item(self.active_tab_idx, self.filtered_indices[i]),
+                        ))
+                    },
                 ),
             };
             self.rendered_item_count.set(rendered_rows.items);
@@ -1692,6 +1761,54 @@ mod tests {
 
     fn new_view(params: SelectionViewParams, tx: AppEventSender) -> ListSelectionView {
         ListSelectionView::new(params, tx, crate::keymap::RuntimeKeymap::defaults().list)
+    }
+
+    #[test]
+    fn clicking_a_filtered_option_confirms_the_painted_item_but_dragging_does_not() {
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let (tx, mut rx) = unbounded_channel();
+        let mut view = new_view(
+            SelectionViewParams {
+                items: ["Hidden", "Target first", "Target second"]
+                    .into_iter()
+                    .map(|name| SelectionItem {
+                        name: name.to_string(),
+                        actions: vec![Box::new(move |tx| {
+                            tx.send(AppEvent::UpdateModel(name.to_owned()))
+                        })],
+                        ..Default::default()
+                    })
+                    .collect(),
+                is_searchable: true,
+                ..Default::default()
+            },
+            AppEventSender::new(tx),
+        );
+        view.set_search_query("Target".to_owned());
+        let area = Rect::new(3, 2, 55, 15);
+        let mut buf = Buffer::empty(area);
+        view.render(area, &mut buf);
+        let y = (area.y..area.bottom())
+            .find(|y| {
+                let row: String = (area.x..area.right())
+                    .map(|x| buf[(x, *y)].symbol())
+                    .collect();
+                row.contains("Target second")
+            })
+            .unwrap();
+        let event = |kind, row| MouseEvent {
+            kind,
+            column: area.x + 7,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        view.handle_mouse_event(event(MouseEventKind::Down(MouseButton::Left), y));
+        view.handle_mouse_event(event(MouseEventKind::Drag(MouseButton::Left), y - 1));
+        view.handle_mouse_event(event(MouseEventKind::Up(MouseButton::Left), y - 1));
+        assert!(rx.try_recv().is_err());
+        view.handle_mouse_event(event(MouseEventKind::Down(MouseButton::Left), y));
+        view.handle_mouse_event(event(MouseEventKind::Up(MouseButton::Left), y));
+        assert!(matches!(rx.try_recv(), Ok(AppEvent::UpdateModel(name)) if name=="Target second"));
     }
 
     #[test]
