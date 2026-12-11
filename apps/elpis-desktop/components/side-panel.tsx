@@ -395,7 +395,13 @@ export function SidePanel({
       </div>
       <div className="side-body">
         <ViewBoundary label="This panel" resetKey={`${shown?.key}:${threadId}`}>
-          {shown?.kind === "smartPrune" && <SmartPruneDetail key={JSON.stringify([shown.target.threadId, shown.target.prune.attemptId, shown.target.prune.callId])} target={shown.target} close={() => panel.close(shown.key)} />}
+          {shown?.kind === "smartPrune" && (
+            <SmartPruneDetail
+              key={JSON.stringify([shown.target.threadId, shown.target.prune.attemptId, shown.target.prune.callId])}
+              target={shown.target}
+              close={() => panel.close(shown.key)}
+            />
+          )}
           {shown?.kind === "terminal" && (
             <TerminalView termKey={shown.terminal.key} cwd={shown.terminal.cwd} dark={dark} launch={launch} />
           )}

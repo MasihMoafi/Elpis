@@ -195,3 +195,30 @@ test('Observability shows the selected chat as the Trajectory page, names it, an
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('a Smart Prune report opened from chat closes by mouse or Escape without leaving the conversation', async () => {
+  const command = { type: 'commandExecution', id: 'cmd', command: 'inspect', status: 'completed', aggregatedOutput: 'old', exitCode: 0 };
+  const prune = { type: 'smartPrune', id: 'record', prune: {
+    attemptId: 'attempt', callId: 'cmd', tool: 'inspect', sourceTokens: 90, admittedTokens: 5, kept: 'the result', failureReason: null,
+  } };
+  const f = await parityFixture({ chat: [['turn', 'Read the result', 'The result is ready.', [command, prune]]], routes: {
+    '/api/threads/chat-a/smart-prune/attempt/cmd': () => ({ original: 'old', compact: 'new', diff: null }),
+  } });
+  try {
+    const { page } = f;
+    await f.open('chat-a');
+    await page.locator('.worked-for > summary').click();
+    await page.locator('.activity-group > summary').click();
+    const entry = page.getByRole('button', { name: /Smart Prune.*inspect/ });
+    const report = page.getByRole('region', { name: 'Smart Prune comparison' });
+    for (const via of ['mouse', 'Escape']) {
+      await entry.click();
+      await report.getByText('new', { exact: true }).waitFor();
+      if (via === 'mouse') await report.getByRole('button', { name: 'Close report' }).click();
+      else await page.keyboard.press('Escape');
+      await report.waitFor({ state: 'detached' });
+      assert.equal(await f.shown(), 'chat-a');
+      assert.equal(await entry.isVisible(), true);
+    }
+  } finally { await f.close(); }
+});
