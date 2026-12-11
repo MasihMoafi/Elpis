@@ -19,6 +19,11 @@ impl ChatWidget {
         self.bottom_pane.end_composer_drag();
     }
 
+    pub(crate) fn has_inline_pointer_controls(&self) -> bool {
+        !self.bottom_pane.no_modal_or_popup_active()
+            || self.bottom_pane.terminal_title_requires_action()
+    }
+
     pub(crate) fn handle_active_view_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         if let Some(activate) = self.bottom_pane.suggestion_popup_mouse(event) {
             if activate {

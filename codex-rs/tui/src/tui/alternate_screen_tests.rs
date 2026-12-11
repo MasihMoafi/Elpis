@@ -15,6 +15,23 @@ struct KeyboardScreens {
 }
 
 #[test]
+fn inline_picker_releases_mouse_without_switching_terminal_buffers() {
+    let screen = AlternateScreen::default();
+    let mut terminal = vt100::Parser::new(24, 80, 10);
+    for (capture, expected) in [
+        (false, vt100::MouseProtocolMode::None),
+        (true, vt100::MouseProtocolMode::AnyMotion),
+        (false, vt100::MouseProtocolMode::None),
+    ] {
+        let mut output = Vec::new();
+        screen.inline_mouse(&mut output, capture).unwrap();
+        terminal.process(&output);
+        assert!(!terminal.screen().alternate_screen());
+        assert_eq!(terminal.screen().mouse_protocol_mode(), expected);
+    }
+}
+
+#[test]
 fn tmux_mouse_off_keeps_capture_for_selectable_transcripts_only() {
     use super::super::OverlayInput;
 
