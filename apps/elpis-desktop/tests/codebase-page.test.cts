@@ -16,6 +16,9 @@ const report = (name: string) => ({
   review: { previous: "2026-11-01", introduced: 1, remaining: 0, resolved: 2, scanned: 4, skipped: 0,
     items: [{ file: "src/app.ts", line: 42, subject: "save", kind: "Arguments", value: 5 }] },
   git: { checkouts: [{ folder: `/work/${name}`, ignored: 1, outside: 3 }], base: "origin/main", merged: ["old"], branches: 4, stashes: 1 },
+  delivery: { project: '0123456789abcdef', tip: 'a'.repeat(40), from: '2026-09-12', current: '2026-10-12', through: '2026-11-10',
+    changes: [{ id: 'a'.repeat(40), date: '2026-11-09', subject: 'Speed up launch', revert: false, reverted: false },
+      { id: 'b'.repeat(40), date: '2026-11-10', subject: 'Improve menus', revert: false, reverted: false }] },
   pillars: [
     ['Documentation', [['A README', 1, 'README.md'], ['Agent instructions are in Git', 0, 'no AGENTS.md or CLAUDE.md in Git: a fresh clone has none']]],
     ['Testing', [['Tests exist', 1, '12 test files']]],
@@ -143,5 +146,37 @@ test('with no Git project in any chat, the page keeps the plain sentence and the
     assert.equal(await chooser.innerText(), 'No Git projects');
     assert.equal(await chooser.isDisabled(), true);
     assert.equal(await page.locator('iframe[title="Codebase"]').count(), 0);
+  } finally { await f.close(); }
+});
+
+test('Outcomes separates working behavior from impact and counts the cost of misses across reloads', async () => {
+  const f = await fixture({ width: 1300, height: 850, routes: routes(PROJECTS, '/work/demo') });
+  try {
+    const { page } = f;
+    await openCodebase(page);
+    const frame = page.frameLocator('iframe[title="Codebase"]');
+    await frame.getByRole('button', { name: /^Outcomes/ }).click();
+    await frame.getByLabel('Behavior check').selectOption('passed');
+    await frame.getByLabel('User target').selectOption('met');
+    const save = frame.getByRole('button', { name: 'Save outcome' });
+    await save.click();
+    await frame.getByText('Add evidence for the result.').waitFor();
+    await frame.getByLabel('Evidence', {exact:true}).fill('Launch passed and took 1 second against a 2 second target.');
+    await frame.getByLabel('Human minutes').fill('12');
+    await frame.getByLabel('Spend in dollars').fill('0');
+    await save.click();
+    await frame.getByText('12 min per success (1/1)').waitFor();
+    await frame.getByLabel('Change', {exact:true}).selectOption('b'.repeat(40));
+    await frame.getByLabel('Behavior check').selectOption('passed');
+    await frame.getByLabel('User target').selectOption('missed');
+    await frame.getByLabel('Evidence', {exact:true}).fill('Menus opened but users still needed four clicks.');
+    await frame.getByLabel('Human minutes').fill('8');
+    await save.click();
+    await frame.getByText('20 min per success (1/2)').waitFor();
+    await frame.getByRole('button', { name: /^Readiness/ }).click();
+    await frame.getByRole('button', { name: /^Outcomes/ }).click();
+    await frame.getByText('1 met · 1 missed · 0 unknown').waitFor();
+    await frame.getByText('$0.00 per success (1/1)').waitFor();
+    assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

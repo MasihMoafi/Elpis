@@ -72,6 +72,13 @@
   .range label { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); }
   .range input { box-sizing: border-box; height: 32px; font: inherit; font-size: 13px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; color-scheme: dark; cursor: pointer; }
   :root[data-theme="light"] .range input { color-scheme: light; }
+  .outcome { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr)); gap:16px; }
+  .outcome label { display:grid; gap:5px; min-width:0; color:var(--ink-2); }
+  .outcome .wide { grid-column:1/-1; }
+  .outcome :is(input,textarea,select,button) { padding:8px 10px; min-width:0; color:var(--ink); background:var(--side); border:1px solid var(--line); border-radius:6px; font:inherit; }
+  .outcome button { cursor:pointer; background:var(--ink); color:var(--page); margin-right:12px; }
+  .outcome textarea { resize:vertical; }
+  .outcome [role=status] { color:var(--ink-2); }
 </style>
 </head>
 <body>
@@ -147,6 +154,134 @@ const big = v => v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? Math.round(v
 const dupExtra = list => list.reduce((a, d) => a + d.bytes * (d.files.length - 1), 0);
 
 const escapeText = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+function outcomes(main) {
+  const d = REPORT.delivery;
+  main.innerHTML = '<div class="eyebrow">Outcomes</div><h1>What changed for users?</h1>';
+  if (!d) {
+    main.append(card('Delivery history unavailable', 'A full local history and a saved default branch are needed for comparison.'));
+    return;
+  }
+  const intro = document.createElement('p');
+  intro.className = 'what';
+  intro.textContent = 'Saved ' + REPORT.git.base + ' at ' + d.tip.slice(0, 8) + ' · ' + d.from + ' through ' + d.through +
+    ' in universal time. Each merge counts once. Direct commits count too. These are project changes across all contributors.';
+  main.append(intro);
+  const panel = card('Delivery and results', 'Git supplies change counts and explicit reversions. Results, time and spend come from your local observations.');
+  const summary = document.createElement('div');
+  summary.className = 'scroll';
+  panel.append(summary);
+  main.append(panel);
+  const key = row => 'elpis-outcome-v1:' + d.project + ':' + row.id;
+  const records = new Map(), drafts = new Map();
+  let store;
+  try {
+    store = parent.elpisDesktop?.storage ?? localStorage;
+    for (const row of d.changes) {
+      const raw = store.getItem(key(row));
+      if (raw) records.set(row.id, JSON.parse(raw));
+    }
+  } catch {
+    main.append(card('Local observations unavailable', 'Reopen this project to retry. No records have been changed.'));
+    return;
+  }
+  const assess = rows => {
+    const entries = rows.map(row => records.get(row.id)).filter(Boolean);
+    const checked = entries.filter(r => r.quality);
+    const evaluated = entries.filter(r => r.impact);
+    const count = (list, field, value) => list.filter(r => r[field] === value).length;
+    const cost = (field, unit) => {
+      const sample = checked.filter(r => r.impact && Number.isFinite(r[field]));
+      if (!sample.length) return 'Unknown';
+      const hits = sample.filter(r => r.quality === 'passed' && r.impact === 'met').length;
+      const total = sample.reduce((sum, r) => sum + r[field], 0);
+      const value = n => unit === '$' ? '$' + n.toFixed(2) : fmt(Math.round(n * 10) / 10) + ' min';
+      return (hits ? value(total / hits) + ' per success' : value(total) + ' · no successes') + ' (' + hits + '/' + sample.length + ')';
+    };
+    return [
+      fmt(rows.length) + ' changes · ' + count(rows, 'revert', true) + ' reversions',
+      count(rows, 'reverted', true) + ' of ' + rows.length,
+      checked.length ? count(checked, 'quality', 'passed') + ' passed · ' + count(checked, 'quality', 'failed') + ' failed · ' + (rows.length - checked.length) + ' unknown' : 'Unknown',
+      evaluated.length ? count(evaluated, 'impact', 'met') + ' met · ' + count(evaluated, 'impact', 'missed') + ' missed · ' + (rows.length - evaluated.length) + ' unknown' : 'Unknown',
+      cost('minutes'), cost('spend', '$')
+    ];
+  };
+  function refresh() {
+    const current = assess(d.changes.filter(r => r.date >= d.current));
+    const previous = assess(d.changes.filter(r => r.date < d.current));
+    const labels = ['Quantity · default branch', 'Changes explicitly reverted', 'Quality · behavior checks', 'Impact · user targets', 'Efficiency · human time', 'Efficiency · spend'];
+    summary.replaceChildren(table([{t:'Measure'}, {t:'Last 30 days'}, {t:'Previous 30 days'}],
+      labels.map((label, i) => '<tr><td>' + label + '</td><td>' + current[i] + '</td><td>' + previous[i] + '</td></tr>')));
+  }
+  refresh();
+  const note = document.createElement('p');
+  note.className = 'note';
+  note.textContent = 'A success passes its behavior check and meets its user target. Each efficiency row includes the cost of misses in its sample. Parentheses show successes over measured changes. Recent changes have had less time to be reverted.';
+  panel.append(note);
+  if (!d.changes.length) return;
+  const editor = card('Record an outcome', 'Choose one change. Describe the expected result and what you observed. Leave unknown amounts blank. Saved only on this device.');
+  const form = document.createElement('form');
+  form.className = 'outcome';
+  form.innerHTML = `
+    <label class="wide">Find a change<input type="search" placeholder="Search title or commit"></label>
+    <label class="wide">Change<select name="change"></select></label>
+    <label>Behavior check<select name="quality"><option value="">Unknown</option><option value="passed">Passed</option><option value="failed">Failed</option></select></label>
+    <label>User target<select name="impact"><option value="">Unknown</option><option value="met">Met</option><option value="missed">Missed</option></select></label>
+    <label class="wide">Evidence<textarea name="evidence" rows="2" maxlength="800" placeholder="Target under 2 seconds. Opening the chat fell from 4 seconds to 1.5."></textarea></label>
+    <label>Human minutes<input name="minutes" type="number" min="0" max="1000000000" step="any"></label>
+    <label>Spend in dollars<input name="spend" type="number" min="0" max="1000000000" step="0.01"></label>
+    <div class="wide"><button type="submit">Save outcome</button> <span role="status"></span></div>`;
+  editor.append(form);
+  main.append(editor);
+  const field = name => form.elements.namedItem(name);
+  const select = field('change'), search = form.querySelector('input[type=search]'), status = form.querySelector('[role=status]');
+  const fields = ['quality', 'impact', 'evidence', 'minutes', 'spend'];
+  const button = form.querySelector('button');
+  function loadRow() {
+    const record = drafts.get(select.value) ?? records.get(select.value);
+    for (const name of fields) field(name).value = record?.[name] ?? '';
+    status.textContent = select.value ? (drafts.has(select.value) ? 'Unsaved' : '') : 'No matching changes';
+    button.disabled = !select.value;
+  }
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    const rows = d.changes.filter(row => row.id.includes(query) || row.subject.toLowerCase().includes(query));
+    select.replaceChildren(...rows.map(row => new Option(row.date + ' · ' + row.id.slice(0,8) + ' · ' + row.subject, row.id)));
+    loadRow();
+  }
+  filter();
+  for (const name of fields) field(name).oninput = () => {
+    drafts.set(select.value, Object.fromEntries(fields.map(n => [n, field(n).value])));
+    status.textContent = 'Unsaved';
+  };
+  search.oninput = filter;
+  select.onchange = loadRow;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const row = d.changes.find(r => r.id === select.value);
+    if (!row) return;
+    const record = Object.fromEntries(fields.map(name => [name, field(name).type === 'number' ?
+      (field(name).value === '' ? null : field(name).valueAsNumber) : field(name).value.trim()]));
+    if ((record.quality || record.impact) && !record.evidence) {
+      status.textContent = 'Add evidence for the result.';
+      field('evidence').focus();
+      return;
+    }
+    const empty = Object.values(record).every(value => value === '' || value === null);
+    if (empty && !records.has(row.id)) { status.textContent = 'Enter a result or cost first.'; return; }
+    button.disabled = search.disabled = select.disabled = true;
+    try {
+      const raw = JSON.stringify(record);
+      if (store.saveItem) await store.saveItem(key(row), raw);
+      else store.setItem(key(row), raw);
+      drafts.delete(row.id);
+      records.set(row.id, record);
+      refresh();
+      status.textContent = empty ? 'Outcome cleared' : 'Saved locally';
+    } catch { status.textContent = 'Could not save. Your entries are still here.'; }
+    finally { button.disabled = search.disabled = select.disabled = false; }
+  };
+}
+
 function sections() {
   const { review, git, verification } = REPORT;
   const name = escapeText(REPORT.name), total = CODE.reduce((a, x) => a + x.v, 0), allChecks = PILLARS.flatMap(p => p[1]), passedAll = passed(allChecks);
@@ -229,6 +364,11 @@ function sections() {
             return `<tr><td class="f">${escapeText(w[0])}</td><td class="f">${escapeText(w[2])}</td><td>${w[3]}</td><td class="n">${w[4]}</td><td class="n">${info?.ignored ?? 'Unknown'}</td><td class="n">${info?.outside ?? 'Unknown'}</td><td class="n">${w[1] < 0 ? 'not measured' : gb(w[1])}</td></tr>`;
           }))); m.append(t);
       },
+    },
+    outcomes: {
+      nav: 'Outcomes', n: '30 days',
+      side: ['Evidence', [['Quantity', 'Git'], ['Quality', 'Git + checks'], ['Impact', 'Observed'], ['Efficiency', 'Recorded']], 'Blank amounts stay unknown. Enter zero only for work that was free.'],
+      render: outcomes,
     },
     review: {
       nav: 'Code review', n: review ? fmt(review.items.length) : 'Unknown',
