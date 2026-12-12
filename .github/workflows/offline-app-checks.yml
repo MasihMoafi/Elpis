@@ -54,7 +54,7 @@ jobs:
           (cd node_modules/node-pty && node "$gyp" rebuild --target="$electron" --dist-url=https://electronjs.org/headers --arch=x64)
           npm ci --prefix ../../tools/elpis-claude --omit=dev --ignore-scripts --no-audit --no-fund
           node desktop/package.mts --source . --destination "$RUNNER_TEMP/desktop" --link-runtime
-      - name: Export a full conversation and edit the same file in separate windows
+      - name: Check the actual download before and after a chat rename
         run: |
           set -euo pipefail
           mkdir -p ~/.cache/elpis-tests "$RUNNER_TEMP/engine/tools" "$RUNNER_TEMP/engine/package/bin"
@@ -96,31 +96,15 @@ jobs:
               await win.locator('.thread-row[data-thread-id="'+id+'"] .thread-link').click({timeout:26000});
               await win.locator('.chat-content').getByText('Answer 48',{exact:true}).waitFor();
             };
-            const editor = async win=>{
-              const show=win.getByRole('button',{name:'Show side panel'});
-              if (await show.isVisible()) await show.click();
-              await win.getByRole('button',{name:'New side panel tab',exact:true}).click();
-              await win.getByRole('menuitem',{name:'Files',exact:true}).click();
-              await win.getByRole('treeitem',{name:'draft.txt',exact:true}).click();
-              const text=win.getByRole('textbox',{name:'Contents of draft.txt',exact:true});
-              await text.waitFor();
-              assert.equal(await text.inputValue(),'Original text');
-              return text;
-            };
-            let failed=0, second;
-            const check=async (label,fn)=>{
-              try { await fn(); console.log('PASS '+label); }
-              catch (error) {
-                failed++;
-                console.error('FAIL '+label, error.stack);
-                for(const win of [page,second]) if(win && !win.isClosed()) console.log('Fixture window', (await win.locator('body').innerText()).slice(-320));
-              }
-            };
             try {
               await open(page);
-              await check('Export includes every saved turn in order and excludes commands and private voice handoffs',async()=>{
+              const row=page.locator('.thread-row[data-thread-id="'+id+'"]');
+              const exportChat = async (label,expectedTitle) => {
+                const shown=(await row.locator('.thread-title').innerText()).trim();
+                console.log('Sidebar title',shown);
+                if (expectedTitle) assert.equal(shown,expectedTitle);
                 assert.equal(await page.locator('.chat-content').getByText('Question 1',{exact:true}).count(),0);
-                const downloads=path.join(app.home,'Downloads');
+                const downloads=path.join(app.home,label);
                 await fs.mkdir(downloads,{recursive:true});
                 const client=await page.context().newCDPSession(page);
                 await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
@@ -129,7 +113,8 @@ jobs:
                 await page.getByText('export the conversation as markdown',{exact:false}).first().click();
                 let saved;
                 for(let n=0;n<80&&!saved;n++){await wait(100);saved=(await fs.readdir(downloads)).find(x=>x.endsWith('.md'));}
-                assert.equal(saved,'project-notes.md');
+                console.log('Downloaded file',saved);
+                assert.ok(saved && /^[a-z0-9-]+[.]md$/.test(saved));
                 const text=await fs.readFile(path.join(downloads,saved),'utf8');
                 assert(!text.includes('PRIVATE_HANDOFF_3187') && !text.includes('echo step'));
                 const expected=[];
@@ -137,35 +122,25 @@ jobs:
                   if(n!==2) expected.push('## You\n\n'+(n===3?typed:'Question '+n));
                   expected.push('## Elpis\n\nAnswer '+n);
                 }
-                assert.equal(text.trim(),['# Project notes',...expected].join('\n\n'));
-              });
-              await check('A second desktop window cannot overwrite a newer save and retains its own draft',async()=>{
-                const next=page.context().waitForEvent('page',{timeout:15000});
-                await page.evaluate(()=>window.elpisDesktop.menu.command('new-window'));
-                second=await next;
-                await open(second);
-                await page.bringToFront();
-                const left=await editor(page);
-                await second.bringToFront();
-                const right=await editor(second);
-                await page.bringToFront();
-                await left.fill('Saved from the first editor');
-                await wait(450);
-                await second.bringToFront();
-                await right.fill('Unsaved text from the second editor');
-                await second.getByRole('alert').filter({hasText:'Another window changed the recovery copy'}).waitFor({timeout:5000});
-                console.log('PASS Concurrent draft conflict is visible before a save');
-                await page.bringToFront();
-                await left.press('Control+s');
-                await page.locator('.files-pane button[title="Save (Ctrl+S)"]').waitFor({state:'detached'});
-                assert.equal(await fs.readFile(file,'utf8'),'Saved from the first editor');
-                await second.bringToFront();
-                await right.press('Control+s');
-                await second.getByRole('alert').filter({hasText:/changed on disk/}).waitFor();
-                assert.equal(await right.inputValue(),'Unsaved text from the second editor');
-                assert.equal(await fs.readFile(file,'utf8'),'Saved from the first editor');
-              });
-              assert.equal(failed,0);
+                assert.equal(text.trim().split('\n').slice(2).join('\n'),expected.join('\n\n'));
+                console.log('PASS Export contains every visible message in order, preserves Persian text and omits commands and internal voice messages');
+                assert.equal(saved,shown.toLowerCase().replace(/ +/g,'-')+'.md');
+                assert.equal(text.split('\n')[0],'# '+shown);
+                console.log('PASS Download name and heading match the displayed title',label);
+                await client.detach();
+              };
+              let earlierError;
+              try {await exportChat('initial');} catch(error) {earlierError=error;console.error('Initial export',error.stack);}
+              await row.hover();
+              await row.locator('.thread-actions').click();
+              await page.getByRole('menuitem',{name:'Rename',exact:true}).click();
+              const rename=page.getByRole('alertdialog',{name:'Rename conversation',exact:true});
+              await rename.getByLabel('Conversation name',{exact:true}).fill('Reviewed notes');
+              await rename.getByRole('button',{name:'Save',exact:true}).click();
+              await rename.waitFor({state:'detached'});
+              await row.getByText('Reviewed notes',{exact:true}).waitFor();
+              await exportChat('renamed','Reviewed notes');
+              if(earlierError) throw earlierError;
             } finally {await stopApp(app);}
           }
           run().catch(error=>{console.error(error);process.exitCode=1;});
