@@ -80,6 +80,24 @@ test('the API document renders each record and its timeline', async () => {
   } finally { await page.close() }
 })
 
+test('standalone Trajectory follows system changes without losing a search', async () => {
+  const page = await pageWith()
+  try {
+    const search = page.getByRole('searchbox', { name: 'Search trajectory' })
+    await search.fill('missing fixture')
+    for (const scheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.waitForFunction(dark => {
+        const color = getComputedStyle(document.body).backgroundColor
+        const channels = color.match(/\d+/g)?.slice(0, 3).map(Number)
+        return channels?.length === 3 && channels.every(value => dark ? value < 100 : value > 150)
+      }, scheme === 'dark')
+      assert.equal(await search.inputValue(), 'missing fixture')
+      assert.equal(await page.locator('tr[data-record-index="3"]').count(), 0)
+    }
+  } finally { await page.close() }
+})
+
 test('folding and searching change the visible ledger', async () => {
   const page = await pageWith()
   try {

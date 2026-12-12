@@ -184,6 +184,21 @@ test('Observability shows the selected chat as the Trajectory page, names it, an
     // The Chat menu names the chat shown; picking another shows that chat's trajectory, newest first in the list.
     const menu = page.getByRole('combobox', { name: 'Chat' });
     assert.equal((await menu.innerText()).trim(), 'List the files');
+    const search = frame.getByRole('searchbox', { name: 'Search trajectory' });
+    await search.fill('files');
+    for (const theme of ['dark', 'light']) {
+      await page.getByRole('button', { name: `Use ${theme} theme`, exact: true }).click();
+      const colors = await frame.getByRole('banner').evaluate((header: HTMLElement) => {
+        const surface = getComputedStyle(header.parentElement!);
+        return { background: surface.backgroundColor, text: surface.color };
+      });
+      const rgb = (color: string) => color.match(/\d+/g)?.slice(0, 3).map(Number) ?? [];
+      const paper = rgb(colors.background), ink = rgb(colors.text);
+      assert.equal(paper.length, 3);
+      assert.ok(paper.every((value, i) => theme === 'dark' ? value < ink[i]! : value > ink[i]!), `Trajectory should use ${theme} colors, got ${JSON.stringify(colors)}`);
+      assert.equal(await search.inputValue(), 'files');
+      assert.equal((await menu.innerText()).trim(), 'List the files');
+    }
     await menu.click();
     const options = page.getByRole('option');
     await options.nth(1).waitFor(); // a slower machine draws the list a moment after the click (CI run 42088645101)

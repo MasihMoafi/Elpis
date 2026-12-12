@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { TrajectoryDocument } from '../../../docs/specs/trajectory-contract'
 import { TrajectoryView } from './TrajectoryView'
@@ -20,19 +20,31 @@ async function loadTrajectory(): Promise<TrajectoryDocument> {
     throw error
   }
 }
+// The desktop can override the system theme. Standalone dashboards have no host.
+function followTheme() {
+  const host = window.frameElement?.ownerDocument.documentElement
+  const setDark = (dark: boolean) => document.body.toggleAttribute('data-ds-dark-theme', dark)
+  if (host) {
+    const update = () => setDark(host.classList.contains('dark'))
+    const observer = new MutationObserver(update)
+    observer.observe(host, { attributes: true, attributeFilter: ['class'] })
+    update()
+    return () => observer.disconnect()
+  }
+  const media = window.matchMedia('(prefers-color-scheme: dark)')
+  const update = () => setDark(media.matches)
+  media.addEventListener('change', update)
+  update()
+  return () => media.removeEventListener('change', update)
+}
+
 function App() {
   const [document, setDocument] = useState<TrajectoryDocument>()
   const [error, setError] = useState<string>()
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)')
-    const update = () => { if (media.matches) documentBody().setAttribute('data-ds-dark-theme', ''); else documentBody().removeAttribute('data-ds-dark-theme') }
-    update(); media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
+  useLayoutEffect(followTheme, [])
   useEffect(() => { let active = true; loadTrajectory().then(value => { if (active) setDocument(value) }).catch(reason => { if (active) setError(String(reason)) }); return () => { active = false } }, [])
   if (error) return <main className="message" role="alert">Could not load trajectory: {error}</main>
   if (!document) return <main className="message" role="status">Loading trajectory…</main>
   return <TrajectoryView document={document} />
 }
-function documentBody(): HTMLElement { return window.document.body }
 createRoot(document.getElementById('root')!).render(<App />)
