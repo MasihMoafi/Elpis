@@ -12,9 +12,12 @@ export const sessionWindowApi = () =>
 /** What the Electron shell offers this page: a browser (the side panel), session windows, terminals. All false in a plain
  * browser tab and on the first render, so the server-rendered page matches. */
 export function useDesktopCapabilities() {
-  const [abilities, setAbilities] = useState({ desktop: false, windowAvailable: false, hasTerminal: false });
+  const [abilities, setAbilities] = useState({
+    capabilitiesReady: false, desktop: false, windowAvailable: false, hasTerminal: false,
+  });
   useEffect(() => {
     setAbilities({
+      capabilitiesReady: true,
       desktop: !!window.elpisDesktop?.browser,
       windowAvailable: !!sessionWindowApi(),
       hasTerminal: !!window.elpisDesktop?.terminal,

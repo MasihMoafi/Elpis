@@ -185,12 +185,12 @@ export function useWorkspaceState() {
       document.removeEventListener("visibilitychange", readVisible);
     };
   }, [view, loveActivity.chatShown, autoRead, attention.unread]);
-  const { desktop, windowAvailable, hasTerminal } = useDesktopCapabilities();
+  const capabilities = useDesktopCapabilities();
   const workspacePanels = useWorkspacePanels({
     selected,
     cwd,
     activeTabId: tabs.activeId,
-    desktop,
+    desktop: capabilities.desktop,
     pages,
     setError,
     setSidebarCollapsed,
@@ -404,9 +404,7 @@ export function useWorkspaceState() {
     finishReplay,
     workflowSandbox,
     workflowFolder,
-    desktop,
-    windowAvailable,
-    hasTerminal,
+    ...capabilities,
     workspacePanels,
     browser,
     side,
