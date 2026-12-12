@@ -173,3 +173,28 @@ test("long Python and very long functions stay visible and missing files cannot 
   assert.equal(partial.review.skipped, 1);
   assert.equal(partial.review.resolved, null);
 });
+
+test("delivery counts use the saved default branch, exclude side commits and identify explicit reversions", async t => {
+  const p = project();
+  t.after(p.done);
+  assert.equal((await codebaseReport(p.root, p.home)).delivery, null);
+  const day = new Date().toISOString().slice(0, 10);
+  p.git(day, "switch", "-q", "-c", "feature");
+  p.write("src/feature.ts", "new work\n");
+  p.git(day, "add", "src/feature.ts");
+  p.git(day, "commit", "-qm", "side work");
+  p.git(day, "switch", "-q", "main");
+  p.git(day, "merge", "--no-ff", "-qm", "Ship feature", "feature");
+  const merged = p.git(day, "rev-parse", "HEAD").toString().trim();
+  p.git(day, "revert", "-m", "1", "--no-edit", merged);
+  p.git(day, "update-ref", "refs/remotes/origin/main", "HEAD");
+  p.git(day, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  p.git(day, "commit", "--allow-empty", "-qm", "local only");
+  const delivery = (await codebaseReport(p.root, p.home)).delivery;
+  assert.ok(delivery);
+  const rows = delivery.changes.filter(row => row.date === day);
+  assert.deepEqual(rows.map(row => row.subject), ['Revert "Ship feature"', "Ship feature"]);
+  assert.equal(rows[1]?.id, merged);
+  assert.equal(rows[1]?.reverted, true);
+  assert.equal(rows[0]?.revert, true);
+});
