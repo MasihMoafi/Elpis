@@ -53,10 +53,9 @@ test('patterns give the board its width back and the inspector keeps the edited 
     assert.ok(await width(board) < full);
     await button('Close patterns').click();
     assert.equal(await width(board), full);
-    const card = f.node('Orun');
-    await card.click();
+    await f.node('Vela').click();
     const name = f.canvas.getByRole('textbox', { name: 'Name', exact: true });
-    assert.equal(await name.inputValue(), 'Orun');
+    assert.equal(await name.inputValue(), 'Vela');
     await name.fill('Review notes');
     const edited = f.node('Review notes');
     const original = await width(edited);
@@ -71,6 +70,8 @@ test('patterns give the board its width back and the inspector keeps the edited 
     assert.equal(await name.inputValue(), 'Review notes');
     await f.saved();
     assert.ok(Math.abs(await width(edited) - zoomed) < 1, 'reopening the inspector keeps the chosen zoom');
+    await button('Add the next agent after Review notes').click();
+    await f.agentCount(4, 'the right-hand button beside the selected agent remains clickable');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
