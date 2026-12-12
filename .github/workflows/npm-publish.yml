@@ -68,8 +68,10 @@ jobs:
           if ! npm view "elpis-cli@${TAG#v}" version >/dev/null 2>&1; then
             npm publish --ignore-scripts --access public --provenance
           fi
-          for _ in {1..10}; do
+          # npm can accept a signed upload several minutes before the default install changes.
+          for attempt in {1..40}; do
             if [[ "$(npm view elpis-cli version --prefer-online)" == "${TAG#v}" ]]; then exit 0; fi
-            sleep 6
+            echo "Waiting for npm to serve the new default version ($attempt/40)"
+            sleep 15
           done
           exit 1
