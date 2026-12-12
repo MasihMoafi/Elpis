@@ -1,6 +1,6 @@
 # Maintainer: Masih Moafi <MasihMoafi at users dot noreply dot github dot com>
 pkgname=elpis-bin
-pkgver=0.5.3
+pkgver=0.5.4
 pkgrel=1
 pkgdesc='Coding agents you can see, check and combine: terminal and desktop app'
 arch=('x86_64')
@@ -17,9 +17,9 @@ source=("${_rel}/elpis_${pkgver}_amd64.deb"
         "${_rel}/elpis-desktop_${pkgver}_amd64.deb"
         "LICENSE-${pkgver}::https://raw.githubusercontent.com/MasihMoafi/Elpis/v${pkgver}/LICENSE")
 noextract=("elpis_${pkgver}_amd64.deb" "elpis-desktop_${pkgver}_amd64.deb")
-sha256sums=('bd32d76b54b22d1beae1bf9d51ecdf867619a3e421868703244fb46e44e6a909'
-            '6df0b3ca45564f4e58b1c65c3d24aff1ce5761e28cc515670ec0185e005df174'
-            'SKIP')
+sha256sums=('47299e18482465c862c411810de0e8db85b6aa7c55abaaef2d5b72cde2066665'
+            '239379427d295205769c8d6a3017361e0968d6840d970b7f89de664ea3b8b0e6'
+            '6ab80ff706204352d605a826c6e8c070d62eaa52e01494c6a05dde85f91ccedf')
 
 package() {
   local deb
