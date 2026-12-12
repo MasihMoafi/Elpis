@@ -49,16 +49,7 @@ class Provider {
         const item = typeof action === 'function' ? action(request, req.headers) : action;
         if (item.hang) { this.hanging.add(res); res.on('close', () => this.hanging.delete(res)); return; }
         if (item.httpError) {res.writeHead(400,{'content-type':'application/json'});res.end(JSON.stringify({error:{message:item.httpError,type:'invalid_request_error'}}));return;}
-        const id = `response_${this.requests.length}`;
-        const events: Record<string, unknown>[] = [{ type: 'response.created', response: { id } }];
-        if (item.type === 'message') {
-          events.push({ type: 'response.output_item.added', output_index: 0, item: { ...item, content: [] } });
-          events.push({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: (item as MessageAction).content[0].text });
-        }
-        events.push({ type: 'response.output_item.done', output_index: 0, item });
-        events.push({ type: 'response.completed', response: { id, usage: { input_tokens: 500, output_tokens: 20, total_tokens: 520 } } });
-        res.writeHead(200, { 'content-type': 'text/event-stream' });
-        res.end(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
+        this.send(res, item);
       } catch (error) {
         this.error ??= error;
         res.writeHead(500); res.end((error as Error).message);
@@ -68,6 +59,24 @@ class Provider {
     const address = this.server.address();
     if (!address || typeof address === 'string') throw new Error('Provider did not bind a TCP port');
     this.url = `http://127.0.0.1:${address.port}/v1`;
+  }
+  finishHeld(text: string) {
+    const [res] = this.hanging;
+    if (!res || this.hanging.size !== 1) throw new Error('Expected exactly one held response');
+    this.hanging.delete(res);
+    this.send(res, message(text));
+  }
+  private send(res: ServerResponse, item: ProviderAction) {
+    const id = `response_${this.requests.length}`;
+    const events: Record<string, unknown>[] = [{ type: 'response.created', response: { id } }];
+    if (item.type === 'message') {
+      events.push({ type: 'response.output_item.added', output_index: 0, item: { ...item, content: [] } });
+      events.push({ type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: (item as MessageAction).content[0].text });
+    }
+    events.push({ type: 'response.output_item.done', output_index: 0, item });
+    events.push({ type: 'response.completed', response: { id, usage: { input_tokens: 500, output_tokens: 20, total_tokens: 520 } } });
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
   }
   close() { for (const response of this.hanging) response.destroy(); this.server.closeAllConnections(); this.server.close(); }
 }

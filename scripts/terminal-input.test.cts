@@ -21,6 +21,7 @@ const { DatabaseSync }: typeof import('node:sqlite') = require('node:sqlite');
 const { execFileSync, spawn }: typeof import('node:child_process') = require('node:child_process');
 const { Provider, message, call }: ProviderApi = require('./lib/mock-provider.cts');
 const binaryArg = process.argv[2];
+const checkQueue = process.argv.includes('--queue-shortcut');
 const queueClaudeDelivery = process.argv.includes('--queue-claude-delivery');
 const queueCodeModeDelivery = process.argv.includes('--queue-code-mode-delivery');
 const queueEmptyEnter = process.argv.includes('--queue-empty-enter');
@@ -161,6 +162,10 @@ async function stopAppServer() {
   fs.writeFileSync(path.join(home, 'config.toml'), `model="gpt-5.5"\nmodel_provider="fixture"\nmodel_reasoning_effort="medium"\nmodel_catalog_json=${JSON.stringify(catalogPath)}\napproval_policy="on-request"\nsandbox_mode="workspace-write"\n[features]\ncode_mode=false\n[model_providers.fixture]\nname="Terminal fixture"\nbase_url=${JSON.stringify(provider.url)}\nwire_api="responses"\nrequires_openai_auth=false\n[tui]\nanimations=false\n[projects.${JSON.stringify(cwd)}]\ntrust_level="trusted"\n`);
   fs.appendFileSync(path.join(home, 'config.toml'), `[projects.${JSON.stringify(otherCwd)}]\ntrust_level="trusted"\n`);
   fs.appendFileSync(path.join(home, 'config.toml'), `[projects.${JSON.stringify(userHome)}]\ntrust_level="trusted"\n`);
+  if (checkQueue && (process.argv.includes('--remap-queue') || process.argv.includes('--disable-queue'))) {
+    const queue = process.argv.includes('--disable-queue') ? '[]' : '"alt-y"';
+    fs.appendFileSync(path.join(home, 'config.toml'), `[tui.keymap.composer]\nqueue=${queue}\n`);
+  }
   if (nativeCodeMode) {
     const configPath = path.join(home, 'config.toml');
     fs.writeFileSync(configPath, fs.readFileSync(configPath, 'utf8').replace('model="gpt-5.5"', 'model="gpt-6-astra"').replace('code_mode=false', queueCodeModeDelivery ? 'code_mode=true' : 'code_mode=false'));
@@ -216,6 +221,47 @@ async function stopAppServer() {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
+  if (checkQueue) {
+    const remap = process.argv.includes('--remap-queue');
+    const unbound = process.argv.includes('--disable-queue');
+    const first = 'Wait for the report.';
+    const next = 'Review the next report.';
+    const pending = 'Unsent notes';
+    provider.actions.push({ hang: true }, message('REVIEW_COMPLETE'));
+    type(first); await pause(250); key('Enter');
+    await screenWhen(() => provider.hanging.size === 1, 'turn-held');
+    await checkLedgerShortcuts(next, 'while-running');
+    const draft = await screenWhen(s => composer(s).includes(next), 'waiting-draft');
+    if (unbound) {
+      assert.doesNotMatch(draft, /to queue/);
+      key('M-n');
+      await pause(250);
+      assert(!capture().includes('Queued follow-up inputs'));
+      assert.equal(provider.requests.length, 1);
+      pass('An unbound queue key has no hint and does not enqueue a draft');
+      return;
+    }
+    const label = remap ? 'alt+y' : 'alt+n';
+    const hint = await screenWhen(s => s.toLowerCase().includes(label + ' to queue'), 'queue-hint');
+    assert.doesNotMatch(hint, /tab to queue/i);
+    if (remap) assert.doesNotMatch(hint, /alt\+n to queue/i);
+    key(remap ? 'M-y' : 'M-n');
+    await screenWhen(s => s.includes('Queued follow-up inputs') && s.includes(next) && !composer(s).includes(next), 'queued');
+    assert.equal(provider.requests.length, 1, 'queued input must wait for the first answer');
+    type(pending); await pause(250);
+    provider.finishHeld('FIRST_COMPLETE');
+    await screenWhen(s => s.includes('REVIEW_COMPLETE') && !s.includes('esc to interrupt') && !s.includes('Queued follow-up inputs'), 'queue-delivered');
+    assert.equal(provider.requests.length, 2, 'one new turn');
+    const sent = provider.requests.map(({ body }) => JSON.stringify(body.input));
+    assert(!sent[0]?.includes(next));
+    assert(sent[1]?.includes('FIRST_COMPLETE'), 'the previous answer precedes the queued turn');
+    assert.equal(sent[1]?.split(next).length, 2, 'the queued draft appears exactly once');
+    assert(!sent[1]?.includes(pending));
+    assert(composer(capture()).includes(pending), 'a later draft remains in the composer');
+    assert(!provider.error);
+    pass(label + ' queues a draft for the next turn and keeps newer typing local');
+    return;
+  }
   provider.actions.push(message('PERMISSION_FIXTURE_READY'));
   type('Create this isolated fixture thread.'); await pause(250); key('Enter');
   await screenWhen(s => {
