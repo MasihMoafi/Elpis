@@ -213,7 +213,7 @@ supports_websockets = true
 }
 
 #[test]
-fn openai_inference_meets_gpt62_minimum_client_version() {
+fn openai_inference_tracks_the_gpt63_catalog_baseline() {
     let provider = ModelProviderInfo::create_openai_provider(/*base_url*/ None)
         .to_api_provider(Some(AuthMode::Chatgpt))
         .expect("OpenAI provider should build API provider");
@@ -224,8 +224,8 @@ fn openai_inference_meets_gpt62_minimum_client_version() {
         .map(|part| part.parse().expect("numeric client version"))
         .collect();
     assert!(
-        version.as_slice() >= [0, 166, 0].as_slice(),
-        "GPT-6.2 inference rejects older client versions even when discovery lists it"
+        version.as_slice() >= [0, 177, 3].as_slice(),
+        "Keep requests compatible with the client baseline used for GPT-6.3 discovery"
     );
 }
 
