@@ -50,7 +50,7 @@ export function ImportSettings({ active = true, onImported }: { active?: boolean
     <>
       <SettingsHeader
         title="Import chats"
-        description="Bring your Claude Code and Codex chats over as Elpis chats. They keep their full history, and your originals stay untouched."
+        description="Copy Claude Code and Codex chats to Elpis on this device. Each copy keeps the full history. The originals stay untouched."
       />
       {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
       {/* The page never waits silently (Settings spec S5): it says what it is reading, or that nothing was found. */}

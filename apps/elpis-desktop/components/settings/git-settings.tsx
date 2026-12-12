@@ -93,7 +93,7 @@ function ConfigText({
 export function GitSettings() {
   return (
     <div aria-label="Git">
-      <SettingsHeader title="Git" description="How Elpis recognizes the repository a chat works in." />
+      <SettingsHeader title="Git" description="How Elpis finds the repository for new chats." />
       <SettingsLoader>
         {settings => (
           <SettingsGroup>
@@ -130,7 +130,7 @@ export function WorktreeSettings() {
     <div aria-label="Worktrees">
       <SettingsHeader
         title="Worktrees"
-        description="Managed Git worktrees that Elpis creates for --worktree sessions."
+        description="Where Elpis creates Git worktrees for new chats started with --worktree."
       />
       <SettingsLoader>
         {settings => (

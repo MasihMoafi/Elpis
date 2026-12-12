@@ -40,7 +40,7 @@ import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
 import { useSettingsRowFilter } from "@/lib/use-settings-row-filter";
 import { ViewBoundary } from "@/components/view-boundary";
-import { SettingRow, SettingsGroup, SettingsScope } from "@/components/settings/rows";
+import { SettingRow, SettingsGroup } from "@/components/settings/rows";
 import { configDestination, SECTIONS, type ConfigSectionId } from "@/lib/config-sections";
 import type { Thread } from "@/lib/api";
 import { reloadSettings, settingsLoaded } from "@/lib/settings-store";
@@ -51,7 +51,6 @@ const TABS = [
     id: "general",
     label: "General",
     group: "personal",
-    scope: "this device",
     Icon: SettingsIcon,
     words:
       "default folder close window speed send shortcut follow-up queue steer context system tray quick entry global hotkey",
@@ -60,7 +59,6 @@ const TABS = [
     id: "notifications",
     label: "Notifications",
     group: "personal",
-    scope: "this device",
     Icon: BellIcon,
     words: "alerts sound turn approval question",
   },
@@ -68,7 +66,6 @@ const TABS = [
     id: "import",
     label: "Import chats",
     group: "personal",
-    scope: "this device",
     Icon: ChatIcon,
     words: "import claude code codex bring chats history sessions",
   },
@@ -76,7 +73,6 @@ const TABS = [
     id: "appearance",
     label: "Appearance",
     group: "personal",
-    scope: "this device",
     Icon: ThemeIcon,
     words: "theme dark light system colour color",
   },
@@ -84,7 +80,6 @@ const TABS = [
     id: "voice",
     label: "Voice",
     group: "personal",
-    scope: "this device",
     Icon: MicIcon,
     words: "dictation transcription microphone whisper",
   },
@@ -92,7 +87,6 @@ const TABS = [
     id: "configuration",
     label: "Configuration",
     group: "personal",
-    scope: "new chats",
     Icon: FileEditIcon,
     words: "default model provider new chats approval sandbox web search output reasoning background model smart prune pruning config file",
   },
@@ -100,7 +94,6 @@ const TABS = [
     id: "personalization",
     label: "Personalization",
     group: "personal",
-    scope: "this device",
     Icon: PersonIcon,
     words: "instructions memories memory",
   },
@@ -108,7 +101,6 @@ const TABS = [
     id: "shortcuts",
     label: "Keyboard shortcuts",
     group: "personal",
-    scope: "this device",
     Icon: KeyboardIcon,
     words: "keys hotkeys",
   },
@@ -116,7 +108,6 @@ const TABS = [
     id: "usage",
     label: "Usage & limits",
     group: "personal",
-    scope: "this device",
     Icon: ContextIcon,
     words: "limits plan quota",
   },
@@ -124,7 +115,6 @@ const TABS = [
     id: "providers",
     label: "Models & accounts",
     group: "personal",
-    scope: "this device",
     Icon: ModelsIcon,
     words: "providers api key sign in chatgpt anthropic openrouter gemini",
   },
@@ -132,7 +122,6 @@ const TABS = [
     id: "about",
     label: "About",
     group: "personal",
-    scope: "this device",
     Icon: ContextIcon,
     words: "version commit update restart releases notes community",
   },
@@ -140,17 +129,15 @@ const TABS = [
     id: "mcp",
     label: "MCP servers",
     group: "integrations",
-    scope: "new chats",
     Icon: ToolIcon,
     words: "tools servers rag",
   },
-  { id: "hooks", label: "Hooks", group: "coding", scope: "new chats", Icon: WorkflowsIcon, words: "hook trust" },
-  { id: "git", label: "Git", group: "coding", scope: "new chats", Icon: BranchIcon, words: "project root markers" },
+  { id: "hooks", label: "Hooks", group: "coding", Icon: WorkflowsIcon, words: "hook trust" },
+  { id: "git", label: "Git", group: "coding", Icon: BranchIcon, words: "project root markers" },
   {
     id: "worktrees",
     label: "Worktrees",
     group: "coding",
-    scope: "new chats",
     Icon: FolderIcon,
     words: "worktree root",
   },
@@ -158,7 +145,6 @@ const TABS = [
     id: "archived",
     label: "Archived chats",
     group: "archived",
-    scope: "this device",
     Icon: ArchiveIcon,
     words: "archive restore delete",
   },
@@ -410,7 +396,7 @@ export function SettingsView({
             hidden={tab !== section}
           >
             <ViewBoundary resetKey={navigationKey}>
-              <SettingsScope value={TABS.find(item => item.id === section)!.scope}>{page(section)}</SettingsScope>
+              {page(section)}
             </ViewBoundary>
           </div>
         ))}

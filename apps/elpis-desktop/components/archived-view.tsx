@@ -175,7 +175,6 @@ export function ArchivedView({ onUnarchived, onDelete }: Props) {
               {menu => (
                 <SettingRow
                   title={title(thread)}
-                  scope={null}
                   leading={
                     <input
                       type="checkbox"

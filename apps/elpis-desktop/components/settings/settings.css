@@ -1,11 +1,11 @@
 /* Settings pages: ChatGPT-style rows. Colours come only from the app's CSS variables. */
-.settings-page-header { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:20px; }
+.settings-page-header { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:var(--page-head-gap); }
 .settings-page-heading { min-width:0; }
 /* A page action (Refresh, Add) sits level with the title. */
 .settings-page-header > :not(.settings-page-heading) { flex-shrink:0; margin-top:2px; }
 .settings-page-header h2 { font:400 var(--text-title)/1.2 var(--ui-font); letter-spacing:-.01em; }
 .settings-page-header p { margin-top:4px; font-size:var(--text-sm); color:var(--muted-foreground); }
-.settings-group { margin-bottom:24px; min-width:0; }
+.settings-group { margin-bottom:var(--page-section-gap); min-width:0; }
 .settings-group-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 8px; min-height:24px; }
 .settings-group-description { font-size:var(--text-sm); color:var(--muted-foreground); margin:-4px 0 10px; }
 /* Every row draws a top hairline; the first is clipped, so rows wrapped in forms still get dividers. */
@@ -59,7 +59,7 @@
 /* A stack ends like every Settings section, 24px above the next one (29 Oct, Masih, of "Plugins & skills" under the MCP
    servers: "hold one consistent design pattern. don't you see how these are too close?"). */
 .settings-stack { display:grid; gap:12px; min-width:0; margin-bottom:24px; }
-.settings-page .search-field:has(+ .settings-group) { margin-bottom:24px; }
+.settings-page .search-field:has(+ .settings-group) { margin-bottom:var(--page-section-gap); }
 /* Archived chats: Select all and the selection's actions above the list, in the rows' column (row padding plus its
  * card's border); a checkbox before each row, 16px from its words like every row gap. */
 .archived-bulk { display:flex; align-items:center; gap:8px; min-height:36px; margin:12px 0 8px; padding-inline:17px; }

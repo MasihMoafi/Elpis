@@ -89,26 +89,24 @@ export function OtherWorkspacePages({
         </ViewBoundary>
       )}
       {view === "customize" && (
-        <div className="page-scroll">
-          <ViewBoundary label="Customize">
-            <CustomizeView
-              cwd={cwd}
-              onOpenSettings={() => openSettings("mcp")}
-              {...(hasTerminal
-                ? {
-                    onConnectGithub: () => {
-                      show("chat");
-                      setTuiLaunch({ key: side.openTerminal(cwd), command: "github-login", token: Date.now() });
-                    },
-                  }
-                : {})}
-              onCreateSkill={() => {
-                newChat();
-                requestAnimationFrame(() => editDraft("Use $skill-creator to create a new skill that "));
-              }}
-            />
-          </ViewBoundary>
-        </div>
+        <ViewBoundary label="Customize">
+          <CustomizeView
+            cwd={cwd}
+            onOpenSettings={() => openSettings("mcp")}
+            {...(hasTerminal
+              ? {
+                  onConnectGithub: () => {
+                    show("chat");
+                    setTuiLaunch({ key: side.openTerminal(cwd), command: "github-login", token: Date.now() });
+                  },
+                }
+              : {})}
+            onCreateSkill={() => {
+              newChat();
+              requestAnimationFrame(() => editDraft("Use $skill-creator to create a new skill that "));
+            }}
+          />
+        </ViewBoundary>
       )}
     </>
   );

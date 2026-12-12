@@ -1,12 +1,12 @@
 /* The Run time form (components/schedule-editor.tsx), after DeepSeek Harness's rule rows and pickers
  * (TaskManagerPage.module.css, DatePicker.module.css, ClockPicker.module.css), in Elpis's tokens. */
-.schedule-fields { display:grid; gap:8px; min-width:0; }
+.schedule-fields { display:grid; grid-template-columns:minmax(0, 1fr); gap:8px; min-width:0; }
 .schedule-fields > h3 { margin:0; font-size:var(--text-sm); font-weight:600; }
-.schedule-rows { display:flex; flex-direction:column; padding:0 12px; border:1px solid var(--hairline); border-radius:16px; }
-.schedule-row { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:48px; border-bottom:1px solid var(--hairline); }
+.schedule-rows { display:flex; flex-direction:column; padding:0 12px; background:var(--card); border:1px solid var(--border); }
+.schedule-row { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px; padding-block:6px; border-bottom:1px solid var(--hairline); }
 .schedule-rows > .schedule-row:last-child { border-bottom:0; }
 .schedule-row-label { flex:none; font-size:var(--text-sm); color:var(--foreground); }
-.schedule-row .settings-choice { width:auto; min-width:180px; }
+.schedule-row .settings-choice { width:auto; min-width:min(180px, 60%); max-width:80%; }
 /* A value face: the value, then its icon, highlighted on hover like DeepSeek's rule values. */
 .schedule-value { display:inline-flex; align-items:center; justify-content:flex-end; gap:6px; min-width:0; max-width:60%; min-height:32px; padding:0 10px;
   border:0; background:transparent; color:var(--foreground); font:inherit; font-size:var(--text-sm); font-variant-numeric:tabular-nums; cursor:pointer; }

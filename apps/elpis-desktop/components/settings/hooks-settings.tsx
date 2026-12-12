@@ -103,7 +103,7 @@ export function HooksSettings() {
     <div aria-label="Hooks">
       <SettingsHeader
         title="Hooks"
-        description="Lifecycle hooks from your Elpis config, hooks.json and enabled plugins. A hook runs only when it is on and trusted."
+        description="New chats use hooks from your Elpis config, hooks.json and enabled plugins. Only enabled, trusted hooks run."
         action={<RefreshButton onClick={() => void load()} />}
       />
       {error && <SettingsNotice tone="alert">Could not read hooks: {error}</SettingsNotice>}

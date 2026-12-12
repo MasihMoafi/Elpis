@@ -344,7 +344,7 @@ export function VoiceSettings({
   }
   return (
     <div aria-label="Voice">
-      <SettingsHeader title="Voice" />
+      <SettingsHeader title="Voice" description="Voice preferences for this device." />
       {error && <SettingsNotice tone="alert">Could not read voice settings: {error}</SettingsNotice>}
       {!config && !error && <SettingsNotice>Reading voice settings…</SettingsNotice>}
       <VoiceChoice active={active} refreshKey={refreshKey} />

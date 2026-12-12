@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Button } from "@/components/ui/button";
+import { SettingsEmpty } from "@/components/settings/rows";
 import { PruneActions, SmartPruneOutput, dismissPrune } from "@/components/smart-prune";
 import { api } from "@/lib/api";
 import { errorText } from "@/lib/error-text.mts";
@@ -14,7 +15,7 @@ const count = (value: number | null) => value === null ? "Unavailable" : value.t
 function Tokens({ record }: { record: SmartPruneLogSummary }) {
   return (
     <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-      <span>{count(record.estimatedSourceTokens)} → {count(record.estimatedAdmittedTokens)} tokens · {count(record.estimatedSavedTokens)} saved</span>
+      <span>{count(record.estimatedSourceTokens)} → {count(record.estimatedAdmittedTokens)} estimated tokens · {record.estimatedSavedTokens === null ? "Savings unavailable" : `${count(record.estimatedSavedTokens)} saved`}</span>
       {record.estimatedSourceTokens !== null && record.estimatedSourceTokens > 0 && record.estimatedAdmittedTokens !== null && (
         <meter className="h-2 w-full max-w-48 accent-primary" aria-label="Estimated tokens retained"
           min={0} max={Math.max(record.estimatedSourceTokens, record.estimatedAdmittedTokens)} value={record.estimatedAdmittedTokens} />
@@ -72,7 +73,7 @@ export function SmartPruneLog() {
   const refresh = () => { setCursor(null); setRevision(value => value + 1); };
   const current = record?.threadId === selected?.threadId && record?.attemptId === selected?.attemptId ? record : null;
   return (
-    <section className="min-h-0 flex-1 overflow-auto px-4 pb-4 text-sm" aria-label="Smart Prune history" tabIndex={-1}
+    <section className="page-scroll prune-history text-sm" aria-label="Smart Prune history" tabIndex={-1}
       onKeyDown={event => selected && dismissPrune(event, closeDetail)}>
       {selected && <PruneActions label="Back to prune history" close={closeDetail} report={current ? {
         title: current.chatTitle || "Pruning report",
@@ -84,11 +85,13 @@ export function SmartPruneLog() {
           original: item.original, compact: item.compact, diff: item.diff,
         })),
       } : null} />}
-      <div className="mb-4 flex items-center gap-2">
+      <div className="settings-group-heading">
+        <h2>{selected ? selected.chatTitle || selected.threadId : "All chats"}</h2>
         {!selected && (
-          <Button variant="ghost" size="icon-sm" aria-label="Refresh prune history" disabled={loading} onClick={refresh}><RefreshCw /></Button>
+          <Button variant="ghost" size="sm" aria-label="Refresh prune history" disabled={loading} onClick={refresh}>
+            <RefreshCw /> Refresh
+          </Button>
         )}
-        <p className="text-muted-foreground">{selected ? selected.chatTitle || selected.threadId : "All chats"} · Estimated tokens</p>
       </div>
       {selected ? (
         detailError ? <p role="alert">{detailError} <Button variant="ghost" onClick={() => setDetailRevision(value => value + 1)}>Retry</Button></p>
@@ -113,11 +116,15 @@ export function SmartPruneLog() {
           {!!page?.unreadable && <p className="mb-4 text-muted-foreground">
             {page.unreadable} saved {page.unreadable === 1 ? "record could" : "records could"} not be read. The list is incomplete.
           </p>}
-          {!loading && !error && !page?.data.length && <p>No Smart Prune attempts are recorded yet.</p>}
+          {!loading && !error && !page?.data.length && (
+            <SettingsEmpty title="No Smart Prune attempts are recorded yet.">
+              When Smart Prune reviews a tool result, you can compare the original with what the model received here.
+            </SettingsEmpty>
+          )}
           <div className="flex flex-col gap-2">
             {page?.data.map(row => <Button key={`${row.threadId}:${row.attemptId}`} variant="ghost"
               ref={node => { const key = JSON.stringify([row.threadId, row.attemptId]); if (node) listButtons.current.set(key, node); else listButtons.current.delete(key); }}
-              className="h-auto w-full justify-start whitespace-normal p-2 text-left" onClick={() => setSelected(row)}>
+              className="h-auto w-full justify-start whitespace-normal p-3 text-left" onClick={() => setSelected(row)}>
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="break-words">{row.chatTitle || row.threadId}</span>
                 <span className="text-xs font-normal text-muted-foreground">{row.timestamp} · {row.model}{row.turnNumber !== null ? ` · Turn ${row.turnNumber}` : ""}</span>

@@ -88,7 +88,7 @@ export function PersonalizationSettings({ active = true }: { active?: boolean })
   const { models, error } = useModelCatalog();
   return (
     <div aria-label="Personalization">
-      <SettingsHeader title="Personalization" description="Manage instructions and saved memories." />
+      <SettingsHeader title="Personalization" description="Manage instructions and saved memories on this device." />
       <FileSettings kind="instructions" label="Global instructions" />
       <FileSettings kind="memory" label="Memory file" />
       <SettingsLoader>

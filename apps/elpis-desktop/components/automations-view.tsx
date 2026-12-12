@@ -4,7 +4,7 @@
 // Run now, Pause or Resume, Edit, Delete and its past runs, each opening the chat it ran in. bridge/schedule.mjs runs them.
 // A task may hold its chat's model and effort, chosen with the message box's pickers (E26, 12 Nov).
 import "@/components/automations-view.css";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalendarClock, Pause, Pencil, Play, Plus, Trash2, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,7 +17,7 @@ import {
   rruleFromDraft,
   ScheduleFields,
   timingFromRule,
-  timingValid,
+  timingIssue,
   type TimingDraft,
 } from "@/components/schedule-editor";
 import {
@@ -33,6 +33,7 @@ import {
   type ProviderSettings,
   type Thread,
 } from "@/lib/api";
+import { Row } from "@/components/schedule-pickers";
 import { useElpisSettings } from "@/lib/settings-store";
 import { errorText } from "@/lib/error-text.mts";
 import type { Project } from "@/lib/projects";
@@ -129,7 +130,7 @@ const when = (ms: number) =>
     minute: "2-digit",
   });
 
-/** New or Edit, as DeepSeek Harness's editor: name, instruction, where it runs, then its Run time. */
+/** The timing comes first. The actions stay within reach even for a long instruction or custom rule. */
 function AutomationForm({
   initial,
   editing,
@@ -150,7 +151,10 @@ function AutomationForm({
   const [draft, setDraft] = useState(initial),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const set = (patch: Partial<Draft>) => setDraft(previous => ({ ...previous, ...patch }));
+  const set = (patch: Partial<Draft>) => {
+    setError("");
+    setDraft(previous => ({ ...previous, ...patch }));
+  };
   async function save() {
     setBusy(true);
     setError("");
@@ -162,6 +166,12 @@ function AutomationForm({
       setBusy(false);
     }
   }
+  const hint = useId();
+  const issue = !draft.title.trim()
+    ? "Enter a name."
+    : !draft.prompt.trim()
+      ? draft.workflow ? "Enter a request." : "Enter an instruction."
+      : timingIssue(draft);
   const heading = initial.workflow
     ? `Schedule the workflow “${initial.workflow.name}”`
     : editing
@@ -169,92 +179,102 @@ function AutomationForm({
       : "New automation";
   return (
     <section className="automation-form" aria-label={heading}>
-      <h3>{heading}</h3>
-      <label className="automation-field">
-        Name
-        <Input
-          aria-label="Automation name"
-          maxLength={120}
-          value={draft.title}
-          onChange={event => set({ title: event.target.value })}
-          placeholder="Morning build check"
-        />
-      </label>
-      <label className="automation-field">
-        {draft.workflow ? "Request" : "Instruction"}
-        <Textarea
-          aria-label="Automation instruction"
-          rows={4}
-          value={draft.prompt}
-          onChange={event => set({ prompt: event.target.value })}
-          placeholder="Check last night's CI runs and tell me what failed."
-        />
-      </label>
-      <div className="schedule-rows">
-        <div className="schedule-row">
-          <span className="schedule-row-label">Run in</span>
-          <Choice label="Run in" value={draft.target} options={[...TARGETS]} onChange={target => set({ target })} />
-        </div>
-        <div className="schedule-row">
-          <span className="schedule-row-label">Project</span>
-          <Choice
-            label="Project"
-            value={draft.cwd}
-            onChange={cwd => set({ cwd })}
-            options={[
-              { value: "", label: "No project" },
-              ...projects.map(project => ({ value: project.cwd, label: project.name })),
-            ]}
-          />
-        </div>
-        {/* A workflow's agents carry their own models on its board. */}
-        {!draft.workflow && (
-          <div className="schedule-row">
-            <span className="schedule-row-label">Model</span>
-            <span className="automation-route">
-              <ModelPicker
-                choices={choices}
-                models={models}
-                model={draft.model}
-                choiceId={draft.choiceId}
-                disabled={busy}
-                onChange={choice => set({ model: choice.model, choiceId: choice.choiceId, effort: "" })}
-              />
-              {draft.model && effortsOf(draft.model, models).length > 0 && (
-                <EffortPicker
-                  efforts={effortsOf(draft.model, models)}
-                  value={draft.effort}
-                  disabled={busy}
-                  onChange={effort => set({ effort })}
-                />
+      <div className="page-scroll" inert={busy}>
+        <div className="automation-fields">
+          <h2>{heading}</h2>
+          <label className="automation-field">
+            Name
+            <Input
+              autoFocus
+              aria-label="Automation name"
+              maxLength={120}
+              value={draft.title}
+              onChange={event => set({ title: event.target.value })}
+              placeholder="Morning build check"
+            />
+          </label>
+          <label className="automation-field">
+            {draft.workflow ? "Request" : "Instruction"}
+            <Textarea
+              aria-label="Automation instruction"
+              rows={3}
+              value={draft.prompt}
+              onChange={event => set({ prompt: event.target.value })}
+              placeholder="Check last night's CI runs and tell me what failed."
+            />
+          </label>
+          <div className="automation-options">
+            <ScheduleFields draft={draft} onChange={set} />
+            <section className="schedule-fields">
+              <h3>{draft.workflow ? "Workspace" : "Chat and model"}</h3>
+              <div className="schedule-rows">
+                <Row label="Run in">
+                  <Choice label="Run in" value={draft.target} options={[...TARGETS]} onChange={target => set({ target })} />
+                </Row>
+                <Row label="Project">
+                  <Choice
+                    label="Project"
+                    value={draft.cwd}
+                    onChange={cwd => set({ cwd })}
+                    options={[
+                      { value: "", label: "No project" },
+                      ...projects.map(project => ({ value: project.cwd, label: project.name })),
+                    ]}
+                  />
+                </Row>
+                {/* A workflow's agents carry their own models on its board. */}
+                {!draft.workflow && (
+                  <Row label="Model">
+                    <span className="automation-route">
+                      <ModelPicker
+                        choices={choices}
+                        models={models}
+                        model={draft.model}
+                        choiceId={draft.choiceId}
+                        disabled={busy}
+                        onChange={choice => set({ model: choice.model, choiceId: choice.choiceId, effort: "" })}
+                      />
+                      {draft.model && effortsOf(draft.model, models).length > 0 && (
+                        <EffortPicker
+                          efforts={effortsOf(draft.model, models)}
+                          value={draft.effort}
+                          disabled={busy}
+                          onChange={effort => set({ effort })}
+                        />
+                      )}
+                      {draft.model && (
+                        <Button variant="ghost" size="sm" disabled={busy} onClick={() => set({ model: "", choiceId: "", effort: "" })}>
+                          Use the default
+                        </Button>
+                      )}
+                    </span>
+                  </Row>
+                )}
+              </div>
+              {!draft.workflow && (
+                <p className="automation-meta">
+                  {draft.model
+                    ? draft.target === "reuse"
+                      ? "Its chat starts on this model at the first run; a chat it already uses keeps its own. " +
+                        "If the model cannot run, the run fails and says why; it never uses another model."
+                      : "Each run starts on this model. If the model cannot run, the run fails and says why; it never uses another model."
+                    : "No model chosen: each run uses the app's default model at the time it runs."}
+                </p>
               )}
-              {draft.model && (
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => set({ model: "", choiceId: "", effort: "" })}>
-                  Use the default
-                </Button>
-              )}
-            </span>
+            </section>
           </div>
-        )}
+        </div>
       </div>
-      {!draft.workflow && (
-        <p className="automation-meta">
-          {draft.model
-            ? draft.target === "reuse"
-              ? "Its chat starts on this model at the first run; a chat it already uses keeps its own. " +
-                "If the model cannot run, the run fails and says why; it never uses another model."
-              : "Each run starts on this model. If the model cannot run, the run fails and says why; it never uses another model."
-            : "No model chosen: each run uses the app's default model at the time it runs."}
-        </p>
-      )}
-      <ScheduleFields draft={draft} onChange={timing => set(timing)} />
       <div className="automation-form-actions">
-        {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
+        <div id={hint} className="automation-meta" role={error ? "alert" : "status"}>
+          {error || issue}
+        </div>
         <Button variant="ghost" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
         <Button
-          disabled={busy || !draft.title.trim() || !draft.prompt.trim() || !timingValid(draft)}
+          aria-describedby={hint}
+          disabled={busy || !!issue}
           onClick={() => void save()}
         >
           {busy ? "Saving…" : editing ? "Save" : "Create"}
@@ -288,6 +308,15 @@ export function AutomationsView({
     [busy, setBusy] = useState<string | null>(null),
     [deleting, setDeleting] = useState<Automation | null>(null);
   const [fromBoard, setFromBoard] = useState<WorkflowPrefill | null>(null);
+  const newButton = useRef<HTMLButtonElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const previousEditor = useRef<typeof editing>(null);
+  useLayoutEffect(() => {
+    if (!editing && previousEditor.current) {
+      (previousEditor.current === "new" ? newButton : editButton).current?.focus();
+    }
+    previousEditor.current = editing;
+  }, [editing]);
   const settings = useElpisSettings().data;
   const choices = useMemo(() => providerChoices(models, settings as ProviderSettings | null), [models, settings]);
   // The board's Schedule button: open a new automation for that workflow, once.
@@ -355,181 +384,177 @@ export function AutomationsView({
     if (filter !== "all" && saved.status !== filter) setFilter("all");
   }
   const shown = (tasks ?? []).filter(task => filter === "all" || task.status === filter);
+  if (editing) {
+    return (
+      <AutomationForm
+        key={editing === "new" ? `new-${fromBoard?.id ?? ""}` : editing.id}
+        initial={editing === "new" ? blank(fromBoard) : draftOf(editing)}
+        editing={editing !== "new"}
+        projects={projects}
+        models={models}
+        choices={choices}
+        onSave={save}
+        onCancel={() => {
+          setEditing(null);
+          setFromBoard(null);
+        }}
+      />
+    );
+  }
   return (
-    <div className="automations settings-page" aria-label="Scheduled">
+    <div className="automations page-scroll" aria-label="Scheduled">
       <SettingsHeader
         title="Scheduled"
-        description="Prompts Elpis sends on a schedule. They run while Elpis is open or in the tray; runs missed while it was closed happen once when it starts."
+        description="Elpis runs tasks while open or in the tray. If it was closed, each missed task runs once at startup."
         action={
-          editing ? undefined : (
-            <Button onClick={() => setEditing("new")}>
-              <Plus />
-              New automation
-            </Button>
-          )
+          <Button ref={newButton} onClick={() => setEditing("new")}>
+            <Plus />
+            New automation
+          </Button>
         }
       />
       {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
-      {editing && (
-        <AutomationForm
-          key={editing === "new" ? `new-${fromBoard?.id ?? ""}` : editing.id}
-          initial={editing === "new" ? blank(fromBoard) : draftOf(editing)}
-          editing={editing !== "new"}
-          projects={projects}
-          models={models}
-          choices={choices}
-          onSave={save}
-          onCancel={() => {
-            setEditing(null);
-            setFromBoard(null);
-          }}
-        />
-      )}
-      {!editing && (
-        <>
-          <div className="automation-filter">
-            <Segmented label="Show" value={filter} onChange={setFilter} options={[...FILTERS]} />
-          </div>
-          {tasks && !shown.length && (
-            <SettingsEmpty
-              title={filter === "all" || filter === "active" ? "No automations yet" : `No ${filter} automations`}
-            >
-              {(filter === "all" || filter === "active") && (
-                <p>
-                  Create one here, or ask in any chat, for example “every weekday at 9, check the CI and tell me what
-                  failed”.
-                </p>
-              )}
-            </SettingsEmpty>
+      <div className="automation-filter">
+        <Segmented label="Show" value={filter} onChange={setFilter} options={[...FILTERS]} />
+      </div>
+      {tasks && !shown.length && (
+        <SettingsEmpty
+          title={filter === "all" || filter === "active" ? "No automations yet" : `No ${filter} automations`}
+        >
+          {(filter === "all" || filter === "active") && (
+            <p>
+              Create one here, or ask in any chat, for example “every weekday at 9, check the CI and tell me what
+              failed”.
+            </p>
           )}
-          {shown.length > 0 && (
-            <div className="settings-rows automation-list">
-              {shown.map(task => {
-                const expanded = open === task.id,
-                  working = busy === task.id,
-                  route = modelOf(task, models, threads);
-                return (
-                  <div key={task.id} className="automation" data-automation-id={task.id} data-status={task.status}>
-                    <div className="automation-heading">
+        </SettingsEmpty>
+      )}
+      {shown.length > 0 && (
+        <div className="settings-rows automation-list">
+          {shown.map(task => {
+            const expanded = open === task.id,
+              working = busy === task.id,
+              route = modelOf(task, models, threads);
+            return (
+              <div key={task.id} className="automation" data-automation-id={task.id} data-status={task.status}>
+                <div className="automation-heading">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="automation-summary"
+                    aria-expanded={expanded}
+                    onClick={() => setOpen(expanded ? null : task.id)}
+                  >
+                    <CalendarClock size={16} aria-hidden="true" />
+                    <span className="automation-title">{task.title}</span>
+                    {task.workflow && <span className="settings-badge">Workflow</span>}
+                    {!task.workflow && route.badge && (
+                      <span className="settings-badge" data-automation-model={task.model ?? ""}>
+                        {route.badge}
+                      </span>
+                    )}
+                    {task.status !== "active" && (
+                      <span className="settings-badge">{task.status === "paused" ? "Paused" : "Ended"}</span>
+                    )}
+                    <span className="automation-when">
+                      {task.description}
+                      {task.nextRunAt ? ` · next ${when(task.nextRunAt)}` : ""}
+                    </span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    className="automation-delete"
+                    aria-label={`Delete ${task.title}`}
+                    title="Delete automation"
+                    disabled={working}
+                    onClick={() => setDeleting(task)}
+                  >
+                    <Trash2 aria-hidden="true" />
+                  </Button>
+                </div>
+                {expanded && (
+                  <div className="automation-detail">
+                    <p className="automation-prompt">{task.prompt}</p>
+                    <p className="automation-meta">
+                      {task.target === "reuse" ? "Runs in one chat" : "A new chat each run"}
+                      {task.workflow ? "" : ` ${route.line}`}
+                      {task.cwd ? ` · ${projects.find(project => project.cwd === task.cwd)?.name ?? task.cwd}` : ""}
+                    </p>
+                    <div className="automation-actions">
                       <Button
-                        type="button"
-                        variant="ghost"
-                        className="automation-summary"
-                        aria-expanded={expanded}
-                        onClick={() => setOpen(expanded ? null : task.id)}
-                      >
-                        <CalendarClock size={16} aria-hidden="true" />
-                        <span className="automation-title">{task.title}</span>
-                        {task.workflow && <span className="settings-badge">Workflow</span>}
-                        {!task.workflow && route.badge && (
-                          <span className="settings-badge" data-automation-model={task.model ?? ""}>
-                            {route.badge}
-                          </span>
-                        )}
-                        {task.status !== "active" && (
-                          <span className="settings-badge">{task.status === "paused" ? "Paused" : "Ended"}</span>
-                        )}
-                        <span className="automation-when">
-                          {task.description}
-                          {task.nextRunAt ? ` · next ${when(task.nextRunAt)}` : ""}
-                        </span>
-                      </Button>
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost"
-                        className="automation-delete"
-                        aria-label={`Delete ${task.title}`}
-                        title="Delete automation"
+                        size="sm"
+                        variant="outline"
                         disabled={working}
-                        onClick={() => setDeleting(task)}
+                        onClick={() => void act(task, { action: "run" })}
                       >
-                        <Trash2 aria-hidden="true" />
+                        <Zap />
+                        Run now
+                      </Button>
+                      {task.status !== "ended" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={working}
+                          onClick={() =>
+                            void act(task, {
+                              action: "update",
+                              status: task.status === "active" ? "paused" : "active",
+                            })
+                          }
+                        >
+                          {task.status === "active" ? (
+                            <>
+                              <Pause />
+                              Pause
+                            </>
+                          ) : (
+                            <>
+                              <Play />
+                              Resume
+                            </>
+                          )}
+                        </Button>
+                      )}
+                      <Button ref={editButton} size="icon-sm" variant="ghost" aria-label="Edit" title="Edit automation" disabled={working} onClick={() => setEditing(task)}>
+                        <Pencil aria-hidden="true" />
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={working} onClick={() => setDeleting(task)}>
+                        <Trash2 />
+                        Delete
                       </Button>
                     </div>
-                    {expanded && (
-                      <div className="automation-detail">
-                        <p className="automation-prompt">{task.prompt}</p>
-                        <p className="automation-meta">
-                          {task.target === "reuse" ? "Runs in one chat" : "A new chat each run"}
-                          {task.workflow ? "" : ` ${route.line}`}
-                          {task.cwd ? ` · ${projects.find(project => project.cwd === task.cwd)?.name ?? task.cwd}` : ""}
-                        </p>
-                        <div className="automation-actions">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={working}
-                            onClick={() => void act(task, { action: "run" })}
-                          >
-                            <Zap />
-                            Run now
-                          </Button>
-                          {task.status !== "ended" && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={working}
-                              onClick={() =>
-                                void act(task, {
-                                  action: "update",
-                                  status: task.status === "active" ? "paused" : "active",
-                                })
-                              }
-                            >
-                              {task.status === "active" ? (
-                                <>
-                                  <Pause />
-                                  Pause
-                                </>
-                              ) : (
-                                <>
-                                  <Play />
-                                  Resume
-                                </>
-                              )}
-                            </Button>
-                          )}
-                          <Button size="icon-sm" variant="ghost" aria-label="Edit" title="Edit automation" disabled={working} onClick={() => setEditing(task)}>
-                            <Pencil aria-hidden="true" />
-                          </Button>
-                          <Button size="sm" variant="ghost" disabled={working} onClick={() => setDeleting(task)}>
-                            <Trash2 />
-                            Delete
-                          </Button>
-                        </div>
-                        <h4 className="automation-runs-title">Runs</h4>
-                        {task.runs.length ? (
-                          <ul className="automation-runs">
-                            {task.runs.map(run => (
-                              <li key={run.at}>
-                                <span>
-                                  {when(run.at)}
-                                  {run.scheduledFor === null ? " · run now" : ""}
-                                </span>
-                                {run.error ? (
-                                  <span className="automation-run-error">{run.error}</span>
-                                ) : (
-                                  run.threadId && (
-                                    <Button size="xs" variant="ghost" onClick={() => onOpenChat(run.threadId!)}>
-                                      Open chat
-                                    </Button>
-                                  )
-                                )}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="automation-meta">Not run yet.</p>
-                        )}
-                      </div>
+                    <h4 className="automation-runs-title">Runs</h4>
+                    {task.runs.length ? (
+                      <ul className="automation-runs">
+                        {task.runs.map(run => (
+                          <li key={run.at}>
+                            <span>
+                              {when(run.at)}
+                              {run.scheduledFor === null ? " · run now" : ""}
+                            </span>
+                            {run.error ? (
+                              <span className="automation-run-error">{run.error}</span>
+                            ) : (
+                              run.threadId && (
+                                <Button size="xs" variant="ghost" onClick={() => onOpenChat(run.threadId!)}>
+                                  Open chat
+                                </Button>
+                              )
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="automation-meta">Not run yet.</p>
                     )}
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </>
+                )}
+              </div>
+            );
+          })}
+        </div>
       )}
       <ConfirmDelete
         request={deleting}

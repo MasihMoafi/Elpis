@@ -1,6 +1,6 @@
 "use client";
 
-import { Children, createContext, useContext, type ReactNode } from "react";
+import { Children, type ReactNode } from "react";
 import { plainMessage } from "@/lib/use-workspace-notices";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -95,10 +95,6 @@ export function SettingsGroup({
 }
 
 export type SettingScope = "new chats" | "this chat" | "this device" | "terminal";
-const ScopeContext = createContext<SettingScope | null>(null);
-export function SettingsScope({ value, children }: { value: SettingScope; children: ReactNode }) {
-  return <ScopeContext.Provider value={value}>{children}</ScopeContext.Provider>;
-}
 /** The single row shell, also used by feedback and archive rows. */
 function RowFrame({
   children,
@@ -132,19 +128,18 @@ type RowProps = {
   leading?: ReactNode;
   stacked?: boolean;
   id?: string;
-  scope?: SettingScope | null;
+  /** State the default once on the page. Only exceptions need a label beside the control. */
+  scope?: SettingScope;
 };
 /** One setting. Its control carries its own label. `stacked` puts a wide control (text area, list) under the text. */
 export function SettingRow({ title, description, children, leading, stacked, id, scope }: RowProps) {
-  const inheritedScope = useContext(ScopeContext);
-  const effectiveScope = scope === undefined ? inheritedScope : scope;
   return (
     <RowFrame stacked={stacked} leading={leading} control={children}>
       <div className="settings-row-heading">
         <div className="settings-row-title" id={id}>
           {title}
         </div>
-        {effectiveScope && <span className="settings-scope">{effectiveScope}</span>}
+        {scope && <span className="settings-scope">{scope}</span>}
       </div>
       {description && <div className="settings-row-description">{description}</div>}
     </RowFrame>

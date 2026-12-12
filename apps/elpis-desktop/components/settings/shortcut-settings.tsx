@@ -57,7 +57,7 @@ export function ShortcutSettings() {
     <div aria-label="Keyboard shortcuts">
       <SettingsHeader
         title="Keyboard shortcuts"
-        description="Focus an app shortcut and press its new keys. On macOS, use Cmd where Ctrl is shown. Other rows document native window controls and gestures in the focused view."
+        description="Focus an app shortcut and press new keys to change it on this device. On macOS, use Cmd where Ctrl is shown. Other rows document native window controls and gestures in the focused view."
       />
       {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
       <SearchField

@@ -75,105 +75,108 @@ function ProjectHealth({ threadId }: { threadId: string }) {
   );
 }
 
+function ChatPicker({
+  chats,
+  picked,
+  setPicked,
+}: {
+  chats: Thread[];
+  picked: string | undefined;
+  setPicked: (id: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const rows = [...chats].filter(chat => !chat.parentThreadId).sort((a, b) => recency(b) - recency(a));
+  const current = chats.find(chat => chat.id === picked) ?? null;
+  return (
+    <Combobox
+      items={rows}
+      value={current}
+      inputValue={query}
+      onInputValueChange={setQuery}
+      itemToStringLabel={(chat: Thread) => title(chat)}
+      itemToStringValue={(chat: Thread) => chat.id}
+      onValueChange={chat => {
+        if (chat) {
+          setPicked(chat.id);
+          setQuery("");
+        }
+      }}
+    >
+      <ComboboxTrigger
+        role="combobox"
+        aria-label="Chat"
+        className="observability-chat"
+        title={current ? title(current) : undefined}
+      >
+        <span className="truncate">{current ? title(current) : picked ? "Chat" : "Choose a chat"}</span>
+        <ChevronDown size={16} />
+      </ComboboxTrigger>
+      <ComboboxContent className="observability-chat-menu">
+        <SearchField variant="bare">
+          <ComboboxInput aria-label="Search chats" placeholder="Search chats…" autoFocus />
+        </SearchField>
+        <ComboboxEmpty>No chat matches.</ComboboxEmpty>
+        <ComboboxList>
+          {(chat: Thread) => (
+            <ComboboxItem key={chat.id} value={chat} data-thread-id={chat.id}>
+              <span className="truncate pr-6">{title(chat)}</span>
+            </ComboboxItem>
+          )}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
+  );
+}
+
 /** Observability is the TUI's /dashboard page (apps/elpis-trajectory, DeepSeek Harness's Trajectory tab), served by the
  * bridge with a chat's rollout (5 Nov, Masih: "it already was there", A132, R33). It opens on the selected chat; its
  * Chat menu names the chat shown and picks any other, newest first (5 Nov: "observability doesn't show which session it's
  * observing! I can't pick?"). */
 export function ObservabilityView({ threadId, chats }: { threadId?: string; chats: Thread[] }) {
   const [picked, setPicked] = useState(threadId);
-  const [query, setQuery] = useState("");
   // Trajectory shows what the chat did; Codebase shows the project it works in (11 Nov, Masih: "see that to the end").
   const [page, setPage] = useState<"trajectory" | "codebase" | "prune">("trajectory");
   useEffect(() => {
     if (threadId) setPicked(threadId);
   }, [threadId]);
-  const rows = [...chats].filter(chat => !chat.parentThreadId).sort((a, b) => recency(b) - recency(a));
-  const current = chats.find(chat => chat.id === picked) ?? null;
   const codebase = useCodebaseProject(picked, page === "codebase");
-  const pageSwitch = (
-    <Segmented
-      label="Observability page"
-      className="observability-page"
-      value={page}
-      onChange={setPage}
-      options={[
-        { value: "trajectory", label: "Trajectory" },
-        { value: "codebase", label: "Codebase" },
-        { value: "prune", label: "Smart Prune" },
-      ]}
-    />
-  );
-  if (page === "prune") return (
+  return (
     <div className="observability" data-view="observability" aria-label="Observability">
-      <div className="observability-bar">{pageSwitch}</div>
-      <SmartPruneLog />
-    </div>
-  );
-  if (page === "codebase")
-    return (
-      <div className="observability" data-view="observability" aria-label="Observability">
-        <div className="observability-bar">
+      <div className="section-toolbar observability-bar">
+        <Segmented
+          label="Observability page"
+          value={page}
+          onChange={setPage}
+          options={[
+            { value: "trajectory", label: "Trajectory" },
+            { value: "codebase", label: "Codebase" },
+            { value: "prune", label: "Smart Prune" },
+          ]}
+        />
+        {page === "trajectory" && <ChatPicker chats={chats} picked={picked} setPicked={setPicked} />}
+        {page === "trajectory" && picked && <ProjectHealth threadId={picked} />}
+        {page === "codebase" && (
           <CodebaseProjectPicker projects={codebase.projects} root={codebase.root} onChoose={codebase.choose} />
-          {pageSwitch}
-        </div>
-        {codebase.root ? (
-          <iframe key={`codebase:${codebase.root}`} title="Codebase" src={`/codebase/report.html?root=${encodeURIComponent(codebase.root)}`} />
+        )}
+      </div>
+      {page === "prune" && <SmartPruneLog />}
+      {page === "codebase" && (
+        codebase.root ? (
+          <iframe key={codebase.root} title="Codebase" src={`/codebase/report.html?root=${encodeURIComponent(codebase.root)}`} />
         ) : codebase.loading ? null : (
           <SettingsNotice>
             {picked
               ? "This chat's folder is not a Git project, and none of your chats works in one yet."
               : "None of your chats works in a Git project yet."}
           </SettingsNotice>
-        )}
-      </div>
-    );
-  return (
-    <div className="observability" data-view="observability" aria-label="Observability">
-      <div className="observability-bar">
-        <Combobox
-          items={rows}
-          value={current}
-          inputValue={query}
-          onInputValueChange={setQuery}
-          itemToStringLabel={(chat: Thread) => title(chat)}
-          itemToStringValue={(chat: Thread) => chat.id}
-          onValueChange={chat => {
-            if (chat) {
-              setPicked(chat.id);
-              setQuery("");
-            }
-          }}
-        >
-          <ComboboxTrigger
-            role="combobox"
-            aria-label="Chat"
-            className="observability-chat"
-            title={current ? title(current) : undefined}
-          >
-            <span className="truncate">{current ? title(current) : picked ? "Chat" : "Choose a chat"}</span>
-            <ChevronDown size={16} />
-          </ComboboxTrigger>
-          <ComboboxContent className="observability-chat-menu">
-            <SearchField variant="bare">
-              <ComboboxInput aria-label="Search chats" placeholder="Search chats…" autoFocus />
-            </SearchField>
-            <ComboboxEmpty>No chat matches.</ComboboxEmpty>
-            <ComboboxList>
-              {(chat: Thread) => (
-                <ComboboxItem key={chat.id} value={chat} data-thread-id={chat.id}>
-                  <span className="truncate pr-6">{title(chat)}</span>
-                </ComboboxItem>
-              )}
-            </ComboboxList>
-          </ComboboxContent>
-        </Combobox>
-        {pageSwitch}
-        {picked && <ProjectHealth threadId={picked} />}
-      </div>
-      {picked ? (
-        <iframe key={picked} title="Trajectory" src={`/trajectory/index.html?thread=${encodeURIComponent(picked)}`} />
-      ) : (
-        <SettingsNotice>Choose a chat to see its trajectory or its project.</SettingsNotice>
+        )
+      )}
+      {page === "trajectory" && (
+        picked ? (
+          <iframe key={picked} title="Trajectory" src={`/trajectory/index.html?thread=${encodeURIComponent(picked)}`} />
+        ) : (
+          <SettingsNotice>Choose a chat to see its trajectory or its project.</SettingsNotice>
+        )
       )}
     </div>
   );

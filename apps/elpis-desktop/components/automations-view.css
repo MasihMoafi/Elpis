@@ -1,20 +1,19 @@
 /* Automations (components/automations-view.tsx): a settings-style page, centred, with one row per task. */
-.automations { height:100%; max-width:none; overflow:auto; padding:48px 32px 64px; }
-.automations > * { max-width:860px; margin-inline:auto; }
+.automations > *, .automation-fields, .automation-form-actions { max-width:var(--page-content-width); margin-inline:auto; }
 .automation-filter { margin-bottom:12px; }
 .automation-list { display:flex; flex-direction:column; }
 .automation + .automation { border-top:1px solid var(--hairline); }
 .automation-heading { position:relative; }
 .automation-delete { position:absolute; inset-inline-end:8px; top:12px; opacity:0; background:var(--background); }
 .automation-heading:hover .automation-delete, .automation-heading:focus-within .automation-delete { opacity:1; }
-.automation-summary { display:flex; justify-content:flex-start; align-items:center; gap:10px; width:100%; height:auto; min-width:0; padding:12px 16px; padding-inline-end:48px; color:var(--foreground); text-align:start; }
+.automation-summary { display:flex; justify-content:flex-start; align-items:center; gap:8px; width:100%; height:auto; min-width:0; padding:12px 16px; padding-inline-end:48px; color:var(--foreground); text-align:start; }
 .automation-summary:hover { background:var(--selected); }
 .automation-summary:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
 .automation-summary > svg { flex-shrink:0; color:var(--muted-foreground); }
 .automation-title { min-width:0; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .automation-when { margin-inline-start:auto; min-width:0; white-space:normal; overflow-wrap:anywhere; font-size:var(--text-xs); color:var(--muted-foreground); }
 .automation[data-status="ended"] .automation-title { color:var(--muted-foreground); }
-.automation-detail { display:grid; gap:10px; padding:0 16px 14px 42px; }
+.automation-detail { display:grid; gap:8px; padding:0 16px 14px 42px; }
 .automation-prompt { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:var(--text-sm); }
 .automation-meta { margin:0; font-size:var(--text-xs); color:var(--muted-foreground); }
 .automation-actions { display:flex; flex-wrap:wrap; gap:4px; }
@@ -23,9 +22,23 @@
 .automation-runs li { display:flex; align-items:center; gap:8px; min-height:26px; }
 .automation-route { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:6px; min-width:0; }
 .automation-run-error { color:var(--destructive); overflow-wrap:anywhere; }
-/* The form, after DeepSeek Harness's editor: labelled fields, then rule rows in rounded panels. */
-.automation-form { display:grid; gap:20px; padding:20px; border:1px solid var(--border); border-radius:16px; background:var(--card); }
-.automation-form > h3 { margin:0; font-size:var(--text-base); font-weight:600; }
-.automation-field { display:grid; gap:8px; font-size:var(--text-sm); min-width:0; }
-.automation-form-actions { display:flex; align-items:center; justify-content:flex-end; gap:8px; }
-.automation-form-actions > .settings-notice { margin-inline-end:auto; }
+/* The footer is outside the scrolling fields so long prompts and errors never hide the actions. */
+.automation-form { display:flex; flex-direction:column; min-height:0; flex:1; }
+.automation-form > .page-scroll { padding-block:var(--page-head-gap); scrollbar-gutter:stable; }
+.automation-fields { display:grid; gap:16px; container:automation / inline-size; }
+.automation-fields > h2 { margin:0; font-size:var(--text-heading); font-weight:600; overflow-wrap:anywhere; }
+.automation-field { display:grid; gap:4px; font-size:var(--text-sm); min-width:0; }
+.automation-field textarea { max-height:30vh; }
+.automation-options { display:grid; gap:16px; align-items:start; min-width:0; }
+@container automation (width >= 704px) {
+  .automation-options { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+}
+.automation-form-actions { display:flex; align-items:center; gap:8px; padding-block:12px; border-top:1px solid var(--hairline); width:calc(100% - var(--page-inset) * 2 - var(--scrollbar-size)); }
+.automation-form-actions > .automation-meta { flex:1; overflow-wrap:anywhere; max-height:20vh; overflow:auto; }
+.automation-form-actions > [role="alert"] { color:var(--destructive); }
+@container workspace (width < 560px) {
+  .automation-form-actions { width:calc(100% - 32px); }
+  .automation-summary { flex-wrap:wrap; }
+  .automation-when { flex-basis:100%; }
+  .automation-actions { gap:8px; }
+}

@@ -3,10 +3,9 @@
 .settings-mode .page-scroll:has(> .settings-layout) { padding:0; overflow:hidden; }
 .settings-mode .settings-layout { height:100%; max-width:none; gap:0; grid-template-columns:256px minmax(0,1fr); }
 .settings-mode .settings-nav { position:static; height:100%; overflow:auto; align-content:start; background:var(--sidebar); border-right:1px solid var(--hairline); padding:10px 8px 16px; gap:6px; }
-.settings-mode .settings-page { max-width:none; height:100%; overflow:auto; padding:48px 32px 64px; }
-.settings-mode .settings-page { --settings-content-width:860px; }
+.settings-mode .settings-page { max-width:none; height:100%; overflow:auto; padding:var(--page-pad); }
 /* The content column is centred in the space beside the navigation, as in ChatGPT and Claude (27 Oct). */
-.settings-mode .settings-page > :is([role="tabpanel"], .settings-page-header, .settings-group) { max-width:var(--settings-content-width); margin-inline:auto; }
+.settings-mode .settings-page > :is([role="tabpanel"], .settings-page-header, .settings-group) { max-width:var(--page-content-width); margin-inline:auto; }
 /* "Back to app" and "Back to Agents": one back row, its arrow on the content's left edge. */
 /* Title, search and section headings as in the ChatGPT app's Settings: a bold title with room around it, grey sentence-case
    headings with room above. One rule for every window height (7 and 10 Nov: "too cramped", "all titles in settings"). */
@@ -168,18 +167,17 @@
 
 /* Customize (components/customize-view.tsx), as Claude's: the three sections, then each one's list of rows. */
 .customize { display:grid; gap:0; max-width:var(--page-content-width); margin:0 auto; }
-/* Customize keeps Settings' rhythm: the tabs, then 20px, then sections 24px apart; inside one, the title, note and list stack 8px apart. */
-.customize > .customize-head { margin-bottom:var(--page-head-gap); }
+.section-toolbar + .page-scroll { padding-top:var(--page-head-gap); }
 .customize > section { display:grid; gap:8px; margin-bottom:var(--page-section-gap); }
-.customize-title { display:flex; align-items:center; gap:12px; min-height:32px; }
-.customize-actions { display:flex; align-items:center; gap:6px; }
+.customize-title { display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; min-height:32px; }
+.customize-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .customize-note { margin:0; font-size:var(--text-sm); color:var(--muted-foreground); }
 .customize-list { display:grid; margin:0; padding:0; list-style:none; border:1px solid var(--border); background:var(--card); overflow:hidden; }
 .customize-list:empty { display:none; }
 .customize-item { display:flex; align-items:center; gap:12px; min-height:56px; padding:10px 14px; }
 .customize-item + .customize-item { border-top:1px solid var(--border); }
 .customize-text { display:grid; gap:2px; flex:1; min-width:0; }
-.customize-name { font-size:var(--text-base); font-weight:500; color:var(--foreground); }
+.customize-name { overflow-wrap:anywhere; font-size:var(--text-base); font-weight:500; color:var(--foreground); }
 .customize-description { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--text-sm); color:var(--muted-foreground); }
 .customize-badge { flex:none; padding:2px 8px; background:var(--muted); font-size:var(--text-xs); color:var(--muted-foreground); }
 .customize-state { flex:none; min-width:var(--control-h); font-size:var(--text-sm); color:var(--muted-foreground); text-align:right; }

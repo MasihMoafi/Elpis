@@ -226,20 +226,8 @@ export function CustomizeView({
     connectors = data?.connectors.data ?? [];
   const own = skills.find(skill => skill.scope === "user");
 
-  return (
+  const content = (
     <div className="customize" aria-label="Customize">
-      <header className="customize-head">
-        <Segmented
-          label="Customize"
-          value={section}
-          onChange={setSection}
-          options={[
-            { value: "skills", label: "Skills" },
-            { value: "plugins", label: "Plugins" },
-            { value: "connectors", label: "Connectors" },
-          ]}
-        />
-      </header>
       {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
       {deleted && (
         <div className="error-banner notice" role="status">
@@ -380,7 +368,6 @@ export function CustomizeView({
             </span>
           </div>
           <p className="customize-note">Connectors give Elpis access to other apps and services.</p>
-          <CustomizeApps />
           {data.connectors.error && <SettingsNotice tone="alert">{data.connectors.error}</SettingsNotice>}
           {!data.connectors.error && !connectors.length && (
             <SettingsEmpty title="No connectors yet">Add an MCP server under Manage connectors.</SettingsEmpty>
@@ -432,6 +419,7 @@ export function CustomizeView({
               </CustomizeRow>
             ))}
           </ul>
+          <CustomizeApps />
         </section>
       )}
       <ConfirmDelete
@@ -450,5 +438,22 @@ export function CustomizeView({
         <p className="text-sm break-all">{deleting && folderOf(deleting.path)}</p>
       </ConfirmDelete>
     </div>
+  );
+  return (
+    <>
+      <div className="section-toolbar">
+        <Segmented
+          label="Customize"
+          value={section}
+          onChange={setSection}
+          options={[
+            { value: "skills", label: "Skills" },
+            { value: "plugins", label: "Plugins" },
+            { value: "connectors", label: "Connectors" },
+          ]}
+        />
+      </div>
+      <div className="page-scroll" key={section}>{content}</div>
+    </>
   );
 }

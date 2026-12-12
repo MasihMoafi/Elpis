@@ -57,7 +57,7 @@ html { font-size:var(--interface-size, 16px); }
  * 14; Tailwind's text-xs/sm/base read them too), one icon size per row, 28px composer controls, a 52px header, and pages
  * in Settings' rhythm (48px top, 20px under the header, 24px between sections, one 860px column). */
 :root { --text-xs:0.75rem; --text-sm:0.8125rem; --text-base:0.875rem; --text-heading:1.125rem; --text-title:1.75rem; --icon-size:16px; --control-h:28px; --scrollbar-size:8px; --row-h:34px; --header-h:52px; --heading-row-gap:15px;
-  --page-pad:48px 32px 64px; --page-content-width:860px; --page-head-gap:20px; --page-section-gap:24px;
+  --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:20px; --page-section-gap:24px;
   --reply-line-height:1.45; --reply-paragraph-gap:.725em;
   --composer-edge:color-mix(in oklab, var(--foreground) 8%, transparent); --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
 .dark { --composer-edge:color-mix(in oklab, var(--foreground) 14%, transparent); --elevation-composer:0 2px 8px #0000004d, 0 4px 40px 8px #00000033; }
@@ -338,6 +338,17 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .composer-chip > svg:first-child, .model-select > svg:first-child { width:var(--icon-size); height:var(--icon-size); }
 .composer-hint { margin-left:auto; color:var(--subtle-foreground); font-size:var(--text-small); text-align:right; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .page-scroll { flex:1; min-height:0; overflow:auto; padding:var(--page-pad); }
+@container workspace (width < 560px) {
+  .page-scroll { padding-inline:16px; }
+}
+/* Section controls keep the heading's edge. The optional selector and status can wrap below. */
+.section-toolbar { flex:none; display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px 12px; padding:8px 16px; border-bottom:1px solid var(--hairline); }
+.section-toolbar > .segmented { flex:none; flex-wrap:nowrap; max-width:100%; }
+.section-toolbar > .segmented > button { height:var(--control-h); }
+@container workspace (width < 360px) {
+  .section-toolbar { padding-inline:12px; }
+  .section-toolbar > .segmented { flex-wrap:wrap; }
+}
 /* A page scrolls only for content, never for trailing space: the last section's own bottom margin is dropped (Masih, 31 Oct:
  * "these scrollbars shouldn't exist when they can not exist"). Every page that uses --page-pad gets this through .page-scroll. */
 .page-scroll > :last-child, .page-scroll > :last-child > :last-child { margin-bottom:0; }

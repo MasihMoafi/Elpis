@@ -138,13 +138,12 @@ export function timingFromRule(text: string): TimingDraft {
   return { ...base, frequency: "advanced" };
 }
 
-/** Whether the guided choices can be saved as they stand. */
-export function timingValid(draft: TimingDraft): boolean {
-  return (
-    (draft.frequency === "once" || draft.frequency === "advanced" || /^[1-9]\d*$/.test(draft.interval)) &&
-    (draft.frequency !== "weekly" || draft.weekdays.length > 0) &&
-    (draft.frequency !== "advanced" || draft.rrule.trim() !== "")
-  );
+/** A disabled save action explains the missing part of the rule. */
+export function timingIssue(draft: TimingDraft): string {
+  if (draft.frequency === "once") return "";
+  if (draft.frequency === "advanced") return draft.rrule.trim() ? "" : "Enter a custom rule.";
+  if (!/^[1-9]\d*$/.test(draft.interval)) return "Choose an interval of at least one.";
+  return draft.frequency === "weekly" && !draft.weekdays.length ? "Choose at least one weekday." : "";
 }
 
 /** Every IANA zone, labelled with its current UTC offset, nearest the system zone first. */
