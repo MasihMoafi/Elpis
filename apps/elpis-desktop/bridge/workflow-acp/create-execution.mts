@@ -135,8 +135,12 @@ export function createExecution({
             await save(record);
             const cwd = isolation ? await isolation.prepare(task, round) : root.cwd;
             task.cwd = cwd;
-            if (isolation)
-              task.worktree = isolation.paths().find(place => place.taskId === task.id && place.round === round);
+            if (isolation) {
+              // Checkpoint before a worker can write, even if the desktop exits mid-turn.
+              record.worktrees = isolation.paths().filter(place => place.start);
+              task.worktree = record.worktrees.find(place => place.taskId === task.id && place.round === round);
+              await save(record);
+            }
             // An isolated task runs in its own worktree, where the agent folders are new again.
             for (const scope of task.writeScopes) await projectFolder(cwd, scope);
             const scopes = task.writeScopes;

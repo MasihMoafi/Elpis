@@ -11,6 +11,7 @@ type Task = {
   dependsOn: string[];
   writeScopes: string[];
   status?: string;
+  worktree?: SavedPlace | undefined;
   result?: { candidateCommit?: string } | null;
 };
 type SavedPlace = { path: string; branch: string; taskId?: string; round?: number; start?: string };
@@ -171,8 +172,16 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
     await git(source, ["worktree", "add", "-q", "--no-track", "-b", branch, root, base]);
     return { root, branch, cwd: path.join(root, relative), inherited: new Set() };
   };
-  if (saved?.worktrees) {
-    for (const place of saved.worktrees) {
+  if (saved) {
+    // Older runs wrote the final list only at shutdown. Recover the individual
+    // checkpoints through the same path and branch checks as the final list.
+    const checkpoints = [...(saved.worktrees ?? [])];
+    for (const { id, worktree } of saved.tasks) {
+      if (worktree?.taskId !== id || !worktree.start) continue;
+      if (!checkpoints.some(place => place.taskId === id && place.round === worktree.round))
+        checkpoints.push(worktree);
+    }
+    for (const place of checkpoints) {
       if (!place.taskId || !Number.isSafeInteger(place.round)) continue;
       const task = saved.tasks.find(task => task.id === place.taskId),
         key = `${place.taskId}-r${place.round}`;
