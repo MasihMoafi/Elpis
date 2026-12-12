@@ -105,6 +105,7 @@ export function useCanvasState({
     y: number;
     base: string[];
     previous: string[];
+    panelOpen: boolean;
     subtract: boolean;
     moved: boolean;
     lasso: boolean;
@@ -165,8 +166,9 @@ export function useCanvasState({
     }
   };
   useEffect(() => {
-    if (!boxDrag.current) setInspectorOpen(selection.length > 0);
-  }, [selection, selectionBox, stroke]);
+    // Keep the board still between successive Shift-drags, even when the box crosses several agents.
+    setInspectorOpen(boxDrag.current?.panelOpen ?? selection.length > 0);
+  }, [selection]);
   const project = useProjectFolders(cwd);
   const own = useMemo(() => ownFolders(graph), [graph]);
   const [notice, setNotice] = useState("");
@@ -279,7 +281,7 @@ export function useCanvasState({
   const motherOpen = selection.length === 1 && (selection[0] === MOTHER || selection[0] === FATHER),
     mother = graph.mother ?? { brief: "", model: null, provider: null };
   const inspecting = motherOpen || chosen.length > 0;
-  const panelOpen = inspecting ? inspectorOpen : patternsOpen;
+  const panelOpen = boxDrag.current?.panelOpen ?? (inspecting ? inspectorOpen : patternsOpen);
   const showPanel = inspecting ? setInspectorOpen : showPatterns;
   const setMother = (patch: Partial<MotherSettings>) =>
     setGraph(current => ({

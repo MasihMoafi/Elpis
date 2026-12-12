@@ -18,17 +18,17 @@ import { AgentDashboard } from "./dashboard";
 export function CanvasBoard({ view }: { view: CanvasController }) {
   const { setMenu, adding, menu, menuView, dashboard, flowEdit, undoLoad } = view;
   // Keep the selected card's Add button inside the board without resetting the zoom.
-  const { board, flow, iso, panelOpen, nodeDrag } = view;
+  const { board, flow, iso, panelOpen, nodeDrag, boxDrag } = view;
   const agentId = view.selected?.id;
   useLayoutEffect(() => {
-    if (!board.current || !panelOpen || !agentId || iso || nodeDrag.current) return;
+    if (!board.current || !panelOpen || !agentId || iso || nodeDrag.current || boxDrag.current) return;
     const add = board.current.querySelector(`.react-flow__node[data-id="${CSS.escape(agentId)}"] [data-side="right"]`);
     if (!add) return;
     const overflow = add.getBoundingClientRect().right + 8 - board.current.getBoundingClientRect().right;
     if (overflow <= 0) return;
     const viewport = flow.getViewport();
     void flow.setViewport({ ...viewport, x: viewport.x - overflow });
-  }, [board, flow, iso, panelOpen, agentId, nodeDrag]);
+  }, [board, flow, iso, panelOpen, agentId, nodeDrag, boxDrag]);
   return (
     <div
       className="canvas-board"
@@ -72,6 +72,7 @@ export function CanvasBoard({ view }: { view: CanvasController }) {
           x: event.clientX,
           y: event.clientY,
           previous: [...view.selection],
+          panelOpen: view.panelOpen,
           base: event.shiftKey || event.ctrlKey || event.metaKey || event.altKey ? [...view.selection] : [],
           subtract: event.altKey,
           moved: false,

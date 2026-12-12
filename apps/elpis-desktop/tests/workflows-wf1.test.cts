@@ -82,6 +82,7 @@ for (const iso of [false, true]) for (const color of ['light']) {
       assert.deepEqual(await picked(f, iso), ['Middle'], 'right to left selects a touched agent');
       await drag(f.page, left, right, { shot: `W3-${view}-${color}-window` });
       assert.deepEqual(await picked(f, iso), ['Middle'], 'left to right selects an enclosed agent');
+      assert.equal(await transform(), before, 'a box selection keeps the board still for the next Shift-drag');
       for (const id of ['First', 'Last']) {
         const b = await f.canvas.locator(iso ? `.iso-node[data-id="${id}"]` : `.react-flow__node[data-id="${id}"]`).boundingBox();
         assert.ok(b);
