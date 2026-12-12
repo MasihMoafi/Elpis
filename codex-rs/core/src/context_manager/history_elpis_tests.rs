@@ -85,6 +85,29 @@ fn filtered_instructions(remaining: Option<&str>) -> WorldState {
 }
 
 #[test]
+fn replay_after_readmission_keeps_one_copy_and_the_intervening_chat() {
+    let mut history = ContextManager::new();
+    let mut state = agents_md_world_state(Some("project rule"));
+    let prefix = crate::elpis_context::ELPIS_CONTINUITY_PROMPT_PREFIX;
+    state.add_extension_section(crate::elpis_admission::continuity_section(Some(format!(
+        "{prefix}### Source: /tmp/notes.md\n\nkept note"
+    ))));
+    apply_world_state(&mut history, &state);
+    // A rollout includes the first copy and the fresh copy emitted after re-admission.
+    let first = raw_history(&history);
+    history.record_items(
+        std::iter::once(&developer_msg(&["unrelated message"])).chain(first.iter()),
+        TruncationPolicy::Tokens(10_000),
+    );
+    apply_world_state(&mut history, &state);
+    let text = history_texts(&history).join("\n");
+    for expected in ["unrelated message", "kept note", "project rule"] {
+        assert_eq!(text.matches(expected).count(), 1, "{text}");
+    }
+    assert_eq!(apply_world_state(&mut history, &state), 0);
+}
+
+#[test]
 fn ordinary_instruction_refresh_preserves_the_prefix() {
     let mut history = ContextManager::new();
     apply_world_state(&mut history, &agents_md_world_state(Some("old rule")));

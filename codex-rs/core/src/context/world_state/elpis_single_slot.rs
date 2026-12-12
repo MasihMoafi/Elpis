@@ -19,7 +19,7 @@ use crate::elpis_admission::continuity_sources;
 impl WorldState {
     /// Scan the retained fragments too: a resumed rollout can already have a
     /// withdrawal in its snapshot but still carry the old file in its prefix.
-    pub(crate) fn vacate_withdrawn_sources(
+    pub(crate) fn vacate_stale_sources(
         &self,
         items: &mut Arc<Vec<ResponseItemEnvelope>>,
         snapshot: &WorldStateSnapshot,
@@ -33,7 +33,11 @@ impl WorldState {
             .and_then(|value| value["body"].as_str())
             .map(continuity_sources)
             .unwrap_or_default();
-        let mut withdrawn = BTreeSet::new();
+        // The durable rollout can include both sides of an exclusion followed by
+        // re-admission. Rebuild repeated blocks even if every path is now allowed.
+        let mut seen_rules = BTreeSet::new();
+        let mut seen_blocks = BTreeSet::new();
+        let mut stale = BTreeSet::new();
         for envelope in items.iter() {
             let ResponseItem::Message { role, content, .. } = &envelope.item else {
                 continue;
@@ -42,25 +46,27 @@ impl WorldState {
                 let ContentItem::InputText { text } = part else {
                     continue;
                 };
-                if self.ledger_filtered_instructions
-                    && <AgentsMdState as WorldStateSection>::matches_retained_fragment(role, text)
+                if <AgentsMdState as WorldStateSection>::matches_retained_fragment(role, text)
                     && let Some((_, body)) = text.split_once("<INSTRUCTIONS>\n")
                     && let Some(rule) = body.strip_suffix("\n</INSTRUCTIONS>")
-                    && !instructions.is_some_and(|current| current.contains(rule))
+                    && (!seen_rules.insert(rule)
+                        || (self.ledger_filtered_instructions
+                            && !instructions.is_some_and(|current| current.contains(rule))))
                 {
-                    withdrawn.insert(AgentsMdState::ID);
+                    stale.insert(AgentsMdState::ID);
                 }
                 if let Some(section) = self.sections.get(ELPIS_CONTINUITY_WORLD_STATE_ID)
                     && section.matches_retained_fragment(role, text)
-                    && continuity_sources(text)
-                        .iter()
-                        .any(|(path, _)| !files.iter().any(|(current, _)| current == path))
+                    && continuity_sources(text).into_iter().any(|(path, block)| {
+                        !seen_blocks.insert(block)
+                            || !files.iter().any(|(current, _)| *current == path)
+                    })
                 {
-                    withdrawn.insert(ELPIS_CONTINUITY_WORLD_STATE_ID);
+                    stale.insert(ELPIS_CONTINUITY_WORLD_STATE_ID);
                 }
             }
         }
-        !withdrawn.is_empty() && self.vacate_slots(items, &withdrawn, true)
+        !stale.is_empty() && self.vacate_slots(items, &stale, true)
     }
 
     /// Removes every copy and note of every single-slot section from `items`, for a compaction

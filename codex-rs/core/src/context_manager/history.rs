@@ -501,7 +501,7 @@ impl ContextManager {
     ) -> (WorldStateSnapshot, Vec<WorldStateUpdate>) {
         let (snapshot, updates, refilled) = world_state
             .render_history_diff_with_ids(previous, items.iter().map(|envelope| &envelope.item));
-        if previous.is_some() && world_state.vacate_withdrawn_sources(items, &snapshot) {
+        if previous.is_some() && world_state.vacate_stale_sources(items, &snapshot) {
             *history_version = history_version.saturating_add(1);
             let (snapshot, updates, _) = world_state.render_history_diff_with_ids(
                 previous,

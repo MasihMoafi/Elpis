@@ -4,8 +4,7 @@ type Waiter = { resolve(value: RpcResult): void; reject(error: Error): void; tim
 type WireMessage = { id: string | number; method: string; params: { threadId?: string }; result: RpcResult; error?: unknown };
 type RequestItem = { role?: string; content?: string | { text?: string }[] };
 type ProviderRequest = { stage: string; body: { input?: RequestItem[]; [key: string]: unknown } };
-// Ledger admission eval: admitted sources reach the provider, and withdrawals append
-// notices while earlier context stays in the request until compaction.
+// Ledger admission eval: only admitted sources reach the provider. Additions retain the prefix.
 // usage: ELPIS_BIN=/abs/elpis-next node scripts/continuity-admission-runtime.test.cts
 //    or: ELPIS_APP_SERVER_BIN=/abs/codex-app-server node scripts/continuity-admission-runtime.test.cts
 // Runs only against a loopback fake provider with a fresh temporary home; wrap it in
@@ -39,7 +38,7 @@ const NEGATIVE_CONTROLS = new Set([
   "disable-continuity-on-admission",
 ]);
 const REQUEST_TIMEOUT_MS = 30_000;
-const STAGES = ["default", "off", "on", "withdrawn", "malformed"];
+const STAGES = ["default", "off", "added", "on", "withdrawn", "malformed"];
 
 // ELPIS_BIN is the elpis multitool, run as `<bin> app-server`; ELPIS_APP_SERVER_BIN is a
 // standalone app-server binary such as v0.3.0's codex-app-server.
@@ -267,11 +266,6 @@ function occurrenceCount(value: unknown, sentinel: string) {
   return JSON.stringify(value).split(sentinel).length - 1;
 }
 
-function messageText(item: { content?: string | { text?: string }[] }) {
-  return typeof item.content === "string" ? item.content
-    : (item.content || []).map(part => part.text || "").join("\n");
-}
-
 async function complete(threadId: string, text: string) {
   let listener: ((message: WireMessage) => void) | undefined;
   let exitListener: ((error: Error) => void) | undefined;
@@ -394,6 +388,7 @@ async function run() {
     `Keep this unrelated user fact in history: ${USER_SENTINEL}`,
   );
   await runStage(thread, "off", "memory = false\n", "Admission is explicitly off.");
+  await runStage(thread, "added", "memory = true\n", "Add memory without withdrawing anything.");
   await runStage(thread, "on", [
     "memory = true",
     "goal = true",
@@ -423,21 +418,22 @@ async function run() {
   assert.equal(requests.length, STAGES.length, "unexpected auxiliary provider request count");
   assert.deepEqual(requests.map(entry => entry.stage), STAGES, "provider request stages changed");
   for (const { stage, body } of requests) {
-    const expectedContinuityCount = ["on", "withdrawn", "malformed"].includes(stage) ? 1 : 0;
-    const expectedDevRuleCount = ["withdrawn", "malformed"].includes(stage) ? 2 : 1;
+    const expectedContinuityCount = stage === "on" ? 1 : 0;
+    const expectedDevRuleCount = ["on", "malformed"].includes(stage) ? 0 : 1;
+    const expectedAgentsCount = ["withdrawn", "malformed"].includes(stage) ? 0 : 1;
     assert.equal(
       occurrenceCount(body, MEMORY_SENTINEL),
-      expectedContinuityCount,
+      stage === "added" ? 1 : expectedContinuityCount,
       `${stage} request had the wrong MEMORY sentinel count`,
     );
     assert.equal(
       occurrenceCount(body, GLOBAL_AGENTS_SENTINEL),
-      1,
+      expectedAgentsCount,
       `${stage} request had the wrong global AGENTS sentinel count`,
     );
     assert.equal(
       occurrenceCount(body, PROJECT_AGENTS_SENTINEL),
-      1,
+      expectedAgentsCount,
       `${stage} request had the wrong project AGENTS sentinel count`,
     );
     assert.equal(
@@ -450,7 +446,6 @@ async function run() {
       expectedContinuityCount,
       `${stage} request had the wrong added-file sentinel count`,
     );
-    // GOAL and ES, like MEMORY and the added file, remain in history once admitted.
     for (const [name, sentinel] of [["GOAL", GOAL_SENTINEL], ["ES", CHECKPOINT_SENTINEL]] as const) {
       assert.equal(
         occurrenceCount(body, sentinel),
@@ -458,58 +453,16 @@ async function run() {
         `${stage} request had the wrong ${name} sentinel count`,
       );
     }
-    assert.match(JSON.stringify(body), new RegExp(DEVELOPER_SENTINEL), `${stage} lost developer context`);
-    assert.equal(
-      occurrenceCount(body, AGENTS_WITHDRAWAL),
-      ["withdrawn", "malformed"].includes(stage) ? 1 : 0,
-      `${stage} request had the wrong AGENTS withdrawal note count`,
-    );
-    assert.equal(
-      occurrenceCount(body, CONTINUITY_UPDATE),
-      { default: 0, off: 0, on: 1, withdrawn: 2, malformed: 3 }[stage],
-      `${stage} request had the wrong continuity update count`,
-    );
+    assert.equal(occurrenceCount(body, DEVELOPER_SENTINEL), 1, `${stage} lost or duplicated developer context`);
+    assert.equal(occurrenceCount(body, USER_SENTINEL), 1, `${stage} lost or duplicated user history`);
+    assert.equal(occurrenceCount(body, AGENTS_WITHDRAWAL), 0, `${stage} retained a withdrawal note`);
+    assert.equal(occurrenceCount(body, CONTINUITY_UPDATE), stage === "added" ? 1 : 0);
   }
-  const appendedDeveloperText = new Map<string, string>();
-  for (let index = 1; index < requests.length; index++) {
-    const entry = requests[index], previous = requests[index - 1];
-    assert(entry && previous, `missing request at index ${index}`);
-    const { stage, body } = entry;
-    const previousInput = previous.body.input;
+  for (const [index, { stage, body }] of requests.entries()) {
+    if (stage !== "off" && stage !== "added") continue;
+    const previousInput = requests[index - 1]?.body.input;
     assert(Array.isArray(previousInput) && Array.isArray(body.input), `${stage} request has no input array`);
-    assert.deepEqual(
-      body.input.slice(0, previousInput.length),
-      previousInput,
-      `${stage} request changed the previous input instead of appending to it`,
-    );
-    assert.match(JSON.stringify(body), new RegExp(USER_SENTINEL), `${stage} lost neighboring user history`);
-    const appended = body.input.slice(previousInput.length);
-    appendedDeveloperText.set(stage, appended
-      .filter(item => item.role === "developer")
-      .map(messageText)
-      .join("\n"));
-    if (stage === "withdrawn") {
-      const text = appended.filter(item => item.role === "user").map(messageText).join("\n");
-      assert(
-        text.includes(AGENTS_WITHDRAWAL) && text.includes("Do not follow the AGENTS.md instructions given earlier"),
-        "withdrawn did not instruct the model to ignore the earlier AGENTS.md instructions",
-      );
-    }
-  }
-
-  // Withdrawal notices tell the model to ignore the named historical text.
-  for (const [stage, paths] of [
-    ["on", [path.join(devRules, devRuleName)]],
-    ["withdrawn", [memoryFile, path.join(threadDir, "GOAL.md"), path.join(threadDir, "ES.md"), addedFile]],
-    ["malformed", [path.join(devRules, devRuleName)]],
-  ] as const) {
-    const text = appendedDeveloperText.get(stage);
-    assert(text !== undefined, `${stage} did not record appended developer text`);
-    assert(text.includes(CONTINUITY_UPDATE), `${stage} did not append a continuity update`);
-    assert(text.includes("ignore their earlier text"), `${stage} did not instruct the model to ignore withdrawn sources`);
-    for (const source of paths) {
-      assert(text.split("\n").includes(`- ${source}`), `${stage} did not name withdrawn source ${source}`);
-    }
+    assert.deepEqual(body.input.slice(0, previousInput.length), previousInput, `${stage} lost the cached prefix`);
   }
 
   const observations = observe();
@@ -523,12 +476,12 @@ async function run() {
       "MEMORY is absent by default and while explicitly disabled",
       "GOAL and ES are absent by default and appended once when enabled",
       "MEMORY is admitted exactly once when enabled",
-      "withdrawals append notices naming the affected sources; earlier text stays until compaction",
+      "withdrawals omit earlier source text from subsequent requests",
       "malformed admission withdraws the remaining admitted dev rule",
-      "global and project AGENTS are admitted by default, then withdrawn with a note",
+      "global and project AGENTS are admitted by default, then excluded",
       "the configured dev rule is admitted by default, withdrawn, and appended again when restored",
-      "a file added with /add is appended when included and named when withdrawn",
-      "neighboring user and developer context and the full request prefix survive changes",
+      "a file added with /add is appended when included and absent when withdrawn",
+      "neighboring messages survive changes and additions preserve the full request prefix",
       "one provider request occurs per turn with no auxiliary request",
     ],
   }, null, 2));

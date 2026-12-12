@@ -162,7 +162,7 @@ impl ContextContributor for ElpisContinuityExtension {
 }
 
 /// One single-slot section holding the admitted continuity text, if any.
-fn continuity_section(body: Option<String>) -> WorldStateSectionContribution {
+pub(crate) fn continuity_section(body: Option<String>) -> WorldStateSectionContribution {
     let has_model_visible_content = body.is_some();
     WorldStateSectionContribution::new(ELPIS_CONTINUITY_WORLD_STATE_ID, move |previous| {
         let snapshot = Some(json!({ "body": body }));
