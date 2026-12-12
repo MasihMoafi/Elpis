@@ -39,6 +39,7 @@ export type Check = [check: string, met: 0 | 1, evidence: string];
 export type CodebaseReport = {
   review: Awaited<ReturnType<typeof remember>>["review"];
   git: Awaited<ReturnType<typeof gitInventory>>["details"];
+  delivery: Awaited<ReturnType<typeof deliveryHistory>>;
   verification: Awaited<ReturnType<typeof verification>>;
   name: string;
   commit: string;
@@ -201,6 +202,31 @@ async function duplicates(root: string): Promise<CodebaseReport["dups"]> {
   return dups.sort((a, b) => b.bytes * (b.files.length - 1) - a.bytes * (a.files.length - 1)).slice(0, 200);
 }
 
+/** First-parent changes on the saved integration line. A merge represents its whole side branch. */
+async function deliveryHistory(root: string, tip: string) {
+  if (!tip || (await git(root, "rev-parse", "--is-shallow-repository")).trim() !== "false") return null;
+  const today = new Date();
+  const day = (offset: number) => new Date(today.getTime() - offset * 86400000).toISOString().slice(0, 10);
+  const from = day(59);
+  const log = await git(root, "log", "--first-parent", "--since-as-filter=" + from + "T00:00:00Z",
+    "--format=%H%x00%ct%x00%s%x00%b", "-z", tip, "--");
+  const parts = log.split("\0");
+  const targets = new Set<string>();
+  const entries = [];
+  for (let i = 0; i + 3 < parts.length; i += 4) {
+    const date = new Date(Number(parts[i + 1]) * 1000).toISOString().slice(0, 10);
+    if (date < from || date > day(0)) continue;
+    const target = /^This reverts commit ([0-9a-f]{40,64})[.,]/m.exec(parts[i + 3]!)?.[1];
+    if (target) targets.add(target);
+    entries.push({ id: parts[i]!, date, subject: parts[i + 2]!.slice(0, 180), revert: !!target });
+  }
+  return {
+    project: createHash("sha256").update(root).digest("hex").slice(0, 16),
+    from, current: day(29), through: day(0), tip,
+    changes: entries.map(entry => ({ ...entry, reverted: targets.has(entry.id) })),
+  };
+}
+
 async function gitInventory(root: string) {
   const base = (await git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").catch(() => "")).trim();
   const tip = base ? (await git(root, "rev-parse", "--verify", "refs/remotes/origin/HEAD^{commit}").catch(() => "")).trim() : "";
@@ -235,7 +261,7 @@ async function gitInventory(root: string) {
     }
   }
   rows.sort((a, b) => b[1] - a[1]);
-  return { rows, details: { checkouts, unavailable, base: tip ? base : null, branches: branches.length, merged, stashes } };
+  return { rows, tip, details: { checkouts, unavailable, base: tip ? base : null, branches: branches.length, merged, stashes } };
 }
 
 /** Summarize the existing desktop test receipt. It describes the commit only. */
@@ -601,6 +627,7 @@ export async function codebaseReport(cwd: string, home: string): Promise<Codebas
     worktrees: inventory.rows,
     git: inventory.details,
     verification: verified,
+    delivery: await deliveryHistory(root, inventory.tip).catch(() => null),
     pillars,
     ...(await remember(home, root, commit, pillars, scan)),
   };
