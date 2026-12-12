@@ -227,7 +227,7 @@ function FileViewer({ cwd, file, doc }: { cwd: string; file: OpenFile; doc: Doc 
             type="button"
             variant="default"
             size="xs"
-            disabled={ready?.saving}
+            disabled={ready?.saving || ready?.recovery?.conflict}
             title="Save (Ctrl+S)"
             onClick={() => void save(cwd, file.path)}
           >
@@ -254,6 +254,15 @@ function FileViewer({ cwd, file, doc }: { cwd: string; file: OpenFile; doc: Doc 
         <p role="alert" className="files-note files-error">
           {note}
         </p>
+      )}
+      {ready?.restored && (
+        ready.recovery?.conflict ? (
+          <p role="alert" className="files-note files-error">
+            The file changed on disk. Copy your recovered edits before choosing Revert changes to see the saved file.
+          </p>
+        ) : (
+          <p role="status" className="files-note">Unsaved edits recovered. Save to update the file.</p>
+        )
       )}
       {ready?.saveError && (
         <p role="alert" className="files-note files-error">

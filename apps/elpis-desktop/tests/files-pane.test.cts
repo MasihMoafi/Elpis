@@ -498,3 +498,51 @@ test('the tree can be hidden and shown; large text is paged, binary says so, and
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('reopening a file recovers a private draft, protects a newer file and clears the draft on discard or save', async () => {
+  const f = await open();
+  const file = 'src/lib/parser.ts', disk = path.join(CWD, file);
+  const draft = '// unsaved متن فارسی 927\n', external = '// independent update\n';
+  const editor = f.editor(file);
+  const reopen = async () => {
+    await f.page.reload();
+    await f.open('chat-a');
+    await f.ref('src/lib/parser.ts:2-3').click();
+    await editor.waitFor();
+  };
+  try {
+    await f.ref('src/lib/parser.ts:2-3').click();
+    await editor.fill(draft);
+    await reopen();
+    assert.equal(await editor.inputValue(), draft);
+    await f.tabs.getByRole('img', { name: 'Unsaved changes' }).waitFor();
+    assert.equal(await fs.readFile(disk, 'utf8'), PROJECT[file]);
+    assert.ok(!JSON.stringify(f.posts).includes('unsaved متن فارسی 927'), 'unsaved text stays out of bridge requests');
+
+    await fs.writeFile(disk, external);
+    await reopen();
+    assert.equal(await editor.inputValue(), draft);
+    await f.view.getByRole('alert').filter({ hasText: /changed on disk/ }).waitFor();
+    await editor.press('Control+s');
+    assert.equal(await fs.readFile(disk, 'utf8'), external);
+    assert.equal(f.posts.filter(post => post.path === '/api/file').length, 0);
+    await f.view.getByRole('button', { name: 'Revert changes' }).click();
+    await reopen();
+    assert.equal(await editor.inputValue(), external);
+    await editor.fill(draft);
+    await reopen();
+    await editor.press('Control+s');
+    await f.tabs.getByRole('img', { name: 'Unsaved changes' }).waitFor({ state: 'detached' });
+    assert.equal(await fs.readFile(disk, 'utf8'), draft);
+    await fs.writeFile(disk, external);
+    await reopen();
+    assert.equal(await editor.inputValue(), external, 'a saved draft never returns over later changes');
+
+    await editor.fill('Deliberately discarded');
+    await f.tabs.getByRole('button', { name: 'Close parser.ts', exact: true }).click();
+    await f.page.getByRole('alertdialog').getByRole('button', { name: 'Discard', exact: true }).click();
+    await reopen();
+    assert.equal(await editor.inputValue(), external);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
