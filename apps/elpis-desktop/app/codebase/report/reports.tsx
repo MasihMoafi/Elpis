@@ -18,8 +18,10 @@ export function Heading({ title, children, action }: { title: string; children?:
   </header>;
 }
 
-export function ReportTable({ headers, rows, label }: { headers: string[]; rows: ReactNode[][]; label: string }) {
-  return <table aria-label={label} className="report-table">
+export function ReportTable({ headers, rows, label, comparison }: {
+  headers: string[]; rows: ReactNode[][]; label: string; comparison?: boolean;
+}) {
+  return <table aria-label={label} className="report-table" data-comparison={comparison}>
     <thead><tr>{headers.map(name => <th scope="col" key={name}>{name}</th>)}</tr></thead>
     <tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) =>
       <td data-field={headers[j]} key={headers[j]}>{cell}</td>)}</tr>)}</tbody>
@@ -36,7 +38,7 @@ function Bar({ value, max, label }: { value: number; max: number; label?: string
 
 export function Code({ report }: ProjectReport) {
   const total = report.code.reduce((sum, item) => sum + item.v, 0), top = report.code[0];
-  const share = top && total ? `; ${Math.round(100 * top.v / total)}% is in ${top.k}` : "";
+  const share = top && total ? ` · ${Math.round(100 * top.v / total)}% is in ${top.k}` : "";
   return <>
     <Heading title={`${report.name} holds ${count(total, "line")} of code and data${share}`}>
       Tracked files in the working copy. Markdown, lock files, media and build output are excluded.
@@ -91,7 +93,7 @@ export function Churn({ report }: ProjectReport) {
   }
   const maximum = Math.max(0, ...rows.flatMap(([, row]) => [row.size, row.lines]));
   return <>
-    <Heading title={!invalid && rows.length ? `${over} of the ${rows.length} most changed files reached 1.5× their size` : "Churn"}>
+    <Heading title={!invalid && rows.length ? `Churn reached 1.5× file size in ${over} of ${count(rows.length, "file")}` : "Churn"}>
       Churn counts lines added and removed. Compare it with each file’s size today.
     </Heading>
     <div className="range">
@@ -159,11 +161,12 @@ export function Readiness({ report }: ProjectReport) {
   const total = groups.reduce((sum, g) => sum + g.checks.length, 0);
   const met = groups.reduce((sum, g) => sum + g.met, 0);
   const weak = groups.filter(g => g.met < g.checks.length).sort((a, b) => a.met / a.checks.length - b.met / b.checks.length)
-    .slice(0, 2).map(group => group.title.toLowerCase());
-  const weakest = weak.length ? "; " + weak.join(" and ") + (weak.length === 1 ? " is" : " are") + " weakest" : "";
+    .slice(0, 2).map(group => group.title);
   const mark = (v: number) => <span className={v ? "text-success" : "text-destructive"}>{v ? "Met" : "Not met"}</span>;
   return <>
-    <Heading title={`${report.name} meets ${met} of ${total} readiness checks${weakest}`}>These checks cover project setup. See Code review for test results.</Heading>
+    <Heading title={`${report.name} meets ${met} of ${total} readiness checks`}>
+      {weak.length > 0 && "Lowest scores · " + weak.join(" · ") + ". "}See Code review for test results.
+    </Heading>
     {report.previous && <SettingsGroup title={(report.changed.length ? "Changed since the report of " : "No readiness answers changed since ") + report.previous.slice(0, 10)}>
       {!!report.changed.length && <ReportTable label="Changes since the last report" headers={["Check", "Was", "Is now"]}
         rows={report.changed.map(c => [c.check, mark(c.from), mark(c.to)])} />}

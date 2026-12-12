@@ -29,7 +29,7 @@ function Project({ report }: { report: CodebaseReport }) {
   }
   return (
     <div className="codebase">
-      <nav aria-label="Codebase sections">
+      <nav aria-label="Codebase sections"><div>
         {pages.map(page => (
           <Button
             key={page.id}
@@ -45,7 +45,7 @@ function Project({ report }: { report: CodebaseReport }) {
             {page.title}
           </Button>
         ))}
-      </nav>
+      </div></nav>
       <main ref={content} aria-label={active.title} tabIndex={0}>
         <div className="report-body"><active.View report={report} /></div>
       </main>

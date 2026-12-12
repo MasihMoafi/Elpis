@@ -49,11 +49,12 @@ function Editor({ name, saved, close }: { name: string; saved: Result | undefine
           { value: "", label: "Unknown" }, { value: "met", label: "Met" }, { value: "missed", label: "Missed" },
         ]} onChange={impact => change({ impact })} />
       </div>
-      <label className="col-span-full">Evidence
+      <div className="col-span-full">
+        <label htmlFor="evidence">Evidence</label>
         <Textarea id="evidence" rows={2} dir="auto" maxLength={800}
           placeholder="What did you expect, what happened, and where did you check?"
           value={fields.evidence} onChange={event => change({ evidence: event.target.value })} />
-      </label>
+      </div>
       <label>Human minutes<Input type="number" min={0} max={1e9} step="any" placeholder="Unknown"
         value={fields.minutes} onChange={event => change({ minutes: event.target.value })} /></label>
       <label>Spend in dollars<Input type="number" min={0} max={1e9} step="0.01" placeholder="Unknown"
@@ -82,13 +83,15 @@ function Comparison({ data, saved }: { data: Delivery; saved: Map<string, Result
   const until = dates.format(Date.parse(data.current) - 86400000);
   const rows = Object.entries(current).map(([label, value], i) => [label, value, Object.values(previous)[i]]);
   return <>
-    <ReportTable label="Outcomes by period" headers={["Measure", "Last 30 days · " + date(data.current) + " – " + date(data.through),
+    <ReportTable comparison label="Outcomes by period" headers={["Measure", "Last 30 days · " + date(data.current) + " – " + date(data.through),
       "Previous 30 days · " + date(data.from) + " – " + until]} rows={saved.size ? rows : rows.slice(0, 4)} />
     {!saved.size && <p>Record a change to compare behavior checks, user targets, time and spend.</p>}
     <Disclosure>
       <DisclosureSummary>How outcomes are counted</DisclosureSummary>
-      <p>Each merge or direct commit on the saved default branch counts once across all contributors. Dates use universal time. Git identifies explicit reversals. Recent changes have had less time to be reverted.</p>
-      <p>A success passes its behavior check and meets its user target. Each cost includes misses and uses only changes with both results and that cost recorded. Fractions show successes out of measured changes.</p>
+      <p>Each merge or direct commit on the saved default branch counts once across all contributors.
+        Dates use universal time. Git identifies explicit reversals. Recent changes have had less time to be reverted.</p>
+      <p>A success passes its behavior check and meets its user target. Costs include misses.
+        Each sample needs both results and the recorded cost. Fractions show successes out of measured changes.</p>
       <p>Observations stay on this device for this checkout. When one request spans several changes, record the total once on the final change.</p>
     </Disclosure>
   </>;
@@ -111,7 +114,7 @@ function Results({ data, branch }: { data: Delivery; branch: string }) {
     <Heading title={editing ? "Record an outcome" : "Outcomes"} action={editing
       ? <Button variant="outline" onClick={() => show(null)}>Back to comparison</Button>
       : <Button onClick={() => show(selected.id)}><Plus />Record outcome</Button>}>
-      {branch} · {data.tip.slice(0, 8)} · {editing ? "Saved on this device" : "Two 30-day periods ending " + data.through}
+      {branch} · {data.tip.slice(0, 8)} · {editing ? "Only on this device" : "Two 30-day periods ending " + data.through}
     </Heading>
     {!!errors.size && <p role="alert">Some saved observations could not be read. The comparison is incomplete.</p>}
     {state.message && <p role="status">{state.message}</p>}
