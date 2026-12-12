@@ -63,6 +63,11 @@ test('chat view basics: a long saved chat opens with its messages and loads ten 
   /** The question numbers the transcript shows (not the sidebar or tab titles). */
   const questions = () => page.locator('.chat-content').evaluate(content => { const found = [], walk = document.createTreeWalker(content, NodeFilter.SHOW_TEXT); while (walk.nextNode()) { const match = /^Question (\d+)$/.exec((walk.currentNode as Text).data.trim()); if (match) found.push(Number(match[1])); } return found; });
   const earlier = page.locator('.load-earlier-messages');
+  const toTop = async () => {
+    const scroller = page.locator('.chat-scroll');
+    await scroller.hover();
+    await page.mouse.wheel(0, -await scroller.evaluate(element => element.scrollHeight));
+  };
 
 
   await t.test('a cached partial history stays visible without a spinner during a slow refresh', async () => {
@@ -100,7 +105,7 @@ test('chat view basics: a long saved chat opens with its messages and loads ten 
     for (let press = 0; press < 10 && await earlier.count(); press++) {
       const top = Math.min(...shown);
       const anchor = page.locator('.chat-content').getByText(`Question ${top}`, { exact: true }).first();
-      await page.locator('.chat-scroll').evaluate(element => { element.scrollTop = 0; });
+      await toTop();
       await page.locator('.chat-content').getByText(`Question ${top - 1}`, { exact: true }).first().waitFor({ state: 'attached' });
       await page.waitForTimeout(300);
       const now = await questions(), added = Math.min(...shown) - Math.min(...now);
@@ -109,11 +114,12 @@ test('chat view basics: a long saved chat opens with its messages and loads ten 
       await anchor.waitFor();
       const [after, view] = await Promise.all([anchor.boundingBox(), page.locator('.chat-scroll').boundingBox()]);
       assert.ok(after && view);
+      console.log('After loading above question', top, 'top of question and viewport', after.y, view.y);
       assert.ok(after.y >= view.y && after.y < view.y + view.height, `the reading position stays: the message he was at is still in view (${after.y} in ${view.y}..${view.y + view.height})`);
       shown = now;
     }
     assert.equal(Math.min(...shown), 1, 'the chat start is reached'); assert.equal(await earlier.count(), 0, 'nothing is left to load at the start');
-    await page.locator('.chat-scroll').evaluate(element => { element.scrollTop = 0; });
+    await toTop();
     const firstQuestion = page.locator('.chat-content').getByText('Question 1', { exact: true }).first();
     await firstQuestion.waitFor();
     assert.ok(await firstQuestion.evaluate(element => {
@@ -128,7 +134,7 @@ test('chat view basics: a long saved chat opens with its messages and loads ten 
     const scroller = page.locator('.chat-scroll');
     for (let attempt = 0; attempt < 10 && await earlier.count(); attempt++) {
       const first = Math.min(...await questions());
-      await scroller.evaluate(element => { element.scrollTop = 0; });
+      await toTop();
       await page.getByText(`Question ${first - 1}`, { exact: true }).first().waitFor({ state: 'attached' });
       await page.waitForTimeout(300);
     }

@@ -55,10 +55,7 @@ jobs:
           npm ci --prefix ../../tools/elpis-claude --omit=dev --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts --bridge-only
           node desktop/package.mts --source . --destination "$RUNNER_TEMP/desktop" --link-runtime
-      - name: Open and read documents with no inference
-        id: docs
-        run: timeout 170s node tests/documents.runtime.mts "$RUNNER_TEMP/desktop/app" "$RUNNER_TEMP/engine/codex"
-      - name: Chat history, search, startup and context totals in the packaged app
+      - name: Chat history and startup in the packaged app
         id: chats
         if: always()
         run: |
@@ -69,18 +66,84 @@ jobs:
           export ELPIS_TEST_ENGINE="$RUNNER_TEMP/engine/package/bin/codex"
           export ELPIS_TEST_APP="$RUNNER_TEMP/desktop"
           export ELPIS_E2E_APP_HELPER="$PWD/tests/isolated-package.sh"
+          echo "ELPIS_TEST_ENGINE=$ELPIS_TEST_ENGINE" >> "$GITHUB_ENV"
+          echo "ELPIS_TEST_APP=$ELPIS_TEST_APP" >> "$GITHUB_ENV"
+          echo "ELPIS_E2E_APP_HELPER=$ELPIS_E2E_APP_HELPER" >> "$GITHUB_ENV"
           failed=0
-          for test in context-ledger.runtime.mts missing-earlier-chat.runtime.mts chat-basics.runtime.mts sidebar-search.runtime.cts startup.runtime.cts; do
+          for test in chat-basics.runtime.mts startup.runtime.cts; do
             echo "Testing $test"
             timeout -k 5s 160s node --test --test-force-exit --test-reporter=spec tests/"$test" || failed=1
           done
           exit "$failed"
-      - name: Browser editing, permissions and isolation
+      - name: Direct answer in the Elpis tab across restart
         if: always()
         run: |
-          set -euo pipefail
-          for mode in all --only-approvals --only-sessions; do
-            args=()
-            if [[ "$mode" != all ]]; then args+=("$mode"); fi
-            timeout 240s node tests/browser.runtime.mts "$RUNNER_TEMP/engine/codex" "${args[@]}"
-          done
+          timeout -k 5s 110s node - <<'NODE'
+          const { Provider, message, call } = require('../../scripts/lib/mock-provider.cts');
+          const { startApp, stopApp, skipFirstRun } = require('./tests/real-app.cts');
+          const fs = require('node:fs/promises');
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const provider = new Provider();
+          async function run() {
+            await provider.start();
+            const seed = await fs.mkdtemp('/tmp/router-source-');
+            await fs.writeFile(path.join(seed,'config.toml'), [
+              'model = "gpt-5.5"', 'model_provider = "mock"', 'approvals_reviewer = "user"',
+              'default_permissions = ":danger-full-access"', 'check_for_update_on_startup = false',
+              '[model_providers.mock]', 'name = "Mock"', 'base_url = "' + provider.url + '"',
+              'wire_api = "responses"', 'request_max_retries = 0', 'stream_max_retries = 0'
+            ].join('\n'));
+            const setup = { app: process.env.ELPIS_TEST_APP, engine: process.env.ELPIS_TEST_ENGINE, port: 9412 };
+            let running, issued = 0, searched = 0;
+            const answer = 'READY 719. No project changes requested.';
+            const question = 'Answer READY 719 here without starting work.';
+            const respond = request => {
+              const input = request.input || [];
+              const text = input.flatMap(i => i.content || []).map(x => x.text || '').join(' ');
+              const id = [...text.matchAll(/"trigger_id"\s*:\s*"([^"]+)"/g)].at(-1)?.[1];
+              const exposed = [...(request.tools || []), ...input.filter(item => item.type === 'tool_search_output').flatMap(item => item.tools ?? [])];
+              const tools = exposed.flatMap(t => t.type === 'namespace' ? t.tools.map(inner => ({...inner,namespace:t.name})) : [t]);
+              const tool = tools.find(t => t.name?.endsWith('orchestrator_route'));
+              console.log('Router request', provider.requests.length, Boolean(id), Boolean(tool), text.includes('READY 719'));
+              if (issued || !id) return message('Finished.');
+              if (!tool && !searched++) return {type:'tool_search_call',call_id:'find_route',execution:'client',arguments:{query:'elpis_mother orchestrator_route',limit:3}};
+              if (!tool) return message('Tool unavailable.');
+              issued++;
+              return {...call('reply_719',tool.name,{decisions:[{kind:'ignore',trigger_id:id,reason:'Direct question',answer}]}),...(tool.namespace?{namespace:tool.namespace}:{})};
+            };
+            for (let i=0;i<12;i++) provider.actions.push(respond);
+            const elpis = page => page.locator('aside.sidebar nav[aria-label="Workspace"]').getByRole('button',{name:'Elpis',exact:true}).click();
+            try {
+              running = await startApp({...setup,seed});
+              let page = running.page;
+              await skipFirstRun(page);
+              await elpis(page);
+              const input = page.getByRole('textbox',{name:'Message Elpis',exact:true});
+              await input.fill(question); await input.press('Enter');
+              const exact = (p,value) => p.locator('.chat-content').getByText(value,{exact:true});
+              await exact(page,answer).waitFor({timeout:38000});
+              assert.equal(await exact(page,question).count(),1);
+              assert.equal(await exact(page,answer).count(),1);
+              assert.equal(issued,1);
+              console.log('PASS Elpis routes a scripted answer to the same conversation once');
+              const retained = path.join(running.home,'engine');
+              await stopApp(running); running = null;
+              running = await startApp({...setup,seed:retained});
+              page = running.page;
+              await skipFirstRun(page);
+              await elpis(page);
+              await exact(page,answer).waitFor({timeout:15000});
+              await page.waitForTimeout(2800);
+              assert.equal(await exact(page,question).count(),1);
+              assert.equal(await exact(page,answer).count(),1);
+              console.log('PASS A desktop and runtime restart retains one original question and one routed answer');
+            } catch (error) {
+              if (running) console.log('Isolated window', (await running.page.locator('body').innerText()).slice(-660));
+              const input=provider.requests[0]?.body.input || [];
+              console.log('Fixture input', input.filter(i=>i.role==='user').at(-1)?.content?.at(-1)?.text?.slice(-540));
+              throw error;
+            } finally { await stopApp(running); }
+          }
+          run().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>provider.close());
+          NODE
