@@ -1,7 +1,7 @@
 //! Elpis: single-slot history reconciliation.
 //!
-//! Each test reads model-visible history after the update. Between compactions a change is
-//! appended and the earlier history stays byte-identical, so the prompt cache keeps it.
+//! Each test reads model-visible history after the update. A withdrawal removes old
+//! instructions. Adding context preserves the earlier prefix.
 
 use super::*;
 use crate::agents_md::LoadedAgentsMd;
@@ -78,34 +78,14 @@ fn raw_history(history: &ContextManager) -> Vec<ResponseItem> {
     history.raw_items().cloned().collect()
 }
 
-/// A withdrawal is appended as a note: the earlier history stays byte-identical, so the prompt
-/// cache keeps it (Masih, 5 Nov). The copy and the note leave at the next compaction.
 #[test]
-fn withdrawing_instructions_appends_a_note_and_keeps_the_earlier_history() {
+fn withdrawing_instructions_removes_the_old_rule() {
     let mut history = ContextManager::new();
     apply_world_state(&mut history, &agents_md_world_state(Some("project rule")));
-    let before = raw_history(&history);
-    let version_before_withdrawal = history.history_version();
-
-    assert_eq!(
-        apply_world_state(&mut history, &agents_md_world_state(/*instructions*/ None)),
-        1,
-        "a withdrawal renders one note"
-    );
-    let after = raw_history(&history);
-    assert_eq!(
-        &after[..before.len()],
-        &before[..],
-        "a withdrawal must not change the earlier history"
-    );
-    assert_eq!(history.history_version(), version_before_withdrawal);
-    let texts = history_texts(&history);
-    assert!(
-        texts.last().is_some_and(
-            |text| text.contains(crate::context::world_state::AGENTS_MD_WITHDRAWN_NOTE)
-        ),
-        "the last message says the instructions were withdrawn: {texts:?}"
-    );
+    let version = history.history_version();
+    apply_world_state(&mut history, &agents_md_world_state(/*instructions*/ None));
+    assert_eq!(instruction_copies(&history), 0);
+    assert!(history.history_version() > version);
 
     assert_eq!(
         apply_world_state(&mut history, &agents_md_world_state(Some("project rule"))),
@@ -119,50 +99,27 @@ fn withdrawing_instructions_appends_a_note_and_keeps_the_earlier_history() {
     );
 }
 
-/// A change appends the new text after the history; the old copy stays until compaction.
 #[test]
-fn changed_instructions_are_appended_after_the_earlier_history() {
+fn changed_instructions_replace_the_old_rule() {
     let mut history = ContextManager::new();
     apply_world_state(&mut history, &agents_md_world_state(Some("old rule")));
-    let before = raw_history(&history);
-    assert_eq!(
-        apply_world_state(&mut history, &agents_md_world_state(Some("new rule"))),
-        1
-    );
-    let after = raw_history(&history);
-    assert_eq!(&after[..before.len()], &before[..]);
-    assert!(
-        history_texts(&history)
-            .last()
-            .is_some_and(|text| text.contains("new rule"))
-    );
+    apply_world_state(&mut history, &agents_md_world_state(Some("new rule")));
+    assert_eq!(instruction_copies(&history), 1);
+    assert!(history_texts(&history)[0].contains("new rule"));
 }
 
-/// A withdrawal between sampling steps of one turn renders the note for the next request
-/// without touching the history, and persists the change only once the step's baseline commits.
 #[test]
-fn step_withdrawal_renders_a_note_without_rewriting_history() {
+fn step_withdrawal_removes_instructions_and_persists_once() {
     let mut history = ContextManager::new();
     apply_world_state(&mut history, &agents_md_world_state(Some("project rule")));
-    let before = raw_history(&history);
-
-    let (snapshot, updates, rollout_item) =
-        history.render_step_world_state(&agents_md_world_state(/*instructions*/ None));
-    assert_eq!(updates.len(), 1, "the note");
-    assert_eq!(raw_history(&history), before);
-    assert!(
-        rollout_item.is_some(),
-        "the withdrawal changes the snapshot"
-    );
-
+    let empty = agents_md_world_state(/*instructions*/ None);
+    let (snapshot, _, rollout_item) = history.render_step_world_state(&empty);
+    assert_eq!(instruction_copies(&history), 0);
+    assert!(rollout_item.is_some());
     history.set_world_state_baseline(snapshot);
-    let (updates, rollout_item) =
-        history.update_world_state(&agents_md_world_state(/*instructions*/ None));
+    let (updates, rollout_item) = history.update_world_state(&empty);
     assert!(updates.is_empty());
-    assert!(
-        rollout_item.is_none(),
-        "an unchanged withdrawal is not persisted again"
-    );
+    assert!(rollout_item.is_none());
 }
 
 /// Compaction is where earlier copies and notes go: every single-slot copy leaves the
@@ -173,7 +130,7 @@ fn compaction_removes_every_single_slot_copy() {
     apply_world_state(&mut history, &agents_md_world_state(Some("old rule")));
     apply_world_state(&mut history, &agents_md_world_state(/*instructions*/ None));
     apply_world_state(&mut history, &agents_md_world_state(Some("new rule")));
-    assert_eq!(instruction_copies(&history), 3);
+    assert_eq!(instruction_copies(&history), 1);
     let mut items = Arc::new(
         std::iter::once(ResponseItemEnvelope::new(developer_msg(&["kept"])))
             .chain(history.raw_items().cloned().map(ResponseItemEnvelope::new))

@@ -1,11 +1,5 @@
-//! Elpis: single-slot World State sections.
-//!
-//! A single-slot section's copies leave model-visible history only where the history is
-//! rewritten anyway: at compaction ([`WorldState::vacate_all_single_slot_fragments`]) and right
-//! after a rewrite or restore, which leaves no World State baseline. Between those, a Context
-//! Ledger change is appended (a new copy, or a note for a withdrawal) so the provider's prompt
-//! cache keeps the earlier history (Masih, 5 Nov 2026: "note now, remove at compaction").
-//! Ported from Elpis v0.3.0 (`WorldState::vacate_single_slot_fragments`).
+//! Single-slot World State sections. Keep the cached prefix when adding sources.
+//! Rebuild only a section carrying withdrawn content, including in resumed history.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -14,10 +8,60 @@ use codex_history::ResponseItemEnvelope;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 
+use super::AgentsMdState;
 use super::ErasedWorldStateSection;
 use super::WorldState;
+use super::WorldStateSection;
+use super::WorldStateSnapshot;
+use crate::elpis_admission::ELPIS_CONTINUITY_WORLD_STATE_ID;
+use crate::elpis_admission::continuity_sources;
 
 impl WorldState {
+    /// Scan the retained fragments too: a resumed rollout can already have a
+    /// withdrawal in its snapshot but still carry the old file in its prefix.
+    pub(crate) fn vacate_withdrawn_sources(
+        &self,
+        items: &mut Arc<Vec<ResponseItemEnvelope>>,
+        snapshot: &WorldStateSnapshot,
+    ) -> bool {
+        let sections = &snapshot.sections;
+        let instructions = sections
+            .get(AgentsMdState::ID)
+            .and_then(|value| value["text"].as_str());
+        let files = sections
+            .get(ELPIS_CONTINUITY_WORLD_STATE_ID)
+            .and_then(|value| value["body"].as_str())
+            .map(continuity_sources)
+            .unwrap_or_default();
+        let mut withdrawn = BTreeSet::new();
+        for envelope in items.iter() {
+            let ResponseItem::Message { role, content, .. } = &envelope.item else {
+                continue;
+            };
+            for part in content {
+                let ContentItem::InputText { text } = part else {
+                    continue;
+                };
+                if <AgentsMdState as WorldStateSection>::matches_retained_fragment(role, text)
+                    && let Some((_, body)) = text.split_once("<INSTRUCTIONS>\n")
+                    && let Some(rule) = body.strip_suffix("\n</INSTRUCTIONS>")
+                    && !instructions.is_some_and(|current| current.contains(rule))
+                {
+                    withdrawn.insert(AgentsMdState::ID);
+                }
+                if let Some(section) = self.sections.get(ELPIS_CONTINUITY_WORLD_STATE_ID)
+                    && section.matches_retained_fragment(role, text)
+                    && continuity_sources(text)
+                        .iter()
+                        .any(|(path, _)| !files.iter().any(|(current, _)| current == path))
+                {
+                    withdrawn.insert(ELPIS_CONTINUITY_WORLD_STATE_ID);
+                }
+            }
+        }
+        !withdrawn.is_empty() && self.vacate_slots(items, &withdrawn, true)
+    }
+
     /// Removes every copy and note of every single-slot section from `items`, for a compaction
     /// that re-supplies each section's current content after it. Returns whether any went.
     pub(crate) fn vacate_all_single_slot_fragments(
@@ -42,10 +86,20 @@ impl WorldState {
         items: &mut Arc<Vec<ResponseItemEnvelope>>,
         refilled: &BTreeSet<&str>,
     ) -> bool {
+        self.vacate_slots(items, refilled, false)
+    }
+
+    fn vacate_slots(
+        &self,
+        items: &mut Arc<Vec<ResponseItemEnvelope>>,
+        refilled: &BTreeSet<&str>,
+        only_refilled: bool,
+    ) -> bool {
         let single_slots = self
             .sections
             .iter()
             .filter(|(_, section)| section.owns_single_history_slot())
+            .filter(|(id, _)| !only_refilled || refilled.contains(**id))
             .map(|(id, section)| (*id, section.as_ref()))
             .collect::<Vec<_>>();
         if single_slots.is_empty() {

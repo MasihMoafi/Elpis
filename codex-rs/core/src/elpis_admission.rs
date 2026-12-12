@@ -37,7 +37,7 @@ use crate::agents_md::LoadedAgentsMd;
 use crate::config::Config;
 use crate::elpis_context;
 
-const ELPIS_CONTINUITY_WORLD_STATE_ID: &str = "elpis_continuity";
+pub(crate) const ELPIS_CONTINUITY_WORLD_STATE_ID: &str = "elpis_continuity";
 
 /// Where Manual Memory lives: `<home>/memories`. The Ledger keys its admission record from
 /// this directory's parent, so the TUI and the request must agree on it.
@@ -176,8 +176,7 @@ fn continuity_section(body: Option<String>) -> WorldStateSectionContribution {
             }
             _ => None,
         };
-        // A change is appended as an update naming only what changed, so the prompt cache
-        // keeps the history; earlier copies leave at the next compaction (Masih, 5 Nov).
+        // Additions can reuse the prefix. History reconciles withdrawals before sending.
         let text = match earlier {
             Some(earlier) => continuity_update(earlier, body.as_deref()),
             None => body.clone(),
@@ -242,7 +241,7 @@ const ELPIS_CONTINUITY_UPDATE_PREFIX: &str = "## Elpis Admitted Context: update\
 const SOURCE_HEADING: &str = "### Source: ";
 
 /// The admitted sources of a continuity body, by path, each with its full block.
-fn continuity_sources(body: &str) -> Vec<(&str, &str)> {
+pub(crate) fn continuity_sources(body: &str) -> Vec<(&str, &str)> {
     let mut sources = Vec::new();
     let mut starts = body
         .match_indices(SOURCE_HEADING)
