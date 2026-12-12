@@ -1,0 +1,86 @@
+name: Isolated desktop journeys
+on:
+  push:
+    branches: [verify/desktop-journeys-dd48d4443]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    env:
+      ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          fetch-depth: 24
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.1.0'
+          cache: npm
+          cache-dependency-path: apps/elpis-desktop/package-lock.json
+      - name: Fetch the matching engine and desktop from this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:codex-rs)" = "$(git rev-parse deb1246cf348330d7c38ee50262ffbe2c5bf5e58:codex-rs)"
+          test "$(gh run view 48956794918 --json headSha,conclusion --jq '.headSha + ":" + .conclusion')" = "deb1246cf348330d7c38ee50262ffbe2c5bf5e58:success"
+          test "$(gh run view 48977756826 --json headSha --jq .headSha)" = dd48d4443a6c516906d576c6eb62f3d97e23873d
+          git diff --exit-code dd48d4443a6c516906d576c6eb62f3d97e23873d HEAD -- . ':!tests'
+          gh run download 48977756826 -n renderer-unverified -D out
+          test "$(cat out/.commit)" = dd48d4443a6c516906d576c6eb62f3d97e23873d
+          gh run download 48956794918 -n elpis-linux-x86_64 -D "$RUNNER_TEMP/engine"
+          cd "$RUNNER_TEMP/engine"
+          sha256sum -c elpis-*.sha256
+          install -m755 elpis-linux-x86_64 codex
+          install -m755 elpis-code-mode-host-linux-x86_64 codex-code-mode-host
+          install -Dm755 elpis-bwrap-linux-x86_64 codex-resources/bwrap
+          ./codex --version
+      - name: Prepare the desktop and test-only prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool python3-pil python3-xlib pandoc xclip ripgrep
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/electron/install.js
+          electron=$(node -p 'require("./node_modules/electron/package.json").version')
+          gyp="$(npm root -g)/npm/node_modules/node-gyp/bin/node-gyp.js"
+          (cd node_modules/node-pty && node "$gyp" rebuild --target="$electron" --dist-url=https://electronjs.org/headers --arch=x64)
+          npm ci --prefix ../../tools/elpis-claude --omit=dev --ignore-scripts --no-audit --no-fund
+          node bridge/build-resources.mts --bridge-only
+          node desktop/package.mts --source . --destination "$RUNNER_TEMP/desktop" --link-runtime
+      - name: Open and read documents with no inference
+        id: docs
+        run: timeout 170s node tests/documents.runtime.mts "$RUNNER_TEMP/desktop/app" "$RUNNER_TEMP/engine/codex"
+      - name: Chat history, search, startup and context totals in the packaged app
+        id: chats
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.cache/elpis-tests "$RUNNER_TEMP/engine/tools" "$RUNNER_TEMP/engine/package/bin"
+          cp -a "$RUNNER_TEMP/engine/"{codex,codex-code-mode-host,codex-resources} "$RUNNER_TEMP/engine/package/bin/"
+          ln -s "$GITHUB_WORKSPACE/tools/elpis-claude" "$RUNNER_TEMP/engine/tools/elpis-claude"
+          export ELPIS_TEST_ENGINE="$RUNNER_TEMP/engine/package/bin/codex"
+          export ELPIS_TEST_APP="$RUNNER_TEMP/desktop"
+          export ELPIS_E2E_APP_HELPER="$PWD/tests/isolated-package.sh"
+          failed=0
+          for test in context-ledger.runtime.mts missing-earlier-chat.runtime.mts chat-basics.runtime.mts sidebar-search.runtime.cts startup.runtime.cts; do
+            echo "Testing $test"
+            timeout -k 5s 160s node --test --test-force-exit --test-reporter=spec tests/"$test" || failed=1
+          done
+          exit "$failed"
+      - name: Browser editing, permissions and isolation
+        if: always()
+        run: |
+          set -euo pipefail
+          for mode in all --only-approvals --only-sessions; do
+            args=()
+            if [[ "$mode" != all ]]; then args+=("$mode"); fi
+            timeout 240s node tests/browser.runtime.mts "$RUNNER_TEMP/engine/codex" "${args[@]}"
+          done

@@ -48,6 +48,7 @@ for (const [theme, colour] of [['light', 'rgb(251, 251, 250)'], ['dark', 'rgb(10
     new MutationObserver(() => { const splash = document.querySelector('.startup-splash'); if (splash) { const colour = getComputedStyle(splash).backgroundColor; if (seen.at(-1) !== colour) seen.push(colour); } })
       .observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
   });
+  await page.waitForLoadState('domcontentloaded');
   const reloaded = Date.now();
   await page.reload({ waitUntil: 'commit' });
   await page.locator('.startup-splash').waitFor({ state: 'attached', timeout: 4000 });
