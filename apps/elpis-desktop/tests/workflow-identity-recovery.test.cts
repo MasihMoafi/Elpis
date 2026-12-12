@@ -231,6 +231,8 @@ test('completed work stays separate until requested, keeps the diff after refusa
   try {
     await row(f.page, 'chat-a').locator('.thread-link').click();
     const run = f.page.getByRole('region', { name: 'Workflow run', exact: true });
+    await run.getByRole('button', { name: 'Open workflow canvas', exact: true }).click();
+    await f.page.locator('.canvas-header').getByRole('button', { name: 'View changes', exact: true }).click();
     const button = run.getByRole('button', { name: 'Review and apply', exact: true });
     await run.getByText('View changes', { exact: true }).click();
     await run.getByText('+Recovered edit 923', { exact: true }).waitFor();
@@ -244,7 +246,9 @@ test('completed work stays separate until requested, keeps the diff after refusa
     await run.getByText('Changes applied to the project.', { exact: true }).waitFor();
     assert.equal(requests, 2);
     assert.equal(await button.count(), 0);
-    assert.equal(f.posts.some(post => post.path.endsWith('/resume')), false);
+    // Opening the chat subscribes to its thread. Only the two explicit review requests can act on the workflow.
+    const actions = f.posts.map(post => post.path).filter(path => path.startsWith('/api/workflows/'));
+    assert.deepEqual(actions, ['/api/workflows/changes-run/merge', '/api/workflows/changes-run/merge']);
   } finally { await f.close(); }
 });
 
