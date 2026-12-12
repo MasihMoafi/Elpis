@@ -166,14 +166,15 @@ test('Outcomes separates working behavior from impact and counts the cost of mis
     await frame.getByLabel('Spend in dollars').fill('0');
     await save.click();
     await frame.getByText('12 min per success (1/1)').waitFor();
-    await frame.getByLabel('Change', {exact:true}).selectOption('b'.repeat(40));
+    await frame.getByRole('combobox', { name: 'Change', exact: true }).selectOption('b'.repeat(40));
     await frame.getByLabel('Behavior check').selectOption('passed');
     await frame.getByLabel('User target').selectOption('missed');
     await frame.getByLabel('Evidence', {exact:true}).fill('Menus opened but users still needed four clicks.');
     await frame.getByLabel('Human minutes').fill('8');
     await save.click();
     await frame.getByText('20 min per success (1/2)').waitFor();
-    await frame.getByRole('button', { name: /^Readiness/ }).click();
+    await page.reload();
+    await openCodebase(page);
     await frame.getByRole('button', { name: /^Outcomes/ }).click();
     await frame.getByText('1 met · 1 missed · 0 unknown').waitFor();
     await frame.getByText('$0.00 per success (1/1)').waitFor();

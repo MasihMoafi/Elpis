@@ -198,8 +198,8 @@ function outcomes(main) {
       return (hits ? value(total / hits) + ' per success' : value(total) + ' · no successes') + ' (' + hits + '/' + sample.length + ')';
     };
     return [
-      fmt(rows.length) + ' changes · ' + count(rows, 'revert', true) + ' reversions',
-      count(rows, 'reverted', true) + ' of ' + rows.length,
+      fmt(rows.length) + (rows.length === 1 ? ' change' : ' changes') + ' · ' + count(rows, 'revert', true) + ' reversed prior work',
+      rows.length ? count(rows, 'reverted', true) + ' of ' + rows.length : 'No changes',
       checked.length ? count(checked, 'quality', 'passed') + ' passed · ' + count(checked, 'quality', 'failed') + ' failed · ' + (rows.length - checked.length) + ' unknown' : 'Unknown',
       evaluated.length ? count(evaluated, 'impact', 'met') + ' met · ' + count(evaluated, 'impact', 'missed') + ' missed · ' + (rows.length - evaluated.length) + ' unknown' : 'Unknown',
       cost('minutes'), cost('spend', '$')
@@ -218,12 +218,12 @@ function outcomes(main) {
   note.textContent = 'A success passes its behavior check and meets its user target. Each efficiency row includes the cost of misses in its sample. Parentheses show successes over measured changes. Recent changes have had less time to be reverted.';
   panel.append(note);
   if (!d.changes.length) return;
-  const editor = card('Record an outcome', 'Choose one change. Describe the expected result and what you observed. Leave unknown amounts blank. Saved only on this device.');
+  const editor = card('Record an outcome', 'Choose one change. Describe the expected result and what you observed. Leave unknown amounts blank. Clear all fields and save to remove a result. Saved only on this device.');
   const form = document.createElement('form');
   form.className = 'outcome';
   form.innerHTML = `
     <label class="wide">Find a change<input type="search" placeholder="Search title or commit"></label>
-    <label class="wide">Change<select name="change"></select></label>
+    <label class="wide">Change<select aria-label="Change" name="change"></select></label>
     <label>Behavior check<select name="quality"><option value="">Unknown</option><option value="passed">Passed</option><option value="failed">Failed</option></select></label>
     <label>User target<select name="impact"><option value="">Unknown</option><option value="met">Met</option><option value="missed">Missed</option></select></label>
     <label class="wide">Evidence<textarea name="evidence" rows="2" maxlength="800" placeholder="Target under 2 seconds. Opening the chat fell from 4 seconds to 1.5."></textarea></label>
