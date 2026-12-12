@@ -156,8 +156,10 @@ test('Outcomes separates working behavior from impact and counts the cost of mis
     await openCodebase(page);
     const frame = page.frameLocator('iframe[title="Codebase"]');
     await frame.getByRole('button', { name: /^Outcomes/ }).click();
-    await frame.getByLabel('Behavior check').selectOption('passed');
-    await frame.getByLabel('User target').selectOption('met');
+    const record = frame.getByRole('button', { name: 'Record outcome', exact: true });
+    await record.click();
+    await frame.getByRole('radio', { name: 'Passed', exact: true }).click();
+    await frame.getByRole('radio', { name: 'Met', exact: true }).click();
     const save = frame.getByRole('button', { name: 'Save outcome' });
     await save.click();
     await frame.getByText('Add evidence for the result.').waitFor();
@@ -166,9 +168,11 @@ test('Outcomes separates working behavior from impact and counts the cost of mis
     await frame.getByLabel('Spend in dollars').fill('0');
     await save.click();
     await frame.getByText('12 min per success (1/1)').waitFor();
-    await frame.getByRole('combobox', { name: 'Change', exact: true }).selectOption('b'.repeat(40));
-    await frame.getByLabel('Behavior check').selectOption('passed');
-    await frame.getByLabel('User target').selectOption('missed');
+    await record.click();
+    await frame.getByRole('combobox', { name: 'Change', exact: true }).click();
+    await frame.getByRole('option', { name: /Improve menus/ }).click();
+    await frame.getByRole('radio', { name: 'Passed', exact: true }).click();
+    await frame.getByRole('radio', { name: 'Missed', exact: true }).click();
     await frame.getByLabel('Evidence', {exact:true}).fill('Menus opened but users still needed four clicks.');
     await frame.getByLabel('Human minutes').fill('8');
     await save.click();
@@ -178,6 +182,41 @@ test('Outcomes separates working behavior from impact and counts the cost of mis
     await frame.getByRole('button', { name: /^Outcomes/ }).click();
     await frame.getByText('1 met · 1 missed · 0 unknown').waitFor();
     await frame.getByText('$0.00 per success (1/1)').waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('each report opens in sight and changing sections keeps the selected change and its unsaved text', async () => {
+  const f = await fixture({ width: 1100, height: 760, routes: routes(PROJECTS, '/work/demo') });
+  try {
+    await openCodebase(f.page);
+    const frame = f.page.frameLocator('iframe[title="Codebase"]');
+    const section = (name: string) => frame.getByRole('button', { name, exact: true });
+    for (const name of ['Code', 'Churn', 'Docs', 'Worktrees', 'Code review', 'Readiness', 'Duplicates', 'Outcomes']) {
+      await section(name).click();
+      const bounds = await frame.getByRole('heading', { level: 1 }).evaluate((el: HTMLElement) => {
+        const r = el.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth;
+      });
+      assert.ok(bounds, name + ' heading should be visible before scrolling');
+    }
+    await frame.getByRole('button', { name: 'Record outcome' }).click();
+    const picker = frame.getByRole('combobox', { name: 'Change', exact: true });
+    await picker.click();
+    const search = frame.getByLabel('Find a change');
+    await search.fill('nowhere');
+    await frame.getByText(/No matching changes/).waitFor();
+    assert.equal(await frame.getByRole('option').count(), 0);
+    await search.fill('menu');
+    await frame.getByRole('option', { name: /Improve menus/ }).click();
+    const evidence = frame.getByLabel('Evidence', {exact:true});
+    await evidence.fill('هنوز ذخیره نشده');
+    await section('Docs').click();
+    await section('Outcomes').click();
+    assert.match(await picker.innerText(), /Improve menus/);
+    assert.equal(await evidence.inputValue(), 'هنوز ذخیره نشده');
+    await frame.getByRole('button', { name: 'Back to comparison' }).click();
+    assert.equal(await frame.getByText('Recorded outcomes', {exact:true}).count(), 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

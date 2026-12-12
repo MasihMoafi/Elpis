@@ -28,17 +28,33 @@
 /* The title keeps the shared left edge of every page (16 px); only the toolbar's side is tighter. */
 .workspace-header:has(> .love-spot-toolbar-host) { gap: 8px; padding-inline: 16px 12px; }
 .workspace-header:has(> .love-spot-toolbar-host) > .header-titles { flex: 0 1 auto; }
-.love-spot-toolbar-host { flex: 1; min-width: 0; order: 2; }
+.love-spot-toolbar-host { flex: 1; min-width: 0; order: 2; container: board-tools / inline-size; }
 .love-spot-toolbar-host .love-spot-tools { padding-inline: 0; border: 0; }
 .love-spot-tools .dictation-control { margin: 0; }
-.love-spot-writing { min-width: 11.5em; justify-content: center; visibility: hidden; }
-.love-spot-writing[data-active="true"] { visibility: visible; }
-@media (max-width: 1100px) { .love-spot-writing[data-active="false"] { display: none; } }
-.love-spot-pages { display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; margin-right: auto; min-width: 0; }
-/* Renaming is brief; its field may take a line of its own. */
-.love-spot-pages:has(> form) { flex-wrap: wrap; }
-/* A narrow window keeps the bar on one line: New page and Accounts show their icons only, their names stay for screen readers; Delete keeps its word (2 Nov, 900 px overlap). */
-@media (max-width: 1100px) { .love-spot-pages .love-spot-label, .love-spot-tools .love-spot-label { display: none; } }
+.love-spot-writing[data-active="false"] { display:none; }
+.love-spot-tools { justify-content:safe flex-end; overflow-x:auto; scrollbar-width:thin; }
+.love-spot-tools > * { flex:none; }
+.love-spot-pages { display:flex; align-items:center; gap:8px; margin-right:auto; }
+.love-spot-pages > [aria-label="Pages"] { max-width:12rem; }
+.love-spot-tools .model-picker-trigger { max-width:18rem; }
+.love-spot-tools > [role="status"] { white-space:nowrap; }
+/* The sidebar and zoom determine how much room the controls actually have. */
+@container board-tools (max-width: 64rem) {
+  .love-spot-tools .love-spot-label, .love-spot-tools .model-trigger-provider { display:none; }
+  .love-spot-tools .model-picker-trigger { max-width:10rem; }
+  .love-spot-pages > [aria-label="Pages"] { max-width:9rem; }
+}
+@container board-tools (max-width: 44rem) {
+  .love-spot-tools, .love-spot-pages { gap:4px; }
+  .love-spot-pages > [aria-label="Pages"] { max-width:6rem; }
+  .love-spot-tools .model-picker-trigger { max-width:8rem; }
+  .love-spot-tools [data-size="sm"] { padding-inline:6px; }
+}
+@container board-tools (max-width: 34rem) {
+  .love-spot-pages > [aria-label="Pages"] { min-width:4rem; max-width:5rem; }
+  .love-spot-tools .model-picker-trigger { max-width:6rem; padding-inline:4px; gap:4px; }
+  .love-spot-tools .matilda-switch { font-size:0; gap:0; }
+}
 .love-spot-screenshots { flex-shrink: 0; min-width: 0; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--background); color: var(--foreground); }
 .love-spot-screenshots-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 6px; }
 .love-spot-screenshots-heading span { color: var(--muted-foreground); font-size: var(--text-small); }

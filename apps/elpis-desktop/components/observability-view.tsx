@@ -117,7 +117,7 @@ export function ObservabilityView({ threadId, chats }: { threadId?: string; chat
           {pageSwitch}
         </div>
         {codebase.root ? (
-          <iframe key={`codebase:${codebase.root}`} title="Codebase" src={`/codebase/index.html?root=${encodeURIComponent(codebase.root)}`} />
+          <iframe key={`codebase:${codebase.root}`} title="Codebase" src={`/codebase/report.html?root=${encodeURIComponent(codebase.root)}`} />
         ) : codebase.loading ? null : (
           <SettingsNotice>
             {picked

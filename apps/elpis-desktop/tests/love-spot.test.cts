@@ -44,7 +44,7 @@ for (const colorScheme of ['light']) test(`embedded Love Spot keeps the sidebar 
     assert.equal(await page.getByRole('group', { name: "Matilda's voice", exact: true }).count(), 0, 'unavailable audio has no toolbar group');
     assert.equal(await page.getByRole('button', { name: /^(Why read aloud is unavailable|Voice unavailable|Start voice chat)$/ }).count(), 0);
     assert.equal(await page.getByRole('switch', { name: 'Read replies aloud', exact: true }).count(), 0);
-    for (const width of [1600, 1280, 1024, 820]) {
+    for (const width of [1600, 1280, 1101, 1100, 1024, 900, 820]) {
       await page.setViewportSize({ width, height: 960 });
       await page.waitForTimeout(200);
       const bounds = await page.evaluate(() => {
@@ -57,7 +57,7 @@ for (const colorScheme of ['light']) test(`embedded Love Spot keeps the sidebar 
           const range = document.createRange(); range.selectNodeContents(node);
           const r = range.getBoundingClientRect(); return { text: node.textContent, left: r.left, right: r.right };
         });
-        return { sidebar: box('.app-shell > .sidebar'), title: box('.workspace-header h1'), tools: box('.love-spot-tools'), editor: box('.love-spot-editor'), controls: ['.love-spot-pages', '.love-spot-tools > [role="group"]'].map(box), text, scrollX, shellScroll: document.querySelector('.app-shell')?.scrollLeft, scrollWidth: document.documentElement.scrollWidth };
+        return { sidebar: box('.app-shell > .sidebar'), title: box('.workspace-header h1'), tools: box('.love-spot-tools'), editor: box('.love-spot-editor'), controls: ['[aria-label="Pages"]', '[aria-label="New page"]', '[aria-label="Delete current page"]', '.love-spot-tools [role="combobox"]'].map(box), text, scrollX, shellScroll: document.querySelector('.app-shell')?.scrollLeft, scrollWidth: document.documentElement.scrollWidth };
       });
       measurements.push({ width, ...bounds });
       await page.screenshot({ path: path.join(output, `${process.env.LOVE_CONFIRM_PHASE || 'current'}-${colorScheme}-${width}.png`) });
@@ -72,6 +72,9 @@ for (const colorScheme of ['light']) test(`embedded Love Spot keeps the sidebar 
       assert.ok(m.text.every((t: { left: number; right: number }) => t.left >= 0 && t.right <= m.sidebar.right), `sidebar text remains inside its bounds at ${m.width}`);
       assert.ok(m.editor.x >= m.sidebar.right && m.editor.right <= m.width + 1, 'the drawing stays beside the sidebar');
       assert.ok(m.controls.every((c: { x: number; right: number }) => c.x >= m.sidebar.right && c.right <= m.width + 1), `all toolbar controls fit at ${m.width}`);
+      for (let i = 1; i < m.controls.length; i++) {
+        assert.ok(m.controls[i - 1]!.right < m.controls[i]!.x, `board actions must be separately clickable at ${m.width}`);
+      }
       if (m.width >= 1280) {
         const center = (r: { y: number; height: number }) => r.y + r.height / 2;
         assert.ok(Math.abs(center(m.title) - center(m.tools)) <= 2, 'title and page controls share one row');
