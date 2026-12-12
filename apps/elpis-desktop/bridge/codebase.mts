@@ -381,7 +381,7 @@ async function readiness(root: string, files: string[]) {
   return pillars;
 }
 
-type Stored = { findings?: string[]; at: string; commit: string; pillars: CodebaseReport["pillars"] };
+type Stored = { findings?: string[] | undefined; at: string; commit: string; pillars: CodebaseReport["pillars"] };
 const SOURCE_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".rs", ".py", ".go"]);
 const LONG_FN_LINES = 60;
 const MAX_FN_ARGS = 4;
@@ -549,7 +549,7 @@ async function remember(home: string, root: string, commit: string, pillars: Cod
     .filter(([name, met]) => earlier.has(name) && earlier.get(name) !== met)
     .map(([name, met]) => ({ check: name, from: earlier.get(name)!, to: met }));
   const earlierItems = before?.findings;
-  const comparable = !!findings && !!earlierItems;
+  const comparable = findings !== undefined && earlierItems !== undefined;
   const counts = new Map<string, number>();
   for (const key of earlierItems ?? []) counts.set(key, (counts.get(key) ?? 0) + 1);
   let remaining = 0;

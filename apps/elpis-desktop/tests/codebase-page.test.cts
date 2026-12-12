@@ -13,6 +13,9 @@ const report = (name: string) => ({
   churnLog: [[new Date().toISOString().slice(0, 10), [[0, 620]]], ['2026-01-05', [[0, 40]]]],
   dups: [{ files: ['a.png', 'b.png'], bytes: 2048, kind: 'media' }],
   worktrees: [[`/work/${name}`, 120, 'main', '2026-11-10', 2]],
+  review: { previous: "2026-11-01", introduced: 1, remaining: 0, resolved: 2, scanned: 4, skipped: 0,
+    items: [{ file: "src/app.ts", line: 42, subject: "save", kind: "Arguments", value: 5 }] },
+  git: { checkouts: [{ folder: `/work/${name}`, ignored: 1, outside: 3 }], base: "origin/main", merged: ["old"], branches: 4, stashes: 1 },
   pillars: [
     ['Documentation', [['A README', 1, 'README.md'], ['Agent instructions are in Git', 0, 'no AGENTS.md or CLAUDE.md in Git: a fresh clone has none']]],
     ['Testing', [['Tests exist', 1, '12 test files']]],
@@ -71,6 +74,13 @@ test('Observability shows the project of the chosen chat: code, churn for chosen
     // Whether the presets fit beside the dates depends on the font; beside them or below, they keep clear of them.
     const [, to, presets] = range as [Box, Box, Box];
     assert.ok(presets[2] === to[2] ? presets[0] - to[1] >= 16 : presets[2] - (to[2] + to[3]) >= 8, `presets clear of the dates: ${JSON.stringify(range)}`);
+    await frame.getByRole('button', { name: /^Code review/ }).click();
+    await heading(page, '1 new · 2 cleared · 0 still present').waitFor();
+    await frame.getByText('Test outcome unknown', { exact: true }).waitFor();
+    await frame.getByText('src/app.ts:42', { exact: true }).waitFor();
+    await frame.getByRole('button', { name: /^Worktrees/ }).click();
+    await frame.getByText('Ignored', { exact: true }).waitFor();
+    await frame.getByText('Outside', { exact: true }).waitFor();
     await frame.getByRole('button', { name: /^Readiness/ }).click();
     await heading(page, 'demo meets 2 of 3 readiness checks; documentation is weakest').waitFor();
     await frame.getByText('no AGENTS.md or CLAUDE.md in Git: a fresh clone has none', { exact: true }).waitFor();
