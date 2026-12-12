@@ -12,6 +12,21 @@ const routes = {
   '/api/settings/files/memory': () => ({ path: `${home}/memories/MEMORY.md`, content: '# Saved memory\n\n- Prefers short replies', version: 'v1' }),
 };
 
+test('Personalization explains missing files without showing a successful save', async () => {
+  const f = await fixture({ routes }), { page } = f;
+  try {
+    await openSettings(page, 'Personalization');
+    const missing = page.getByRole('region', { name: 'Global instructions', exact: true });
+    await missing.getByText(/AGENTS\.md · not created yet/).waitFor();
+    assert.doesNotMatch(await missing.innerText(), /saved on this device/i, 'a missing file is not a saved file');
+    assert.equal(await missing.getByRole('button', { name: 'Save Global instructions' }).isEnabled(), false);
+    const panel = page.getByRole('tabpanel', { name: 'Personalization' });
+    await panel.getByText('Pruning model', { exact: true }).waitFor();
+    assert.equal((await panel.innerText()).match(/this device/gi)?.length, 1, 'state the location once');
+    await captureReview(page, 'personalization-missing');
+  } finally { await f.close(); }
+});
+
 test('Personalization files recover locally, preview text without images, and preserve editable drafts', async () => {
   for (const [kind, label, name] of [['instructions', 'Global instructions', 'AGENTS.md'], ['memory', 'Memory file', 'memories/MEMORY.md']]) {
     const colorScheme = kind === 'memory' ? 'dark' : 'light';
@@ -28,7 +43,7 @@ test('Personalization files recover locally, preview text without images, and pr
       await openSettings(page); await page.getByRole('tab', { name: 'Personalization', exact: true }).click();
       const group = page.getByRole('region', { name: label, exact: true });
       await group.getByRole('alert').filter({ hasText: 'could not be read' }).waitFor();
-      assert.equal(await group.getByText('Loading the engine’s file…', { exact: true }).count(), 0);
+      assert.doesNotMatch(await group.innerText(), /Loading|file could not be loaded/i, 'one explanation of the failed read');
       assert.equal(await group.getByRole('button', { name: `Reload ${label}`, exact: true }).isEnabled(), true);
       unavailable = false;
       await group.getByRole('button', { name: `Reload ${label}`, exact: true }).click();
@@ -61,6 +76,7 @@ test('Personalization files recover locally, preview text without images, and pr
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await page.setViewportSize({ width: 1130, height: 660 });
       await editor.fill('Keep this local draft');
+      await group.getByRole('status').filter({ hasText: /unsaved changes/i }).waitFor();
       await page.getByRole('tab', { name: 'General', exact: true }).click();
       await page.getByRole('tab', { name: 'Personalization', exact: true }).click();
       assert.equal(await editor.inputValue(), 'Keep this local draft');
