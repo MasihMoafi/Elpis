@@ -33,6 +33,7 @@ jobs:
           test "$(gh run view 48956794918 --json headSha,conclusion --jq '.headSha + ":" + .conclusion')" = "deb1246cf348330d7c38ee50262ffbe2c5bf5e58:success"
           run=$(gh run list -w elpis-desktop.yml -b build/elpis-outcomes-1212 -L 1 --json databaseId --jq ".[0].databaseId")
           sha=$(gh run view "$run" --json headSha --jq .headSha)
+          git -c credential.helper='!gh auth git-credential' fetch --no-tags --depth=1 origin "$sha"
           git diff --exit-code "$sha" HEAD -- . ':!tests'
           gh run download "$run" -n renderer-unverified -D out
           test "$(cat out/.commit)" = "$sha"
