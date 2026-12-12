@@ -198,3 +198,19 @@ test("delivery counts use the saved default branch, exclude side commits and ide
   assert.equal(rows[1]?.reverted, true);
   assert.equal(rows[0]?.revert, true);
 });
+
+test("delivery resolves shortened revert targets and ignores missing object names", async t => {
+  const p = project();
+  t.after(p.done);
+  const day = new Date().toISOString().slice(0, 10);
+  p.git(day, "commit", "--allow-empty", "-qm", "Change appearance");
+  const short = p.git(day, "rev-parse", "--short=9", "HEAD").toString().trim();
+  p.git(day, "commit", "--allow-empty", "-qm", "Restore appearance", "-m", `This reverts commit ${short}.`);
+  p.git(day, "commit", "--allow-empty", "-qm", "Missing reference", "-m", "This reverts commit 000000000.");
+  p.git(day, "update-ref", "refs/remotes/origin/main", "HEAD");
+  p.git(day, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  const history = (await codebaseReport(p.root, p.home)).delivery;
+  assert.ok(history);
+  assert.deepEqual(history.changes.filter(row => row.revert).map(row => row.subject), ["Restore appearance"]);
+  assert.deepEqual(history.changes.filter(row => row.reverted).map(row => row.subject), ["Change appearance"]);
+});

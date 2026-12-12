@@ -216,7 +216,13 @@ async function deliveryHistory(root: string, tip: string) {
   for (let i = 0; i + 3 < parts.length; i += 4) {
     const date = new Date(Number(parts[i + 1]) * 1000).toISOString().slice(0, 10);
     if (date < from || date > day(0)) continue;
-    const target = /^This reverts commit ([0-9a-f]{40,64})[.,]/m.exec(parts[i + 3]!)?.[1];
+    const ref = /^This reverts commit ([0-9a-f]{4,64})[.,]/m.exec(parts[i + 3]!)?.[1];
+    let target = ref;
+    if (ref && ref.length !== tip.length) {
+      // A prefix may also match objects outside this history window.
+      const matches = (await git(root, "rev-parse", "--disambiguate=" + ref)).trim().split("\n");
+      target = matches.length === 1 && matches[0] && (await git(root, "cat-file", "-t", matches[0])).trim() === "commit" ? matches[0] : undefined;
+    }
     if (target) targets.add(target);
     entries.push({ id: parts[i]!, date, subject: parts[i + 2]!.slice(0, 180), revert: !!target });
   }
