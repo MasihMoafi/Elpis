@@ -251,15 +251,17 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
         typeof key === "string" && same(key, automationKey) && /^\/api\/automations(?:\/|$)/.test(url.pathname);
       if (request.method !== "GET" && !automationTool && request.headers.origin !== origin)
         throw new BridgeError("Same-origin request required", 403);
+      // Elpis and a separate Love Spot window can share a browser profile. Cookies span ports.
+      const sessionCookie = `${COOKIE}_${url.port}=${session}`;
       if (url.pathname === "/api/session" && request.method === "POST") {
         const submitted = object(await body(request), ["token"]) as { token?: unknown };
         if (!same(submitted.token, capability)) throw new BridgeError("Invalid application capability", 403);
-        response.setHeader("Set-Cookie", `${COOKIE}=${session}; HttpOnly; SameSite=Strict; Path=/api`);
+        response.setHeader("Set-Cookie", `${sessionCookie}; HttpOnly; SameSite=Strict; Path=/api`);
         return json(response, 200, { authenticated: true });
       }
       if (url.pathname.startsWith("/api/")) {
         const cookies = (request.headers.cookie ?? "").split(";").map(value => value.trim());
-        if (!automationTool && !cookies.some(value => same(value, `${COOKIE}=${session}`)))
+        if (!automationTool && !cookies.some(value => same(value, sessionCookie)))
           throw new BridgeError("Open the application using its private launch URL", 401);
         const method = request.method;
         if (url.pathname === "/api/health" && method === "GET")

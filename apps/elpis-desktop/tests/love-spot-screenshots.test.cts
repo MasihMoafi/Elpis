@@ -36,6 +36,13 @@ for (const colorScheme of ['light']) test(`screenshots before the first Love Spo
     await tray(f.page).waitFor({ state: 'detached' }); await tray(other).waitFor({ state: 'detached' });
     await f.page.reload(); await f.open(f.page); await f.page.waitForTimeout(400);
     assert.equal(await tray(f.page).count(), 0, 'a consumed screenshot must not reappear');
+    // Each app can reload on its own. A new capture must still arrive in both windows.
+    await other.reload(); await other.locator('.excalidraw canvas').first().waitFor();
+    await fs.writeFile(path.join(f.screenshots, 'after-reload.png'), PNG);
+    await add(f.page, 'after-reload.png').waitFor();
+    await add(other, 'after-reload.png').waitFor();
+    await f.page.getByRole('button', { name: 'Dismiss after-reload.png', exact: true }).click();
+    await tray(f.page).waitFor({ state: 'detached' }); await tray(other).waitFor({ state: 'detached' });
     assert.equal((await f.scene()).elements.filter((e: Element) => e.type === 'image').length, 1);
     assert.deepEqual(f.errors, []);
   } finally { if (dock) await dock.close(); await f.close(); }
