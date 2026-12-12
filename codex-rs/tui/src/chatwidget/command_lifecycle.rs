@@ -410,11 +410,15 @@ impl ChatWidget {
             None => ExecEndTarget::NewCell,
         };
 
-        let output = if is_unified_exec_interaction {
+        let mut output = if is_unified_exec_interaction {
             CommandOutput::new(exit_code, String::new())
         } else {
             CommandOutput::new(exit_code, aggregated_output)
         };
+
+        if status == codex_app_server_protocol::CommandExecutionStatus::Declined {
+            output.unfinished_label = Some("Declined");
+        }
 
         match end_target {
             ExecEndTarget::ActiveTracked => {

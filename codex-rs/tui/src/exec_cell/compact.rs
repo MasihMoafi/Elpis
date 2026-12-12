@@ -90,7 +90,9 @@ impl ExecCell {
         } else {
             "•".green().bold()
         };
-        let title = if let Some(output) = failed {
+        let title = if let Some(label) = failed.and_then(|output| output.unfinished_label) {
+            label.to_owned()
+        } else if let Some(output) = failed {
             format!("Failed (exit {})", output.exit_code)
         } else if self.is_active() {
             "Running".to_owned()

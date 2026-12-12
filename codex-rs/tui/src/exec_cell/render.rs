@@ -525,6 +525,8 @@ impl ExecCell {
             ""
         } else if self.is_active() {
             "Running"
+        } else if let Some(label) = call.output.as_ref().and_then(|o| o.unfinished_label) {
+            label
         } else if call.is_user_shell_command() {
             "You ran"
         } else {
