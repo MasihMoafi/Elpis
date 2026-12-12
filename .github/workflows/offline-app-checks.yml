@@ -57,24 +57,21 @@ jobs:
           node desktop/package.mts --source . --destination "$RUNNER_TEMP/desktop" --link-runtime
       - name: Open and read documents with no inference
         id: docs
-        continue-on-error: true
         run: timeout 170s node tests/documents.runtime.mts "$RUNNER_TEMP/desktop/app" "$RUNNER_TEMP/engine/codex"
       - name: Chat history, search, startup and context totals in the packaged app
         id: chats
-        continue-on-error: true
+        if: always()
         run: |
           set -euo pipefail
-          mkdir -p ~/.cache/elpis-tests "$RUNNER_TEMP/engine/tools"
+          mkdir -p ~/.cache/elpis-tests "$RUNNER_TEMP/engine/tools" "$RUNNER_TEMP/engine/package/bin"
+          cp -a "$RUNNER_TEMP/engine/"{codex,codex-code-mode-host,codex-resources} "$RUNNER_TEMP/engine/package/bin/"
           ln -s "$GITHUB_WORKSPACE/tools/elpis-claude" "$RUNNER_TEMP/engine/tools/elpis-claude"
-          export ELPIS_TEST_ENGINE="$RUNNER_TEMP/engine/codex"
+          export ELPIS_TEST_ENGINE="$RUNNER_TEMP/engine/package/bin/codex"
           export ELPIS_TEST_APP="$RUNNER_TEMP/desktop"
           export ELPIS_E2E_APP_HELPER="$PWD/tests/isolated-package.sh"
           failed=0
-          for test in missing-earlier-chat.runtime.mts chat-basics.runtime.mts sidebar-search.runtime.cts context-ledger.runtime.mts; do
-            timeout 155s node --test --test-reporter=spec tests/"$test" || failed=1
+          for test in context-ledger.runtime.mts missing-earlier-chat.runtime.mts chat-basics.runtime.mts sidebar-search.runtime.cts startup.runtime.cts; do
+            echo "Testing $test"
+            timeout -k 5s 160s node --test --test-force-exit --test-reporter=spec tests/"$test" || failed=1
           done
           exit "$failed"
-      - name: Require each journey to pass
-        if: always()
-        run: |
-          test "${{ steps.docs.outcome }} ${{ steps.chats.outcome }}" = 'success success'

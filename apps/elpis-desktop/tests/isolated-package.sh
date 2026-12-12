@@ -7,13 +7,14 @@ case "$1" in
     root=$(mktemp -d /tmp/e2e-XXXXXXXX)
     mkdir -m700 "$root/run" "$root/engine"
     if [[ -d ${4:-} ]]; then cp -a "$4/." "$root/engine/"; fi
+    cd "$root"
     setsid env -i HOME="$root" PATH="$PATH" LANG=C.UTF-8 XDG_RUNTIME_DIR="$root/run" \
-      ELPIS_HOME="$root/engine" CODEX_HOME="$root/engine" CODEX_AUTH_HOME="$root/engine" \
+      ELPIS_HOME="$root/engine" ELPIS_CONFIG_DIR="$root/engine" CODEX_HOME="$root/engine" CODEX_AUTH_HOME="$root/engine" \
       ELPIS_ENGINE_BIN="$ELPIS_ENGINE_BIN" ELPIS_DESKTOP_PROFILE="${ELPIS_DESKTOP_PROFILE:-$root/profile}" \
-      xvfb-run -a -s '-screen 0 1600x1000x24' "$2/launch" --disable-gpu --ozone-platform=x11 \
+      xvfb-run -a -s '-screen 0 1600x1000x24' "$2/launch" --disable-gpu --no-sandbox --ozone-platform=x11 --password-store=basic \
       "--remote-debugging-port=$3" </dev/null >"$root/app.log" 2>&1 &
     for _ in {1..120}; do
-      if curl -fs "http://127.0.0.1:$3/json/list" | grep -q '"url": "http://127.0.0.1'; then
+      if curl -fs "http://127.0.0.1:$3/json/list" | grep -Eq '"url" *: *"http://127[.]0[.]0[.]1'; then
         echo "$root"
         exit 0
       fi

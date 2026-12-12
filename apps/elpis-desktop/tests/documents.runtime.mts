@@ -264,6 +264,8 @@ try {
     }, 'newly selected thread after restart');
     const invoke = (name: string) =>
       callBrowser(session.socket, name, { path: file }, session.token, second.id) as Promise<DocumentResult>;
+    console.log('Folder on first selection', (await reopened.locator('body').innerText()).includes('Other project'));
+    await reopened.getByText('Other project', { exact: true }).first().waitFor();
     const open = await invoke('document_open');
     assert.equal(open.unsavedChanges, true);
     const area = reopened.locator('.files-pane');
