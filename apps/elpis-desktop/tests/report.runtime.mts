@@ -101,6 +101,7 @@ async function observe(page:Page,f:FrameLocator){
   await shot(page,'comparison');
 }
 async function board(page:Page) {
+  await page.setViewportSize({width:1100,height:760});
   await nav(page,'Love Spot');
   const del=page.getByRole('button',{name:'Delete current page'});
   await page.getByRole('button',{name:'New page',exact:true}).click();
@@ -136,8 +137,15 @@ test('report and board in the packaged window',async t=>{
     await shot(live.page,'dark');
     await fresh.getByText('$0.00 per success (1/1)').waitFor();
     await fresh.getByText('20 min per success (1/2)').waitFor();
-    await live.page.setViewportSize({width:1450,height:900});await shot(live.page,'wide');
-    await live.page.setViewportSize({width:780,height:610});await shot(live.page,'narrow');
+    for (const [width, height, size] of [[1450,900,'wide'],[780,610,'narrow']] as const) {
+      await live.page.setViewportSize({width,height});
+      await shot(live.page,size);
+      const h=await fresh.getByRole('heading',{level:1}).boundingBox();
+      const nav=await fresh.getByRole('button',{name:'Code',exact:true}).boundingBox();
+      const table=await fresh.getByRole('table').first().boundingBox();
+      console.log('Report edges',width,nav?.x,h?.x,table?.x);
+      assert.ok(h && nav && table && Math.abs(h.x-nav.x)<1.5 && Math.abs(h.x-table.x)<1.5);
+    }
     await click(fresh,'Worktrees');await shot(live.page,'worktrees-narrow');
     await click(fresh,'Outcomes');await click(fresh,'Record outcome');await shot(live.page,'narrow-editor');
     await click(fresh,'Clear outcome');await click(fresh,'Cancel');await click(fresh,'Back to comparison');

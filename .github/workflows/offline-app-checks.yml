@@ -65,6 +65,9 @@ jobs:
           echo "SHOTS=$RUNNER_TEMP/screens" >> "$GITHUB_ENV"
       - name: Walk sections and edit observations
         run: timeout -k 6s 220s node --test --test-force-exit --test-reporter=spec tests/report.runtime.mts
+      - name: Organize conversations
+        if: always()
+        run: timeout -k 6s 190s node --test --test-force-exit --test-reporter=spec tests/sidebar-organize.runtime.mts
       - name: Inspect offline window captures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
