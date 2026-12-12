@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const { createAppMenu }: typeof import("./app-menu.cts") = require("./app-menu.cts");
 
-function fixture() {
+function fixture(quit?: () => unknown) {
   const calls: unknown[][] = [],
     handlers = new Map<string, (event: unknown, command: unknown) => Promise<unknown>>(),
     mainFrame = { url: "http://127.0.0.1:45001/" };
@@ -38,7 +38,7 @@ function fixture() {
     windows: () => [host],
     origin: () => "http://127.0.0.1:45001",
     newWindow: async () => calls.push(["new-window"]),
-    quit: async () => calls.push(["quit"]),
+    quit: quit ?? (async () => calls.push(["quit"])),
   } as unknown as Parameters<typeof createAppMenu>[0]);
   return {
     appMenu,
@@ -82,6 +82,15 @@ test("native menu commands use the owning window and preserve guarded close/quit
   assert.ok(f.calls.some(call => call[0] === "fullscreen" && call[1] === true));
   f.appMenu.dispose();
   assert.equal(f.handlers.size, 0);
+});
+
+test("a blocked quit returns the actionable reason without Electron's invocation wrapper", async () => {
+  const reason = "Save your open file before quitting.";
+  const f = fixture(() => {
+    throw Error(reason);
+  });
+  assert.deepEqual(await f.command("quit"), { error: reason });
+  assert.deepEqual(f.calls, []);
 });
 
 test("menu IPC rejects remote frames, subframes, foreign windows and unknown actions before doing work", async () => {

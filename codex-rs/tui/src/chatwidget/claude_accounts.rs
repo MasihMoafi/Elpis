@@ -24,9 +24,12 @@ impl ChatWidget {
         }
         self.claude_accounts_request_id = None;
         // Discovery is optional for standalone engines and older bridges.
-        self.claude_accounts = result.ok();
-        self.refresh_elpis_provider_popup();
-        self.refresh_open_model_picker();
+        let accounts = result.ok();
+        if self.claude_accounts != accounts {
+            self.claude_accounts = accounts;
+            self.refresh_elpis_provider_popup();
+            self.refresh_open_model_picker();
+        }
         if self.bottom_pane.has_view(CLAUDE_ACCOUNTS_VIEW_ID) {
             if self
                 .claude_accounts
@@ -140,7 +143,7 @@ impl ChatWidget {
 
     pub(crate) fn on_claude_account_selected(&mut self, snapshot: ClaudeAccountsReadResponse) {
         self.claude_accounts_request_id = None;
-        self.model_popup_request_id = None;
+        self.invalidate_provider_picker_cache();
         let label = snapshot
             .accounts
             .iter()

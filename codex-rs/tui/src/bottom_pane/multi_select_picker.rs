@@ -68,7 +68,7 @@ use crate::bottom_pane::CancellationEvent;
 use crate::bottom_pane::bottom_pane_view::BottomPaneView;
 use crate::bottom_pane::popup_consts::MAX_POPUP_ROWS;
 use crate::bottom_pane::scroll_state::ScrollState;
-use crate::bottom_pane::selection_popup_common::render_rows_single_line_with_col_width_mode;
+use crate::bottom_pane::selection_popup_common::render_single_with_hits;
 use crate::key_hint;
 use crate::key_hint::KeyBindingListExt;
 use crate::key_hint::is_plain_text_key_event;
@@ -150,6 +150,7 @@ impl Default for MultiSelectItem {
 }
 
 struct BuiltRows {
+    visible_to_row: Vec<usize>,
     rows: Vec<GenericDisplayRow>,
     state: ScrollState,
 }
@@ -166,6 +167,7 @@ struct BuiltRows {
 ///
 /// Create instances using the builder pattern via [`MultiSelectPicker::builder`].
 pub(crate) struct MultiSelectPicker {
+    pointer: crate::picker_pointer::PickerPointer<usize>,
     /// All items in the picker (unfiltered).
     items: Vec<MultiSelectItem>,
 
@@ -345,6 +347,7 @@ impl MultiSelectPicker {
             .copied()
             .unwrap_or(0);
         BuiltRows {
+            visible_to_row,
             rows,
             state: ScrollState {
                 selected_idx,
@@ -538,7 +541,24 @@ impl BottomPaneView for MultiSelectPicker {
         CancellationEvent::Handled
     }
 
+    fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        use crate::picker_pointer::PointerAction;
+        match self.pointer.event(event) {
+            None => return false,
+            Some(PointerAction::Activate(actual)) => {
+                if let Some(i) = self.filtered_indices.iter().position(|v| *v == actual) {
+                    self.state.selected_idx = Some(i);
+                    self.toggle_selected();
+                }
+            }
+            Some(PointerAction::Up) => self.move_up(),
+            Some(PointerAction::Down) => self.move_down(),
+            Some(PointerAction::Handled) => {}
+        }
+        true
+    }
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        self.pointer.cancel();
         // Printable characters always feed search. Movement aliases such as
         // plain j/k only apply through non-text events or modified bindings.
         let allow_plain_char_navigation = !is_plain_text_key_event(key_event);
@@ -615,6 +635,7 @@ impl Renderable for MultiSelectPicker {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.rows.borrow_mut().clear();
         if area.height == 0 || area.width == 0 {
             return;
         }
@@ -651,7 +672,7 @@ impl Renderable for MultiSelectPicker {
 
         if list_area.height > 0 {
             let body = list_area.inset(Insets::vh(u16::from(list_area.height >= 3), /*h*/ 0));
-            let rendered = render_rows_single_line_with_col_width_mode(
+            let rendered = render_single_with_hits(
                 body,
                 buf,
                 &rows.rows,
@@ -659,6 +680,14 @@ impl Renderable for MultiSelectPicker {
                 usize::from(body.height),
                 "no matches",
                 ColumnWidthConfig::default(),
+                |rect, i| {
+                    if let Ok(v) = rows.visible_to_row.binary_search(&i) {
+                        self.pointer
+                            .rows
+                            .borrow_mut()
+                            .push((rect, self.filtered_indices[v]));
+                    }
+                },
             );
             picker_style::render_scroll_indicators(list_area, buf, rendered);
         }
@@ -849,6 +878,7 @@ impl MultiSelectPickerBuilder {
 
         let mut view = MultiSelectPicker {
             items: self.items,
+            pointer: Default::default(),
             state: ScrollState::new(),
             complete: false,
             app_event_tx: self.app_event_tx,

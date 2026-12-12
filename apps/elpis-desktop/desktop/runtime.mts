@@ -47,11 +47,11 @@ export async function ensureInstalledRuntime({ env = process.env } = {}) {
         /* unknown: keep it */
       }
       try {
-        selected = fs.realpathSync(path.join(env.HOME || os.homedir(), ".local", "bin", "elpis-next"));
+        selected = selectedDesktopEngine(fs.realpathSync(path.join(env.HOME || os.homedir(), ".local", "bin", "elpis-next")), env);
       } catch {
         /* none selected */
       }
-      if (running && selected && running !== selected)
+      if (running && selected && running !== selected && hasProviderBridge(selected))
         await startRuntime(env, selected).catch(error =>
           console.error(`Elpis kept the running engine: ${error.message}`),
         );
@@ -65,7 +65,39 @@ export async function ensureInstalledRuntime({ env = process.env } = {}) {
   } catch {
     throw new Error("Install Elpis before opening the app. The Elpis runtime executable could not be found.");
   }
-  await startRuntime(env, engine);
+  await startRuntime(env, selectedDesktopEngine(engine, env));
+}
+
+/** The terminal selector can name a frontend without a provider bridge. Follow
+ * only its recorded predecessors inside the same installation directory; update notices use the same choice. */
+export function selectedDesktopEngine(selected: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (env.ELPIS_ENGINE_BIN) return selected;
+  const home = env.HOME || os.homedir();
+  let engine = selected;
+  const seen = new Set<string>();
+  while (!hasProviderBridge(engine)) {
+    const root = path.dirname(path.dirname(runtimeTools(engine)));
+    if (!path.basename(root).startsWith("tui-") || seen.has(root)) return selected;
+    seen.add(root);
+    try {
+      const versions = fs.realpathSync(path.join(home, ".local", "lib", "elpis-next", "versions"));
+      if (path.dirname(root) !== versions) return selected;
+      const previous: unknown = JSON.parse(fs.readFileSync(path.join(root, "source.json"), "utf8")).previous_bundle;
+      if (typeof previous !== "string" || !path.isAbsolute(previous) || path.dirname(previous) !== versions) return selected;
+      const bundle = fs.realpathSync(previous);
+      if (path.dirname(bundle) !== versions) return selected;
+      engine = fs.realpathSync(path.join(bundle, "elpis-next"));
+      if (path.dirname(path.dirname(runtimeTools(engine))) !== bundle) return selected;
+    } catch {
+      return selected;
+    }
+  }
+  return engine;
+}
+
+function hasProviderBridge(engine: string) {
+  const directory = runtimeTools(engine);
+  return fs.existsSync(path.join(directory, "shared-runtime.mts")) && fs.existsSync(path.join(directory, "acp-bridge.mts"));
 }
 
 /** Runs the installation's launcher helper: it starts that bridge, or has a running one from another installation hand over to it. */

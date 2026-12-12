@@ -24,7 +24,7 @@ use super::bottom_pane_view::BottomPaneView;
 use super::scroll_state::ScrollState;
 use super::selection_popup_common::GenericDisplayRow;
 use super::selection_popup_common::measure_rows_height;
-use super::selection_popup_common::render_rows;
+use super::selection_popup_common::render_wrapped_with_hits;
 use crate::app::app_server_requests::ResolvedAppServerRequest;
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
@@ -239,6 +239,7 @@ pub(crate) struct AppLinkView {
     app_event_tx: AppEventSender,
     screen: AppLinkScreen,
     selected_action: usize,
+    pointer: crate::picker_pointer::PickerPointer<(AppLinkScreen, usize)>,
     complete: bool,
     list_keymap: ListKeymap,
 }
@@ -284,6 +285,7 @@ impl AppLinkView {
             app_event_tx,
             screen: AppLinkScreen::Link,
             selected_action: 0,
+            pointer: Default::default(),
             complete: false,
             list_keymap,
         }
@@ -704,6 +706,23 @@ impl BottomPaneView for AppLinkView {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
 
+    fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        use crate::picker_pointer::PointerAction;
+        match self.pointer.event(event) {
+            Some(PointerAction::Activate((screen, row)))
+                if screen == self.screen && row < self.action_labels().len() =>
+            {
+                self.selected_action = row;
+                self.activate_selected_action();
+            }
+            Some(PointerAction::Up) => self.move_selection_prev(),
+            Some(PointerAction::Down) => self.move_selection_next(),
+            Some(_) => {}
+            None => return false,
+        }
+        true
+    }
+
     fn handle_key_event(&mut self, key_event: KeyEvent) {
         match key_event {
             KeyEvent {
@@ -831,6 +850,7 @@ impl crate::render::renderable::Renderable for AppLinkView {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.rows.borrow_mut().clear();
         if area.height == 0 || area.width == 0 {
             return;
         }
@@ -862,13 +882,20 @@ impl crate::render::renderable::Renderable for AppLinkView {
         if actions_area.height > 0 {
             let action_rows = self.action_rows();
             let action_state = self.action_state();
-            render_rows(
+            render_wrapped_with_hits(
                 actions_area,
                 buf,
                 &action_rows,
                 &action_state,
                 action_rows.len().max(1),
                 "No actions",
+                Default::default(),
+                |rect, index| {
+                    self.pointer
+                        .rows
+                        .borrow_mut()
+                        .push((rect, (self.screen, index)))
+                },
             );
         }
 

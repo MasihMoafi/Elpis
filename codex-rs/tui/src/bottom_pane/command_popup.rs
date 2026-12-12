@@ -9,7 +9,7 @@ use super::selection_popup_common::ColumnWidthConfig;
 use super::selection_popup_common::ColumnWidthMode;
 use super::selection_popup_common::GenericDisplayRow;
 use super::selection_popup_common::measure_rows_height_with_col_width_mode;
-use super::selection_popup_common::render_rows_with_col_width_mode;
+use super::selection_popup_common::render_wrapped_with_hits;
 use super::slash_commands::BuiltinCommandFlags;
 use super::slash_commands::ServiceTierCommand;
 use super::slash_commands::SlashCommandItem;
@@ -33,6 +33,7 @@ pub(crate) enum CommandItem {
 }
 
 pub(crate) struct CommandPopup {
+    pointer: crate::picker_pointer::PickerPointer<String>,
     command_filter: String,
     commands: Vec<CommandItem>,
     side_conversation_active: bool,
@@ -96,6 +97,7 @@ impl CommandPopup {
             command_filter: String::new(),
             commands,
             side_conversation_active: flags.side_conversation_active,
+            pointer: Default::default(),
             state: ScrollState::new(),
             daybreak_command_description: flags.daybreak_command_description,
         }
@@ -280,6 +282,23 @@ impl CommandPopup {
             .ensure_visible(matches_len, MAX_POPUP_ROWS.min(matches_len));
     }
 
+    pub(crate) fn mouse(&mut self, event: crossterm::event::MouseEvent) -> Option<bool> {
+        use crate::picker_pointer::PointerAction;
+        match self.pointer.event(event)? {
+            PointerAction::Activate(name) => {
+                let items = self.filtered_items();
+                let index = items.iter().position(|item| item.command() == name)?;
+                if !self.is_unavailable(&items[index]) {
+                    self.state.selected_idx = Some(index);
+                    return Some(true);
+                }
+            }
+            PointerAction::Up => self.move_up(),
+            PointerAction::Down => self.move_down(),
+            PointerAction::Handled => {}
+        }
+        Some(false)
+    }
     /// Return currently selected command, if any.
     pub(crate) fn selected_item(&self) -> Option<CommandItem> {
         let matches = self.filtered_items();
@@ -317,7 +336,9 @@ impl CommandItem {
 impl WidgetRef for CommandPopup {
     fn render_ref(&self, area: Rect, buf: &mut Buffer) {
         let rows = self.rows_from_matches(self.filtered());
-        render_rows_with_col_width_mode(
+        self.pointer.rows.borrow_mut().clear();
+        let items = self.filtered_items();
+        render_wrapped_with_hits(
             area,
             buf,
             &rows,
@@ -325,6 +346,12 @@ impl WidgetRef for CommandPopup {
             MAX_POPUP_ROWS,
             "no matches",
             COMMAND_COLUMN_WIDTH,
+            |rect, i| {
+                self.pointer
+                    .rows
+                    .borrow_mut()
+                    .push((rect, items[i].command().to_string()))
+            },
         );
     }
 }

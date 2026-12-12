@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import updateModule from "./app-updates.cts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,7 +8,7 @@ import path from "node:path";
 import http from "node:http";
 import net from "node:net";
 import { createHash } from "node:crypto";
-import { ensureInstalledRuntime } from "./runtime.mts";
+import { ensureInstalledRuntime, selectedDesktopEngine } from "./runtime.mts";
 
 for (const packaged of [false, true])
   test(`desktop reuses ${packaged ? "packaged" : "legacy"} installation and keeps explicit sockets external`, async () => {
@@ -142,4 +144,51 @@ test("a running engine from another installation is asked to hand over to the se
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
   }
+});
+
+test("a cold GUI starts the recorded complete installation when the terminal selector is frontend-only", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "elpis-desktop-selection-"));
+  const versions = path.join(home, ".local/lib/elpis-next/versions");
+  const install = (name: string, previous?: string) => {
+    const root = path.join(versions, name);
+    const engine = path.join(root, "package/bin/codex");
+    fs.mkdirSync(path.dirname(engine), { recursive: true });
+    fs.writeFileSync(engine, "fixture");
+    fs.symlinkSync("package/bin/codex", path.join(root, "elpis-next"));
+    if (previous) fs.writeFileSync(path.join(root, "source.json"), JSON.stringify({ previous_bundle: previous }));
+    return root;
+  };
+  try {
+    const complete = install("complete"), middle = install("tui-earlier", complete), frontend = install("tui-current", middle);
+    const bridge = path.join(complete, "tools/elpis-claude");
+    fs.mkdirSync(bridge, { recursive: true });
+    fs.writeFileSync(path.join(bridge, "acp-bridge.mts"), "");
+    const result = path.join(home, "called");
+    fs.writeFileSync(path.join(bridge, "shared-runtime.mts"),
+      `import fs from "node:fs";fs.writeFileSync(${JSON.stringify(result)},process.env.ELPIS_ENGINE_BIN)`);
+    const selector = path.join(home, ".local/bin/elpis-next");
+    fs.mkdirSync(path.dirname(selector), { recursive: true });
+    fs.symlinkSync(path.join(frontend, "elpis-next"), selector);
+    const env = { PATH: process.env.PATH, HOME: home, ELPIS_HOME: home, XDG_RUNTIME_DIR: home };
+    await ensureInstalledRuntime({ env });
+    assert.equal(fs.readFileSync(result, "utf8"), path.join(complete, "package/bin/codex"));
+    assert.equal(fs.realpathSync(selector), path.join(frontend, "package/bin/codex"));
+    const running = fs.readFileSync(result, "utf8");
+    const app = Object.assign(new EventEmitter(), { getAppPath: () => home });
+    const updates = updateModule.createAppUpdates({
+      app: app as unknown as Parameters<typeof updateModule.createAppUpdates>[0]["app"],
+      engineLauncher: selector, desktopLauncher: path.join(home, "absent"), restart: async () => {},
+    });
+    try {
+      updates.setRunningEngine(running, file => selectedDesktopEngine(file, env));
+      assert.equal(updates.status().available, false, "restarting would use the engine already running");
+      updates.setRunningEngine(path.join(home, "different-engine"));
+      assert.equal(updates.status().engine, true, "a genuinely different engine is still actionable");
+    } finally { updates.dispose(); }
+    await assert.rejects(ensureInstalledRuntime({ env: { ...env, ELPIS_ENGINE_BIN: selector } }), /missing its provider bridge/);
+    for (const invalid of [frontend, path.dirname(versions)]) {
+      fs.writeFileSync(path.join(middle, "source.json"), JSON.stringify({ previous_bundle: invalid }));
+      await assert.rejects(ensureInstalledRuntime({ env }), /missing its provider bridge/);
+    }
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });

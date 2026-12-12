@@ -373,7 +373,7 @@ pub(crate) struct RenderedRows {
     pub(crate) has_below: bool,
 }
 
-fn render_rows_inner(
+pub(super) fn render_wrapped_with_hits(
     area: Rect,
     buf: &mut Buffer,
     rows_all: &[GenericDisplayRow],
@@ -381,6 +381,7 @@ fn render_rows_inner(
     max_results: usize,
     empty_message: &str,
     column_width: ColumnWidthConfig,
+    mut hit: impl FnMut(Rect, usize),
 ) -> RenderedRows {
     if rows_all.is_empty() {
         if area.height > 0 {
@@ -444,6 +445,7 @@ fn render_rows_inner(
         }
 
         // Render the wrapped lines.
+        let top = cur_y;
         let mut rendered_item = false;
         for line in wrapped {
             if cur_y >= area.y + area.height {
@@ -463,6 +465,7 @@ fn render_rows_inner(
             rendered_item = true;
         }
         if rendered_item {
+            hit(Rect::new(area.x, top, area.width, cur_y - top), i);
             rendered_items += 1;
         }
     }
@@ -491,7 +494,7 @@ pub(crate) fn render_rows(
     max_results: usize,
     empty_message: &str,
 ) -> u16 {
-    render_rows_inner(
+    render_wrapped_with_hits(
         area,
         buf,
         rows_all,
@@ -499,6 +502,7 @@ pub(crate) fn render_rows(
         max_results,
         empty_message,
         ColumnWidthConfig::default(),
+        |_, _| {},
     )
     .lines
 }
@@ -518,7 +522,7 @@ pub(crate) fn render_rows_with_col_width_mode(
     empty_message: &str,
     column_width: ColumnWidthConfig,
 ) -> RenderedRows {
-    render_rows_inner(
+    render_wrapped_with_hits(
         area,
         buf,
         rows_all,
@@ -526,6 +530,7 @@ pub(crate) fn render_rows_with_col_width_mode(
         max_results,
         empty_message,
         column_width,
+        |_, _| {},
     )
 }
 
@@ -540,6 +545,28 @@ pub(crate) fn render_rows_single_line_with_col_width_mode(
     max_results: usize,
     empty_message: &str,
     column_width: ColumnWidthConfig,
+) -> RenderedRows {
+    render_single_with_hits(
+        area,
+        buf,
+        rows_all,
+        state,
+        max_results,
+        empty_message,
+        column_width,
+        |_, _| {},
+    )
+}
+
+pub(super) fn render_single_with_hits(
+    area: Rect,
+    buf: &mut Buffer,
+    rows_all: &[GenericDisplayRow],
+    state: &ScrollState,
+    max_results: usize,
+    empty_message: &str,
+    column_width: ColumnWidthConfig,
+    mut hit: impl FnMut(Rect, usize),
 ) -> RenderedRows {
     if rows_all.is_empty() {
         if area.height > 0 {
@@ -601,6 +628,7 @@ pub(crate) fn render_rows_single_line_with_col_width_mode(
             link.columns.end = link.columns.end.min(visible_width);
             !link.columns.is_empty()
         });
+        hit(Rect::new(area.x, cur_y, area.width, 1), i);
         (&full_line).render(
             Rect {
                 x: area.x,

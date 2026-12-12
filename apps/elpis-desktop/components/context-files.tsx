@@ -220,6 +220,9 @@ export function ContextFiles({
         </section>
       )}
       {sources?.files.length === 0 && <p className="context-ledger-note">No portable context is available.</p>}
+      {sources && sources.writable !== false && sources.files.some(file => file.selectable && file.included) && (
+        <p className="context-ledger-note">Excluding a file can reduce prompt cache reuse on the next turn.</p>
+      )}
       {sources?.note && (
         <p className="context-ledger-note" role="status">
           {sources.note}

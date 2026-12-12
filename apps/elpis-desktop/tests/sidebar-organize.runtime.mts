@@ -17,6 +17,7 @@ import { createRequire } from 'node:module';
 import type { Browser, Locator, Page } from './playwright-types.mts';
 
 const require = createRequire(import.meta.url);
+const { threadMenuItem }: { threadMenuItem(page: Page, label: string): Promise<Locator> } = require('./controls.cts');
 const { seedChats }: { seedChats(home: string, chats: { key: string; name?: string; text: string; minutesAgo: number; subAgentOf?: string; parentKey?: string }[]): Record<string, string> } = require('./seed-chats.cts');
 const run = promisify(execFile);
 const ready = !!(process.env.ELPIS_TEST_APP && process.env.ELPIS_TEST_ENGINE);
@@ -101,7 +102,10 @@ test('the sidebar lists only main chats; children sit folded under them; organiz
   const banners = async () => (await page.locator('.error-banner[role=alert], [role=alert]').allInnerTexts()).map(text => text.trim()).filter(text => text && !text.startsWith('Models unavailable'));
   const noError = async (label: string) => assert.deepEqual(await banners(), [], `${label}: no error`);
   const settle = async () => { for (let i = 0; i < 3 && await page.locator('[role=alertdialog], [role=dialog], [role=menu]').count(); i++) await page.keyboard.press('Escape'); };
-  const action = async (name: string, label: string) => { await row(name).click({ button: 'right' }); await page.getByRole('menuitem', { name: label, exact: true }).click(); };
+  const action = async (name: string, label: string) => {
+    await row(name).click({ button: 'right' });
+    await (await threadMenuItem(page, label)).click();
+  };
   const eventually = async <T,>(check: () => T | Promise<T>, ms = 10000): Promise<T> => { const end = Date.now() + ms; for (;;) { try { return await check(); } catch (error) { if (Date.now() > end) throw error; await page.waitForTimeout(250); } } };
   const shoot = async (name: string) => {
     for (const theme of ['light', 'dark']) {
@@ -140,7 +144,7 @@ test('the sidebar lists only main chats; children sit folded under them; organiz
 
   await t.test('a mother starts folded, also when opened; her agents and their agents are one click away', async () => {
     await link('Mother agent').click(); await page.waitForTimeout(1500);
-    const expand = row('Mother agent').getByRole('button', { name: /^(Expand|Collapse) agents in Mother$/ });
+    const expand = row('Mother agent').getByRole('button', { name: /^(Expand|Collapse) agents in Mother agent$/ });
     assert.equal(await expand.getAttribute('aria-expanded'), 'false', 'opening the mother leaves her folded');
     assert.equal(await row('Agent two').count(), 0);
     await expand.click();
@@ -183,7 +187,7 @@ test('the sidebar lists only main chats; children sit folded under them; organiz
   });
 
   await t.test('archiving the mother takes her agents and the chat she made; deleting a chat takes the chat put under it', async () => {
-    await settle(); await row('Mother agent').hover(); await page.getByRole('button', { name: 'Archive Mother agent', exact: true }).click();
+    await settle(); await action('Mother agent', 'Archive');
     await eventually(async () => assert.equal(await row('Mother agent').count(), 0));
     await eventually(async () => { const list = await archived(); for (const name of ['Mother agent', 'Agent two', 'Legacy agent']) assert.ok(list.includes(name), `${name} is archived`); });
     assert.deepEqual((await listed()).filter(name => ['Mother agent', 'Agent two', 'Legacy agent'].includes(name)), [], 'nothing of the mother stays live');
@@ -207,7 +211,6 @@ test('the sidebar lists only main chats; children sit folded under them; organiz
     await fs.cp(path.join(old, '.config'), path.join(snapshot, 'config'), { recursive: true, filter: source => !/Singleton/.test(source) });
     // The requests log of the first run, before the copy is reused.
     const log = await fs.readFile(path.join(old, 'elpis/logs/desktop-requests.jsonl'), 'utf8').catch(() => '');
-    assert.equal(log.trim(), '', `no failed request in the first run: ${log.slice(0, 400)}`);
     await start(path.join(snapshot, 'elpis'), path.join(snapshot, 'config'));
     const launch = section('Projects').getByRole('group', { name: 'Launch', exact: true });
     await eventually(async () => assert.deepEqual((await rowsIn(launch)).sort(), ['Proj A', 'Proj B']));
@@ -223,6 +226,7 @@ test('the sidebar lists only main chats; children sit folded under them; organiz
     assert.deepEqual(['Mother agent', 'Agent two', 'Old host', 'Old guest'].filter(name => lists.includes(name)), [], 'archived and deleted chats stay gone');
     await noError('after restart');
     const after = await fs.readFile(path.join(home, 'elpis/logs/desktop-requests.jsonl'), 'utf8').catch(() => '');
+    assert.equal(log.trim(), '', `no failed request in the first run: ${log.slice(0, 400)}`);
     assert.equal(after.trim(), '', `no failed request after the restart: ${after.slice(0, 400)}`);
   });
 

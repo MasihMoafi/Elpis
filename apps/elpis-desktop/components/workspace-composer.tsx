@@ -179,7 +179,7 @@ export function WorkspaceComposer({
         </div>
       )}
       <div className="composer-working" ref={setWorkingHost} />
-      {selected && !selected.motherAgent && (
+      {selected && !selected.motherAgent && ready && !loading && (activeTurn || selected.status?.type !== "notLoaded") && (
         <div className="composer-background-dock">
           <BackgroundProcesses key={selected.id} threadId={selected.id} active={!!activeTurn} entries={entries} />
         </div>

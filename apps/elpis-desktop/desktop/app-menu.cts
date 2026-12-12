@@ -45,7 +45,10 @@ function createAppMenuImpl({
     if (!host || !trustedBrowserSender(event, host.webContents, origin()))
       throw Error("Elpis application frame required");
     if (typeof command !== "string" || !nativeCommands.has(command)) throw Error("Unknown native menu command");
-    return execute(command, host);
+    // The preload's checked() passes this reason to the person without Electron's internal channel name.
+    return execute(command, host).catch(error => ({
+      error: error instanceof Error ? error.message : "The menu action could not be completed.",
+    }));
   });
   const report = (error: unknown) => console.error("Could not perform menu action:", error);
   return {

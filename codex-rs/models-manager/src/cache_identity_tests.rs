@@ -5,13 +5,18 @@ use pretty_assertions::assert_eq;
 
 #[tokio::test]
 async fn mismatched_and_legacy_cache_entries_fetch_the_current_catalog() {
-    for identity in [None, Some("other-provider-or-account".to_string())] {
+    let version = crate::client_version_to_whole();
+    for (identity, client_version) in [
+        (None, version.clone()),
+        (Some("other-provider-or-account".to_string()), version),
+        (Some("test-provider".to_string()), "0.169.1".to_string()),
+    ] {
         let stale = remote_model("stale", "Stale", /*priority*/ 0);
         let current = remote_model("current", "Current", /*priority*/ 0);
         let cache = TestModelsCache::with_entry(ModelsCacheEntry {
             fetched_at: Utc::now(),
             etag: Some("old-etag".into()),
-            client_version: Some(crate::client_version_to_whole()),
+            client_version: Some(client_version),
             identity,
             models: vec![stale],
         });

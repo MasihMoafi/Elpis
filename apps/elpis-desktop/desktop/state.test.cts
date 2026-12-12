@@ -393,12 +393,18 @@ test("persistence does not use synchronous filesystem writes", async () => {
 
 test("SIGKILL immediately after acknowledgement preserves the last acknowledged write", { timeout: 10000 }, async t => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "elpis-state-crash-")), "workspace.json");
+  const key = "elpis-file-draft-v1:" + "a".repeat(64);
+  const draft = JSON.stringify({ text: "Private unsaved file edit", base: "b".repeat(64) });
   const child = spawn(
     process.execPath,
     [
       "-e",
-      `const {createStateStore}=require(${JSON.stringify(path.join(__dirname, "state.cts"))});const store=createStateStore(process.argv[1]);store.set('elpis-draft-v1:chat-1','Durable متن فارسی').then(()=>{process.send('ack');setInterval(()=>{},1000);});`,
-      file,
+      `const {createStateStore}=require(${JSON.stringify(path.join(__dirname, "state.cts"))});
+       const store=createStateStore(process.argv[1]);
+       store.set('elpis-draft-v1:chat-1','Durable متن فارسی')
+         .then(()=>store.set(process.argv[2],process.argv[3]))
+         .then(()=>{process.send('ack');setInterval(()=>{},1000);});`,
+      file, key, draft,
     ],
     { stdio: ["ignore", "ignore", "pipe", "ipc"] },
   );
@@ -413,7 +419,11 @@ test("SIGKILL immediately after acknowledgement preserves the last acknowledged 
   const exited = new Promise(resolve => child.once("exit", resolve));
   child.kill("SIGKILL");
   await exited;
-  assert.equal(createStateStore(file).read()["elpis-draft-v1:chat-1"], "Durable متن فارسی");
+  const reopened = createStateStore(file);
+  assert.equal(reopened.read()["elpis-draft-v1:chat-1"], "Durable متن فارسی");
+  assert.equal(reopened.read()[key], draft);
+  await reopened.set(key, null);
+  assert.equal(createStateStore(file).read()[key], undefined);
 });
 
 test("desktop state survives a new process store, preserves exact drafts and uses private files", async () => {

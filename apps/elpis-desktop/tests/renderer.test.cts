@@ -10,6 +10,28 @@ const { chooseTheme } = require('./controls.cts');
 const { chromium } = require(process.env.ELPIS_PLAYWRIGHT_PACKAGE || 'playwright');
 const root = path.resolve(__dirname, '../out');
 
+test('stored chats open without a live terminal lookup and a loaded chat still shows its running job', async () => {
+  const { fixture, THREADS } = require('./parity-fixture.cts');
+  const stored = { ...THREADS[0], status: { type: 'notLoaded' } };
+  const pathA = '/api/threads/chat-a/background-processes';
+  const f = await fixture({ threads: [stored, THREADS[1]], routes: {
+    [pathA]: () => ({ __http: 502, error: 'Thread is not loaded' }),
+    '/api/threads/chat-b/background-processes': () => ({
+      data: [{ itemId: 'live', processId: '7', cwd: '/work', command: 'watch files' }], nextCursor: null,
+    }),
+  } });
+  try {
+    await f.open('chat-a');
+    await f.open('chat-b');
+    await f.page.getByText('1 background process running', { exact: true }).click();
+    await f.page.getByText('watch files', { exact: true }).waitFor();
+    await f.open('chat-a');
+    assert.equal(await f.page.getByText('1 background process running').count(), 0);
+    assert.ok(!f.requests.some((request: { path: string }) => request.path === pathA));
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('actual exported renderer: chat, steering, interrupt, existing writable history, themes and mobile', async () => {
   const calls: { method: string | undefined; path: string; data: unknown }[]=[]; const clients=new Set<ServerResponse>();
   const thread={id:'existing',name:'Investigate pruning quality',cwd:'/tmp/elpis-fixture',model:'gpt-6-luna',modelProvider:'openai',desktopAccess:{writable:false,reason:'Open in the terminal client.'},status:{type:'idle'}};

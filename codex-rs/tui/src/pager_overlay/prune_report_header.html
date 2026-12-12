@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+  <title>Smart Prune report</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font: 1rem/1.55 Inter, system-ui, sans-serif;
+      --border: #92999f;
+      --removed-text: #902421;
+      --removed-bg: #ffefed;
+      --admitted-text: #155233;
+      --admitted-bg: #e2f6e8;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --border: #686e75;
+        --removed-text: #ffbeb6;
+        --removed-bg: #421e20;
+        --admitted-text: #abebbd;
+        --admitted-bg: #183629;
+      }
+    }
+    body { max-width: 60rem; margin: 2.5rem auto; padding: 0 1rem; overflow-wrap: anywhere; }
+    p { margin: .4rem 0; }
+    details { border: 1px solid var(--border); border-radius: .5rem; margin: 1rem 0; padding: .75rem 1rem; }
+    summary { cursor: pointer; font-weight: 650; }
+    summary:focus-visible { outline: 2px solid Highlight; outline-offset: .2rem; }
+    details[open] > summary { margin-bottom: .65rem; }
+    pre { font: .9rem/1.55 ui-monospace, monospace; white-space: pre-wrap; tab-size: 4; margin: 0; padding: .1rem .5rem; }
+    .removed { color: var(--removed-text); background: var(--removed-bg); }
+    .admitted { color: var(--admitted-text); background: var(--admitted-bg); }
+    footer { font-size: .85rem; }
+  </style>
+</head>
+<body>
+<main>
+<h1>Smart Prune</h1>

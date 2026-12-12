@@ -211,3 +211,61 @@ test('cancelled workflow offers explicit same-run recovery without replaying com
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('completed work stays separate until requested, keeps the diff after refusal and shows a confirmed application', async () => {
+  const saved = {
+    id: 'changes-run', rootThreadId: 'chat-a', name: 'Recovered work', status: 'succeeded',
+    tasks: [{ id: 'writer', title: 'Write', kind: 'implement', status: 'succeeded' }],
+    review: { status: 'ready', source: '/project/demo', diff: '+Recovered edit 923', diffTruncated: true, stat: 'notes.md | 1 +' },
+  };
+  let requests = 0;
+  const f = await open('light', [saved], {}, {}, {
+    '/api/workflows': () => ({ data: [saved] }),
+    '/api/threads/chat-a': () => ({ thread: base('chat-a', saved.name), data: [], nextCursor: null }),
+    '/api/workflows/changes-run/merge': () => {
+      if (++requests === 1) return { __http: 409, error: 'The project changed during the run.' };
+      saved.review.status = 'merged';
+      return { review: saved.review };
+    },
+  });
+  try {
+    await row(f.page, 'chat-a').locator('.thread-link').click();
+    const run = f.page.getByRole('region', { name: 'Workflow run', exact: true });
+    await run.getByRole('button', { name: 'Open workflow canvas', exact: true }).click();
+    await f.page.locator('.canvas-header').getByRole('button', { name: 'View changes', exact: true }).click();
+    const button = run.getByRole('button', { name: 'Review and apply', exact: true });
+    await run.getByText('View changes', { exact: true }).click();
+    await run.getByText('+Recovered edit 923', { exact: true }).waitFor();
+    await run.getByText('Only part of the diff is shown.', { exact: true }).waitFor();
+    assert.equal(requests, 0);
+    await button.click();
+    await run.getByRole('alert').filter({ hasText: 'The project changed' }).waitFor();
+    assert.equal(requests, 1);
+    assert.ok(await run.getByText('+Recovered edit 923', { exact: true }).isVisible());
+    await button.click();
+    await run.getByText('Changes applied to the project.', { exact: true }).waitFor();
+    assert.equal(requests, 2);
+    assert.equal(await button.count(), 0);
+    // Opening the chat subscribes to its thread. Only the two explicit review requests can act on the workflow.
+    const actions = f.posts.map(post => post.path).filter(path => path.startsWith('/api/workflows/'));
+    assert.deepEqual(actions, ['/api/workflows/changes-run/merge', '/api/workflows/changes-run/merge']);
+  } finally { await f.close(); }
+});
+
+test('a saved workflow waiting for the Mother review cannot start a second review', async () => {
+  const saved = { id: 'reviewing-run', rootThreadId: 'chat-a', name: 'Review pending', status: 'succeeded',
+    tasks: [], review: { status: 'reviewing' } };
+  const f = await open('light', [saved], {}, {}, {
+    '/api/workflows': () => ({ data: [saved] }),
+    '/api/threads/chat-a': () => ({ thread: base('chat-a', saved.name), data: [], nextCursor: null }),
+  });
+  try {
+    await row(f.page, 'chat-a').locator('.thread-link').click();
+    const run = f.page.getByRole('region', { name: 'Workflow run', exact: true });
+    await run.getByText('The Mother agent is reviewing the changes.', { exact: true }).waitFor();
+    assert.equal(await run.getByRole('button', { name: 'Review and apply' }).count(), 0);
+    saved.review.status = 'merged';
+    await run.getByText('Changes applied to the project.', { exact: true }).waitFor({ timeout: 10000 });
+    assert.equal(f.posts.some(post => post.path.endsWith('/merge')), false);
+  } finally { await f.close(); }
+});

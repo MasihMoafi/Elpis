@@ -25,16 +25,14 @@ pub(crate) fn record_overlay(
     mouse_scroll_speed: f64,
 ) -> Overlay {
     let (cells, activities) = record_cells(record, &diffs);
-    let mut overlay = Overlay::new_transcript(
+    let mut pager = Overlay::transcript_pager(
         cells,
         escape_first_pager_keymap(keymap),
         copy_on_select,
         mouse_scroll_speed,
     );
-    if let Overlay::Transcript(transcript) = &mut overlay {
-        transcript.show_collapsible_record(activities);
-    }
-    overlay
+    pager.show_collapsible_record(activities);
+    Overlay::PruneReport(pager)
 }
 
 #[cfg(test)]

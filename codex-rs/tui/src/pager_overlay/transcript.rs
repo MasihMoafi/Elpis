@@ -28,6 +28,7 @@ pub(crate) struct TranscriptOverlay {
     pub(crate) pending_prune_link: Option<String>,
     pub(crate) key_chord_hint: Option<Vec<(String, String)>>,
     pub(crate) browsing_footer: Option<Line<'static>>,
+    report: Option<super::prune_report::ReportControls>,
     is_done: bool,
 }
 
@@ -54,9 +55,11 @@ impl TranscriptOverlay {
     }
 
     pub(crate) fn show_collapsible_record(&mut self, activities: Vec<String>) {
+        self.report = Some(super::prune_report::ReportControls::default());
         self.view
             .set_presentation(/*detailed*/ false, HistoryRenderMode::Rich);
-        self.view.expand_activities(activities);
+        // Open the first comparison for immediate reading. Sibling tools start folded.
+        self.view.expand_activities(activities.into_iter().take(1));
         self.view.jump_to_beginning(&self.cells);
     }
 
@@ -80,6 +83,7 @@ impl TranscriptOverlay {
             pending_prune_link: None,
             key_chord_hint: None,
             browsing_footer: None,
+            report: None,
             is_done: false,
         }
     }
@@ -106,7 +110,11 @@ impl TranscriptOverlay {
         Span::from("/ ".repeat(area.width as usize / 2))
             .dim()
             .render(header, buf);
-        "/ T R A N S C R I P T".dim().render(header, buf);
+        if let Some(report) = &mut self.report {
+            report.render(header, buf);
+        } else {
+            "/ T R A N S C R I P T".dim().render(header, buf);
+        }
         let status = Rect::new(
             area.x,
             self.content_area.bottom(),
@@ -192,6 +200,11 @@ impl TranscriptOverlay {
     }
 
     pub(crate) fn handle_event(&mut self, tui: &mut tui::Tui, event: TuiEvent) -> Result<()> {
+        if let Some(report) = &mut self.report
+            && let Some(notice) = report.take_notice()
+        {
+            self.notice = Some(notice);
+        }
         if let Some(completion) = tui.clipboard.poll()
             && let Some(follow) =
                 self.view
@@ -216,6 +229,21 @@ impl TranscriptOverlay {
                 || matches!(&event, TuiEvent::Mouse(mouse) if mouse.kind != MouseEventKind::Moved))
         {
             self.draw(tui)?;
+        }
+        if let Some(report) = &mut self.report
+            && let Some(action) = report.action(&event, self.view.is_search_editing())
+        {
+            use super::prune_report::ReportAction;
+            match action {
+                ReportAction::Close => self.is_done = true,
+                ReportAction::OpenHtml => {
+                    report.open_html(&self.cells, tui.frame_requester());
+                    self.notice = Some("Opening HTML…".to_string());
+                }
+                ReportAction::Press => {}
+            }
+            tui.frame_requester().schedule_frame();
+            return Ok(());
         }
         let action = match event {
             TuiEvent::Key(key) => self.handle_key(key),
@@ -515,7 +543,9 @@ impl TranscriptOverlay {
                 "find",
             ));
         }
-        pairs.push((vec![key_hint::plain(KeyCode::Esc).into()], "browse prompts"));
+        if self.report.is_none() {
+            pairs.push((vec![key_hint::plain(KeyCode::Esc).into()], "browse prompts"));
+        }
         if self.highlight_cell.is_some() {
             pairs.push((vec![key_hint::plain(KeyCode::Right).into()], "to edit next"));
             pairs.push((

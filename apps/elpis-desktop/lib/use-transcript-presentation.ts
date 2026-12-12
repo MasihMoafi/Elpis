@@ -44,16 +44,17 @@ export function useTranscriptPresentation({
   view,
 }: Inputs) {
   // Keep the restored message in place while a long history fills in nearby virtualized turns.
-  const pinned = useRef<{ element: Element; offset: number; until: number } | null>(null);
+  const pinned = useRef<{ target: () => Element; offset: number; until: number } | null>(null);
   const keep = (element: HTMLElement) => {
     const pin = pinned.current;
-    if (!pin || performance.now() > pin.until || !pin.element.isConnected) return void (pinned.current = null);
-    const drift = pin.element.getBoundingClientRect().top - element.getBoundingClientRect().top - pin.offset;
+    const target = pin?.target();
+    if (!pin || !target?.isConnected || performance.now() > pin.until) return void (pinned.current = null);
+    const drift = target.getBoundingClientRect().top - element.getBoundingClientRect().top - pin.offset;
     if (Math.abs(drift) >= 1) element.scrollTop += drift;
   };
-  const pin = (element: HTMLElement, target: Element, offset: number) => {
-    element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top - offset;
-    pinned.current = { element: target, offset, until: performance.now() + 1000 };
+  const pin = (element: HTMLElement, target: () => Element, offset: number) => {
+    pinned.current = { target, offset, until: performance.now() + 1000 };
+    keep(element);
   };
   const shownScope = selected?.id ?? newDraftKey.current;
   const shownEntries = useMemo(
@@ -82,18 +83,22 @@ export function useTranscriptPresentation({
         turn = turns[turns.length - 1 - position.turn];
       if (position.atBottom || !turn) element.scrollTop = element.scrollHeight;
       else {
-        // The same block by its opening text (steps regroup when a turn re-renders), else by its place in the turn.
-        const blocks = [...turn.children],
-          same = position.text ? blocks.find(block => (block.textContent ?? "").slice(0, 80) === position.text) : undefined;
-        pin(element, same ?? blocks[position.block] ?? turn, position.offset);
+        // Virtualized turns replace placeholder children as the reader returns.
+        // Resolve the saved block again as the surrounding turns reach their real heights.
+        pin(element, () => {
+          const blocks = [...turn.children];
+          const same = position.text && blocks.find(block => (block.textContent ?? "").slice(0, 80) === position.text);
+          return same || blocks[position.block] || turn;
+        }, position.offset);
       }
     } else if (restoreScroll.current) {
       const previous = restoreScroll.current;
       restoreScroll.current = null;
       // The turn that was under the reader goes back to the same screen offset (C3; 10 Nov: it jumped 88px). The height
       // difference is only a fallback: rows above the transcript (the loading line) change size in the same render.
-      if (previous.anchor?.isConnected && previous.offset !== undefined)
-        pin(element, previous.anchor, previous.offset);
+      const anchor = previous.anchor;
+      if (anchor?.isConnected && previous.offset !== undefined)
+        pin(element, () => anchor, previous.offset);
       else element.scrollTop = previous.top + element.scrollHeight - previous.height;
     } else if (stickToBottom.current) element.scrollTo({ top: element.scrollHeight });
   }, [entries, submissions, selected?.id, displayedThreadId, loading]);

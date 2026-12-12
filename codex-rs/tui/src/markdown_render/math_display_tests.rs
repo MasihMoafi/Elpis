@@ -375,3 +375,14 @@ fn unicode_math_pending_source_and_pid_boundaries() {
         "$$\nprice=\\$$$\n\nAfter α.\n\nβ"
     );
 }
+
+#[test]
+fn parenthesized_matrix_respects_columns_width_and_code() {
+    let matrix = r"$$A=\begin{pmatrix}1&2\\3&4\end{pmatrix}$$";
+    let output = plain(matrix, 80);
+    assert!(output.contains("⎛ 1  2 ⎞"), "{output}");
+    assert!(output.contains("⎝ 3  4 ⎠"), "{output}");
+    let vector = r"$$\begin{pmatrix}100&200&300\end{pmatrix}$$";
+    assert_eq!(plain(vector, 10), plain(&format!("`{vector}`"), 10));
+    assert!(plain(&format!("`{matrix}`"), 80).contains(r"\begin{pmatrix}"));
+}

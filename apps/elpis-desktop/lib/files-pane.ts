@@ -5,6 +5,7 @@
 import { useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 import { resolveRef, type FileRef } from "@/lib/file-refs";
+import { fileRecovery, type Recovery } from "./file-recovery.ts";
 import { isAudioPath } from "./audio-path.mts";
 import { MATILDA_CHANGED } from "@/lib/matilda";
 import { errorText, plainMessage } from "./error-text.mts";
@@ -27,6 +28,8 @@ export type Doc =
       eol: "\n" | "\r\n";
       saving: boolean;
       saveError: string;
+      recovery?: Recovery;
+      restored?: boolean;
     };
 /** A file in the tab strip. A preview is replaced by the next file previewed; `focus` counts the times the lines were asked for. */
 export type OpenFile = {
@@ -269,17 +272,32 @@ export async function loadDoc(cwd: string, path: string) {
     const text = FRESH(result.content),
       now = state.docs[key];
     if (now?.status === "ready" && now.saved === text && now.mtimeMs === result.mtimeMs) return;
+    let recovery: Recovery, saveError = "";
+    try {
+      recovery = await fileRecovery(key, text);
+    } catch {
+      saveError = "Elpis could not read file recovery data. Keep a copy of your edits before closing.";
+    }
+    if (controller.signal.aborted || hasDraft(state.docs[key])) return;
+    const restored = recovery?.copy !== undefined && recovery.copy.text !== text;
+    if (recovery?.copy && !restored) recovery.update(null, warning => { saveError = warning; });
+    if (restored) {
+      keep(cwd, path);
+      setFileView(cwd, path, "source");
+    }
     set({
       docs: {
         ...state.docs,
         [key]: {
           status: "ready",
-          text,
+          text: recovery?.copy?.text ?? text,
+          recovery,
+          restored,
           saved: text,
           mtimeMs: result.mtimeMs,
           eol: result.content.includes("\r\n") ? "\r\n" : "\n",
           saving: false,
-          saveError: "",
+          saveError,
         },
       },
     });
@@ -394,9 +412,20 @@ export function setFileView(cwd: string, path: string, view: "source" | "preview
 export function keep(cwd: string, path: string) {
   patchPane(cwd, pane => ({ open: pane.open.map(file => (file.path === path ? { ...file, preview: false } : file)) }));
 }
+function checkpoint(key: string, discard = false) {
+  const doc = state.docs[key];
+  if (doc?.status !== "ready") return;
+  doc.recovery?.update(discard || !isDirty(doc) ? null : doc.text, saveError => {
+    patchDoc(key, current =>
+      current.status === "ready" && current.recovery === doc.recovery ? { ...current, saveError } : current,
+    );
+  });
+}
+
 export function closeFiles(cwd: string, paths: string[]) {
   for (const path of paths) {
     const key = docKey(cwd, path);
+    checkpoint(key, true);
     docRequests.get(key)?.abort();
     docRequests.delete(key);
   }
@@ -422,16 +451,20 @@ export function closeFiles(cwd: string, paths: string[]) {
   });
 }
 export function edit(cwd: string, path: string, text: string) {
-  patchDoc(docKey(cwd, path), doc => (doc.status === "ready" ? { ...doc, text } : doc));
+  const key = docKey(cwd, path);
+  patchDoc(key, doc => (doc.status === "ready" ? { ...doc, text, restored: !!doc.restored && text !== doc.saved } : doc));
+  checkpoint(key);
   keep(cwd, path);
 }
 export function revert(cwd: string, path: string) {
-  patchDoc(docKey(cwd, path), doc => (doc.status === "ready" ? { ...doc, text: doc.saved, saveError: "" } : doc));
+  const key = docKey(cwd, path);
+  patchDoc(key, doc => (doc.status === "ready" ? { ...doc, text: doc.saved, restored: false, saveError: "" } : doc));
+  checkpoint(key);
 }
 export async function save(cwd: string, path: string) {
   const key = docKey(cwd, path),
     doc = state.docs[key];
-  if (doc?.status !== "ready" || doc.saving || doc.text === doc.saved) return;
+  if (doc?.status !== "ready" || doc.saving || doc.text === doc.saved || doc.recovery?.conflict) return;
   const sent = doc.text;
   patchDoc(key, current => (current.status === "ready" ? { ...current, saving: true, saveError: "" } : current));
   try {
@@ -440,9 +473,13 @@ export async function save(cwd: string, path: string) {
       content: doc.eol === "\r\n" ? sent.replace(/\n/g, "\r\n") : sent,
       mtimeMs: doc.mtimeMs,
     });
+    await doc.recovery?.saved(sent);
+    const latest = state.docs[key];
+    if (latest?.status !== "ready" || latest.recovery !== doc.recovery) return;
     patchDoc(key, current =>
-      current.status === "ready" ? { ...current, saved: sent, mtimeMs: result.mtimeMs, saving: false } : current,
+      current.status === "ready" ? { ...current, saved: sent, restored: false, mtimeMs: result.mtimeMs, saving: false } : current,
     );
+    checkpoint(key);
   } catch (cause) {
     patchDoc(key, current =>
       current.status === "ready" ? { ...current, saving: false, saveError: message(cause) } : current,

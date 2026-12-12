@@ -250,6 +250,13 @@ enum ToolbarControl {
     Sort,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PickerTarget {
+    Row(ThreadId),
+    // Compact controls show only the current value and cycle when clicked.
+    Control(ToolbarControl, bool),
+}
+
 impl ToolbarControl {
     fn previous(self, action: SessionPickerAction) -> Self {
         match self {
@@ -643,7 +650,8 @@ async fn run_session_picker_with_loader(
                             state.open_pending_transcript_if_ready();
                         }
                     }
-                    TuiEvent::FocusLost | TuiEvent::Mouse(_) => {}
+                    TuiEvent::FocusLost => state.pointer.cancel(),
+                    TuiEvent::Mouse(mouse) => if let Some(selection)=state.pointer_selection(mouse){return Ok(selection);},
                 }
             }
             Some(event) = background_events.next() => {
@@ -842,23 +850,28 @@ fn sort_key_label(sort_key: ThreadSortKey) -> &'static str {
 
 /// RAII guard that ensures we leave the alt-screen on scope exit.
 struct AltScreenGuard<'a> {
+    previous: crate::tui::OverlayInput,
     tui: &'a mut Tui,
 }
 
 impl<'a> AltScreenGuard<'a> {
     fn enter(tui: &'a mut Tui) -> Self {
+        let previous = tui.overlay_input;
         let _ = tui.enter_alt_screen();
-        Self { tui }
+        let _ = tui.set_overlay_input(crate::tui::OverlayInput::Picker);
+        Self { tui, previous }
     }
 }
 
 impl Drop for AltScreenGuard<'_> {
     fn drop(&mut self) {
+        let _ = self.tui.set_overlay_input(self.previous);
         let _ = self.tui.leave_alt_screen();
     }
 }
 
 struct PickerState {
+    pointer: crate::picker_pointer::PickerPointer<PickerTarget>,
     clock_format: ClockFormat,
     use_theme_colors: bool,
     copy_on_select: bool,
@@ -1062,6 +1075,7 @@ impl PickerState {
         action: SessionPickerAction,
     ) -> Self {
         Self {
+            pointer: Default::default(),
             clock_format: ClockFormat::system(),
             use_theme_colors: true,
             copy_on_select: false,
@@ -1263,7 +1277,72 @@ impl PickerState {
         }
     }
 
+    fn accept_row(&mut self) -> Option<SessionSelection> {
+        if let Some(row) = self.filtered_rows.get(self.selected) {
+            let path = row.path.clone();
+            if let Some(thread_id) = row.thread_id {
+                if self.status == SessionStatus::Archived {
+                    self.request_unarchive(thread_id);
+                    return None;
+                }
+                return Some(self.action.selection(SessionTarget {
+                    path,
+                    thread_id,
+                    cwd: row.cwd.clone(),
+                    history_mode: self.thread_history_modes.get(&thread_id).copied(),
+                }));
+            }
+            self.inline_error = Some(match path {
+                Some(path) => {
+                    format!("Failed to read session metadata from {}", path.display())
+                }
+                None => String::from("Failed to read session metadata from selected session"),
+            });
+            self.request_frame();
+        }
+        None
+    }
+
+    fn pointer_selection(
+        &mut self,
+        mouse: crossterm::event::MouseEvent,
+    ) -> Option<SessionSelection> {
+        use crate::picker_pointer::PointerAction;
+        if self.delete_state != delete::DeleteState::Idle
+            || !matches!(self.archive_state, archive::ArchiveState::Idle)
+            || self.is_transcript_loading()
+        {
+            self.pointer.cancel();
+            return None;
+        }
+        match self.pointer.event(mouse)? {
+            PointerAction::Activate(PickerTarget::Row(id)) => {
+                self.selected = self
+                    .filtered_rows
+                    .iter()
+                    .position(|r| r.thread_id == Some(id))?;
+                return self.accept_row();
+            }
+            PointerAction::Activate(PickerTarget::Control(control, change)) => {
+                self.toolbar_focus = control;
+                if change {
+                    self.change_focused_toolbar_value();
+                }
+                self.request_frame();
+                return None;
+            }
+            PointerAction::Up => self.selected = self.selected.saturating_sub(1),
+            PointerAction::Down => {
+                self.selected = (self.selected + 1).min(self.filtered_rows.len().saturating_sub(1))
+            }
+            PointerAction::Handled => return None,
+        }
+        self.ensure_selected_visible();
+        self.request_frame();
+        None
+    }
     async fn handle_key(&mut self, key: KeyEvent) -> Result<Option<SessionSelection>> {
+        self.pointer.cancel();
         self.inline_error = None;
         if self.delete_state != delete::DeleteState::Idle {
             return Ok(self.handle_delete_key(key));
@@ -1336,32 +1415,7 @@ impl PickerState {
             }
             _ if self.keymap.list.accept.is_pressed(key)
                 && !matches!(self.archive_state, archive::ArchiveState::Idle) => {}
-            _ if self.keymap.list.accept.is_pressed(key) => {
-                if let Some(row) = self.filtered_rows.get(self.selected) {
-                    let path = row.path.clone();
-                    if let Some(thread_id) = row.thread_id {
-                        if self.status == SessionStatus::Archived {
-                            self.request_unarchive(thread_id);
-                            return Ok(None);
-                        }
-                        return Ok(Some(self.action.selection(SessionTarget {
-                            path,
-                            thread_id,
-                            cwd: row.cwd.clone(),
-                            history_mode: self.thread_history_modes.get(&thread_id).copied(),
-                        })));
-                    }
-                    self.inline_error = Some(match path {
-                        Some(path) => {
-                            format!("Failed to read session metadata from {}", path.display())
-                        }
-                        None => {
-                            String::from("Failed to read session metadata from selected session")
-                        }
-                    });
-                    self.request_frame();
-                }
-            }
+            _ if self.keymap.list.accept.is_pressed(key) => return Ok(self.accept_row()),
             _ if allow_plain_char_navigation && self.keymap.list.move_up.is_pressed(key) => {
                 if self.selected > 0 {
                     self.selected -= 1;
@@ -2199,126 +2253,142 @@ fn search_line(state: &PickerState, width: u16) -> Line<'_> {
     }
 }
 
-fn toolbar_for_width(state: &PickerState, width: u16) -> Line<'static> {
-    let toolbar = toolbar_line(state, /*compact*/ false);
-    if toolbar.width() <= usize::from(width) {
-        return toolbar;
-    }
-    let toolbar = toolbar_line(state, /*compact*/ true);
-    if toolbar.width() <= usize::from(width) {
-        return toolbar;
-    }
-    // Keep the control affected by the arrow keys visible when the compact strip cannot fit.
-    let spans = match state.toolbar_focus {
-        ToolbarControl::Filter => filter_control_spans(state, /*compact*/ true),
-        ToolbarControl::Sort => sort_control_spans(state, /*compact*/ true),
-        ToolbarControl::Status => vec![
-            "Status:".set_style(secondary_text_style()),
-            toolbar_value(
-                match state.status {
-                    SessionStatus::Active => "Active",
-                    SessionStatus::Archived => "Archived",
-                },
-                /*active*/ true,
-                /*focused*/ true,
-            ),
-        ],
-    };
-    spans.into()
+#[derive(Default)]
+struct ToolbarStrip {
+    line: Line<'static>,
+    targets: Vec<(u16, u16, PickerTarget)>,
 }
 
-fn toolbar_line(state: &PickerState, compact: bool) -> Line<'static> {
-    let mut spans = Vec::new();
-    let separator = if compact && matches!(state.action, SessionPickerAction::Resume) {
-        " "
-    } else {
-        "   "
-    };
-    spans.extend(filter_control_spans(state, compact));
-    spans.push(separator.set_style(secondary_text_style()));
-    if matches!(state.action, SessionPickerAction::Resume) {
-        let status_focused = state.toolbar_focus == ToolbarControl::Status;
-        if compact {
-            let active_status = match state.status {
-                SessionStatus::Active => "Active",
-                SessionStatus::Archived => "Archived",
-            };
-            spans.push(toolbar_value(
-                active_status,
-                /*active*/ true,
-                status_focused,
-            ));
-        } else {
-            spans.push("Status: ".set_style(secondary_text_style()));
-            spans.push(toolbar_value(
-                "Active",
-                state.status == SessionStatus::Active,
-                status_focused,
-            ));
-            spans.push(toolbar_value(
-                "Archived",
-                state.status == SessionStatus::Archived,
-                status_focused,
-            ));
+impl ToolbarStrip {
+    fn value(
+        &mut self,
+        label: &'static str,
+        control: ToolbarControl,
+        active: bool,
+        focused: bool,
+        cycle: bool,
+    ) {
+        let span = toolbar_value(label, active, focused);
+        let start = self.line.width() as u16;
+        self.targets.push((
+            start,
+            span.width() as u16,
+            PickerTarget::Control(control, cycle || !active),
+        ));
+        self.line.spans.push(span);
+    }
+
+    fn text(&mut self, text: &'static str) {
+        self.line.spans.push(text.set_style(secondary_text_style()));
+    }
+
+    fn new(state: &PickerState, compact: bool, focus_only: bool) -> Self {
+        let mut strip = Self::default();
+        let resume = matches!(state.action, SessionPickerAction::Resume);
+        for control in [
+            ToolbarControl::Filter,
+            ToolbarControl::Status,
+            ToolbarControl::Sort,
+        ] {
+            let focused = state.toolbar_focus == control;
+            if (focus_only && !focused) || (control == ToolbarControl::Status && !resume) {
+                continue;
+            }
+            if !strip.line.spans.is_empty() {
+                strip.text(if compact && resume { " " } else { "   " });
+            }
+            match control {
+                ToolbarControl::Filter => {
+                    if compact || state.filter_cwd.is_none() {
+                        strip.text("Filter:");
+                        strip.value(
+                            filter_mode_label(state.filter_mode),
+                            control,
+                            true,
+                            focused,
+                            state.filter_cwd.is_some(),
+                        );
+                    } else {
+                        strip.text("Filter: ");
+                        for mode in [SessionFilterMode::Cwd, SessionFilterMode::All] {
+                            strip.value(
+                                filter_mode_label(mode),
+                                control,
+                                state.filter_mode == mode,
+                                focused,
+                                false,
+                            );
+                        }
+                    }
+                }
+                ToolbarControl::Status => {
+                    if focus_only {
+                        strip.text("Status:");
+                    } else if !compact {
+                        strip.text("Status: ");
+                    }
+                    for (status, label) in [
+                        (SessionStatus::Active, "Active"),
+                        (SessionStatus::Archived, "Archived"),
+                    ] {
+                        let active = state.status == status;
+                        if active || !compact {
+                            strip.value(label, control, active, focused, compact);
+                        }
+                    }
+                }
+                ToolbarControl::Sort => {
+                    strip.text(if compact { "Sort:" } else { "Sort: " });
+                    if compact {
+                        strip.value(sort_key_label(state.sort_key), control, true, focused, true);
+                    } else {
+                        for key in [ThreadSortKey::UpdatedAt, ThreadSortKey::CreatedAt] {
+                            strip.value(
+                                sort_key_label(key),
+                                control,
+                                state.sort_key == key,
+                                focused,
+                                false,
+                            );
+                        }
+                    }
+                }
+            }
         }
-        spans.push(separator.set_style(secondary_text_style()));
+        strip
     }
-    spans.extend(sort_control_spans(state, compact));
-    spans.into()
+
+    fn for_width(state: &PickerState, width: u16) -> Self {
+        for compact in [false, true] {
+            let strip = Self::new(state, compact, false);
+            if strip.line.width() <= usize::from(width) {
+                return strip;
+            }
+        }
+        Self::new(state, true, true)
+    }
+
+    fn record(&self, state: &PickerState, area: Rect) {
+        let mut rows = state.pointer.rows.borrow_mut();
+        rows.clear();
+        for &(start, width, target) in &self.targets {
+            if start < area.width && area.height > 0 {
+                rows.push((
+                    Rect::new(area.x + start, area.y, width.min(area.width - start), 1),
+                    target,
+                ));
+            }
+        }
+    }
 }
 
-fn sort_control_spans(state: &PickerState, compact: bool) -> Vec<Span<'static>> {
-    let sort_focused = state.toolbar_focus == ToolbarControl::Sort;
-    if compact {
-        return vec![
-            "Sort:".set_style(secondary_text_style()),
-            toolbar_value(
-                sort_key_label(state.sort_key),
-                /*active*/ true,
-                sort_focused,
-            ),
-        ];
-    }
-    vec![
-        "Sort: ".set_style(secondary_text_style()),
-        toolbar_value(
-            sort_key_label(ThreadSortKey::UpdatedAt),
-            state.sort_key == ThreadSortKey::UpdatedAt,
-            sort_focused,
-        ),
-        toolbar_value(
-            sort_key_label(ThreadSortKey::CreatedAt),
-            state.sort_key == ThreadSortKey::CreatedAt,
-            sort_focused,
-        ),
-    ]
+#[cfg(test)]
+fn toolbar_for_width(state: &PickerState, width: u16) -> Line<'static> {
+    ToolbarStrip::for_width(state, width).line
 }
-
-fn filter_control_spans(state: &PickerState, compact: bool) -> Vec<Span<'static>> {
-    let filter_focused = state.toolbar_focus == ToolbarControl::Filter;
-    if compact || state.filter_cwd.is_none() {
-        return vec![
-            "Filter:".set_style(secondary_text_style()),
-            toolbar_value(
-                filter_mode_label(state.filter_mode),
-                /*active*/ true,
-                filter_focused,
-            ),
-        ];
-    }
-    vec![
-        "Filter: ".set_style(secondary_text_style()),
-        toolbar_value(
-            filter_mode_label(SessionFilterMode::Cwd),
-            state.filter_mode == SessionFilterMode::Cwd,
-            filter_focused,
-        ),
-        toolbar_value(
-            filter_mode_label(SessionFilterMode::All),
-            state.filter_mode == SessionFilterMode::All,
-            filter_focused,
-        ),
-    ]
+#[cfg(test)]
+fn toolbar_line(state: &PickerState, compact: bool) -> Line<'static> {
+    ToolbarStrip::new(state, compact, false).line
 }
 
 fn toolbar_value(label: &'static str, active: bool, focused: bool) -> Span<'static> {
@@ -2827,6 +2897,7 @@ fn render_list(frame: &mut crate::custom_terminal::Frame, area: Rect, state: &Pi
         let is_expanded =
             is_selected && row.thread_id.is_some() && state.expanded_thread_id == row.thread_id;
         let is_zebra = row_idx.is_multiple_of(2);
+        let top = y;
         for line in render_session_lines(row, state, is_selected, is_expanded, is_zebra, area.width)
         {
             if y >= content_area.y.saturating_add(content_area.height) {
@@ -2834,6 +2905,12 @@ fn render_list(frame: &mut crate::custom_terminal::Frame, area: Rect, state: &Pi
             }
             frame.render_widget_ref(&line, Rect::new(area.x, y, area.width, 1));
             y = y.saturating_add(1);
+        }
+        if let Some(id) = row.thread_id {
+            state.pointer.rows.borrow_mut().push((
+                Rect::new(area.x, top, area.width, y - top),
+                PickerTarget::Row(id),
+            ));
         }
         if state.density == SessionListDensity::Comfortable
             && y < content_area.y.saturating_add(content_area.height)
@@ -5646,6 +5723,41 @@ session_picker_view = "dense"
             "resume_picker_search_line_sort_filter_tabs",
             terminal.backend().to_string()
         );
+    }
+
+    #[test]
+    fn resume_toolbar_click_uses_the_painted_value_in_both_layouts() {
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let mut state = PickerState::new(
+            FrameRequester::test_dummy(),
+            page_only_loader(|_| {}),
+            ProviderFilter::Any,
+            true,
+            None,
+            SessionPickerAction::Resume,
+        );
+        for (width, label, expected) in [
+            (100, "Archived", SessionStatus::Archived),
+            (100, "Archived", SessionStatus::Archived),
+            (40, "Archived", SessionStatus::Active),
+        ] {
+            let area = Rect::new(2, 4, width, 1);
+            let strip = ToolbarStrip::for_width(&state, width);
+            let column = area.x + strip.line.to_string().find(label).unwrap() as u16;
+            strip.record(&state, area);
+            for kind in [
+                MouseEventKind::Down(MouseButton::Left),
+                MouseEventKind::Up(MouseButton::Left),
+            ] {
+                let _ = state.pointer_selection(MouseEvent {
+                    kind,
+                    column,
+                    row: area.y,
+                    modifiers: KeyModifiers::NONE,
+                });
+            }
+            assert_eq!(state.status, expected);
+        }
     }
 
     #[test]

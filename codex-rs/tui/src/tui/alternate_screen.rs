@@ -117,14 +117,7 @@ impl AlternateScreen {
             && (self.force_mouse_capture.load(Ordering::Relaxed)
                 || !self.tmux_mouse_off.load(Ordering::Relaxed))
         {
-            // A partial write can already enable reporting; cleanup must still attempt to stop it.
-            self.mouse_active.store(/*val*/ true, Ordering::Relaxed);
-            execute!(writer, DisableAlternateScroll, EnablePointerCapture).and_then(|()| {
-                // Some Windows terminals send legacy mouse reports as key records. Request SGR
-                // reports so ConPTY can translate them into mouse records instead.
-                writer.write_all(b"\x1b[?1006h")?;
-                writer.flush()
-            })
+            execute!(writer, DisableAlternateScroll).and_then(|()| self.enable_mouse(writer))
         } else {
             let mouse_result = self.disable_mouse(writer);
             let scroll_result = execute!(writer, EnableAlternateScroll);
@@ -134,6 +127,33 @@ impl AlternateScreen {
             self.input_configured.store(/*val*/ true, Ordering::Relaxed);
         }
         result
+    }
+
+    fn enable_mouse(&self, writer: &mut impl Write) -> Result<()> {
+        // A partial write can already enable reporting; cleanup must still attempt to stop it.
+        self.mouse_active.store(/*val*/ true, Ordering::Relaxed);
+        execute!(writer, EnablePointerCapture).and_then(|()| {
+            // Some Windows terminals send legacy mouse reports as key records. Request SGR
+            // reports so ConPTY can translate them into mouse records instead.
+            writer.write_all(b"\x1b[?1006h")?;
+            writer.flush()
+        })
+    }
+
+    /// Native scrollback keeps its normal mouse behavior except while a painted picker owns input.
+    pub(super) fn inline_mouse(&self, writer: &mut impl Write, capture: bool) -> Result<()> {
+        if self.mouse_active.load(Ordering::Relaxed) == capture {
+            return Ok(());
+        }
+        if capture {
+            if let Err(error) = self.enable_mouse(writer) {
+                let _ = self.disable_mouse(writer);
+                return Err(error);
+            }
+            Ok(())
+        } else {
+            self.disable_mouse(writer)
+        }
     }
 
     fn disable_mouse(&self, writer: &mut impl Write) -> Result<()> {

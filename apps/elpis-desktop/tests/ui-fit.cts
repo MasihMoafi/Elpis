@@ -59,4 +59,23 @@ async function uiFit(container: Container) {
   });
 }
 async function assertUiFit(container: Container, label: string) { assert.deepEqual(await uiFit(container), [], label); }
-module.exports = { uiFit, assertUiFit };
+/** Inspect independent actions after layout. Wrapped rows are fine when every control is reachable. */
+async function assertReachable(controls: { evaluateAll<T>(fn: (elements: HTMLElement[]) => T): Promise<T> }, label: string) {
+  const issues = await controls.evaluateAll(elements => {
+    if (!elements.length) return ['missing controls'];
+    const boxes = elements.map(el => el.getBoundingClientRect());
+    const errors: string[] = [];
+    for (const [i, el] of elements.entries()) {
+      const name = el.getAttribute('aria-label') || el.innerText;
+      const r = boxes[i]!;
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      if (!r.width || !r.height || !el.contains(hit)) errors.push(name + ' cannot receive a click');
+      if (boxes.slice(0, i).some(b => r.x < b.right && r.right > b.x && r.y < b.bottom && r.bottom > b.y)) {
+        errors.push(name + ' overlaps another action');
+      }
+    }
+    return errors;
+  });
+  assert.deepEqual(issues, [], label);
+}
+module.exports = { uiFit, assertUiFit, assertReachable };

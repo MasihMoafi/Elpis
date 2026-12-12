@@ -34,6 +34,8 @@ use crate::bottom_pane::selection_tabs::render_filled_tab_bar;
 /// Two header lines, header/tab gaps, tabs, query, two overflow rows and help.
 pub(super) const POPUP_HEIGHT: u16 = MAX_POPUP_ROWS as u16 + 9;
 
+use super::popup::Target;
+
 pub(super) fn render_popup(
     area: Rect,
     buf: &mut Buffer,
@@ -42,6 +44,7 @@ pub(super) fn render_popup(
     empty_message: &str,
     search_mode: SearchMode,
     query: &str,
+    mut hit: impl FnMut(Rect, Target),
 ) {
     ratatui::widgets::Clear.render(area, buf);
     if area.is_empty() {
@@ -49,7 +52,7 @@ pub(super) fn render_popup(
     }
     // At very short heights, retain the selected result before adding controls.
     if area.height < 4 {
-        render_rows(area, buf, rows, state, empty_message);
+        render_rows(area, buf, rows, state, empty_message, hit);
         return;
     }
 
@@ -99,7 +102,10 @@ pub(super) fn render_popup(
         .iter()
         .position(|mode| *mode == search_mode)
         .unwrap_or_default();
-    render_filled_tab_bar(&modes.map(SearchMode::label), active, inset(tabs), buf);
+    for (i, rect) in render_filled_tab_bar(&modes.map(SearchMode::label), active, inset(tabs), buf)
+    {
+        hit(rect, Target::Tab(modes[i]));
+    }
     let query = if query.is_empty() {
         "Type to search mentions"
     } else {
@@ -110,7 +116,7 @@ pub(super) fn render_popup(
         usize::from(inset(search).width),
     )
     .render(inset(search), buf);
-    let rendered = render_rows(list, buf, rows, state, empty_message);
+    let rendered = render_rows(list, buf, rows, state, empty_message, hit);
     if above.height > 0 && below.height > 0 {
         render_scroll_indicators(
             Rect {
@@ -138,6 +144,7 @@ fn render_rows(
     rows: &[SearchResult],
     state: &ScrollState,
     empty_message: &str,
+    mut hit: impl FnMut(Rect, Target),
 ) -> RenderedRows {
     if area.is_empty() {
         return RenderedRows::default();
@@ -178,15 +185,9 @@ fn render_rows(
 
         let selected = Some(idx) == state.selected_idx;
         let line = build_line(row, selected, usize::from(area.width), primary_column_width);
-        line.render(
-            Rect {
-                x: area.x,
-                y: cur_y,
-                width: area.width,
-                height: 1,
-            },
-            buf,
-        );
+        let rect = Rect::new(area.x, cur_y, area.width, 1);
+        hit(rect, Target::Result(row.selection.clone()));
+        line.render(rect, buf);
         cur_y = cur_y.saturating_add(/*rhs*/ 1);
     }
     RenderedRows {

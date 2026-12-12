@@ -41,11 +41,15 @@ The required behaviors of the terminal app (`elpis`), numbered 1–43 without ga
 ## Context control
 
 25. `/compact` matches Codex compaction; `/compact N` saves a pressure threshold. ([context.md §2](context.md#2-context-control-mechanisms-and-native-compaction))
-26. Smart Prune is experimental, optional and off by default, shortens only fresh tool output, never rewrites earlier history, and keeps every original in its audit log. ([context.md §2](context.md#2-context-control-mechanisms-and-native-compaction))
+26. Smart Prune is experimental, optional and off by default, shortens only fresh tool output, never rewrites earlier history, and keeps every original in its audit log. ([context.md §2](context.md#2-context-control-mechanisms-and-native-compaction)) Its report opens the first tool comparison, folds the others, and saves a standalone HTML copy with expandable tools under Downloads/Elpis/Smart Prune when requested. Escape or clicking Close dismisses the report in one action.
 27. The model can fetch a pruned original back by call ID.
 28. `/context` reports estimated window use; Esc dismisses it without interrupting a running turn. ([context.md §4](context.md#context-accounting))
 
 ## Sessions
+
+Visible options in the provider, model, reasoning and other shared selection menus accept a click on the displayed row. Checkbox rows toggle without confirming the whole dialog; clicking a slash, file or mention suggestion follows its Enter action. Mention tabs accept clicks. Settings checkboxes keep their existing save behavior. Session rows in the resume picker reopen the clicked conversation. Its filter, status and sort options accept a click; on narrow screens the displayed value cycles. A drag across choices must not activate one. In native scrollback mode, Elpis requests mouse events while a picker is open and restores terminal selection when it closes.
+
+While reading history, clicking the pinned prompt jumps to that prompt. Dragging selects its text. “My last message” finds the newest user prompt across history pages. “Back to bottom” resumes following new output.
 
 29. A session gets a generated title from its first message unless it already has a name; `/rename` saves a manual name. (session-title, session-rename)
 30. `/new` starts a separate thread and keeps the old one saved. (session-new)

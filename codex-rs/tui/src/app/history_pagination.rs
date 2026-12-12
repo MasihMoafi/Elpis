@@ -289,22 +289,27 @@ impl App {
         } else {
             TranscriptHistoryState::Complete
         };
-        let continue_to_start = previous == TranscriptHistoryState::LoadingBeginning;
-        if continue_to_start && !self.scrollback_has_older_history {
+        if previous == TranscriptHistoryState::LoadingLastPrompt {
             self.transcript_view
-                .jump_to_entry(&self.transcript_cells, /*index*/ 0);
+                .jump_to_last_prompt(&self.transcript_cells);
+        } else if previous == TranscriptHistoryState::LoadingBeginning {
+            if self.scrollback_has_older_history {
+                self.transcript_view.history = previous;
+            } else {
+                self.transcript_view
+                    .jump_to_entry(&self.transcript_cells, /*index*/ 0);
+            }
         }
         if self.scrollback_has_older_history
-            && (continue_to_start
+            && (self.transcript_view.history.seeking_history_target()
                 || self.browsing_needs_history()
-                || self.transcript_view.needs_history(&self.transcript_cells))
+                || (previous != TranscriptHistoryState::LoadingLastPrompt
+                    && self.transcript_view.needs_history(&self.transcript_cells)))
             && self.request_older_history_page(app_server, thread_id)
         {
-            self.transcript_view.history = if continue_to_start {
-                TranscriptHistoryState::LoadingBeginning
-            } else {
-                TranscriptHistoryState::LoadingOlder
-            };
+            if !self.transcript_view.history.seeking_history_target() {
+                self.transcript_view.history = TranscriptHistoryState::LoadingOlder;
+            }
         }
         if self.backtrack.overlay_preview_active {
             self.apply_backtrack_selection_internal(self.backtrack.nth_user_message);

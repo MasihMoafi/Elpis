@@ -1359,7 +1359,7 @@ impl App {
                 self.overlay = Some(Overlay::new_static_with_lines(
                     pager_lines,
                     "D I F F".to_string(),
-                    self.keymap.pager.clone(),
+                    crate::pager_overlay::escape_first_pager_keymap(&self.keymap.pager),
                 ));
                 tui.frame_requester().schedule_frame();
             }

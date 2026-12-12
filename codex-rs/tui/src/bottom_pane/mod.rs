@@ -65,7 +65,6 @@ use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::text::Span;
-use ratatui::widgets::Paragraph;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -321,6 +320,7 @@ pub(crate) struct BottomPane {
     /// when no status row exists, it renders as its own footer row.
     unified_exec_footer: UnifiedExecFooter,
     /// Preview of pending steers and queued drafts shown above the composer.
+    question_entry: crate::picker_pointer::PickerPointer<()>,
     pending_input_preview: PendingInputPreview,
     /// Inactive threads with pending approval requests.
     pending_thread_approvals: PendingThreadApprovals,
@@ -394,6 +394,7 @@ impl BottomPane {
             inline_banner: None,
             status_timer: crate::status_indicator_widget::StatusTimer::default(),
             unified_exec_footer: UnifiedExecFooter::new(),
+            question_entry: Default::default(),
             pending_input_preview: PendingInputPreview::new(),
             pending_thread_approvals: PendingThreadApprovals::new(),
             esc_backtrack_hint: false,
@@ -1477,7 +1478,24 @@ impl BottomPane {
     pub(crate) fn replace_selection_view_if_present(
         &mut self,
         view_id: &'static str,
+        params: list_selection_view::SelectionViewParams,
+    ) -> bool {
+        self.replace_selection_view(view_id, params, false)
+    }
+
+    pub(crate) fn replace_model_picker_if_present(
+        &mut self,
+        view_id: &'static str,
+        params: list_selection_view::SelectionViewParams,
+    ) -> bool {
+        self.replace_selection_view(view_id, params, true)
+    }
+
+    fn replace_selection_view(
+        &mut self,
+        view_id: &'static str,
         mut params: list_selection_view::SelectionViewParams,
+        keep_model_clicks: bool,
     ) -> bool {
         let Some(index) = self
             .view_stack
@@ -1498,6 +1516,9 @@ impl BottomPane {
         view.dismiss_after_child_accept = self.view_stack[index].dismiss_after_child_accept();
         if let Some(query) = search_query {
             view.set_search_query(query);
+        }
+        if keep_model_clicks && replaces_active_view {
+            self.view_stack[index].transfer_model_picker_clicks(&mut view);
         }
         self.view_stack[index] = Box::new(view);
         if replaces_active_view {
@@ -1558,6 +1579,28 @@ impl BottomPane {
         );
         self.push_view(Box::new(view));
         true
+    }
+
+    pub(crate) fn refresh_selection_preserving_row(
+        &mut self,
+        view_id: &'static str,
+        params: list_selection_view::SelectionViewParams,
+    ) {
+        let label = self
+            .view_stack
+            .last()
+            .filter(|view| view.view_id() == Some(view_id))
+            .and_then(|view| view.selected_row_label())
+            .map(str::to_owned);
+        if self.replace_model_picker_if_present(view_id, params)
+            && let Some(label) = label
+            && let Some(view) = self
+                .view_stack
+                .last_mut()
+                .filter(|view| view.view_id() == Some(view_id))
+        {
+            view.select_visible_row_by_label(&label);
+        }
     }
 
     pub(crate) fn selected_index_for_active_view(&self, view_id: &'static str) -> Option<usize> {
@@ -1814,9 +1857,33 @@ impl BottomPane {
     }
 
     /// Only the topmost view receives pointer input, matching keyboard ownership.
+    pub(crate) fn suggestion_popup_mouse(
+        &mut self,
+        event: crossterm::event::MouseEvent,
+    ) -> Option<bool> {
+        if self.has_active_view() || self.questions.as_ref().is_some_and(|q| q.expanded) {
+            return None;
+        }
+        self.composer.suggestion_popup_mouse(event)
+    }
     pub(crate) fn handle_active_view_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         if self.warnings_active() {
             return false;
+        }
+        if self.view_stack.is_empty()
+            && let Some(q) = self.questions.as_mut()
+        {
+            if q.expanded {
+                return q.handle_mouse_event(event);
+            }
+            if q.unanswered_count() > 0
+                && let Some(action) = self.question_entry.event(event)
+            {
+                if matches!(action, crate::picker_pointer::PointerAction::Activate(())) {
+                    q.set_expanded(true);
+                }
+                return true;
+            }
         }
         let Some(view) = self.view_stack.last_mut() else {
             return false;
@@ -2373,7 +2440,10 @@ impl BottomPane {
             if let Some(summary) = question_summary {
                 flex.push(
                     /*flex*/ 0,
-                    RenderableItem::Owned(Box::new(Paragraph::new(summary))),
+                    RenderableItem::Owned(Box::new(questions::QuestionEntry {
+                        lines: summary,
+                        hits: &self.question_entry,
+                    })),
                 );
             }
             let mut flex2 = FlexRenderable::new();

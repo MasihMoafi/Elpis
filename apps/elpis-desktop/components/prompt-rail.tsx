@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { Button } from "@/components/ui/button";
 import { Bookmark } from "lucide-react";
 import { api, type Entry } from "@/lib/api";
 import { appStorage } from "@/lib/projects";
@@ -30,6 +31,7 @@ export function PromptRail({
   threadId,
   entries,
   shownOnly = false,
+  showLatest,
   onLoadEarlier,
   onNavigate,
 }: {
@@ -37,6 +39,7 @@ export function PromptRail({
   /** The Elpis chat keeps only its recent requests on screen; its rail lists those and grows with "Load more messages"
    * (F2, 14 Nov: 37 marks for 10 requests shown). The bridge's index then only supplies the previews' replies. */
   shownOnly?: boolean;
+  showLatest: boolean;
   /** Called before a jump, so the transcript stops following the newest message. */
   onNavigate: () => void;
   threadId: string | null;
@@ -200,6 +203,15 @@ export function PromptRail({
       let frame = 0,
         passes = 0,
         stable = 0;
+      const viewport = scroller.current;
+      const release = () => {
+        cancelAnimationFrame(frame);
+        setTarget(current => current === target ? null : current);
+      };
+      // A click on the bottom arrow starts a smooth scroll. Its first frame can still have
+      // the old scrollTop, so release the prompt immediately when the user acts again.
+      const intents = ["pointerdown", "wheel", "keydown"];
+      for (const name of intents) viewport.addEventListener(name, release, { passive: true });
       // Measured from the first frame: the page restores its reading position after this effect when older turns arrive.
       let positionedTop: number | null = null;
       const superseded = () => {
@@ -223,7 +235,7 @@ export function PromptRail({
             0,
             Math.min(
               root.scrollHeight - root.clientHeight,
-              root.scrollTop + element.getBoundingClientRect().top - root.getBoundingClientRect().top - 16,
+              root.scrollTop + element.getBoundingClientRect().top - root.getBoundingClientRect().top - (parseFloat(getComputedStyle(root).paddingTop) || 0),
             ),
           );
           stable = Math.abs(root.scrollTop - top) < 2 ? stable + 1 : 0;
@@ -233,6 +245,7 @@ export function PromptRail({
       };
       frame = requestAnimationFrame(settle);
       return () => {
+        for (const name of intents) viewport.removeEventListener(name, release);
         cancelAnimationFrame(frame);
         turn.style.contentVisibility = visibility;
       };
@@ -335,7 +348,13 @@ export function PromptRail({
   const activeIndex = hovered ? prompts.findIndex(prompt => prompt.turnId === hovered.turnId) : -1;
   // As in the ChatGPT app, the rail appears from four prompts (specs/chatgpt-chat-style.md; Masih, 29 Oct: "When there is
   // only one message we don't want this bar.").
-  if (prompts.length < 4) return null;
+  const latestButton = showLatest && lastUser && threadId ? (
+    <Button type="button" variant="outline" size="sm" className="jump-to-my-message"
+      onClick={() => setTarget({ threadId, turnId: lastUser.turnId, itemId: lastUser.item.id })}>
+      My last message
+    </Button>
+  ) : null;
+  if (prompts.length < 4) return latestButton;
 
   const select = ({ turnId, itemId }: Prompt) => {
     if (threadId) setTarget({ threadId, turnId, ...(itemId === undefined ? {} : { itemId }) });
@@ -353,6 +372,8 @@ export function PromptRail({
     }
   };
   return (
+    <>
+    {latestButton}
     <nav
       ref={rail}
       className="prompt-rail"
@@ -407,9 +428,10 @@ export function PromptRail({
           style={{ top: hovered.top }}
         >
           <div className="prompt-preview-heading">
-            <span data-preview-text className="prompt-preview-title truncate font-medium">
+            <Button type="button" variant="ghost" size="content" data-preview-text
+              className="prompt-preview-title block truncate text-left font-medium hover:underline" onClick={() => select(preview)}>
               {firstLine(preview.text)}
-            </span>
+            </Button>
             <button
               type="button"
               className="prompt-bookmark btn btn-ghost btn-square btn-xs"
@@ -442,5 +464,6 @@ export function PromptRail({
         </div>
       )}
     </nav>
+    </>
   );
 }

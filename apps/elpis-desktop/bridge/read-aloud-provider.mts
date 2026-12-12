@@ -62,7 +62,6 @@ export function createReadAloudProvider({
   home: string;
   kokoro: {
     voices?: () => Promise<string[]>;
-    warm?: (voice: string | null) => Promise<void> | undefined;
     available: () => boolean;
     speak: (text: string, voice: string | null, signal?: AbortSignal) => Promise<Buffer>;
     format?: (voice: string | null) => string;
@@ -147,18 +146,13 @@ export function createReadAloudProvider({
           available: false,
           reason: "The local GPU voice is unavailable on this computer.",
         };
-      try {
-        await kokoro.voices?.();
-        // Load the selected GPU voice while the chat is visible. Playback joins this load.
-        void kokoro.warm?.(choice.voice)?.catch(() => {});
-        return {
-          ...choice, revision: revision(choice), available: true,
-          streaming: !!kokoro.stream && !!kokoro.canStream?.(choice.voice),
-          ...(kokoro.nativeTempo ? { nativeTempo: true, preferredSpeed: kokoro.preferredSpeed } : {}),
-        };
-      } catch (error) {
-        return { ...choice, revision: revision(choice), available: false, reason: (error as Error).message };
-      }
+      // Status runs when a reply becomes visible. Enumerating some voice libraries
+      // starts their GPU worker; playback and explicit voice selection own that work.
+      return {
+        ...choice, revision: revision(choice), available: true,
+        streaming: !!kokoro.stream && !!kokoro.canStream?.(choice.voice),
+        ...(kokoro.nativeTempo ? { nativeTempo: true, preferredSpeed: kokoro.preferredSpeed } : {}),
+      };
     }
     try {
       await provider(choice.source);

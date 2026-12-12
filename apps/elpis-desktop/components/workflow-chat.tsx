@@ -8,6 +8,7 @@ import { ModelPicker } from "@/components/model-picker";
 import { MarkdownText } from "@/components/markdown-text";
 import { WorkflowProgress, useWorkflowTeam, workflowThreadActive } from "@/components/workflow-progress";
 import { agentParentId } from "@/lib/agent-runs.mts";
+import { WorkflowChanges, type WorkflowReview } from "@/components/workflow-changes";
 import { WorkflowMark } from "@/components/workflow-identity";
 import { api, providerChoices, retryableReadError, type Model, type ProviderSettings, type Thread } from "@/lib/api";
 import { useElpisSettings } from "@/lib/settings-store";
@@ -42,6 +43,7 @@ export type RecordedTask = {
 };
 export type RecordedWorkflow = Omit<WorkflowRun, "tasks" | "mother"> & {
   tasks?: RecordedTask[];
+  review?: WorkflowReview;
   error?: string | null;
   endedAt?: number;
   mother?: WorkflowRun["mother"] & {
@@ -225,7 +227,10 @@ export function WorkflowChat({
         setRecord(next);
         setReadError("");
         retryAfter = 1500;
-        const active = ACTIVE.has(next.status) || (next.next && !next.next.reported && ACTIVE.has(next.next.status));
+        const active =
+          ACTIVE.has(next.status) ||
+          next.review?.status === "reviewing" ||
+          (next.next && !next.next.reported && ACTIVE.has(next.next.status));
         if (active || !["succeeded", "completed"].includes(next.status))
           timer = setTimeout(() => void read(), active ? 1500 : 5000);
       } catch (cause) {
@@ -243,21 +248,28 @@ export function WorkflowChat({
       clearTimeout(timer);
     };
   }, [run.id, run.rootThreadId, run.status, ready, revision]);
-  async function resume() {
-    if (!ready || pending || working || team.loading || team.error) return;
+  const disabled = !ready || pending || working || team.loading || !!team.error || record.id !== run.id;
+  const reviewReady = record.review?.status === "ready";
+  const issue = error || readError || (reviewReady && !pending && !record.error && record.review?.error);
+  async function request(action: "resume" | "merge") {
+    if (disabled) return;
     const owner = record.id;
     setPending(true);
     setError("");
     try {
       const provider = choices.find(choice => choice.id === pick.choiceId)?.provider;
-      await api(
-        `/workflows/${encodeURIComponent(owner)}/resume`,
-        pick.model ? { model: pick.model, ...(provider ? { provider } : {}) } : {},
+      const result = await api<{ review?: WorkflowReview }>(
+        `/workflows/${encodeURIComponent(owner)}/${action}`,
+        action === "resume" && pick.model ? { model: pick.model, ...(provider ? { provider } : {}) } : {},
       );
-      setRevision(value => value + 1);
+      const review = result?.review;
+      if (review?.status === "merged") {
+        setRecord(current => (current.id === owner ? { ...current, review } : current));
+      }
     } catch (cause) {
       setError(errorText(cause));
     } finally {
+      setRevision(value => value + 1);
       setPending(false);
     }
   }
@@ -286,6 +298,13 @@ export function WorkflowChat({
           {record.status} · {complete}/{tasks.length} tasks complete
         </span>
       </div>
+      {record.review && <WorkflowChanges review={record.review} pending={pending && reviewReady} />}
+      {issue && <p role="alert" className="text-destructive">{issue}</p>}
+      {reviewReady && record.status === "succeeded" && (
+        <Button size="sm" disabled={disabled || !!readError} onClick={() => void request("merge")}>
+          {pending ? "Reviewing…" : "Review and apply"}
+        </Button>
+      )}
       <WorkflowProgress
         run={record}
         team={team}
@@ -304,11 +323,13 @@ export function WorkflowChat({
             <Button
               variant="outline"
               size="sm"
-              disabled={!ready || pending || working || team.loading || !!team.error}
+              disabled={disabled || record.review?.status === "reviewing"}
               title={working ? "A workflow agent is already working; open its chat to steer it." : undefined}
-              onClick={() => void resume()}
+              onClick={() => void request("resume")}
             >
-              {pending ? "Resuming…" : "Resume workflow"}
+              {reviewReady
+                ? pending ? "Reviewing…" : "Retry review and apply"
+                : pending ? "Resuming…" : "Resume workflow"}
             </Button>
             {!!choices.length && (
               <div role="group" aria-label="Model for retry">
@@ -333,11 +354,6 @@ export function WorkflowChat({
         </p>
       )}
       {!ready && <p role="status">Reconnect to refresh or resume this workflow. Its saved state remains visible.</p>}
-      {(error || readError) && (
-        <p role="alert" className="text-destructive">
-          {error || readError}
-        </p>
-      )}
       {!tasks.length && <p>No task details have been recorded for this run.</p>}
       <Disclosure open={!working}>
         <DisclosureSummary>Saved attempt · {record.status}</DisclosureSummary>

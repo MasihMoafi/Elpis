@@ -93,7 +93,7 @@ function createMainBackendImpl({
   state: MainState;
   createStateStore: typeof import("./state.cts").createStateStore;
   closeToTray: ReturnType<typeof import("./tray.cts").createCloseToTray>;
-  updates: { setRunningEngine: (engine: string) => void } & Record<string, unknown>;
+  updates: { setRunningEngine: (engine: string, selected: (file: string) => string) => void } & Record<string, unknown>;
 }) {
   const { app, dialog, powerSaveBlocker } = electron;
   const confirmedClose = new WeakSet<import("electron").BrowserWindow>();
@@ -132,7 +132,7 @@ function createMainBackendImpl({
       const { DesktopClient, existingSocket } = await import(
         pathToFileURL(path.join(appDir, "../bridge/client.mts")).href
       );
-      const { ensureInstalledRuntime } = await import(pathToFileURL(path.join(appDir, "runtime.mts")).href);
+      const { ensureInstalledRuntime, selectedDesktopEngine } = await import(pathToFileURL(path.join(appDir, "runtime.mts")).href);
       const { browserMcpConfig } = await import(pathToFileURL(path.join(appDir, "../bridge/browser-mcp.mts")).href);
       const { scheduleMcpConfig } = await import(pathToFileURL(path.join(appDir, "../bridge/schedule-mcp.mts")).href);
       const browserAgentSocket = (await startBrowserAgentSocket({
@@ -168,6 +168,7 @@ function createMainBackendImpl({
           try {
             updates.setRunningEngine(
               JSON.parse(fs.readFileSync(path.join(path.dirname(existingSocket()), "state.json"), "utf8")).engine,
+              selectedDesktopEngine,
             );
           } catch {}
         };

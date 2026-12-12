@@ -921,7 +921,14 @@ impl ChatWidget {
         // The owned header keeps its old hint and gap even when details are compacted.
         if !compact || owned_column {
             lines.push(Line::from(Span::styled(interaction_hint, muted)));
-            lines.push(Line::from(""));
+            if self.context_ledger.focused && has_request_snapshot {
+                lines.push(Line::from(Span::styled(
+                    "Excluding may reduce prompt cache reuse",
+                    muted,
+                )));
+            } else {
+                lines.push(Line::from(""));
+            }
         }
         // A pending request is shown immediately, then reconciled with the next
         // authoritative core snapshot after persistence.

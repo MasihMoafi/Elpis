@@ -391,6 +391,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                     hasTerminal={workspace.hasTerminal}
                     dark={workspace.dark}
                     cwd={workspace.selected?.cwd || workspace.cwd}
+                    loadingChat={workspace.loading}
                     threadId={workspace.selected?.id}
                     running={!!workspace.activeTurn}
                     launch={workspace.tuiLaunch}

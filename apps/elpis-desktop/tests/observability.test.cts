@@ -77,6 +77,21 @@ test('Smart Prune history spans chats, pages attempts and opens the exact origin
       assert.equal(await history.locator('pre').first().textContent(), original);
       if (colorScheme === 'dark') await page.setViewportSize({ width: 390, height: 900 });
       assert.equal(await history.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth), true, 'comparison fits a narrow view');
+      const toggle = history.getByText('What Smart Prune removed and admitted', { exact: true });
+      await toggle.click();
+      assert.equal(await history.locator('.diff-line.del').first().isVisible(), false);
+      await toggle.press('Enter');
+      await history.locator('.diff-line.del').first().waitFor();
+      const downloadEvent = page.waitForEvent('download');
+      await history.getByRole('button', { name: 'Save HTML' }).click();
+      const download = await downloadEvent;
+      assert.match(download.suggestedFilename(), /Parser audit.*\.html$/);
+      const html = await fs.readFile(await download.path(), 'utf8');
+      assert.ok(html.includes('<summary>What changed</summary>') && html.includes('Removed source line'));
+      await page.keyboard.press('Escape');
+      await history.getByRole('button', { name: /Parser audit/ }).waitFor();
+      assert.equal(await history.getByRole('button', { name: /Parser audit/ }).evaluate((el: HTMLElement) => el === document.activeElement), true);
+      await history.getByRole('button', { name: /Parser audit/ }).click();
       await history.getByRole('button', { name: 'Back to prune history' }).click();
       await history.getByRole('button', { name: /Docs audit/ }).click();
       await history.getByText('Original kept unchanged', { exact: true }).waitFor();
@@ -178,5 +193,32 @@ test('Observability shows the selected chat as the Trajectory page, names it, an
     assert.equal(await page.locator('.observability-health').count(), 0, 'a folder outside Git shows no project numbers');
     assert.equal(await page.frameLocator('.observability iframe').getByText('List the files').count(), 0, 'the other chat is gone from the page');
     assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a Smart Prune report opened from chat closes by mouse or Escape without leaving the conversation', async () => {
+  const command = { type: 'commandExecution', id: 'cmd', command: 'inspect', status: 'completed', aggregatedOutput: 'old', exitCode: 0 };
+  const prune = { type: 'smartPrune', id: 'record', prune: {
+    attemptId: 'attempt', callId: 'cmd', tool: 'inspect', sourceTokens: 90, admittedTokens: 5, kept: 'the result', failureReason: null,
+  } };
+  const f = await parityFixture({ chat: [['turn', 'Read the result', 'The result is ready.', [command, prune]]], routes: {
+    '/api/threads/chat-a/smart-prune/attempt/cmd': () => ({ original: 'old', compact: 'new', diff: null }),
+  } });
+  try {
+    const { page } = f;
+    await f.open('chat-a');
+    await page.locator('.worked-for > summary').click();
+    await page.locator('.activity-group > summary').click();
+    const entry = page.getByRole('button', { name: /Smart Prune.*inspect/ });
+    const report = page.getByRole('region', { name: 'Smart Prune comparison' });
+    for (const via of ['mouse', 'Escape']) {
+      await entry.click();
+      await report.getByText('new', { exact: true }).waitFor();
+      if (via === 'mouse') await report.getByRole('button', { name: 'Close report' }).click();
+      else await page.keyboard.press('Escape');
+      await report.waitFor({ state: 'detached' });
+      assert.equal(await f.shown(), 'chat-a');
+      assert.equal(await entry.isVisible(), true);
+    }
   } finally { await f.close(); }
 });

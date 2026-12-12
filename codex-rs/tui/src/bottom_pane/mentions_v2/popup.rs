@@ -15,7 +15,13 @@ use super::search_mode::SearchMode;
 use crate::bottom_pane::popup_consts::MAX_POPUP_ROWS;
 use crate::bottom_pane::scroll_state::ScrollState;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Result(Selection),
+    Tab(SearchMode),
+}
 pub(crate) struct Popup {
+    pointer: crate::picker_pointer::PickerPointer<Target>,
     query: String,
     file_search: FileSearch,
     candidates: Vec<Candidate>,
@@ -29,6 +35,7 @@ impl Popup {
         let mut file_search = FileSearch::default();
         file_search.set_query(query);
         let mut popup = Self {
+            pointer: Default::default(),
             query: query.to_string(),
             file_search,
             candidates,
@@ -70,6 +77,26 @@ impl Popup {
     pub(crate) fn selected(&self) -> Option<Selection> {
         let idx = self.state.selected_idx?;
         self.rows.get(idx).map(|row| row.selection.clone())
+    }
+
+    pub(crate) fn mouse(&mut self, event: crossterm::event::MouseEvent) -> Option<bool> {
+        use crate::picker_pointer::PointerAction;
+        match self.pointer.event(event)? {
+            PointerAction::Activate(Target::Result(key)) => {
+                if let Some(idx) = self.rows.iter().position(|r| r.selection == key) {
+                    self.state.selected_idx = Some(idx);
+                    return Some(true);
+                }
+            }
+            PointerAction::Activate(Target::Tab(mode)) => {
+                self.search_mode = mode;
+                self.refresh_rows();
+            }
+            PointerAction::Up => self.move_up(),
+            PointerAction::Down => self.move_down(),
+            PointerAction::Handled => {}
+        }
+        Some(false)
     }
 
     pub(crate) fn move_up(&mut self) {
@@ -115,6 +142,8 @@ impl Popup {
 
 impl WidgetRef for Popup {
     fn render_ref(&self, area: Rect, buf: &mut Buffer) {
+        let mut hits = self.pointer.rows.borrow_mut();
+        hits.clear();
         render_popup(
             area,
             buf,
@@ -123,6 +152,7 @@ impl WidgetRef for Popup {
             self.file_search.empty_message(),
             self.search_mode,
             &self.query,
+            |rect, target| hits.push((rect, target)),
         );
     }
 }

@@ -48,7 +48,7 @@ use crate::bottom_pane::selection_popup_common::measure_rows_height;
 use crate::bottom_pane::selection_popup_common::menu_surface_inset;
 use crate::bottom_pane::selection_popup_common::menu_surface_padding_height;
 use crate::bottom_pane::selection_popup_common::render_menu_surface;
-use crate::bottom_pane::selection_popup_common::render_rows;
+use crate::bottom_pane::selection_popup_common::render_wrapped_with_hits;
 use crate::footer_hint::shortcut;
 use crate::key_hint::ShortcutHint;
 use crate::keymap::KeymapContext;
@@ -692,6 +692,7 @@ pub(crate) struct McpServerElicitationOverlay {
     composer: ChatComposer,
     answers: Vec<McpServerElicitationAnswerState>,
     current_idx: usize,
+    pointer: crate::picker_pointer::PickerPointer<(usize, usize)>,
     done: bool,
     validation_error: Option<String>,
     list_keymap: ListKeymap,
@@ -743,6 +744,7 @@ impl McpServerElicitationOverlay {
             composer,
             answers: Vec::new(),
             current_idx: 0,
+            pointer: Default::default(),
             done: false,
             validation_error: None,
             list_keymap: keymap.list,
@@ -754,6 +756,7 @@ impl McpServerElicitationOverlay {
     }
 
     fn reset_for_request(&mut self) {
+        self.pointer = Default::default();
         self.answers = self
             .request
             .fields
@@ -1322,7 +1325,21 @@ impl McpServerElicitationOverlay {
                 state.selected_idx = Some(0);
             }
             state.ensure_visible(rows.len(), area.height as usize);
-            render_rows(area, buf, &rows, &state, rows.len().max(1), "No options");
+            render_wrapped_with_hits(
+                area,
+                buf,
+                &rows,
+                &state,
+                rows.len().max(1),
+                "No options",
+                Default::default(),
+                |rect, row| {
+                    self.pointer
+                        .rows
+                        .borrow_mut()
+                        .push((rect, (self.current_index(), row)))
+                },
+            );
             return;
         }
         if self.current_field_is_secret() {
@@ -1394,6 +1411,7 @@ impl Renderable for McpServerElicitationOverlay {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.rows.borrow_mut().clear();
         if area.width == 0 || area.height == 0 {
             return;
         }
@@ -1514,6 +1532,27 @@ impl BottomPaneView for McpServerElicitationOverlay {
     }
 
     fn prefer_esc_to_handle_key_event(&self) -> bool {
+        true
+    }
+
+    fn handle_mouse_event(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        use crate::picker_pointer::PointerAction;
+        match self.pointer.event(event) {
+            Some(PointerAction::Activate((field, row)))
+                if field == self.current_index() && row < self.options_len() =>
+            {
+                if let Some(answer) = self.current_answer_mut() {
+                    answer.selection.selected_idx = Some(row);
+                }
+                self.validation_error = None;
+                self.select_current_option(true);
+                self.go_next_or_submit();
+            }
+            Some(PointerAction::Up) => self.handle_key_event(KeyCode::Up.into()),
+            Some(PointerAction::Down) => self.handle_key_event(KeyCode::Down.into()),
+            Some(_) => {}
+            None => return false,
+        }
         true
     }
 

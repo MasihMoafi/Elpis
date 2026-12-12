@@ -42,6 +42,7 @@ impl Renderable for AsyncQuestions {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.rows.borrow_mut().clear();
         self.visible_options.set((0, 0));
         ratatui::widgets::Clear.render(area, buf);
         let content_area = render_menu_surface(area, buf);
@@ -99,6 +100,17 @@ impl Renderable for AsyncQuestions {
                 &options_state,
                 option_rows.len().max(1),
                 "No options",
+                |rect, i| {
+                    self.pointer.rows.borrow_mut().push((
+                        rect,
+                        (
+                            self.state.pending[self.state.current_idx]
+                                .question_id
+                                .clone(),
+                            i,
+                        ),
+                    ))
+                },
             );
         }
 

@@ -44,7 +44,7 @@ function mockModel() {
   return new Promise<{ server: http.Server; requests: string[]; release(): void; port: number }>(resolve => server.listen(0, '127.0.0.1', () => { const address = server.address(); assert.ok(address && typeof address !== 'string'); resolve({ server, requests, release, port: address.port }); }));
 }
 
-test('chat view basics: a long saved chat opens with its messages and loads ten earlier per press', { skip: !ready, timeout: 600000 }, async t => {
+test('a long saved chat opens with its messages and loads ten earlier on scroll', { skip: !ready, timeout: 600000 }, async t => {
   const appPath = process.env.ELPIS_TEST_APP, engine = process.env.ELPIS_TEST_ENGINE; assert.ok(appPath && engine);
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'chat-basics-')), seed = path.join(root, 'seed');
   const shots = process.env.ELPIS_TEST_SHOTS || path.join(root, 'shots'); await fs.mkdir(shots, { recursive: true });
@@ -63,6 +63,12 @@ test('chat view basics: a long saved chat opens with its messages and loads ten 
   /** The question numbers the transcript shows (not the sidebar or tab titles). */
   const questions = () => page.locator('.chat-content').evaluate(content => { const found = [], walk = document.createTreeWalker(content, NodeFilter.SHOW_TEXT); while (walk.nextNode()) { const match = /^Question (\d+)$/.exec((walk.currentNode as Text).data.trim()); if (match) found.push(Number(match[1])); } return found; });
   const earlier = page.locator('.load-earlier-messages');
+  const toTop = async () => {
+    const scroller = page.locator('.chat-scroll');
+    await scroller.hover();
+    const height = await scroller.evaluate(element => element.scrollHeight);
+    await page.mouse.wheel(0, -height);
+  };
 
 
   await t.test('a cached partial history stays visible without a spinner during a slow refresh', async () => {
@@ -100,17 +106,29 @@ test('chat view basics: a long saved chat opens with its messages and loads ten 
     for (let press = 0; press < 10 && await earlier.count(); press++) {
       const top = Math.min(...shown);
       const anchor = page.locator('.chat-content').getByText(`Question ${top}`, { exact: true }).first();
-      await page.locator('.chat-scroll').evaluate(element => { element.scrollTop = 0; });
-      await page.locator('.chat-content').getByText(`Question ${top - 1}`, { exact: true }).first().waitFor();
+      await toTop();
+      await page.locator('.chat-content').getByText(`Question ${top - 1}`, { exact: true }).first().waitFor({ state: 'attached' });
       await page.waitForTimeout(300);
       const now = await questions(), added = Math.min(...shown) - Math.min(...now);
       assert.ok(added >= Math.min(9, top - 1) && added <= 12, `press ${press + 1} adds about ten earlier messages (added ${added}, from ${top})`);
+      // Messages outside the viewport may still be placeholders. The anchor must be readable.
+      await anchor.waitFor();
       const [after, view] = await Promise.all([anchor.boundingBox(), page.locator('.chat-scroll').boundingBox()]);
       assert.ok(after && view);
+      console.log('After loading above question', top, 'top of question and viewport', after.y, view.y);
       assert.ok(after.y >= view.y && after.y < view.y + view.height, `the reading position stays: the message he was at is still in view (${after.y} in ${view.y}..${view.y + view.height})`);
       shown = now;
     }
     assert.equal(Math.min(...shown), 1, 'the chat start is reached'); assert.equal(await earlier.count(), 0, 'nothing is left to load at the start');
+    await toTop();
+    const firstQuestion = page.locator('.chat-content').getByText('Question 1', { exact: true }).first();
+    await page.waitForFunction(() => document.querySelector('.chat-scroll')?.scrollTop === 0, undefined, {timeout: 3000});
+    await firstQuestion.waitFor();
+    assert.ok(await firstQuestion.evaluate(element => {
+      const area = element.closest('.chat-scroll')!.getBoundingClientRect();
+      const rect = element.getBoundingClientRect();
+      return rect.top >= area.top && rect.bottom <= area.bottom;
+    }), 'the reader can reach the first question');
     await page.screenshot({ path: path.join(shots, 'load-earlier.png') });
   });
 
@@ -118,13 +136,23 @@ test('chat view basics: a long saved chat opens with its messages and loads ten 
     const scroller = page.locator('.chat-scroll');
     for (let attempt = 0; attempt < 10 && await earlier.count(); attempt++) {
       const first = Math.min(...await questions());
-      await scroller.evaluate(element => { element.scrollTop = 0; });
-      await page.getByText(`Question ${first - 1}`, { exact: true }).first().waitFor();
+      await toTop();
+      await page.getByText(`Question ${first - 1}`, { exact: true }).first().waitFor({ state: 'attached' });
       await page.waitForTimeout(300);
     }
-    await scroller.evaluate(element => { element.scrollTop = 900; });
+    await scroller.hover();
+    await page.mouse.wheel(0, 900);
     await page.waitForTimeout(250);
-    const beforeTop = await scroller.evaluate(element => element.scrollTop);
+    const reading = () => scroller.evaluate(element => {
+      const area = element.getBoundingClientRect();
+      const items = [...element.querySelectorAll('.message.user')].filter(row => {
+        const rect = row.getBoundingClientRect();
+        return rect.top >= area.top && rect.bottom <= area.bottom;
+      });
+      return { prompt: items[0]?.textContent?.trim(), offset: (items[0]?.getBoundingClientRect().top || 0) - area.top, scroll: element.scrollTop };
+    });
+    const checkpoint = await reading();
+    assert.ok(checkpoint.prompt && checkpoint.scroll > 0, 'a visible prompt away from the top');
     const before = await questions();
     assert.equal(Math.min(...before), 1, 'the complete loaded history is the precondition');
     await row(one).locator('.thread-link').click();
@@ -152,7 +180,10 @@ test('chat view basics: a long saved chat opens with its messages and loads ten 
     assert.ok(samples.every(sample => sample.hasFirst), `the loaded first turn never disappears during refresh: ${JSON.stringify(samples.filter((sample, index) => !index || sample.hasFirst !== samples[index - 1]?.hasFirst).map(sample => ({ first: sample.users[0], count: sample.users.length, loading: sample.loading })))}`);
     assert.ok(samples.every(sample => !sample.loading), 'a cached transcript does not show a loading indicator');
     assert.deepEqual(await questions(), before, 'the refresh retains all loaded turns');
-    assert.ok(Math.abs(await scroller.evaluate(element => element.scrollTop) - beforeTop) < 5, 'the reading position is restored');
+    const returned = await reading();
+    console.log('Reading position before and after the switch', checkpoint, returned);
+    assert.equal(returned.prompt, checkpoint.prompt, 'the same question is still readable');
+    assert.ok(Math.abs(returned.offset - checkpoint.offset) < 5, 'the reading position is restored');
     await page.screenshot({ path: path.join(shots, 'chat-switch-restored.png') });
   });
 });

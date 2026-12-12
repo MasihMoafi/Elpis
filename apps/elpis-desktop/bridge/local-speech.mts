@@ -56,16 +56,6 @@ export function createLocalSpeech(env: NodeJS.ProcessEnv = process.env) {
   return {
     available: () => !!sharedKokoro || qwen.available(),
     voices: async () => library?.voices ?? qwen.voices(),
-    warm(voice: string | null) {
-      const { reader } = readerFor(voice);
-      if (!reader) return;
-      if (active && active !== reader) {
-        if (active.busy()) return;
-        active.close();
-      }
-      active = reader;
-      return reader.warm();
-    },
     get defaultVoice() { return selected(); },
     get preferredSpeed() {
       const value = Number(preference("speed"));

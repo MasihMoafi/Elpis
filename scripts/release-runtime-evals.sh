@@ -25,7 +25,7 @@ continuity_negative() {
   printf 'PASS continuity negative control failed as expected: %s\n' "$mode"
 }
 continuity_negative disable-memory-on-admission 'on request had the wrong MEMORY sentinel count'
-continuity_negative disable-agents-on-admission 'on request had the wrong AGENTS withdrawal note count'
+continuity_negative disable-agents-on-admission 'on request had the wrong global AGENTS sentinel count'
 continuity_negative disable-dev-on-admission 'withdrawn request had the wrong dev-rule sentinel count'
 continuity_negative disable-added-on-admission 'on request had the wrong added-file sentinel count'
 continuity_negative disable-continuity-on-admission 'on request had the wrong GOAL sentinel count'

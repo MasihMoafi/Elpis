@@ -69,8 +69,19 @@ pub(crate) trait BottomPaneView: Renderable {
         None
     }
 
-    /// Actual item index for list-based views that want to preserve selection
-    /// across external refreshes.
+    /// Transfer still-valid painted targets before a model picker is replaced.
+    fn transfer_model_picker_clicks(
+        &mut self,
+        _next: &mut super::list_selection_view::ListSelectionView,
+    ) {
+    }
+
+    fn selected_row_label(&self) -> Option<&str> {
+        None
+    }
+
+    fn select_visible_row_by_label(&mut self, _label: &str) {}
+
     fn selected_index(&self) -> Option<usize> {
         None
     }

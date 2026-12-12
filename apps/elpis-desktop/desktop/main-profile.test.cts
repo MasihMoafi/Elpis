@@ -6,17 +6,19 @@ const path: typeof import("node:path") = require("node:path");
 const { configureMainProfile }: typeof import("./main-profile.cts") = require("./main-profile.cts");
 
 function fakeApp() {
-  const paths: Record<string, string> = { appData: "/config" };
+  const paths: Record<string, string> = { appData: "/config" },
+    switches: string[][] = [];
   return {
     paths,
+    switches,
     setName() {},
     setDesktopName() {},
     getPath: (name: string) => paths[name],
     setPath: (name: string, value: string) => {
       paths[name] = value;
     },
-    commandLine: { appendSwitch() {}, getSwitchValue: () => "" },
-  } as unknown as import("electron").App & { paths: Record<string, string> };
+    commandLine: { appendSwitch: (...args: string[]) => switches.push(args), getSwitchValue: () => "" },
+  } as unknown as import("electron").App & { paths: Record<string, string>; switches: string[][] };
 }
 
 test("standalone Love Spot keeps its data in its own home, never in Elpis's", (t: import("node:test").TestContext) => {
@@ -60,4 +62,10 @@ test("an explicit ELPIS_HOME and the snap data folder are respected", (t: import
   const chosen: NodeJS.ProcessEnv = { HOME: home, ELPIS_HOME: path.join(home, "chosen") };
   configureMainProfile({ app: fakeApp(), argv: ["electron", "--love-spot-app"], env: chosen });
   assert.equal(chosen.ELPIS_HOME, path.join(home, "chosen"));
+});
+
+test("hidden browser automation may receive input before its first paint", () => {
+  const app = fakeApp();
+  configureMainProfile({ app, argv: ["electron"], env: { HOME: "/tmp" } });
+  assert.ok(app.switches.some(([name]) => name === "allow-pre-commit-input"));
 });

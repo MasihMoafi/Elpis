@@ -264,3 +264,51 @@ async fn browsing_waits_for_a_prompt_outside_the_initial_history_window() -> Res
     tui.set_owned_screen(/*owned*/ false)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn last_prompt_jump_survives_a_page_of_tool_output_and_stops_at_the_latest_prompt()
+-> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let thread_id = ThreadId::new();
+    let tool_output = || {
+        Arc::new(crate::history_cell::PlainHistoryCell::new(vec![
+            "Tool output".into(),
+        ])) as Arc<dyn HistoryCell>
+    };
+    app.transcript_cells = vec![tool_output()];
+    app.scrollback_has_older_history = true;
+    app.transcript_view.history = TranscriptHistoryState::Partial;
+    app.transcript_view
+        .jump_to_last_prompt(&app.transcript_cells);
+    app.prepend_older_transcript_cells(vec![tool_output()]);
+    app.finish_owned_history_page(&mut tui, &mut server, thread_id);
+    assert_eq!(
+        app.transcript_view.history,
+        TranscriptHistoryState::LoadingLastPrompt
+    );
+
+    // A different navigation gesture takes precedence, even with a page in flight.
+    app.transcript_view.jump_to_latest();
+    app.finish_owned_history_page(&mut tui, &mut server, thread_id);
+    assert!(app.transcript_view.is_following());
+
+    app.transcript_view
+        .jump_to_last_prompt(&app.transcript_cells);
+    app.prepend_older_transcript_cells(vec![
+        user_cell("Earlier prompt"),
+        user_cell("Newest prompt"),
+    ]);
+    app.finish_owned_history_page(&mut tui, &mut server, thread_id);
+    assert_eq!(app.transcript_view.history, TranscriptHistoryState::Partial);
+    let area = ratatui::layout::Rect::new(0, 0, 60, 3);
+    let mut buffer = ratatui::buffer::Buffer::empty(area);
+    app.transcript_view
+        .render(area, &mut buffer, &app.transcript_cells);
+    let screen = crate::app::owned_transcript::tests::buffer_text(&buffer);
+    assert!(screen.contains("Newest prompt"));
+    assert!(!screen.contains("Earlier prompt"));
+    server.shutdown().await?;
+    Ok(())
+}

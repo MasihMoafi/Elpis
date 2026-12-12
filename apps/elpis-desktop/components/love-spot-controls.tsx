@@ -258,7 +258,7 @@ export function LoveSpotControls({
       </div>
       {/* Masih, 23 Oct: "I can't change her model!" It sat inside the ☰ menu's dialog; it belongs on the bar, beside the page. */}
       <div role="group" aria-label="Matilda's model">
-        <ModelPicker {...model} />
+        <ModelPicker {...model} placeholder="Model" />
       </div>
       <div role="group" aria-label="Voice note">
         <Dictation {...dictation} />

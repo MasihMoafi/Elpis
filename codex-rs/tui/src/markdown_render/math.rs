@@ -223,25 +223,20 @@ impl<'a> MathMarkdown<'a> {
                 }
             }
             let rendered = if super::preferences::current().math && formula.len() < MAX_MATH_BYTES {
-                render::render(formula, display)
+                render::render_with_width(formula, display)
             } else {
                 None
             };
             let rendered = rendered
-                .filter(|text| {
-                    // Nested Markdown prefixes have their own width; keep spatial layouts at the top level.
-                    // Never wrap a spatial layout into misleading pieces.
-                    !text.contains('\n')
-                        || !containers
+                .filter(|(_, required)| {
+                    required.is_none_or(|columns| {
+                        !containers
                             .peek()
                             .is_some_and(|range| range.contains(&start))
-                            && width.is_none_or(|width| {
-                                text.lines().all(|line| {
-                                    crate::width::display_width(line)
-                                        <= width.saturating_sub(/*rhs*/ 4)
-                                })
-                            })
+                            && width.is_none_or(|width| columns <= width.saturating_sub(4))
+                    })
                 })
+                .map(|(text, _)| text)
                 .unwrap_or_else(|| input[span.clone()].to_owned());
             // Dollars are ordinary text in the Markdown parser and cannot form an HTML tag.
             result

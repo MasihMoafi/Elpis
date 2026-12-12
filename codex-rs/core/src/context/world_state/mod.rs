@@ -41,8 +41,6 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt;
 
-#[cfg(test)]
-pub(crate) use agents_md::AGENTS_MD_WITHDRAWN_NOTE;
 pub(crate) use agents_md::AgentsMdState;
 pub(crate) use apps_instructions::AppsInstructionsState;
 pub(crate) use base_instructions::BaseInstructionsState;
@@ -423,6 +421,8 @@ fn hash_component(hasher: &mut Sha1, value: &str) {
 /// Live model-visible state, keyed by the same stable section IDs used in rollouts.
 #[derive(Default)]
 pub(crate) struct WorldState {
+    /// File-backed instructions present before Ledger filtering but absent from this step.
+    pub(crate) ledger_filtered_instructions: bool,
     sections: IndexMap<&'static str, Box<dyn ErasedWorldStateSection>>,
 }
 

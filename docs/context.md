@@ -6,7 +6,7 @@ See the [product overview](../readme.md#why-elpis), [runtime architecture](GUIDE
 
 The new user message and explicitly admitted context must reach the model. Treat `@file` as an explicit refresh; do not re-append unchanged file bodies. Once a search, listing, file read, probe, dead end or bulky tool output has yielded its conclusion and evidence pointer, let it leave the working set. Keep changed paths, verification, blockers and the next action in context; keep full events in durable evidence. Prefer runtime or provider token usage and window sizes, with estimates as a fallback.
 
-Instruction and continuity sections each occupy a single World State slot. Changing a slot can remove its earlier fragments, changing the request prefix and affecting prompt caching. [Admission](../codex-rs/core/src/elpis_admission.rs); [reconciliation](../codex-rs/core/src/context_manager/history.rs).
+Instruction and continuity sections each occupy a single World State slot. Additions preserve the earlier prompt prefix. Excluding a source removes the affected section’s earlier copies and supplies only its remaining sources, including after resume. Warn that this can reduce prompt cache reuse. It cannot retract a previous request or remove independently pasted text. [Admission](../codex-rs/core/src/elpis_admission.rs); [reconciliation](../codex-rs/core/src/context_manager/history.rs).
 
 ## 2. Context-control mechanisms and native compaction
 

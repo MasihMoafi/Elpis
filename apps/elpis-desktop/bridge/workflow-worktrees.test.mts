@@ -48,6 +48,29 @@ test("isolation rejects staged changes outside scope even when the working file 
   assert.equal(fs.readFileSync(path.join(f.dir, "outside"), "utf8"), "original");
 });
 
+test("resume after desktop exit keeps unfinished edits from a task checkpoint", async t => {
+  const { dir } = fixture(t);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.test", ...args], { cwd: dir });
+  git("init", "-q");
+  git("commit", "--allow-empty", "-qm", "base");
+  const writer = { ...task("writer"), kind: "implement", writeScopes: ["."] };
+  const id = "interrupted-run";
+  const run = await workflowWorktrees(dir, id);
+  const cwd = await run.prepare(writer, 1);
+  fs.writeFileSync(path.join(cwd, "draft"), "unfinished");
+  const [worktree] = run.paths();
+  assert.ok(worktree);
+  const saved = { worktreeBase: run.base, worktrees: [], tasks: [{ ...writer, worktree }] };
+  const resumed = await workflowWorktrees(dir, id, saved);
+  const restored = await resumed.prepare(writer, 1);
+  assert.equal(fs.readFileSync(path.join(restored, "draft"), "utf8"), "unfinished");
+  assert.equal(fs.existsSync(path.join(dir, "draft")), false);
+  worktree.branch = "unrelated";
+  await assert.rejects(workflowWorktrees(dir, id, saved), /could not be verified/);
+  assert.equal(fs.readFileSync(path.join(cwd, "draft"), "utf8"), "unfinished");
+});
+
 // 1 Nov live run: a step that runs again in the same round (its check's findings, the Mother's retry, a misplaced file) failed
 // with "a branch named …/candidate-…-r1 already exists". The second completion replaces the first candidate.
 test("a step completed again in the same round replaces its candidate instead of failing", async t => {

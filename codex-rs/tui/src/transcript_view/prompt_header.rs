@@ -157,7 +157,11 @@ pub(super) fn index(cells: &[Arc<dyn HistoryCell>], first: usize, width: u16) ->
     {
         return None;
     }
-    cells[..first.min(cells.len())].iter().rposition(|cell| {
+    last_prompt(&cells[..first.min(cells.len())])
+}
+
+pub(super) fn last_prompt(cells: &[Arc<dyn HistoryCell>]) -> Option<usize> {
+    cells.iter().rposition(|cell| {
         cell.as_any()
             .downcast_ref::<UserHistoryCell>()
             .is_some_and(UserHistoryCell::has_visible_content)

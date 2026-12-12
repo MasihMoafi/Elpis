@@ -35,6 +35,7 @@ pub(super) struct Selection {
     pointer_origin_row: u16,
     pub(super) resume_on_empty: bool,
     pub(super) pointer: Option<ScreenPosition>,
+    pub(super) pressed_prompt: bool,
     pub(super) pressed_link: Option<String>,
     origin: (Anchor, Anchor),
     unit: SelectionUnit,
@@ -77,6 +78,7 @@ impl TranscriptView {
             pointer_origin_row: 0,
             resume_on_empty: false,
             pointer: None,
+            pressed_prompt: false,
             pressed_link: None,
             origin: (start, end),
             unit: SelectionUnit::Character,
@@ -125,6 +127,7 @@ impl TranscriptView {
             pointer_origin_row: row,
             resume_on_empty: was_following,
             pointer: Some(ScreenPosition::new(column, row)),
+            pressed_prompt: false,
             pressed_link: None,
         });
         if was_following {

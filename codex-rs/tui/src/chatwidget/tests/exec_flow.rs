@@ -462,6 +462,21 @@ async fn unified_exec_begin_restores_working_status_snapshot() {
 }
 
 #[tokio::test]
+async fn interrupted_command_without_a_result_never_claims_it_ran() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    handle_turn_started(&mut chat, "turn-1");
+    begin_exec(&mut chat, "pending", "touch marker");
+    handle_turn_interrupted(&mut chat, "turn-1");
+    let text = drain_insert_history(&mut rx)
+        .iter()
+        .map(|lines| lines_to_single_string(lines))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("Interrupted touch marker"), "{text}");
+    assert!(!text.contains("Ran touch marker"), "{text}");
+}
+
+#[tokio::test]
 async fn exec_history_cell_shows_working_then_completed() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 

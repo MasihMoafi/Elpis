@@ -30,12 +30,12 @@ pub(super) fn render_tab_bar(
     active_idx: usize,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Vec<(usize, Rect)> {
     let labels = tabs
         .iter()
         .map(|tab| tab.label.as_str())
         .collect::<Vec<_>>();
-    render_filled_tab_bar(&labels, active_idx, area, buf);
+    render_filled_tab_bar(&labels, active_idx, area, buf)
 }
 
 /// Render a fixed-height tab strip and return the visible tab hit targets.

@@ -20,6 +20,8 @@ use itertools::Either;
 #[derive(Debug, Default)]
 pub(crate) struct CommandOutput {
     pub(crate) exit_code: i32,
+    /// No exit status was observed when the request ended.
+    pub(crate) unfinished_label: Option<&'static str>,
     /// The finalized, interleaved stderr and stdout that replaces any streamed preview.
     aggregated_output: String,
     /// The live preview while command-output deltas are still arriving.
@@ -32,6 +34,7 @@ impl CommandOutput {
             exit_code,
             aggregated_output,
             live_output: None,
+            unfinished_label: None,
         }
     }
 
@@ -174,9 +177,9 @@ impl ExecCell {
                     .unwrap_or_else(|| Duration::from_millis(0));
                 call.start_time = None;
                 call.duration = Some(elapsed);
-                call.output
-                    .get_or_insert_with(CommandOutput::default)
-                    .exit_code = 1;
+                let output = call.output.get_or_insert_with(CommandOutput::default);
+                output.exit_code = 1;
+                output.unfinished_label = Some("Interrupted");
             }
         }
     }

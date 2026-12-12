@@ -172,31 +172,29 @@ test("a GPU startup failure reaches the caller instead of hanging", async t => {
   }
 });
 
-test("local read aloud status reports a failed GPU startup and recovers", async t => {
+test("passive read aloud status never starts the GPU; Play reports a startup failure and lets the user retry", async t => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-kokoro-status-"));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   let attempts = 0;
-  const kokoro = {
-    available: () => true,
-    voices: async () => {
-      if (++attempts === 1) throw new Error("Read aloud needs a working GPU.");
-      return ["af_heart"];
-    },
-    speak: async () => Buffer.from("wav"),
-  };
   const readAloud = createReadAloudProvider({
     home,
-    kokoro,
-    provider: async () => {
-      throw new Error("Unexpected API provider");
+    kokoro: {
+      available: () => true,
+      voices: async () => { throw Error("Passive status must not load a model to list voices"); },
+      speak: async () => {
+        if (++attempts === 1) throw Error("Read aloud needs a working GPU.");
+        return Buffer.from("wav");
+      },
     },
+    provider: async () => { throw Error("Unexpected API provider"); },
   });
-  const unavailable = await readAloud.status();
-  assert.equal(unavailable.available, false);
-  assert.ok("reason" in unavailable);
-  assert.match(unavailable.reason ?? "", /GPU/);
-  const recovered = await readAloud.status();
-  assert.equal(recovered.available, true);
+  assert.equal((await readAloud.status()).available, true);
+  assert.equal(attempts, 0);
+  await assert.rejects(readAloud.speak({ text: "First request" }), /working GPU/);
+  assert.equal((await readAloud.status()).available, true, "Play remains available for an explicit retry");
+  assert.equal(attempts, 1, "a status refresh cannot retry in the background");
+  assert.equal((await readAloud.speak({ text: "Retry" })).audio.toString(), "wav");
+  assert.equal(attempts, 2);
 });
 
 test("a broken worker pipe rejects speech without an uncaught error", async t => {

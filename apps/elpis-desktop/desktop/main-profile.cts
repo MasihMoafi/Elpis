@@ -4,6 +4,10 @@ const path: typeof import("node:path") = require("node:path");
 const { openThreadArgument }: typeof import("./open-thread.cts") = require("./open-thread.cts");
 const { enableWaylandIme }: typeof import("./wayland-ime.cts") = require("./wayland-ime.cts");
 
+function allowHiddenBrowserInputImpl(commandLine: { appendSwitch: (name: string) => void }) {
+  commandLine.appendSwitch("allow-pre-commit-input");
+}
+
 function configureMainProfileImpl({
   app,
   argv = process.argv,
@@ -34,6 +38,7 @@ function configureMainProfileImpl({
   // and accounts live in its own home and its own runtime, never in Elpis's ~/.elpis-next. Love Spot inside Elpis is unchanged.
   if (loveSpotApp) useLoveSpotHome(env);
   enableWaylandIme(app.commandLine, env);
+  allowHiddenBrowserInputImpl(app.commandLine);
   // Wayland gives apps global shortcuts only through the desktop portal; Claude's app turns on Chromium's portal support the same way.
   app.commandLine.appendSwitch(
     "enable-features",
@@ -73,6 +78,11 @@ function useLoveSpotHome(env: NodeJS.ProcessEnv) {
   return env.ELPIS_HOME;
 }
 
+export declare const allowHiddenBrowserInput: typeof allowHiddenBrowserInputImpl;
 export declare const configureMainProfile: typeof configureMainProfileImpl;
 export declare const loveSpotHome: typeof useLoveSpotHome;
-module.exports = { configureMainProfile: configureMainProfileImpl, loveSpotHome: useLoveSpotHome };
+module.exports = {
+  allowHiddenBrowserInput: allowHiddenBrowserInputImpl,
+  configureMainProfile: configureMainProfileImpl,
+  loveSpotHome: useLoveSpotHome,
+};

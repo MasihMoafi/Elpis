@@ -61,7 +61,7 @@ test("a destroyed sign-in popup closes safely after Electron detaches its webCon
   await new Promise<void>(resolve => setImmediate(resolve));
 });
 
-function identityFixture(requireBlank = false, initialFailure?: Error, parkingHost?: () => unknown) {
+function identityFixture(requireBlank = false, initialFailure?: Error) {
   let release!: () => void;
   let blankLoaded = false;
   const identity = new Promise<void>(resolve => {
@@ -78,9 +78,18 @@ function identityFixture(requireBlank = false, initialFailure?: Error, parkingHo
           : identity
         : Promise.resolve(),
   });
+  const image = {
+    isEmpty: () => false,
+    getSize: () => ({ width: 1320, height: 900 }),
+    resize() {
+      return this;
+    },
+    toJPEG: () => Buffer.from("jpeg"),
+  };
   const wc = Object.assign(new EventEmitter(), {
     debugger: debuggerApi,
     setWindowOpenHandler() {},
+    executeJavaScript: async () => true,
     navigationHistory: {
       canGoBack: () => false,
       canGoForward: () => false,
@@ -108,10 +117,27 @@ function identityFixture(requireBlank = false, initialFailure?: Error, parkingHo
   class View {
     webContents = wc;
     visible = false;
+    bounds = { x: 0, y: 0, width: 0, height: 0 };
+    boundsHistory: typeof this.bounds[] = [];
+    constructor() {
+      wc.capturePage = async () => {
+        if (!this.visible) throw Error("Current display surface not available for capture");
+        return image;
+      };
+    }
     setVisible(value: boolean) {
       this.visible = value;
     }
-    setBounds() {}
+    getVisible() {
+      return this.visible;
+    }
+    setBounds(value: typeof this.bounds) {
+      this.bounds = { ...value };
+      this.boundsHistory.push({ ...value });
+    }
+    getBounds() {
+      return { ...this.bounds };
+    }
   }
   const origin = "http://127.0.0.1:4000";
   const root = Object.assign(new EventEmitter(), {
@@ -150,7 +176,6 @@ function identityFixture(requireBlank = false, initialFailure?: Error, parkingHo
     WebContentsView: View,
     session,
     origin,
-    parkingHost,
     ipcMain: {
       handle: (name: string, handler: (event: unknown, input: unknown) => Promise<unknown>) =>
         handlers.set(name, handler),
@@ -437,29 +462,35 @@ test("external-url opens Claude and OpenAI sign-in URLs and refuses unrelated UR
   browser.dispose();
 });
 
-test("a hidden agent tab parks in the live invisible host instead of losing its surface", async () => {
-  const parkedChildren = new Set<object>();
-  const parking = Object.assign(new EventEmitter(), {
-    getContentBounds: () => ({ width: 1320, height: 900 }),
-    contentView: {
-      addChildView(view: object) {
-        parkedChildren.add(view);
-      },
-      removeChildView(view: object) {
-        parkedChildren.delete(view);
-      },
-    },
-    isDestroyed: () => false,
-  });
-  const { browser, children, release } = identityFixture(false, undefined, () => parking);
+test("an agent screenshot wakes a hidden tab inside its own window, then hides it again", async () => {
+  const { browser, children, release } = identityFixture();
   try {
-    browser.open("https://example.com/", { agent: true });
-    assert.equal(children.size, 0, "the hidden agent view leaves the visible window");
-    assert.equal(parkedChildren.size, 1, "the hidden agent view stays attached to a live surface");
+    const id = browser.open("https://example.com/", { agent: true });
+    const view = [...children][0] as {
+      visible: boolean;
+      bounds: { x: number; y: number; width: number; height: number };
+      boundsHistory: { x: number; y: number; width: number; height: number }[];
+    };
+    assert.equal(children.size, 1, "the hidden agent view never leaves the session window");
+    assert.equal(view.visible, false);
+    release();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const result = (await browser.agent.call("browser_screenshot", { tabId: id })) as {
+      content?: { data?: string }[];
+      error?: string;
+    };
+    assert.ok(result.content?.[0]?.data, result.error);
+    assert.equal(view.visible, false, "the wake is only for the capture");
+    assert.deepEqual(view.bounds, { x: 0, y: 0, width: 1320, height: 900 });
+    assert.ok(
+      view.boundsHistory.some(
+        bounds => bounds.x === 1319 && bounds.y === 899 && bounds.width === 1320 && bounds.height === 900,
+      ),
+      "the live surface touches only the session window's bottom-right pixel",
+    );
   } finally {
     release();
     await new Promise<void>(resolve => setImmediate(resolve));
     browser.dispose();
   }
-  assert.equal(parkedChildren.size, 0);
 });

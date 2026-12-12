@@ -109,7 +109,7 @@ impl ChatWidget {
             .filter(|view_id| self.bottom_pane.has_view(view_id))
         {
             self.bottom_pane
-                .replace_selection_view_if_present(view_id, params);
+                .replace_model_picker_if_present(view_id, params);
         } else {
             self.bottom_pane.show_selection_view(params);
         }

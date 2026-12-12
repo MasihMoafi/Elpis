@@ -202,11 +202,14 @@ async fn older_page_loading_uses_the_status_row_without_moving_content_or_cursor
     attach_thread(&mut app, ThreadId::new());
     app.local_settings.tui.animations = false;
     app.chat_widget.apply_external_edit("draft".to_string());
-    app.transcript_cells = vec![Arc::new(crate::history_cell::PlainHistoryCell::new(
-        (1..=40)
-            .map(|row| format!("Transcript row {row:02}").into())
-            .collect(),
-    ))];
+    app.transcript_cells = vec![
+        user_cell("Show me the numbered rows."),
+        Arc::new(crate::history_cell::PlainHistoryCell::new(
+            (1..=40)
+                .map(|row| format!("Transcript row {row:02}").into())
+                .collect(),
+        )),
+    ];
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_owned_screen(/*owned*/ true)?;
     let mut snapshots = Vec::new();
@@ -1785,5 +1788,80 @@ async fn inline_ctrl_c_copies_keyboard_selection_without_changing_draft() -> Res
         Ok(crate::clipboard_copy::CopyStatus::Confirmed)
     }));
     assert_eq!(app.chat_widget.composer_text_with_pending(), "copy me");
+    Ok(())
+}
+
+#[tokio::test]
+async fn smart_prune_report_closes_to_draft_with_escape_or_mouse() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    attach_thread(&mut app, ThreadId::new());
+    app.chat_widget
+        .apply_external_edit("unfinished prompt".into());
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    for close_with_mouse in [false, true] {
+        let mut pager = Overlay::transcript_pager(
+            vec![user_cell("Saved tool output")],
+            app.keymap.pager.clone(),
+            false,
+            1.0,
+        );
+        pager.show_collapsible_record(Vec::new());
+        tui.enter_alt_screen()?;
+        app.overlay = Some(Overlay::PruneReport(pager));
+        app.handle_tui_event(&mut tui, &mut server, TuiEvent::Draw)
+            .await?;
+        let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+        let screen = buffer_text(buffer);
+        assert!(screen.contains("Close [esc]"));
+        assert!(!screen.contains("browse prompts"));
+        if close_with_mouse {
+            let x = (0..buffer.area.width)
+                .find(|&x| buffer[(x, 0)].symbol() == "C")
+                .unwrap();
+            for kind in [Down(Left), Up(Left)] {
+                let mouse = MouseEvent {
+                    column: x,
+                    row: 0,
+                    kind,
+                    modifiers: KeyModifiers::NONE,
+                };
+                app.handle_tui_event(&mut tui, &mut server, TuiEvent::Mouse(mouse))
+                    .await?;
+            }
+        } else {
+            app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::Esc.into()))
+                .await?;
+        }
+        assert!(app.overlay.is_none());
+        assert!(!app.backtrack.overlay_preview_active);
+        assert_eq!(
+            app.chat_widget.composer_text_with_pending(),
+            "unfinished prompt"
+        );
+    }
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn diff_result_closes_with_escape_and_the_existing_pager_key() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    for key in [KeyCode::Esc, KeyCode::Char('q')] {
+        let cwd = app.chat_widget.config_ref().cwd.to_path_buf();
+        app.handle_event(
+            &mut tui,
+            &mut server,
+            AppEvent::DiffResult(cwd, "+example".into()),
+        )
+        .await?;
+        assert!(matches!(app.overlay, Some(Overlay::Static(_))));
+        app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(key.into()))
+            .await?;
+        assert!(app.overlay.is_none());
+    }
+    server.shutdown().await?;
     Ok(())
 }
