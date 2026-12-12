@@ -1,6 +1,6 @@
 //! Elpis: single-slot history reconciliation.
 //!
-//! Each test reads model-visible history after the update. A withdrawal removes old
+//! Each test reads model-visible history after the update. A Ledger exclusion removes old
 //! instructions. Adding context preserves the earlier prefix.
 
 use super::*;
@@ -78,12 +78,28 @@ fn raw_history(history: &ContextManager) -> Vec<ResponseItem> {
     history.raw_items().cloned().collect()
 }
 
+fn filtered_instructions(remaining: Option<&str>) -> WorldState {
+    let mut state = agents_md_world_state(remaining);
+    state.ledger_filtered_instructions = true;
+    state
+}
+
+#[test]
+fn ordinary_instruction_refresh_preserves_the_prefix() {
+    let mut history = ContextManager::new();
+    apply_world_state(&mut history, &agents_md_world_state(Some("old rule")));
+    let before = raw_history(&history);
+    apply_world_state(&mut history, &agents_md_world_state(Some("new rule")));
+    assert_eq!(&raw_history(&history)[..before.len()], &before[..]);
+    assert_eq!(instruction_copies(&history), 2);
+}
+
 #[test]
 fn withdrawing_instructions_removes_the_old_rule() {
     let mut history = ContextManager::new();
     apply_world_state(&mut history, &agents_md_world_state(Some("project rule")));
     let version = history.history_version();
-    apply_world_state(&mut history, &agents_md_world_state(/*instructions*/ None));
+    apply_world_state(&mut history, &filtered_instructions(/*remaining*/ None));
     assert_eq!(instruction_copies(&history), 0);
     assert!(history.history_version() > version);
 
@@ -100,10 +116,10 @@ fn withdrawing_instructions_removes_the_old_rule() {
 }
 
 #[test]
-fn changed_instructions_replace_the_old_rule() {
+fn filtering_instructions_removes_the_old_rule() {
     let mut history = ContextManager::new();
     apply_world_state(&mut history, &agents_md_world_state(Some("old rule")));
-    apply_world_state(&mut history, &agents_md_world_state(Some("new rule")));
+    apply_world_state(&mut history, &filtered_instructions(Some("new rule")));
     assert_eq!(instruction_copies(&history), 1);
     assert!(history_texts(&history)[0].contains("new rule"));
 }
@@ -112,7 +128,7 @@ fn changed_instructions_replace_the_old_rule() {
 fn step_withdrawal_removes_instructions_and_persists_once() {
     let mut history = ContextManager::new();
     apply_world_state(&mut history, &agents_md_world_state(Some("project rule")));
-    let empty = agents_md_world_state(/*instructions*/ None);
+    let empty = filtered_instructions(/*remaining*/ None);
     let (snapshot, _, rollout_item) = history.render_step_world_state(&empty);
     assert_eq!(instruction_copies(&history), 0);
     assert!(rollout_item.is_some());
@@ -130,7 +146,7 @@ fn compaction_removes_every_single_slot_copy() {
     apply_world_state(&mut history, &agents_md_world_state(Some("old rule")));
     apply_world_state(&mut history, &agents_md_world_state(/*instructions*/ None));
     apply_world_state(&mut history, &agents_md_world_state(Some("new rule")));
-    assert_eq!(instruction_copies(&history), 1);
+    assert_eq!(instruction_copies(&history), 3);
     let mut items = Arc::new(
         std::iter::once(ResponseItemEnvelope::new(developer_msg(&["kept"])))
             .chain(history.raw_items().cloned().map(ResponseItemEnvelope::new))

@@ -42,7 +42,8 @@ impl WorldState {
                 let ContentItem::InputText { text } = part else {
                     continue;
                 };
-                if <AgentsMdState as WorldStateSection>::matches_retained_fragment(role, text)
+                if self.ledger_filtered_instructions
+                    && <AgentsMdState as WorldStateSection>::matches_retained_fragment(role, text)
                     && let Some((_, body)) = text.split_once("<INSTRUCTIONS>\n")
                     && let Some(rule) = body.strip_suffix("\n</INSTRUCTIONS>")
                     && !instructions.is_some_and(|current| current.contains(rule))

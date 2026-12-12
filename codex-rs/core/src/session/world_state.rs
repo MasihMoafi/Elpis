@@ -192,7 +192,18 @@ impl Session {
                 .as_ref()
                 .and_then(|instructions| instructions.end.as_deref()),
         ));
-        world_state.add_section(AgentsMdState::new(step_context.loaded_agents_md.as_deref()));
+        // The manager retains the complete discovery result. Only a Ledger filter
+        // removes files between discovery and the step. An ordinary edit or a
+        // host refreshing its own instructions should retain the cached prefix.
+        let admitted = step_context.loaded_agents_md.as_deref();
+        let admitted_files = admitted.map_or(0, |loaded| loaded.sources().count());
+        world_state.ledger_filtered_instructions = self
+            .services
+            .agents_md_manager
+            .get_loaded()
+            .await
+            .is_some_and(|loaded| loaded.sources().count() > admitted_files);
+        world_state.add_section(AgentsMdState::new(admitted));
         let exec_policy = self
             .services
             .exec_policy
