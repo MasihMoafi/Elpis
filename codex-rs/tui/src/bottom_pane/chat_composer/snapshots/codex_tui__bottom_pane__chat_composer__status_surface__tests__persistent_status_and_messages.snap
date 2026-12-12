@@ -57,3 +57,4 @@ expression: "states.join(\"\\n---\\n\")"
 › Continue the task
 
   MODEL · ~/project · Context 20% used               Plan mode
+  ⌥n to queue message

@@ -1,6 +1,6 @@
 ---
 source: tui/src/bottom_pane/mod.rs
-assertion_line: 3668
+assertion_line: 3787
 expression: "render_snapshot(&pane, area)"
 ---
 • Elpising (0s • esc to interrupt)                          
@@ -8,4 +8,4 @@ expression: "render_snapshot(&pane, area)"
                                                             
 › /for                                                      
                                                             
-                                         100% context left
+  ⌥n to queue message                    100% context left

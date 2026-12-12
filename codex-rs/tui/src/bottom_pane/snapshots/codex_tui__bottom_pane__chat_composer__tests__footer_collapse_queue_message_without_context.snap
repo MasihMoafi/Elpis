@@ -1,6 +1,6 @@
 ---
 source: tui/src/bottom_pane/chat_composer.rs
-assertion_line: 5212
+assertion_line: 5203
 expression: terminal.backend()
 ---
 "                                        "
@@ -11,4 +11,4 @@ expression: terminal.backend()
 "                                        "
 "                                        "
 "                                        "
-"                      98% context left  "
+"  ⌥n to queue message 98% context left  "

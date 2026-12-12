@@ -1,12 +1,12 @@
 ---
 source: tui/src/bottom_pane/footer.rs
-assertion_line: 1243
+assertion_line: 1246
 expression: terminal.backend()
 ---
 "  Keyboard shortcuts                                                            "
 "                                                                                "
 "  Compose                      Session                                          "
-"  /       Commands             tab   Send message                               "
+"  /       Commands             ⌥n    Send or queue                              "
 "  @       Mention files        ⇧tab  Permissions                                "
 "  !       Shell command        ⌥,    Less reasoning                             "
 "  ⇧enter  New line             ⌥.    More reasoning                             "

@@ -6,7 +6,7 @@ expression: terminal.backend()
 "  Keyboard shortcuts                                                            "
 "                                                                                "
 "  Compose                      Session                                          "
-"  /       Commands             tab    Send message                              "
+"  /       Commands             ⌥n     Send or queue                             "
 "  @       Mention files        ⇧tab   Permissions                               "
 "  !       Shell command        /plan  Toggle Plan mode                          "
 "  ⇧enter  New line             ⌥.     More reasoning                            "

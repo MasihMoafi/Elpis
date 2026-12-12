@@ -1,5 +1,6 @@
 ---
 source: tui/src/bottom_pane/footer.rs
+assertion_line: 1246
 expression: terminal.backend()
 ---
-"  tab to queue message                                       100% context left  "
+"  ⌥n to queue message                                        100% context left  "
