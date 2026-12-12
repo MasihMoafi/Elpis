@@ -88,8 +88,9 @@ try {
     displayServer.once('exit', code => { clearTimeout(timer); reject(Error(`Private display exited ${code}: ${displayLogs}`)); });
     const channel = displayServer.stdio[3]; assert.ok(channel); channel.on('data', chunk => { value += chunk; if (value.includes('\n')) { clearTimeout(timer); resolve(`:${value.trim()}`); } });
   });
-  desktop = await _electron.launch({ executablePath: path.resolve(appRoot, '../runtime/electron/electron'), args: [appRoot, '--disable-gpu', '--ozone-platform=x11', '--open-thread', first.id], cwd: appRoot,
+  const launch = (id: string) => _electron.launch({ executablePath: path.resolve(appRoot, '../runtime/electron/electron'), args: [appRoot, '--disable-gpu', '--ozone-platform=x11', '--open-thread', id], cwd: appRoot,
     env: { ...environment, DISPLAY: display, TMPDIR: root, ELPIS_DESKTOP_PROFILE: profile, ELPIS_NODE_BIN: process.execPath, ELPIS_APP_BRIDGE_SOCKET: engineSocket }, timeout: 30000 });
+  desktop = await launch(first.id);
   const activeDesktop = desktop; page = await desktop.firstWindow(); page.setDefaultTimeout(10000); const activePage = page;
   page.on('pageerror', error => pageErrors.push(error.message));
   await page.getByRole('textbox', { name: 'Message Elpis', exact: true }).waitFor();
@@ -231,6 +232,44 @@ try {
     await activeThread(second.id);
     assert.equal(await editor().inputValue(), draft);
     assert.equal(inferenceRequests, 0, 'document tools must not start a model request');
+    assert.deepEqual(pageErrors, []);
+  });
+  await check('a killed editor recovers the private draft without overwriting a newer disk revision or sending the draft', async () => {
+    const external = await fs.readFile(file, 'utf8');
+    assert.notEqual(external, draft);
+    await activePage.evaluate(async () => { await window.elpisDesktop?.storage?.flush?.(); });
+    const child = activeDesktop.process();
+    const exited = once(child, 'exit');
+    child.kill('SIGKILL');
+    await exited;
+    desktop = await launch(second.id);
+    const reopened = page = await desktop.firstWindow();
+    reopened.setDefaultTimeout(15000);
+    reopened.on('pageerror', error => pageErrors.push(error.message));
+    await reopened.getByRole('textbox', { name: 'Message Elpis', exact: true }).waitFor();
+    await reopened.locator('.startup-splash').waitFor({ state: 'detached' });
+    const intro = reopened.getByRole('button', { name: 'Not now', exact: true });
+    if (await intro.isVisible()) await intro.click();
+    const session = await until(async () => {
+      const current: Connection = JSON.parse(await fs.readFile(connectionFile, 'utf8'));
+      const token = Object.keys(current.scopes).find(key => current.scopes[key] === second.id);
+      if (token) return { socket: current.socketPath, token };
+    }, 'newly selected thread after restart');
+    const invoke = (name: string) =>
+      callBrowser(session.socket, name, { path: file }, session.token, second.id) as Promise<DocumentResult>;
+    const open = await invoke('document_open');
+    assert.equal(open.unsavedChanges, true);
+    const area = reopened.locator('.files-pane');
+    const input = area.locator('textarea.fe-text');
+    await area.getByRole('alert').filter({ hasText: /changed on disk/ }).waitFor();
+    assert.equal(await input.inputValue(), draft);
+    await input.press('Control+s');
+    assert.equal(await fs.readFile(file, 'utf8'), external);
+    assert.equal((await invoke('document_read')).content, external);
+    await area.getByRole('button', { name: 'Revert changes', exact: true }).click();
+    assert.equal(await input.inputValue(), external);
+    assert.equal((await invoke('document_read')).unsavedChanges, false);
+    assert.equal(inferenceRequests, 0);
     assert.deepEqual(pageErrors, []);
   });
 } catch (error) {

@@ -46,7 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool python3-pil pandoc xclip ripgrep
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool python3-pil python3-xlib pandoc xclip ripgrep
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/electron/install.js
           electron=$(node -p 'require("./node_modules/electron/package.json").version')
@@ -67,6 +67,10 @@ jobs:
         id: approval
         continue-on-error: true
         run: timeout 160s node tests/browser.runtime.mts "$RUNNER_TEMP/engine/codex" --only-approvals
+      - name: Browser pages and tool ownership across desktop restart
+        id: restart
+        continue-on-error: true
+        run: timeout 170s node tests/browser.runtime.mts "$RUNNER_TEMP/engine/codex" --only-sessions
       - name: Engine context and connector persistence
         id: ledger
         continue-on-error: true
@@ -74,4 +78,4 @@ jobs:
       - name: Require each journey to pass
         if: always()
         run: |
-          test "${{ steps.docs.outcome }} ${{ steps.browser.outcome }} ${{ steps.approval.outcome }} ${{ steps.ledger.outcome }}" = 'success success success success'
+          test "${{ steps.docs.outcome }} ${{ steps.browser.outcome }} ${{ steps.approval.outcome }} ${{ steps.restart.outcome }} ${{ steps.ledger.outcome }}" = 'success success success success success'
