@@ -91,21 +91,13 @@ export function FileSettings({ kind, label }: { kind: "instructions" | "memory";
   }
   const missing = saved?.version === "missing",
     text = draft?.content ?? saved?.content ?? "";
+  const status = pending === "load" ? "Loading…" : draft && !pending ? "Unsaved changes · draft preserved on this device." : notice;
   return (
     <SettingsGroup title={label}>
       <SettingRow
         stacked
         title={kind === "instructions" ? "AGENTS.md" : "memories/MEMORY.md"}
-        scope="this device"
-        description={
-          saved
-            ? missing
-              ? `${saved.path} · not created yet`
-              : saved.path
-            : pending === "load"
-              ? "Loading the engine’s file…"
-              : "File could not be loaded. Reload to try again."
-        }
+        description={saved && (missing ? `${saved.path} · not created yet` : saved.path)}
       >
         <div className="settings-field-stack">
           <Segmented
@@ -164,20 +156,7 @@ export function FileSettings({ kind, label }: { kind: "instructions" | "memory";
       </SettingRow>
       <SettingsActions
         feedback={
-          error ? (
-            <SettingsNotice tone="alert">{error}</SettingsNotice>
-          ) : (
-            <SettingsNotice>
-              {notice ||
-                (pending === "load"
-                  ? "Loading…"
-                  : pending === "save"
-                    ? "Saving…"
-                    : draft
-                      ? "Unsaved changes · draft preserved on this device."
-                      : "Saved on this device.")}
-            </SettingsNotice>
-          )
+          error ? <SettingsNotice tone="alert">{error}</SettingsNotice> : status && <SettingsNotice>{status}</SettingsNotice>
         }
       >
         <Button

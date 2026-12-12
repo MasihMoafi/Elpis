@@ -21,7 +21,8 @@ test('Personalization explains missing files without showing a successful save',
     assert.doesNotMatch(await missing.innerText(), /saved on this device/i, 'a missing file is not a saved file');
     assert.equal(await missing.getByRole('button', { name: 'Save Global instructions' }).isEnabled(), false);
     const panel = page.getByRole('tabpanel', { name: 'Personalization' });
-    await panel.getByText('Pruning model', { exact: true }).waitFor();
+    const instructions = panel.getByRole('region', { name: 'Custom instructions', exact: true });
+    await instructions.getByText('new chats', { exact: true }).waitFor();
     assert.equal((await panel.innerText()).match(/this device/gi)?.length, 1, 'state the location once');
     await captureReview(page, 'personalization-missing');
   } finally { await f.close(); }
