@@ -93,7 +93,6 @@ test("the next report says which checks moved, and two identical files are one s
     [
       { check: "A README", from: 1, to: 0 },
       { check: "Agent instructions are in Git", from: 0, to: 1 },
-      { check: "No exact copies of code or data", from: 1, to: 0 },
     ],
   );
   assert.match(report.previous ?? "", /^\d{4}-\d\d-\d\dT/);
@@ -102,7 +101,7 @@ test("the next report says which checks moved, and two identical files are one s
     [[["src/a.ts", "src/copy.ts"], "other"]],
   );
   const again = await codebaseReport(p.root, p.home);
-  assert.deepEqual(again.changed.length, 3, "a report that says the same keeps comparing with the one before the change");
+  assert.deepEqual(again.changed.length, 2, "a report that says the same keeps comparing with the one before the change");
 });
 
 test("a folder that is not a Git project is refused", async t => {
@@ -143,4 +142,34 @@ test("ignored paths and unmerged history survive a clean status", async t => {
   assert.equal(report.worktrees[0]?.[4], 0);
   assert.equal(report.git.checkouts[0]?.ignored, 1);
   assert.equal(report.git.checkouts[0]?.outside, 1);
+});
+
+test("only a matching desktop receipt reports executed checks", async t => {
+  const p = project();
+  t.after(p.done);
+  const commit = p.git("2026-07-01", "rev-parse", "HEAD").toString().trim();
+  const file = "apps/elpis-desktop/out/.elpis-ui-receipt.json";
+  const result = { name: "example", cases: ["a"], tests: 1, pass: 1, fail: 0, skipped: 0, cancelled: 0, todo: 0 };
+  const write = (revision: string, skipped: number) =>
+    p.write(file, JSON.stringify({ schemaVersion: 1, commit: revision, files: [{ ...result, skipped }] }));
+  write(commit, 0);
+  assert.deepEqual((await codebaseReport(p.root, p.home)).verification, { passed: 1, files: 1 });
+  write(commit, 1);
+  assert.equal((await codebaseReport(p.root, p.home)).verification, null);
+  write(commit.slice(0, 7), 0);
+  assert.equal((await codebaseReport(p.root, p.home)).verification, null);
+});
+
+test("long Python and very long functions stay visible and missing files cannot resolve them", async t => {
+  const p = project();
+  t.after(p.done);
+  p.write("a.py", "def main():\n" + "    example()\n".repeat(72));
+  p.write("b.ts", "function big() {\n" + "  example();\n".repeat(410) + "}\n");
+  p.git("2026-07-02", "add", "a.py", "b.ts");
+  const report = await codebaseReport(p.root, p.home);
+  assert.deepEqual(report.review.items.filter(i => i.kind === "Function lines").map(i => i.value), [73, 412]);
+  rmSync(join(p.root, "a.py"));
+  const partial = await codebaseReport(p.root, p.home);
+  assert.equal(partial.review.skipped, 1);
+  assert.equal(partial.review.resolved, null);
 });

@@ -245,6 +245,8 @@ export const productionFiles = [
   "lib/love-spot.ts",
   "bridge/memory-budget.mts",
   "scripts/mem-meter.py",
+  "scripts/renderer-evidence-validation.mts",
+  "scripts/renderer-evidence-types.mts",
   // Mother agent: the complete router closure, prompt assets and MIT notice.
   "bridge/router/LICENSE-dsh-superagent",
   "bridge/router/README.md",

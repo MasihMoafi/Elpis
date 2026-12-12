@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { codebaseReport, countTopLevelArgs, runLinters, workflowRunsOnPush, type LinterRunner } from "../bridge/codebase.mts";
+import { codebaseReport, countTopLevelArgs, workflowRunsOnPush } from "../bridge/codebase.mts";
 
 function initTempRepo(files: Record<string, string>) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "elpis-codebase-test-"));
@@ -29,12 +29,6 @@ function initTempRepo(files: Record<string, string>) {
   };
 }
 
-function qualityMap(report: Awaited<ReturnType<typeof codebaseReport>>) {
-  const pillar = report.pillars.find(([name]) => name === "Code quality");
-  assert.ok(pillar, "Code quality pillar should exist");
-  return new Map(pillar[1].map(([name, met, evidence]) => [name, { met, evidence }]));
-}
-
 test("Clean Code metrics pass on a clean repo and ignore test files", async () => {
   const repo = initTempRepo({
     "src/alpha-one.ts": "export function add(a: number, b: number) {\n  return a + b;\n}\n",
@@ -48,18 +42,14 @@ test("Clean Code metrics pass on a clean repo and ignore test files", async () =
   });
   try {
     const report = await codebaseReport(repo.dir, repo.home);
-    const checks = qualityMap(report);
-    assert.equal(checks.get("DRY: no duplicate 8-line code blocks")?.met, 1);
-    assert.equal(checks.get("Small functions (under 60 lines)")?.met, 1);
-    assert.equal(checks.get("Few function arguments (at most 4)")?.met, 1);
-    assert.equal(checks.get("No commented-out code")?.met, 1);
-    assert.equal(checks.get("Consistent file naming per folder")?.met, 1);
+    assert.deepEqual(report.review.items, []);
+    assert.equal(report.review.scanned, 2);
   } finally {
     repo.cleanup();
   }
 });
 
-test("Clean Code metrics flag duplicate blocks, long functions, too many args, commented code, and mixed naming", async () => {
+test("Clean Code metrics flag duplicate blocks, long functions, and too many args without scoring comments or naming", async () => {
   const dupBlock = [
     "  const stepOne = input.trim().toLowerCase();",
     "  const stepTwo = stepOne.replace(/\\s+/g, '-');",
@@ -86,38 +76,12 @@ test("Clean Code metrics flag duplicate blocks, long functions, too many args, c
   });
   try {
     const report = await codebaseReport(repo.dir, repo.home);
-    const checks = qualityMap(report);
-    assert.equal(checks.get("DRY: no duplicate 8-line code blocks")?.met, 0);
-    assert.equal(checks.get("Small functions (under 60 lines)")?.met, 0);
-    assert.match(checks.get("Small functions (under 60 lines)")?.evidence ?? "", /giant/);
-    assert.equal(checks.get("Few function arguments (at most 4)")?.met, 0);
-    assert.match(checks.get("Few function arguments (at most 4)")?.evidence ?? "", /wide/);
-    assert.equal(checks.get("No commented-out code")?.met, 0);
-    assert.equal(checks.get("Consistent file naming per folder")?.met, 0);
+    assert.deepEqual(report.review.items.map(item => item.kind).sort(), ["Arguments", "Function lines", "Repeated lines"]);
+    assert.ok(report.review.items.some(item => item.subject === "giant"));
+    assert.ok(report.review.items.some(item => item.subject === "wide"));
   } finally {
     repo.cleanup();
   }
-});
-
-test("runLinters reports pass, findings, and gracefully skips missing binaries", async () => {
-  const files = ["app.py", "ruff.toml", "biome.json", "src/index.ts"];
-  const passing: LinterRunner = async () => ({ ok: true, stdout: "", stderr: "" });
-  const passCheck = await runLinters("/tmp", files, passing);
-  assert.deepEqual(passCheck, ["Linters pass", 1, "ruff: clean, biome: clean"]);
-
-  const failing: LinterRunner = async cmd =>
-    cmd === "ruff"
-      ? { ok: false, stdout: "app.py:1:1: F401 unused\napp.py:2:1: E501 long\n", stderr: "" }
-      : { ok: true, stdout: "", stderr: "" };
-  const failCheck = await runLinters("/tmp", files, failing);
-  assert.deepEqual(failCheck, ["Linters pass", 0, "ruff: 2 issues; biome: clean"]);
-
-  const missing: LinterRunner = async () => {
-    const err = new Error("not found") as NodeJS.ErrnoException;
-    err.code = "ENOENT";
-    throw err;
-  };
-  assert.equal(await runLinters("/tmp", files, missing), null);
 });
 
 test("Clean Code ignores English prose comments and single destructured options objects", async () => {
@@ -146,12 +110,7 @@ test("Clean Code ignores English prose comments and single destructured options 
   });
   try {
     const report = await codebaseReport(repo.dir, repo.home);
-    const checks = qualityMap(report);
-    const argsCheck = checks.get("Few function arguments (at most 4)");
-    assert.equal(argsCheck?.met, 0);
-    assert.match(argsCheck?.evidence ?? "", /tooWide/);
-    assert.doesNotMatch(argsCheck?.evidence ?? "", /configure/);
-    assert.equal(checks.get("No commented-out code")?.evidence, "2 commented-out code lines found");
+    assert.deepEqual(report.review.items.map(item => item.subject), ["tooWide"]);
   } finally {
     repo.cleanup();
   }
@@ -185,7 +144,7 @@ test("push test evidence requires the test command and push trigger in one workf
   try {
     const report = await codebaseReport(repo.dir, repo.home);
     const testing = report.pillars.find(([name]) => name === "Testing");
-    const check = testing?.[1].find(([name]) => name === "Tests run on every push");
+    const check = testing?.[1].find(([name]) => name === "A push workflow mentions a test command");
     assert.equal(check?.[1], 1);
     assert.equal(check?.[2], ".github/workflows/push-tests.yml");
   } finally {
@@ -202,67 +161,9 @@ test("a test command in another non-push workflow does not count as push coverag
   try {
     const report = await codebaseReport(repo.dir, repo.home);
     const testing = report.pillars.find(([name]) => name === "Testing");
-    const check = testing?.[1].find(([name]) => name === "Tests run on every push");
+    const check = testing?.[1].find(([name]) => name === "A push workflow mentions a test command");
     assert.equal(check?.[1], 0);
-    assert.equal(check?.[2], "no push-triggered workflow runs a test command");
-  } finally {
-    repo.cleanup();
-  }
-});
-
-test("runLinters resolves a package-local eslint binary and runs in the package folder", async () => {
-  const repo = initTempRepo({
-    "apps/web/package.json": JSON.stringify({ name: "web" }),
-    "apps/web/eslint.config.mjs": "export default [];\n",
-    "apps/web/src/index.ts": "export const x = 1;\n",
-    "apps/web/node_modules/.bin/eslint": "#!/bin/sh\n",
-  });
-  try {
-    const files = ["apps/web/package.json", "apps/web/eslint.config.mjs", "apps/web/src/index.ts"];
-    const calls: { cmd: string; cwd: string }[] = [];
-    const recording: LinterRunner = async (cmd, _args, cwd) => {
-      calls.push({ cmd, cwd });
-      return { ok: true, stdout: "", stderr: "" };
-    };
-    const check = await runLinters(repo.dir, files, recording);
-    assert.deepEqual(check, ["Linters pass", 1, "eslint: clean"]);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0]!.cmd, path.join(repo.dir, "apps/web/node_modules/.bin/eslint"));
-    assert.equal(calls[0]!.cwd, path.join(repo.dir, "apps/web"));
-  } finally {
-    repo.cleanup();
-  }
-});
-
-test("runLinters walks up to a root eslint binary and falls back to PATH when absent", async () => {
-  const repo = initTempRepo({
-    "package.json": JSON.stringify({ name: "root" }),
-    "node_modules/.bin/eslint": "#!/bin/sh\n",
-    "apps/web/eslint.config.mjs": "export default [];\n",
-  });
-  try {
-    const files = ["package.json", "apps/web/eslint.config.mjs"];
-    const calls: { cmd: string; cwd: string }[] = [];
-    const recording: LinterRunner = async (cmd, _args, cwd) => {
-      calls.push({ cmd, cwd });
-      return { ok: true, stdout: "", stderr: "" };
-    };
-    await runLinters(repo.dir, files, recording);
-    assert.equal(calls[0]!.cmd, path.join(repo.dir, "node_modules/.bin/eslint"));
-    assert.equal(calls[0]!.cwd, path.join(repo.dir, "apps/web"));
-
-    const bare: string[] = [];
-    const bareRunner: LinterRunner = async cmd => {
-      bare.push(cmd);
-      return { ok: true, stdout: "", stderr: "" };
-    };
-    const absent = initTempRepo({ "apps/web/eslint.config.mjs": "export default [];\n" });
-    try {
-      await runLinters(absent.dir, ["apps/web/eslint.config.mjs"], bareRunner);
-      assert.deepEqual(bare, ["eslint"]);
-    } finally {
-      absent.cleanup();
-    }
+    assert.equal(check?.[2], "no push workflow mentions a test command");
   } finally {
     repo.cleanup();
   }
