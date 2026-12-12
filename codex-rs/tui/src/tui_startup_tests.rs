@@ -348,7 +348,7 @@ async fn startup_typeahead_pty_child() {
     );
     std::fs::write(signals.join("boundary-ready"), []).expect("signal paste-boundary readiness");
     wait_for_file(&signals.join("boundary-queued")).expect("wait for the paste boundary");
-    wait_for_terminal_input();
+    wait_for_terminal_input().expect("check queued terminal input");
     assert!(
         !crossterm::event::poll(Duration::ZERO).expect("poll a completed paste with unread input")
     );
@@ -358,7 +358,7 @@ async fn startup_typeahead_pty_child() {
     );
     std::fs::write(signals.join("boundary-consumed"), []).expect("signal completed paste boundary");
     wait_for_file(&signals.join("boundary-action-queued")).expect("wait for the unread action");
-    wait_for_terminal_input();
+    wait_for_terminal_input().expect("check queued terminal input");
     tui.discard_pending_input_before_interactive_screen()
         .expect("discard actionable unread input after the paste boundary");
     assert!(
@@ -397,12 +397,13 @@ async fn startup_typeahead_pty_child() {
 
 // The marker file only confirms the master write. Wait for the slave to see
 // the bytes before testing a zero-time poll, without consuming any input.
-fn wait_for_terminal_input() {
+fn wait_for_terminal_input() -> std::io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(/*secs*/ 1);
-    while !super::terminal_input_is_readable().expect("check queued terminal input") {
+    while !super::terminal_input_is_readable()? {
         assert!(Instant::now() < deadline, "terminal input never arrived");
         std::thread::sleep(Duration::from_millis(/*millis*/ 1));
     }
+    Ok(())
 }
 
 fn wait_for_file(path: &Path) -> Result<(), String> {
