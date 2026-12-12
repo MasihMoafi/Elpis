@@ -168,6 +168,7 @@ export function ModelPicker({
   model,
   choiceId,
   defaultModel,
+  placeholder = "Choose model",
   disabled,
   allowCustom = true,
   onChange,
@@ -179,6 +180,7 @@ export function ModelPicker({
   model: string;
   choiceId: string;
   defaultModel?: string | null;
+  placeholder?: string;
   disabled: boolean;
   allowCustom?: boolean;
   onChange: (choice: { model: string; choiceId: string }) => void;
@@ -327,7 +329,7 @@ export function ModelPicker({
         className="model-picker-trigger model-select"
       >
         {currentModel && <Logo model={currentModel} name={currentLabel} />}
-        <span className="model-trigger-label">{currentModel ? currentLabel : "Choose model"}</span>
+        <span className="model-trigger-label">{currentModel ? currentLabel : placeholder}</span>
         {currentProvider && <span className="model-trigger-provider">{currentProvider}</span>}
         <ChevronDown size={16} />
       </ComboboxTrigger>
