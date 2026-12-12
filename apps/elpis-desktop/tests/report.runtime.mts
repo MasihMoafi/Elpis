@@ -48,9 +48,10 @@ async function open(page: Page, id:string) {
   return frame;
 }
 async function reports(page:Page, frame: FrameLocator) {
+  const small=(page.viewportSize()?.width ?? 1100)<900;
   for(const name of ['Code','Churn','Docs','Worktrees','Code review','Readiness','Duplicates','Outcomes']){
     await click(frame,name);
-    await shot(page,'section-'+name);
+    await shot(page,(small?'compact-':'section-')+name);
     const layout=await frame.getByRole('heading',{level:1}).evaluate(el=>{
       const r=el.getBoundingClientRect();
       return {width:innerWidth,height:innerHeight,x:r.x,top:r.top,bottom:r.bottom,visible:document.elementFromPoint(r.x+2,r.y+2)===el};
@@ -146,10 +147,21 @@ test('report and board in the packaged window',async t=>{
       console.log('Report edges',width,nav?.x,h?.x,table?.x);
       assert.ok(h && nav && table && Math.abs(h.x-nav.x)<1.5 && Math.abs(h.x-table.x)<1.5);
     }
+    await reports(live.page,fresh);
     await click(fresh,'Worktrees');await shot(live.page,'worktrees-narrow');
     await click(fresh,'Outcomes');await click(fresh,'Record outcome');await shot(live.page,'narrow-editor');
     await click(fresh,'Clear outcome');await click(fresh,'Cancel');await click(fresh,'Back to comparison');
     await fresh.getByText('20 min per success (1/2)').waitFor();
+    await click(fresh,'Record outcome');
+    await click(fresh,'Clear outcome'); await click(fresh,'Remove outcome');
+    await fresh.getByText('Outcome cleared').waitFor();
+    await shot(live.page,'cleared');
+    await live.page.reload();
+    const restored=await open(live.page,id);
+    await click(restored,'Outcomes');
+    await restored.getByRole('button',{name:/Improve startup/}).waitFor();
+    assert.equal(await restored.getByRole('button',{name:/Improve menu/}).count(),0);
+    await restored.getByText('12 min per success (1/1)').waitFor();
   });
   await t.test('board actions work at each size',async()=>board(live.page));
   assert.equal(git('status','--porcelain'),'');

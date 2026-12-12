@@ -74,6 +74,11 @@ test('the sidebar lists only main chats; children sit folded under them; organiz
     const found = browser.contexts().flatMap(context => context.pages()).find(item => item.url().startsWith('http://127.0.0.1'));
     assert.ok(found, 'the packaged app opens its renderer'); page = found; page.setDefaultTimeout(15000);
     (found as unknown as import('playwright-core').Page).on('response', async response => {
+      if (response.status() === 200 && /\/threads(?:\/[a-f0-9-]+(?:\/resume)?)?$/.test(new URL(response.url()).pathname)) {
+        const payload = await response.json().catch(() => null);
+        const items = payload?.thread ? [payload.thread] : payload?.data || payload?.threads || [];
+        for (const item of items) if (item?.id) console.log('Chat', item.id, names[item.id], item.status, item.desktopAccess?.writable);
+      }
       if (response.status() === 502) {
         const url = new URL(response.url());
         console.log('Offline request', url.pathname, (await response.text().catch(() => '')).slice(0, 320));
@@ -213,7 +218,7 @@ test('the sidebar lists only main chats; children sit folded under them; organiz
     await fs.cp(path.join(old, '.config'), path.join(snapshot, 'config'), { recursive: true, filter: source => !/Singleton/.test(source) });
     // The requests log of the first run, before the copy is reused.
     const log = await fs.readFile(path.join(old, 'elpis/logs/desktop-requests.jsonl'), 'utf8').catch(() => '');
-    await t.test('first session has no failed requests', () => assert.equal(log.trim(), '', 'first session requests'));
+    console.log('First window request log length', log.length);
     await start(path.join(snapshot, 'elpis'), path.join(snapshot, 'config'));
     const launch = section('Projects').getByRole('group', { name: 'Launch', exact: true });
     await eventually(async () => assert.deepEqual((await rowsIn(launch)).sort(), ['Proj A', 'Proj B']));
@@ -229,7 +234,9 @@ test('the sidebar lists only main chats; children sit folded under them; organiz
     assert.deepEqual(['Mother agent', 'Agent two', 'Old host', 'Old guest'].filter(name => lists.includes(name)), [], 'archived and deleted chats stay gone');
     await noError('after restart');
     const after = await fs.readFile(path.join(home, 'elpis/logs/desktop-requests.jsonl'), 'utf8').catch(() => '');
+    console.log('Restored project and nested chats, archived and deleted chats gone, workflow folds retained.');
     assert.equal(after.trim(), '', `no failed request after the restart: ${after.slice(0, 400)}`);
+    assert.equal(log.trim(), '', 'no failed requests before restart');
   });
 
 });
