@@ -1,0 +1,17 @@
+name: Sync Arch recipe
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  workflow_run:
+    workflows: ['Elpis desktop packages']
+    types: [completed]
+    branches-ignore: [main, "work/**"]
+  push:
+    branches: ['work/public-release-sync-*']
+    paths: ['.github/workflows/arch-sync.yml']
+permissions:
+  contents: write
+jobs:
+  sync:
+    uses: MasihMoafi/pin/.github/workflows/arch-sync.yml@ef4181d6f35b478a4cea2491fdbbd7c9389ca3a8
