@@ -75,3 +75,9 @@ jobs:
       - name: Organize conversations
         if: always()
         run: timeout -k 6s 200s node --test --test-force-exit --test-reporter=spec tests/sidebar-organize.runtime.mts
+      - name: Surface journeys
+        if: always()
+        env:
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+        run: |
+          timeout -k 5s 330s node --test --test-concurrency=3 --test-reporter=spec tests/{automations,customize,experiment-lab,terminal,files-pane,attachments-ui,browser-panel,canvas-controls,sessions-map,sidebar-move,chat-horizontal-overflow,settings-row-layout,side-panel-fit,provider-settings,context-files,archived-bulk,chat-files,context-menu,sidebar-resize}.test.cts
