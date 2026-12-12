@@ -503,8 +503,10 @@ impl ContextManager {
             .render_history_diff_with_ids(previous, items.iter().map(|envelope| &envelope.item));
         if previous.is_some() && world_state.vacate_withdrawn_sources(items, &snapshot) {
             *history_version = history_version.saturating_add(1);
-            let (snapshot, updates, _) = world_state
-                .render_history_diff_with_ids(previous, items.iter().map(|envelope| &envelope.item));
+            let (snapshot, updates, _) = world_state.render_history_diff_with_ids(
+                previous,
+                items.iter().map(|envelope| &envelope.item),
+            );
             return (snapshot, updates);
         }
         if previous.is_none() && world_state.vacate_single_slot_fragments(items, &refilled) {
