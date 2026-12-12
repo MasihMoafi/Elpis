@@ -1,24 +1,37 @@
 @import "../../../components/settings/settings.css";
 
-.codebase { height:100dvh; display:flex; flex-direction:column; container-type:inline-size; }
-.codebase nav {
+.codebase {
+  --report-gutter:16px;
+  height:100dvh;
+  display:flex;
+  flex-direction:column;
+  container-type:inline-size;
+}
+.codebase nav, .codebase main {
+  overflow:auto;
+  scrollbar-gutter:stable;
+}
+.codebase main { min-height:0; flex:1; }
+.codebase nav { flex:none; border-bottom:1px solid var(--hairline); }
+.codebase nav > div, .report-body {
+  width:min(100%, calc(var(--page-content-width) + 2 * var(--report-gutter)));
+  margin-inline:auto;
+  padding-inline:var(--report-gutter);
+}
+.codebase nav > div {
   display:flex;
   flex-wrap:wrap;
   align-items:center;
   gap:4px;
-  padding:8px 16px;
-  border-bottom:1px solid var(--hairline);
+  padding-block:8px;
 }
 .codebase nav button { color:var(--muted-foreground); }
 .codebase nav [aria-current] { color:var(--foreground); background:var(--selected); box-shadow:inset 0 -2px var(--primary); }
-.codebase main { min-height:0; flex:1; overflow:auto; scrollbar-gutter:stable; }
 .report-body {
   display:grid;
   grid-template-columns:minmax(0, 1fr);
   gap:var(--page-head-gap);
-  width:min(100%, calc(var(--page-content-width) + 32px));
-  margin-inline:auto;
-  padding:var(--page-section-gap) 16px;
+  padding-block:var(--page-section-gap) 16px;
   overflow-wrap:anywhere;
   container-type:inline-size;
 }
@@ -36,8 +49,8 @@
 .report-table td:first-child { font-weight:500; }
 .report-table tr:hover td { background:var(--hover); }
 .report-table:has(th:nth-child(5)) :is(td,th) { padding:8px; }
-.report-table[aria-label="Outcomes by period"] { table-layout:fixed; }
-.report-table[aria-label="Outcomes by period"] th:first-child { width:24%; }
+.report-table[data-comparison] { table-layout:fixed; }
+.report-table[data-comparison] th:first-child { width:24%; }
 .report-table td:has(.report-bar) { width:40%; }
 .report-table:has(th:nth-child(5)) td:has(.report-bar) { width:21%; }
 .report-table:has(th:nth-child(7)) td:has(.report-bar) { width:15%; }
@@ -69,8 +82,11 @@
 .outcome-row > span:last-child { color:var(--muted-foreground); flex:none; text-transform:capitalize; }
 .outcome-list { width:min(var(--anchor-width),var(--available-width)); }
 .outcome-list [role="option"] > span { min-width:0; white-space:normal; overflow-wrap:anywhere; }
+@media (max-height: 36rem) {
+  .report-body { gap:16px; padding-block:16px; }
+}
 @container (max-width: 38rem) {
-  .report-table:not([aria-label="Outcomes by period"]):has(th:nth-child(4)) {
+  .report-table:not([data-comparison]):has(th:nth-child(4)) {
     display:block;
     thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
     tbody { display:grid; }
@@ -80,7 +96,6 @@
   }
   .report-table th, .report-table td { padding:8px; }
   .codebase .outcome-row { flex-wrap:wrap; }
-  .report-body { padding-block:16px; gap:16px; }
-  .codebase nav { gap:2px; padding:4px 8px; }
+  .codebase nav > div { gap:2px; padding-block:4px; }
   .codebase nav button { padding-inline:8px; }
 }

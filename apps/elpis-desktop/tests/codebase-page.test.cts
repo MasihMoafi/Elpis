@@ -3,6 +3,7 @@
 // 13 Nov: "it says no git and I couldn't find any git projects which is odd! ... bottons too close to each other".
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { assertReachable } = require('./ui-fit.cts');
 const { fixture } = require('./parity-fixture.cts');
 
 const report = (name: string) => ({
@@ -63,9 +64,9 @@ test('Observability shows the project of the chosen chat: code, churn for chosen
     const { page } = f;
     await openCodebase(page);
     const frame = page.frameLocator('iframe[title="Codebase"]');
-    await heading(page, 'demo holds 5,100 lines of code and data; 82% is in src').waitFor();
+    await heading(page, 'demo holds 5,100 lines of code and data · 82% is in src').waitFor();
     await frame.getByRole('button', { name: /^Churn/ }).click();
-    await frame.getByRole('heading', { level: 1 }).filter({ hasText: /1 of the 1 most changed files/ }).waitFor();
+    await frame.getByRole('heading', { level: 1 }).filter({ hasText: /Churn reached 1.5× file size in 1 of 1 file/ }).waitFor();
     await frame.getByText('620', { exact: true }).first().waitFor();
     assert.equal(await frame.getByRole('button', { name: '30 days', exact: true }).getAttribute('aria-pressed'), 'true');
     await frame.getByRole('button', { name: 'All time', exact: true }).click();
@@ -85,7 +86,8 @@ test('Observability shows the project of the chosen chat: code, churn for chosen
     await frame.getByText('Ignored', { exact: true }).waitFor();
     await frame.getByText('Outside', { exact: true }).waitFor();
     await frame.getByRole('button', { name: /^Readiness/ }).click();
-    await heading(page, 'demo meets 2 of 3 readiness checks; documentation is weakest').waitFor();
+    await heading(page, 'demo meets 2 of 3 readiness checks').waitFor();
+    await frame.getByText(/Lowest scores · Documentation/).waitFor();
     await frame.getByText('no AGENTS.md or CLAUDE.md in Git: a fresh clone has none', { exact: true }).waitFor();
     await frame.getByText('Changed since the report of 2026-11-01', { exact: true }).waitFor();
     // The bar: chooser and page switch are one 32 px row, 12 px apart; the switch never wraps.
@@ -194,11 +196,23 @@ test('each report opens in sight and changing sections keeps the selected change
     const section = (name: string) => frame.getByRole('button', { name, exact: true });
     for (const name of ['Code', 'Churn', 'Docs', 'Worktrees', 'Code review', 'Readiness', 'Duplicates', 'Outcomes']) {
       await section(name).click();
-      const bounds = await frame.getByRole('heading', { level: 1 }).evaluate((el: HTMLElement) => {
+      await frame.getByRole('main', { name, exact: true }).waitFor();
+      const title = frame.getByRole('heading', { level: 1 });
+      const visible = await title.evaluate((el: HTMLElement) => {
         const r = el.getBoundingClientRect();
-        return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth;
+        return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth && el.contains(document.elementFromPoint(r.x + 2, r.y + 2));
       });
-      assert.ok(bounds, name + ' heading should be visible before scrolling');
+      assert.ok(visible, name + ' heading should be visible before scrolling');
+      const edge = (await section('Code').boundingBox()).x;
+      const table = frame.getByRole('table').first();
+      for (const item of [title, table]) {
+        const { x } = await item.boundingBox();
+        assert.ok(Math.abs(edge - x) <= 1.5, name + ' should align with navigation at ' + edge + ', got ' + x);
+      }
+    }
+    for (const width of [1450, 780, 1100]) {
+      await f.page.setViewportSize({ width, height: 760 });
+      await assertReachable(frame.getByRole('navigation').getByRole('button'), 'Report navigation at ' + width);
     }
     await frame.getByRole('button', { name: 'Record outcome' }).click();
     const picker = frame.getByRole('combobox', { name: 'Change', exact: true });

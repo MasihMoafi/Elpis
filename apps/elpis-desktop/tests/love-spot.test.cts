@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { assertReachable } = require('./ui-fit.cts');
 const { loveSpotFixture } = require('./love-spot-fixture.cts');
 
 test('Love Spot is beside Canvas and loads its editor only after a real click', async () => {
@@ -47,6 +48,8 @@ for (const colorScheme of ['light']) test(`embedded Love Spot keeps the sidebar 
     for (const width of [1600, 1280, 1101, 1100, 1024, 900, 820]) {
       await page.setViewportSize({ width, height: 960 });
       await page.waitForTimeout(200);
+      const actions = page.locator('[aria-label="Pages"], [aria-label="New page"], [aria-label="Delete current page"], .love-spot-tools [role="combobox"]');
+      await assertReachable(actions, 'Board toolbar at ' + width);
       const bounds = await page.evaluate(() => {
         const box = (selector: string) => { const element = document.querySelector(selector); if (!element) throw Error(`Missing ${selector}`); const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom }; };
         const navigation = document.querySelector('.sidebar > .nav-list');
@@ -72,9 +75,6 @@ for (const colorScheme of ['light']) test(`embedded Love Spot keeps the sidebar 
       assert.ok(m.text.every((t: { left: number; right: number }) => t.left >= 0 && t.right <= m.sidebar.right), `sidebar text remains inside its bounds at ${m.width}`);
       assert.ok(m.editor.x >= m.sidebar.right && m.editor.right <= m.width + 1, 'the drawing stays beside the sidebar');
       assert.ok(m.controls.every((c: { x: number; right: number }) => c.x >= m.sidebar.right && c.right <= m.width + 1), `all toolbar controls fit at ${m.width}`);
-      for (let i = 1; i < m.controls.length; i++) {
-        assert.ok(m.controls[i - 1]!.right < m.controls[i]!.x, `board actions must be separately clickable at ${m.width}`);
-      }
       if (m.width >= 1280) {
         const center = (r: { y: number; height: number }) => r.y + r.height / 2;
         assert.ok(Math.abs(center(m.title) - center(m.tools)) <= 2, 'title and page controls share one row');
