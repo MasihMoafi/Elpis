@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { ChevronRight, RefreshCw } from "lucide-react";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Button } from "@/components/ui/button";
 import { SettingsEmpty } from "@/components/settings/rows";
@@ -124,7 +124,7 @@ export function SmartPruneLog() {
               When Smart Prune reviews a tool result, you can compare the original with what the model received here.
             </SettingsEmpty>
           )}
-          <div className="flex flex-col gap-2">
+          <div className="divide-y divide-border">
             {page?.data.map(row => <Button key={`${row.threadId}:${row.attemptId}`} variant="ghost"
               ref={node => { const key = JSON.stringify([row.threadId, row.attemptId]); if (node) listButtons.current.set(key, node); else listButtons.current.delete(key); }}
               className="h-auto w-full justify-start whitespace-normal p-3 text-left" onClick={() => setSelected(row)}>
@@ -134,6 +134,7 @@ export function SmartPruneLog() {
                 <Tokens record={row} />
                 {row.note && <span className="text-xs font-normal text-muted-foreground">{row.note}</span>}
               </div>
+              <ChevronRight className="text-muted-foreground" aria-hidden="true" />
             </Button>)}
           </div>
           {loading ? <p role="status">Loading prune history…</p> : page?.nextCursor && !error && (

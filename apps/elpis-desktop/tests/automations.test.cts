@@ -11,6 +11,9 @@ test('scheduling puts timing and actions in sight, explains missing days and ret
   try {
     const { page } = f;
     await page.setViewportSize({ width: 900, height: 680 });
+    const edge = page.getByRole('separator', { name: 'Resize sidebar', exact: true });
+    for (let i = 0; i < 4; i++) await edge.press('ArrowRight');
+    assert.ok(Number(await edge.getAttribute('aria-valuenow')) >= 320, 'wide sidebar');
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
     await page.getByRole('radio', { name: 'Scheduled', exact: true }).click();
     const button = (name: string) => page.getByRole('button', { name, exact: true });
