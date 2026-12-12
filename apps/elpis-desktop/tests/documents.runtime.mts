@@ -88,8 +88,9 @@ try {
     displayServer.once('exit', code => { clearTimeout(timer); reject(Error(`Private display exited ${code}: ${displayLogs}`)); });
     const channel = displayServer.stdio[3]; assert.ok(channel); channel.on('data', chunk => { value += chunk; if (value.includes('\n')) { clearTimeout(timer); resolve(`:${value.trim()}`); } });
   });
+  const xDisplay = display;
   const launch = (id: string) => _electron.launch({ executablePath: path.resolve(appRoot, '../runtime/electron/electron'), args: [appRoot, '--disable-gpu', '--ozone-platform=x11', '--open-thread', id], cwd: appRoot,
-    env: { ...environment, DISPLAY: display, TMPDIR: root, ELPIS_DESKTOP_PROFILE: profile, ELPIS_NODE_BIN: process.execPath, ELPIS_APP_BRIDGE_SOCKET: engineSocket }, timeout: 30000 });
+    env: { ...environment, DISPLAY: xDisplay, TMPDIR: root, ELPIS_DESKTOP_PROFILE: profile, ELPIS_NODE_BIN: process.execPath, ELPIS_APP_BRIDGE_SOCKET: engineSocket }, timeout: 30000 });
   desktop = await launch(first.id);
   const activeDesktop = desktop; page = await desktop.firstWindow(); page.setDefaultTimeout(10000); const activePage = page;
   page.on('pageerror', error => pageErrors.push(error.message));
@@ -267,6 +268,9 @@ try {
     assert.equal(open.unsavedChanges, true);
     const area = reopened.locator('.files-pane');
     const input = area.locator('textarea.fe-text');
+    if (await intro.isVisible()) await intro.click();
+    console.log('Reopened', await reopened.locator('body').innerText().then(value => value.slice(-850)));
+    console.log('Notices', await area.locator('.files-note').allTextContents());
     await area.getByRole('alert').filter({ hasText: /changed on disk/ }).waitFor();
     assert.equal(await input.inputValue(), draft);
     await input.press('Control+s');
