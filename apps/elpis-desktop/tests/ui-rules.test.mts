@@ -1,16 +1,38 @@
-// Enforces the shared UI rules checker in the maintainer workspace: fails on any source violation not already
-// recorded in ui-check.known.json. Skipped where the shared checker is absent (CI).
-import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { homedir } from "node:os";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const checker = join(homedir(), "Desktop/p/skills/web-dev/ui-check/ui-check.mjs");
+test("the desktop follows the shared design rules", () => {
+  const script = new URL("../scripts/ui-lint.mts", import.meta.url);
+  const run = spawnSync(process.execPath, [fileURLToPath(script)], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
 
-test("UI source follows UI-RULES.md", { skip: !existsSync(checker) }, () => {
-  const run = spawnSync(process.execPath, [checker, fileURLToPath(new URL("..", import.meta.url)), "--static"], { encoding: "utf8" });
-  assert.match(run.stdout, /^ui-check: pass/, run.stdout);
+test("the shared rules run in a clean checkout and catch a new violation", t => {
+  const root = mkdtempSync(join(tmpdir(), "elpis-ui-rules-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const scripts = join(root, "scripts");
+  mkdirSync(scripts);
+  for (const script of ["ui-lint.mts", "ui-lint.generated.mjs"]) {
+    cpSync(new URL("../scripts/" + script, import.meta.url), join(scripts, script));
+  }
+  writeFileSync(join(root, "ui-check.json"), JSON.stringify({ src: ["components"] }));
+  const check = () => spawnSync(process.execPath, [join(scripts, "ui-lint.mts")], { cwd: root, encoding: "utf8" });
+  const missing = check();
+  assert.equal(missing.status, 2, "missing source must not count as a clean check");
+  assert.match(missing.stderr, /components/);
+  mkdirSync(join(root, "components"));
+  const file = join(root, "components", "note.css");
+  writeFileSync(file, ".note { color:var(--foreground); overflow:auto; }");
+  const valid = check();
+  assert.equal(valid.status, 0, valid.stdout + valid.stderr);
+  writeFileSync(file, ".note { color:#abcdef; overflow:scroll; }");
+  const invalid = check();
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stdout, /R4 .*note\.css/);
+  assert.match(invalid.stdout, /R1 .*note\.css/);
 });
