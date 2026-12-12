@@ -41,6 +41,7 @@ type Props = {
   /** The open chat, whose changes the Changes tab shows, and whether a turn is running in it. */
   threadId?: string | undefined;
   running?: boolean;
+  loadingChat: boolean;
   launch: TerminalLaunch | null;
   /** The page is hidden while something else is on top of it. */
   covered: boolean;
@@ -60,6 +61,7 @@ export function SidePanel({
   cwd,
   threadId,
   running = false,
+  loadingChat,
   launch,
   covered,
   onAttach,
@@ -127,11 +129,18 @@ export function SidePanel({
       }),
     [],
   );
-  const documentSession = useRef({ cwd, threadId });
-  documentSession.current = { cwd, threadId };
+  const documentSession = useRef({ cwd, threadId, loadingChat });
+  documentSession.current = { cwd, threadId, loadingChat };
   useEffect(
     () =>
       window.elpisDesktop?.documents?.subscribe(async request => {
+        // Opening a chat by ID selects it before its folder arrives. A file opened
+        // in the interim belongs to the previous folder's tabs and disappears.
+        const deadline = Date.now() + 5000;
+        while (documentSession.current.threadId === request.threadId && documentSession.current.loadingChat) {
+          if (Date.now() >= deadline) throw Error("The chat is still loading. Try again when it opens.");
+          await new Promise(resolve => setTimeout(resolve, 40));
+        }
         const current = documentSession.current;
         if (!current.threadId || current.threadId !== request.threadId)
           throw Error("Open this document's chat before continuing.");
@@ -142,10 +151,13 @@ export function SidePanel({
           await loaded;
           await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
         }
-        if (documentSession.current.threadId !== request.threadId)
+        if (documentSession.current.threadId !== request.threadId || documentSession.current.cwd !== current.cwd)
           throw Error("The document's chat changed before it could respond.");
-        if (request.action === "open" && !document.querySelector(".files-pane")?.getClientRects().length)
-          throw Error("The document editor is not visible. Open this chat and try again.");
+        if (request.action === "open") {
+          const shown = document.querySelector<HTMLElement>(".files-pane .file-view-path");
+          if (shown?.title !== file.abs || !shown.getClientRects().length)
+            throw Error("The document editor is not visible. Open this chat and try again.");
+        }
         const doc = snapshot().docs[docKey(current.cwd, file.rel)];
         if (request.action === "open" && doc?.status !== "ready" && !(request.view === "preview" && doc?.status === "preview"))
           throw Error(doc?.status === "error" ? doc.message : "This file could not be opened for editing.");

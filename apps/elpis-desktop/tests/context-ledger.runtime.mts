@@ -9,8 +9,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-const standinPath = './responses-' + 'standin.mjs';
-const { model }: { model(): Promise<{ port: number; close(): void; state: { requests: { asked: string; truth?: { input: number; output: number; reasoning: number } }[] } }> } = await import(standinPath);
+import { model } from './responses-standin.mts';
 
 const require = createRequire(import.meta.url);
 const { startApp, stopApp, skipFirstRun } = require('./real-app.cts');
