@@ -4,8 +4,9 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true ]]
 case "$1" in
   start)
-    root=$(mktemp -d /tmp/e2e-XXXXXXXX)
-    mkdir -m700 "$root/run" "$root/engine"
+    root=${ELPIS_E2E_HOME:-$(mktemp -d /tmp/e2e-XXXXXXXX)}
+    [[ "$root" =~ ^/tmp/e2e-[[:alnum:]]{8}$ ]]
+    mkdir -p -m700 "$root/run" "$root/engine"
     if [[ -d ${4:-} ]]; then cp -a "$4/." "$root/engine/"; fi
     cd "$root"
     setsid env -i HOME="$root" PATH="$PATH" LANG=C.UTF-8 XDG_RUNTIME_DIR="$root/run" \

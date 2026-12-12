@@ -121,6 +121,7 @@ test('chat view basics: a long saved chat opens with its messages and loads ten 
     assert.equal(Math.min(...shown), 1, 'the chat start is reached'); assert.equal(await earlier.count(), 0, 'nothing is left to load at the start');
     await toTop();
     const firstQuestion = page.locator('.chat-content').getByText('Question 1', { exact: true }).first();
+    await page.waitForFunction(() => document.querySelector('.chat-scroll')?.scrollTop === 0, undefined, {timeout: 3000});
     await firstQuestion.waitFor();
     assert.ok(await firstQuestion.evaluate(element => {
       const area = element.closest('.chat-scroll')!.getBoundingClientRect();
@@ -138,9 +139,19 @@ test('chat view basics: a long saved chat opens with its messages and loads ten 
       await page.getByText(`Question ${first - 1}`, { exact: true }).first().waitFor({ state: 'attached' });
       await page.waitForTimeout(300);
     }
-    await scroller.evaluate(element => { element.scrollTop = 900; });
+    await scroller.hover();
+    await page.mouse.wheel(0, 900);
     await page.waitForTimeout(250);
-    const beforeTop = await scroller.evaluate(element => element.scrollTop);
+    const reading = () => scroller.evaluate(element => {
+      const area = element.getBoundingClientRect();
+      const items = [...element.querySelectorAll('.message.user')].filter(row => {
+        const rect = row.getBoundingClientRect();
+        return rect.top >= area.top && rect.bottom <= area.bottom;
+      });
+      return { prompt: items[0]?.textContent?.trim(), offset: (items[0]?.getBoundingClientRect().top || 0) - area.top, scroll: element.scrollTop };
+    });
+    const checkpoint = await reading();
+    assert.ok(checkpoint.prompt && checkpoint.scroll > 0, 'a visible prompt away from the top');
     const before = await questions();
     assert.equal(Math.min(...before), 1, 'the complete loaded history is the precondition');
     await row(one).locator('.thread-link').click();
@@ -168,7 +179,10 @@ test('chat view basics: a long saved chat opens with its messages and loads ten 
     assert.ok(samples.every(sample => sample.hasFirst), `the loaded first turn never disappears during refresh: ${JSON.stringify(samples.filter((sample, index) => !index || sample.hasFirst !== samples[index - 1]?.hasFirst).map(sample => ({ first: sample.users[0], count: sample.users.length, loading: sample.loading })))}`);
     assert.ok(samples.every(sample => !sample.loading), 'a cached transcript does not show a loading indicator');
     assert.deepEqual(await questions(), before, 'the refresh retains all loaded turns');
-    assert.ok(Math.abs(await scroller.evaluate(element => element.scrollTop) - beforeTop) < 5, 'the reading position is restored');
+    const returned = await reading();
+    console.log('Reading position before and after the switch', checkpoint, returned);
+    assert.equal(returned.prompt, checkpoint.prompt, 'the same question is still readable');
+    assert.ok(Math.abs(returned.offset - checkpoint.offset) < 5, 'the reading position is restored');
     await page.screenshot({ path: path.join(shots, 'chat-switch-restored.png') });
   });
 });

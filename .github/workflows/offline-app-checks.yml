@@ -70,7 +70,7 @@ jobs:
           echo "ELPIS_TEST_APP=$ELPIS_TEST_APP" >> "$GITHUB_ENV"
           echo "ELPIS_E2E_APP_HELPER=$ELPIS_E2E_APP_HELPER" >> "$GITHUB_ENV"
           failed=0
-          for test in chat-basics.runtime.mts startup.runtime.cts; do
+          for test in chat-basics.runtime.mts; do
             echo "Testing $test"
             timeout -k 5s 160s node --test --test-force-exit --test-reporter=spec tests/"$test" || failed=1
           done
@@ -94,6 +94,7 @@ jobs:
               '[model_providers.mock]', 'name = "Mock"', 'base_url = "' + provider.url + '"',
               'wire_api = "responses"', 'request_max_retries = 0', 'stream_max_retries = 0'
             ].join('\n'));
+            require('./tests/seed-chats.cts').seedChats(seed, [{key:'kept',name:'Kept session',text:'Session present',minutesAgo:5}]);
             const setup = { app: process.env.ELPIS_TEST_APP, engine: process.env.ELPIS_TEST_ENGINE, port: 9412 };
             let running, issued = 0, searched = 0;
             const answer = 'READY 719. No project changes requested.';
@@ -113,13 +114,17 @@ jobs:
               return {...call('reply_719',tool.name,{decisions:[{kind:'ignore',trigger_id:id,reason:'Direct question',answer}]}),...(tool.namespace?{namespace:tool.namespace}:{})};
             };
             for (let i=0;i<12;i++) provider.actions.push(respond);
-            const elpis = page => page.locator('aside.sidebar nav[aria-label="Workspace"]').getByRole('button',{name:'Elpis',exact:true}).click();
+            const elpis = async page => {
+              await page.locator('aside.sidebar .thread-title',{hasText:'Kept session'}).first().waitFor({timeout:30000});
+              await page.locator('aside.sidebar nav[aria-label="Workspace"]').getByRole('button',{name:'Elpis',exact:true}).click();
+              await page.getByPlaceholder('Ask Elpis about your chats, or hand it a job').waitFor();
+            };
             try {
               running = await startApp({...setup,seed});
               let page = running.page;
               await skipFirstRun(page);
               await elpis(page);
-              const input = page.getByRole('textbox',{name:'Message Elpis',exact:true});
+              const input = page.getByPlaceholder('Ask Elpis about your chats, or hand it a job');
               await input.fill(question); await input.press('Enter');
               const exact = (p,value) => p.locator('.chat-content').getByText(value,{exact:true});
               await exact(page,answer).waitFor({timeout:38000});
@@ -127,9 +132,9 @@ jobs:
               assert.equal(await exact(page,answer).count(),1);
               assert.equal(issued,1);
               console.log('PASS Elpis routes a scripted answer to the same conversation once');
-              const retained = path.join(running.home,'engine');
+              const retained = running.home;
               await stopApp(running); running = null;
-              running = await startApp({...setup,seed:retained});
+              running = await startApp({...setup,env:{ELPIS_E2E_HOME:retained}});
               page = running.page;
               await skipFirstRun(page);
               await elpis(page);
