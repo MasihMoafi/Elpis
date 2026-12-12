@@ -10,6 +10,7 @@ use codex_http_client::HttpClientFactory;
 use codex_login::AuthManager;
 use codex_protocol::auth::AuthMode;
 use codex_protocol::config_types::CollaborationModeMask;
+use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CoreResult;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelPreset;
@@ -629,7 +630,9 @@ impl OpenAiModelsManager {
         {
             Ok(response) => response,
             Err(error) => {
-                if matches!(error.http_status_code_value(), Some(404 | 429 | 500..=599))
+                let outage = matches!(error.details(), CodexErrorDetails::RequestTimeout)
+                    || matches!(error.http_status_code_value(), Some(404 | 429 | 500..=599));
+                if outage
                     && matches!(self.catalog_source, CatalogSource::Default)
                     && self.endpoint_client.uses_codex_backend().await
                     && request_identity.is_some()

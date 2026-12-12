@@ -440,6 +440,11 @@ async fn file_cache_refresh_ttl_renews_expired_entry_without_serving_it_stale() 
 async fn picker_retains_account_models_on_catalog_outage_but_reports_an_auth_failure() {
     let models = vec![remote_model("new-model", "New model", 0)];
     let endpoint = TestModelsEndpoint::new(vec![models.clone()]);
+    endpoint
+        .responses
+        .lock()
+        .expect("responses")
+        .push_back(Err(CodexErr::RequestTimeout));
     for code in ["404", "404", "403"] {
         endpoint
             .responses
@@ -477,6 +482,11 @@ async fn picker_retains_account_models_on_catalog_outage_but_reports_an_auth_fai
         .refresh_now(DEFAULT_HTTP_CLIENT_FACTORY)
         .await
         .expect("online catalog");
+    manager
+        .refresh_now(DEFAULT_HTTP_CLIENT_FACTORY)
+        .await
+        .expect("a slow refresh keeps the account catalog available");
+    assert_eq!(manager.get_remote_models().await, models);
     manager
         .refresh_now(DEFAULT_HTTP_CLIENT_FACTORY)
         .await
