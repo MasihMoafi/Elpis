@@ -112,8 +112,18 @@ async function board(page:Page) {
     const a=await del.boundingBox(),b=await model.boundingBox();
     console.log('Board',width,a,b);
     assert.ok(a && b && a.x+a.width<b.x);
+    assert.equal((await model.innerText()).trim(),'Model');
+    await del.focus();
+    await page.keyboard.press('Enter');
+    const dialog=page.getByRole('alertdialog');
+    await dialog.waitFor();
+    await page.keyboard.press('Tab');
+    assert.ok(await dialog.evaluate(el=>el.contains(document.activeElement)));
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'detached'});
     await del.click({timeout:3500});
-    await page.getByRole('alertdialog').getByRole('button',{name:'Cancel'}).click();
+    await dialog.getByRole('button',{name:'Cancel'}).click();
+    assert.match(await page.getByRole('button',{name:'Pages',exact:true}).innerText(),/Page 2/);
   }
 }
 test('report and board in the packaged window',async t=>{

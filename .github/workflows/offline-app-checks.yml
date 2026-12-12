@@ -80,4 +80,4 @@ jobs:
         if: always()
         env:
           ELPIS_CHROMIUM: /usr/bin/google-chrome
-        run: timeout -k 6s 160s node --test --test-force-exit --test-reporter=spec tests/{codebase-page,love-spot}.test.cts
+        run: timeout -k 6s 160s node --test --test-force-exit --test-reporter=spec tests/{codebase-page,love-spot,renderer}.test.cts
