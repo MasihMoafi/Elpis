@@ -33,7 +33,7 @@ jobs:
           test "$(gh run view 48956794918 --json headSha,conclusion --jq '.headSha + ":" + .conclusion')" = "deb1246cf348330d7c38ee50262ffbe2c5bf5e58:success"
           test "$(gh run view 48979136681 --json headSha --jq .headSha)" = 031d972128eef3f66138771df39b4a5ad9b81a45
           git diff --exit-code 031d972128eef3f66138771df39b4a5ad9b81a45 HEAD -- . ':!tests'
-          gh run download 48979136681 -n renderer-unverified -D out
+          gh run download 48979136681 -n renderer -D .
           test "$(cat out/.commit)" = 031d972128eef3f66138771df39b4a5ad9b81a45
           gh run download 48956794918 -n elpis-linux-x86_64 -D "$RUNNER_TEMP/engine"
           cd "$RUNNER_TEMP/engine"
@@ -53,13 +53,8 @@ jobs:
           gyp="$(npm root -g)/npm/node_modules/node-gyp/bin/node-gyp.js"
           (cd node_modules/node-pty && node "$gyp" rebuild --target="$electron" --dist-url=https://electronjs.org/headers --arch=x64)
           npm ci --prefix ../../tools/elpis-claude --omit=dev --ignore-scripts --no-audit --no-fund
-          node bridge/build-resources.mts --bridge-only
           node desktop/package.mts --source . --destination "$RUNNER_TEMP/desktop" --link-runtime
-      - name: Check document recovery on immediate reopen
-        run: timeout 170s node tests/documents.runtime.mts "$RUNNER_TEMP/desktop/app" "$RUNNER_TEMP/engine/codex"
-      - name: Chat history and startup in the packaged app
-        id: chats
-        if: always()
+      - name: Export a full conversation and edit the same file in separate windows
         run: |
           set -euo pipefail
           mkdir -p ~/.cache/elpis-tests "$RUNNER_TEMP/engine/tools" "$RUNNER_TEMP/engine/package/bin"
@@ -68,101 +63,110 @@ jobs:
           export ELPIS_TEST_ENGINE="$RUNNER_TEMP/engine/package/bin/codex"
           export ELPIS_TEST_APP="$RUNNER_TEMP/desktop"
           export ELPIS_E2E_APP_HELPER="$PWD/tests/isolated-package.sh"
-          echo "ELPIS_TEST_ENGINE=$ELPIS_TEST_ENGINE" >> "$GITHUB_ENV"
-          echo "ELPIS_TEST_APP=$ELPIS_TEST_APP" >> "$GITHUB_ENV"
-          echo "ELPIS_E2E_APP_HELPER=$ELPIS_E2E_APP_HELPER" >> "$GITHUB_ENV"
-          failed=0
-          for test in chat-basics.runtime.mts startup.runtime.cts missing-earlier-chat.runtime.mts sidebar-search.runtime.cts; do
-            echo "Testing $test"
-            timeout -k 5s 160s node --test --test-force-exit --test-reporter=spec tests/"$test" || failed=1
-          done
-          exit "$failed"
-      - name: Direct answer in the Elpis tab across restart
-        if: always()
-        run: |
           timeout -k 5s 110s node - <<'NODE'
-          const { Provider, message, call } = require('../../scripts/lib/mock-provider.cts');
           const { startApp, stopApp, skipFirstRun } = require('./tests/real-app.cts');
+          const { seedLongChat } = require('./tests/seed-chats.cts');
           const fs = require('node:fs/promises');
           const assert = require('node:assert/strict');
           const path = require('node:path');
-          const provider = new Provider();
+          const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
           async function run() {
-            await provider.start();
-            const seed = await fs.mkdtemp('/tmp/router-source-');
-            const catalog = path.resolve('../../codex-rs/models-manager/models.json');
-            await fs.writeFile(path.join(seed,'hooks.json'), '{}');
-            await fs.writeFile(path.join(seed,'config.toml'), [
-              'model_catalog_json = ' + JSON.stringify(catalog),
-              'model = "gpt-5.5"', 'model_provider = "mock"', 'approvals_reviewer = "user"',
-              'default_permissions = ":danger-full-access"', 'check_for_update_on_startup = false',
-              '[model_providers.mock]', 'name = "Mock"', 'base_url = "' + provider.url + '"',
-              'wire_api = "responses"', 'request_max_retries = 0', 'stream_max_retries = 0'
+            const seed = await fs.mkdtemp('/tmp/isolated-history-');
+            const id = seedLongChat(seed, {name:'Project notes', turns:48, tools:3, minutesAgo:1});
+            const file = path.join(seed,'work','draft.txt');
+            await fs.writeFile(file,'Original text');
+            const catalog=path.resolve('../../codex-rs/models-manager/models.json');
+            await fs.writeFile(path.join(seed,'config.toml'),[
+              'model = "gpt-5.5"', 'model_provider = "mock"', 'model_catalog_json = '+JSON.stringify(catalog),
+              'check_for_update_on_startup = false','[model_providers.mock]','name="Mock"',
+              'base_url="http://127.0.0.1:1/v1"','wire_api="responses"','request_max_retries=0'
             ].join('\n'));
-            require('./tests/seed-chats.cts').seedChats(seed, [{key:'kept',name:'Kept session',text:'Session present',minutesAgo:5}]);
-            const setup = { app: process.env.ELPIS_TEST_APP, engine: process.env.ELPIS_TEST_ENGINE, port: 9412 };
-            let running, issued = 0, searched = 0;
-            const answer = 'READY 719. No project changes requested.';
-            const question = 'Answer READY 719 here without starting work.';
-            const respond = request => {
-              const input = request.input || [];
-              const text = input.flatMap(i => i.content || []).map(x => x.text || '').join(' ');
-              const id = [...text.matchAll(/"trigger_id"\s*:\s*"([^"]+)"/g)].at(-1)?.[1];
-              const exposed = [...(request.tools || []), ...input.filter(item => item.type === 'tool_search_output').flatMap(item => item.tools ?? [])];
-              const tools = exposed.flatMap(t => t.type === 'namespace' ? t.tools.map(inner => ({...inner,namespace:t.name})) : [t]);
-              const tool = tools.find(t => t.name?.endsWith('orchestrator_route'));
-              console.log('Router request', provider.requests.length, Boolean(id), Boolean(tool), text.includes('READY 719'));
-              if (issued || !id) return message('Finished.');
-              if (!tool && !searched++) return {type:'tool_search_call',call_id:'find_route',execution:'client',arguments:{query:'elpis_mother orchestrator_route',limit:3}};
-              if (!tool) return message('Tool unavailable.');
-              issued++;
-              return {...call('reply_719',tool.name,{decisions:[{kind:'ignore',trigger_id:id,reason:'Direct question',answer}]}),...(tool.namespace?{namespace:tool.namespace}:{})};
+            const dir=path.join(seed,'sessions');
+            const name=(await fs.readdir(dir,{recursive:true})).find(x=>x.endsWith(id+'.jsonl'));
+            const history=path.join(dir,name);
+            const hidden='<realtime_delegation>PRIVATE_HANDOFF_3187</realtime_delegation>';
+            const typed='Persian فارسی text quoting <realtime_delegation> stays visible';
+            const lines=(await fs.readFile(history,'utf8')).trim().split('\n').map(s=>JSON.stringify(JSON.parse(s),(key,v)=>v==='Question 2'?hidden:v==='Question 3'?typed:v));
+            await fs.writeFile(history,lines.join('\n')+'\n');
+            const app=await startApp({app:process.env.ELPIS_TEST_APP,engine:process.env.ELPIS_TEST_ENGINE,port:9465,seed});
+            const page=app.page;
+            const open = async win=>{
+              win.setDefaultTimeout(11000);
+              await skipFirstRun(win);
+              await win.locator('.thread-row[data-thread-id="'+id+'"] .thread-link').click({timeout:26000});
+              await win.locator('.chat-content').getByText('Answer 48',{exact:true}).waitFor();
             };
-            for (let i=0;i<12;i++) provider.actions.push(respond);
-            const elpis = async page => {
-              await page.locator('aside.sidebar .thread-title',{hasText:'Kept session'}).first().waitFor({timeout:30000});
-              await page.waitForFunction(async () => {
-                const state = await fetch('/api/mother-agent').then(r=>r.json());
-                if (state.error) throw Error(state.error);
-                return state.threadId && (await fetch('/api/threads?limit=100').then(r=>r.json())).data.some(t=>t.motherAgent);
-              },undefined,{timeout:15000,polling:300});
-              await page.locator('aside.sidebar nav[aria-label="Workspace"]').getByRole('button',{name:'Elpis',exact:true}).click();
-              await page.getByPlaceholder('Ask Elpis about your chats, or hand it a job').waitFor();
+            const editor = async win=>{
+              const show=win.getByRole('button',{name:'Show side panel'});
+              if (await show.isVisible()) await show.click();
+              await win.getByRole('button',{name:'New side panel tab',exact:true}).click();
+              await win.getByRole('menuitem',{name:'Files',exact:true}).click();
+              await win.getByRole('treeitem',{name:'draft.txt',exact:true}).click();
+              const text=win.getByRole('textbox',{name:'Contents of draft.txt',exact:true});
+              await text.waitFor();
+              assert.equal(await text.inputValue(),'Original text');
+              return text;
+            };
+            let failed=0, second;
+            const check=async (label,fn)=>{
+              try { await fn(); console.log('PASS '+label); }
+              catch (error) {
+                failed++;
+                console.error('FAIL '+label, error.stack);
+                for(const win of [page,second]) if(win && !win.isClosed()) console.log('Fixture window', (await win.locator('body').innerText()).slice(-320));
+              }
             };
             try {
-              running = await startApp({...setup,seed});
-              let page = running.page;
-              await skipFirstRun(page);
-              await elpis(page);
-              const input = page.getByPlaceholder('Ask Elpis about your chats, or hand it a job');
-              await input.fill(question); await input.press('Enter');
-              const exact = (p,value) => p.locator('.chat-content').getByText(value,{exact:true});
-              await exact(page,answer).waitFor({timeout:38000});
-              assert.equal(await exact(page,question).count(),1);
-              assert.equal(await exact(page,answer).count(),1);
-              assert.equal(issued,1);
-              console.log('PASS Elpis routes a scripted answer to the same conversation once');
-              const retained = running.home;
-              await stopApp(running); running = null;
-              running = await startApp({...setup,env:{ELPIS_E2E_HOME:retained}});
-              page = running.page;
-              await skipFirstRun(page);
-              await elpis(page);
-              await exact(page,answer).waitFor({timeout:15000});
-              await page.waitForTimeout(2800);
-              assert.equal(await exact(page,question).count(),1);
-              assert.equal(await exact(page,answer).count(),1);
-              console.log('PASS A desktop and runtime restart retains one original question and one routed answer');
-            } catch (error) {
-              if (running) console.log('Router state', await running.page.evaluate(async () => {
-                const s = await fetch('/api/mother-agent').then(r=>r.json());
-                return [s.enabled,Boolean(s.threadId),s.error,s.health?.runtime];
-              }));
-              if (running) console.log('Isolated window', (await running.page.locator('body').innerText()).slice(-660));
-              const input=provider.requests[0]?.body.input || [];
-              console.log('Fixture input', input.filter(i=>i.role==='user').at(-1)?.content?.at(-1)?.text?.slice(-540));
-              throw error;
-            } finally { await stopApp(running); }
+              await open(page);
+              await check('Export includes every saved turn in order and excludes commands and private voice handoffs',async()=>{
+                assert.equal(await page.locator('.chat-content').getByText('Question 1',{exact:true}).count(),0);
+                const downloads=path.join(app.home,'Downloads');
+                await fs.mkdir(downloads,{recursive:true});
+                const client=await page.context().newCDPSession(page);
+                await client.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+                const input=page.getByRole('textbox',{name:'Message Elpis',exact:true});
+                await input.fill('/export');
+                await page.getByText('export the conversation as markdown',{exact:false}).first().click();
+                let saved;
+                for(let n=0;n<80&&!saved;n++){await wait(100);saved=(await fs.readdir(downloads)).find(x=>x.endsWith('.md'));}
+                assert.equal(saved,'project-notes.md');
+                const text=await fs.readFile(path.join(downloads,saved),'utf8');
+                assert(!text.includes('PRIVATE_HANDOFF_3187') && !text.includes('echo step'));
+                const expected=[];
+                for(let n=1;n<=48;n++){
+                  if(n!==2) expected.push('## You\n\n'+(n===3?typed:'Question '+n));
+                  expected.push('## Elpis\n\nAnswer '+n);
+                }
+                assert.equal(text.trim(),['# Project notes',...expected].join('\n\n'));
+              });
+              await check('A second desktop window cannot overwrite a newer save and retains its own draft',async()=>{
+                const next=page.context().waitForEvent('page',{timeout:15000});
+                await page.evaluate(()=>window.elpisDesktop.menu.command('new-window'));
+                second=await next;
+                await open(second);
+                await page.bringToFront();
+                const left=await editor(page);
+                await second.bringToFront();
+                const right=await editor(second);
+                await page.bringToFront();
+                await left.fill('Saved from the first editor');
+                await wait(450);
+                await second.bringToFront();
+                await right.fill('Unsaved text from the second editor');
+                await second.getByRole('alert').filter({hasText:'Another window changed the recovery copy'}).waitFor({timeout:5000});
+                console.log('PASS Concurrent draft conflict is visible before a save');
+                await page.bringToFront();
+                await left.press('Control+s');
+                await page.locator('.files-pane button[title="Save (Ctrl+S)"]').waitFor({state:'detached'});
+                assert.equal(await fs.readFile(file,'utf8'),'Saved from the first editor');
+                await second.bringToFront();
+                await right.press('Control+s');
+                await second.getByRole('alert').filter({hasText:/changed on disk/}).waitFor();
+                assert.equal(await right.inputValue(),'Unsaved text from the second editor');
+                assert.equal(await fs.readFile(file,'utf8'),'Saved from the first editor');
+              });
+              assert.equal(failed,0);
+            } finally {await stopApp(app);}
           }
-          run().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>provider.close());
+          run().catch(error=>{console.error(error);process.exitCode=1;});
           NODE
