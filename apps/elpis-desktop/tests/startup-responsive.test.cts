@@ -8,6 +8,30 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const { fixture } = require('./parity-fixture.cts');
 
+test('Workflows accepts its first click even when the desktop scripts arrive late', async (t: TestContext) => {
+  const f = await fixture({ desktop: true });
+  const { page } = f;
+  let release!: () => void;
+  const scripts = new Promise<void>(resolve => { release = resolve; });
+  t.after(async () => { release(); await f.close(); assert.deepEqual(f.errors, []); });
+  await page.route((url: URL) => url.pathname.endsWith('.js'), async (route: Route) => {
+    await scripts;
+    await route.fallback();
+  });
+  await page.reload({ waitUntil: 'commit' });
+  const workflows = page.locator('.nav-list [aria-label="Workflows"]');
+  await workflows.waitFor({ state: 'attached' });
+  await page.waitForFunction(() => document.readyState !== 'loading');
+  const offered = await workflows.evaluate((el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  });
+  release();
+  await workflows.click();
+  await page.getByRole('radio', { name: 'Scheduled', exact: true }).waitFor();
+  assert.equal(offered, false, 'a page button cannot take a click before it can process it');
+});
+
 for (const pending of ['threads', 'settings', 'health', 'restored chat', 'session', 'session last chat', 'unreachable', 'rejected']) test(`startup opens within two seconds with ${pending} pending`, async (t: TestContext) => {
   const f = await fixture({ desktop: true, width: 1440, height: 900, colorScheme: pending === 'unreachable' ? 'light' : 'dark' });
   let release: () => void = () => { throw new Error('gate not initialized'); };
