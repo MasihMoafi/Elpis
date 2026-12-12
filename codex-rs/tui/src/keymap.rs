@@ -1681,8 +1681,8 @@ impl RuntimeKeymap {
             },
             composer: ComposerKeymap {
                 submit: default_bindings![plain(KeyCode::Enter)],
-                // Elpis: Tab belongs to the Context Ledger; Enter already sends during a turn.
-                queue: default_bindings![],
+                // Alt+N holds a draft for the next turn. Tab stays with the Context Ledger.
+                queue: default_bindings![alt(KeyCode::Char('n'))],
                 toggle_shortcuts: default_bindings![
                     plain(KeyCode::Char('?')),
                     shift(KeyCode::Char('?'))

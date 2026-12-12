@@ -813,12 +813,9 @@ impl ChatComposer {
             side_conversation_active: false,
             history_search: None,
             vim_history: VimHistory::default(),
-            submit_keys: vec![key_hint::plain(KeyCode::Enter)],
-            queue_keys: Vec::new(),
-            toggle_shortcuts_keys: vec![
-                key_hint::plain(KeyCode::Char('?')),
-                key_hint::shift(KeyCode::Char('?')),
-            ],
+            submit_keys: default_keymap.composer.submit.clone(),
+            queue_keys: default_keymap.composer.queue.clone(),
+            toggle_shortcuts_keys: default_keymap.composer.toggle_shortcuts.clone(),
             history_search_previous_keys: default_keymap.composer.history_search_previous.clone(),
             history_search_next_keys: default_keymap.composer.history_search_next.clone(),
             editor_keymap: default_editor_keymap,
@@ -9611,7 +9608,7 @@ mod tests {
                 "Ask Elpis to do anything".to_string(),
                 /*disable_paste_burst*/ false,
             );
-            // Elpis leaves the queue unbound by default; this test exercises an explicit Tab binding.
+            // Exercise an explicit Tab binding, independent of the default.
             composer.queue_keys = vec![key_hint::plain(KeyCode::Tab)];
             composer.set_task_running(/*running*/ true);
             composer.draft.textarea.set_text_clearing_elements(input);
@@ -9757,7 +9754,7 @@ mod tests {
             "Ask Elpis to do anything".to_string(),
             /*disable_paste_burst*/ false,
         );
-        // Elpis leaves the queue unbound by default; this test exercises an explicit Tab binding.
+        // Exercise an explicit Tab binding, independent of the default.
         composer.queue_keys = vec![key_hint::plain(KeyCode::Tab)];
         composer.set_task_running(/*running*/ true);
         composer
@@ -9793,7 +9790,7 @@ mod tests {
                 "Ask Elpis to do anything".to_string(),
                 /*disable_paste_burst*/ false,
             );
-            // Elpis leaves the queue unbound by default; this test exercises an explicit Tab binding.
+            // Exercise an explicit Tab binding, independent of the default.
             composer.queue_keys = vec![key_hint::plain(KeyCode::Tab)];
             composer.set_task_running(/*running*/ true);
             composer.draft.textarea.set_text_clearing_elements(input);
@@ -10044,7 +10041,7 @@ mod tests {
             /*disable_paste_burst*/ false,
         );
 
-        // Elpis leaves the queue unbound by default; this test exercises an explicit Tab binding.
+        // Exercise an explicit Tab binding, independent of the default.
 
         composer.queue_keys = vec![key_hint::plain(KeyCode::Tab)];
 

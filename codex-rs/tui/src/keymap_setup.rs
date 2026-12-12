@@ -1072,6 +1072,10 @@ mod tests {
         }
         let params = build_keymap_picker_params(&runtime, &TuiKeymap::default());
         let unbound_tab = selection_tab(&params, KEYMAP_UNBOUND_TAB_ID);
+        let composer_tab = selection_tab(&params, "composer-shortcuts");
+        assert!(composer_tab.items.iter().any(|item| {
+            item.name == "Queue" && item.description.as_deref() == Some("alt-n")
+        }));
 
         assert_eq!(
             unbound_tab
@@ -1088,7 +1092,6 @@ mod tests {
                 ("Toggle Vim Mode", Some("unbound"), false),
                 ("Previous Permission Mode", Some("unbound"), false),
                 ("Next Permission Mode", Some("unbound"), false),
-                ("Queue", Some("unbound"), false),
                 ("Kill Whole Line", Some("unbound"), false),
             ]
         );

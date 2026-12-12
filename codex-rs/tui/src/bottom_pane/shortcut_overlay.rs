@@ -63,7 +63,7 @@ pub(super) fn lines(props: &FooterProps, width: u16) -> Vec<Line<'static>> {
         if props.is_task_running || props.queue_submissions {
             "Queue message"
         } else {
-            "Send message"
+            "Send or queue"
         },
     );
     session

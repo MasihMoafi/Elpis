@@ -329,6 +329,7 @@ async function stopAppServer() {
   }
   if (process.argv.includes('--queue-recall') || process.argv.includes('--queue-enter-recall') || queueClaude || queueCodeModeDelivery) {
     const queueWithEnter = process.argv.includes('--queue-enter-recall') || queueClaude || queueCodeModeDelivery;
+    const queueKey = reference ? 'Tab' : 'M-n';
     const waitingHeader = queueWithEnter
       ? 'Messages to be submitted after next tool call' : 'Queued follow-up inputs';
     const ready = queueClaude ? path.join(root, 'ready') : path.join(cwd, 'queue-tool-ready');
@@ -354,7 +355,7 @@ async function stopAppServer() {
     await screenWhen(() => fs.existsSync(ready), 'queue-running');
     const originalMessages = queueCodeModeDelivery ? ['QUEUE_FIRST_28c'] : ['QUEUE_FIRST_28c', 'QUEUE_SECOND_91b'];
     for (const text of originalMessages) {
-      type(text); await pause(250); key(queueWithEnter ? 'Enter' : 'Tab');
+      type(text); await pause(250); key(queueWithEnter ? 'Enter' : queueKey);
       await screenWhen(s => s.includes(text) && s.includes(waitingHeader), 'queue-added-' + text);
     }
     type('CURRENT_DRAFT_62a'); await pause(250);
@@ -399,17 +400,17 @@ async function stopAppServer() {
       type('_WHILE_ACK_PENDING'); await pause(250);
       await screenWhen(s => composer(s).includes('CURRENT_DRAFT_62a_WHILE_ACK_PENDING') && !composer(s).includes('QUEUE_FIRST_28c'), 'queue-draft-edited-before-ack');
       const submissionsBeforeEarlyEnter = proxiedSubmissions;
-      key('Enter'); key('Tab');
+      key('Enter'); key(queueKey);
       await screenWhen(s => s.includes('Recalling waiting messages')
         && composer(s).includes('CURRENT_DRAFT_62a_WHILE_ACK_PENDING'), 'queue-early-enter-preserves-draft');
-      assert.equal(proxiedSubmissions, submissionsBeforeEarlyEnter, 'Enter and Tab before recall acknowledgment must not submit separately');
+      assert.equal(proxiedSubmissions, submissionsBeforeEarlyEnter, 'Send and queue before recall acknowledgment must not submit separately');
       const releaseReply = releaseRecallReply as (() => void) | undefined; assert(releaseReply); releaseReply();
     }
     await screenWhen(s => !s.includes('Queued follow-up inputs') && !s.includes(waitingHeader)
       && ['QUEUE_FIRST_28c', 'QUEUE_SECOND_91b', 'CURRENT_DRAFT_62a'].every(text => composer(s).includes(text)), 'queue-recalled-together');
     key('End'); type('_EDITED'); await pause(250);
     if (!queueWithEnter) {
-      key('Tab');
+      key(queueKey);
       const screen = await screenWhen(s => s.includes('Queued follow-up inputs')
         && s.includes(editedDraft), 'queue-replaced');
       for (const text of ['QUEUE_FIRST_28c', 'QUEUE_SECOND_91b']) {

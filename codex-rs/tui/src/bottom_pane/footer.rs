@@ -132,7 +132,8 @@ impl FooterKeyHints {
         Self {
             agents: None,
             toggle_shortcuts: Some(key_hint::plain(KeyCode::Char('?')).into()),
-            queue: Some(key_hint::plain(KeyCode::Tab).into()),
+            queue: crate::keymap::RuntimeKeymap::defaults()
+                .primary_hint(crate::keymap::KeymapContext::Composer, "queue"),
             insert_newline: Some(key_hint::ctrl(KeyCode::Char('j')).into()),
             external_editor: Some(key_hint::ctrl(KeyCode::Char('g')).into()),
             edit_previous: Some(key_hint::plain(KeyCode::Esc).into()),
@@ -393,7 +394,7 @@ pub(crate) fn single_line_footer_layout(
     show_queue_hint: bool,
     key_hints: FooterKeyHints,
 ) -> (SummaryLeft, bool) {
-    // Elpis leaves queueing unbound by default; without a key there is no queue hint to show.
+    // An explicit empty binding also removes the hint.
     let show_queue_hint = show_queue_hint && key_hints.queue.is_some();
     let hint_kind = if show_queue_hint {
         SummaryHintKind::QueueMessage

@@ -26,8 +26,8 @@ pub(super) async fn test_config() -> (tempfile::TempDir, Config) {
     config.cwd = PathBuf::from(test_path_display("/tmp/project")).abs();
     config.config_layer_stack = ConfigLayerStack::default();
     config.startup_warnings.clear();
-    // Elpis leaves composer.queue unbound because Tab belongs to the Context Ledger. These
-    // fixtures bind Tab explicitly so queueing stays covered.
+    // These transcript fixtures explicitly bind Tab. The terminal shortcut checks use the
+    // shipped keymap with the Context Ledger enabled.
     config.tui_keymap.composer.queue = Some(codex_config::types::KeybindingsSpec::One(
         codex_config::types::KeybindingSpec("tab".to_string()),
     ));
