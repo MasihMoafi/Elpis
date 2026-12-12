@@ -93,7 +93,6 @@ test("the next report says which checks moved, and two identical files are one s
     [
       { check: "A README", from: 1, to: 0 },
       { check: "Agent instructions are in Git", from: 0, to: 1 },
-      { check: "No exact copies of code or data", from: 1, to: 0 },
     ],
   );
   assert.match(report.previous ?? "", /^\d{4}-\d\d-\d\dT/);
@@ -102,11 +101,100 @@ test("the next report says which checks moved, and two identical files are one s
     [[["src/a.ts", "src/copy.ts"], "other"]],
   );
   const again = await codebaseReport(p.root, p.home);
-  assert.deepEqual(again.changed.length, 3, "a report that says the same keeps comparing with the one before the change");
+  assert.deepEqual(again.changed.length, 2, "a report that says the same keeps comparing with the one before the change");
 });
 
 test("a folder that is not a Git project is refused", async t => {
   const folder = mkdtempSync(join(tmpdir(), "codebase-none-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   await assert.rejects(codebaseReport(folder, folder), /not a git repository/i);
+});
+
+test("readiness stays separate from review findings and unknown verification", async t => {
+  const p = project();
+  t.after(p.done);
+  p.write("src/wide.ts", "function many(a,b,c,d,e) {}\n");
+  p.write("tests/fixture.rs", "fn fixture(a,b,c,d,e) {}\n");
+  p.git("2026-07-02", "add", "src/wide.ts", "tests/fixture.rs");
+  const report = await codebaseReport(p.root, p.home);
+  assert.ok(!report.pillars.some(([name]) => name === "Code quality"));
+  assert.equal(report.review.items.length, 1);
+  assert.equal(report.review.items[0]?.file, "src/wide.ts");
+  assert.equal(report.review.previous, null);
+  assert.equal(report.verification, null);
+  p.write("src/wide.ts", "function small(a) {}\n");
+  p.write("src/new.ts", "function other(a,b,c,d,e) {}\n");
+  p.git("2026-07-03", "add", "src/new.ts");
+  const next = await codebaseReport(p.root, p.home);
+  assert.equal(next.review.introduced, 1);
+  assert.equal(next.review.resolved, 1);
+  assert.equal(next.review.remaining, 0);
+});
+
+test("ignored paths and unmerged history survive a clean status", async t => {
+  const p = project();
+  t.after(p.done);
+  p.git("2026-07-03", "update-ref", "refs/remotes/origin/main", "HEAD~1");
+  p.git("2026-07-03", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  p.write(".git/info/exclude", "notes/\n");
+  p.write("notes/local", "keep");
+  const report = await codebaseReport(p.root, p.home);
+  assert.equal(report.worktrees[0]?.[4], 0);
+  assert.equal(report.git.checkouts[0]?.ignored, 1);
+  assert.equal(report.git.checkouts[0]?.outside, 1);
+});
+
+test("only a matching desktop receipt reports executed checks", async t => {
+  const p = project();
+  t.after(p.done);
+  const commit = p.git("2026-07-01", "rev-parse", "HEAD").toString().trim();
+  const file = "apps/elpis-desktop/out/.elpis-ui-receipt.json";
+  const result = { name: "example", cases: ["a"], tests: 1, pass: 1, fail: 0, skipped: 0, cancelled: 0, todo: 0 };
+  const write = (revision: string, skipped: number) =>
+    p.write(file, JSON.stringify({ schemaVersion: 1, commit: revision, files: [{ ...result, skipped }] }));
+  write(commit, 0);
+  assert.deepEqual((await codebaseReport(p.root, p.home)).verification, { passed: 1, files: 1 });
+  write(commit, 1);
+  assert.equal((await codebaseReport(p.root, p.home)).verification, null);
+  write(commit.slice(0, 7), 0);
+  assert.equal((await codebaseReport(p.root, p.home)).verification, null);
+});
+
+test("long Python and very long functions stay visible and missing files cannot resolve them", async t => {
+  const p = project();
+  t.after(p.done);
+  p.write("a.py", "def main():\n" + "    example()\n".repeat(72));
+  p.write("b.ts", "function big() {\n" + "  example();\n".repeat(410) + "}\n");
+  p.git("2026-07-02", "add", "a.py", "b.ts");
+  const report = await codebaseReport(p.root, p.home);
+  assert.deepEqual(report.review.items.filter(i => i.kind === "Function lines").map(i => i.value), [73, 412]);
+  rmSync(join(p.root, "a.py"));
+  const partial = await codebaseReport(p.root, p.home);
+  assert.equal(partial.review.skipped, 1);
+  assert.equal(partial.review.resolved, null);
+});
+
+test("delivery counts use the saved default branch, exclude side commits and identify explicit reversions", async t => {
+  const p = project();
+  t.after(p.done);
+  assert.equal((await codebaseReport(p.root, p.home)).delivery, null);
+  const day = new Date().toISOString().slice(0, 10);
+  p.git(day, "switch", "-q", "-c", "feature");
+  p.write("src/feature.ts", "new work\n");
+  p.git(day, "add", "src/feature.ts");
+  p.git(day, "commit", "-qm", "side work");
+  p.git(day, "switch", "-q", "main");
+  p.git(day, "merge", "--no-ff", "-qm", "Ship feature", "feature");
+  const merged = p.git(day, "rev-parse", "HEAD").toString().trim();
+  p.git(day, "revert", "-m", "1", "--no-edit", merged);
+  p.git(day, "update-ref", "refs/remotes/origin/main", "HEAD");
+  p.git(day, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  p.git(day, "commit", "--allow-empty", "-qm", "local only");
+  const delivery = (await codebaseReport(p.root, p.home)).delivery;
+  assert.ok(delivery);
+  const rows = delivery.changes.filter(row => row.date === day);
+  assert.deepEqual(rows.map(row => row.subject), ['Revert "Ship feature"', "Ship feature"]);
+  assert.equal(rows[1]?.id, merged);
+  assert.equal(rows[1]?.reverted, true);
+  assert.equal(rows[0]?.revert, true);
 });

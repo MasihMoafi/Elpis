@@ -3,9 +3,10 @@
  * (docs/specs/codebase-dashboard.md). It works for any project that has Git. It reads the project and writes nothing
  * in it; each report's readiness checks are kept under the Elpis home, so the next report can say what changed.
  */
+import { receiptName } from "../scripts/renderer-evidence-validation.mts";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -36,6 +37,10 @@ const LARGE_FILE = 1500;
 /** One readiness check: what it asks, 1 met or 0 not met, and the evidence for the answer. */
 export type Check = [check: string, met: 0 | 1, evidence: string];
 export type CodebaseReport = {
+  review: Awaited<ReturnType<typeof remember>>["review"];
+  git: Awaited<ReturnType<typeof gitInventory>>["details"];
+  delivery: Awaited<ReturnType<typeof deliveryHistory>>;
+  verification: Awaited<ReturnType<typeof verification>>;
   name: string;
   commit: string;
   date: string;
@@ -197,10 +202,43 @@ async function duplicates(root: string): Promise<CodebaseReport["dups"]> {
   return dups.sort((a, b) => b.bytes * (b.files.length - 1) - a.bytes * (a.files.length - 1)).slice(0, 200);
 }
 
-async function worktrees(root: string): Promise<CodebaseReport["worktrees"]> {
+/** First-parent changes on the saved integration line. A merge represents its whole side branch. */
+async function deliveryHistory(root: string, tip: string) {
+  if (!tip || (await git(root, "rev-parse", "--is-shallow-repository")).trim() !== "false") return null;
+  const today = new Date();
+  const day = (offset: number) => new Date(today.getTime() - offset * 86400000).toISOString().slice(0, 10);
+  const from = day(59);
+  const log = await git(root, "log", "--first-parent", "--since-as-filter=" + from + "T00:00:00Z",
+    "--format=%H%x00%ct%x00%s%x00%b", "-z", tip, "--");
+  const parts = log.split("\0");
+  const targets = new Set<string>();
+  const entries = [];
+  for (let i = 0; i + 3 < parts.length; i += 4) {
+    const date = new Date(Number(parts[i + 1]) * 1000).toISOString().slice(0, 10);
+    if (date < from || date > day(0)) continue;
+    const target = /^This reverts commit ([0-9a-f]{40,64})[.,]/m.exec(parts[i + 3]!)?.[1];
+    if (target) targets.add(target);
+    entries.push({ id: parts[i]!, date, subject: parts[i + 2]!.slice(0, 180), revert: !!target });
+  }
+  return {
+    project: createHash("sha256").update(root).digest("hex").slice(0, 16),
+    from, current: day(29), through: day(0), tip,
+    changes: entries.map(entry => ({ ...entry, reverted: targets.has(entry.id) })),
+  };
+}
+
+async function gitInventory(root: string) {
+  const base = (await git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").catch(() => "")).trim();
+  const tip = base ? (await git(root, "rev-parse", "--verify", "refs/remotes/origin/HEAD^{commit}").catch(() => "")).trim() : "";
+  const branches = (await git(root, "for-each-ref", "--format=%(refname)", "refs/heads/")).trim().split("\n").filter(Boolean);
+  const merged = tip ? (await git(root, "for-each-ref", "--merged=" + tip, "--format=%(refname:short)", "refs/heads/"))
+    .split("\n").filter(name => name && "origin/" + name !== base) : null;
+  const stashes = (await git(root, "stash", "list", "--format=%H")).split("\n").filter(Boolean).length;
+  const checkouts: { folder: string; ignored: number; outside: number | null }[] = [];
+  let unavailable = 0;
   const rows: CodebaseReport["worktrees"] = [];
-  for (const block of (await git(root, "worktree", "list", "--porcelain")).trim().split("\n\n")) {
-    const info = new Map(block.split("\n").map((line): [string, string] => [line.split(" ")[0]!, line.slice(line.indexOf(" ") + 1)]));
+  for (const block of (await git(root, "worktree", "list", "--porcelain", "-z")).split("\0\0").filter(Boolean)) {
+    const info = new Map(block.split("\0").map((line): [string, string] => [line.split(" ")[0]!, line.slice(line.indexOf(" ") + 1)]));
     const folder = info.get("worktree");
     if (!folder) continue;
     try {
@@ -210,17 +248,45 @@ async function worktrees(root: string): Promise<CodebaseReport["worktrees"]> {
         (failure: { stdout?: string }) => Number(failure.stdout?.split(/\s/)[0]) || -1,
       );
       const last = (await git(folder, "log", "-1", "--format=%cs")).trim();
-      const unsaved = (await git(folder, "status", "--porcelain")).split("\n").filter(Boolean).length;
+      const status = await git(folder, "--no-optional-locks", "status", "--porcelain", "-z", "--no-renames",
+        "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none");
+      const entries = status.split("\0").filter(Boolean);
+      const ignored = entries.filter(row => row.startsWith("!! ")).length;
+      const unsaved = entries.length - ignored;
+      const outside = tip ? await git(folder, "rev-list", "--count", tip + "..HEAD").then(Number, () => null) : null;
+      checkouts.push({ folder, ignored, outside });
       rows.push([folder, megabytes, (info.get("branch") ?? "detached").replace("refs/heads/", ""), last, unsaved]);
     } catch {
-      // A worktree whose folder is gone is not a copy on disk.
+      unavailable++;
     }
   }
-  return rows.sort((a, b) => b[1] - a[1]);
+  rows.sort((a, b) => b[1] - a[1]);
+  return { rows, tip, details: { checkouts, unavailable, base: tip ? base : null, branches: branches.length, merged, stashes } };
+}
+
+/** Summarize the existing desktop test receipt. It describes the commit only. */
+async function verification(root: string, commit: string) {
+  if (!commit) return null;
+  try {
+    const file = path.join(root, "apps/elpis-desktop/out", receiptName);
+    const receipt = JSON.parse(await readFile(file, "utf8"));
+    if (receipt.schemaVersion !== 1 || receipt.commit !== (await git(root, "rev-parse", "HEAD")).trim()
+        || !receipt.commit.startsWith(commit) || !Array.isArray(receipt.files) || !receipt.files.length) return null;
+    let passed = 0;
+    for (const result of receipt.files) {
+      if (!Number.isSafeInteger(result.tests) || result.tests <= 0 || result.tests !== result.pass
+          || [result.fail, result.skipped, result.cancelled, result.todo].some(count => count !== 0)
+          || !result.cases?.length || !result.name) return null;
+      passed += result.pass;
+    }
+    return { passed, files: receipt.files.length };
+  } catch {
+    return null;
+  }
 }
 
 /** The readiness checks: each is read from the tracked files and answered yes or no with its evidence. */
-async function readiness(root: string, files: string[], lines: Map<string, number>, dups: CodebaseReport["dups"]) {
+async function readiness(root: string, files: string[]) {
   const found = (pattern: RegExp) => files.filter(file => pattern.test(file) && !built(file));
   const text = (file: string) => readFile(path.join(root, file), "utf8").catch(() => "");
   const check = (name: string, hits: string[], missing: string, say = (list: string[]) => list.slice(0, 3).join(", ")): Check =>
@@ -243,13 +309,7 @@ async function readiness(root: string, files: string[], lines: Map<string, numbe
     .map(({ file }) => file);
   const strict = [];
   for (const file of found(/(^|\/)tsconfig[^/]*\.json$/).slice(0, 12)) if (/"strict"\s*:\s*true/.test(await text(file))) strict.push(file);
-  const tests = found(/(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[a-z]+$|_test\.(go|py|rs)$|(^|\/)test_[^/]+\.py$/);
-  const large = [...lines]
-    .filter(([file, count]) => count > LARGE_FILE && !lock(file) && !built(file) && ![".md", ".json", ".html", ".svg", ".csv"].includes(ext(file)))
-    .sort((a, b) => b[1] - a[1]);
-  const codeCopies = dups.filter(dup => dup.kind === "other" && !dup.files.some(built));
-  const clean = await cleanCodeMetrics(root, files);
-  const linterCheck = await runLinters(root, files);
+  const tests = found(TEST_PATH);
   const pillars: CodebaseReport["pillars"] = [
     [
       "Style and validation",
@@ -259,14 +319,13 @@ async function readiness(root: string, files: string[], lines: Map<string, numbe
           found(LINT_SETTINGS),
           "no linter or formatter settings in Git",
         ),
-        ...(linterCheck ? [linterCheck] : []),
         check(
-          "Types are checked",
+          "Type checking is configured",
           [...strict, ...found(/(^|\/)(mypy\.ini|pyrightconfig\.json|Cargo\.toml|go\.mod)$/)],
           "no strict TypeScript, typed language or type checker settings",
         ),
         check(
-          "Checks run before a commit",
+          "Commit hook configuration exists",
           found(/^(\.githooks|\.husky)\/[^/]+$|(^|\/)(\.pre-commit-config\.yaml|lefthook\.ya?ml)$/),
           "no commit hooks in Git",
         ),
@@ -298,9 +357,9 @@ async function readiness(root: string, files: string[], lines: Map<string, numbe
           "no test script, pytest settings or Cargo.toml",
         ),
         check(
-          "Tests run on every push",
+          "A push workflow mentions a test command",
           testWorkflows,
-          workflows.length ? "no push-triggered workflow runs a test command" : "no workflows in .github/workflows",
+          workflows.length ? "no push workflow mentions a test command" : "no workflows in .github/workflows",
         ),
       ],
     ],
@@ -332,60 +391,6 @@ async function readiness(root: string, files: string[], lines: Map<string, numbe
       ],
     ],
     [
-      "Code quality",
-      [
-        large.length
-          ? [
-              `Files kept small (under ${LARGE_FILE.toLocaleString("en-US")} lines)`,
-              0,
-              `${large.length} over the limit; the largest: ${large
-                .slice(0, 3)
-                .map(([file, count]) => `${file} (${count.toLocaleString("en-US")})`)
-                .join(", ")}`,
-            ]
-          : [`Files kept small (under ${LARGE_FILE.toLocaleString("en-US")} lines)`, 1, "no code file is over the limit"],
-        codeCopies.length
-          ? ["No exact copies of code or data", 0, `${codeCopies.length} sets; the largest: ${codeCopies[0]!.files.slice(0, 2).join(" = ")}`]
-          : ["No exact copies of code or data", 1, "no two tracked code or data files are the same"],
-        clean.dupPairs.length
-          ? [
-              `DRY: no duplicate ${DUP_WINDOW}-line code blocks`,
-              0,
-              `${clean.dupPairs.length} file pairs; e.g. ${clean.dupPairs
-                .slice(0, 2)
-                .map(([a, b]) => `${a} ↔ ${b}`)
-                .join(", ")}`,
-            ]
-          : [`DRY: no duplicate ${DUP_WINDOW}-line code blocks`, 1, "no cross-file duplicate code blocks found"],
-        clean.longFns.length
-          ? [
-              `Small functions (under ${LONG_FN_LINES} lines)`,
-              0,
-              `${clean.longFns.length} over the limit; longest: ${clean.longFns
-                .slice(0, 3)
-                .map(([file, name, count]) => `${name} in ${file} (${count})`)
-                .join(", ")}`,
-            ]
-          : [`Small functions (under ${LONG_FN_LINES} lines)`, 1, "no function exceeds the limit"],
-        clean.manyArgs.length
-          ? [
-              `Few function arguments (at most ${MAX_FN_ARGS})`,
-              0,
-              `${clean.manyArgs.length} over the limit; e.g. ${clean.manyArgs
-                .slice(0, 3)
-                .map(([file, name, count]) => `${name} in ${file} (${count})`)
-                .join(", ")}`,
-            ]
-          : [`Few function arguments (at most ${MAX_FN_ARGS})`, 1, "no function takes too many arguments"],
-        clean.commentedCode
-          ? ["No commented-out code", 0, `${clean.commentedCode} commented-out code lines found`]
-          : ["No commented-out code", 1, "no commented-out code blocks found"],
-        clean.mixedDirs.length
-          ? ["Consistent file naming per folder", 0, `mixed styles in ${clean.mixedDirs.slice(0, 3).join(", ")}`]
-          : ["Consistent file naming per folder", 1, "naming is consistent across folders"],
-      ],
-    ],
-    [
       "Security and governance",
       [
         check("A licence", found(/^(licen[cs]e|copying)(\.[a-z]+)?$/i), "no LICENSE file"),
@@ -402,36 +407,16 @@ async function readiness(root: string, files: string[], lines: Map<string, numbe
   return pillars;
 }
 
-type Stored = { at: string; commit: string; pillars: CodebaseReport["pillars"] };
+type Stored = { findings?: string[] | undefined; at: string; commit: string; pillars: CodebaseReport["pillars"] };
 const SOURCE_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".rs", ".py", ".go"]);
 const LONG_FN_LINES = 60;
 const MAX_FN_ARGS = 4;
 const DUP_WINDOW = 8;
 
-type CleanCodeSummary = {
-  dupPairs: [string, string][];
-  longFns: [string, string, number][];
-  manyArgs: [string, string, number][];
-  commentedCode: number;
-  mixedDirs: string[];
-};
+type Finding = { file: string; kind: string; subject: string; value: number; line: number };
+type Scan = { items: Finding[]; scanned: number; skipped: number };
+const TEST_PATH = /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[a-z]+$|_tests?\.(go|py|rs)$|(^|\/)test_[^/]+\.py$/;
 
-/** Matches commented-out code rather than English prose starting with words like `for`, `if`, or `while`. */
-const COMMENTED_CODE_RE = new RegExp(
-  [
-    String.raw`^\s*(?:\/\/|#)\s*(?:`,
-    String.raw`(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?:=|:(?!\s))`,
-    String.raw`|(?:if|for|while)\s*\(`,
-    String.raw`|(?:async\s+)?(?:function|fn|def)\s+[A-Za-z_$][\w$]*\s*\(`,
-    String.raw`|return\s+(?:[{[\]()]|null\b|true\b|false\b|[^;\n]*;)`,
-    String.raw`|import\s+(?:\{|[A-Za-z_$][\w$]*\s+from\b)`,
-    String.raw`|from\s+["'][^"']+["']\s+import\b`,
-    String.raw`|await\s+[A-Za-z_$][\w$.]*\s*\(`,
-    String.raw`)`,
-  ].join(""),
-);
-
-/** Counts top-level parameters in a signature string without splitting inside nested braces/brackets/generics. */
 export function countTopLevelArgs(rawArgs: string): number {
   const trimmed = rawArgs.trim();
   if (!trimmed) return 0;
@@ -483,32 +468,18 @@ function windowDigest(norm: string[], start: number): string {
   return `${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
 }
 
-/** Clean Code checks (DRY blocks, function length/args, commented-out code, naming consistency) on tracked source files. */
-async function cleanCodeMetrics(root: string, files: string[]): Promise<CleanCodeSummary> {
-  const sourceFiles = files.filter(
-    file => !built(file) && !lock(file) && SOURCE_EXTS.has(ext(file)) && !/\.(test|spec)\.[^/]+$/i.test(file),
-  );
-  const blocks = new Map<string, string>();
-  const dupPairSet = new Set<string>();
-  const dupPairs: [string, string][] = [];
-  const longFns: [string, string, number][] = [];
-  const manyArgs: [string, string, number][] = [];
-  const dirStyles = new Map<string, Set<string>>();
-  let commentedCode = 0;
-
+/** Review prompts, never readiness votes. Only count files successfully read. */
+async function reviewCode(root: string, files: string[]): Promise<Scan> {
+  const sourceFiles = files.filter(file => !built(file) && !lock(file) && SOURCE_EXTS.has(ext(file)) && !TEST_PATH.test(file)).sort();
+  const items: Finding[] = [];
+  const blocks = new Map<string, [string, number]>();
+  const pairs = new Set<string>();
+  let scanned = 0;
   const fnRe = /^\s*(?:export\s+)?(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:function|fn|def)\s+(\w+)\s*\(([^)]*)\)/;
 
   let next = 0;
   const worker = async () => {
     for (let file = sourceFiles[next++]; file !== undefined; file = sourceFiles[next++]) {
-      const dir = path.dirname(file);
-      const stem = path.basename(file).split(".")[0] ?? "";
-      const style = stem.includes("-") ? "kebab" : stem.includes("_") ? "snake" : /[A-Z]/.test(stem) ? "camel" : "";
-      if (style) {
-        const set = dirStyles.get(dir) ?? new Set<string>();
-        set.add(style);
-        dirStyles.set(dir, set);
-      }
       let text: string;
       try {
         const info = await stat(path.join(root, file));
@@ -517,7 +488,10 @@ async function cleanCodeMetrics(root: string, files: string[]): Promise<CleanCod
       } catch {
         continue;
       }
+      scanned++;
       const lines = text.split("\n");
+      const size = lines.length - Number(text.endsWith("\n"));
+      if (size > LARGE_FILE) items.push({ file, kind: "File lines", subject: "", value: size, line: 1 });
       const norm = new Array<string>(lines.length);
       let run = 0;
       for (let i = 0; i < lines.length; i++) {
@@ -531,131 +505,56 @@ async function cleanCodeMetrics(root: string, files: string[]): Promise<CleanCod
         if (run < DUP_WINDOW) continue;
         const hash = windowDigest(norm, i - DUP_WINDOW + 1);
         const first = blocks.get(hash);
-        if (!first) blocks.set(hash, file);
-        else if (first !== file) {
-          const key = first < file ? `${first}\0${file}` : `${file}\0${first}`;
-          if (!dupPairSet.has(key)) {
-            dupPairSet.add(key);
-            dupPairs.push([first, file]);
+        const start = i - DUP_WINDOW + 2;
+        if (!first) blocks.set(hash, [file, start]);
+        else if (first[0] !== file) {
+          const key = first[0] + "\0" + file;
+          if (!pairs.has(key)) {
+            pairs.add(key);
+            items.push({ file, kind: "Repeated lines", subject: first[0] + ":" + first[1], value: DUP_WINDOW, line: start });
           }
         }
       }
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i]!;
-        if (COMMENTED_CODE_RE.test(line)) commentedCode++;
         const match = fnRe.exec(line);
         if (!match) continue;
         const name = match[1]!;
         const argc = countTopLevelArgs(match[2]!);
-        if (argc > MAX_FN_ARGS) manyArgs.push([file, name, argc]);
-        if (line.includes("{")) {
-          let depth = 0;
+        if (argc > MAX_FN_ARGS) items.push({ file, kind: "Arguments", subject: name, value: argc, line: i + 1 });
+        // Only estimate simple declarations. Avoid interpreting Python dictionaries as bodies.
+        if (ext(file) === ".py") {
+          const indent = line.search(/\S/);
           let end = i;
-          const limit = Math.min(lines.length, i + 400);
-          for (let j = i; j < limit; j++) {
+          for (let j = i + 1; j < lines.length; j++) {
+            const offset = lines[j]!.search(/\S/);
+            if (offset < 0) continue;
+            if (offset <= indent) break;
+            end = j;
+          }
+          if (end - i + 1 > LONG_FN_LINES) items.push({ file, kind: "Function lines", subject: name, value: end - i + 1, line: i + 1 });
+        } else if (line.includes("{")) {
+          let depth = 0;
+          for (let j = i; j < lines.length; j++) {
             for (const ch of lines[j]!) {
               if (ch === "{") depth++;
               else if (ch === "}") depth--;
             }
-            if (j > i && depth <= 0) {
-              end = j;
+            if (depth <= 0) {
+              if (j - i + 1 > LONG_FN_LINES) items.push({ file, kind: "Function lines", subject: name, value: j - i + 1, line: i + 1 });
               break;
             }
           }
-          if (end - i > LONG_FN_LINES) longFns.push([file, name, end - i]);
         }
       }
     }
   };
-  await Promise.all(Array.from({ length: 16 }, worker));
-  longFns.sort((a, b) => b[2] - a[2]);
-  manyArgs.sort((a, b) => b[2] - a[2]);
-  const mixedDirs = [...dirStyles.entries()].filter(([, styles]) => styles.size > 1).map(([dir]) => dir);
-  return { dupPairs, longFns, manyArgs, commentedCode, mixedDirs };
+  // File order determines the first occurrence of each repeated block.
+  await worker();
+  return { items, scanned, skipped: sourceFiles.length - scanned };
 }
 
-export type LinterRunner = (cmd: string, args: string[], cwd: string) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
-
-const defaultLinterRunner: LinterRunner = async (cmd, args, cwd) => {
-  try {
-    const { stdout, stderr } = await run(cmd, args, { cwd, timeout: 8_000, maxBuffer: 4 * 1024 * 1024 });
-    return { ok: true, stdout, stderr };
-  } catch (err) {
-    const failure = err as NodeJS.ErrnoException & { stdout?: string; stderr?: string; killed?: boolean };
-    if (failure.code === "ENOENT" || failure.killed) throw err;
-    return { ok: false, stdout: failure.stdout ?? "", stderr: failure.stderr ?? "" };
-  }
-};
-
-/** The package-local binary of a JS linter, walking up from the config's folder the way node resolution does. */
-async function resolveJsLinter(root: string, configDir: string, bin: string): Promise<string> {
-  let dir = configDir;
-  for (;;) {
-    const candidate = path.join(root, dir, "node_modules/.bin", bin);
-    try {
-      await access(candidate);
-      return candidate;
-    } catch {
-      // Not installed at this level: keep walking toward the root.
-    }
-    if (dir === ".") return bin;
-    dir = path.dirname(dir);
-  }
-}
-
-/** Runs installed, read-only linters matching the repo's files/configs with a tight timeout. */
-export async function runLinters(root: string, files: string[], runner: LinterRunner = defaultLinterRunner): Promise<Check | null> {
-  const has = (re: RegExp) => files.some(file => re.test(file) && !built(file));
-  /** Config folders of one JS linter, deduped and capped so a big monorepo stays cheap. */
-  const configDirs = (re: RegExp) => [
-    ...new Set(files.filter(file => re.test(file) && !built(file)).map(file => path.dirname(file))),
-  ].slice(0, 4);
-  const jsSpecs: [name: string, bin: string, args: string[], dirs: string[]][] = [
-    ["biome", "biome", ["check", "--no-errors-on-unmatched", "."], configDirs(/(^|\/)biome\.json$/)],
-    ["oxlint", "oxlint", ["--format", "compact", "."], configDirs(/(^|\/)\.oxlintrc\.json$/)],
-    ["eslint", "eslint", ["--quiet", "--no-error-on-unmatched-pattern", "."], configDirs(/(^|\/)(\.eslintrc[^/]*|eslint\.config\.[a-z]+)$/)],
-  ];
-  const runs: [name: string, cmd: string, args: string[], cwd: string][] = [];
-  if (has(/\.py$/)) runs.push(["ruff", "ruff", ["check", "--quiet", "--output-format", "concise", "."], root]);
-  for (const [name, bin, args, dirs] of jsSpecs) {
-    for (const dir of dirs) runs.push([name, await resolveJsLinter(root, dir, bin), args, path.join(root, dir)]);
-  }
-  const order: string[] = [];
-  const tally = new Map<string, { issues: number; broken: number; ran: boolean }>();
-  for (const [name, cmd, args, cwd] of runs) {
-    if (!tally.has(name)) {
-      tally.set(name, { issues: 0, broken: 0, ran: false });
-      order.push(name);
-    }
-    try {
-      const res = await runner(cmd, args, cwd);
-      const entry = tally.get(name)!;
-      entry.ran = true;
-      if (!res.ok) {
-        const lines = res.stdout.split("\n").filter(line => line.trim()).length;
-        if (lines) entry.issues += lines;
-        else entry.broken += 1;
-      }
-    } catch {
-      // Linter binary not installed or timed out: skip without false failure.
-    }
-  }
-  const passed: string[] = [];
-  const failed: string[] = [];
-  for (const name of order) {
-    const entry = tally.get(name)!;
-    if (!entry.ran) continue;
-    if (entry.issues) failed.push(`${name}: ${entry.issues} issues`);
-    else if (entry.broken) failed.push(`${name}: failed`);
-    else passed.push(`${name}: clean`);
-  }
-  if (!passed.length && !failed.length) return null;
-  if (!failed.length) return ["Linters pass", 1, passed.join(", ")];
-  return ["Linters pass", 0, [...failed, ...passed].join("; ")];
-}
-
-/** Keeps this report's checks beside the earlier ones and says what moved since the report before it. */
-async function remember(home: string, root: string, commit: string, pillars: CodebaseReport["pillars"]) {
+async function remember(home: string, root: string, commit: string, pillars: CodebaseReport["pillars"], scan: Scan) {
   const folder = path.join(home, "readiness", createHash("sha256").update(root).digest("hex").slice(0, 16));
   await mkdir(folder, { recursive: true, mode: 0o700 });
   const names = (await readdir(folder)).filter(name => name.endsWith(".json")).sort();
@@ -664,9 +563,10 @@ async function remember(home: string, root: string, commit: string, pillars: Cod
   let latest = await load(names.at(-1)).catch(() => undefined);
   let before = await load(names.at(-2)).catch(() => undefined);
   const answers = (value: CodebaseReport["pillars"]) => JSON.stringify(value.flatMap(([, checks]) => checks.map(([name, met]) => [name, met])));
-  if (!latest || answers(latest.pillars) !== answers(pillars)) {
+  const findings = scan.skipped ? undefined : scan.items.map(item => JSON.stringify([item.file, item.kind, item.subject]));
+  if (!latest || answers(latest.pillars) !== answers(pillars) || JSON.stringify(latest.findings) !== JSON.stringify(findings)) {
     before = latest;
-    latest = { at: new Date().toISOString(), commit, pillars };
+    latest = { at: new Date().toISOString(), commit, pillars, findings };
     await writeFile(path.join(folder, `${latest.at.replace(/[:.]/g, "-")}.json`), JSON.stringify(latest), { mode: 0o600 });
   }
   const earlier = new Map((before?.pillars ?? []).flatMap(([, checks]) => checks.map(([name, met]): [string, number] => [name, met])));
@@ -674,7 +574,23 @@ async function remember(home: string, root: string, commit: string, pillars: Cod
     .flatMap(([, checks]) => checks)
     .filter(([name, met]) => earlier.has(name) && earlier.get(name) !== met)
     .map(([name, met]) => ({ check: name, from: earlier.get(name)!, to: met }));
-  return { changed, previous: before?.at ?? null };
+  const earlierItems = before?.findings;
+  const comparable = findings !== undefined && earlierItems !== undefined;
+  const counts = new Map<string, number>();
+  for (const key of earlierItems ?? []) counts.set(key, (counts.get(key) ?? 0) + 1);
+  let remaining = 0;
+  for (const key of findings ?? []) {
+    const count = counts.get(key) ?? 0;
+    if (count) {
+      counts.set(key, count - 1);
+      remaining++;
+    }
+  }
+  const review = { ...scan, previous: comparable ? before!.at : null,
+    introduced: comparable ? findings.length - remaining : null,
+    resolved: comparable ? earlierItems.length - remaining : null,
+    remaining: comparable ? remaining : null };
+  return { changed, previous: before?.at ?? null, review };
 }
 
 /** A report read less than a minute ago is shown again: reading a large project takes seconds. */
@@ -696,7 +612,10 @@ export async function codebaseReport(cwd: string, home: string): Promise<Codebas
   const [commit = "", date = ""] = (await git(root, "log", "-1", "--format=%h %cs").catch(() => "")).trim().split(" ");
   const lines = await lineCounts(root, files);
   const dups = await duplicates(root);
-  const pillars = await readiness(root, files, lines, dups);
+  const pillars = await readiness(root, files);
+  const scan = await reviewCode(root, files);
+  const inventory = await gitInventory(root);
+  const verified = await verification(root, commit);
   return {
     name: path.basename(root),
     commit,
@@ -705,8 +624,11 @@ export async function codebaseReport(cwd: string, home: string): Promise<Codebas
     docs: docsByFolder(lines),
     ...(commit ? await churn(root, lines) : { churnFiles: [], churnLog: [] }),
     dups,
-    worktrees: await worktrees(root),
+    worktrees: inventory.rows,
+    git: inventory.details,
+    verification: verified,
+    delivery: await deliveryHistory(root, inventory.tip).catch(() => null),
     pillars,
-    ...(await remember(home, root, commit, pillars)),
+    ...(await remember(home, root, commit, pillars, scan)),
   };
 }

@@ -72,6 +72,13 @@
   .range label { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); }
   .range input { box-sizing: border-box; height: 32px; font: inherit; font-size: 13px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; color-scheme: dark; cursor: pointer; }
   :root[data-theme="light"] .range input { color-scheme: light; }
+  .outcome { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr)); gap:16px; }
+  .outcome label { display:grid; gap:5px; min-width:0; color:var(--ink-2); }
+  .outcome .wide { grid-column:1/-1; }
+  .outcome :is(input,textarea,select,button) { padding:8px 10px; min-width:0; color:var(--ink); background:var(--side); border:1px solid var(--line); border-radius:6px; font:inherit; }
+  .outcome button { cursor:pointer; background:var(--ink); color:var(--page); margin-right:12px; }
+  .outcome textarea { resize:vertical; }
+  .outcome [role=status] { color:var(--ink-2); }
 </style>
 </head>
 <body>
@@ -146,8 +153,138 @@ const passed = ch => ch.filter(c => c[1] === 1).length;
 const big = v => v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'K' : String(v);
 const dupExtra = list => list.reduce((a, d) => a + d.bytes * (d.files.length - 1), 0);
 
+const escapeText = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+function outcomes(main) {
+  const d = REPORT.delivery;
+  main.innerHTML = '<div class="eyebrow">Outcomes</div><h1>What changed for users?</h1>';
+  if (!d) {
+    main.append(card('Delivery history unavailable', 'A full local history and a saved default branch are needed for comparison.'));
+    return;
+  }
+  const intro = document.createElement('p');
+  intro.className = 'what';
+  intro.textContent = 'Saved ' + REPORT.git.base + ' at ' + d.tip.slice(0, 8) + ' · ' + d.from + ' through ' + d.through +
+    ' in universal time. Each merge counts once. Direct commits count too. These are project changes across all contributors.';
+  main.append(intro);
+  const panel = card('Delivery and results', 'Git supplies change counts and explicit reversions. Results, time and spend come from your local observations.');
+  const summary = document.createElement('div');
+  summary.className = 'scroll';
+  panel.append(summary);
+  main.append(panel);
+  const key = row => 'elpis-outcome-v1:' + d.project + ':' + row.id;
+  const records = new Map(), drafts = new Map();
+  let store;
+  try {
+    store = parent.elpisDesktop?.storage ?? localStorage;
+    for (const row of d.changes) {
+      const raw = store.getItem(key(row));
+      if (raw) records.set(row.id, JSON.parse(raw));
+    }
+  } catch {
+    main.append(card('Local observations unavailable', 'Reopen this project to retry. No records have been changed.'));
+    return;
+  }
+  const assess = rows => {
+    const entries = rows.map(row => records.get(row.id)).filter(Boolean);
+    const checked = entries.filter(r => r.quality);
+    const evaluated = entries.filter(r => r.impact);
+    const count = (list, field, value) => list.filter(r => r[field] === value).length;
+    const cost = (field, unit) => {
+      const sample = checked.filter(r => r.impact && Number.isFinite(r[field]));
+      if (!sample.length) return 'Unknown';
+      const hits = sample.filter(r => r.quality === 'passed' && r.impact === 'met').length;
+      const total = sample.reduce((sum, r) => sum + r[field], 0);
+      const value = n => unit === '$' ? '$' + n.toFixed(2) : fmt(Math.round(n * 10) / 10) + ' min';
+      return (hits ? value(total / hits) + ' per success' : value(total) + ' · no successes') + ' (' + hits + '/' + sample.length + ')';
+    };
+    return [
+      fmt(rows.length) + (rows.length === 1 ? ' change' : ' changes') + ' · ' + count(rows, 'revert', true) + ' reversed prior work',
+      rows.length ? count(rows, 'reverted', true) + ' of ' + rows.length : 'No changes',
+      checked.length ? count(checked, 'quality', 'passed') + ' passed · ' + count(checked, 'quality', 'failed') + ' failed · ' + (rows.length - checked.length) + ' unknown' : 'Unknown',
+      evaluated.length ? count(evaluated, 'impact', 'met') + ' met · ' + count(evaluated, 'impact', 'missed') + ' missed · ' + (rows.length - evaluated.length) + ' unknown' : 'Unknown',
+      cost('minutes'), cost('spend', '$')
+    ];
+  };
+  function refresh() {
+    const current = assess(d.changes.filter(r => r.date >= d.current));
+    const previous = assess(d.changes.filter(r => r.date < d.current));
+    const labels = ['Quantity · default branch', 'Changes explicitly reverted', 'Quality · behavior checks', 'Impact · user targets', 'Efficiency · human time', 'Efficiency · spend'];
+    summary.replaceChildren(table([{t:'Measure'}, {t:'Last 30 days'}, {t:'Previous 30 days'}],
+      labels.map((label, i) => '<tr><td>' + label + '</td><td>' + current[i] + '</td><td>' + previous[i] + '</td></tr>')));
+  }
+  refresh();
+  const note = document.createElement('p');
+  note.className = 'note';
+  note.textContent = 'A success passes its behavior check and meets its user target. Each efficiency row includes the cost of misses in its sample. Parentheses show successes over measured changes. Recent changes have had less time to be reverted.';
+  panel.append(note);
+  if (!d.changes.length) return;
+  const editor = card('Record an outcome', 'Choose one change. Describe the expected result and what you observed. Leave unknown amounts blank. Clear all fields and save to remove a result. Saved only on this device.');
+  const form = document.createElement('form');
+  form.className = 'outcome';
+  form.innerHTML = `
+    <label class="wide">Find a change<input type="search" placeholder="Search title or commit"></label>
+    <label class="wide">Change<select aria-label="Change" name="change"></select></label>
+    <label>Behavior check<select name="quality"><option value="">Unknown</option><option value="passed">Passed</option><option value="failed">Failed</option></select></label>
+    <label>User target<select name="impact"><option value="">Unknown</option><option value="met">Met</option><option value="missed">Missed</option></select></label>
+    <label class="wide">Evidence<textarea name="evidence" rows="2" maxlength="800" placeholder="Target under 2 seconds. Opening the chat fell from 4 seconds to 1.5."></textarea></label>
+    <label>Human minutes<input name="minutes" type="number" min="0" max="1000000000" step="any"></label>
+    <label>Spend in dollars<input name="spend" type="number" min="0" max="1000000000" step="0.01"></label>
+    <div class="wide"><button type="submit">Save outcome</button> <span role="status"></span></div>`;
+  editor.append(form);
+  main.append(editor);
+  const field = name => form.elements.namedItem(name);
+  const select = field('change'), search = form.querySelector('input[type=search]'), status = form.querySelector('[role=status]');
+  const fields = ['quality', 'impact', 'evidence', 'minutes', 'spend'];
+  const button = form.querySelector('button');
+  function loadRow() {
+    const record = drafts.get(select.value) ?? records.get(select.value);
+    for (const name of fields) field(name).value = record?.[name] ?? '';
+    status.textContent = select.value ? (drafts.has(select.value) ? 'Unsaved' : '') : 'No matching changes';
+    button.disabled = !select.value;
+  }
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    const rows = d.changes.filter(row => row.id.includes(query) || row.subject.toLowerCase().includes(query));
+    select.replaceChildren(...rows.map(row => new Option(row.date + ' · ' + row.id.slice(0,8) + ' · ' + row.subject, row.id)));
+    loadRow();
+  }
+  filter();
+  for (const name of fields) field(name).oninput = () => {
+    drafts.set(select.value, Object.fromEntries(fields.map(n => [n, field(n).value])));
+    status.textContent = 'Unsaved';
+  };
+  search.oninput = filter;
+  select.onchange = loadRow;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const row = d.changes.find(r => r.id === select.value);
+    if (!row) return;
+    const record = Object.fromEntries(fields.map(name => [name, field(name).type === 'number' ?
+      (field(name).value === '' ? null : field(name).valueAsNumber) : field(name).value.trim()]));
+    if ((record.quality || record.impact) && !record.evidence) {
+      status.textContent = 'Add evidence for the result.';
+      field('evidence').focus();
+      return;
+    }
+    const empty = Object.values(record).every(value => value === '' || value === null);
+    if (empty && !records.has(row.id)) { status.textContent = 'Enter a result or cost first.'; return; }
+    button.disabled = search.disabled = select.disabled = true;
+    try {
+      const raw = JSON.stringify(record);
+      if (store.saveItem) await store.saveItem(key(row), raw);
+      else store.setItem(key(row), raw);
+      drafts.delete(row.id);
+      records.set(row.id, record);
+      refresh();
+      status.textContent = empty ? 'Outcome cleared' : 'Saved locally';
+    } catch { status.textContent = 'Could not save. Your entries are still here.'; }
+    finally { button.disabled = search.disabled = select.disabled = false; }
+  };
+}
+
 function sections() {
-  const name = REPORT.name, total = CODE.reduce((a, x) => a + x.v, 0), allChecks = PILLARS.flatMap(p => p[1]), passedAll = passed(allChecks);
+  const { review, git, verification } = REPORT;
+  const name = escapeText(REPORT.name), total = CODE.reduce((a, x) => a + x.v, 0), allChecks = PILLARS.flatMap(p => p[1]), passedAll = passed(allChecks);
   const wtTotal = WT.reduce((a, w) => a + Math.max(w[1], 0), 0), first = CHURN_LOG.length ? CHURN_LOG.at(-1)[0] : today();
   return {
     code: {
@@ -206,20 +343,64 @@ function sections() {
       nav: 'Worktrees', n: gb(wtTotal),
       side: ['Largest copies', WT.slice(0, 5).map(w => [short(w[0]), w[1] < 0 ? '?' : gb(w[1])]), `${WT.length} checkouts of this project on disk.`],
       render(m) {
-        m.innerHTML = `<div class="eyebrow">Worktrees</div><h1>${WT.length} ${WT.length === 1 ? 'copy' : 'copies'} of ${name} take ${gb(wtTotal)} of disk</h1><p class="what">Every checkout of this project: its size on disk with build output, its branch, its last commit and its unsaved files.</p>`;
+        m.innerHTML = `<div class="eyebrow">Worktrees</div><h1>${WT.length} ${WT.length === 1 ? 'copy' : 'copies'} of ${name} take ${gb(wtTotal)} of disk</h1><p class="what">Disk use includes build output. A clean checkout can still contain ignored files or work unique to its branch.</p>`;
         if (WT.length > 1) { const c = card('Disk used per copy'); c.append(columns(WT.filter(w => w[1] > 0).slice(0, 12).map((w, i) => ({ label: short(w[0]), value: w[1], color: i === 0 ? 'var(--c1)' : 'var(--base)', text: gb(w[1]), tip: `<b>${w[0]}</b><br>branch ${w[2]}<br>last commit ${w[3]} · ${w[4]} unsaved` })), { valueText: v => gb(v), rotate: true, height: 400 })); m.append(c); }
-        const t = card('All copies'); t.append(table([{ t: 'Folder' }, { t: 'Branch' }, { t: 'Last commit' }, { t: 'Unsaved', n: 1 }, { t: 'Size', n: 1 }],
-          WT.map(w => `<tr><td class="f">${w[0]}</td><td class="f">${w[2]}</td><td>${w[3]}</td><td class="n">${w[4]}</td><td class="n">${w[1] < 0 ? 'not measured' : gb(w[1])}</td></tr>`))); m.append(t);
+        if (git) {
+          const summary = card(`${git.branches} local branches · ${git.stashes} stashed changes`,
+            git.base ? `The saved ${escapeText(git.base)} contains ${git.merged.length} other local branch tips. Check ownership before removing anything.` : 'No saved default branch. Commit comparisons are unknown.');
+          if (git.unavailable) summary.append(`${git.unavailable} unavailable checkouts excluded.`);
+          if (git.merged?.length) {
+            const details = document.createElement('details');
+            details.innerHTML = '<summary>Branches already included</summary>';
+            for (const branch of git.merged) { const row = document.createElement('div'); row.textContent = branch; details.append(row); }
+            summary.append(details);
+          }
+          m.append(summary);
+        }
+        const t = card('All copies', 'Ignored entries may include local notes. Outside counts commits absent from the saved default branch.');
+        t.append(table([{ t: 'Folder' }, { t: 'Branch' }, { t: 'Last commit' }, { t: 'Unsaved', n: 1 }, { t: 'Ignored', n: 1 }, { t: 'Outside', n: 1 }, { t: 'Size', n: 1 }],
+          WT.map(w => {
+            const info = git?.checkouts.find(row => row.folder === w[0]);
+            return `<tr><td class="f">${escapeText(w[0])}</td><td class="f">${escapeText(w[2])}</td><td>${w[3]}</td><td class="n">${w[4]}</td><td class="n">${info?.ignored ?? 'Unknown'}</td><td class="n">${info?.outside ?? 'Unknown'}</td><td class="n">${w[1] < 0 ? 'not measured' : gb(w[1])}</td></tr>`;
+          }))); m.append(t);
+      },
+    },
+    outcomes: {
+      nav: 'Outcomes', n: '30 days',
+      side: ['Evidence', [['Quantity', 'Git'], ['Quality', 'Git + checks'], ['Impact', 'Observed'], ['Efficiency', 'Recorded']], 'Blank amounts stay unknown. Enter zero only for work that was free.'],
+      render: outcomes,
+    },
+    review: {
+      nav: 'Code review', n: review ? fmt(review.items.length) : 'Unknown',
+      side: ['Source scan', review ? [['Files read', fmt(review.scanned)], ['Skipped', fmt(review.skipped)]] : [], 'Estimates from supported source files in the working copy. Test paths and build output are excluded.'],
+      render(m) {
+        const summary = review?.previous ? `${review.introduced} new · ${review.resolved} cleared · ${review.remaining} still present` : 'No comparable complete scan yet';
+        m.innerHTML = `<div class="eyebrow">Code review</div><h1>${summary}</h1><p class="what">${review?.previous ? 'Since ' + review.previous.slice(0, 10) + '. ' : ''}A finding can disappear when code moves or a function changes name. Check behavior before deciding a change helped.</p>`;
+        m.append(card(verification ? `Desktop receipt · ${fmt(verification.passed)} tests passed across ${verification.files} files` : 'Test outcome unknown',
+          verification ? `Recorded for ${escapeText(REPORT.commit)}. Local edits and other test suites are outside this result.` : 'No matching desktop test receipt for this commit. Project setup alone cannot confirm behavior.'));
+        if (!review) return;
+        const changes = new Map();
+        const since = lastDays(30)[0];
+        for (const [date, rows] of CHURN_LOG) if (date >= since && date <= today()) for (const [index] of rows) {
+          const file = CHURN_FILES[index][0];
+          changes.set(file, (changes.get(file) || 0) + 1);
+        }
+        const list = card(`${fmt(review.items.length)} review suggestions`, 'Most edited files first. Function estimates cover simple declarations. Repetition shows one matching block per file pair. Inspect shared responsibilities before splitting code.');
+        const rows = [...review.items].sort((a, b) => (changes.get(b.file) || 0) - (changes.get(a.file) || 0));
+        if (rows.length) list.append(table([{ t: 'Location' }, { t: 'Indicator' }, { t: 'Count', n: 1 }, { t: 'Function or match' }, { t: 'Commits in 30 days', n: 1 }],
+          rows.slice(0, 100).map(row => `<tr><td class="f">${escapeText(row.file)}:${row.line}</td><td>${escapeText(row.kind)}</td><td class="n">${row.value}</td><td class="f">${escapeText(row.subject)}</td><td class="n">${changes.get(row.file) || 0}</td></tr>`)));
+        if (rows.length > 100) list.append('Showing the first 100 suggestions.');
+        m.append(list);
       },
     },
     ready: {
       nav: 'Readiness', n: `${passedAll} of ${allChecks.length}`,
-      side: ['Checks met, by pillar', PILLARS.map(p => [p[0], `${passed(p[1])} of ${p[1].length}`]), 'Each check is read from the tracked files. Nothing is built or run.'],
+      side: ['Checks met, by pillar', PILLARS.map(p => [p[0], `${passed(p[1])} of ${p[1].length}`]), 'Setup evidence from tracked files. Test results appear under Code review.'],
       render(m) {
         const weakest = PILLARS.map(p => [p[0], passed(p[1]) / p[1].length]).sort((a, b) => a[1] - b[1]).filter(p => p[1] < 1).slice(0, 2).map(p => p[0].toLowerCase());
-        m.innerHTML = `<div class="eyebrow">Agent readiness</div><h1>${name} meets ${passedAll} of ${allChecks.length} readiness checks${weakest.length ? `; ${weakest.join(' and ')} ${weakest.length > 1 ? 'are' : 'is'} weakest` : ''}</h1><p class="what">Yes-or-no checks of what a coding agent needs from a project, each with its evidence. They are read from the tracked files; nothing is built or run.</p>`;
+        m.innerHTML = `<div class="eyebrow">Agent readiness</div><h1>${name} meets ${passedAll} of ${allChecks.length} readiness checks${weakest.length ? `; ${weakest.join(' and ')} ${weakest.length > 1 ? 'are' : 'is'} weakest` : ''}</h1><p class="what">These checks describe project setup. Open Code review for reported test results and changes in the source.</p>`;
         if (REPORT.previous) {
-          const moved = card(REPORT.changed.length ? `Changed since the report of ${REPORT.previous.slice(0, 10)}` : `Nothing changed since the report of ${REPORT.previous.slice(0, 10)}`);
+          const moved = card(REPORT.changed.length ? `Changed since the report of ${REPORT.previous.slice(0, 10)}` : `No readiness answers changed since ${REPORT.previous.slice(0, 10)}`);
           if (REPORT.changed.length) moved.append(table([{ t: 'Check' }, { t: 'Was' }, { t: 'Is now' }], REPORT.changed.map(c => `<tr><td>${c.check}</td><td style="color:${mark(c.from)[1]}">${mark(c.from)[2]}</td><td style="color:${mark(c.to)[1]};font-weight:500">${mark(c.to)[2]}</td></tr>`)));
           m.append(moved);
         }
@@ -236,9 +417,9 @@ function sections() {
       nav: 'Duplicates', n: kb(dupExtra(DUPS)),
       side: ['Copies by kind', ['media', 'docs', 'other'].map(k => [k[0].toUpperCase() + k.slice(1), kb(dupExtra(DUPS.filter(d => d.kind === k)))]), `${DUPS.length} sets of byte-identical files.`],
       render(m) {
-        m.innerHTML = `<div class="eyebrow">Duplicates</div><h1>${DUPS.length ? `${kb(dupExtra(DUPS))} of ${name}'s tracked files are exact copies, in ${DUPS.length} sets` : `${name} has no exact copies among its tracked files`}</h1><p class="what">Byte-identical tracked files.</p>`;
+        m.innerHTML = `<div class="eyebrow">Duplicates</div><h1>${DUPS.length ? `${kb(dupExtra(DUPS))} of ${name}'s tracked files are exact copies, in ${DUPS.length} sets` : `${name} has no exact copies among its tracked files`}</h1><p class="what">Exact matches in the Git index. Unstaged edits are excluded.</p>`;
         if (!DUPS.length) return;
-        const t = card('Every set, largest first', 'Each row is one file and its copies');
+        const t = card('Up to 200 sets, largest first', 'Each row is one file and its copies');
         t.append(table([{ t: 'Files' }, { t: 'Kind' }, { t: 'Copies', n: 1 }, { t: 'Each', n: 1 }], DUPS.map(d => `<tr class="pair"><td class="f">${d.files.map(f => `<div>${f}</div>`).join('')}</td><td>${d.kind}</td><td class="n">${d.files.length}</td><td class="n">${kb(d.bytes)}</td></tr>`)));
         m.append(t);
       },

@@ -13,6 +13,12 @@ const report = (name: string) => ({
   churnLog: [[new Date().toISOString().slice(0, 10), [[0, 620]]], ['2026-01-05', [[0, 40]]]],
   dups: [{ files: ['a.png', 'b.png'], bytes: 2048, kind: 'media' }],
   worktrees: [[`/work/${name}`, 120, 'main', '2026-11-10', 2]],
+  review: { previous: "2026-11-01", introduced: 1, remaining: 0, resolved: 2, scanned: 4, skipped: 0,
+    items: [{ file: "src/app.ts", line: 42, subject: "save", kind: "Arguments", value: 5 }] },
+  git: { checkouts: [{ folder: `/work/${name}`, ignored: 1, outside: 3 }], base: "origin/main", merged: ["old"], branches: 4, stashes: 1 },
+  delivery: { project: '0123456789abcdef', tip: 'a'.repeat(40), from: '2026-09-12', current: '2026-10-12', through: '2026-11-10',
+    changes: [{ id: 'a'.repeat(40), date: '2026-11-09', subject: 'Speed up launch', revert: false, reverted: false },
+      { id: 'b'.repeat(40), date: '2026-11-10', subject: 'Improve menus', revert: false, reverted: false }] },
   pillars: [
     ['Documentation', [['A README', 1, 'README.md'], ['Agent instructions are in Git', 0, 'no AGENTS.md or CLAUDE.md in Git: a fresh clone has none']]],
     ['Testing', [['Tests exist', 1, '12 test files']]],
@@ -71,6 +77,13 @@ test('Observability shows the project of the chosen chat: code, churn for chosen
     // Whether the presets fit beside the dates depends on the font; beside them or below, they keep clear of them.
     const [, to, presets] = range as [Box, Box, Box];
     assert.ok(presets[2] === to[2] ? presets[0] - to[1] >= 16 : presets[2] - (to[2] + to[3]) >= 8, `presets clear of the dates: ${JSON.stringify(range)}`);
+    await frame.getByRole('button', { name: /^Code review/ }).click();
+    await heading(page, '1 new · 2 cleared · 0 still present').waitFor();
+    await frame.getByText('Test outcome unknown', { exact: true }).waitFor();
+    await frame.getByText('src/app.ts:42', { exact: true }).waitFor();
+    await frame.getByRole('button', { name: /^Worktrees/ }).click();
+    await frame.getByText('Ignored', { exact: true }).waitFor();
+    await frame.getByText('Outside', { exact: true }).waitFor();
     await frame.getByRole('button', { name: /^Readiness/ }).click();
     await heading(page, 'demo meets 2 of 3 readiness checks; documentation is weakest').waitFor();
     await frame.getByText('no AGENTS.md or CLAUDE.md in Git: a fresh clone has none', { exact: true }).waitFor();
@@ -133,5 +146,38 @@ test('with no Git project in any chat, the page keeps the plain sentence and the
     assert.equal(await chooser.innerText(), 'No Git projects');
     assert.equal(await chooser.isDisabled(), true);
     assert.equal(await page.locator('iframe[title="Codebase"]').count(), 0);
+  } finally { await f.close(); }
+});
+
+test('Outcomes separates working behavior from impact and counts the cost of misses across reloads', async () => {
+  const f = await fixture({ width: 1300, height: 850, routes: routes(PROJECTS, '/work/demo') });
+  try {
+    const { page } = f;
+    await openCodebase(page);
+    const frame = page.frameLocator('iframe[title="Codebase"]');
+    await frame.getByRole('button', { name: /^Outcomes/ }).click();
+    await frame.getByLabel('Behavior check').selectOption('passed');
+    await frame.getByLabel('User target').selectOption('met');
+    const save = frame.getByRole('button', { name: 'Save outcome' });
+    await save.click();
+    await frame.getByText('Add evidence for the result.').waitFor();
+    await frame.getByLabel('Evidence', {exact:true}).fill('Launch passed and took 1 second against a 2 second target.');
+    await frame.getByLabel('Human minutes').fill('12');
+    await frame.getByLabel('Spend in dollars').fill('0');
+    await save.click();
+    await frame.getByText('12 min per success (1/1)').waitFor();
+    await frame.getByRole('combobox', { name: 'Change', exact: true }).selectOption('b'.repeat(40));
+    await frame.getByLabel('Behavior check').selectOption('passed');
+    await frame.getByLabel('User target').selectOption('missed');
+    await frame.getByLabel('Evidence', {exact:true}).fill('Menus opened but users still needed four clicks.');
+    await frame.getByLabel('Human minutes').fill('8');
+    await save.click();
+    await frame.getByText('20 min per success (1/2)').waitFor();
+    await page.reload();
+    await openCodebase(page);
+    await frame.getByRole('button', { name: /^Outcomes/ }).click();
+    await frame.getByText('1 met · 1 missed · 0 unknown').waitFor();
+    await frame.getByText('$0.00 per success (1/1)').waitFor();
+    assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
