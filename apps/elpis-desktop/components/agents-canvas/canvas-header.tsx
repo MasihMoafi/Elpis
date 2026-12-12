@@ -16,7 +16,8 @@ import { ENTRY_PATTERNS } from "./constants";
 import { LanguageField } from "./fields";
 
 export function CanvasHeader({ view }: { view: CanvasController }) {
-  const { run, chosenWorkflow, onSchedule } = view;
+  const { run, chosenWorkflow, onSchedule, savedRecord } = view;
+  const changes = savedRecord?.id === run?.graphId && savedRecord?.review?.status === "ready";
   return (
     <header className="canvas-header">
       {view.recordedRun ? (
@@ -261,12 +262,13 @@ export function CanvasHeader({ view }: { view: CanvasController }) {
       {run && (
         <Button
           variant="ghost"
-          size="icon-sm"
-          aria-label="Open run chat"
-          title="Open run chat"
+          size={changes ? "sm" : "icon-sm"}
+          aria-label={changes ? "View changes" : "Open run chat"}
+          title={changes ? "View pending changes in the run chat" : "Open run chat"}
           onClick={() => view.onOpenChat(run.rootThreadId)}
         >
           <ExternalLink size={14} />
+          {changes && "View changes"}
         </Button>
       )}
       <Button
