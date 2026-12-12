@@ -21,3 +21,19 @@ Invariants: the page reads a project and writes nothing in it. A project without
 Non-goals now: LLM judges and their rubrics, which wait for his approval of the rubric (readiness spec v2); levels; his own list of questions, which he writes himself.
 
 Stop and ask: a check that would need a paid model call; anything that writes in the project.
+
+## Reading the indicators
+
+[Factory's readiness framework](https://factory.ai/news/agent-readiness) asks whether an agent can work in a project. The Readiness tab covers a subset of its setup signals. A push trigger and test command in one workflow show configuration. Branch filters and job conditions may prevent a run. Opening the dashboard must never execute project linters.
+
+Robert Martin's *Clean Code* suggests asking whether a function has one responsibility and whether two copies express one rule. Code review shows locations worth inspecting. Size, parameter counts and repeated text are estimates. Check both locations before combining code. Folder naming and comments carry no readiness penalty.
+
+In *High Output Management*, Andrew Grove pairs production with its possible adverse effect. Apply that distinction to each decision.
+
+| Decision | Read together | What would change the decision |
+| --- | --- | --- |
+| Can I trust this change? | Desktop tests reported passing and the test files represented at the same commit | Inspect the covered cases. Local edits, missing or incomplete receipts and tests in other suites require separate evidence. |
+| Where should I review? | New and cleared suggestions alongside those still present, ordered by recent edits | Read the changed behavior before treating a disappearing warning as progress. Renames can move a finding. An incomplete scan cannot establish a reduction. |
+| Can I retire a checkout? | Disk occupied and what would be lost, including ignored entries and commits outside the saved default branch | Confirm current use, ownership and live integration history separately. The dashboard never removes Git state. |
+
+Review compares successive distinct observations for the same project. A first observation or an older report without findings has no comparison. Test outcomes describe the committed revision, review suggestions use working files, and exact file matches use the Git index. None establishes a defect rate, runtime cost or a maturity level.

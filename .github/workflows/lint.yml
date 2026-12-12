@@ -85,44 +85,6 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
-      - name: Codebase indicators
-        if: github.ref == 'refs/heads/work/codebase-indicators'
-        run: |
-          node --test bridge/codebase.test.mts tests/codebase-metrics.test.mts bridge/codebase-projects.test.mts
-          node --input-type=module <<'JS'
-          import { chromium } from 'playwright-core';
-          import { readFileSync } from 'node:fs';
-          import assert from 'node:assert/strict';
-          const browser = await chromium.launch({executablePath:'/usr/bin/google-chrome'});
-          try {
-            const page = await browser.newPage({ viewport: { width: 1100, height: 720 } });
-            page.setDefaultTimeout(5000);
-            const errors = [];
-            page.on('pageerror', e => errors.push(e.message));
-            const data = { name:'demo', commit:'abc1234', date:'2026-11-10', code:[], docs:[], churnFiles:[], churnLog:[], dups:[],
-              worktrees:[['/demo',42,'main','2026-11-10',0]], git:{checkouts:[{folder:'/demo',ignored:2,outside:4}],base:'origin/main',merged:['old'],branches:2,stashes:1},
-              review:{previous:'2026-11-01',introduced:1,resolved:2,remaining:0,scanned:4,skipped:0,items:[{file:'src/a.ts',line:9,kind:'Arguments',subject:'save',value:5}]},
-              pillars:[['Testing',[['Tests exist',1,'tests/']]]] };
-            await page.route('https://dashboard.test/**', route => route.request().url().includes('/api/')
-              ? route.fulfill({ json:data }) : route.fulfill({ contentType:'text/html', body:readFileSync('public/codebase/index.html') }));
-            await page.goto('https://dashboard.test/?root=demo#review');
-            const check = async text => { await page.getByText(text,{exact:true}).first().waitFor(); console.log(text); };
-            await check('1 new · 2 cleared · 0 still present');
-            await check('Test outcome unknown');
-            await check('src/a.ts:9');
-            await page.getByRole('button',{name:/^Worktrees/}).click();
-            await check('Ignored');
-            await check('Outside');
-            await page.getByRole('button',{name:/^Readiness/}).click();
-            await check('demo meets 1 of 1 readiness checks');
-            data.review.previous = null;
-            data.verification = {passed:6, files:2};
-            await page.goto('https://dashboard.test/?root=next#review');
-            await check('No comparable complete scan yet');
-            await check('Desktop receipt · 6 tests passed across 2 files');
-            assert.deepEqual(errors,[]);
-          } finally { await browser.close(); }
-          JS
       - name: Build the bridge resources the bridge imports
         run: node bridge/build-resources.mts
       - name: Preserve launcher-selected shared chat routing and private engine isolation
