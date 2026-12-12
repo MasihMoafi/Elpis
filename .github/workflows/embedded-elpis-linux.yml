@@ -412,6 +412,7 @@ jobs:
           for mode in --default-queue --remap-queue --disable-queue; do
             node scripts/terminal-input.test.cts "$PWD/codex-rs/target/release/elpis" --queue-shortcut "$mode" || failed=1
           done
+          node scripts/terminal-input.test.cts "$PWD/codex-rs/target/release/elpis" --queue-recall || failed=1
           node scripts/continuity-workflows-terminal.test.cts "$PWD/codex-rs/target/release/elpis" || failed=1
           node scripts/shared-provider-sessions.test.cts "$PWD/codex-rs/target/release/elpis" || failed=1
           node scripts/shared-provider-sessions.test.cts "$PWD/codex-rs/target/release/elpis" --gemini || failed=1
