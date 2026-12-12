@@ -147,6 +147,8 @@ summary::-webkit-details-marker { display:none; }
 details[open] > .disclosure-summary > .disclosure-chevron { transform:rotate(90deg); }
 button:disabled { cursor:not-allowed; }
 :focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+/* The intro must not interrupt a navigation click. A starting split pane still shows its read-only composer. */
+.app-shell[data-starting] > .sidebar { visibility:hidden; }
 .app-shell { display:grid; grid-template-columns:var(--sidebar-width, 256px) minmax(0,1fr); height:100dvh; overflow:hidden; background:var(--background); color:var(--foreground); }
 .sidebar { position:relative; background:var(--sidebar); border-right:1px solid var(--hairline); display:flex; flex-direction:column; min-height:0; padding:10px 8px 8px; gap:6px; }
 .brand { font-size:var(--text-base); font-weight:600; letter-spacing:-.01em; padding:4px 8px 8px; display:flex; align-items:center; gap:8px; }

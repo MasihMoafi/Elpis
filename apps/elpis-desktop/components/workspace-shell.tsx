@@ -78,12 +78,9 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
           <div
             data-workspace={workspace.view}
             data-desktop={workspace.desktop || undefined}
+            data-starting={!workspace.capabilitiesReady || undefined}
             className={`app-shell${workspace.split.pane ? " session-pane" : ""}${workspace.split.thread && workspace.view === "chat" ? " session-split" : ""}${workspace.dark ? " dark" : ""} has-title-bar${workspace.sidebarCollapsed ? " sidebar-collapsed" : ""}${workspace.view === "settings" ? " settings-mode" : ""}${workspace.panelShown ? " panel-active" : ""}`}
-            style={{
-              "--sidebar-width": `${workspace.sidebarWidth}px`,
-              // The desktop intro must not appear between pressing and releasing a navigation button.
-              visibility: workspace.capabilitiesReady ? undefined : "hidden",
-            } as CSSProperties}
+            style={{ "--sidebar-width": `${workspace.sidebarWidth}px` } as CSSProperties}
           >
             <title>
               {workspace.view === "canvas"

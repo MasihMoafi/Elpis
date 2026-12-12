@@ -91,13 +91,16 @@ export function FileSettings({ kind, label }: { kind: "instructions" | "memory";
   }
   const missing = saved?.version === "missing",
     text = draft?.content ?? saved?.content ?? "";
-  const status = pending === "load" ? "Loading…" : draft && !pending ? "Unsaved changes · draft preserved on this device." : notice;
+  const status = pending === "load" ? "Loading file…" : draft && !pending ? "Unsaved changes · draft preserved on this device." : notice;
+  const feedback = error
+    ? <SettingsNotice tone="alert">{error}</SettingsNotice>
+    : status && <SettingsNotice>{status}</SettingsNotice>;
   return (
     <SettingsGroup title={label}>
       <SettingRow
         stacked
         title={kind === "instructions" ? "AGENTS.md" : "memories/MEMORY.md"}
-        description={saved && (missing ? `${saved.path} · not created yet` : saved.path)}
+        description={saved ? (missing ? `${saved.path} · not created yet` : saved.path) : feedback}
       >
         <div className="settings-field-stack">
           <Segmented
@@ -154,11 +157,7 @@ export function FileSettings({ kind, label }: { kind: "instructions" | "memory";
           )}
         </div>
       </SettingRow>
-      <SettingsActions
-        feedback={
-          error ? <SettingsNotice tone="alert">{error}</SettingsNotice> : status && <SettingsNotice>{status}</SettingsNotice>
-        }
-      >
+      <SettingsActions feedback={saved && feedback}>
         <Button
           variant="ghost"
           aria-label={`Reload ${label}`}
