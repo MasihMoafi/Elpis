@@ -107,7 +107,7 @@ try {
   const activeConnection = connection as Connection | undefined; assert.ok(activeConnection && capability);
   const tool = (name: string, args: object, threadId = first.id) => callBrowser(activeConnection.socketPath, name, args, capability, threadId) as Promise<DocumentResult>;
   const editor = () => activePage.locator('.files-pane textarea.fe-text');
-  const activeThread = (id: string) => until(async () => (await activePage.evaluate(() => { if (!window.elpisDesktop) throw Error('Desktop bridge missing'); return window.elpisDesktop.browser.command('state'); })).sessionId === id, 'native selected chat');
+  const activeThread = (id: string, target = activePage) => until(async () => (await target.evaluate(() => { if (!window.elpisDesktop) throw Error('Desktop bridge missing'); return window.elpisDesktop.browser.command('state'); })).sessionId === id, 'native selected chat');
   await activeThread(first.id);
 
   const WebSocket: new (url: string) => Socket = require('ws'); let rpcId = 0;
@@ -237,7 +237,8 @@ try {
   await check('a killed editor recovers the private draft without overwriting a newer disk revision or sending the draft', async () => {
     const external = await fs.readFile(file, 'utf8');
     assert.notEqual(external, draft);
-    await activePage.evaluate(async () => { await window.elpisDesktop?.storage?.flush?.(); });
+    // Give the draft a second to settle without asking the app to save or flush.
+    await wait(1000);
     const child = activeDesktop.process();
     const exited = once(child, 'exit');
     child.kill('SIGKILL');
@@ -250,6 +251,11 @@ try {
     await reopened.locator('.startup-splash').waitFor({ state: 'detached' });
     const intro = reopened.getByRole('button', { name: 'Not now', exact: true });
     if (await intro.isVisible()) await intro.click();
+    // A live tool capability does not mean the window has finished selecting the chat.
+    await activeThread(second.id, reopened).catch(async error => {
+      console.error('Restored window', reopened.url(), (await reopened.locator('body').innerText()).slice(0, 600));
+      throw error;
+    });
     const session = await until(async () => {
       const current: Connection = JSON.parse(await fs.readFile(connectionFile, 'utf8'));
       const token = Object.keys(current.scopes).find(key => current.scopes[key] === second.id);
