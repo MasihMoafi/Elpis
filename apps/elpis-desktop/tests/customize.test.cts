@@ -3,6 +3,7 @@
 // fixture (tests/parity-fixture.cts); no engine.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { assertSectionSwitch } = require('./ui-fit.cts');
 const { fixture } = require('./parity-fixture.cts');
 
 const skill = (name: string, scope: string, enabled: boolean, extra = {}) => ({ id: name, name, description: `Does ${name}`, path: `/home/u/.elpis-next/skills/${name}/SKILL.md`, scope, enabled, plugin: null, ...extra });
@@ -27,6 +28,7 @@ test('a skill switch flips as it is pressed while the engine still answers, and 
   try {
     const { page } = f;
     await page.locator('.nav-list').getByRole('button', { name: 'Customize', exact: true }).click();
+    await assertSectionSwitch(page, ['Skills', 'Plugins', 'Connectors']);
     const skills = page.getByRole('region', { name: 'Your skills', exact: true });
     const pdf = skills.getByRole('switch', { name: 'Use pdf', exact: true });
     await pdf.waitFor();

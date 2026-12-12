@@ -78,4 +78,23 @@ async function assertReachable(controls: { evaluateAll<T>(fn: (elements: HTMLEle
   });
   assert.deepEqual(issues, [], label);
 }
-module.exports = { uiFit, assertUiFit, assertReachable };
+/** Follow a section switch with the keyboard. The controls must stay put as the content changes. */
+async function assertSectionSwitch(page: import('playwright-core').Page, names: [string, string, string]) {
+  const section = (name: string) => page.getByRole('radio', { name, exact: true });
+  const first = section(names[0]);
+  await first.click();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const header = await page.locator('.workspace-header').boundingBox();
+  const start = await first.boundingBox();
+  assert.ok(header && start && start.y <= header.y + header.height + 16, 'sections sit next to the page heading');
+  for (const [key, name] of [['ArrowRight', names[1]], ['End', names[2]], ['Home', names[0]]] as const) {
+    await page.keyboard.press(key);
+    const next = section(name);
+    assert.equal(await next.getAttribute('aria-checked'), 'true', key + ' opens ' + name);
+    assert.ok(await next.evaluate(el => el === document.activeElement), name + ' keeps keyboard focus');
+    const current = await first.boundingBox();
+    assert.ok(start && current && Math.abs(start.x - current.x) < 1 && Math.abs(start.y - current.y) < 1, 'no jump on ' + name);
+    await assertReachable(next.locator('..').getByRole('radio'), name);
+  }
+}
+module.exports = { uiFit, assertUiFit, assertReachable, assertSectionSwitch };

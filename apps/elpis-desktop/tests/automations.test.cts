@@ -4,6 +4,46 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loveSpotFixture } = require('./love-spot-fixture.cts');
 
+const { assertReachable } = require('./ui-fit.cts');
+
+test('scheduling puts timing and actions in sight, explains missing days and returns to the list on cancel', async () => {
+  const f = await loveSpotFixture({ automations: true, colorScheme: 'dark' });
+  try {
+    const { page } = f;
+    await page.setViewportSize({ width: 900, height: 680 });
+    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    await page.getByRole('radio', { name: 'Scheduled', exact: true }).click();
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const newTask = button('New automation'), create = button('Create');
+    await newTask.click();
+    const title = page.getByLabel('Automation name', { exact: true });
+    await title.waitFor();
+    assert.ok(await title.evaluate((el: HTMLElement) => el === document.activeElement));
+    assert.equal(await create.isEnabled(), false);
+    await page.keyboard.type('Weekly check');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Check the last build');
+    const repeat = page.getByRole('combobox', { name: 'Repeat', exact: true });
+    assert.equal(await create.isEnabled(), true);
+    for (const control of [repeat, button('Date'), button('Time'), button('Cancel'), create]) {
+      await assertReachable(control, 'new task at 900 by 680');
+    }
+    await repeat.click();
+    await page.getByRole('option', { name: 'Weekly', exact: true }).click();
+    const day = page.getByRole('button', { name: /^Weekday /, pressed: true });
+    await day.click();
+    assert.equal(await create.isEnabled(), false);
+    await page.getByText('Choose at least one weekday.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: /^Weekday / }).first().click();
+    assert.equal(await create.isEnabled(), true);
+    await button('Cancel').click();
+    await page.getByText('No automations yet', { exact: true }).waitFor();
+    assert.ok(await newTask.evaluate((el: HTMLElement) => el === document.activeElement));
+    assert.equal(f.turns.length, 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('delete is available from the row for active and paused automations, and cancel keeps the task', async () => {
   const f = await loveSpotFixture({ automations: true });
   try {
@@ -34,6 +74,18 @@ test('delete is available from the row for active and paused automations, and ca
     await paused.getByRole('button', { name: 'Pause', exact: true }).click();
     await page.getByRole('radio', { name: 'Paused', exact: true }).click();
     await paused.waitFor();
+    await paused.getByRole('button', { name: 'Edit', exact: true }).click();
+    const title = page.getByLabel('Automation name', { exact: true });
+    await title.fill('Do not keep');
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    const edit = paused.getByRole('button', { name: 'Edit', exact: true });
+    await edit.waitFor();
+    assert.ok(await edit.evaluate((el: HTMLElement) => el === document.activeElement));
+    await edit.click();
+    assert.equal(await title.inputValue(), 'Paused task');
+    await page.getByLabel('Automation instruction', { exact: true }).fill('An edited test');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await paused.getByText('An edited test', { exact: true }).waitFor();
     await paused.hover();
     await paused.getByRole('button', { name: 'Delete Paused task' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();

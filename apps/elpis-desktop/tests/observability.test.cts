@@ -3,6 +3,7 @@
 // turns, tool calls, cache share and cache-break cause come from the chat's own rollout, read by the bridge.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { assertSectionSwitch } = require('./ui-fit.cts');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { loveSpotFixture } = require('./love-spot-fixture.cts');
@@ -51,6 +52,7 @@ test('Smart Prune history spans chats, pages attempts and opens the exact origin
     try {
       const { page } = f;
       await page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true }).click();
+      await assertSectionSwitch(page, ['Trajectory', 'Codebase', 'Smart Prune']);
       await page.getByRole('radio', { name: 'Smart Prune', exact: true }).click();
       const history = page.getByRole('region', { name: 'Smart Prune history' });
       await history.getByRole('button', { name: /Parser audit/ }).waitFor();
