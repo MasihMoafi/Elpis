@@ -85,20 +85,8 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
-      - name: Codebase indicators
-        if: github.ref == 'refs/heads/work/codebase-indicators'
-        run: |
-          node --test bridge/codebase.test.mts tests/codebase-metrics.test.mts bridge/codebase-projects.test.mts
       - name: Build the bridge resources the bridge imports
         run: node bridge/build-resources.mts
-      - name: Exercise outcomes on the desktop renderer
-        if: github.ref == 'refs/heads/work/codebase-indicators'
-        env:
-          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
-          ELPIS_CHROMIUM: /usr/bin/google-chrome
-        run: |
-          npm run -s build
-          node --test tests/codebase-page.test.cts
       - name: Preserve launcher-selected shared chat routing and private engine isolation
         run: node --test ../../tools/elpis-claude/test/native-proxy.test.mts
       - name: Renderer typecheck (clean)
