@@ -110,3 +110,37 @@ test("a folder that is not a Git project is refused", async t => {
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   await assert.rejects(codebaseReport(folder, folder), /not a git repository/i);
 });
+
+test("readiness stays separate from review findings and unknown verification", async t => {
+  const p = project();
+  t.after(p.done);
+  p.write("src/wide.ts", "function many(a,b,c,d,e) {}\n");
+  p.write("tests/fixture.rs", "fn fixture(a,b,c,d,e) {}\n");
+  p.git("2026-07-02", "add", "src/wide.ts", "tests/fixture.rs");
+  const report = await codebaseReport(p.root, p.home);
+  assert.ok(!report.pillars.some(([name]) => name === "Code quality"));
+  assert.equal(report.review.items.length, 1);
+  assert.equal(report.review.items[0]?.file, "src/wide.ts");
+  assert.equal(report.review.previous, null);
+  assert.equal(report.verification, null);
+  p.write("src/wide.ts", "function small(a) {}\n");
+  p.write("src/new.ts", "function other(a,b,c,d,e) {}\n");
+  p.git("2026-07-03", "add", "src/new.ts");
+  const next = await codebaseReport(p.root, p.home);
+  assert.equal(next.review.introduced, 1);
+  assert.equal(next.review.resolved, 1);
+  assert.equal(next.review.remaining, 0);
+});
+
+test("ignored paths and unmerged history survive a clean status", async t => {
+  const p = project();
+  t.after(p.done);
+  p.git("2026-07-03", "update-ref", "refs/remotes/origin/main", "HEAD~1");
+  p.git("2026-07-03", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  p.write(".git/info/exclude", "notes/\n");
+  p.write("notes/local", "keep");
+  const report = await codebaseReport(p.root, p.home);
+  assert.equal(report.worktrees[0]?.[4], 0);
+  assert.equal(report.git.checkouts[0]?.ignored, 1);
+  assert.equal(report.git.checkouts[0]?.outside, 1);
+});

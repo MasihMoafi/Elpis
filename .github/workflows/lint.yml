@@ -85,6 +85,9 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
+      - name: Codebase indicators
+        if: github.ref == 'refs/heads/work/codebase-indicators'
+        run: node --test bridge/codebase.test.mts tests/codebase-metrics.test.mts
       - name: Build the bridge resources the bridge imports
         run: node bridge/build-resources.mts
       - name: Preserve launcher-selected shared chat routing and private engine isolation
