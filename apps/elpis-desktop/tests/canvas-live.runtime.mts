@@ -23,7 +23,7 @@ type Graph = { id: string; status: string; error?: string; tasks: Task[] };
 type Run = { threadId: string; graphId: string };
 type ThreadPage = { thread: { status: { type: string }; model: string }; data: { item?: { type: string; content?: { text?: string }[] } }[]; nextCursor: string | null };
 const require = createRequire(import.meta.url);
-const { chooseTheme }: { chooseTheme(page: Page, theme: string): Promise<void> } = require('./controls.cts');
+const { chooseTheme, openPatterns }: { chooseTheme(page: Page, theme: string): Promise<void>; openPatterns(canvas: Locator): Promise<void> } = require('./controls.cts');
 const { uiFit }: { uiFit(locator: Locator): Promise<string[]> } = require('./ui-fit.cts');
 const { chromium }: { chromium: BrowserType } = require(process.env.ELPIS_PLAYWRIGHT_PACKAGE || 'playwright');
 
@@ -150,7 +150,7 @@ try {
     const pattern = canvas.getByRole('combobox', { name: 'Workflow pattern', exact: true }); await pattern.click();
     await page.getByRole('option').and(page.locator(`[data-value="${chosen.ready}"]`)).first().click();
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('elpis-workflow-draft-v1') ?? 'null')?.result === 'logo/1.svg');
-  } else if (!custom) { assert.ok(chosen.template); await canvas.getByText('More patterns', { exact: true }).click(); await canvas.getByRole('button', { name: chosen.template }).click(); }
+  } else if (!custom) { assert.ok(chosen.template); await openPatterns(canvas); await canvas.getByRole('button', { name: chosen.template }).click(); }
   if (!chosen.ready) {
   await canvas.getByRole('button', { name: 'Mother agent', exact: true }).click();
   const mother = canvas.getByRole('complementary', { name: 'Mother agent', exact: true });

@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { CanvasOverlays } from "./canvas-overlays";
 import type { CanvasController } from "./use-canvas-controller";
 import { Background, BackgroundVariant, Controls, MiniMap, ReactFlow } from "@xyflow/react";
@@ -16,6 +17,16 @@ import { AgentDashboard } from "./dashboard";
 
 export function CanvasBoard({ view }: { view: CanvasController }) {
   const { setMenu, adding, menu, menuView, dashboard, flowEdit, undoLoad } = view;
+  // Opening the inspector can cover the selected card. Pan only as far as needed, at the user's zoom.
+  const { board, flow, iso, panelOpen, selected, nodeDrag } = view;
+  useLayoutEffect(() => {
+    if (!board.current || !panelOpen || !selected || iso || nodeDrag.current) return;
+    const bounds = flow.getNodesBounds([selected.id]);
+    const viewport = flow.getViewport();
+    const right = viewport.x + (bounds.x + bounds.width) * viewport.zoom;
+    const overflow = right - board.current.clientWidth;
+    if (overflow > 0) void flow.setViewport({ ...viewport, x: viewport.x - overflow });
+  }, [board, flow, iso, panelOpen, selected?.id, nodeDrag]);
   return (
     <div
       className="canvas-board"
@@ -408,7 +419,6 @@ export function CanvasBoard({ view }: { view: CanvasController }) {
           onOpenChat={view.onOpenChat}
           onSettings={() => {
             view.setSelection([dashboard.id]);
-            view.showPanel(true);
             view.setDashboardId(null);
           }}
           onClose={() => view.setDashboardId(null)}

@@ -57,8 +57,7 @@ export function CanvasHeader({ view }: { view: CanvasController }) {
               // The catalogue stays open to read during a run; loading a pattern waits for the run.
               if (value === "more") {
                 view.setSelection([]);
-                view.setMorePatterns(true);
-                view.showPanel(true);
+                view.showPatterns(true);
                 return;
               }
               if (value === "auto") {
@@ -119,34 +118,36 @@ export function CanvasHeader({ view }: { view: CanvasController }) {
               }}
             />
           )}
-          <Button
-            type="submit"
-            size="sm"
-            aria-describedby={!view.ready ? view.offlineReasonId : undefined}
-            disabled={
-              !view.ready ||
-              !view.cwd ||
-              (!view.requestText.trim() && !chosenWorkflow) ||
-              Boolean(view.planning || view.starting)
-            }
-          >
-            {view.planning ? "Designing…" : "New workflow"}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-describedby={!view.ready ? view.offlineReasonId : undefined}
-            disabled={
-              !view.ready ||
-              !view.cwd ||
-              !view.requestText.trim() ||
-              Boolean(view.planning || view.starting || (run && !over(run)))
-            }
-            onClick={() => void view.letElpis(view.requestText)}
-          >
-            Update current
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="submit"
+              size="sm"
+              aria-describedby={!view.ready ? view.offlineReasonId : undefined}
+              disabled={
+                !view.ready ||
+                !view.cwd ||
+                (!view.requestText.trim() && !chosenWorkflow) ||
+                Boolean(view.planning || view.starting)
+              }
+            >
+              {view.planning ? "Designing…" : "New workflow"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-describedby={!view.ready ? view.offlineReasonId : undefined}
+              disabled={
+                !view.ready ||
+                !view.cwd ||
+                !view.requestText.trim() ||
+                Boolean(view.planning || view.starting || (run && !over(run)))
+              }
+              onClick={() => void view.letElpis(view.requestText)}
+            >
+              Update current
+            </Button>
+          </div>
           {view.planning && (
             <Button
               type="button"

@@ -241,6 +241,8 @@ test('New workflow stays available with a closed panel, starts from empty contex
   try {
     await request().waitFor();
     assert.equal(await f.canvas.getByRole('textbox', { name: 'Graph name', exact: true }).count(), 0, 'a preset is selected rather than edited as a name');
+    await chooseOption(f.canvas.getByRole('combobox', { name: 'Workflow pattern', exact: true }), 'more');
+    await f.canvas.getByRole('complementary', { name: 'Architectures' }).waitFor();
     await f.canvas.getByRole('button', { name: 'Side panel', exact: true }).click();
     await f.canvas.locator('.canvas-side').waitFor({ state: 'detached' });
     await f.saved();

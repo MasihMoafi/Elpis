@@ -33,7 +33,7 @@ for (const middle of [false, true]) test(`bottom + adds only a successor: ${midd
   const original = { name: 'One successor', nodes: [agent('Start', 260), agent('Existing', 520), { id: 'note', type: 'note', position: { x: 520, y: 140 }, data: { text: 'Keep this space clear' } }, ...(middle ? [agent('Input', 0)] : [])], edges: [wire('Start', 'Existing'), ...(middle ? [wire('Input', 'Start')] : [])] };
   const f = await openCanvas({ graph: original, width: middle ? 1100 : 1440 });
   try {
-    if (middle) await f.canvas.getByRole('button', { name: 'Side panel', exact: true }).click();
+    if (!middle) await f.canvas.getByRole('button', { name: 'Side panel', exact: true }).click();
     const added: string[] = [];
     for (let i = 0; i < 2; i++) {
       await f.fit();

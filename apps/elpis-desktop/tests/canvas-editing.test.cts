@@ -5,7 +5,7 @@ const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const fs: typeof import('node:fs/promises') = require('node:fs/promises');
 const { openCanvas }: { openCanvas(options: CanvasOptions): Promise<CanvasFixture> } = require('./canvas-fixture.cts');
-const { chooseTheme }: { chooseTheme(page: Page, theme: string): Promise<void> } = require('./controls.cts');
+const { chooseTheme, openPatterns }: { chooseTheme(page: Page, theme: string): Promise<void>; openPatterns(canvas: Locator): Promise<void> } = require('./controls.cts');
 const { assertUiFit }: { assertUiFit(locator: Locator, label: string): Promise<void> } = require('./ui-fit.cts');
 
 async function placementGeometry(f: CanvasFixture, iso: boolean) {
@@ -38,6 +38,42 @@ async function captures(f: CanvasFixture, stage: string, iso = true) {
     if (process.env.ELPIS_SHOTS) await f.page.screenshot({ path: `${process.env.ELPIS_SHOTS}/${stage}-${width}-${theme}.png` });
   }
 }
+
+test('patterns give the board its width back and the inspector keeps the edited agent and zoom', async () => {
+  const f = await openCanvas({ graph, width: 1100, height: 760 });
+  const button = (name: string) => f.canvas.getByRole('button', { name, exact: true });
+  const width = (target: Locator) => target.evaluate(el => el.getBoundingClientRect().width);
+  try {
+    await f.fit();
+    const board = f.canvas.locator('.react-flow');
+    const full = await width(board);
+    assert.ok(Math.abs(full - await width(f.canvas)) < 2, 'the first visit uses the whole board');
+    await openPatterns(f.canvas);
+    await f.canvas.getByRole('button', { name: /^Voting/ }).waitFor();
+    assert.ok(await width(board) < full);
+    await button('Close patterns').click();
+    assert.equal(await width(board), full);
+    const card = f.node('Orun');
+    await card.click();
+    const name = f.canvas.getByRole('textbox', { name: 'Name', exact: true });
+    assert.equal(await name.inputValue(), 'Orun');
+    await name.fill('Review notes');
+    const edited = f.node('Review notes');
+    const original = await width(edited);
+    await board.getByRole('button', { name: /zoom in/i }).click();
+    await f.saved();
+    const zoomed = await width(edited);
+    assert.ok(zoomed > original);
+    await button('Side panel').click();
+    await name.waitFor({ state: 'hidden' });
+    assert.equal(await width(board), full);
+    await button('Side panel').click();
+    assert.equal(await name.inputValue(), 'Review notes');
+    await f.saved();
+    assert.ok(Math.abs(await width(edited) - zoomed) < 1, 'reopening the inspector keeps the chosen zoom');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 test('inline rename: Enter/blur save, Escape cancels, Mother agent is fixed, both views and inspector agree', async () => {
   const f = await openCanvas({ graph });
@@ -160,7 +196,7 @@ for (const iso of [false, true]) {
   test(`Workflows A adds beside selection already wired, including a folded inspector: ${iso ? '3D' : '2D'}`, async () => {
     const f = await setup(iso);
     try {
-      await f.canvas.getByRole('button', { name: 'Side panel', exact: true }).click();
+      assert.equal(await f.canvas.getByRole('button', { name: 'Side panel', exact: true }).getAttribute('aria-pressed'), 'false');
       await select(f, iso); await f.page.keyboard.press('a');
       const first = await added(f, iso, 2, 'a');
       await select(f, iso, first.id); await f.page.keyboard.press('a');

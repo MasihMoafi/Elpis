@@ -70,8 +70,7 @@ export function useCanvasState({
     const generation = connection.current.generation;
     return () => connection.current.ready && connection.current.generation === generation;
   };
-  const [renamingPreset, setRenamingPreset] = useState(false),
-    [morePatterns, setMorePatterns] = useState(false);
+  const [renamingPreset, setRenamingPreset] = useState(false);
   const presetName = TEMPLATES.some(
     template => template.id === graph.template && template.name === graph.name.replace(/ \d+$/, ""),
   );
@@ -147,26 +146,26 @@ export function useCanvasState({
   }, [selection]);
   const [menu, setMenu] = useState<BoardMenu | null>(null),
     wireMenu = menu?.kind === "wire" ? menu : null;
-  // The side panel folds away to give the board the whole width, remembered on this device; choosing an agent or the
-  // Mother brings it back.
-  const [panelOpen, setPanelOpen] = useState(() => {
+  // Inspecting a selection is temporary. Only an explicit choice to browse patterns persists.
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [patternsOpen, setPatternsOpen] = useState(() => {
     try {
-      return appStorage().getItem("elpis-canvas-panel") !== "closed";
+      return appStorage().getItem("elpis-canvas-panel") === "open";
     } catch {
-      return true;
+      return false;
     }
   });
-  const showPanel = (open: boolean) => {
-    setPanelOpen(open);
+  const showPatterns = (open: boolean) => {
+    setPatternsOpen(open);
+    setSourceId(null);
     try {
       appStorage().setItem("elpis-canvas-panel", open ? "open" : "closed");
     } catch {
       /* kept for this session only */
     }
-    setTimeout(() => void flow.fitView({ ...FIT, duration: 250 }), 60);
   };
   useEffect(() => {
-    if (selection.length && !panelOpen && !boxDrag.current) showPanel(true);
+    if (!boxDrag.current) setInspectorOpen(selection.length > 0);
   }, [selection, selectionBox, stroke]);
   const project = useProjectFolders(cwd);
   const own = useMemo(() => ownFolders(graph), [graph]);
@@ -279,6 +278,9 @@ export function useCanvasState({
   // The Father is her twin: a click on him opens her panel, which tells his part.
   const motherOpen = selection.length === 1 && (selection[0] === MOTHER || selection[0] === FATHER),
     mother = graph.mother ?? { brief: "", model: null, provider: null };
+  const inspecting = motherOpen || chosen.length > 0;
+  const panelOpen = inspecting ? inspectorOpen : patternsOpen;
+  const showPanel = inspecting ? setInspectorOpen : showPatterns;
   const setMother = (patch: Partial<MotherSettings>) =>
     setGraph(current => ({
       ...current,
@@ -317,8 +319,7 @@ export function useCanvasState({
     runtimeAttempt,
     renamingPreset,
     setRenamingPreset,
-    morePatterns,
-    setMorePatterns,
+    showPatterns,
     presetName,
     requestText,
     identity,

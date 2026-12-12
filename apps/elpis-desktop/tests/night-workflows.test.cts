@@ -91,7 +91,10 @@ test('Space applies numbered patterns to agents, preserves editable prompts, Esc
     await command(5); assert.equal((await f.saved()).edges.length, 5);
     await f.page.keyboard.press('Space'); await f.canvas.getByRole('textbox', { name: 'Workflow pattern', exact: true }).press('Escape');
     assert.equal(await f.canvas.getByRole('textbox', { name: 'Workflow pattern', exact: true }).count(), 0);
-    await command(5); await f.canvas.getByRole('button', { name: 'Side panel', exact: true }).click(); await fs.mkdir(shots, { recursive: true });
+    await command(5);
+    const panel = f.canvas.getByRole('button', { name: 'Side panel', exact: true });
+    if (await panel.getAttribute('aria-pressed') === 'true') await panel.click();
+    await fs.mkdir(shots, { recursive: true });
     for (const iso of [false, true]) {
       await f.canvas.getByRole('radio', { name: iso ? 'Isometric' : 'Flat', exact: true }).click();
       if (iso) { await command(2); assert.equal((await f.saved()).edges.length, 0); await command(5); }
