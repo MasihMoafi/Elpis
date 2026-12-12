@@ -28,17 +28,17 @@ jobs:
       run:
         working-directory: apps/elpis-desktop
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
           cache: npm
           cache-dependency-path: apps/elpis-desktop/package-lock.json
       - name: Install the locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/elpis-desktop/.next/cache
           key: next-${{ hashFiles('apps/elpis-desktop/package-lock.json') }}-${{ github.sha }}
@@ -60,7 +60,7 @@ jobs:
             const { shardCount } = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
             console.log(`shards=${JSON.stringify(Array.from({ length: shardCount }, (_, index) => index))}`);
           ' "$RUNNER_TEMP/elpis-ui-plan/plan.json" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: renderer-ui-plan
           path: ${{ runner.temp }}/elpis-ui-plan
@@ -68,7 +68,7 @@ jobs:
           retention-days: 14
       - name: Preserve the exact renderer for the shards and for diagnosis
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: renderer-unverified
           path: apps/elpis-desktop/out
@@ -88,10 +88,10 @@ jobs:
       run:
         working-directory: apps/elpis-desktop
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
           cache: npm
@@ -100,11 +100,11 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: renderer-unverified
           path: apps/elpis-desktop/out
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: renderer-ui-plan
           path: ${{ runner.temp }}/elpis-ui-plan
@@ -124,7 +124,7 @@ jobs:
         run: node scripts/renderer-artifact-gate.mts --shard "$RUNNER_TEMP/elpis-ui-plan/plan.json" "${{ matrix.shard }}" "$RUNNER_TEMP/elpis-ui-evidence"
       - name: Preserve UI gate diagnostics
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: renderer-ui-evidence-${{ matrix.shard }}
           path: ${{ runner.temp }}/elpis-ui-evidence
@@ -141,10 +141,10 @@ jobs:
       run:
         working-directory: apps/elpis-desktop
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
           cache: npm
@@ -152,15 +152,15 @@ jobs:
       # The evidence gate discovers tests with the TypeScript parser.
       - name: Install the locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: renderer-unverified
           path: apps/elpis-desktop/out
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: renderer-ui-plan
           path: ${{ runner.temp }}/elpis-ui-plan
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: renderer-ui-evidence-*
           merge-multiple: true
@@ -174,7 +174,7 @@ jobs:
       - name: Write the generated bridge files the install copies
         run: node bridge/build-resources.mts --bridge-only
       # Installs download this (about 20 MB) within days of the push; an expired one is re-run on GitHub.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: renderer
           path: |
@@ -197,10 +197,10 @@ jobs:
       run:
         working-directory: apps/elpis-desktop
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
           cache: npm
@@ -220,7 +220,7 @@ jobs:
       - name: Run the gate (${{ matrix.tiers }})
         run: node scripts/test-gate.mts ${{ matrix.tiers }}
       - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: gate-${{ strategy.job-index }}
           path: /tmp/elpis-test-gate-*

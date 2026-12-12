@@ -10,12 +10,12 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 9bd9a19431d42abe85b21b884807363f115869fc
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
           cache: npm
@@ -36,7 +36,7 @@ jobs:
           electron=$(node -p 'require("./node_modules/electron/package.json").version')
           gyp="$(npm root -g)/npm/node_modules/node-gyp/bin/node-gyp.js"
           (cd node_modules/node-pty && node "$gyp" rebuild --target="$electron" --dist-url=https://electronjs.org/headers --arch=x64)
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: renderer
           path: ${{ runner.temp }}/renderer
@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           node desktop/package.mts --source "$PWD" --destination "$RUNNER_TEMP/candidate" --out-directory "$PWD/out"
           node --input-type=module -e 'import {verifyRendererReceipt,verifyPackagedSources} from "./scripts/renderer-artifact-gate.mts"; import fs from "node:fs"; import path from "node:path"; import {createHash} from "node:crypto"; import assert from "node:assert/strict"; const d=path.join(process.env.RUNNER_TEMP,"candidate"), c=process.env.SOURCE_COMMIT; await verifyRendererReceipt({out:path.join(d,"app/out"),commit:c}); await verifyPackagedSources({destination:d,commit:c}); const m=JSON.parse(fs.readFileSync(path.join(d,"manifest.json"))); assert.equal(JSON.parse(fs.readFileSync(path.join(d,"app/package.json"))).commit,c); assert.equal(m.fileCount,m.files.length); for(const f of m.files){const p=path.join(d,f.path), s=fs.lstatSync(p); assert(s.isFile() && !s.isSymbolicLink()); assert.equal(s.size,f.bytes); assert.equal(s.mode & 0o777,f.mode); assert.equal(createHash("sha256").update(fs.readFileSync(p)).digest("hex"),f.sha256);}'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: elpis-engine-glibc-2.35
           path: ${{ runner.temp }}/engine
@@ -82,7 +82,7 @@ jobs:
           ELPIS_ENGINE_BIN="$RUNNER_TEMP/engine/elpis" node scripts/smoke-launch.mts "$RUNNER_TEMP/candidate" --timeout=150 --evidence="$RUNNER_TEMP/smoke"
       - name: Preserve remote smoke evidence
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: integration-smoke-evidence
           path: ${{ runner.temp }}/smoke
@@ -95,7 +95,7 @@ jobs:
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/artifact/elpis-integration-candidate.tar.gz" candidate
           cd "$RUNNER_TEMP/artifact"
           sha256sum elpis-integration-candidate.tar.gz > SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: integration-staged-candidate
           path: ${{ runner.temp }}/artifact
