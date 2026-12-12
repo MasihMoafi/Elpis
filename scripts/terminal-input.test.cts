@@ -71,11 +71,23 @@ async function screenWhen(predicate: (screen: string) => unknown, label: string,
 const type = (text: string, target = 'test') => tmux('send-keys', '-t', target, '-l', text);
 const key = (name: string, target = 'test') => tmux('send-keys', '-t', target, name);
 function pass(label: string) { checks.push(label); console.log(`PASS ${label}`); }
-async function checkLedgerShortcuts(draft: string, label: string) {
+async function checkLedgerShortcuts(draft: string, label: string, queueBinding?: string) {
   const requests = provider.requests.length;
   // Give the focused Ledger enough rows to expose its controls and selected source.
   tmux('resize-window', '-t', 'test', '-x', '150', '-y', '90');
+  if (queueBinding !== undefined) {
+    key('?');
+    const help = await screenWhen(s => s.includes('Keyboard shortcuts') && s.includes('Tab shows or hides'), 'queue-help');
+    const queueLine = help.split('\n').find(line => line.includes('Queue message'));
+    if (queueBinding) assert.ok(queueLine?.toLowerCase().includes(queueBinding), 'help shows the active key');
+    else assert.equal(queueLine, undefined);
+    key('?');
+    await screenWhen(s => !s.includes('Keyboard shortcuts'), 'queue-help-closed');
+  }
   type(draft); await pause(250);
+  if (queueBinding) {
+    await screenWhen(s => s.includes('CONTEXT LEDGER') && s.toLowerCase().includes(queueBinding + ' to queue'), 'queue-with-ledger');
+  }
   for (const [open, close] of [['C-x', 'M-c'], ['M-c', 'C-x'], ['Tab', 'Tab']] as const) {
     key(open);
     await screenWhen(s => s.includes('CONTEXT LEDGER') && s.includes('Space/Enter'), `${label}-${open}-focused`);
@@ -230,7 +242,8 @@ async function stopAppServer() {
     provider.actions.push({ hang: true }, message('REVIEW_COMPLETE'));
     type(first); await pause(250); key('Enter');
     await screenWhen(() => provider.hanging.size === 1, 'turn-held');
-    await checkLedgerShortcuts(next, 'while-running');
+    const label = unbound ? '' : remap ? 'alt+y' : 'alt+n';
+    await checkLedgerShortcuts(next, 'while-running', label);
     const draft = await screenWhen(s => composer(s).includes(next), 'waiting-draft');
     if (unbound) {
       assert.doesNotMatch(draft, /to queue/);
@@ -241,7 +254,6 @@ async function stopAppServer() {
       pass('An unbound queue key has no hint and does not enqueue a draft');
       return;
     }
-    const label = remap ? 'alt+y' : 'alt+n';
     const hint = await screenWhen(s => s.toLowerCase().includes(label + ' to queue'), 'queue-hint');
     assert.doesNotMatch(hint, /tab to queue/i);
     if (remap) assert.doesNotMatch(hint, /alt\+n to queue/i);
@@ -254,10 +266,12 @@ async function stopAppServer() {
     assert.equal(provider.requests.length, 2, 'one new turn');
     const sent = provider.requests.map(({ body }) => JSON.stringify(body.input));
     assert(!sent[0]?.includes(next));
-    assert(sent[1]?.includes('FIRST_COMPLETE'), 'the previous answer precedes the queued turn');
+    const answer = sent[1]?.indexOf('FIRST_COMPLETE') ?? -1;
+    assert(answer >= 0 && answer < (sent[1]?.indexOf(next) ?? -1), 'the previous answer precedes the queued turn');
     assert.equal(sent[1]?.split(next).length, 2, 'the queued draft appears exactly once');
     assert(!sent[1]?.includes(pending));
     assert(composer(capture()).includes(pending), 'a later draft remains in the composer');
+    assert.doesNotMatch(capture(), /to queue message/i, 'after completion the next draft is idle');
     assert(!provider.error);
     pass(label + ' queues a draft for the next turn and keeps newer typing local');
     return;
