@@ -15,7 +15,10 @@ const count = (value: number | null) => value === null ? "Unavailable" : value.t
 function Tokens({ record }: { record: SmartPruneLogSummary }) {
   return (
     <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-      <span>{count(record.estimatedSourceTokens)} → {count(record.estimatedAdmittedTokens)} estimated tokens · {record.estimatedSavedTokens === null ? "Savings unavailable" : `${count(record.estimatedSavedTokens)} saved`}</span>
+      <span>
+        {count(record.estimatedSourceTokens)} → {count(record.estimatedAdmittedTokens)} estimated tokens ·{" "}
+        {record.estimatedSavedTokens === null ? "Savings unavailable" : `${count(record.estimatedSavedTokens)} saved`}
+      </span>
       {record.estimatedSourceTokens !== null && record.estimatedSourceTokens > 0 && record.estimatedAdmittedTokens !== null && (
         <meter className="h-2 w-full max-w-48 accent-primary" aria-label="Estimated tokens retained"
           min={0} max={Math.max(record.estimatedSourceTokens, record.estimatedAdmittedTokens)} value={record.estimatedAdmittedTokens} />
