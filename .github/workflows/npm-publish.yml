@@ -1,0 +1,75 @@
+name: npm publish
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  push:
+    branches: ['work/public-release-sync-*']
+    paths: ['.github/workflows/npm-publish.yml', 'packaging/npm/**']
+permissions:
+  contents: read
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
+    steps:
+      - name: Select only the latest public stable release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.latest.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify the launcher against the released downloads
+        working-directory: packaging/npm
+        env:
+          TAG: ${{ steps.latest.outputs.tag }}
+        run: |
+          test "$(node -p "require('./package.json').name")" = elpis-cli
+          test "v$(node -p "require('./package.json').version")" = "$TAG"
+          for file in elpis-linux-x86_64 elpis-code-mode-host-linux-x86_64 elpis-bwrap-linux-x86_64; do
+            curl -fsSIL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$file" >/dev/null
+          done
+          npm test --if-present
+          npm pack --ignore-scripts --dry-run
+  publish:
+    needs: verify
+    if: github.event_name == 'release' || (github.ref == 'refs/heads/main' && github.event_name != 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.verify.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install -g npm@11.13.0
+      - name: Publish once and verify the default install
+        working-directory: packaging/npm
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          if ! npm view "elpis-cli@${TAG#v}" version >/dev/null 2>&1; then
+            npm publish --ignore-scripts --access public --provenance
+          fi
+          for i in {1..10}; do
+            if [[ "$(npm view elpis-cli version --prefer-online)" == "${TAG#v}" ]]; then exit 0; fi
+            sleep 6
+          done
+          exit 1
