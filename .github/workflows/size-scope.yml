@@ -1,0 +1,71 @@
+name: Measure application source
+on:
+  push:
+    branches: [verify/elpis-scope-1212]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Fetch the documented Codex snapshot without running its code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: openai/codex
+          ref: c1382380de69521303b416720a52f42d51af6248
+          persist-credentials: false
+          path: upstream
+      - name: Compare tracked application source with the original snapshot
+        run: |
+          test "$(git -C upstream rev-parse HEAD:codex-rs)" = 9644d58359a1865200db0fb6f97095f91b14c35c
+          python3 - <<'PY'
+          from collections import Counter
+          from pathlib import Path
+          import subprocess as sp
+          import re
+          def source(path):
+              return path.suffix in {'.rs','.ts','.tsx','.js','.jsx','.mts','.cts','.mjs','.cjs','.css','.html','.py','.sh','.c','.cc','.cpp','.h','.swift'}
+          def classify(path):
+              name = str(path)
+              if not source(path): return None
+              if set(path.parts) & {'dist','schema','generated','fixtures','vendor','spike','node_modules','target','snapshots'}: return 'output, fixtures or external'
+              if set(path.parts) & {'tests','test','benches','examples','test_utils','test-support'} or re.search(r'(_tests?|^tests?|[.]test|[.]spec)[.]',path.name): return 'dedicated tests and examples'
+              if name.startswith('codex-rs/'): return 'Rust tree'
+              if name.startswith('apps/elpis-desktop/'):
+                  if path.parts[2] in ('app','public','components','lib'): return 'desktop interface and shared logic'
+                  if path.parts[2] in ('bridge','desktop'): return 'desktop shell and bridge'
+              if name.startswith('apps/elpis-trajectory/src/'): return 'trajectory'
+              if name.startswith('tools/elpis-claude/'): return 'provider adapter'
+              return 'other scripts, site and tooling'
+          totals, rust = Counter(), Counter()
+          for f in sp.check_output(['git','ls-files','-z']).decode().split(chr(0)):
+              path=Path(f)
+              group=classify(path)
+              if not group or path.is_symlink() or not path.is_file(): continue
+              data=path.read_bytes()
+              if b'\x00' in data: continue
+              n=len(data.splitlines())
+              totals[group]+=n
+              if group!='Rust tree': continue
+              orig=Path('upstream')/path
+              if not orig.is_file():
+                  rust['files absent upstream']+=n
+              elif orig.read_bytes()==data:
+                  rust['byte identical files']+=n
+              else:
+                  diff=sp.run(['git','diff','--no-index','--numstat',str(orig),f],capture_output=True,text=True)
+                  assert diff.returncode==1
+                  adds=int(diff.stdout.split()[0])
+                  rust['added lines in edited files']+=adds
+                  rust['retained lines in edited files']+=n-adds
+          print('APP AREAS',dict(totals))
+          print('RUST ORIGIN',dict(rust))
+          assert sum(rust.values())==totals['Rust tree']
+          app=sum(totals[g] for g in ['Rust tree','desktop interface and shared logic','desktop shell and bridge','provider adapter','trajectory'])
+          retained=rust['byte identical files']+rust['retained lines in edited files']
+          print('APPLICATION',app,'UNCHANGED',retained,'REMAINDER',app-retained)
+          PY
