@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { WorkingMark } from "@/components/working-mark";
 import { ImprovementMark } from "@/components/improvement-activity";
 import { agentState, attentionLine, stateLabels } from "@/lib/agents";
-import { modelLogo, MODEL_LOGOS } from "@/lib/model-logos";
+import { modelLogo } from "@/lib/model-logos";
 import { isAgent, isAgentRun, title, type Thread } from "@/lib/api";
 import { chatOrigin, originLabel } from "@/lib/love-activity";
 import type { useLoveActivity } from "@/lib/use-love-activity";
@@ -157,9 +157,9 @@ export function createSidebarThreadRow({
       role = run ? runSummary(run) : undefined;
     const rowModel = run ? null : thread.model,
       provider = run ? null : thread.modelProvider;
-    const maker = modelLogo(rowModel) ?? (provider === "openai" ? MODEL_LOGOS.openai : null);
-    const providerIcon = depth > 0 && maker && maker === MODEL_LOGOS.openai
-      ? <img className="model-logo mono" src={maker.src} alt="OpenAI" />
+    const maker = depth > 0 && (modelLogo(rowModel) ?? modelLogo(provider));
+    const providerIcon = maker
+      ? <img className={maker.mono ? "model-logo mono" : "model-logo"} src={maker.src} alt={maker.label} />
       : null;
     const statusIndicator = state === "unread" ? (
       <button

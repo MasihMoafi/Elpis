@@ -63,8 +63,8 @@ for (const colorScheme of ['light', 'dark']) test(`recorded spawned agents nest 
     }
     const icon = row(page, child.id).getByRole('img', { name: 'OpenAI', exact: true });
     assert.equal(await icon.evaluate(el => (el as HTMLImageElement).naturalWidth > 0), true);
-    for (const thread of [child, helper]) {
-      const logo = await row(page, thread.id).getByRole('img', { name: 'OpenAI', exact: true }).boundingBox();
+    for (const [thread, maker] of [[child, 'OpenAI'], [helper, 'OpenAI'], [grandchild, 'Anthropic']] as const) {
+      const logo = await row(page, thread.id).getByRole('img', { name: maker, exact: true }).boundingBox();
       const title = await row(page, thread.id).locator('.thread-title').boundingBox();
       assert.ok(logo && title);
       assert.ok(logo.x + logo.width <= title.x, 'provider logos lead both idle and working chat titles');

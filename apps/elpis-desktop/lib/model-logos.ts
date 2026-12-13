@@ -17,21 +17,22 @@ export const MODEL_LOGOS: Record<string, ModelLogo> = {
   openrouter: { src: svg("PHN2ZyBmaWxsPSJjdXJyZW50Q29sb3IiIGZpbGwtcnVsZT0iZXZlbm9kZCIgaGVpZ2h0PSIxZW0iIHN0eWxlPSJmbGV4Om5vbmU7bGluZS1oZWlnaHQ6MSIgdmlld0JveD0iMCAwIDI0IDI0IiB3aWR0aD0iMWVtIiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjx0aXRsZT5PcGVuUm91dGVyPC90aXRsZT48cGF0aCBkPSJNMTguNjU0IDMuODdhNS4wODcgNS4wODcgMCAxMTAgMTAuMTc0TDIzLjcgMTkuMDljLjY0LjY0MS4xODcgMS43MzctLjcyIDEuNzM3SDguNDhhOC40NzkgOC40NzkgMCAwMTAtMTYuOTU4aDEwLjE3NXpNOC40NzkgNy4yNmE1LjA4NyA1LjA4NyAwIDEwMCAxMC4xNzYgNS4wODcgNS4wODcgMCAwMDAtMTAuMTc1eiI+PC9wYXRoPjwvc3ZnPg=="), mono: true },
 };
 /** Which maker a model comes from, by its ID or name; null when unknown (no logo, never a guess shown as fact). */
-const MAKERS: [RegExp, string][] = [
-  [/^claude\/|claude|opus|sonnet|haiku|fable/i, "claude"],
-  [/^agy\/|gemini|gemma/i, "gemini"],
-  [/deepseek/i, "deepseek"],
-  [/qwen|qwq/i, "qwen"],
-  [/grok/i, "grok"],
-  [/kimi|moonshot/i, "kimi"],
-  [/minimax/i, "minimax"],
-  [/mistral|codestral|devstral|magistral/i, "mistral"],
-  [/llama/i, "meta"],
-  [/glm|zhipu/i, "zhipu"],
-  [/^(gpt|o\d|codex|chatgpt)|gpt-|-(sol|luna|terra|astra)\b|^(sol|luna|terra|astra)\b/i, "openai"],
+const MAKERS: [RegExp, string, string][] = [
+  [/^anthropic\b|claude|opus|sonnet|haiku|fable/i, "claude", "Anthropic"],
+  [/^agy\b|gemini|gemma/i, "gemini", "Gemini"],
+  [/deepseek/i, "deepseek", "DeepSeek"],
+  [/qwen|qwq/i, "qwen", "Qwen"],
+  [/grok/i, "grok", "Grok"],
+  [/kimi|moonshot/i, "kimi", "Kimi"],
+  [/minimax/i, "minimax", "MiniMax"],
+  [/mistral|codestral|devstral|magistral/i, "mistral", "Mistral"],
+  [/llama/i, "meta", "Meta"],
+  [/glm|zhipu/i, "zhipu", "Zhipu"],
+  [/^(openai\b|gpt|o\d|codex|chatgpt)|gpt-|-(sol|luna|terra|astra)\b|^(sol|luna|terra|astra)\b/i, "openai", "OpenAI"],
+  [/^openrouter\b/i, "openrouter", "OpenRouter"],
 ];
-export function modelLogo(model?: string | null, name?: string | null): ModelLogo | null {
+const badges = MAKERS.map(([pattern, key, label]) => ({ pattern, logo: { ...MODEL_LOGOS[key]!, label } }));
+export function modelLogo(model?: string | null, name?: string | null) {
   const text = `${model ?? ""} ${name ?? ""}`;
-  const maker = MAKERS.find(([pattern]) => pattern.test(text))?.[1];
-  return maker ? (MODEL_LOGOS[maker] ?? null) : null;
+  return badges.find(({ pattern }) => pattern.test(text))?.logo ?? null;
 }
