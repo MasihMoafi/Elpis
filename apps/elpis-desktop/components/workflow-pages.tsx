@@ -70,7 +70,7 @@ export function WorkflowPages({
     if (workflowTab === "board") setBoardOpened(true);
   }, [workflowTab]);
   const { workflowCatalog } = sidebarModel;
-  const { projects, workflowProject, projectChanging } = projectState;
+  const { projects, workflowProject, workflowChanging } = projectState;
   const { ready, connected, replays } = runtime;
   return (
     <>
@@ -118,7 +118,7 @@ export function WorkflowPages({
                     }
                     allowNone={!!workflowProject}
                     noneLabel="Use sandbox"
-                    disabled={!ready || projectChanging}
+                    disabled={!ready || workflowChanging}
                     onSelect={selectProject}
                     onAdd={() => void addProject()}
                   />

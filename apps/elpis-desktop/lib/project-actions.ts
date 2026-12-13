@@ -104,7 +104,11 @@ export function createProjectActions({
           }
         if (parentId && (!Object.hasOwn(nativeParents, parentId) || ids.has(parentId)))
           throw Error("A chat cannot be put under itself or one of its descendants.");
-        if (destination !== undefined) await saveProjectChats(next);
+        // Preview the destination in the sidebar. Keep the committed ref for undo and queued moves.
+        if (destination !== undefined) {
+          setProjectChats(next);
+          await saveProjectChats(next);
+        }
         const state = chatGroupsRef.current;
         const latestParents = sidebarParents(Object.keys(nativeParents), state, nativeParents);
         if (parentId && chatSubtree(roots, latestParents).includes(parentId)) {
@@ -133,6 +137,10 @@ export function createProjectActions({
         setProjectChats(next);
         setMarked([]);
         revealPlacement(reveals);
+      })
+      .catch(cause => {
+        setProjectChats(projectChatsRef.current);
+        throw cause;
       });
     projectChatSave.current = saved;
     return saved;
@@ -182,25 +190,27 @@ export function createProjectActions({
   async function selectProject(next: Project | null) {
     const workflow = viewRef.current === "canvas";
     const revision = ++projectRequest.current;
+    const check = !workflow && next ? { id: next.id } : null;
     setWorkflowChanging(workflow);
     if (!workflow) {
       setProjectId(next?.id ?? null);
       setCwd(next?.cwd ?? "");
-      setProjectCheck(next ? { id: next.id } : null);
+      setProjectCheck(check);
       openNewChat(next ? `new-${next.id}` : "new");
     }
     try {
       if (next && window.elpisDesktop?.resolveFolder) await window.elpisDesktop.resolveFolder(next.cwd);
-      if (revision !== projectRequest.current) return;
-      await saveProjects(projects, next?.id ?? null);
-      if (revision !== projectRequest.current) return;
-      setWorkflowProjectId(next?.id ?? null);
-      if (!workflow) setProjectCheck(null);
+      if (revision === projectRequest.current) await saveProjects(projects, next?.id ?? null);
+      if (revision === projectRequest.current) setWorkflowProjectId(next?.id ?? null);
+      if (check) setProjectCheck(current => current === check ? null : current);
     } catch (cause) {
-      if (revision !== projectRequest.current) return;
-      if (workflow) throw cause;
-      if (next) setProjectCheck({ id: next.id, error: `${errorText(cause)} Choose the project again to retry.` });
-      else setError(errorText(cause));
+      if (check) {
+        const error = `${errorText(cause)} Choose the project again to retry.`;
+        setProjectCheck(current => current === check ? { ...check, error } : current);
+      } else if (revision === projectRequest.current) {
+        if (workflow) throw cause;
+        setError(errorText(cause));
+      }
     } finally {
       if (revision === projectRequest.current) setWorkflowChanging(false);
     }

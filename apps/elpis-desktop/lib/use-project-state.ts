@@ -18,7 +18,7 @@ export function useProjectState(selected: Thread | null) {
   const [check, setProjectCheck] = useState<{ id: string; error?: string } | null>(null);
   const [workflowChanging, setWorkflowChanging] = useState(false);
   const draftCheck = !selected && check?.id === projectId ? check : null;
-  const projectChanging = !!draftCheck || workflowChanging;
+  const projectChanging = !!draftCheck;
   const project = projects.find(item => item.id === projectId) ?? null;
   const workflowProject = projects.find(item => item.id === workflowProjectId) ?? null;
   const [projectEdit, setProjectEdit] = useState<Project | null | undefined>(undefined);
@@ -45,6 +45,7 @@ export function useProjectState(selected: Thread | null) {
     projectRequest,
     setProjectCheck,
     projectError: draftCheck?.error,
+    workflowChanging,
     setWorkflowChanging,
     project,
     workflowProject,
