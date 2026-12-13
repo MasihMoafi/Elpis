@@ -2271,11 +2271,14 @@ impl<'a, 'policy> Writer<'a, 'policy> {
                     }
                     self.copy_inline.push(crate::markdown_copy::Inline::Literal);
                     if let Some(path) = link.document {
-                        let mut line = HyperlinkLine::new(Line::from(span.patch_style(self.styles.link)));
-                        line.hyperlinks.push(crate::terminal_hyperlinks::TerminalHyperlink::document(
-                            0..line.width(),
-                            path,
-                        ));
+                        let mut line =
+                            HyperlinkLine::new(Line::from(span.patch_style(self.styles.link)));
+                        line.hyperlinks.push(
+                            crate::terminal_hyperlinks::TerminalHyperlink::document(
+                                0..line.width(),
+                                path,
+                            ),
+                        );
                         self.push_annotated(line);
                     } else {
                         self.push_span(span);

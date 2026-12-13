@@ -17,16 +17,20 @@ const CONTEXT_WINDOW_KEYS: &[&str] = &["context_length", "context_window", "max_
 
 /// Effort levels offered for an OpenAI-compatible model whose listing says it accepts
 /// `reasoning`. A Claude model offers its own levels (`anthropic::thinking_levels`).
-const REASONING_LEVELS: [&str; 3] = ["low", "medium", "high"];
+const REASONING_LEVELS: &[&str] = &["low", "medium", "high"];
+// OpenRouter maps requested efforts to the underlying model's supported levels or token budget.
+const OPENROUTER_LEVELS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// How the pickers describe each level.
 fn level_description(effort: &str) -> &'static str {
     match effort {
-        "low" => "Answers soonest",
+        "none" => "Request no reasoning",
+        "minimal" => "Use the smallest reasoning budget",
+        "low" => "Short reasoning",
         "medium" => "Balanced",
         "high" => "Thinks longer before answering",
         "xhigh" => "Thinks longer still; suits coding and agent work",
-        "max" => "Thinks longest, whatever it costs",
+        "max" => "Largest reasoning budget",
         _ => "",
     }
 }
@@ -41,9 +45,9 @@ pub(crate) fn models_path(wire: GatewayWire) -> &'static str {
 }
 
 /// Parses a vendor listing into catalog rows.
-pub(crate) fn models_from_listing(wire: GatewayWire, body: &Value) -> Vec<Value> {
+pub(crate) fn models_from_listing(wire: GatewayWire, body: &Value, provider: &str) -> Vec<Value> {
     match wire {
-        GatewayWire::Chat => openai_compatible_models(body),
+        GatewayWire::Chat => openai_compatible_models(body, provider),
         GatewayWire::AnthropicMessages => anthropic_models(body),
         GatewayWire::GeminiGenerateContent => gemini_models(body),
     }
@@ -103,7 +107,11 @@ fn model_row(
         "input_modalities": input_modalities,
     });
     if !levels.is_empty() {
-        row["default_reasoning_level"] = json!("medium");
+        row["default_reasoning_level"] = if levels.contains(&"medium") {
+            json!("medium")
+        } else {
+            json!(levels[0])
+        };
     }
     if let Some(window) = context_window {
         row["context_window"] = json!(window);
@@ -190,7 +198,7 @@ fn gemini_models(body: &Value) -> Vec<Value> {
 
 /// `GET {base_url}/models` in the OpenAI list shape, or a bare array (Together). A row whose
 /// `supported_parameters` omit `tools` is left out: the agent cannot work without tools.
-fn openai_compatible_models(body: &Value) -> Vec<Value> {
+fn openai_compatible_models(body: &Value, provider: &str) -> Vec<Value> {
     let entries = match body.as_array() {
         Some(entries) => entries,
         None => match body.get("data").and_then(Value::as_array) {
@@ -199,22 +207,12 @@ fn openai_compatible_models(body: &Value) -> Vec<Value> {
             None => return Vec::new(),
         },
     };
-    let parameters = |entry: &Value| {
-        entry
-            .get("supported_parameters")
-            .and_then(Value::as_array)
-            .map(|parameters| {
-                parameters
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
-            })
-    };
     entries
         .iter()
         .filter(|entry| {
-            parameters(*entry).is_none_or(|parameters| parameters.iter().any(|p| p == "tools"))
+            entry["supported_parameters"]
+                .as_array()
+                .is_none_or(|params| params.iter().any(|p| p == "tools"))
         })
         .enumerate()
         .filter_map(|(index, entry)| {
@@ -228,14 +226,30 @@ fn openai_compatible_models(body: &Value) -> Vec<Value> {
                 .iter()
                 .find_map(|key| entry.get(*key).and_then(Value::as_u64))
                 .filter(|window| *window > 0);
-            let reasons = parameters(entry)
-                .is_some_and(|parameters| parameters.iter().any(|p| p == "reasoning"));
+            let reasons = entry["supported_parameters"]
+                .as_array()
+                .is_some_and(|params| params.iter().any(|p| p == "reasoning"));
+            let advertised;
+            let levels = if !reasons {
+                &[][..]
+            } else if let Some(values) = entry["supported_reasoning_efforts"].as_array() {
+                advertised = OPENROUTER_LEVELS
+                    .iter()
+                    .copied()
+                    .filter(|level| values.iter().any(|value| value == *level))
+                    .collect::<Vec<_>>();
+                &advertised[..]
+            } else if provider == codex_model_provider_info::OPENROUTER_PROVIDER_ID {
+                OPENROUTER_LEVELS
+            } else {
+                REASONING_LEVELS
+            };
             Some(model_row(
                 slug,
                 display_name,
                 context_window,
                 index,
-                if reasons { &REASONING_LEVELS[..] } else { &[] },
+                levels,
                 /*images*/ false,
             ))
         })

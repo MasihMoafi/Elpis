@@ -1,8 +1,8 @@
 //! Elpis: the App side of the provider-aware `/model` picker.
 //!
 //! The picker (chatwidget/elpis_providers.rs) asks the App to list a provider's models and to
-//! switch providers. A switch persists the new provider and model as the defaults and then
-//! continues the conversation on the new provider in a fork, reusing `thread/fork` with a
+//! switch providers. A switch leaves launch defaults alone and continues the conversation
+//! on the new provider in a fork, reusing `thread/fork` with a
 //! `model_provider`: a loaded thread ignores new settings on `thread/resume` while this TUI holds
 //! it, and a fork keeps the whole history while the old thread keeps its provider. A thread with
 //! no turns yet has nothing to carry, so it is replaced by a fresh session on the new provider.
@@ -73,7 +73,12 @@ impl App {
                     .finish_elpis_models_loading(request_id, provider_id, result);
             }
             ElpisProviderEvent::PrefetchPresets { provider_id, offer } => {
-                self.elpis_prefetch_presets(app_server, provider_id, offer);
+                // Attachment can queue a prefetch before the picker hands over its catalog.
+                if provider_id == self.chat_widget.config_ref().model_provider_id
+                    && self.chat_widget.preset_for_current_model().is_none()
+                {
+                    self.elpis_prefetch_presets(app_server, provider_id, offer);
+                }
             }
             ElpisProviderEvent::PresetsLoaded {
                 provider_id,
@@ -286,10 +291,7 @@ impl App {
     ) {
         if provider_id == self.chat_widget.config_ref().model_provider_id {
             // The thread's own provider: an ordinary model change.
-            self.app_event_tx.send(AppEvent::UpdateModel(model.clone()));
-            self.app_event_tx
-                .send(AppEvent::UpdateReasoningEffort(None));
-            self.app_event_tx.send(AppEvent::PersistModelSelection {
+            self.app_event_tx.send(AppEvent::SelectSessionModel {
                 model,
                 effort: None,
             });
@@ -360,6 +362,7 @@ impl App {
                 return;
             }
         };
+        let presets = self.chat_widget.take_provider_presets(&provider_id);
         let input = self.chat_widget.capture_thread_input_state();
         self.detach_current_thread_for_navigation(app_server, Some(thread.session.thread_id))
             .await;
@@ -380,23 +383,9 @@ impl App {
             return;
         }
         self.carry_input_after_provider_switch(source, input).await;
-        self.harness_overrides.model_provider = Some(provider_id.clone());
-        self.harness_overrides.model = Some(model.clone());
-        // The next launch starts here, with the provider's full model details.
-        let edits = vec![
-            crate::config_update::replace_config_value(
-                "model_provider",
-                serde_json::json!(provider_id),
-            ),
-            crate::config_update::replace_config_value("model", serde_json::json!(model)),
-        ];
-        self.queue_model_defaults(
-            app_server.request_handle(),
-            edits,
-            "default provider and model",
-            None,
-        )
-        .await;
+        if let Some(presets) = presets {
+            self.chat_widget.remember_provider_presets(provider_id, presets);
+        }
         self.chat_widget.offer_effort_levels();
         self.chat_widget.add_info_message(
             format!("Now on {name} · {model}."),

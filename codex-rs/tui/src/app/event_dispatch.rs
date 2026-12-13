@@ -2583,9 +2583,14 @@ impl App {
                     message.push(' ');
                     message.push_str(&label);
                 }
+                let mut edits = crate::config_update::build_model_selection_edits(&model, effort.as_ref());
+                edits.push(crate::config_update::replace_config_value(
+                    "model_provider",
+                    serde_json::json!(self.chat_widget.config_ref().model_provider_id),
+                ));
                 self.queue_model_defaults(
                     app_server.request_handle(),
-                    crate::config_update::build_model_selection_edits(&model, effort.as_ref()),
+                    edits,
                     "default model and reasoning effort",
                     Some(message),
                 ).await;

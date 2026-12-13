@@ -123,6 +123,7 @@ pub(crate) type SelectionAction = Box<dyn Fn(&AppEventSender) + Send + Sync>;
 
 /// A second way to accept the highlighted row, sharing its dismissal behavior.
 pub(crate) struct SelectionSecondaryAction {
+    pub primary_alias: Option<KeyBinding>,
     pub key: KeyBinding,
     pub action: SelectionAction,
     pub footer_hint: Line<'static>,
@@ -1161,6 +1162,10 @@ impl BottomPaneView for ListSelectionView {
         // making those letters impossible to type into a filter.
         let allow_plain_char_navigation =
             !self.is_searchable || !is_plain_text_key_event(key_event);
+        let secondary = self
+            .selected_actual_idx()
+            .and_then(|idx| self.active_items().get(idx))
+            .and_then(|item| item.secondary_action.as_ref());
 
         match key_event {
             _ if allow_plain_char_navigation && self.keymap.move_up.is_pressed(key_event) => {
@@ -1219,15 +1224,16 @@ impl BottomPaneView for ListSelectionView {
             _ if self.allow_cancel && self.keymap.cancel.is_pressed(key_event) => {
                 self.on_ctrl_c();
             }
-            _ if self.keymap.accept.is_pressed(key_event) => {
+            _ if self.keymap.accept.is_pressed(key_event)
+                || (allow_plain_char_navigation
+                    && secondary
+                        .and_then(|action| action.primary_alias)
+                        .is_some_and(|key| key.is_press(key_event))) =>
+            {
                 self.accept(SelectionActionKind::Primary)
             }
             _ if allow_plain_char_navigation
-                && self
-                    .selected_actual_idx()
-                    .and_then(|idx| self.active_items().get(idx))
-                    .and_then(|item| item.secondary_action.as_ref())
-                    .is_some_and(|action| action.key.is_press(key_event)) =>
+                && secondary.is_some_and(|action| action.key.is_press(key_event)) =>
             {
                 self.accept(SelectionActionKind::Secondary);
             }
@@ -1945,6 +1951,7 @@ mod tests {
                             tx.send(AppEvent::UpdateModel("primary".into()))
                         })],
                         secondary_action: Some(SelectionSecondaryAction {
+                            primary_alias: None,
                             key: crate::key_hint::plain(KeyCode::Char('s')),
                             action: Box::new(|tx| {
                                 tx.send(AppEvent::UpdateModel("secondary".into()))
