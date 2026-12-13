@@ -197,7 +197,11 @@ async function stopAppServer() {
   }
   const isolatedEnv = { ...process.env, HOME: userHome, CODEX_HOME: home, ELPIS_HOME: home, CODEX_AUTH_HOME: home,
     ELPIS_SHARED_BRIDGE: '', ELPIS_BRIDGE_SOCKET: '', TERM: 'xterm-256color' };
-  if (ledgerProbe) fs.writeFileSync(path.join(cwd,'AGENTS.md'), 'SYNTHETIC_LEDGER_NOTE_80782');
+  if (ledgerProbe) {
+    fs.writeFileSync(path.join(cwd,'AGENTS.md'), 'SYNTHETIC_LEDGER_NOTE_80782');
+    const config=path.join(home,'config.toml');
+    fs.writeFileSync(config,fs.readFileSync(config,'utf8').replace('[tui]','[tui]\nfullscreen_transcript=true\nalternate_screen="always"'));
+  }
   let remote = useLauncher ? null : await startAppServer(isolatedEnv);
   if (delayedRecall || effortProbe) {
     assert.ok(typeof remote === 'string' && remote.startsWith('ws://'), 'Delayed recall requires the private websocket fixture');
@@ -238,7 +242,7 @@ async function stopAppServer() {
     });
   }
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), '--no-alt-screen', '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
+  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(ledgerProbe ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
   tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, queueClaude ? 'claude/haiku' : undefined));
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
@@ -267,9 +271,14 @@ async function stopAppServer() {
       // Toggle the actual source row with its mouse hit target.
       if (!capture().includes('Space/Enter')) key('M-c');
       const screen=await screenWhen(s=>s.includes('Project AGENTS.md'),'source-visible');
-      const rows=screen.split('\n');const y=rows.findIndex(s=>s.includes('Project AGENTS.md'));
-      const x=rows[y]!.indexOf('Project AGENTS.md')+2;
-      for(let i=0;i<count;i++){ type(`\x1b[<0;${x};${y+1}M\x1b[<0;${x};${y+1}m`);await pause(170); }
+      let last=screen;
+      for(let i=0;i<count;i++){
+        const rows=last.split('\n');const y=rows.findIndex(s=>s.includes('Project AGENTS.md'));
+        const x=rows[y]!.indexOf('Project AGENTS.md')+2;const wasOn=rows[y]!.includes('[x]');
+        type(`\x1b[<0;${x};${y+1}M\x1b[<0;${x};${y+1}m`);
+        last=await screenWhen(s=>s.split('\n').some(r=>r.includes('Project AGENTS.md') && r.includes(wasOn ? '[ ]' : '[x]')),'checkbox-after-click');
+        console.log('Project rule selected:',!wasOn);
+      }
       key('M-c');await pause(150);
     };
     const turn=async (i:number) => {
