@@ -1,0 +1,47 @@
+name: Review effort changes
+on:
+  push:
+    branches: [check/effort-only-review]
+permissions: {contents: read, actions: read}
+jobs:
+  installed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: {node-version: '24'}
+      - name: Load the two installed revisions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends tmux
+          npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          get_runtime() {
+            gh run download "$1" -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/$2"
+            (cd "$RUNNER_TEMP/$2"
+             test "$(cat runtime-source.txt)" = "$3"
+             sha256sum -c runtime-SHA256SUMS
+             chmod +x elpis bwrap codex-code-mode-host
+             mkdir -p codex-resources
+             cp bwrap codex-resources/)
+          }
+          get_runtime 49082978479 engine 56d27527dace23066106dfd714aa95a52e6ee3d1
+          get_runtime 49091775347 terminal 87f0925d29bf49d7ce3ebdb4ea48f7ca8ae04483
+      - name: Hold only the acknowledgement while typing
+        run: |
+          export PROBE_ENGINE="$RUNNER_TEMP/engine/elpis"
+          result=0
+          for action in menu session inline shortcut; do
+            args=()
+            if [[ "$action" != shortcut ]]; then args+=(--expect-blocked); fi
+            node scripts/terminal-input.test.cts "$RUNNER_TEMP/terminal/elpis" --effort-case="$action" "${args[@]}" || result=1
+          done
+          exit "$result"
+      - if: failure()
+        run: |
+          for f in /tmp/elpis-terminal-input-*/*.txt; do
+            if test -f "$f"; then echo "$f"; tail -35 "$f"; fi
+          done
