@@ -2,6 +2,9 @@ name: Model picker visual review
 on:
   push:
     branches: [check/picker-visual-review]
+concurrency:
+  group: final-picker-visual-review
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read

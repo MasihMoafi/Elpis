@@ -197,6 +197,10 @@ async function stopAppServer() {
       + JSON.stringify(provider.url + '/unavailable-background')
       + '\nwire_api="responses"\nrequires_openai_auth=false\n');
   }
+  if (pickerFrames && !pickerFailure) {
+    const file=path.join(home,'config.toml');
+    fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('[tui]','[tui]\nfullscreen_transcript=true\nalternate_screen="always"'));
+  }
   const isolatedEnv = { ...process.env, HOME: userHome, CODEX_HOME: home, ELPIS_HOME: home, CODEX_AUTH_HOME: home,
     ELPIS_SHARED_BRIDGE: '', ELPIS_BRIDGE_SOCKET: '', TERM: 'xterm-256color' };
   let remote = useLauncher ? null : await startAppServer(isolatedEnv);
