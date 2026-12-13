@@ -14,7 +14,7 @@ jobs:
       - run: cp exchange.mjs "$RUNNER_TEMP/exchange.mjs"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: d0bfa3158460f381fb4eb8cc893380b5b4eb0993
+          ref: 75332968a8031c04dee24e053a44c7173739e15b
           persist-credentials: false
       - run: cp "$RUNNER_TEMP/exchange.mjs" exchange.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -40,7 +40,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in {1..35}; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49131036102/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49131653807/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
             sleep 5
           done
           exit 1
@@ -48,7 +48,7 @@ jobs:
         with:
           name: renderer-unverified
           path: apps/elpis-desktop/out
-          run-id: 49131036102
+          run-id: 49131653807
           github-token: ${{ github.token }}
       - name: Verify project milestones and inspect the actual message on the graph
         working-directory: apps/elpis-desktop
