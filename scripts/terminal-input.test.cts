@@ -32,6 +32,11 @@ const ledgerProbe = process.argv.includes('--ledger-roundtrip');
 const slowEffortExpected = process.argv.includes('--expect-blocked');
 let takeEffortReply = false;
 const effortsSent: string[] = [];
+const lateEffortSnapshot = process.argv.includes('--late-snapshots');
+const rejectEffort = process.argv.includes('--reject-effort');
+let holdEffortSnapshots = false;
+const snapshots: Array<() => void> = [];
+
 const delayedRecall = process.argv.includes('--queue-delayed-recall');
 const useBridge = process.argv.includes('--bridge') || queueClaude;
 const useLauncher = process.argv.includes('--launcher');
@@ -120,7 +125,7 @@ async function startAppServer(env: NodeJS.ProcessEnv) {
           QUEUE_STEER_FIXTURE_ROOT: root, QUEUE_STEER_FIXTURE_AUTO_FINISH: queueClaudeDelivery ? '0' : '1' } : {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
-    : spawn(binary, ['app-server', '--listen', reference ? 'unix://' : 'ws://127.0.0.1:0'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    : spawn(process.env.PROBE_ENGINE ?? binary, ['app-server', '--listen', reference ? 'unix://' : 'ws://127.0.0.1:0'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   appServer = child;
   appServerExit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
   child.on('error', error => { appServerError = error; });
@@ -224,7 +229,14 @@ async function stopAppServer() {
         if (effortProbe && message.method === 'thread/settings/update') {
           const value = JSON.parse(data).params.effort;
           if (value) effortsSent.push(value);
-          if (takeEffortReply) { takeEffortReply = false; recallIds.add(message.id); }
+          if (takeEffortReply) {
+            takeEffortReply = false;
+            if (rejectEffort) {
+              releaseRecallReply = () => downstream.send(JSON.stringify({id:message.id,error:{code:-32603,message:'Synthetic save failure'}}));
+              return;
+            }
+            recallIds.add(message.id);
+          }
         }
         if (message.method === 'turn/steer/cancel') recallIds.add(message.id);
         if (upstream.readyState === WebSocket.OPEN) upstream.send(data); else queued.push(data);
@@ -232,6 +244,10 @@ async function stopAppServer() {
       upstream.on('message', (raw: { toString(): string }) => {
         const data = raw.toString();
         const message: RecallReply = JSON.parse(data);
+        if (holdEffortSnapshots && message.method === 'thread/settings/updated') {
+          snapshots.push(() => downstream.send(data));
+          return;
+        }
         if (recallIds.delete(message.id) && !delayedRecallReply) {
           delayedRecallReply = message;
           releaseRecallReply = () => downstream.send(data);
@@ -249,6 +265,17 @@ async function stopAppServer() {
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
   if (effortProbe) {
+    const frameDir=process.env.EFFORT_FRAMES;
+    if (frameDir) {
+      const term=spawn('xterm',['-class','EffortReview','-geometry','112x42','-fa','DejaVu Sans Mono','-fs','11','-fg','#e5e5e5','-bg','#181818','-e','tmux','-S',socket,'attach-session','-t','test'],{stdio:'ignore'});term.unref();
+      await screenWhen(()=>!!tmux('list-clients','-F','#{client_name}').trim(),'visible-terminal');
+    }
+    const frame=async (name:string)=>{
+      if(!frameDir)return;await pause(130);fs.mkdirSync(frameDir,{recursive:true});
+      const win=execFileSync('xdotool',['search','--onlyvisible','--class','EffortReview'],{encoding:'utf8'}).trim().split('\n')[0];assert(win);
+      execFileSync('import',['-window',win,path.join(frameDir,name+'.png')]);
+    };
+    holdEffortSnapshots = lateEffortSnapshot;
     takeEffortReply = true;
     key('S-Up');
     await screenWhen(() => Boolean(releaseRecallReply), 'effort-ack-held');
@@ -257,13 +284,37 @@ async function stopAppServer() {
     const responsive = capture().includes('draft while saving');
     console.log(JSON.stringify({editableBeforeReply:responsive,effortsWhileHeld:effortsSent.slice()}));
     assert.equal(responsive,!slowEffortExpected);
+    if(!slowEffortExpected) {
+      assert.deepEqual(effortsSent.slice(-2),['high','medium']);
+      await frame(rejectEffort?'waiting-rejected':lateEffortSnapshot?'waiting-late':'editing-while-saving');
+    }
+    if(lateEffortSnapshot) {
+      await screenWhen(()=>snapshots.length>=2,'two-authoritative-snapshots');
+      snapshots.shift()!(); await pause(150);
+      key('S-Down');
+      await screenWhen(()=>effortsSent.at(-1)==='low','new-key-uses-visible-choice');
+      holdEffortSnapshots=false;
+      for(const deliver of snapshots.splice(0))deliver();
+    }
+    if(!slowEffortExpected && !rejectEffort) {
+      provider.actions.push(message('EFFORT_RECEIVED'));
+      key('Enter');
+      await screenWhen(s=>s.includes('EFFORT_RECEIVED'),'sent-before-save-reply');
+    }
     releaseRecallReply!();
-    await screenWhen(s=>s.includes('draft while saving') && effortsSent.at(-1)==='medium','last-effort-wins');
-    provider.actions.push(message('EFFORT_RECEIVED'));
-    key('Enter'); await screenWhen(s=>s.includes('EFFORT_RECEIVED'),'effort-reply');
+    if(rejectEffort) {
+      await screenWhen(s=>s.includes('Could not save') && s.includes('draft while saving'),'failed-save-preserves-draft');
+      await frame('reported-failure');
+    }
+    if(slowEffortExpected || rejectEffort) {
+      await screenWhen(s=>s.includes('draft while saving') && effortsSent.at(-1)==='medium','last-effort-wins');
+      provider.actions.push(message('EFFORT_RECEIVED'));
+      key('Enter'); await screenWhen(s=>s.includes('EFFORT_RECEIVED'),'effort-reply');
+    }
     const chosen = (provider.requests.at(-1)?.body.reasoning as {effort?:string})?.effort;
-    assert.equal(chosen,'medium'); assert.deepEqual(effortsSent.slice(-2),['high','medium']);
-    pass('up then down is ordered; next turn uses medium exactly once'); return;
+    assert.equal(provider.requests.length,1);
+    assert.equal(chosen,lateEffortSnapshot?'low':'medium');
+    pass('typing and submit use the newest effort; recorded '+chosen+' on exactly one turn'); return;
   }
   if (ledgerProbe) {
     tmux('resize-window','-t','test','-x','160','-y','65');
