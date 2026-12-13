@@ -34,7 +34,20 @@ for (const colorScheme of ['light']) test(`Enter paints before thread creation a
   await f.page.screenshot({ path: path.join(evidence, `submitted-before-engine-${colorScheme}.png`) });
   const position = await user(f.page).boundingBox(); assert.ok(position);
   await f.page.evaluate(() => { (window as TestWindow).__sentNode = [...document.querySelectorAll('.message.user')].find(node => String(node.textContent).includes('Show this immediately.')); });
+  await f.page.evaluate(() => {
+    const browser = window.elpisDesktop!.browser!;
+    const command = browser.command;
+    browser.sessionScoped = true;
+    browser.command = async (action, data) => {
+      if (action === 'sessionAdopt') await new Promise<void>(resolve => Object.assign(window, { finishAdoption: resolve }));
+      return command(action, data);
+    };
+  });
   releaseCreate();
+  await f.page.waitForFunction(() => 'finishAdoption' in window);
+  await tick(f.page);
+  assert.equal(await user(f.page).count(), 1, 'desktop setup must not blank the message');
+  await f.page.evaluate(() => (window as typeof window & { finishAdoption(): void }).finishAdoption());
   await f.page.waitForFunction(() => document.querySelector('.thread-row[data-thread-id="fresh"]'));
   f.emit('message', { method: 'item/started', params: { threadId: 'fresh', turnId: 'fresh-turn', item: { id: 'engine-user', type: 'userMessage', content: [{ type: 'text', text: 'Show this immediately.' }] } } });
   await tick(f.page);

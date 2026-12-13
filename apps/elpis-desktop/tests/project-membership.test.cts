@@ -162,12 +162,16 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
 
     await row('alpha').locator('.thread-link').click();
     await page.getByRole('heading', { name: 'This conversation has no messages yet.', exact: true }).waitFor();
-    // Hold the desktop folder check across a paint. Typing is safe, sending is not.
-    await page.evaluate(() => {
-      window.elpisDesktop!.resolveFolder = folder => new Promise(resolve => {
-        Object.assign(window, { finishFolder: () => resolve(folder) });
+    const delayFolder = () => page.evaluate(() => {
+      window.elpisDesktop!.resolveFolder = folder => new Promise((resolve, reject) => {
+        Object.assign(window, { finishFolder: (ok: boolean) => ok ? resolve(folder) : reject(Error("Folder unavailable")) });
       });
     });
+    const finishFolder = (ok: boolean) => page.evaluate((ok: boolean) => {
+      delete window.elpisDesktop!.resolveFolder;
+      (window as typeof window & { finishFolder(ok: boolean): void }).finishFolder(ok);
+    }, ok);
+    await delayFolder();
     await page.getByRole('button', { name: 'Start new chat in Second project', exact: true }).click();
     assert.match(await page.getByRole('button', { name: 'Choose project', exact: true }).innerText(), /Second project/);
     assert.equal(await page.getByRole('heading', { name: 'This conversation has no messages yet.', exact: true }).count(), 0, 'switching projects must clear the previous conversation');
@@ -176,12 +180,15 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message Elpis');
     await page.keyboard.type('Early text');
     assert.equal(await message.inputValue(), 'Early text');
+    await message.press('Enter');
+    const pending = page.locator('.message.user').filter({ hasText: 'Early text' });
+    await pending.waitFor();
+    assert.equal(creates.length, 0);
+    await finishFolder(false);
+    await page.getByText(/Folder unavailable/).first().waitFor();
+    await pending.waitFor({ state: 'detached' });
+    assert.equal(creates.length, 0);
     assert.ok(await page.getByRole('button', { name: 'Send message', exact: true }).isDisabled());
-    await page.evaluate(() => {
-      delete window.elpisDesktop!.resolveFolder;
-      (window as typeof window & { finishFolder(): void }).finishFolder();
-    });
-    await page.getByRole('button', { name: 'Send message', exact: true, disabled: false }).waitFor();
     assert.equal(await message.inputValue(), 'Early text');
     await page.getByRole('button', { name: 'Start new chat in First project', exact: true }).click();
     assert.match(await page.getByRole('button', { name: 'Choose project', exact: true }).innerText(), /First project/);
@@ -194,9 +201,13 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     await row('created-1').waitFor(); assert.ok(creates[0]); assert.equal(creates[0].cwd, undefined);
     assert.equal(await first.locator('.thread-row').count(), 0, 'server default cwd must not assign a global new chat');
+    await delayFolder();
     await page.getByRole('button', { name: 'Start new chat in First project', exact: true }).click();
     await page.getByLabel('Message Elpis', { exact: true }).fill('Project fixture');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await page.locator('.message.user').filter({ hasText: 'Project fixture' }).waitFor();
+    assert.equal(creates.length, 1, 'the second request waits for the folder');
+    await finishFolder(true);
     await first.locator('.thread-row[data-thread-id="created-2"]').waitFor();
     assert.ok(creates[1]); assert.equal(creates[1].cwd, projects[0].cwd);
     await page.reload(); await first.locator('.thread-row[data-thread-id="created-2"]').waitFor();

@@ -140,7 +140,7 @@ export function WorkspaceComposerInput({
           : selected
             ? "Ask for a follow-up"
             : "Ask Elpis to build, fix or explain something";
-  const composerNotice = [projectState.projectError, fileNotice, imageBlocked ? TEXT_ONLY_NOTICE : "", !shellMode ? missingChoiceNotice : ""]
+  const composerNotice = [projectState.draftCheck?.error, fileNotice, imageBlocked ? TEXT_ONLY_NOTICE : "", !shellMode ? missingChoiceNotice : ""]
     .filter(Boolean)
     .join("\n");
   const { onComposerChange, onComposerPaste, onComposerKeyDown } = createComposerHandlers({
@@ -177,7 +177,7 @@ export function WorkspaceComposerInput({
       composerPlaceholder={composerPlaceholder}
       composerNotice={composerNotice}
       busy={busy}
-      projectChanging={projectChanging}
+      projectChanging={projectChanging && !projectState.draftCheck?.error}
       focusComposer={focusComposer}
     >
       <ComposerControls

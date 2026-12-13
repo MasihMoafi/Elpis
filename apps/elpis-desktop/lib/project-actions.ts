@@ -1,5 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { chooseProject, projectAt } from "@/components/project-picker";
+import { chooseProject, message, projectAt } from "@/components/project-picker";
 import { api, title, type Thread } from "@/lib/api";
 import {
   chatSelectionRoots,
@@ -190,7 +190,13 @@ export function createProjectActions({
   async function selectProject(next: Project | null) {
     const workflow = viewRef.current === "canvas";
     const revision = ++projectRequest.current;
-    const check = !workflow && next ? { id: next.id } : null;
+    async function confirmProject() {
+      if (next && window.elpisDesktop?.resolveFolder) await window.elpisDesktop.resolveFolder(next.cwd);
+      if (revision === projectRequest.current) await saveProjects(projects, next?.id ?? null);
+      if (revision === projectRequest.current) setWorkflowSelection(next?.id ?? null);
+    }
+    const ready = confirmProject();
+    const check = !workflow && next ? { id: next.id, ready } : null;
     setWorkflowChanging(workflow);
     if (!workflow) {
       setProjectId(next?.id ?? null);
@@ -199,13 +205,11 @@ export function createProjectActions({
       openNewChat(next ? `new-${next.id}` : "new");
     }
     try {
-      if (next && window.elpisDesktop?.resolveFolder) await window.elpisDesktop.resolveFolder(next.cwd);
-      if (revision === projectRequest.current) await saveProjects(projects, next?.id ?? null);
-      if (revision === projectRequest.current) setWorkflowSelection(next?.id ?? null);
+      await ready;
       if (check) setProjectCheck(current => current === check ? null : current);
     } catch (cause) {
       if (check) {
-        const error = `${errorText(cause)} Choose the project again to retry.`;
+        const error = `${message(cause).replace(/[.]$/, "")}. Choose the project again to retry.`;
         setProjectCheck(current => current === check ? { ...check, error } : current);
       } else if (revision === projectRequest.current) {
         if (workflow) throw cause;
