@@ -29,6 +29,7 @@ export function useConversationList(
     }
   }, []);
   // Reported routes are authoritative; remembered settings fill list rows that omit model metadata.
+  const savingEfforts = useRef(new Map<string, { value: string }>());
   const settingsOf = useRef<Record<string, Pick<Thread, "model" | "modelProvider" | "reasoningEffort">>>({});
   const remember = (thread: Thread) => {
     if (thread.model)
@@ -126,6 +127,7 @@ export function useConversationList(
   return {
     select,
     settingsOf,
+    savingEfforts,
     remember,
     threadsRef,
     statusRevisions,

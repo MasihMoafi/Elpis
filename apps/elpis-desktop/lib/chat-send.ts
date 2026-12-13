@@ -209,9 +209,10 @@ export function createChatSend({
         : effort || newPlan
           ? { ...(effort ? { effort } : {}), ...(newPlan ? { plan: true } : {}) }
           : undefined;
+      const requestedEffort = conversations.savingEfforts.current.get(thread.id)?.value ?? used?.effort;
       const turnOptions: FollowUpOptions = {
         ...(used?.model ? { model: used.model } : {}),
-        ...(used?.effort ? { effort: used.effort } : {}),
+        ...(requestedEffort ? { effort: requestedEffort } : {}),
         ...(used?.plan !== undefined ? { mode: used.plan ? "plan" : "default" } : {}),
       };
       if (

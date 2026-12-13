@@ -200,6 +200,7 @@ export function WorkspaceComposerInput({
         model={model}
         choiceId={choiceId}
         setModel={setModel}
+        catalogState={options.catalogState}
         setChoiceId={setChoiceId}
         setEffort={setEffort}
         newDraftKey={newDraftKey}

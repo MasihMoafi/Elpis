@@ -14,6 +14,7 @@ import { ATTACHMENT_LIMITS } from "@/lib/attachments";
 import type { createCommandActions } from "@/lib/command-actions";
 import type { createConversationSettings } from "@/lib/conversation-settings";
 import { insertTranscript } from "@/lib/dictation";
+import type { useConversationOptions } from "@/lib/use-conversation-options";
 import type { modelSelection } from "@/lib/model-selection";
 import { followUpTooltip, type useAppPreferences } from "@/lib/preferences";
 import type { usePromptKeys } from "@/lib/prompt-history";
@@ -43,6 +44,7 @@ type Props = {
   model: string;
   choiceId: string;
   setModel: React.Dispatch<React.SetStateAction<string>>;
+  catalogState: ReturnType<typeof useConversationOptions>["catalogState"];
   setChoiceId: React.Dispatch<React.SetStateAction<string>>;
   setEffort: React.Dispatch<React.SetStateAction<string>>;
   newDraftKey: React.RefObject<string>;
@@ -83,6 +85,7 @@ export function ComposerControls({
   model,
   choiceId,
   setModel,
+  catalogState,
   setChoiceId,
   setEffort,
   newDraftKey,
@@ -162,6 +165,7 @@ export function ComposerControls({
       <div className="composer-right">
         {!selected?.motherAgent && <ContextUsage {...(selected ? { threadId: selected.id } : {})} />}
         <ModelPicker
+          catalogState={catalogState}
           choices={modelChoices}
           models={models}
           model={selected ? turnModel : model}

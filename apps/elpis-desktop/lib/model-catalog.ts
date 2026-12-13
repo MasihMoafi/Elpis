@@ -5,8 +5,17 @@
 // the last list and tries again by itself, quietly (4 Nov, Masih: a "Models unavailable" banner
 // with a request id "doesn't even need to be shown to the user"); nothing here changes a chosen model.
 import { useEffect, useState } from "react";
-import type { Model } from "./api";
+import type { Model, ProviderChoice } from "./api";
 import { errorText } from "./error-text.mts";
+
+export type ProviderCatalogs = Record<string, {
+  version: string; data: Model[]; loaded: boolean; loading: boolean; error: string;
+}>;
+export const useProviderCatalogs = () => useState<ProviderCatalogs>({});
+export function catalogFor(catalogs: ProviderCatalogs, choice?: ProviderChoice | null) {
+  const cached = choice ? catalogs[choice.id] : undefined;
+  return cached?.version === (choice?.catalogVersion ?? "") ? cached : undefined;
+}
 
 type ListReader = (path: string) => Promise<{ data?: unknown }>;
 // Loaded lazily, so this store has no runtime imports and its test can read it directly.
