@@ -339,6 +339,11 @@ async function stopAppServer() {
   }
   if (ledgerProbe) {
     tmux('resize-window','-t','test','-x','160','-y','65');
+    const ledgerFrames=nativeLedger && process.argv.includes('--check-native-capture') ? process.env.EFFORT_FRAMES : undefined;
+    if(ledgerFrames) {
+      const term=spawn('xterm',['-class','LedgerReview','-geometry','160x65','-fa','DejaVu Sans Mono','-fs','10','-fg','#e5e5e5','-bg','#181818','-e','tmux','-S',socket,'attach-session','-t','test'],{stdio:'ignore'});term.unref();
+      await screenWhen(()=>!!tmux('list-clients','-F','#{client_name}').trim(),'visible-ledger-terminal');
+    }
     const toggleCount = async (count:number) => {
       // Toggle the actual source row with its mouse hit target.
       if (!capture().includes('Space/Enter')) key('M-c');
@@ -354,6 +359,15 @@ async function stopAppServer() {
         type(`\x1b[<0;${x};${y+1}M\x1b[<0;${x};${y+1}m`);
         last=await screenWhen(s=>s.split('\n').some(r=>r.includes('Project AGENTS.md') && r.includes(wasOn ? '[ ]' : '[x]')),'checkbox-after-click');
         console.log('Project rule selected:',!wasOn);
+        if(ledgerFrames) {
+          fs.mkdirSync(ledgerFrames,{recursive:true});
+          const target=path.join(ledgerFrames,wasOn?'ledger-excluded.png':'ledger-included.png');
+          if(!fs.existsSync(target)){
+            await pause(120);
+            const win=execFileSync('xdotool',['search','--onlyvisible','--class','LedgerReview'],{encoding:'utf8'}).trim().split('\n')[0];assert(win);
+            execFileSync('import',['-window',win,target]);
+          }
+        }
       }
       key('M-c');await pause(150);
       if(nativeLedger && process.argv.includes('--check-native-capture')) {

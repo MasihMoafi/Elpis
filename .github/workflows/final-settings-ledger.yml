@@ -52,7 +52,7 @@ jobs:
           done
           node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --ledger-roundtrip
           node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --ledger-roundtrip --active-ledger
-          node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --ledger-roundtrip --native-ledger --check-native-capture
+          xvfb-run -a -s '-screen 0 1700x1440x24' node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --ledger-roundtrip --native-ledger --check-native-capture
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
