@@ -34,6 +34,10 @@ jobs:
           npm ci --prefix ../../tools/elpis-claude --omit=dev --ignore-scripts --no-audit --no-fund
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/electron/install.js
+          node node_modules/electron/install.js
+          electron=$(node -p 'require("./node_modules/electron/package.json").version')
+          gyp="$(npm root -g)/npm/node_modules/node-gyp/bin/node-gyp.js"
+          (cd node_modules/node-pty && node "$gyp" rebuild --target="$electron" --dist-url=https://electronjs.org/headers --arch=x64)
           node bridge/build-resources.mts
           npm run -s build
           node desktop/package.mts --source . --destination "$RUNNER_TEMP/app" --link-runtime --electron-dist node_modules/electron/dist --ws-directory node_modules/ws
