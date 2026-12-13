@@ -18,7 +18,6 @@ type Inputs = {
   hiddenPages: string[];
   desktop: boolean;
   hasTerminal: boolean;
-  projectChanging: boolean;
   show: ReturnType<typeof createWorkspaceVisibility>["show"];
 };
 
@@ -32,7 +31,6 @@ export function createWorkspaceCommandMenu({
   hiddenPages,
   desktop,
   hasTerminal,
-  projectChanging,
   show,
 }: Inputs) {
   const { selected } = session,
@@ -50,7 +48,6 @@ export function createWorkspaceCommandMenu({
     ...(selected ? ["rename", "pin"] : []),
     ...(selected || marked.length ? ["archive"] : []),
   ]
-    .filter(id => id !== "new-chat" || !projectChanging)
     .map(id => {
       const shortcut = shortcuts.find(item => item.id === id)!;
       return {

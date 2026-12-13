@@ -123,7 +123,6 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     loadingChildren,
     session,
     dialogs,
-    projectChanging,
     show,
     forward,
   } = previous;
@@ -388,7 +387,6 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     hiddenPages,
     desktop,
     hasTerminal,
-    projectChanging,
     show,
   });
   forward.nativeParents = nativeParents;
