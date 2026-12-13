@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 60eefd189d2cb9e3020c7c076faf77610e4993a9
+          ref: 5d047cc33c61560f48221bccec7a55eb8d15622b
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: {node-version: '24'}
@@ -21,12 +21,12 @@ jobs:
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
           sudo apt-get install -y --no-install-recommends tmux xvfb xauth xterm xdotool imagemagick fonts-dejavu-core
           npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
-          gh run download 49111894488 -n candidate -D "$RUNNER_TEMP/engine"
+          gh run download 49114295847 -n candidate -D "$RUNNER_TEMP/engine"
           terminal="$RUNNER_TEMP/engine/codex"
           chmod +x "$terminal"
           sha256sum "$terminal"
           failed=0
-          for action in --provider-case=switch --provider-case=reject --credit-errors; do
+          for action in --provider-case=switch --provider-case=reject --credit-errors --math --documents; do
             EFFORT_FRAMES="$RUNNER_TEMP/screens/$action" xvfb-run -a node scripts/terminal-input.test.cts "$terminal" "$action" || failed=1
           done
           EFFORT_FRAMES="$RUNNER_TEMP/screens/resume" xvfb-run -a node scripts/terminal-input.test.cts "$terminal" --fullscreen --effort-case=menu --resume-astra || failed=1
