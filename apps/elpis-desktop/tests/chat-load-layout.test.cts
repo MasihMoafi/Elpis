@@ -89,6 +89,28 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: path.join(process.env.ELPIS_CHAT_LOAD_SHOTS, name) });
 }
 
+test('a fresh chat stays visible while its first agent list is pending', async () => {
+  const fresh = gate();
+  const lists = routes({ fresh });
+  const f = await fixture({ width: 1450, height: 820, routes: {
+    '/api/threads': (body, url) => body ? { thread: root('fresh', 'Fresh') } : lists['/api/threads'](body, url),
+    '/api/threads/fresh/turns': () => ({ turn: { id: 'first' } }),
+  } });
+  try {
+    await f.composer.fill('Keep this first message visible');
+    await f.composer.press('Enter');
+    await requested(fresh);
+    const visible = (el: Element) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    const prompt = f.page.locator('.message.user').filter({ hasText: 'Keep this first message visible' });
+    assert.ok(await prompt.evaluate(visible), 'the user message must be painted');
+    assert.ok(await f.composer.evaluate(visible), 'the follow-up box must stay visible');
+    await f.composer.fill('Follow-up while loading');
+    fresh.release();
+    await f.page.waitForFunction(() => document.querySelector('textarea')?.value === 'Follow-up while loading');
+    assert.deepEqual(f.errors, []);
+  } finally { fresh.release(); await f.close(); }
+});
+
 test('explicit panel toggle resizes, empty teams do not reserve space, and stale team replies do not affect another chat', async () => {
   const b = gate();
   const f = await fixture({ staticDir: process.env.ELPIS_RENDERER_OUT, width: 1450, height: 820, colorScheme: 'dark', threads: roots, routes: routes({ 'chat-b': b }), storage });
