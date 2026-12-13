@@ -17,7 +17,7 @@ export function ExcalidrawDiagram({ source }: { source: string }) {
       </p>
     );
   return (
-    <ReplyableImage src={src} name="Diagram">
+    <ReplyableImage src={src} name="Diagram" diagram>
       <img src={src} alt="Diagram" loading="lazy" />
     </ReplyableImage>
   );

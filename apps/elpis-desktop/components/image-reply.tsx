@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
-import { Reply } from "lucide-react";
+import { Box, Reply } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export type ReplyImage = { src: string; name: string };
@@ -58,13 +58,15 @@ export function ReplyableImage({
   name,
   children,
   compact = false,
-}: ReplyImage & { children: ReactNode; compact?: boolean }) {
+  diagram = false,
+}: ReplyImage & { children: ReactNode; compact?: boolean; diagram?: boolean }) {
   const { onReply: reply, reference } = useContext(ImageReply);
   const root = useRef<HTMLSpanElement>(null);
-  const enabled = Boolean(reply);
+  const framed = Boolean(reference) && !compact && !diagram;
+  const enabled = framed || Boolean(reply);
   useEffect(() => {
     const wrapper = root.current;
-    const image = wrapper?.querySelector<HTMLImageElement>(":scope > img");
+    const image = wrapper?.querySelector<HTMLImageElement>("img");
     if (!enabled || !wrapper || !image || image.classList.contains("activity-thumb")) return;
     let observer: ResizeObserver | undefined;
     let restore: (() => void) | undefined;
@@ -109,7 +111,15 @@ export function ReplyableImage({
       restore?.();
     };
   }, [src, enabled]);
-  if (!reply) return children;
+  const picture = framed ? (
+    <span className="chat-image-frame">
+      {children}
+      <span className="chat-image-crest" aria-hidden="true">
+        <Box size={18} strokeWidth={1.4} />
+      </span>
+    </span>
+  ) : children;
+  if (!reply) return framed ? <span ref={root}>{picture}</span> : children;
   return (
     <span
       ref={root}
@@ -118,7 +128,7 @@ export function ReplyableImage({
       className={compact ? "group relative inline-flex shrink-0" : "inline-flex max-w-full flex-col items-start gap-1"}
       onClick={event => event.stopPropagation()}
     >
-      {children}
+      {picture}
       <Button
         type="button"
         variant={compact ? "secondary" : "ghost"}
