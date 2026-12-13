@@ -27,6 +27,7 @@ const queueCodeModeDelivery = process.argv.includes('--queue-code-mode-delivery'
 const queueEmptyEnter = process.argv.includes('--queue-empty-enter');
 const nativeCodeMode = queueCodeModeDelivery || queueEmptyEnter;
 const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaudeDelivery;
+const toolHistory = process.argv.includes('--tool-history');
 const historyTrial = process.argv.includes('--history-footprint');
 const trialArenas = process.argv.includes('--two-arenas');
 const pickerTrial = process.argv.includes('--known-picker');
@@ -274,9 +275,16 @@ async function stopAppServer() {
       console.log(JSON.stringify({footprint:label,twoArenas:trialArenas,clientPrivateMiB:byPid(client),enginePrivateMiB:byPid(appServer.pid)}));
     }
     await pause(500); measure('blank');
+    if (toolHistory) {
+      // Only a generated file in the disposable worker's project. The tool response to the
+      // provider is capped, as it is in ordinary use.
+      fs.writeFileSync(path.join(cwd,'sample.txt'),Array.from({length:8000},(_,i)=>
+        String(i).padStart(6,'0')+' '+('sample-output '.repeat(9))).join('\n'));
+    }
     for(let i=0;i<5;i++){
       const tag='END_SAMPLE_'+i;
       const body=Array.from({length:350},(_,j)=>'Line '+j+' of section '+i+': an ordinary sentence with a **highlight** and `symbol`.').join('\n')+'\n\n'+tag;
+      if(toolHistory) provider.actions.push(call('sample_'+i,'exec_command',{cmd:'cat sample.txt',max_output_tokens:2000}));
       provider.actions.push(message(body));
       type('Show sample '+i); await pause(150); key('Enter');
       await screenWhen(x=>x.includes(tag) && !x.includes('esc to interrupt'),'reply-'+i);
@@ -286,7 +294,7 @@ async function stopAppServer() {
     key('Escape'); await pause(300);
     type('unsent note'); await screenWhen(x=>x.includes('unsent note'),'editable-with-history');
     await pause(1000); measure('back-to-draft');
-    assert.equal(provider.requests.length,5);
+    assert.equal(provider.requests.length,toolHistory?10:5);
     pass('remote footprint across an empty chat, 1750 lines of replies, scrolling and returning to a draft');
     return;
   }

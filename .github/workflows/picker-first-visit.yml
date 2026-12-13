@@ -1,7 +1,7 @@
-name: Interactive terminal footprint
+name: Tool output terminal footprint
 on:
   push:
-    branches: [check/terminal-interactive-footprint]
+    branches: [check/terminal-tool-output-footprint]
 permissions:
   contents: read
   actions: read
@@ -50,10 +50,10 @@ jobs:
         env:
           MODE: ${{ matrix.mode }}
         run: |
-          for flags in default bounded bounded default; do
+          for flags in default default; do
             args=()
             if test "$flags" = bounded; then args+=(--two-arenas); fi
-            node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --history-footprint "${args[@]}"
+            node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --history-footprint --tool-history "${args[@]}"
           done
       - name: Last screen on failure
         if: failure()
