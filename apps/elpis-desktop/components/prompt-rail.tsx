@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
-import { Bookmark } from "lucide-react";
+import { ArrowDown, Bookmark } from "lucide-react";
 import { api, type Entry } from "@/lib/api";
 import { appStorage } from "@/lib/projects";
 import { messageDomId } from "@/lib/message-reply";
@@ -31,7 +31,7 @@ export function PromptRail({
   threadId,
   entries,
   shownOnly = false,
-  showLatest,
+  onBottom,
   onLoadEarlier,
   onNavigate,
 }: {
@@ -39,7 +39,7 @@ export function PromptRail({
   /** The Elpis chat keeps only its recent requests on screen; its rail lists those and grows with "Load more messages"
    * (F2, 14 Nov: 37 marks for 10 requests shown). The bridge's index then only supplies the previews' replies. */
   shownOnly?: boolean;
-  showLatest: boolean;
+  onBottom: (() => void) | undefined;
   /** Called before a jump, so the transcript stops following the newest message. */
   onNavigate: () => void;
   threadId: string | null;
@@ -79,13 +79,21 @@ export function PromptRail({
     setCurrent(target.turnId);
     return true;
   };
+  const lastUser = entries.findLast(entry => entry.item.type === "userMessage");
+  const latestId = lastUser && messageDomId(entryKey(lastUser));
+  const [jump, setJump] = useState<"bottom" | "prompt" | null>(null);
   const place = () => {
     const root = scroller.current,
       list = loadedOrder.current;
-    if (!root || !list.length) return;
-    const top = root.getBoundingClientRect().top,
-      bottom = root.scrollHeight - root.scrollTop - root.clientHeight < 4;
-    if (bottom) {
+    if (!root) return;
+    const gap = root.scrollHeight - root.scrollTop - root.clientHeight;
+    const message = latestId && document.getElementById(latestId);
+    const top = root.getBoundingClientRect().top;
+    if (gap > root.clientHeight / 3) setJump("bottom");
+    else if (message && root.contains(message) && message.getBoundingClientRect().bottom <= top) setJump("prompt");
+    else setJump(null);
+    if (!list.length) return;
+    if (gap < 4) {
       setCurrent(list.at(-1) ?? null);
       return;
     }
@@ -150,7 +158,6 @@ export function PromptRail({
     setHovered({ turnId, top: (rect.top + rect.bottom) / 2 - rail.current.getBoundingClientRect().top });
   };
 
-  const lastUser = entries.filter(entry => entry.item.type === "userMessage").at(-1);
   const revision = (lastUser?.turnId ?? "") + ":" + (lastUser?.clientPending ? "pending" : "saved");
   useEffect(() => {
     elements.current.clear();
@@ -271,12 +278,16 @@ export function PromptRail({
       cancelAnimationFrame(frame.current);
       frame.current = requestAnimationFrame(place);
     };
+    const observer = new ResizeObserver(place);
+    observer.observe(root);
+    if (root.firstElementChild) observer.observe(root.firstElementChild);
     root.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      observer.disconnect();
       root.removeEventListener("scroll", onScroll);
       cancelAnimationFrame(frame.current);
     };
-  }, [scroller]);
+  }, [scroller, threadId, latestId]);
   useEffect(() => {
     marks.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
   }, [current, indexed]);
@@ -348,7 +359,12 @@ export function PromptRail({
   const activeIndex = hovered ? prompts.findIndex(prompt => prompt.turnId === hovered.turnId) : -1;
   // As in the ChatGPT app, the rail appears from four prompts (specs/chatgpt-chat-style.md; Masih, 29 Oct: "When there is
   // only one message we don't want this bar.").
-  const latestButton = showLatest && lastUser && threadId ? (
+  const latestButton = !onBottom ? null : jump === "bottom" ? (
+    <Button variant="outline" size="icon-lg" className="scroll-to-bottom"
+      aria-label="Scroll to bottom" title="Scroll to bottom" onClick={onBottom}>
+      <ArrowDown size={16} />
+    </Button>
+  ) : jump === "prompt" && lastUser && threadId ? (
     <Button type="button" variant="outline" size="sm" className="jump-to-my-message"
       onClick={() => setTarget({ threadId, turnId: lastUser.turnId, itemId: lastUser.item.id })}>
       My last message
