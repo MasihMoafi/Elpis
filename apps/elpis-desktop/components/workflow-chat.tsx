@@ -33,7 +33,8 @@ export type RecordedTask = {
   writeScopes?: string[];
   acceptanceCriteria?: string[];
   failureReason?: string | null;
-  result?: { summary?: string; candidateCommit?: string; reviewedCommit?: string; file?: string } | string | null;
+  evidence?: string[];
+  result?: { summary?: string; checks?: string[]; candidateCommit?: string; reviewedCommit?: string; file?: string } | string | null;
   progress?: { kind?: string; text?: string; title?: string; status?: string; at?: number }[];
   routing?: {
     requested?: { model?: string; provider?: string };

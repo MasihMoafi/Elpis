@@ -8,8 +8,12 @@ const stopped = (task: RecordedTask) => ["failed", "blocked", "cancelled", "stop
 function checkEvidence(task: RecordedTask) {
   if (task.kind !== "verify" || !passed(task) || !owner(task)) return "";
   const result = task.result;
+  if (typeof result === "object" && Array.isArray(result?.checks) && result.checks.length &&
+      Array.isArray(task.evidence) && task.evidence.length &&
+      [...result.checks, ...task.evidence].every(line => typeof line === "string" && line.trim()))
+    return [...result.checks, ...task.evidence].join("\n");
   const raw = typeof result === "string" ? result : result?.summary;
-  if (!raw?.trim()) return "";
+  if (typeof raw !== "string" || !raw.trim()) return "";
   try {
     const verdict = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, ""));
     return verdict?.passed === true && typeof verdict.summary === "string" ? verdict.summary.trim() : "";
@@ -34,11 +38,15 @@ export function checkpoints(run: RecordedWorkflow) {
     ordered.push(task);
   }
   tasks.forEach(visit);
+  const verifiers = new Map<string, RecordedTask[]>();
+  for (const check of tasks) if (check.kind === "verify") {
+    for (const id of check.dependsOn ?? []) verifiers.set(id, [...(verifiers.get(id) ?? []), check]);
+  }
   const blocked = new Set<string>();
   const verified = new Set<string>();
   return ordered.map(task => {
     const needs = task.dependsOn ?? [];
-    const checks = task.kind === "verify" ? [task] : tasks.filter(t => t.kind === "verify" && t.dependsOn?.includes(task.id));
+    const checks = task.kind === "verify" ? [task] : verifiers.get(task.id) ?? [];
     const criteria = (task.acceptanceCriteria ?? []).filter(value => value.trim());
     const waiting = needs.filter(id => !byId.has(id) || !passed(byId.get(id)!));
     const failed = checks.find(stopped);
@@ -47,10 +55,16 @@ export function checkpoints(run: RecordedWorkflow) {
         stopped(task) ? task.status : failed ? "Verification failed" :
           needs.some(id => !byId.has(id) || blocked.has(id)) ? "Blocked by a prerequisite" : "");
     if (reason) blocked.add(task.id);
-    const evidence = checks.map(check => ({ agent: owner(check), summary: checkEvidence(check) }));
+    const evidence = checks.map(check => {
+      const valid = !check.failureReason && check.acceptanceCriteria?.some(value => value.trim()) &&
+        !!check.dependsOn?.length && check.dependsOn.every(id => {
+        const input = byId.get(id);
+        return input && passed(input) && owner(input) && owner(input) !== owner(check) && !blocked.has(id);
+      });
+      return { agent: owner(check), summary: valid ? checkEvidence(check) : "" };
+    });
     const done = !reason && passed(task) && owner(task) && criteria.length && !waiting.length &&
       checks.length && evidence.every(proof => proof.summary) &&
-      (task.kind === "verify" || checks.every(check => owner(check) !== owner(task))) &&
       needs.every(id => verified.has(id) || (task.kind === "verify" && passed(byId.get(id)!)));
     if (done) verified.add(task.id);
     const state = reason ? "Blocked" : waiting.length ? "Waiting" : done ? "Verified" :

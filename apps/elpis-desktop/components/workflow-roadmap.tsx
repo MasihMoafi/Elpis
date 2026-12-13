@@ -23,7 +23,6 @@ type Props = {
   board: (run?: RecordedWorkflow) => void;
 };
 const folderName = (root: string) => root.split("/").filter(Boolean).at(-1) || root;
-const stepsOf = (run: RecordedWorkflow) => checkpoints(run).map(step => ({ ...step, run }));
 
 export function WorkflowRoadmap({ catalog, threads, projects, membership, project, choose, open, board }: Props) {
   const { messages, earlier, error } = useExchanges();
@@ -34,9 +33,17 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
     return () => clearInterval(timer);
   }, [refresh]);
   const byId = useMemo(() => new Map(threads.map(t => [t.id, t])), [threads]);
+  const labels = new Map<string, string>();
+  for (const run of runs) {
+    labels.set(run.rootThreadId, identities[run.id]?.name || run.name || "Coordinator");
+    for (const task of run.tasks ?? []) {
+      const id = owner(task);
+      if (id) labels.set(id, task.title || task.id);
+    }
+  }
   const name = (id: string) => {
     const thread = byId.get(id);
-    return thread?.agentNickname || thread?.name || thread?.workflowTaskTitle || thread?.preview?.slice(0, 60) || "Chat " + id.slice(-8);
+    return thread?.agentNickname || thread?.name || thread?.workflowTaskTitle || labels.get(id) || thread?.preview?.slice(0, 60) || "Chat " + id.slice(-8);
   };
   const rootFor = (id: string) => projects.find(p => p.id === membership[id])?.cwd || byId.get(id)?.cwd;
   const rootOf = (run: RecordedWorkflow) => run.projectCwd || rootFor(run.rootThreadId);
@@ -50,7 +57,8 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
     ...(run.tasks ?? []).map(owner)]));
   const included = (id: string) => members.has(id) || inProject(rootFor(id));
   const links = connections(selected, messages.filter(m => included(m.from) || included(m.to)));
-  const steps = selected.flatMap(stepsOf);
+  const groups = selected.map(run => ({ run, milestones: checkpoints(run) }));
+  const steps = groups.flatMap(group => group.milestones);
   const count = (state: string) => steps.filter(step => step.state === state).length;
   const next = steps.find(s => s.state === "In progress") ?? steps.find(s => s.state === "Blocked") ?? steps.find(s => s.state !== "Verified");
   return <section className="workflow-roadmap" aria-label="Project roadmap">
@@ -66,20 +74,20 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
         <span><strong>{count("Verified")} / {steps.length}</strong> verified</span>
         <span>{count("In progress")} in progress</span>
         <span>{count("Blocked")} blocked</span>
-        <span>{count("Needs evidence")} need evidence</span>
+        <span>{count("Needs evidence")} {count("Needs evidence") === 1 ? "needs" : "need"} evidence</span>
       </div>
       {next && <p className="roadmap-next"><strong>Next checkpoint</strong> {next.task.title || next.task.id} · {next.next}</p>}
       <div className="roadmap-columns">
         <section aria-label="Milestones">
           <h2>Milestones</h2>
           {!steps.length && <p className="text-muted-foreground">No milestones yet. Plan the steps, owners and acceptance checks on the Board.</p>}
-          {selected.map(run => <article key={run.id}>
+          {groups.map(({ run, milestones }) => <article key={run.id}>
             <div className="flex items-center justify-between gap-2">
               <h3>{identities[run.id]?.name || run.name || name(run.rootThreadId)}</h3>
               <Button size="sm" variant="ghost" onClick={() => board(run)}>Inspect run</Button>
             </div>
             <ol>
-              {steps.filter(s => s.run === run).map(({ task, state, criteria, evidence, next: action }) => {
+              {milestones.map(({ task, state, criteria, evidence, next: action }) => {
                 const agent = owner(task);
                 const Icon = state === "Verified" ? CheckCircle2 : state === "Blocked" ? CircleAlert : state === "In progress" ? CircleDot : Circle;
                 const current = task.progress?.at(-1);
@@ -102,7 +110,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
                       {result?.file && <p>Report <code>{result.file}</code></p>}
                       {!evidence.some(proof => proof.summary) && <p>No passing check recorded.</p>}
                       {evidence.map((proof, index) => proof.summary && proof.agent && <div key={index}>
-                        <p>{proof.summary}</p>
+                        <p className="whitespace-pre-wrap">{proof.summary}</p>
                         <Button size="sm" variant="outline" onClick={() => open(proof.agent!)}>Open check by {name(proof.agent)}</Button>
                       </div>)}
                     </Disclosure>

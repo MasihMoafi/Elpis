@@ -1,6 +1,8 @@
 "use client";
 
 import { Background, BackgroundVariant, Controls, MarkerType, ReactFlow, useNodesState, type Edge, type Node, type Viewport } from "@xyflow/react";
+import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from "@xyflow/react";
+import { MessageSquare } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Switch } from "@/components/ui/switch";
 import { EDGE_TYPES } from "@/components/agents-canvas/edges";
@@ -12,6 +14,21 @@ import { connections } from "@/lib/roadmap";
 import type { WorkflowRun } from "@/lib/workflow-identity";
 import { SessionNode } from "./session-node";
 
+function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) {
+  const [path, x, y] = getSmoothStepPath(ends);
+  const inspect = data?.inspect;
+  return <>
+    <BaseEdge id={id} path={path} {...(style ? { style } : {})} {...(markerEnd ? { markerEnd } : {})} />
+    <EdgeLabelRenderer>
+      <Button variant="outline" size="sm" className="nodrag nopan pointer-events-auto absolute"
+        style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
+        aria-label={String(data?.description)} onClick={() => { if (typeof inspect === "function") inspect(); }}>
+        <MessageSquare size={16} />{label}
+      </Button>
+    </EdgeLabelRenderer>
+  </>;
+}
+const MAP_EDGES = { ...EDGE_TYPES, message: MessageEdge };
 const NODE_TYPES = { session: SessionNode };
 /** The map opens zoomed out, to show more of his sessions at once, and zooms out far enough to see them all
  * (11 Nov, Masih: "I like the map to be more zoomed-out, to have that option"); the controls zoom in, out and to fit. */
@@ -73,10 +90,12 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
           ? link.messages.length + " · " + new Date(first.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
           : "Depends on";
         const color = first ? "var(--primary)" : "var(--muted-foreground)";
-        extra.push({ id: link.kind + source + target, source, target, type: "smoothstep", label,
+        extra.push({ id: link.kind + source + target, source, target, type: first ? "message" : "smoothstep", label,
           ariaLabel: first ? "Messages from " + link.from + " to " + link.to : "Task dependency",
           style: { stroke: color, strokeDasharray: first ? undefined : "5 4" },
-          markerEnd: { type: MarkerType.ArrowClosed, color }, data: first ? { from: link.from, to: link.to } : {} });
+          markerEnd: { type: MarkerType.ArrowClosed, color },
+          data: first ? { from: link.from, to: link.to, inspect: () => setPair([link.from, link.to]),
+            description: "Inspect messages from " + (people.get(link.from)?.name || link.from) + " to " + (people.get(link.to)?.name || link.to) } : {} });
       }
       const layout = { nodes: value.nodes, edges: [...value.edges, ...extra] };
       // A reading that says the same as the one on screen changes nothing.
@@ -109,10 +128,10 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
   const exchange = pair ? messages.filter(m => (m.from === pair[0] && m.to === pair[1]) || (m.from === pair[1] && m.to === pair[0])) : [];
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Sessions map">
-      <div className="flex items-center gap-2 border-b border-border px-4 py-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <Switch aria-label="Show all chats" checked={showAll} onCheckedChange={onShowAll} />
         <span>Show all chats</span>
-        {messages.length > 0 && <span className="text-sm text-muted-foreground">Message count · time · Dashed lines show dependencies</span>}
+        {messages.length > 0 && <span className="text-sm text-muted-foreground">Messages show count and time · Dashed arrows show dependencies</span>}
         {earlier}
         {historyError && <span role="alert">{historyError}</span>}
       </div>
@@ -126,7 +145,7 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
               <Button variant="outline" size="sm" onClick={() => setPair(undefined)}>Close exchange</Button>
               <ExchangeDetails messages={exchange} name={name} open={onOpenChat} />
             </section>}
-            <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES}
+            <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={MAP_EDGES}
               // The map keeps what it measures of its cards, and nothing else: a card is not moved or selected.
               onNodesChange={changes => onNodesChange(changes.filter(change => change.type === "dimensions"))}
               defaultViewport={viewport.current ?? { x: 48, y: 48, zoom: OPEN_ZOOM }}

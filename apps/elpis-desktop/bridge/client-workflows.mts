@@ -4,6 +4,8 @@ import { BridgeError, object, text, threadId } from "./validate.mts";
 import { MOTHER_MODEL, WORKFLOW_PRESETS, workflowPreset } from "./workflow-presets.mts";
 import { agentOutput } from "./agent-output.mts";
 import path from "node:path";
+import { existsSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { workflowRoute } from "./workflow-models.mts";
 
 import { internal_current, internal_effort } from "./client-rewind.mts";
@@ -29,6 +31,25 @@ export type FinishedWorkflow = {
   } | null;
 };
 
+// The native list includes dependency IDs and evidence, but its acceptance criteria live in the per-profile graph store.
+function nativeCriteria(home: string, graph: string) {
+  const criteria = new Map<string, string[]>();
+  const file = path.join(home, "work_graphs_1.sqlite");
+  if (!existsSync(file)) return criteria;
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    const query = db.prepare("SELECT task_id, acceptance_criteria_json FROM work_graph_tasks WHERE graph_id=?");
+    for (const row of query.iterate(graph)) {
+      const values: unknown = JSON.parse(String(row.acceptance_criteria_json));
+      if (Array.isArray(values) && values.every(value => typeof value === "string")) criteria.set(String(row.task_id), values);
+    }
+  } catch {
+    // Older engines may have no graph store. Unavailable criteria cannot establish verification.
+  } finally { db?.close(); }
+  return criteria;
+}
+
 async function internal_workflowRecords(this: DesktopClient, clientState: ClientState) {
   const saved = await clientState.workflowRuns.list();
   const threads = (await this.listThreads({ limit: 100, includeAgentRuns: true })).data ?? [];
@@ -44,7 +65,13 @@ async function internal_workflowRecords(this: DesktopClient, clientState: Client
   const native = [];
   for (const rootThreadId of roots) {
     const listed = await internal_rpc(this, clientState, "workGraph/list", { rootThreadId });
-    native.push(...(listed.data ?? []).map(record => ({ ...record, rootThreadId, chatHosted: true })));
+    for (const record of listed.data ?? []) {
+      const criteria = nativeCriteria(clientState.profileHome, record.id);
+      const tasks = record.tasks.map(task => ({
+        ...task, dependsOn: task.dependencies, acceptanceCriteria: criteria.get(task.id) ?? [],
+      }));
+      native.push({ ...record, tasks, rootThreadId, chatHosted: true });
+    }
   }
   const byId = new Map([...native, ...saved].map(record => [record.id, record]));
   return [...byId.values()].sort((a, b) => (b.startedAt ?? b.createdAt ?? 0) - (a.startedAt ?? a.createdAt ?? 0));

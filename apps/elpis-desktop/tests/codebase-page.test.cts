@@ -182,9 +182,9 @@ const { captureReview } = require('./controls.cts');
 
 for (const colorScheme of ['light', 'dark']) test(`Codebase opens the live project roadmap and separates checks from messages (${colorScheme})`, async () => {
   const criteria = ['Resume a session without losing its unsent message'];
-  const run = { id: 'release-7', name: 'Release rehearsal', rootThreadId: 'chat-a', projectCwd: '/work/demo', status: 'running',
+  const run = { id: 'release-7', name: 'Release rehearsal', rootThreadId: 'lead', projectCwd: '/work/demo', status: 'running',
     tasks: [
-      { id: 'release', title: 'Release candidate', dependsOn: ['test'], assignedThreadId: 'chat-a', status: 'blocked',
+      { id: 'release', title: 'Release candidate', dependsOn: ['test'], assignedThreadId: 'release-owner', status: 'blocked',
         failureReason: 'Waiting for release sign-off', acceptanceCriteria: ['Review the signed build'] },
       { id: 'patch', title: 'Restore drafts', assignedThreadId: 'chat-b', status: 'succeeded', acceptanceCriteria: criteria },
       { id: 'test', title: 'Check the resumed session', assignedThreadId: 'chat-c', kind: 'verify', status: 'succeeded',

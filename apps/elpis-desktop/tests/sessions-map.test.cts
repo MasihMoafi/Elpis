@@ -143,7 +143,7 @@ test('a recorded exchange between two independent chats opens from its directed 
     await edge.waitFor({ state: 'attached' });
     assert.equal(await page.locator('.react-flow__node').count(), 2);
     await captureReview(page, 'message-graph');
-    await edge.locator('.react-flow__edge-interaction').click();
+    await page.getByRole('button', { name: 'Inspect messages from Write the docs to Fix the parser' }).click();
     const panel = page.getByRole('region', { name: 'Message exchange' });
     await panel.getByText('Check the release gate.').waitFor();
     await panel.getByText('Recorded in recipient chat').waitFor();

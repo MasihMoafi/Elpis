@@ -107,6 +107,7 @@ export class DesktopClient extends EventEmitter {
     const workflowHistory = createWorkflowHistory(path.join(profileHome, "desktop-workflow-history.json"));
     const transport = socket as ClientSocket;
     this.#state = new ClientState({
+      profileHome,
       socket: transport,
       openSocket,
       browserConfig,
