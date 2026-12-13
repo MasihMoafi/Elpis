@@ -47,7 +47,7 @@ jobs:
         run: xvfb-run -a node - after < "$RUNNER_TEMP/instant.cts"
       - name: Journeys
         if: always()
-        run: node --test --test-concurrency=2 tests/chat-load-layout.test.cts tests/project-membership.test.cts tests/brand-style-scope.test.cts tests/tabs.test.cts tests/sidebar.test.cts tests/chat-folder.test.cts tests/quick-entry.test.cts tests/desktop-small-fixes.test.cts
+        run: node --test --test-concurrency=2 tests/chat-load-layout.test.cts tests/project-membership.test.cts tests/brand-style-scope.test.cts tests/tabs.test.cts tests/sidebar.test.cts tests/chat-folder.test.cts tests/send-feedback-ui.test.cts tests/codebase-page.test.cts tests/quick-entry.test.cts tests/desktop-small-fixes.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
