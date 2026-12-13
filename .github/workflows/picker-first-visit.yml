@@ -1,7 +1,7 @@
-name: Model picker interaction
+name: Model picker visual review
 on:
   push:
-    branches: [check/picker-first-visit]
+    branches: [check/picker-visual-review]
 permissions:
   contents: read
   actions: read
@@ -28,7 +28,7 @@ jobs:
           node-version: '24'
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends tmux
+          sudo apt-get install -y --no-install-recommends tmux xvfb xauth xterm xdotool imagemagick fonts-dejavu-core
           npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
       - name: Fetch and verify the exact remote runtime
         env:
@@ -52,7 +52,18 @@ jobs:
       - name: Click the visible rows with the catalog reply held back
         env:
           MODE: ${{ matrix.mode }}
-        run: node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --known-picker $MODE
+        run: |
+          export PICKER_FRAMES="$RUNNER_TEMP/frames"
+          xvfb-run -a -s '-screen 0 1700x960x24' node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --known-picker $MODE
+          if test -z "$MODE"; then
+            xvfb-run -a -s '-screen 0 1700x960x24' node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --known-picker --refresh-error
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: frames-${{ matrix.run }}
+          path: ${{ runner.temp }}/frames/*.png
+          if-no-files-found: warn
       - name: Rendered terminal screens
         if: always()
         run: |

@@ -28,9 +28,12 @@ const queueEmptyEnter = process.argv.includes('--queue-empty-enter');
 const nativeCodeMode = queueCodeModeDelivery || queueEmptyEnter;
 const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaudeDelivery;
 const pickerTrial = process.argv.includes('--known-picker');
+const pickerFrames = process.env.PICKER_FRAMES;
+const pickerFailure = process.argv.includes('--refresh-error');
+const pickerWidth = pickerFailure ? 80 : 120;
 const baselinePicker = process.argv.includes('--expect-loading');
 let holdCatalog = false;
-let releaseCatalog: (() => void) | undefined;
+let releaseCatalog: ((fail?: boolean) => void) | undefined;
 const delayedRecall = process.argv.includes('--queue-delayed-recall');
 const useBridge = process.argv.includes('--bridge') || queueClaude;
 const useLauncher = process.argv.includes('--launcher');
@@ -231,7 +234,8 @@ async function stopAppServer() {
             displayName: 'Picker fixture model', hidden: false, isDefault: false,
             supportedReasoningEfforts: [{reasoningEffort:'low', description:'Low'}, {reasoningEffort:'high',description:'High'}],
             defaultReasoningEffort: 'low' });
-          const reply = () => { if (downstream.readyState === WebSocket.OPEN) downstream.send(JSON.stringify(wire)); };
+          const reply = (fail = false) => { if (downstream.readyState === WebSocket.OPEN) downstream.send(JSON.stringify(fail
+            ? {id:wire.id,error:{code:-32603,message:'Fixture is offline'}} : wire)); };
           if (holdCatalog) releaseCatalog = reply; else reply();
           return;
         }
@@ -252,7 +256,19 @@ async function stopAppServer() {
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
   if (pickerTrial) {
-    tmux('resize-window', '-t', 'test', '-x', '120', '-y', '42');
+    tmux('resize-window', '-t', 'test', '-x', String(pickerWidth), '-y', '42');
+    const captureFrame = (label: string) => {
+      if (!pickerFrames) return;
+      fs.mkdirSync(pickerFrames,{recursive:true});
+      const wid = execFileSync('xdotool',['search','--onlyvisible','--class','PickerReview'],{encoding:'utf8'}).trim().split('\n')[0]; assert(wid);
+      execFileSync('import',['-window',wid,path.join(pickerFrames,`${pickerWidth}-${label}.png`)]);
+    };
+    if (pickerFrames) {
+      const term=spawn('xterm',['-class','PickerReview','-geometry',pickerWidth+'x42','-fa','DejaVu Sans Mono','-fs','11',
+        '-fg','#e5e5e5','-bg','#181818','-e','tmux','-S',socket,'attach-session','-t','test'],{stdio:'ignore'});
+      term.unref();
+      await screenWhen(()=>!!tmux('list-clients','-F','#{client_name}').trim(),'visible-terminal');
+    }
     const clickText = (screen: string, label: string) => {
       const rows = screen.split('\n');
       const y = rows.findIndex(row => row.includes(label)); assert(y >= 0, label);
@@ -275,13 +291,22 @@ async function stopAppServer() {
       assert(shown.includes('Picker fixture model'), shown);
     }
     console.log(JSON.stringify({ knownRowVisibleMs: Math.round(performance.now()-start), beforeRefresh: !baselinePicker }));
+    await pause(120); captureFrame('first-visit');
+    if (pickerFailure) {
+      await screenWhen(()=>!!releaseCatalog,'refresh-started');
+      assert(releaseCatalog); releaseCatalog(true);
+      shown = await screenWhen(s=>s.includes('Retry refresh') && s.includes('Picker fixture model'),'refresh-failed');
+      await pause(120); captureFrame('offline');
+      assert(shown.includes('Showing last known') || shown.includes('Refresh failed'),shown);
+    }
     clickText(shown, 'Picker fixture model');
     await screenWhen(s => /Select Reasoning Level/i.test(s), 'select-known');
+    await pause(120); captureFrame('effort');
     key('Escape');
     await screenWhen(s => !/Select Reasoning Level/i.test(s), 'back-from-effort');
     key('Escape');
     await screenWhen(s => !s.includes('Choose a mind') && !s.includes('Choose a provider'), 'back-to-chat');
-    if (!baselinePicker) { assert(releaseCatalog); releaseCatalog(); holdCatalog = false; }
+    if (!baselinePicker && !pickerFailure) { assert(releaseCatalog); releaseCatalog(); holdCatalog = false; }
     type('unsent note');
     await screenWhen(s => s.includes('unsent note') && !s.includes('Choose a mind'), 'editable-after-late-response');
     assert.equal(provider.requests.length, 0);
