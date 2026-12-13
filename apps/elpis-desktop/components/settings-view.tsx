@@ -18,7 +18,7 @@ import { PersonalizationSettings } from "@/components/settings/personalization-s
 import { ShortcutSettings } from "@/components/settings/shortcut-settings";
 import { UsageSettings } from "@/components/settings/usage-settings";
 import { VoiceSettings } from "@/components/settings/voice-settings";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Info } from "lucide-react";
 import {
   ModelsIcon,
   ArchiveIcon,
@@ -122,7 +122,7 @@ const TABS = [
     id: "about",
     label: "About",
     group: "personal",
-    Icon: ContextIcon,
+    Icon: Info,
     words: "version commit update restart releases notes community",
   },
   {
