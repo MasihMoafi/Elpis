@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 01a9eb26cbf1dea58820ab176aaf797338f49991
+          ref: bf490b1611dd6a9a710ee66c690f1d3b6f791d83
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
@@ -73,12 +73,15 @@ jobs:
               const img = page.getByRole('img',{name:'Night',exact:true}); await img.scrollIntoViewIfNeeded();
               await img.evaluate(async e => {await e.decode();e.scrollIntoView({block:'center'})});
               const shots = process.env.RUNNER_TEMP+'/screens/';
-              await page.screenshot({path:shots+'desktop.png'});
-              assert.ok(await img.evaluate(e=>{const box=e.getBoundingClientRect(), parent=e.parentElement, mark=parent.querySelector('svg')?.getBoundingClientRect();return mark && mark.bottom<=box.top && parseFloat(getComputedStyle(parent).borderTopWidth)>0 && Math.abs(box.width/box.height-2)<.01}));
+              const native = await app.browserWindow(page);
+              const capture = async name=>fs.writeFileSync(shots+name,Buffer.from(await native.evaluate(async w=>(await w.webContents.capturePage()).toPNG().toString('base64')),'base64'));
+              await capture('desktop.png');
+              console.log(await img.evaluate(e=>[e,e.parentElement,e.parentElement.querySelector('svg')].map(n=>n.getBoundingClientRect().toJSON())));
+              assert.ok(await img.evaluate(e=>{const box=e.getBoundingClientRect(), parent=e.parentElement, mark=parent.querySelector('svg')?.getBoundingClientRect();return mark && mark.bottom<=box.top && parseFloat(getComputedStyle(parent).borderTopWidth)>0 && Math.abs(box.width/box.height-2)<.01}), 'center mark must clear the picture at desktop zoom');
               await page.getByRole('button',{name:'Reply to image: Night'}).click();
               const reply = page.locator('.composer [data-slot="reply-preview"] img'); await reply.waitFor();
               assert.equal(await reply.evaluate(async e=>{await e.decode();return e.naturalWidth}),1080);
-              await page.screenshot({path:shots+'reply.png'});
+              await capture('reply.png');
               await page.getByRole('button',{name:'Cancel reply'}).click();
               await reply.waitFor({state:'detached'});
             } finally {await app?.close(); await f.close()}
