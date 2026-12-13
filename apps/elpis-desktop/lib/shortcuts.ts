@@ -7,6 +7,7 @@ export type Shortcut = { id: string; group: "Chat" | "Navigation" | "App"; label
 
 export const SHORTCUTS: Shortcut[] = [
   { id: "new-chat", group: "Chat", label: "New chat", keys: ["Ctrl+N"] },
+  { id: "queue-message", group: "Chat", label: "Queue a message while Elpis is working", keys: ["Alt+N"] },
   { id: "side-chat", group: "Chat", label: "Toggle side chat", keys: ["Ctrl+;"] },
   // Native File menu and the split surface own these handlers.
   { id: "new-window", group: "Chat", label: "New Session in New Window", keys: ["Ctrl+Shift+N"] },

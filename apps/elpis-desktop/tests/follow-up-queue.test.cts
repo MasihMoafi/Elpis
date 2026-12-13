@@ -37,9 +37,9 @@ const queueMany = async (f: Fixture, ...texts: string[]) => { for (const text of
 
 test('Enter sends into the running turn, Ctrl+Enter queues that one message, and the send button names both keys', () => using({}, async f => {
   const { page, composer } = f;
-  assert.equal(await composer.getAttribute('placeholder'), 'Enter to send, Ctrl+Enter or Alt+N to queue for later');
+  assert.equal(await composer.getAttribute('placeholder'), 'Enter to send, Ctrl+Enter to queue for later');
   await composer.fill('anything');
-  assert.equal(await sendButton(page).getAttribute('title'), 'Send (Enter)\nQueue for later (Ctrl+Enter or Alt+N)', 'the tooltip lists both keys, as Claude\'s does');
+  assert.equal(await sendButton(page).getAttribute('title'), 'Send (Enter)\nQueue for later (Ctrl+Enter)', 'the tooltip lists both keys, as Claude\'s does');
   await composer.fill('');
 
   await type(f, 'steer this', 'Enter');
@@ -51,9 +51,9 @@ test('Enter sends into the running turn, Ctrl+Enter queues that one message, and
   assert.equal(await page.getByText('1 message queued', { exact: true }).count(), 1, 'the tray counts its messages');
 
   await choose(f, 'Queue');
-  assert.equal(await composer.getAttribute('placeholder'), 'Enter or Alt+N to queue for later, Ctrl+Enter to send now');
+  assert.equal(await composer.getAttribute('placeholder'), 'Enter to queue for later, Ctrl+Enter to send now');
   await composer.fill('anything');
-  assert.equal(await sendButton(page).getAttribute('title'), 'Queue for later (Enter or Alt+N)\nSend now (Ctrl+Enter)');
+  assert.equal(await sendButton(page).getAttribute('title'), 'Queue for later (Enter)\nSend now (Ctrl+Enter)');
 }));
 
 test('one queued message: Send now, Edit in composer and Remove from queue', () => using({}, async f => {
