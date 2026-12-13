@@ -7,6 +7,17 @@ const commands = APP_MENUS.flatMap(group => group.items as readonly unknown[]).f
 );
 const nativeCommands = new Set(commands.filter(item => item.target === "native").map(item => item.id));
 
+/** All app windows use the same zoom increment whether the plus comes from the keyboard or keypad. */
+function bindWindowZoomImpl(window: BrowserWindow) {
+  const contents = window.webContents;
+  contents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown" || !(input.control || input.meta) || input.alt) return;
+    if (input.code !== "NumpadAdd" && input.key !== "+" && input.key !== "=") return;
+    event.preventDefault();
+    contents.setZoomFactor(zoomStep(contents.getZoomFactor(), "in")!);
+  });
+}
+
 /** A fixed native command surface; no role, script, path or clipboard data comes from the renderer. */
 function createAppMenuImpl({
   ipcMain,
@@ -77,4 +88,5 @@ function createAppMenuImpl({
   };
 }
 export declare const createAppMenu: typeof createAppMenuImpl;
-module.exports = { createAppMenu: createAppMenuImpl };
+export declare const bindWindowZoom: typeof bindWindowZoomImpl;
+module.exports = { createAppMenu: createAppMenuImpl, bindWindowZoom: bindWindowZoomImpl };

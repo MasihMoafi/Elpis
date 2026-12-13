@@ -405,6 +405,8 @@ fn symbol(name: &str) -> Option<&'static str> {
         "iint" => "∬",
         "iiint" => "∭",
         "oint" => "∮",
+        "square" | "Box" => "□",
+        "blacksquare" => "■",
         "infty" => "∞",
         "partial" => "∂",
         "nabla" => "∇",

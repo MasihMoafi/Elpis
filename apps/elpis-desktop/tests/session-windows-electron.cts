@@ -11,6 +11,7 @@ const { allowHiddenBrowserInput } = require('../desktop/main-profile.cts');
 app.setPath('userData', process.env.SESSION_WINDOW_PROFILE);
 allowHiddenBrowserInput(app.commandLine);
 app.commandLine.appendSwitch('disable-gpu');
+app.on('browser-window-created', (_event, window) => require('../desktop/app-menu.cts').bindWindowZoom(window));
 app.whenReady().then(async () => {
   const store = createStateStore(path.join(app.getPath('userData'), 'workspace.json'));
   await store.set('elpis-preferences-v1', JSON.stringify({ confirmClose: false }));

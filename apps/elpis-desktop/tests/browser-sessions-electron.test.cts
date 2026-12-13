@@ -51,6 +51,20 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
   const { callBrowser } = await import('../bridge/browser-mcp.mts');
   try {
     ({ electron, page } = await launch());
+    // Send real X keyboard events, including the keypad keysym, to the focused app window.
+    const realKey = (key: string) => execFileSync('xdotool', ['key', '--clearmodifiers', key], { env: { ...process.env, DISPLAY: display } });
+    const windowZoom = () => electron!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getZoomFactor());
+    const resetZoom = () => electron!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(1));
+    const waitZoom = async () => {
+      for (let i = 0; i < 50; i++) { const factor = await windowZoom(); if (factor > 1) return factor; await new Promise(resolve => setTimeout(resolve, 40)); }
+      throw Error('Focused Desktop window did not zoom');
+    };
+    await page.bringToFront();
+    const xid = await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getNativeWindowHandle().readUInt32LE(0));
+    execFileSync('xdotool', ['windowfocus', '--sync', String(xid)], { env: { ...process.env, DISPLAY: display } });
+    realKey('ctrl+equal'); const regular = await waitZoom(); await resetZoom();
+    realKey('ctrl+KP_Add'); assert.equal(await waitZoom(), regular); await resetZoom();
+    realKey('KP_Add'); assert.equal(await windowZoom(), 1);
     const initial = await state();
     const background = await electron.evaluate(() => { const target = global as BrowserGlobal; return { path: target.browserSocket.path, capability: target.browserSocket.scope('first-background'), other: target.browserSocket.scope('other-background') }; });
     const backgroundCall = <N extends keyof BrowserResults>(name: N, args: object = {}) => callBrowser(background.path, name, args, background.capability) as Promise<BrowserResults[N]>;

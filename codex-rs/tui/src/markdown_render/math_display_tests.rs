@@ -19,6 +19,13 @@ fn plain(source: &str, width: usize) -> String {
 }
 
 #[test]
+fn proof_symbols_render_inline_and_in_display_math_but_not_code() {
+    assert_eq!(plain(r"Done. \(\square\)", 80), "Done. □");
+    assert_eq!(plain(r"$$\blacksquare$$", 80).trim(), "■");
+    assert_eq!(plain(r"`\(\square\)`", 80), r"\(\square\)");
+}
+
+#[test]
 fn unicode_math_snapshot() {
     let source = r"The spectrum is $\lambda_1 \leq \lambda_2$ on $\mathbb{R}^n$.
 

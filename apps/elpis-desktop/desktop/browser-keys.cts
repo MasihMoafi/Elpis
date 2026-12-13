@@ -47,7 +47,7 @@ function keyboardImpl(ctx: BrowserContext, event: ElectronEvent, input: Input, t
       ctx.bumpFullView();
     });
   else if (key === "f") act(() => openFind(page));
-  else if (key === "=" || key === "+") act(() => zoom(page, "in"));
+  else if (key === "=" || key === "+" || input.code === "NumpadAdd") act(() => zoom(page, "in"));
   else if (key === "-") act(() => zoom(page, "out"));
   else if (key === "0") act(() => zoom(page, "reset"));
   else if (key === "p") act(() => page.view.webContents.print({}));

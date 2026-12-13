@@ -56,6 +56,7 @@ export function SidebarProjects({
         <Button
           variant="ghost"
           size={projects.length ? "icon-xs" : "sm"}
+          className={projects.length ? "project-add-mark" : undefined}
           aria-label="Add new project"
           title="Add new project: choose a folder"
           onClick={() => void addProject()}
@@ -100,7 +101,7 @@ export function SidebarProjects({
               )}
               trailing={
                 <Button
-                  className="project-new-chat"
+                  className="project-new-chat project-add-mark"
                   variant="ghost"
                   size="icon-xs"
                   aria-label={`Start new chat in ${item.name}`}
