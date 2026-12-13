@@ -3,9 +3,19 @@ import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summar
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MenuRow } from "@/components/ui/menu-row";
-import { PATTERNS } from "@/lib/canvas";
+import { ExchangeDialogue, useExchanges } from "@/components/roadmap-connections";
+import { MOTHER, PATTERNS } from "@/lib/canvas";
 import { over } from "./run-state";
 import { CanvasToolbar } from "./canvas-toolbar";
+
+export function BoardExchange({ from, to, view, edge, close }: {
+  from: string; to: string; view: CanvasController; edge: { source: string; target: string }; close: () => void;
+}) {
+  const { messages, earlier, loaded, error } = useExchanges();
+  const title = (id: string) => id === MOTHER ? "Mother agent" : view.titleOf(id);
+  return <ExchangeDialogue messages={messages} from={from} to={to} pending={!loaded} error={error}
+    earlier={earlier} open={view.onOpenChat} close={close} name={id => title(id === from ? edge.source : edge.target)} />;
+}
 
 /** The run log, round limit and the pattern, find and run-target pickers floating over the board. */
 export function CanvasOverlays({ view }: { view: CanvasController }) {

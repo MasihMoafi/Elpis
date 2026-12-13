@@ -73,8 +73,8 @@ export function ExchangeDetails({ messages, name, open }: People & { messages: E
 const messageId = (m: Exchange) => JSON.stringify([m.from, m.turn, m.item, m.to]);
 
 /** Open on the selected direction and keep the same line visible if a reply arrives. */
-export function ExchangeDialogue({ messages, from, to, name, open, close, pending, error }: People & {
-  messages: Exchange[]; from: string; to: string; close: () => void; pending: boolean; error: string;
+export function ExchangeDialogue({ messages, from, to, name, open, close, pending, error, earlier }: People & {
+  messages: Exchange[]; from: string; to: string; close: () => void; pending: boolean; error: string; earlier?: React.ReactNode;
 }) {
   const panel = useRef<HTMLElement>(null);
   const [chosen, choose] = useState("");
@@ -91,8 +91,10 @@ export function ExchangeDialogue({ messages, from, to, name, open, close, pendin
   }
   return <section ref={panel} tabIndex={-1} aria-label="Message exchange"
     className="hud-cut z-10 mx-2 mb-2 flex max-h-[48%] min-h-0 flex-col border border-border border-t-2 border-t-primary bg-card shadow-lg"
+    data-select-all-scope=""
     onKeyDown={event => {
-      if (items.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight"))
+      if (event.key === "Escape") close();
+      else if (items.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight"))
         step(event.key === "ArrowLeft" ? 1 : -1);
       else return;
       event.stopPropagation();
@@ -101,6 +103,7 @@ export function ExchangeDialogue({ messages, from, to, name, open, close, pendin
     <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1">
       <MessageSquare className="text-primary" size={16} />
       <strong className="mr-auto text-sm">{current ? "Messages" : "Connection"}</strong>
+      {earlier}
       {items.length > 1 && <>
         <Button size="icon-sm" variant="ghost" focusableWhenDisabled aria-label="Older message" title="Older message"
           disabled={!items[index + 1]} onClick={() => step(1)}><ChevronLeft /></Button>
