@@ -19,6 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: 01a9eb26cbf1dea58820ab176aaf797338f49991
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
@@ -41,6 +42,48 @@ jobs:
         run: |
           npm run -s build
           ELPIS_REVIEW_SHOTS="$RUNNER_TEMP/screens/after" node --test --test-concurrency=1 tests/chat-local-images.test.cts tests/message-replies.test.cts tests/activity-image-reply.test.cts
+      - name: Check the desktop window and reply in a private profile
+        if: always()
+        run: |
+          node node_modules/electron/install.js
+          xvfb-run -a node <<'JS'
+          const { fixture } = require('./tests/parity-fixture.cts');
+          const { _electron } = require('playwright-core');
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const fs = require('node:fs');
+          (async () => {
+            const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'framed-'));
+            const f = await fixture({ desktop: false, chat: [['art','Show a picture','![Night](art.png)'], ['tail','Thanks','Ready.']] });
+            let app;
+            try {
+              const data = await f.page.evaluate(() => {
+                const c = document.createElement('canvas'); c.width = 1080; c.height = 540;
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = '#102334'; ctx.fillRect(0,0,c.width,c.height);
+                ctx.fillStyle = '#ffd294'; ctx.beginPath(); ctx.arc(700,210,120,0,Math.PI*2); ctx.fill();
+                for(let i=0;i<80;i++){ctx.fillStyle=i%2?'#254760':'#305574';ctx.fillRect(i*14,245+Math.sin(i*3)*64,16,480)}
+                ctx.fillStyle = '#162039'; ctx.fillRect(0,350,c.width,190);
+                return c.toDataURL().split(',')[1];
+              });
+              app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox','--ozone-platform=x11',path.resolve('tests/session-windows-electron.cts')], env: {...process.env, XDG_SESSION_TYPE:'x11',WAYLAND_DISPLAY:'',HOME:root,ELPIS_HOME:root,SESSION_WINDOW_PROFILE:path.join(root,'profile'),SESSION_WINDOW_URL:f.page.url()} });
+              const page = await app.firstWindow(); page.setDefaultTimeout(10000);
+              await page.route('**/api/file/asset?**', r => r.fulfill({ contentType:'image/png',body:Buffer.from(data,'base64') }));
+              await page.locator('.thread-row[data-thread-id="chat-a"] .thread-link').click();
+              const img = page.getByRole('img',{name:'Night',exact:true}); await img.scrollIntoViewIfNeeded();
+              await img.evaluate(async e => {await e.decode();e.scrollIntoView({block:'center'})});
+              const shots = process.env.RUNNER_TEMP+'/screens/';
+              await page.screenshot({path:shots+'desktop.png'});
+              assert.ok(await img.evaluate(e=>{const box=e.getBoundingClientRect(), parent=e.parentElement, mark=parent.querySelector('svg')?.getBoundingClientRect();return mark && mark.bottom<=box.top && parseFloat(getComputedStyle(parent).borderTopWidth)>0 && Math.abs(box.width/box.height-2)<.01}));
+              await page.getByRole('button',{name:'Reply to image: Night'}).click();
+              const reply = page.locator('.composer [data-slot="reply-preview"] img'); await reply.waitFor();
+              assert.equal(await reply.evaluate(async e=>{await e.decode();return e.naturalWidth}),1080);
+              await page.screenshot({path:shots+'reply.png'});
+              await page.getByRole('button',{name:'Cancel reply'}).click();
+              await reply.waitFor({state:'detached'});
+            } finally {await app?.close(); await f.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
