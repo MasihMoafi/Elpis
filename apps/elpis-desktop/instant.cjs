@@ -1,0 +1,66 @@
+const { fixture } = require('./tests/parity-fixture.cts');
+const { _electron } = require('playwright-core');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+(async () => {
+ const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'instant-'));
+ const f = await fixture({ desktop:false, chat:[['one','Old prompt','Old answer']] });
+ let app;
+ try {
+  app = await _electron.launch({ executablePath:require('electron'), args:['--no-sandbox','--ozone-platform=x11',path.resolve('tests/session-windows-electron.cts')],env:{...process.env,XDG_SESSION_TYPE:'x11',WAYLAND_DISPLAY:'',HOME:root,ELPIS_HOME:root,SESSION_WINDOW_PROFILE:path.join(root,'profile'),SESSION_WINDOW_URL:f.page.url()} });
+  const page=await app.firstWindow(); page.setDefaultTimeout(6000);
+  const native=await app.browserWindow(page);
+  const dir=process.env.RUNNER_TEMP+'/screens/';
+  fs.mkdirSync(dir,{recursive:true});
+  const capture=async name=>fs.writeFileSync(dir+process.argv[2]+name+'.png',Buffer.from(await native.evaluate(async w=>(await w.webContents.capturePage()).toPNG().toString('base64')),'base64'));
+  const old=page.locator('.thread-row[data-thread-id="chat-a"] .thread-link').first();
+  await old.waitFor();
+  await page.evaluate(()=>window.elpisDesktop.storage.saveItem('elpis-projects-v1',JSON.stringify({projects:[{id:'one',name:'Orchard',cwd:'/tmp'}],selectedId:null})));
+  await page.reload();await old.click();await page.getByText('Old answer').first().waitFor();
+  await app.evaluate(({ipcMain})=>{
+   ipcMain.removeHandler('elpis:folder:resolve');
+   ipcMain.handle('elpis:folder:resolve',()=>new Promise((resolve,reject)=>global.folder=ok=>ok?resolve('/tmp'):reject(Error('Folder unavailable'))));
+   const previous=ipcMain._invokeHandlers.get('elpis:browser');
+   ipcMain.removeHandler('elpis:browser');
+   ipcMain.handle('elpis:browser',async(e,data)=>{
+    if(data.action==='sessionAdopt') await new Promise(resolve=>global.adopt=resolve);
+    return previous(e,data);
+   });
+  });
+  const box=page.getByLabel('Message Elpis',{exact:true});
+  const button=name=>page.getByRole('button',{name,exact:true});
+  const project=button('Start new chat in Orchard');
+  const paint=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
+  await project.click();await paint();
+  const immediate=await box.evaluate(e=>document.activeElement===e&&!e.disabled&&!!document.querySelector('.empty-chat'));
+  console.log('editable project before resolve',immediate);
+  await capture('project');
+  if(immediate)await page.keyboard.type('Early draft');
+  await app.evaluate(()=>global.folder(true));
+  await button('Choose project').waitFor();
+  if(immediate)assert.equal(await box.inputValue(),'Early draft');
+  await button('New chat').click();await paint();
+  assert.equal(await box.inputValue(),'');
+  await capture('new');
+  await page.route('**/api/threads',r=>r.request().method()==='POST'?r.fulfill({json:{thread:{id:'fresh',name:'Fresh',cwd:'/tmp',model:'sol',modelProvider:'openai',status:{type:'idle'}}}}):r.continue());
+  await page.route('**/api/threads/fresh/turns',r=>r.fulfill({json:{turn:{id:'turn'}}}));
+  await box.fill('First message');await box.press('Enter');
+  for(let i=0;i<80&&!await app.evaluate(()=>!!global.adopt);i++)await page.waitForTimeout(50);
+  await paint();await capture('pending');
+  const visible=await page.getByText('First message',{exact:true}).count();
+  console.log('messages during adoption',visible);
+  await app.evaluate(()=>global.adopt());
+  await page.getByText('First message',{exact:true}).first().waitFor();
+  assert.ok(immediate);assert.equal(visible,1);
+  await old.click();await page.getByText('Old answer').first().waitFor();
+  await page.keyboard.press('Control+n');await paint();
+  assert.ok(await box.evaluate(e=>document.activeElement===e&&!!document.querySelector('.empty-chat')));
+  await project.click();await paint();assert.equal(await box.inputValue(),'Early draft');
+  await app.evaluate(()=>global.folder(false));await page.getByText(/Folder unavailable/).first().waitFor();
+  await capture('failure');assert.equal(await box.inputValue(),'Early draft');
+  await project.click();await paint();await old.click();await app.evaluate(()=>global.folder(true));
+  await page.getByText('Old answer').first().waitFor();await paint();await capture('away');
+  assert.ok(await page.getByText('Old answer').first().isVisible());
+ } finally {await app?.close();await f.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
