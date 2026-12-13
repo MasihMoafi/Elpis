@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 3c2ae88d0737f85c5d94570a38ba58c1d08c4e61
+          ref: 58a106a43ccbcdd3f4bcd91eab1ecf1f08105f95
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
@@ -28,10 +28,11 @@ jobs:
           node bridge/build-resources.mts
           mkdir -p ~/.cache
 
+
       - name: Build and verify the desktop renderer
         run: |
           npm run -s build
-          ELPIS_REVIEW_SHOTS="$RUNNER_TEMP/screens" node --test --test-concurrency=2 --test-name-pattern='map dialogue|recorded exchange between|sessions map navigation|scheduling puts|live project roadmap|Love Spot is beside' tests/sessions-map.test.cts tests/automations.test.cts tests/love-spot.test.cts tests/codebase-page.test.cts
+          ELPIS_REVIEW_SHOTS="$RUNNER_TEMP/screens" node --test --test-concurrency=2 --test-name-pattern='assigned board links|wire noun labels|map dialogue|recorded exchange between|sessions map navigation|scheduling puts|live project roadmap|Love Spot is beside' tests/sessions-map.test.cts tests/automations.test.cts tests/love-spot.test.cts tests/codebase-page.test.cts tests/canvas-editing.test.cts
       - name: Click a real desktop link and Schedule with a disposable profile
         if: always()
         run: |
@@ -64,12 +65,12 @@ jobs:
               await page.getByRole('radio',{name:'Map',exact:true}).click();
               await page.getByRole('button',{name:/Inspect messages from/}).click();
               await page.getByText(note.text,{exact:true}).waitFor();
-              await capture('native.png');
+              await page.waitForTimeout(300); await capture('native.png');
               await page.keyboard.press('Escape');
               await page.getByText(note.text,{exact:true}).waitFor({state:'detached'});
               await page.locator('.nav-list').getByRole('button',{name:'Schedule',exact:true}).click();
               await button('New automation').waitFor();
-              await capture('native-schedule.png');
+              await page.waitForTimeout(300); await capture('native-schedule.png');
             } finally { await app?.close(); await f.close() }
           })().catch(e=>{console.error(e);process.exitCode=1});
           JS
