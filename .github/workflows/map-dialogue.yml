@@ -1,0 +1,44 @@
+name: Map dialogue review
+on:
+  push:
+    branches: [check/map-dialogue]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    env:
+      ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+      ELPIS_CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          node bridge/build-resources.mts
+          mkdir -p ~/.cache
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer-unverified
+          path: apps/elpis-desktop/out
+          run-id: 49133249940
+          github-token: ${{ github.token }}
+      - name: Check earlier renderer
+        run: |
+          cat out/.commit
+          ELPIS_REVIEW_SHOTS="$RUNNER_TEMP/screens" node --test --test-name-pattern='map dialogue|scheduling puts' tests/sessions-map.test.cts tests/automations.test.cts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: screens
+          path: ${{ runner.temp }}/screens
+          retention-days: 3
