@@ -21,18 +21,29 @@ jobs:
       - name: Inspect a native window using synthetic chat titles
         run: |
           echo '[{"project":"Library","name":"Restore unsent messages","status":"waiting"},{"project":"Desktop","name":"Verify message navigation","status":"idle"},{"project":"Desktop","name":"Check follow-up delivery","status":"working"}]' > sample.json
-          xvfb-run -a bash -euc '
+          timeout 55s xvfb-run -a bash -euc '
             target/debug/elpis-checkpoints < sample.json &
             pid=$!
             trap "kill $pid || true" EXIT
-            window=$(timeout 20 xdotool search --sync --onlyvisible --name Checkpoints | head -1)
+            window=$(timeout 20 xdotool search --sync --onlyvisible --pid "$pid" | head -1)
+            test -n "$window"
             sleep 1
-            import -window "$window" preview.png
-            xdotool mousemove --window "$window" 90 95 click 1 type Library
+            xdotool getwindowname "$window"
+            capture() { timeout 6s import -window root -crop 630x740+0+0 "$1.png"; }
+            capture preview
+            xdotool windowfocus "$window" key ctrl+f
+            sleep 0.3
+            xdotool type Library
             sleep 1
-            import -window "$window" filtered.png
+            capture filtered
+            xdotool key ctrl+a
+            xdotool type missing
+            sleep 1
+            capture empty
+            if cmp -s preview.png filtered.png || cmp -s filtered.png empty.png; then exit 1; fi
           '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
         with:
           name: native-preview
           path: |

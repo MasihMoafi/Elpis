@@ -43,7 +43,10 @@ impl eframe::App for Roadmap {
             ui.heading("Checkpoints");
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Find a project or chat"));
+                let search = ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Find a project or chat"));
+                if ui.input(|input| input.modifiers.command && input.key_pressed(egui::Key::F)) {
+                    search.request_focus();
+                }
                 ui.toggle_value(&mut self.attention, "Needs attention");
             });
             ui.add_space(10.0);
