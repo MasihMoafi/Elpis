@@ -1,3 +1,4 @@
+const { reopenChat } = require('./controls.cts');
 import type { IncomingMessage, ServerResponse } from 'node:http';
 const { chooseOption, controlValue } = require("./controls.cts");
 // Renderer contract checks against deterministic HTTP/SSE fixtures; no provider calls.
@@ -144,7 +145,8 @@ test('actual exported renderer: chat, steering, interrupt, existing writable his
     await page.getByText('build failed',{exact:true}).waitFor();
     // An existing chat opens writable: its own empty draft, followed live through a plain native rejoin.
     assert.equal(await controlValue(page.getByLabel('Message Elpis')),'');
-    await page.getByLabel('Refresh conversation').click();await page.getByText('The cache prefix remains unchanged.',{exact:true}).waitFor();
+    assert.equal(await page.getByLabel('Refresh conversation').count(), 0);
+    await reopenChat(page);await page.getByText('The cache prefix remains unchanged.',{exact:true}).waitFor();
     await page.getByRole('button', { name: 'Expand agents in Investigate pruning quality', exact: true }).click();
     await page.locator('.thread-row[data-thread-id="child"] .thread-title').filter({hasText:'Inspect cache behaviour'}).waitFor();assert(calls.some(c=>c.path==='/api/threads'&&c.method==='GET'));
     assert.equal(await page.getByRole('button',{name:'Continue here',exact:true}).count(),0);assert.deepEqual(calls.find(c=>c.path==='/api/threads/existing/resume')?.data,{});

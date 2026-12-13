@@ -1,3 +1,4 @@
+const { reopenChat } = require('./controls.cts');
 const test: typeof import('node:test').test = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const fs: typeof import('node:fs/promises') = require('node:fs/promises');
@@ -109,7 +110,7 @@ test('a follow-up stays after earlier work when the loaded history starts mid-tu
   await f.page.getByText('Later reply.', { exact: true }).waitFor();
   await checkOrder([...earlier, 'Follow up now.', 'Later reply.']);
   const refreshed = f.page.waitForResponse(response => new URL(response.url()).pathname === '/api/threads/chat-a' && response.request().method() === 'GET');
-  await f.page.getByRole('button', { name: 'Refresh conversation', exact: true }).click();
+  await reopenChat(f.page);
   await refreshed;
   await checkOrder([...earlier, 'Follow up now.', 'Later reply.']);
   assert.equal(await f.page.getByText('Follow up now.', { exact: true }).count(), 1);
@@ -149,7 +150,7 @@ for (const colorScheme of ['light']) test(`three messages appear immediately dur
   releaseGate();
   const lastTurn = f.turns.at(-1); assert.ok(lastTurn); lastTurn[3] = items;
   const refreshed = f.page.waitForResponse(response => new URL(response.url()).pathname === '/api/threads/chat-a' && response.request().method() === 'GET');
-  await f.page.getByRole('button', { name: 'Refresh conversation', exact: true }).click();
+  await reopenChat(f.page);
   await refreshed;
   await f.page.evaluate(() => new Promise<number>(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await f.page.getByText('Third live message', { exact: true }).waitFor();

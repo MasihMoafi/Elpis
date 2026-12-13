@@ -1,3 +1,4 @@
+const { reopenChat } = require('./controls.cts');
 const { guardDesktopStore, leaveSettings, openSettings } = require('./controls.cts');
 // Exported desktop UI, synthetic history/approvals, no engine or provider calls.
 const { test }: typeof import('node:test') = require('node:test');
@@ -89,7 +90,7 @@ async function fixture(t: import('node:test').TestContext) {
   });
   await page.goto(`http://127.0.0.1:${address.port}/`);
   await expect(page.getByRole('textbox', { name: 'Message Elpis', exact: true })).toBeEnabled();
-  const open = async (id: string) => { await leaveSettings(page); await page.locator('.thread-link').filter({ hasText: `Draft chat ${id.toUpperCase()}` }).click(); await expect(page.getByRole('button', { name: 'Refresh conversation', exact: true })).toBeEnabled(); await expect(page.locator('.chat-view .message.user')).toHaveCount(1); };
+  const open = async (id: string) => { await leaveSettings(page); await page.locator('.thread-link').filter({ hasText: `Draft chat ${id.toUpperCase()}` }).click(); await expect(page.locator('.chat-view .message.user')).toHaveCount(1); };
   const settingsPage = () => openSettings(page);
   return { page, open, settingsPage, posts, emit, control };
 }
@@ -111,7 +112,7 @@ test('unsent inline edits survive navigation, failures and chat switches; cancel
   assert.deepEqual(posts.filter(post => post.path === '/api/threads/a/revert').map(post => post.body), Array(2).fill({ beforeTurnId: 'turn-a', text: 'Failed revision A' }));
   await expect(edit).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Stop response', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Refresh conversation', exact: true }).click(); await expect(page.locator('.user-turn')).toContainText('Original A'); await expect(edit).toHaveCount(0);
+  await reopenChat(page); await expect(page.locator('.user-turn')).toContainText('Original A'); await expect(edit).toHaveCount(0);
   await page.getByRole('button', { name: 'Edit message', exact: true }).click(); await expect(edit).toHaveValue('Original A');
   await open('b'); await expect(edit).toHaveValue('Revision B');
   assert.equal(posts.filter(post => post.path.endsWith('/turns')).length, 0);
@@ -167,6 +168,6 @@ test('a delayed edit stays disabled across navigation and preserves the other ch
   const response = page.waitForResponse((result: { url(): string; status(): number }) => result.url().endsWith('/api/threads/a/revert') && result.status() === 200);
   assert.ok(control.releaseEdit); control.releaseEdit(); await response; await expect(edit).toHaveValue('Newer revision B');
   await open('a'); await expect(edit).toHaveCount(0); await page.getByRole('button', { name: 'Edit message', exact: true }).click(); await expect(edit).toHaveValue('Original A'); await edit.fill('Unsent after acknowledgement');
-  control.bodyA = 'Fresh source A'; await page.getByRole('button', { name: 'Refresh conversation', exact: true }).click(); await expect(edit).toHaveValue('Unsent after acknowledgement');
+  control.bodyA = 'Fresh source A'; await reopenChat(page); await expect(edit).toHaveValue('Unsent after acknowledgement');
   assert.deepEqual(posts.filter(post => post.path.endsWith('/revert')), [{ path: '/api/threads/a/revert', body: { beforeTurnId: 'turn-shared', text: 'Submitted revision A' } }]);
 });
