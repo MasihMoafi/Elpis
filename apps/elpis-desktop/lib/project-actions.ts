@@ -74,7 +74,7 @@ export function createProjectActions({
     newProjectFor,
     setNewProjectFor,
     setProjectChanging,
-    setWorkflowProjectId,
+    setWorkflowSelection,
     setProjectEdit,
   } = projectState;
   const { patchThread, threadsRef } = conversations;
@@ -182,7 +182,7 @@ export function createProjectActions({
     try {
       if (next && window.elpisDesktop?.resolveFolder) await window.elpisDesktop.resolveFolder(next.cwd);
       await saveProjects(projects, next?.id ?? null);
-      setWorkflowProjectId(next?.id ?? null);
+      setWorkflowSelection(next?.id ?? null);
       if (viewRef.current === "canvas") return;
       setProjectId(next?.id ?? null);
       setCwd(next?.cwd ?? "");
@@ -202,7 +202,7 @@ export function createProjectActions({
     }
     await saveProjects(updated, next.id);
     setProjects(updated);
-    setWorkflowProjectId(next.id);
+    setWorkflowSelection(next.id);
     if (viewRef.current === "canvas") return;
     setProjectId(next.id);
     setCwd(next.cwd);

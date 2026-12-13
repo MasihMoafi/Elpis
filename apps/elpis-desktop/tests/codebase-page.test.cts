@@ -193,7 +193,7 @@ for (const colorScheme of ['light', 'dark']) test(`Codebase opens the live proje
     ] };
   const f = await fixture({ width: 1440, height: 900, colorScheme, routes: {
     ...routes(PROJECTS, '/work/demo'),
-    '/api/workflows/workspace': () => ({ cwd: '/work/demo' }),
+    '/api/workflows/workspace': () => ({ cwd: '/work/unrelated-sandbox' }),
     '/api/workflows/history': () => ({ data: [run, { ...run, id: 'other', rootThreadId: 'other', projectCwd: '/work/other', name: 'Unrelated run' }] }),
     '/api/workflows/messages': () => ({ before: null, messages: [
       { from: 'chat-a', to: 'chat-b', source: 'sendMessage', at: 1797174004910, turn: 'tr-1', item: 'msg-7', text: 'Can you check this change?' },
@@ -222,6 +222,14 @@ for (const colorScheme of ['light', 'dark']) test(`Codebase opens the live proje
     await captureReview(page, 'roadmap-' + colorScheme);
     await page.setViewportSize({ width: 780, height: 860 });
     assert.ok(await view.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1));
+    if (colorScheme === 'dark') {
+      await view.getByRole('button', { name: 'Plan on Board' }).click();
+      const board = page.getByRole('region', { name: 'Workflows', exact: true });
+      await board.getByRole('button', { name: 'Choose project' }).filter({ hasText: 'demo' }).waitFor();
+      assert.equal(await board.getByRole('button', { name: 'Choose project' }).getAttribute('title'), '/work/demo');
+      assert.deepEqual(f.errors, []);
+      return;
+    }
     await diagram.getByRole('button', { name: 'Open source chat' }).click();
     await page.locator('.thread-row.active[data-thread-id="chat-a"]').waitFor({ state: 'attached' });
     assert.deepEqual(f.errors, []);

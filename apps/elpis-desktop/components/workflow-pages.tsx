@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Viewport } from "@xyflow/react";
 import { AutomationsView } from "@/components/automations-view";
 import { CanvasGuideHelp } from "@/components/canvas-guide-help";
-import { ProjectMenu } from "@/components/project-picker";
+import { ProjectMenu, projectAt } from "@/components/project-picker";
 import { ViewBoundary } from "@/components/view-boundary";
 import type { Model, Thread } from "@/lib/api";
 import type { createChatNavigation } from "@/lib/chat-navigation";
@@ -93,7 +93,15 @@ export function WorkflowPages({
             <WorkflowRoadmap catalog={workflowCatalog} threads={threads} projects={projects}
               membership={projectState.projectChats} project={roadmapRoot ?? workflowProject?.cwd ?? ""}
               choose={setRoadmapRoot} open={id => { show("chat"); openById(id); }}
-              board={run => { setRecordedWorkflow(run); setWorkflowTab("board"); }} />
+              board={run => {
+                if (!run && roadmapRoot) {
+                  const target = projectAt(projects, roadmapRoot);
+                  projectState.setWorkflowSelection(projects.includes(target) ? target.id : target);
+                  setRoadmapRoot(undefined);
+                }
+                setRecordedWorkflow(run);
+                setWorkflowTab("board");
+              }} />
           )}
           {workflowTab === "map" && (
             <SessionsMap
