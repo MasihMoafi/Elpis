@@ -14,22 +14,19 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: {node-version: '24'}
-      - name: Compare with the installed terminal
+      - name: Verify the built candidate in isolated terminals
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
           sudo apt-get install -y --no-install-recommends tmux xvfb xauth xterm xdotool imagemagick fonts-dejavu-core
           npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
-          gh run download 49091775347 -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/engine"
-          (cd "$RUNNER_TEMP/engine"
-           sha256sum -c runtime-SHA256SUMS
-           chmod +x elpis bwrap codex-code-mode-host
-           mkdir -p codex-resources
-           cp bwrap codex-resources/)
-          terminal="$RUNNER_TEMP/engine/elpis"
+          gh run download 49103774822 -n candidate -D "$RUNNER_TEMP/engine"
+          terminal="$RUNNER_TEMP/engine/codex"
+          chmod +x "$terminal"
+          sha256sum "$terminal"
           failed=0
-          for action in --provider-case=switch --documents; do
+          for action in --provider-case=switch --provider-case=reject --documents; do
             EFFORT_FRAMES="$RUNNER_TEMP/screens/$action" xvfb-run -a node scripts/terminal-input.test.cts "$terminal" "$action" || failed=1
           done
           exit "$failed"
