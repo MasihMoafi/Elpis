@@ -1,0 +1,97 @@
+name: Verify Desktop package for installation
+on:
+  push:
+    branches: ['stage/desktop-verified/**']
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Exact tested Desktop commit
+        required: true
+      engine_run:
+        description: Successful Linux runtime build run
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Identify the verified renderer and selected engine
+        id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.source }}
+          ENGINE: ${{ inputs.engine_run }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            spec=${GITHUB_REF_NAME#stage/desktop-verified/}
+            SOURCE=${spec%/*}; ENGINE=${spec##*/}
+          fi
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ && "$ENGINE" =~ ^[1-9][0-9]*$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ENGINE" --jq '[.path,.conclusion]|join(" ")')" = '.github/workflows/embedded-elpis-linux.yml success'
+          run=$(gh run list --workflow elpis-desktop.yml --commit "$SOURCE" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          [[ "$run" =~ ^[1-9][0-9]*$ ]]
+          printf 'source=%s\nengine=%s\nrenderer=%s\n' "$SOURCE" "$ENGINE" "$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.inputs.outputs.source }}
+          path: product
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer
+          path: product/apps/elpis-desktop
+          run-id: ${{ steps.inputs.outputs.renderer }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: elpis-linux-x86_64
+          path: ${{ runner.temp }}/engine
+          run-id: ${{ steps.inputs.outputs.engine }}
+          github-token: ${{ github.token }}
+      - name: Exercise install guards, package and launch on the worker
+        working-directory: product/apps/elpis-desktop
+        env:
+          SOURCE: ${{ steps.inputs.outputs.source }}
+        run: |
+          set -euo pipefail
+          test "$(cat out/.commit)" = "$SOURCE"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          node --test "$GITHUB_WORKSPACE/apps/elpis-desktop/scripts/verified-install.test.mts"
+          npm ci --no-fund --no-audit --ignore-scripts
+          node node_modules/electron/install.js
+          electron=$(node -p 'require("./node_modules/electron/package.json").version')
+          gyp="$(npm root -g)/npm/node_modules/node-gyp/bin/node-gyp.js"
+          (cd node_modules/node-pty && node "$gyp" rebuild --target="$electron" --dist-url=https://electronjs.org/headers --arch=x64)
+          npm ci --prefix ../../tools/elpis-claude --omit=dev --ignore-scripts --no-audit --no-fund
+          engine="$RUNNER_TEMP/engine"
+          (cd "$engine" && sha256sum -c elpis-*.sha256)
+          install -Dm755 "$engine/elpis-linux-x86_64" "$engine/package/bin/codex"
+          install -Dm755 "$engine/elpis-code-mode-host-linux-x86_64" "$engine/package/bin/codex-code-mode-host"
+          install -Dm755 "$engine/elpis-bwrap-linux-x86_64" "$engine/package/codex-resources/bwrap"
+          mkdir "$engine/tools"
+          ln -s "$GITHUB_WORKSPACE/product/tools/elpis-claude" "$engine/tools/elpis-claude"
+          node desktop/package.mts --source . --destination "$RUNNER_TEMP/candidate"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth
+          export ELPIS_ENGINE_BIN="$engine/package/bin/codex"
+          node scripts/smoke-launch.mts "$RUNNER_TEMP/candidate" --timeout=150
+          mkdir "$RUNNER_TEMP/verified"
+          tar -C "$RUNNER_TEMP/candidate" -cf "$RUNNER_TEMP/verified/package.tar" app runtime launch manifest.json
+          hash=$(sha256sum "$ELPIS_ENGINE_BIN" | cut -d' ' -f1)
+          jq -n --arg source "$SOURCE" --arg engine "$hash" --arg node "$(node -v)" '{source:$source, engine:$engine, node:$node}' > "$RUNNER_TEMP/verified/proof.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: launched-desktop-linux-x64
+          path: ${{ runner.temp }}/verified
+          if-no-files-found: error
+          retention-days: 7
