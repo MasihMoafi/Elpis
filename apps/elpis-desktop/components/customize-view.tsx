@@ -346,6 +346,7 @@ export function CustomizeView({
           <CustomizePlugins
             cwd={cwd}
             plugins={plugins}
+            skills={skills}
             loaded={Array.isArray(data.plugins.data)}
             config={data.plugins}
             onChange={changePlugin}

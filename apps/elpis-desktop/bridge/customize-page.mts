@@ -32,7 +32,7 @@ type EngineCatalog = Omit<NonNullable<Parameters<typeof pluginCatalogSnapshot>[0
   marketplaces?: (Omit<Market, "plugins"> & { plugins?: CatalogPlugin[] })[];
 };
 type EngineRead = Parameters<typeof userConfigVersion>[0] &
-  Parameters<typeof skillRoots>[0] & { config?: { skills?: { config?: { path?: unknown }[] } } };
+  Parameters<typeof skillRoots>[0] & { config?: { skills?: { config?: { path?: unknown; name?: unknown }[] } } };
 type Options = {
   rpc: (method: string, params: unknown) => Promise<unknown>;
   mcp: () => Promise<ReturnType<typeof mcpSnapshot>>;
@@ -229,9 +229,27 @@ export class CustomizePage {
     if (!plugins || plugins.enabled) return;
     await this.#saveSettings({ version, features: { plugins: true } });
   }
+  async #enablePstackSkills(cwd: string | undefined, explicit: boolean) {
+    const snapshot = await this.customize(cwd);
+    const skills = snapshot.skills.data?.filter(skill => skill.plugin === pstack.id) ?? [];
+    if (!snapshot.plugins.data?.some(plugin => plugin.id === pstack.id && plugin.enabled) || !skills.length)
+      throw new BridgeError("Turn on pstack and reload Customize to load its skills.");
+    const read = await this.#rpc("config/read", { includeLayers: true }) as EngineRead;
+    const entries = read.config?.skills?.config ?? [];
+    // Respect individual choices on reinstall. Only an explicit bulk action overrides those choices.
+    const paths = skills.filter(skill => !skill.enabled && (explicit ||
+      !entries.some(entry => entry.path === skill.path || entry.name === skill.id))).map(skill => skill.path);
+    if (!paths.length) return;
+    await this.#writeSkills(read, paths, true);
+  }
   async changePlugin(raw?: unknown) {
     const input = object(raw, ["action", "id", "enabled", "version", "cwd"]) as Input;
     text(input.id, "plugin", 512);
+    projectFolder(input.cwd);
+    if (input.action === "enable-skills" && input.id === pstack.id) {
+      await this.#enablePstackSkills(input.cwd, true);
+      return { ...(await this.customize(input.cwd)), appsNeedingAuth: [] };
+    }
     if (!["install", "uninstall", "enable"].includes(input.action)) throw new BridgeError("Choose a plugin action");
     let install = null;
     if (input.action === "install") {
@@ -253,6 +271,7 @@ export class CustomizePage {
           ? { marketplacePath: plugin.marketplacePath }
           : { remoteMarketplaceName: plugin.marketplaceName }),
       })) as { appsNeedingAuth?: { name: string }[] };
+      if (isPstack) await this.#enablePstackSkills(input.cwd, false);
     } else {
       const snapshot = await this.customize(input.cwd);
       if (!snapshot.plugins.data?.some(plugin => plugin.id === input.id))
@@ -324,19 +343,7 @@ export class CustomizePage {
       this.#rpc("config/read", { includeLayers: true }) as Promise<EngineRead>,
     ]);
     if (!listed.data?.some(skill => skill.path === input.path)) throw new BridgeError("That skill is not listed", 404);
-    const version = userConfigVersion(read);
-    const entries = Array.isArray(read?.config?.skills?.config) ? read.config.skills.config : [];
-    await this.#rpc("config/batchWrite", {
-      expectedVersion: version,
-      reloadUserConfig: true,
-      edits: [
-        {
-          keyPath: "skills.config",
-          value: [...entries.filter(entry => entry?.path !== input.path), { path: input.path, enabled: input.enabled }],
-          mergeStrategy: "replace",
-        },
-      ],
-    });
+    await this.#writeSkills(read, [input.path], input.enabled);
     // Only the skills changed: the answer is their list, not the plugins and connectors as well.
     return {
       skills: await (
@@ -345,6 +352,23 @@ export class CustomizePage {
         >
       ).then(skillsSnapshot),
     };
+  }
+  async #writeSkills(read: EngineRead, paths: string[], enabled: boolean) {
+    const selected = new Set<unknown>(paths);
+    const version = userConfigVersion(read);
+    if (!version) throw new BridgeError("Reload Customize to read writable skill settings.");
+    const entries = Array.isArray(read?.config?.skills?.config) ? read.config.skills.config : [];
+    await this.#rpc("config/batchWrite", {
+      expectedVersion: version,
+      reloadUserConfig: true,
+      edits: [
+        {
+          keyPath: "skills.config",
+          value: [...entries.filter(entry => !selected.has(entry?.path)), ...paths.map(path => ({ path, enabled }))],
+          mergeStrategy: "replace",
+        },
+      ],
+    });
   }
   async deleteSkill(raw?: unknown) {
     const input = object(raw, ["path", "cwd"]) as Input;

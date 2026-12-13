@@ -17,7 +17,7 @@ import { errorText } from "@/lib/error-text.mts";
 export type Plugin = { id: string; name: string; description: string; marketplace: string; enabled: boolean };
 export type ConfigWrite = { version?: string | null; write?: { available: boolean } };
 export type PluginChange = {
-  action: "enable" | "uninstall" | "install";
+  action: "enable" | "uninstall" | "install" | "enable-skills";
   id: string;
   enabled?: boolean;
   version?: string | null | undefined;
@@ -58,6 +58,7 @@ function PstackOffer({ busy, error, install }: {
 export function CustomizePlugins({
   cwd,
   plugins,
+  skills,
   loaded,
   config,
   onChange,
@@ -65,6 +66,7 @@ export function CustomizePlugins({
 }: {
   cwd: string | null;
   plugins: Plugin[];
+  skills: { plugin: string | null; enabled: boolean; id: string }[];
   loaded: boolean;
   config: ConfigWrite;
   onChange: (change: PluginChange) => Promise<string[]>;
@@ -94,6 +96,12 @@ export function CustomizePlugins({
       setPending(null);
     }
   };
+  const bundled = skills.filter(skill => skill.plugin === pstack.id);
+  const inactive = bundled.length > 0 && !bundled.some(skill => skill.enabled);
+  const setup = bundled.find(skill => skill.id === "pstack:setup-pstack");
+  const hint = inactive ? "All pstack skills are off."
+    : setup?.enabled ? "Set up models in a new chat with $pstack:setup-pstack."
+    : "Manage pstack skills in the Skills tab.";
   const offer = loaded && !plugins.some(plugin => plugin.id === pstack.id);
   const writable = !!config.version && config.write?.available === true;
   return (
@@ -127,8 +135,14 @@ export function CustomizePlugins({
             badge={plugin.marketplace || "Local"}
             error={errors[plugin.id]}
             notice={!writable ? "Reload Customize to read writable plugin settings."
-              : plugin.id === pstack.id && plugin.enabled ? "Set up models in a new chat with $pstack:setup-pstack." : undefined}
+              : plugin.id === pstack.id && plugin.enabled ? hint : undefined}
           >
+            {plugin.id === pstack.id && plugin.enabled && inactive && (
+              <Button size="sm" variant="outline" disabled={pending !== null || !writable}
+                onClick={() => void run(plugin.id, { action: "enable-skills", id: plugin.id })}>
+                Enable skills
+              </Button>
+            )}
             <Switch
               aria-label={`Use ${plugin.name}`}
               checked={plugin.enabled}
@@ -352,7 +366,8 @@ function PluginCatalog({
             description={plugin.description}
             badge={plugin.marketplace}
             error={errors[plugin.id]}
-            notice={!plugin.installed && !plugin.installable ? plugin.reason || "Unavailable" : undefined}
+            notice={!plugin.installed && !plugin.installable ? plugin.reason || "Unavailable"
+              : !plugin.installed && plugin.id === pstack.id ? pstack.description : undefined}
           >
             {plugin.installed ? (
               <span className="customize-state">Installed</span>
