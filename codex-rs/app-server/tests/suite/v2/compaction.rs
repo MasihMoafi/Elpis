@@ -246,6 +246,14 @@ async fn auto_compaction_emits_started_and_completed_items(route: CompactionRout
                 requests[3].inputs_of_type("compaction")[0]["encrypted_content"],
                 "ENCRYPTED_COMPACTION_SUMMARY"
             );
+            let follow_up = requests[3].body_json().to_string();
+            let (_, after_first) = follow_up
+                .split_once("FIRST_REPLY")
+                .expect("first reply retained");
+            let (_, after_second) = after_first
+                .split_once("SECOND_REPLY")
+                .expect("second reply follows the first");
+            assert!(after_second.contains("ENCRYPTED_COMPACTION_SUMMARY"));
         }
     }
 

@@ -261,11 +261,24 @@ mod tests {
 
     #[test]
     fn a_new_decision_can_displace_a_previous_selection() {
-        let old = line("user", &"verified ".repeat(13));
-        let correction = line("user", &"correction ".repeat(10));
-        let tail = line("user", &"recent ".repeat(10));
-        let first = compact(vec![old.clone(), tail.clone()], 64);
-        assert_eq!(first, vec![old, tail.clone()]);
+        let old = line(
+            "assistant",
+            "Verified the old release on both platforms. The desktop and terminal packages passed every installation check.",
+        );
+        let previous = line(
+            "user",
+            "Please check the release notes again before we prepare the next round of builds.",
+        );
+        let first = compact(vec![old.clone(), previous.clone()], 64);
+        assert_eq!(first, vec![old, previous]);
+        let correction = line(
+            "user",
+            "Correction. The desktop release is cancelled. Only the terminal package may be considered for this release.",
+        );
+        let tail = line(
+            "user",
+            "Which package should I send to the reviewers for their final installation check?",
+        );
         let mut next = first;
         next.extend([correction.clone(), tail.clone()]);
         let second = compact(next, 64);

@@ -143,6 +143,13 @@ jobs:
         run: |
           cargo test --profile dev-small --locked -p codex-core --lib -- compact_remote_v2:: compact::tests:: remote_compaction_v2_retains
           cargo test --profile dev-small --locked -p codex-core --test all -- compact_remote:: remote_slash_compact_preserves_context_across_windows astra_kickoff_with_skills_plugins_and_remote_compaction
+      - name: Exercise automatic compaction through the app server
+        if: inputs.verification == 'compaction'
+        working-directory: codex-rs
+        env:
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+        run: cargo test --profile dev-small --locked -p codex-app-server --test all -- auto_compaction_emits_started_and_completed_items
       - name: Check core, UI, CLI and their tests
         if: inputs.verification == 'check'
         working-directory: codex-rs
