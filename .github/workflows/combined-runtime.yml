@@ -18,7 +18,7 @@ jobs:
       CARGO_PROFILE_RELEASE_STRIP: 'symbols'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: 75332968a8031c04dee24e053a44c7173739e15b, persist-credentials: false}
+        with: {ref: f30fb3f22c1a987ea59ed385dc056aaa588f9ca9, persist-credentials: false}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: cache
         with:
@@ -26,7 +26,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             codex-rs/target
-          key: elpis-040-build-Linux-${{ hashFiles('codex-rs/Cargo.lock') }}-75332968a8031c04dee24e053a44c7173739e15b
+          key: elpis-040-build-Linux-${{ hashFiles('codex-rs/Cargo.lock') }}-f30fb3f22c1a987ea59ed385dc056aaa588f9ca9
           restore-keys: elpis-040-build-Linux-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: {node-version: '24'}
