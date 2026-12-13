@@ -37,8 +37,13 @@ fn effort_events(
     let mut efforts = Vec::new();
     for event in std::iter::from_fn(|| rx.try_recv().ok()) {
         match event {
-            AppEvent::UpdateModel(model) => models.push(model),
-            AppEvent::UpdateReasoningEffort(effort) => efforts.push(effort),
+            AppEvent::SelectSessionModel { model, effort } => {
+                models.push(model);
+                efforts.push(effort);
+            }
+            AppEvent::PersistModelSelection { .. } | AppEvent::PersistEffortSelection(_) => {
+                panic!("/effort changed the launch defaults")
+            }
             AppEvent::Elpis(ElpisAppEvent::Provider(ElpisProviderEvent::PrefetchPresets {
                 offer: false,
                 ..

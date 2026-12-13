@@ -304,7 +304,10 @@ impl GatewayError {
             && provider_id == codex_model_provider_info::OPENROUTER_PROVIDER_ID
             && parsed["error"]["metadata"]["limit_source"] == "openrouter_in_flight_budget"
         {
-            return Self::new(status, "OpenRouter reserved credits for current in-flight requests.");
+            return Self::new(
+                status,
+                "OpenRouter reserved credits for current in-flight requests.",
+            );
         }
         let detail = vendor_error_message(&parsed, body);
         let message = format!("provider `{provider_id}` returned {status}: {detail}");
@@ -477,8 +480,12 @@ async fn serve_models(state: &GatewayState, headers: &HeaderMap) -> Result<Value
     let key = keys::resolve(&state.home, &route, |name| std::env::var(name).ok());
     let client = state.client_for(&route.models_url());
     let listing = fetch_listing(client, &route, key.as_deref()).await?;
-    catalog::catalog_response(catalog::models_from_listing(route.wire, &listing, &route.provider_id))
-        .map_err(|message| GatewayError::new(StatusCode::INTERNAL_SERVER_ERROR, message))
+    catalog::catalog_response(catalog::models_from_listing(
+        route.wire,
+        &listing,
+        &route.provider_id,
+    ))
+    .map_err(|message| GatewayError::new(StatusCode::INTERNAL_SERVER_ERROR, message))
 }
 
 async fn fetch_listing(

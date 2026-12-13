@@ -384,7 +384,8 @@ impl App {
         }
         self.carry_input_after_provider_switch(source, input).await;
         if let Some(presets) = presets {
-            self.chat_widget.remember_provider_presets(provider_id, presets);
+            self.chat_widget
+                .remember_provider_presets(provider_id, presets);
         }
         self.chat_widget.offer_effort_levels();
         self.chat_widget.add_info_message(

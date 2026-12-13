@@ -87,7 +87,11 @@ impl ChatWidget {
         }
         let session = key_hint::plain(KeyCode::Char('s'));
         let ultra = effort == Some(ReasoningEffortConfig::Ultra);
-        let key = if ultra { session } else { key_hint::plain(KeyCode::Char('d')) };
+        let key = if ultra {
+            session
+        } else {
+            key_hint::plain(KeyCode::Char('d'))
+        };
         let keymap = self.bottom_pane.list_keymap();
         let mut hints = Vec::new();
         if let Some(accept) = keymap.primary_hint(ListAction::Accept) {

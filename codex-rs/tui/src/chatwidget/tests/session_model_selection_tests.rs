@@ -113,7 +113,7 @@ async fn session_model_selection_notifies_the_original_task_after_each_final_ast
 }
 
 #[tokio::test]
-async fn session_model_selection_hides_conflicting_shortcut() {
+async fn session_model_selection_respects_remapped_accept() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
     let mut config = codex_config::types::TuiKeymap::default();
     config.list.accept = Some(codex_config::types::KeybindingsSpec::One(
@@ -124,11 +124,11 @@ async fn session_model_selection_hides_conflicting_shortcut() {
     let preset = get_available_model(&chat, "gpt-5.5");
     chat.open_reasoning_popup(preset);
     let popup = render_bottom_popup(&chat, /*width*/ 100);
-    assert!(!popup.contains("s session"), "{popup}");
+    assert!(popup.contains("s this chat"), "{popup}");
     while rx.try_recv().is_ok() {}
     chat.handle_key_event(KeyEvent::from(KeyCode::Char('s')));
     assert!(
         std::iter::from_fn(|| rx.try_recv().ok())
-            .any(|event| matches!(event, AppEvent::PersistModelSelection { .. }))
+            .any(|event| matches!(event, AppEvent::SelectSessionModel { .. }))
     );
 }
