@@ -49,7 +49,8 @@ async function fixtureImpl({ staticDir = out, cwd = CWD, width = 1130, height = 
   // minutes apart, ending now.
   const entries = () => turns.flatMap(([id, prompt, reply, work, startedAt, imageUrl], index) => {
     const at = startedAt ?? Date.now() - (turns.length - index) * 120_000;
-    const turn = [{ turnId: id, item: { id: `u-${id}`, type: 'userMessage', content: [{ type: 'text', text: prompt }, ...(imageUrl ? [{ type: 'image', url: imageUrl }] : [])] }, startedAtMs: at, completedAtMs: at },
+    const content = [{ type: 'text', text: prompt }, ...(imageUrl ? [{ type: 'image', url: imageUrl }] : [])];
+    const turn = [{ turnId: id, item: { id: `u-${id}`, type: 'userMessage', content }, startedAtMs: at, completedAtMs: at },
       ...(work ?? []).map(item => ({ turnId: id, item, startedAtMs: at + 1000, completedAtMs: at + 2000 })),
       { turnId: id, item: { id: `a-${id}`, type: 'agentMessage', text: reply }, startedAtMs: at + 5000, completedAtMs: at + 5000 }];
     return startedAt === null ? turn.map(({ turnId, item }) => ({ turnId, item })) : turn;
