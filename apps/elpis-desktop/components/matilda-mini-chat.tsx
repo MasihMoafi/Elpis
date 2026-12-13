@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { History, Volume2, VolumeX } from "lucide-react";
+import { AttachmentChips } from "@/components/attachment-chips";
+import { useMatildaImages } from "@/components/use-matilda-images";
+import { transferFiles, inlineMediaUrl } from "@/lib/attachments";
+import { submittedContent } from "@/lib/submitted-messages";
+import { History, Paperclip, Volume2, VolumeX } from "lucide-react";
 import { Dictation } from "@/components/dictation";
 import { insertTranscript } from "@/lib/dictation";
 import { isSendKey, savePreferences, usePreferences } from "@/lib/preferences";
@@ -39,6 +43,7 @@ function received(value: Conversation) {
 
 /** Keep the conversation and unsent text in the companion, independent of popup mounting and the main chat. */
 export function useMatildaMiniChat(open: boolean) {
+  const pictures = useMatildaImages();
   const [draft, setDraft] = useState("");
   const [conversation, setConversation] = useState<Conversation>({ entries: [], busy: false });
   const [error, setError] = useState(""),
@@ -58,7 +63,7 @@ export function useMatildaMiniChat(open: boolean) {
   // What he sent and has not yet come back from the bridge: shown at once, as sent (13 Nov, Masih: "when I press enter in
   // the pinned chat for the first message it doesn't send the message right away"; the first send waits while Love Spot's
   // chat loads).
-  const [outgoing, setOutgoing] = useState<string | null>(null);
+  const [outgoing, setOutgoing] = useState<Entry | null>(null);
   const rememberEarlier = useCallback((result: Conversation, sentTurn?: string) => {
     const pending = sentTurn ?? (result.busy ? result.entries.at(-1)?.turnId : undefined);
     setEarlier(
@@ -140,17 +145,29 @@ export function useMatildaMiniChat(open: boolean) {
   }, [open, conversation.busy, posting, read]);
   async function send() {
     const sent = draft.trim();
-    if (!sent || sending.current || conversation.busy) return;
+    const attachments = pictures.images;
+    if ((!sent && !attachments.length) || sending.current || pictures.pending.current) return;
     sending.current = true;
     streamedWhileSending.current = null;
     setPosting(true);
     setError("");
-    setOutgoing(sent);
+    setOutgoing({
+      turnId: "outgoing",
+      item: { id: "outgoing", type: "userMessage", content: submittedContent(sent, attachments) },
+    });
+    pictures.setImages([]);
+    pictures.setNotice("");
     setDraft(current => (current.trim() === sent ? "" : current));
     latestRead.current++;
     try {
       const response = received(
-        await api<Conversation>("/love-spot/talk", { text: sent, persona: savedPersona(), pinned: true, portrait: await selectedBoardPortrait() }),
+        await api<Conversation>("/love-spot/talk", {
+          text: sent,
+          ...(attachments.length ? { attachments } : {}),
+          persona: savedPersona(),
+          pinned: true,
+          portrait: await selectedBoardPortrait(),
+        }),
       );
       if (!mounted.current) return;
       const responseTurn = response.entries.at(-1)?.turnId;
@@ -183,6 +200,7 @@ export function useMatildaMiniChat(open: boolean) {
     } catch (cause) {
       if (mounted.current) {
         setError(errorText(cause, "Message not sent. Try again."));
+        pictures.setImages(current => [...attachments, ...current]);
         // Not sent: his words go back in the box, unless he has started another message.
         setDraft(current => (current.trim() ? current : sent));
       }
@@ -196,6 +214,7 @@ export function useMatildaMiniChat(open: boolean) {
   }
   return {
     draft,
+    pictures,
     outgoing,
     setDraft,
     conversation,
@@ -220,11 +239,20 @@ function message(entry: Entry) {
     .join("\n");
 }
 
+function messageImages(entry: Entry) {
+  if (entry.item.type !== "userMessage" || !Array.isArray(entry.item.content)) return [];
+  return entry.item.content.flatMap(part => {
+    const url = part?.type === "image" && "url" in part && inlineMediaUrl(part.url, "image");
+    return url ? [url] : [];
+  });
+}
+
 export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMiniChat> }) {
   // Her on/off is the board's; the pinned chat always works (Masih, 1 Nov: "disabling it shouldn't disrupt me from using the
   // pinned version").
   const log = useRef<HTMLDivElement>(null),
     fromBottom = useRef<number | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null),
     draft = useRef(chat.draft);
   draft.current = chat.draft;
@@ -282,20 +310,11 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
       log.current.scrollTop = log.current.scrollHeight - fromBottom.current;
     fromBottom.current = null;
   }, [chat.shownEarlier]);
-  const said = chat.conversation.entries.filter(entry => message(entry).trim());
+  const said = chat.conversation.entries.filter(entry => message(entry).trim() || messageImages(entry).length);
   const before = chat.earlier ? said.filter(entry => chat.earlier!.has(entry.turnId)) : said;
   const fresh = said.filter(entry => !before.includes(entry));
   // His message shows as sent at once; once the bridge has it, its own entry takes its place.
-  const outgoing: Entry[] =
-    chat.outgoing !== null &&
-    !fresh.some(entry => entry.item.type === "userMessage" && message(entry).trim() === chat.outgoing)
-      ? [
-          {
-            turnId: "outgoing",
-            item: { id: "outgoing", type: "userMessage", content: [{ type: "text", text: chat.outgoing }] },
-          },
-        ]
-      : [];
+  const outgoing = chat.outgoing ? [chat.outgoing] : [];
   const entries = [...(chat.history ? before.slice(-chat.shownEarlier) : []), ...fresh, ...outgoing];
   const moreEarlier = chat.history && before.length > chat.shownEarlier;
   // The newest message is in view whenever one arrives, grows or the earlier ones open (29 Oct: they opened at the oldest,
@@ -360,6 +379,9 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
                 />
               )}
               <span className="sr-only">{entry.item.type === "userMessage" ? "You" : "Matilda"}: </span>
+              {messageImages(entry).map((src, index) => (
+                <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />
+              ))}
               <MarkdownText
                 text={entry.item.type === "agentMessage" ? shownReply(message(entry)) : message(entry)}
                 allowImages={false}
@@ -386,7 +408,24 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
           {voiceError}
         </p>
       )}
+      {chat.pictures.notice && <p className="matilda-mini-error" role="alert">{chat.pictures.notice}</p>}
+      <div className="max-h-24 overflow-auto">
+        <AttachmentChips
+          attachments={chat.pictures.images}
+          onRemove={id => chat.pictures.setImages(current => current.filter(image => image.id !== id))}
+        />
+      </div>
       <form
+        onDragOver={event => {
+          if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+        }}
+        onDrop={event => {
+          const files = transferFiles(event.dataTransfer);
+          if (!files.length) return;
+          event.preventDefault();
+          event.stopPropagation();
+          void chat.pictures.add(files);
+        }}
         aria-label="Message Matilda"
         className="matilda-mini-composer"
         onSubmit={event => {
@@ -396,7 +435,37 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
           void chat.send();
         }}
       >
+        <input
+          hidden
+          ref={picker}
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          onChange={event => {
+            void chat.pictures.add(Array.from(event.target.files ?? []));
+            event.target.value = "";
+            field.current?.focus();
+          }}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Attach images"
+          title="Attach images"
+          disabled={chat.pictures.reading}
+          onClick={() => picker.current?.click()}
+        >
+          <Paperclip size={16} />
+        </Button>
         <Textarea
+          onPaste={event => {
+            const files = transferFiles(event.clipboardData);
+            if (!files.length) return;
+            event.preventDefault();
+            event.stopPropagation();
+            void chat.pictures.add(files);
+          }}
           ref={field}
           aria-label="Message Matilda"
           placeholder="Message Matilda…"
@@ -438,7 +507,7 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
           size="icon-sm"
           aria-label="Send to Matilda"
           title="Send to Matilda"
-          disabled={!chat.draft.trim() || chat.posting || chat.conversation.busy}
+          disabled={(!chat.draft.trim() && !chat.pictures.images.length) || chat.posting || chat.pictures.reading}
         >
           <SendIcon size={18} />
         </Button>
