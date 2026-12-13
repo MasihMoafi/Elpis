@@ -395,6 +395,7 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
       | Promise<{ call: (name: string, args: unknown) => unknown } | null>
       | { call: (name: string, args: unknown) => unknown }
       | null = () => null,
+    mail: ToolHandler | null = null,
     documents: ToolHandler | null = null,
     screenCapture: ToolHandler | null = null;
   if (connectionFile) {
@@ -445,7 +446,10 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
           if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(id))
             throw Error("Invalid browser session metadata.");
           let result;
-          if (screenTools.some(tool => tool.name === request.name)) {
+          if (request.name === "session_message" || request.name === "session_inbox") {
+            if (!mail || id !== owner) throw Error("A chat can only use its own mailbox.");
+            result = await mail(owner, request.name, request.arguments);
+          } else if (screenTools.some(tool => tool.name === request.name)) {
             if (!screenCapture) throw Error("Screen capture is unavailable in this desktop.");
             result = await screenCapture(id, request.name, request.arguments);
           } else if (documentTools.some(tool => tool.name === request.name)) {
@@ -474,6 +478,9 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
     connectionFile,
     setResolver(value: typeof resolveAgent) {
       resolveAgent = value;
+    },
+    setMail(value: ToolHandler) {
+      mail = value;
     },
     setDocuments(value: ToolHandler) {
       documents = value;
@@ -506,6 +513,7 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
     },
     async close() {
       resolveAgent = () => null;
+      mail = null;
       documents = null;
       screenCapture = null;
       scopes.clear();

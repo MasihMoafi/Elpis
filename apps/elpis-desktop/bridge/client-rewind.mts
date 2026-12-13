@@ -1,4 +1,5 @@
 import { BridgeError, object, text, threadId } from "./validate.mts";
+import { inboxNotice } from "./session-mail.mts";
 import { ragMessage } from "./rag-command.mts";
 import { randomUUID } from "node:crypto";
 import { replacementEligibility } from "../lib/turn-replacement.ts";
@@ -275,9 +276,10 @@ export async function impl_rewind(this: DesktopClient, clientState: ClientState,
 }
 
 /** Both new turns and follow-ups need the setting that was saved at send time. */
-export async function delegationContext(client: DesktopClient, state: ClientState) {
+export async function delegationContext(client: DesktopClient, state: ClientState, recipient: string) {
   const { config } = await internal_rpc(client, state, "config/read", { includeLayers: false });
-  const policy = config?.features?.multi_agent === false ? SUBAGENT_POLICY.disabled : SUBAGENT_POLICY.enabled;
+  const policy = config?.features?.multi_agent === false ? SUBAGENT_POLICY.disabled :
+    [SUBAGENT_POLICY.enabled, inboxNotice(state.profileHome, recipient)].filter(Boolean).join(" ");
   return {
     "elpis.subagents": { kind: "application", value: `${policy}\nApplies to turn request ${randomUUID()}.` },
   };
@@ -291,7 +293,7 @@ export async function internal_startTurn(
 ) {
   params = {
     ...params,
-    additionalContext: { ...params.additionalContext, ...(await delegationContext(this, clientState)) },
+    additionalContext: { ...params.additionalContext, ...(await delegationContext(this, clientState, thread.id)) },
   };
   // Snapshot before turn/start can execute tools. Non-Git or oversized folders still support conversation rewind.
   const pending = `pending-${randomUUID()}`;

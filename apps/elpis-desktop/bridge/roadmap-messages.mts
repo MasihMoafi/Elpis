@@ -1,3 +1,4 @@
+import { recentMail } from "./session-mail.mts";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -10,7 +11,8 @@ export type Exchange = {
   text: string;
   item: string;
   turn: string;
-  source: "sendInput" | "sendMessage" | "followupTask" | "steer" | "send";
+  source: "sendInput" | "sendMessage" | "followupTask" | "steer" | "send" | "inbox";
+  opened?: boolean;
   receipt?: { turn: string; item: string };
 };
 export type MessagePage = { messages: Exchange[]; before: number | null };
@@ -80,10 +82,12 @@ if (parentPort && workerData?.roadmapFile)
 
 export async function messagePage(home: string, before?: number): Promise<MessagePage> {
   const file = path.join(home, "thread_history_1.sqlite");
-  if (!existsSync(file)) return { messages: [], before: null };
-  return new Promise((resolve, reject) => {
+  const mail = before === undefined ? recentMail(home) : [];
+  if (!existsSync(file)) return { messages: mail, before: null };
+  return new Promise<MessagePage>((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), { workerData: { roadmapFile: file, before } });
-    worker.once("message", resolve);
+    worker.once("message", (page: MessagePage) => resolve(mail.length
+      ? { ...page, messages: [...mail, ...page.messages].sort((a, b) => b.at - a.at) } : page));
     worker.once("error", reject);
     worker.once("exit", code => { if (code) reject(Error("Could not read agent exchanges.")); });
   });

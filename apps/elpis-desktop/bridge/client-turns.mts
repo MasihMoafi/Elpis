@@ -346,7 +346,7 @@ export async function impl_steer(
     if (thread.desktopAccess.mode === "continue")
       throw new BridgeError("Wait for this agent to finish; a message then continues it in a new conversation.", 409);
     await clientState.workflowRuns.noteManualSteer(id as string);
-    const additionalContext = await delegationContext(this, clientState);
+    const additionalContext = await delegationContext(this, clientState, thread.id);
     try {
       return await internal_rpc(this, clientState, "turn/steer", { ...params, additionalContext });
     } catch (error) {

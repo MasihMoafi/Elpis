@@ -191,3 +191,42 @@ test("stdio MCP initializes, forwards tools over the socket, and fails closed wh
   }
   await assert.rejects(callBrowser(endpoint.path, "browser_tabs", {}));
 });
+
+test("existing chats exchange attributed mail through the desktop without starting a turn", async t => {
+  const { sessionMail, inboxNotice } = await import("./session-mail.mts");
+  const { messagePage } = await import("./roadmap-messages.mts");
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "chat-inbox-"));
+  const endpoint = await startBrowserAgentSocket();
+  t.after(async () => { await endpoint.close(); await fs.rm(home, { recursive: true, force: true }); });
+  const a = "12345678-0000-7000-8000-0123456789ab", b = "12345678-0000-7000-8000-0123456789ac";
+  let subagents = false, archived = false;
+  endpoint.setMail(sessionMail({
+    contextSwitches: async () => ({ subagents }),
+    readThreadMetadata: async id => ({ id, archived }),
+  }, home));
+  const cap = endpoint.scope("pending");
+  endpoint.rebind("pending", a);
+  const post = (body: object, id = a) => callBrowser(endpoint.path, "session_message", body, cap, id);
+  const read = (id: string) => callBrowser(endpoint.path, "session_inbox", {}, endpoint.scope(id), id);
+  const note = { to: b, text: "Which checkpoint is next?" };
+  await assert.rejects(post(note), /off/);
+  subagents = true;
+  await assert.rejects(post(note, b), /own mailbox/);
+  await assert.rejects(post({ ...note, from: b }), /fields/);
+  await assert.rejects(post({ ...note, to: a }), /another chat/);
+  archived = true;
+  await assert.rejects(post(note), /unavailable/);
+  archived = false;
+  assert.deepEqual((await messagePage(home)).messages, []);
+  assert.equal((await post(note) as { startedTurn: boolean }).startedTurn, false);
+  assert.match(inboxNotice(home, b), /session_inbox/);
+  assert.equal(inboxNotice(home, a), "");
+  assert.equal((await messagePage(home)).messages[0]?.opened, false);
+  assert.deepEqual((await read(a) as { messages: unknown[] }).messages, []);
+  assert.equal((await read(b) as { messages: { text: string }[] }).messages[0]?.text, note.text);
+  assert.equal(inboxNotice(home, b), "");
+  const message = (await messagePage(home)).messages[0];
+  assert.deepEqual([message?.from, message?.to, message?.text, message?.opened], [a, b, note.text, true]);
+  subagents = false;
+  await assert.rejects(read(b), /off/);
+});

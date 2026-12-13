@@ -20,6 +20,7 @@ export type MainServer = {
 export type BrowserAgentSocket = {
   path: string;
   connectionFile: string;
+  setMail: (handler: (id: string, name: string, args: unknown) => unknown) => void;
   scope: (id: string) => unknown;
   rebind: (from: string, to: string) => void;
   revoke: (id: string) => void;
@@ -129,7 +130,7 @@ function createMainBackendImpl({
       }
       await seedShippedDefaults(store);
       const { startDesktopServer } = await import(pathToFileURL(path.join(appDir, "../bridge/server.mts")).href);
-      const { DesktopClient, existingSocket } = await import(
+      const { DesktopClient, existingSocket, elpisHome } = await import(
         pathToFileURL(path.join(appDir, "../bridge/client.mts")).href
       );
       const { ensureInstalledRuntime, selectedDesktopEngine } = await import(pathToFileURL(path.join(appDir, "runtime.mts")).href);
@@ -162,6 +163,8 @@ function createMainBackendImpl({
             },
           },
         });
+        const { sessionMail } = await import(pathToFileURL(path.join(appDir, "../bridge/session-mail.mts")).href);
+        browserAgentSocket.setMail(sessionMail(client, elpisHome()));
         state.setSleepBlocker(createSleepBlocker({ powerSaveBlocker, client, store }));
         // A connected terminal may keep the previous bridge and engine alive after an install.
         const noteEngine = () => {

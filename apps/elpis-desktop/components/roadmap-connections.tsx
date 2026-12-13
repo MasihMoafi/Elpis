@@ -55,14 +55,14 @@ export function ExchangeDetails({ messages, name, open }: People & { messages: E
         <time dateTime={new Date(m.at).toISOString()}>{stamp(m.at)}</time>
       </div>
       <p className="whitespace-pre-wrap [overflow-wrap:anywhere]" dir="auto">{m.text}</p>
-      <p className="text-sm text-muted-foreground">{m.receipt ? "Recorded in recipient chat" : "Sent · Receipt unconfirmed"}</p>
+      <p className="text-sm text-muted-foreground">{m.source === "inbox" ? (m.opened ? "Opened by recipient" : "In recipient inbox") : m.receipt ? "Recorded in recipient chat" : "Sent · Receipt unconfirmed"}</p>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => open(m.from)}>Open source chat</Button>
         <Button size="sm" variant="ghost" onClick={() => open(m.to)}>Open recipient</Button>
       </div>
       <Disclosure>
         <DisclosureSummary>Message source</DisclosureSummary>
-        <div className="break-all text-xs text-muted-foreground">{m.source} · {m.turn} / {m.item}
+        <div className="break-all text-xs text-muted-foreground">{m.source} · {m.turn && m.turn + " / "}{m.item}
         {m.receipt && <p>Receipt · {m.receipt.turn} / {m.receipt.item}</p>}
         </div>
       </Disclosure>
