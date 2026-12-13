@@ -272,7 +272,7 @@ export function useRuntimeEvents({
             if (reaction) window.dispatchEvent(new CustomEvent(HEART_REACTION, { detail: reaction }));
           }
           const currentTurn = threadId && activeTurnsRef.current[threadId];
-          const finishing = method === "turn/completed" && !completedTurns.current.has(params.turn.id);
+          const finishing = method === "turn/completed";
           const endsCurrent = finishing && (!currentTurn || currentTurn === params.turn.id);
           if (threadId && method === "turn/started" && !completedTurns.current.has(params.turn.id)) {
             turnRevisions.current[threadId] = (turnRevisions.current[threadId] ?? 0) + 1;
@@ -284,6 +284,7 @@ export function useRuntimeEvents({
           if (
             threadId &&
             endsCurrent &&
+            !completedTurns.current.has(params.turn.id) &&
             params.turn.status === "completed" &&
             !params.turn.error &&
             !isAgentRun(threadsRef.current.find(thread => thread.id === threadId) ?? {})
@@ -321,6 +322,8 @@ export function useRuntimeEvents({
             clearTurnStopping(params.threadId);
           }
           if (finishing) completedTurns.current.add(params.turn.id);
+          // A recovered turn may report success after an earlier failure with the same id.
+          // Only the unread notification is once per turn, not the correction to its state.
           if (endsCurrent) {
             turnRevisions.current[params.threadId] = (turnRevisions.current[params.threadId] ?? 0) + 1;
             // Capture list revisions first. The completion is authoritative even if
