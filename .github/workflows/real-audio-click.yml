@@ -1,0 +1,120 @@
+name: Real Audacious chat click
+on:
+  push:
+    branches: [check/chat-audio-real]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  playback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a482ba6a52b6b7a34707d301c0c7e24e007d8faf
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends audacious audacious-plugins python3-dbus python3-gi pulseaudio pulseaudio-utils dbus-x11 xvfb xauth
+          npm ci --no-audit --no-fund --ignore-scripts
+          node bridge/build-resources.mts
+          node --test bridge/matilda-companion.test.mts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer-unverified
+          path: apps/elpis-desktop/out
+          run-id: 49124350192
+          github-token: ${{ github.token }}
+      - name: Play a generated PCM file on a silent sink from the rendered chat
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+        run: |
+          test "$(cat out/.commit)" = "$(git rev-parse HEAD)"
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/bus" HOME="$RUNNER_TEMP/home"
+          mkdir -m700 -p "$XDG_RUNTIME_DIR" "$HOME/Music" "$HOME/.config" "$RUNNER_TEMP/screens"
+          dbus-run-session -- xvfb-run -a bash -se <<'BASH'
+          set -e
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=quiet
+          pactl set-default-sink quiet
+          trap 'audtool shutdown || true; pulseaudio -k || true' EXIT
+          printf '[Default Applications]\naudio/vnd.wave=audacious.desktop;\naudio/x-wav=audacious.desktop;\n' > "$HOME/.config/mimeapps.list"
+          audacious --headless &
+          first=$!
+          sleep 2
+          audtool shutdown
+          wait "$first"
+          sed -i '/^general .*mpris2.so$/,/^enabled/ s/^enabled 0/enabled 1/' "$HOME/.config/audacious/plugin-registry"
+          grep -A10 'mpris2.so' "$HOME/.config/audacious/plugin-registry"
+          /usr/bin/python3 - <<'PY' &
+          import dbus, dbus.service, dbus.mainloop.glib, os, wave
+          from gi.repository import GLib, Gio
+          for name in ['OpenAI-Alloy-demo.wav','another recording #2.wav']:
+              file=os.path.expanduser('~/Music/'+name)
+              with wave.open(file, 'wb') as f:
+                  f.setparams((1,2,16000,0,'NONE','NONE'))
+                  f.writeframes(bytes(32000*15))
+              print(file, Gio.File.new_for_path(file).query_default_handler().get_id(), flush=True)
+          dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+          bus=dbus.SessionBus()
+          name=dbus.service.BusName('org.mpris.MediaPlayer2.Blanket',bus)
+          class Blanket(dbus.service.Object):
+              @dbus.service.method('org.freedesktop.DBus.Properties',in_signature='s',out_signature='a{sv}')
+              def GetAll(self,iface):
+                  if iface.endswith('.Player'): return {'CanPlay':True,'CanControl':True,'PlaybackStatus':'Playing'}
+                  return {'Identity':'Blanket','CanQuit':True,'CanRaise':True,'DesktopEntry':'com.rafaelmardojai.Blanket'}
+          p=Blanket(bus,'/org/mpris/MediaPlayer2')
+          GLib.MainLoop().run()
+          PY
+          blanket=$!
+          sleep 1
+          busctl --user list | grep org.mpris
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {execFileSync} from 'node:child_process';
+          import {pathToFileURL} from 'node:url';
+          import {fixture} from './tests/parity-fixture.cts';
+          import {createMatildaCompanion} from './bridge/matilda-companion.mts';
+          const companion=createMatildaCompanion({store:{companion:async()=>({pinned:[],favorite:null}),chat:async()=>null}});
+          const paths=['OpenAI-Alloy-demo.wav','another recording #2.wav','missing.wav'].map(x=>process.env.HOME+'/Music/'+x);
+          const reply=paths.map((file,i)=>'[sample '+i+']('+pathToFileURL(file).href+')').join(' ');
+          let result;
+          const f=await fixture({chat:[['t1','Listen',reply]],routes:{'/api/love-spot/companion':async body=>{
+            if(!body) return {pinned:false,music:null,threadId:null};
+            try {result=await companion.act(body)} catch(e){result={__http:404,error:e.message}}
+            console.log(body,result?.music?.uri,result?.music?.status,result?.error);
+            return result;
+          }}});
+          try {
+            await f.open('chat-a');
+            for(const i of [0,1,1,2]) {
+              result=null;
+              await f.page.getByRole('button',{name:'sample '+i,exact:true}).click({timeout:5000});
+              for(let j=0;!result&&j<150;j++)await new Promise(r=>setTimeout(r,50));
+              await f.page.screenshot({path:process.env.RUNNER_TEMP+'/screens/audio-'+i+'.png'});
+              if(i===2){assert.match(result.error,/unavailable/);continue}
+              console.log(execFileSync('audtool',['current-song-filename'],{encoding:'utf8'}));
+              assert.equal(result.music?.uri,pathToFileURL(paths[i]).href);
+              assert.equal(result.music?.status,'Playing');
+              assert.equal(result.music?.player,'org.mpris.MediaPlayer2.audacious');
+              assert.equal(await f.page.getByRole('region',{name:'File viewer'}).count(),0);
+            }
+            assert.deepEqual(f.errors,[]);
+          } finally {await f.close()}
+          JS
+          kill "$blanket"
+          BASH
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: audio-clicks
+          path: ${{ runner.temp }}/screens
+          retention-days: 3
