@@ -34,12 +34,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          until gh run download 49089917286 -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/package" 2>/dev/null; do
-            test "$(gh run view 49089917286 --json status --jq .status)" != completed
+          until gh run download 49090434877 -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/package" 2>/dev/null; do
+            test "$(gh run view 49090434877 --json status --jq .status)" != completed
             sleep 25
           done
           cd "$RUNNER_TEMP/package"
-          test "$(cat runtime-source.txt)" = 338ee32fb29bfd0f6337ae004154c067a46be407
+          test "$(cat runtime-source.txt)" = eacab2aa9957fc0701c9df3b9cd477f29d73d7e8
           sha256sum -c runtime-SHA256SUMS
           chmod +x elpis bwrap codex-code-mode-host
           mkdir -p codex-resources
@@ -47,7 +47,7 @@ jobs:
       - name: Interact while the save, old settings snapshots, and failed save are delayed
         run: |
           export PROBE_ENGINE="$RUNNER_TEMP/engine/elpis" EFFORT_FRAMES="$RUNNER_TEMP/frames"
-          for variant in ordinary --late-snapshots --reject-effort; do
+          for variant in ordinary --late-snapshots --reject-effort --superseded-rejection --disconnect-effort; do
             xvfb-run -a -s '-screen 0 1700x960x24' node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --effort-roundtrip "$variant"
           done
           node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --ledger-roundtrip

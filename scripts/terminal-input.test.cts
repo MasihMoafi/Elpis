@@ -34,6 +34,9 @@ let takeEffortReply = false;
 const effortsSent: string[] = [];
 const lateEffortSnapshot = process.argv.includes('--late-snapshots');
 const rejectEffort = process.argv.includes('--reject-effort');
+const supersededRejection = process.argv.includes('--superseded-rejection');
+const dropEffort = process.argv.includes('--disconnect-effort');
+let terminateSettingsConnection: (() => void) | undefined;
 let holdEffortSnapshots = false;
 const snapshots: Array<() => void> = [];
 
@@ -218,6 +221,7 @@ async function stopAppServer() {
     const address = proxy.address(); assert(address && typeof address !== 'string');
     remote = `ws://127.0.0.1:${address.port}`;
     recallProxy.on('connection', (downstream: Socket) => {
+      terminateSettingsConnection = () => downstream.terminate();
       const upstream = new WebSocket(upstreamAddress);
       const queued: string[] = [];
       const recallIds = new Set<number | string>();
@@ -231,7 +235,7 @@ async function stopAppServer() {
           if (value) effortsSent.push(value);
           if (takeEffortReply) {
             takeEffortReply = false;
-            if (rejectEffort) {
+            if (rejectEffort || supersededRejection) {
               releaseRecallReply = () => downstream.send(JSON.stringify({id:message.id,error:{code:-32603,message:'Synthetic save failure'}}));
               return;
             }
@@ -279,13 +283,14 @@ async function stopAppServer() {
     takeEffortReply = true;
     key('S-Up');
     await screenWhen(() => Boolean(releaseRecallReply), 'effort-ack-held');
-    key('S-Down'); type('draft while saving');
+    if (!rejectEffort && !dropEffort) key('S-Down');
+    type('draft while saving');
     await pause(650);
     const responsive = capture().includes('draft while saving');
     console.log(JSON.stringify({editableBeforeReply:responsive,effortsWhileHeld:effortsSent.slice()}));
     assert.equal(responsive,!slowEffortExpected);
     if(!slowEffortExpected) {
-      assert.deepEqual(effortsSent.slice(-2),['high','medium']);
+      if(!rejectEffort && !dropEffort) assert.deepEqual(effortsSent.slice(-2),['high','medium']);
       await frame(rejectEffort?'waiting-rejected':lateEffortSnapshot?'waiting-late':'editing-while-saving');
     }
     if(lateEffortSnapshot) {
@@ -296,6 +301,18 @@ async function stopAppServer() {
       holdEffortSnapshots=false;
       for(const deliver of snapshots.splice(0))deliver();
     }
+    if(dropEffort) {
+      // Disconnect while the write is unconfirmed; never resubmit a user message.
+      assert(terminateSettingsConnection);terminateSettingsConnection();
+      await screenWhen(s=>s.includes('Reconnecting') || s.includes('Connection lost') || s.includes('Reconnected'),'connection-interrupted');
+      await screenWhen(s=>!s.includes('Reconnecting') && s.includes('draft while saving'),'connection-restored');
+      assert(!capture().includes('thread/settings/update failed in TUI'));
+      assert((capture().match(/Connection lost before Elpis could confirm/g) ?? []).length <= 1);
+      assert.equal(provider.requests.length,0);await frame('restored-draft');
+      provider.actions.push(message('RECONNECTED_EFFORT'));
+      key('Enter');await screenWhen(s=>s.includes('RECONNECTED_EFFORT'),'send-after-reconnect');
+      assert.equal(provider.requests.length,1);pass('connection loss keeps the draft and never replays a paid request');return;
+    }
     if(!slowEffortExpected && !rejectEffort) {
       provider.actions.push(message('EFFORT_RECEIVED'));
       key('Enter');
@@ -303,9 +320,11 @@ async function stopAppServer() {
     }
     releaseRecallReply!();
     if(rejectEffort) {
-      await screenWhen(s=>s.includes('Could not save') && s.includes('draft while saving'),'failed-save-preserves-draft');
+      await screenWhen(s=>s.includes('Synthetic save failure') && s.includes('draft while saving'),'failed-save-preserves-draft');
       await frame('reported-failure');
+      key('S-Down');
     }
+    if(supersededRejection){ await pause(200);assert(!capture().includes('Could not save reasoning effort')); }
     if(slowEffortExpected || rejectEffort) {
       await screenWhen(s=>s.includes('draft while saving') && effortsSent.at(-1)==='medium','last-effort-wins');
       provider.actions.push(message('EFFORT_RECEIVED'));
@@ -340,13 +359,16 @@ async function stopAppServer() {
     };
     await turn(1); await toggleCount(2); await turn(2);
     await toggleCount(1); await turn(3); await toggleCount(1); await turn(4);
+    await toggleCount(1); await turn(5);
+    await toggleCount(2); await turn(6);
     const bodies=provider.requests.map(r=>r.body);
     const counts=bodies.map(b=>JSON.stringify(b).split('SYNTHETIC_LEDGER_NOTE_80782').length-1);
     const inputs=bodies.map(b=>b.input as unknown[]);
     const prefix=inputs[0]!.every((v,i)=>JSON.stringify(v)===JSON.stringify(inputs[1]![i]));
-    const sharedKey=bodies.every(b=>b.prompt_cache_key===bodies[0]!.prompt_cache_key);
-    console.log(JSON.stringify({sourceCopies:counts,roundTripUnchangedInputPrefix:prefix,sharedKey,firstInputItems:inputs[0]!.length,unchangedSettings:['instructions','tools','model'].every(k=>JSON.stringify(bodies[0]![k])===JSON.stringify(bodies[1]![k]))}));
-    assert.deepEqual(counts,[1,1,0,1]);assert.equal(prefix,true);assert.equal(sharedKey,true);
+    const offPrefix=inputs[4]!.every((v,i)=>JSON.stringify(v)===JSON.stringify(inputs[5]![i]));
+    const sharedKey=typeof bodies[0]!.prompt_cache_key==='string' && bodies.every(b=>b.prompt_cache_key===bodies[0]!.prompt_cache_key);
+    console.log(JSON.stringify({sourceCopies:counts,roundTripUnchangedInputPrefix:prefix,offOnOffUnchangedInputPrefix:offPrefix,sharedKey,firstInputItems:inputs[0]!.length,unchangedSettings:['instructions','tools','model'].every(k=>JSON.stringify(bodies[0]![k])===JSON.stringify(bodies[1]![k]))}));
+    assert.deepEqual(counts,[1,1,0,1,0,0]);assert.equal(prefix,true);assert.equal(offPrefix,true);assert.equal(sharedKey,true);
     pass('toggling twice keeps the request prefix; withdrawal removes the source and readmission restores one copy');return;
   }
   if (checkQueue) {
