@@ -84,7 +84,10 @@ for (const scenario of ['creating', 'existing', 'refused', 'newer draft']) {
       if (scenario === 'newer draft') await f.composer.fill(next);
       await f.open('chat-b');
       await f.composer.fill('Other chat draft');
-      if (!refused) f.turns.push(['sent-once', prompt, 'Acknowledged.']);
+      if (!refused) {
+        const imageUrl = fresh ? 'data:image/png;base64,' + PNG.toString('base64') : undefined;
+        f.turns.push(['sent-once', prompt, 'Acknowledged.', [], null, imageUrl]);
+      }
       release();
       await acknowledged;
       assert.equal(await f.composer.inputValue(), 'Other chat draft');
