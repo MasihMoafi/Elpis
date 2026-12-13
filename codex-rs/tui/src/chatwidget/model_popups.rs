@@ -567,14 +567,18 @@ impl ChatWidget {
             };
 
             let choice_effort = Some(effort);
-            let actions = vec![self.session_model_action(model_slug.clone(), choice_effort.clone())];
+            let actions =
+                vec![self.session_model_action(model_slug.clone(), choice_effort.clone())];
             items.push(SelectionItem {
                 name: effort_label,
                 description,
                 selected_description,
                 is_current: is_current_model && Some(choice) == highlight_choice.as_ref(),
-                secondary_action: self
-                    .default_model_selection_action(model_slug.clone(), choice_effort, effort_only),
+                secondary_action: self.default_model_selection_action(
+                    model_slug.clone(),
+                    choice_effort,
+                    effort_only,
+                ),
                 actions,
                 dismiss_on_select: true,
                 ..Default::default()
@@ -615,10 +619,11 @@ impl ChatWidget {
             format!("Select Reasoning Level for {model_label}").bold(),
         )];
         if self.config.model_provider_id == "openrouter" {
-            lines.push(Line::from("OpenRouter may map levels to what the model supports.".dim()));
+            lines.push(Line::from(
+                "OpenRouter may map levels to what the model supports.".dim(),
+            ));
         }
-        let header = Paragraph::new(lines)
-        .wrap(Wrap { trim: false });
+        let header = Paragraph::new(lines).wrap(Wrap { trim: false });
 
         self.bottom_pane.show_selection_view(SelectionViewParams {
             header: Box::new(header),
@@ -667,8 +672,11 @@ impl ChatWidget {
                 name: Self::reasoning_effort_label(&effort),
                 description: Some(description.to_string()),
                 is_current: is_current_model && Some(&effort) == highlight_choice.as_ref(),
-                secondary_action: self
-                    .default_model_selection_action(model_slug.clone(), Some(effort.clone()), is_current_model),
+                secondary_action: self.default_model_selection_action(
+                    model_slug.clone(),
+                    Some(effort.clone()),
+                    is_current_model,
+                ),
                 actions,
                 dismiss_on_select: true,
                 ..Default::default()

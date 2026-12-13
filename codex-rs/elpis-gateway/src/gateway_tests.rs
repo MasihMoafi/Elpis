@@ -488,3 +488,19 @@ async fn a_provider_is_browsed_straight_from_its_vendor() {
     let openai = ModelProviderInfo::create_openai_provider(/*base_url*/ None);
     assert!(provider_models(home.path(), &openai).await.is_none());
 }
+
+#[test]
+fn distinguishes_pending_reservations_from_an_exhausted_balance() {
+    let hold = json!({"error": {
+        "message": "Budget exceeded",
+        "metadata": {"limit_source": "openrouter_in_flight_budget"}
+    }});
+    let status = StatusCode::PAYMENT_REQUIRED;
+    let pending = GatewayError::from_vendor(status, &hold.to_string(), "openrouter");
+    assert_eq!(pending.status, status);
+    assert!(pending.message.contains("in-flight"));
+    let other = GatewayError::from_vendor(status, &hold.to_string(), "other");
+    assert!(other.message.contains("Budget exceeded"));
+    let balance = GatewayError::from_vendor(status, "Insufficient credits", "openrouter");
+    assert!(balance.message.contains("Insufficient credits"));
+}

@@ -62,10 +62,9 @@ impl ChatWidget {
                             SelectionItem {
                                 name: Self::reasoning_effort_label(&choice.effort),
                                 is_current: current,
-                                actions: vec![self.session_model_action(
-                                    choice.model,
-                                    Some(choice.effort),
-                                )],
+                                actions: vec![
+                                    self.session_model_action(choice.model, Some(choice.effort)),
+                                ],
                                 dismiss_on_select: true,
                                 ..Default::default()
                             }
@@ -160,7 +159,11 @@ impl ChatWidget {
                 .iter()
                 .filter_map(|level| {
                     let id = format!("{family}-{level}");
-                    let preset = self.model_catalog.models.iter().find(|preset| preset.model == id)?;
+                    let preset = self
+                        .model_catalog
+                        .models
+                        .iter()
+                        .find(|preset| preset.model == id)?;
                     Some(EffortChoice {
                         name: level.to_string(),
                         model: id,

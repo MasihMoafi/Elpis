@@ -642,17 +642,11 @@ async fn picking_an_antigravity_model_selects_it_with_provider_antigravity() {
         chat.handle_key_event(KeyEvent::from(KeyCode::Char(ch)));
     }
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
-    let preset = assert_matches!(
-        rx.try_recv(),
-        Ok(AppEvent::OpenReasoningPopup { model }) => model
-    );
-    assert_eq!(preset.model, AGY_MODEL);
-    chat.open_reasoning_popup(preset);
     let events: Vec<AppEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
     assert!(
         events
             .iter()
-            .any(|event| matches!(event, AppEvent::UpdateModel(model) if model == AGY_MODEL)),
+            .any(|event| matches!(event, AppEvent::SelectSessionModel { model, .. } if model == AGY_MODEL)),
         "{events:?}"
     );
     assert!(
@@ -827,7 +821,7 @@ async fn first_subscription_browse_can_select_a_known_model_before_the_network_r
     }
     chat.handle_key_event(KeyCode::Enter.into());
     assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|ev| matches!(
-        ev, AppEvent::OpenReasoningPopup { model } if model.model == "claude/fixture"
+        ev, AppEvent::SelectSessionModel { model, .. } if model == "claude/fixture"
     )));
     chat.finish_elpis_models_loading(pending, provider.to_string(), Err("offline".into()));
     assert!(!render_bottom_popup(&chat, 120).contains("Choose a mind"));

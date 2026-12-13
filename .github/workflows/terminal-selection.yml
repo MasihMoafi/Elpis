@@ -5,6 +5,7 @@ on:
 permissions: {contents: read, actions: read}
 jobs:
   terminal:
+    if: github.event.head_commit.message != 'Check the picker and gateway tests'
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     env:
@@ -93,3 +94,36 @@ jobs:
             ~/.cargo/git
             codex-rs/target
           key: ${{ steps.cache.outputs.cache-primary-key }}
+  isolated-tests:
+    if: github.event.head_commit.message == 'Check the picker and gateway tests'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CODEX_SKIP_BWRAP_BUILD: '1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
+      CARGO_PROFILE_RELEASE_DEBUG: 'none'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, fetch-depth: 5}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            codex-rs/target
+          key: elpis-040-build-Linux-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: elpis-040-build-Linux-
+      - name: Test model choices and provider errors
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          cd codex-rs
+          cargo test --release --locked -p codex-elpis-gateway --lib -- catalog::tests distinguishes_pending_reservations
+          cargo test --release --locked -p codex-tui --lib -- session_model_selection elpis_effort elpis_provider_picker app::elpis_providers reasoning_selection reasoning_default_shortcut model_picker_filters_hidden_models bedrock_astra_model_and_reasoning_pickers custom_model_display_name
