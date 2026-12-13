@@ -1,9 +1,9 @@
-name: Model picker visual review
+name: Concurrent model search behavior
 on:
   push:
-    branches: [check/picker-visual-review]
+    branches: [check/concurrent-model-search]
 concurrency:
-  group: final-picker-visual-review
+  group: concurrent-model-search
   cancel-in-progress: true
 permissions:
   contents: read
@@ -18,9 +18,9 @@ jobs:
           - run: '49082978479'
             mode: ''
             sha: '56d27527dace23066106dfd714aa95a52e6ee3d1'
-          - run: '49090434877'
+          - run: '49095427119'
             mode: ''
-            sha: 'eacab2aa9957fc0701c9df3b9cd477f29d73d7e8'
+            sha: '8e97e8114f4fe4a6ec9f09941640fafca67c12c6'
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -30,6 +30,7 @@ jobs:
         with:
           node-version: '24'
       - run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends tmux xvfb xauth xterm xdotool imagemagick fonts-dejavu-core
           npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
@@ -68,6 +69,9 @@ jobs:
         env:
           MODE: ${{ matrix.mode }}
         run: |
+          if test "${{ matrix.run }}" = 49082978479; then cases=baseline; else cases="success failure closed"; fi
+          for c in $cases; do CONCURRENT_MODEL_CASE=$c node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --known-picker; done
+          if test "$cases" = baseline; then exit 0; fi
           export PICKER_FRAMES="$RUNNER_TEMP/frames"
           xvfb-run -a -s '-screen 0 1700x960x24' node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --known-picker $MODE
           if test -z "$MODE"; then

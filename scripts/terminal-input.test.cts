@@ -28,6 +28,10 @@ const queueEmptyEnter = process.argv.includes('--queue-empty-enter');
 const nativeCodeMode = queueCodeModeDelivery || queueEmptyEnter;
 const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaudeDelivery;
 const pickerTrial = process.argv.includes('--known-picker');
+const concurrentMode = process.env.CONCURRENT_MODEL_CASE;
+const parallelCatalogs = new Map<number | string, {provider: string; reply: (fail: boolean) => void}>();
+let interceptCatalogs = false;
+let catalogFixture: Record<string, unknown> | undefined;
 const pickerFrames = process.env.PICKER_FRAMES;
 const pickerFailure = process.argv.includes('--refresh-error');
 const pickerWidth = pickerFailure ? 80 : 120;
@@ -223,7 +227,18 @@ async function stopAppServer() {
         const data = raw.toString();
         const message: RecallReply = JSON.parse(data);
         if (message.method === 'turn/steer' || message.method === 'turn/start') proxiedSubmissions++;
-        if (pickerTrial && message.method === 'model/list') modelIds.add(message.id);
+        if (pickerTrial && message.method === 'model/list') {
+          if (interceptCatalogs) {
+            assert(catalogFixture);
+            const provider = JSON.parse(data).params?.modelProvider ?? 'default';
+            assert(!parallelCatalogs.has(message.id), 'the transport reused a pending request');
+            parallelCatalogs.set(message.id, {provider, reply: (fail) => downstream.send(JSON.stringify(fail
+              ? {id: message.id, error:{code:-32603,message:'Synthetic catalog unavailable'}}
+              : {id: message.id, result:{data:[{...catalogFixture, id:'model-'+provider, model:'model-'+provider, displayName:'Catalog '+provider}],nextCursor:null}}))});
+            return;
+          }
+          modelIds.add(message.id);
+        }
         if (message.method === 'turn/steer/cancel') recallIds.add(message.id);
         if (upstream.readyState === WebSocket.OPEN) upstream.send(data); else queued.push(data);
       });
@@ -234,6 +249,7 @@ async function stopAppServer() {
           const wire = JSON.parse(data);
           const native = wire.result?.data?.[0];
           assert(native, 'real engine supplied a model for the isolated fixture');
+          catalogFixture = native;
           wire.result.data.push({ ...native, id: 'claude/fixture', model: 'claude/fixture',
             displayName: 'Picker fixture model', hidden: false, isDefault: false,
             supportedReasoningEfforts: [{reasoningEffort:'low', description:'Low'}, {reasoningEffort:'high',description:'High'}],
@@ -279,6 +295,40 @@ async function stopAppServer() {
       const x = rows[y]!.indexOf(label) + 2;
       type(`\x1b[<0;${x};${y+1}M\x1b[<0;${x};${y+1}m`);
     };
+    if (concurrentMode) {
+      interceptCatalogs = true;
+      type('/model'); await pause(250); key('Enter');
+      await screenWhen(s=>s.includes('Choose a provider'), 'catalog-open');
+      if (concurrentMode === 'baseline') {
+        await screenWhen(s=>s.includes('duplicate remote app-server request id') || s.includes('duplicate remote app-server request'), 'collision-before-change');
+        console.log('PASS old menu showed a duplicate request error; transmitted calls:', parallelCatalogs.size);
+        return;
+      }
+      await screenWhen(()=>parallelCatalogs.size >= 2, 'two-pending-catalogs');
+      const calls = [...parallelCatalogs.values()];
+      assert(new Set(calls.map(c=>c.provider)).size >= 2, 'two different providers reached the socket before either replied');
+      console.log('Providers pending together:', calls.map(c=>c.provider));
+      const [first, ...others] = calls;
+      if (concurrentMode === 'closed') {
+        key('Escape');
+        type('preserved draft');
+        await screenWhen(s=>!s.includes('Choose a provider') && s.includes('preserved draft'),'closed-with-draft');
+      }
+      if (concurrentMode === 'success') type('Catalog');
+      for (const other of others.reverse()) other.reply(false);
+      first!.reply(concurrentMode === 'failure');
+      const screen = await screenWhen(s=> concurrentMode === 'closed' ? s.includes('preserved draft') && !s.includes('Choose a provider')
+        : concurrentMode === 'failure' ? s.includes('Synthetic catalog unavailable')
+        : s.includes('Catalog '+first!.provider) && s.includes('Catalog '+others[0]!.provider), 'results');
+      assert(!screen.includes('duplicate remote app-server'));
+      if (concurrentMode === 'closed') {
+        await pause(300); type(' still editable');
+        await screenWhen(s=>s.includes('preserved draft still editable') && !s.includes('Choose a provider'),'late-results-draft');
+      }
+      assert.equal(provider.requests.length,0);
+      pass('concurrent catalogs: '+concurrentMode);
+      return;
+    }
     type('/model'); await pause(250); key('Enter');
     const providers = await screenWhen(s => s.includes('Choose a provider') && s.includes('Claude subscription'), 'providers');
     holdCatalog = true;
