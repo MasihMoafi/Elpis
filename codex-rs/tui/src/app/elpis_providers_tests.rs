@@ -365,6 +365,8 @@ async fn switching_provider_sends_the_queued_follow_up_once_on_the_selected_mode
     fixture.deliver(&reply, Ok(models)).await?;
     assert!(fixture.follow_up_waits());
 
+    // This fixture injects keys directly. The asynchronous switch must not poll real stdin.
+    fixture.tui.pause_events();
     fixture.follow_switch = true;
     fixture.key(KeyCode::Enter);
     fixture.pump().await?;
@@ -425,6 +427,8 @@ async fn a_switch_that_fails_keeps_the_follow_up_on_the_old_chat() -> Result<()>
     fixture.deliver(&reply, Ok(models)).await?;
     assert!(fixture.follow_up_waits());
 
+    // This fixture injects keys directly. The asynchronous switch must not poll real stdin.
+    fixture.tui.pause_events();
     fixture.follow_switch = true;
     let switch = AppEvent::Elpis(ElpisAppEvent::Provider(ElpisProviderEvent::Switch {
         provider_id: "no-such-provider".to_string(),

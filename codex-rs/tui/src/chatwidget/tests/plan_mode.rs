@@ -474,20 +474,14 @@ async fn reasoning_selection_in_plan_mode_model_switch_does_not_open_scope_promp
     chat.open_reasoning_popup(preset);
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
-    let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
-    assert!(
-        events.iter().any(|event| matches!(
-            event,
-            AppEvent::UpdateModel(model) if model == "gpt-5.6-terra"
-        )),
-        "expected model update event; events: {events:?}"
+    assert_matches!(
+        rx.try_recv(),
+        Ok(AppEvent::SelectSessionModel { model, effort: Some(_) }) if model == "gpt-5.6-terra"
     );
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, AppEvent::UpdateReasoningEffort(Some(_)))),
-        "expected reasoning update event; events: {events:?}"
-    );
+    assert!(std::iter::from_fn(|| rx.try_recv().ok()).all(|event| !matches!(
+        event,
+        AppEvent::OpenPlanReasoningScopePrompt { .. } | AppEvent::PersistModelSelection { .. }
+    )));
 }
 
 #[tokio::test]
