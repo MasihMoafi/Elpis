@@ -5,77 +5,82 @@ on:
 permissions:
   contents: read
 jobs:
-  inventory:
+  verify:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Check references and duplicate files
-        run: |
-          python3 - <<'PY'
-          import collections,hashlib,subprocess,re,pathlib
-          paths=subprocess.check_output(['git','ls-files'],text=True).splitlines()
-          texts={}
-          dup=collections.defaultdict(list)
-          words=collections.Counter()
-          for f in paths:
-              p=pathlib.Path(f)
-              if not p.is_file():continue
-              data=p.read_bytes()
-              if len(data)>250:dup[hashlib.sha256(data).digest()].append(f)
-              if len(data)>2200000 or b'\x00' in data:continue
-              s=data.decode(errors='ignore')
-              texts[f]=s
-              words.update(re.findall(r'\b\w+\b',s))
-          for names in dup.values():
-              if len(names)>1 and any(not n.startswith(('codex-rs/','docs/evals/','apps/elpis-desktop/tests/fixtures')) for n in names):
-                  print('COPY',*names[:5])
-          corpus="\n".join(s for f,s in texts.items() if not f.startswith(("codex-rs/","docs/evals/")) and len(s)<450000)
-          for f,s in texts.items():
-              p=pathlib.Path(f)
-              if p.suffix=='.md' and not f.startswith(('codex-rs/vendor/','.agents/','docs/evals/tasks/')):
-                  for ref in re.findall(r'\]\(([^ )\n]+)',re.sub(r'~~~.*?~~~|~~~','',s,flags=re.S)):
-                      if ':' not in ref and not ref.startswith(('#','<')) and not (p.parent/ref.split('#')[0]).exists(): print('LINK',f,ref)
-              if p.suffix=='.rs' and 'elpis' in f:
-                  for m in re.finditer(r'\bfn (\w+)\(',s):
-                      if words[m[1]]==1 and 'test' not in f and 'test' not in s[max(0,m.start()-110):m.start()]:print('RUST',f,m[1])
-              if f.startswith(('codex-rs/','docs/evals/','.agents/','apps/elpis-desktop/tests/fixtures/')):continue
-              if p.suffix in ('.md','.py','.sh','.mts','.cts','.tsx','.ts','.mjs','.cjs','.css') and '.test.' not in f and len(p.stem)>5 and corpus.count(p.stem)==s.count(p.stem):
-                  print('ORPHAN',f)
-          PY
       - uses: actions/setup-node@v7
         with:
           node-version: '26.1.0'
-      - name: Install locked analysis tools
-        run: npm ci --prefix apps/elpis-desktop --ignore-scripts --no-audit --no-fund
-      - name: Check names and imports
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          node bridge/build-resources.mts
+      - name: Trace named exports against resolved imports
         run: |
           node --input-type=module <<'JS'
-          import ts from './apps/elpis-desktop/node_modules/typescript/lib/typescript.js'
+          import ts from 'typescript'
           import {execSync} from 'node:child_process'
           import {readFileSync} from 'node:fs'
-          import {join,dirname} from 'node:path'
-          const files=execSync('git ls-files',{encoding:'utf8'}).split('\n').filter(f=>!f.startsWith('codex-rs/')&&/\.[mc]?[jt]sx?$/.test(f))
-          const tokens=new Map, exports=[], imported=new Set
-          for(const f of files){
-            const s=readFileSync(f,'utf8')
-            for(const word of s.match(/[a-zA-Z_$][\w$]*/g)||[]) tokens.set(word,1+(tokens.get(word)||0))
-            const src=ts.createSourceFile(f,s,ts.ScriptTarget.Latest,true)
-            for(const m of ts.preProcessFile(s,true,true).importedFiles){
-              const dep=m.fileName
-              if (dep.startsWith('.')||dep.startsWith('@/'))imported.add((dep.startsWith('@/')?'apps/elpis-desktop/'+dep.slice(2):join(dirname(f),dep)).replace(/\.[mc]?[jt]sx?$/,''))
-            }
-            for(const st of src.statements) if(st.modifiers?.some(t=>t.kind===ts.SyntaxKind.ExportKeyword)){
-              for(const d of st.declarationList?.declarations||[st]) if(d.name?.text)exports.push([f,d.name.text])
+          import {join,dirname,normalize} from 'node:path'
+          const files=execSync("git ls-files . ../../tools/elpis-claude",{encoding:"utf8"}).split('\n').filter(f=>/\.[mc]?tsx?$/.test(f))
+          const sources=files.map(f=>ts.createSourceFile(f,readFileSync(f,"utf8"),ts.ScriptTarget.Latest,true))
+          const modules=new Map(files.map(f=>[f.replace(/\.[mc]?tsx?$/,''),f]))
+          const used = new Map, all=new Set()
+          for (const sf of sources) for (const s of sf.statements){
+            if (!s.moduleSpecifier) continue
+            const m=s.moduleSpecifier.text
+            if(!m.startsWith(".")&&!m.startsWith("@/")) continue
+            const base=(m.startsWith("@/")?m.slice(2):join(dirname(sf.fileName),m)).replace(/\.[mc]?[jt]sx?$/,"")
+            const target=modules.get(base)||modules.get(base+"/index")
+            if(!target) continue
+            const list=s.importClause?.namedBindings||s.exportClause
+            if(!list?.elements){all.add(target);continue}
+            if(!used.has(target))used.set(target,new Set())
+            for(const e of list.elements)used.get(target).add((e.propertyName??e.name).text)
+          }
+          for(const sf of sources){
+            const f=sf.fileName
+            if(!used.has(f)||all.has(f)||/\.test\.|\/tests?\/|fixtures|\.generated/.test(f))continue
+            for(const s of sf.statements) if(s.modifiers?.some(t=>t.kind===ts.SyntaxKind.ExportKeyword)&&!s.modifiers?.some(t=>t.kind===ts.SyntaxKind.DefaultKeyword)){
+              for(const d of s.declarationList?.declarations||[s])if(d.name?.text&&!used.get(f).has(d.name.text)){
+                const key=d.name.text
+                const count=sf.text.split(key).length-1
+                console.log('CAND',f,key,count)
+              }
             }
           }
-          for(const [f,w] of exports)if(tokens.get(w)===1)console.log('UNUSED',f,w)
-          for(const f of files)if(!imported.has(f.replace(/\.[mc]?[jt]sx?$/,''))&&!/\.test\.|\/tests?\/|\/scripts\/|\.d\.[cm]?ts$/.test(f))console.log('ENTRY',f)
           JS
-      - name: Unused identifiers
-        working-directory: apps/elpis-desktop
+      - name: Focused checks
+        if: always()
         run: |
-          npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
-          node_modules/.bin/tsc -p tsconfig.node.json --noUnusedLocals --noUnusedParameters --pretty false > "$RUNNER_TEMP/diagnostics" || true
-          grep -E 'TS(6133|6192|6196|6198|7027)' "$RUNNER_TEMP/diagnostics" || head "$RUNNER_TEMP/diagnostics"
+          node --test --test-timeout=90000 --test-reporter=tap desktop/package.test.mts desktop/{editors,browser,browser-annotations}.test.cts bridge/{matilda-companion,chat-worktree,love-agents,provider-models-connection}.test.mts bridge/router/{infra/environment,app/setup,app/views-ticket,app/views-names,policy-settings,executor/service}.test.mts tests/chat-worktree.test.mts ../../tools/elpis-claude/test/workflow-runner.test.mts
+      - name: Check legacy drawings in Chrome
+        if: always()
+        run: |
+          npx --yes esbuild@0.25.12 lib/love-agents.ts --bundle --platform=browser --global-name=Board --outfile=/tmp/board.js --define:process.env.NODE_ENV='"production"' --define:import.meta.env='{}' --loader:.woff2=dataurl
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright-core'
+          import assert from 'node:assert/strict'
+          const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome'})
+          try{
+            const page=await browser.newPage()
+            page.on('pageerror',err=>console.error(err.message))
+            await page.addScriptTag({path:'/tmp/board.js'})
+            const results=await page.evaluate(()=>{
+              const saved={preset:"researcher",name:"r",prompt:"p",task:"x",model:"m",provider:"p"}
+              const card={id:"a",type:"rectangle",customData:{loveAgent:saved}}
+              const image={id:"a-portrait",fileId:"love-portrait-researcher",type:"image",width:72,height:72,x:50,y:4,version:1}
+              const upgrade=(change={},c=card)=>Board.upgradeAgentArt([c,{...image,...change}],{})
+              const old=upgrade(), wide=upgrade({width:200}),arr=old.elements[1]
+              return [arr.width,arr.x,arr.fileId,old.files[arr.fileId].dataURL.startsWith('data:image/png;'),wide.elements[1].width,!upgrade({fileId:"mine"}),!upgrade({isDeleted:true}),!upgrade({},{...card,customData:{loveAgent:{preset:'researcher'}}}),!Board.upgradeAgentArt(old.elements,old.files)]
+            })
+            assert.deepEqual(results,[128,22,'love-portrait-v2-researcher',true,200,true,true,true,true])
+            console.log('BOARD',results)
+          }finally{await browser.close()}
+          JS

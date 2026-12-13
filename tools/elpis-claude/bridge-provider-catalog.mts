@@ -84,7 +84,6 @@ export function createProviderCatalog({ HOME, STATE_DIR, CLAUDE, ADAPTER, claude
         return null;
     } }
     async function claudeLimits() {
-        const { readFile } = await import("node:fs/promises");
         const creds = claudeAccounts.credentials();
         if (!creds?.accessToken)
             throw new Error("Sign in to the selected Claude account in Models & accounts.");

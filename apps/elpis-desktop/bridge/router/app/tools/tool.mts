@@ -10,12 +10,6 @@ export interface Tool<S extends z.ZodType = z.ZodType> {
   schema: S;
   execute: (args: z.infer<S>, signal: AbortSignal) => Promise<unknown>;
 }
-export type RegisterTool = <S extends z.ZodType>(
-  name: string,
-  description: string,
-  schema: S,
-  execute: Tool<S>["execute"],
-) => void;
 type Definition<S extends z.ZodType> = Omit<Tool<S>, "execute"> & {
   execute(args: z.infer<S>, signal: AbortSignal): unknown;
 };

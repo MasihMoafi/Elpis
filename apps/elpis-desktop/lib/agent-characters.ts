@@ -1,5 +1,3 @@
-import { portraits } from "./love-characters";
-
 export const characters = [
   {
     id: "researcher",
@@ -51,18 +49,3 @@ export const characters = [
   },
 ] as const;
 export type Character = (typeof characters)[number];
-
-/** Uploaded artwork is local image data; imported workflows cannot make a portrait fetch a remote URL. */
-export const MAX_CHARACTER_IMAGE_BYTES = 512 * 1024;
-
-export function agentPortrait(data: { character?: string; characterImage?: string }): string | undefined {
-  if (
-    data.characterImage &&
-    data.characterImage.length <= Math.ceil(MAX_CHARACTER_IMAGE_BYTES / 3) * 4 + 32 &&
-    /^data:image\/(png|jpeg|webp|gif);base64,/.test(data.characterImage)
-  )
-    return data.characterImage;
-  return data.character && Object.hasOwn(portraits, data.character)
-    ? portraits[data.character as keyof typeof portraits]
-    : undefined;
-}

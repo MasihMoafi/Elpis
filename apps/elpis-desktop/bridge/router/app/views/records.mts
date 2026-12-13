@@ -168,7 +168,6 @@ export function triggerView(view: Snapshot, trigger: Trigger, threadDecisions?: 
     },
   };
 }
-export type TriggerView = ReturnType<typeof triggerView>;
 /** Single-line summary of why a ticket in the `person` stage is waiting on human action (omitted once answered and back with the Executor). */
 function ticketNote(ticket: Ticket, stage: TicketStage): { text: string; error: boolean } | undefined {
   if (stage.stage !== "person") return undefined;
@@ -204,7 +203,6 @@ export function ticketSummary(ticket: Ticket) {
     updatedAt: ticket.updatedAt,
   };
 }
-export type TicketSummaryView = ReturnType<typeof ticketSummary>;
 function threadUrl(store: Store, thread: Thread): string | undefined {
   return attribute(thread.meta.url) ?? store.read.firstTrigger(thread.key)?.url;
 }
@@ -218,7 +216,6 @@ export function threadFacts(store: Store, thread: Thread) {
     facts: (thread.meta.facts ?? {}) as ThreadFacts,
   };
 }
-export type ThreadFactsView = ReturnType<typeof threadFacts>;
 export const ticketLine = (view: Snapshot, ticket: Ticket) => ({
   ...ticketSummary(ticket),
   threads: view.threadsOf(ticket.id).map(thread => threadFacts(view.store, thread)),
@@ -281,7 +278,6 @@ export function threadSummary(view: Snapshot, thread: Thread) {
     facts: (thread.meta.facts ?? {}) as ThreadFacts,
   };
 }
-export type ThreadSummaryView = ReturnType<typeof threadSummary>;
 /** Resolves a channel link, preferring the specific trigger URL when the source link references a trigger. */
 export function channelLink({ store, links }: ViewHost, channel: ChannelRef) {
   const { url, label, triggerId } = links(channel);
@@ -341,4 +337,3 @@ export function decisionView(view: Snapshot, decision: Decision) {
     ticketTitle: decision.ticketId ? store.tickets.get(decision.ticketId)?.title : undefined,
   };
 }
-export type DecisionView = ReturnType<typeof decisionView>;

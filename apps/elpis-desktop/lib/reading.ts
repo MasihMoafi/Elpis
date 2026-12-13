@@ -16,7 +16,6 @@ export type Reading = {
 };
 
 export const SANS = 'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-export const SERIF = 'ui-serif, "Iowan Old Style", "Source Serif 4", Georgia, "DejaVu Serif", serif';
 export const MONO = '"JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace';
 /** Medium is ChatGPT's thread size (14px text, specs/chatgpt-chat-style.md); Narrow keeps the 740px column. */
 const SIZES: Record<ReadingStep, string> = { s: "13px", m: "14px", l: "16px" };

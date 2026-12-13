@@ -284,8 +284,6 @@ export function title(thread: Thread) {
 
 const subAgentSource = (thread: Thread) =>
   typeof thread.source === "object" && thread.source !== null && "subAgent" in thread.source;
-export const isUnlinkedAgent = (thread: Thread, threads: Thread[]) =>
-  agentParentId(thread) ? !threads.some(parent => parent.id === agentParentId(thread)) : subAgentSource(thread);
 export const isAgent = (thread: Thread) => !!agentParentId(thread) || subAgentSource(thread);
 
 const providerNames: Record<string, string> = {

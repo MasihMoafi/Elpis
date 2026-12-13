@@ -74,4 +74,3 @@ export function settingsView(
   };
 }
 export type SettingsView = ReturnType<typeof settingsView>;
-export type SourceSettingsView = SettingsView["sources"][number];

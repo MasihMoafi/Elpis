@@ -25,7 +25,6 @@ import { WORKER_COMMANDS } from "./infra/environment.mts";
 
 export const RuleIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
 export const RuleMatchSchema = z.object({ rule_id: RuleIdSchema, reason: z.string().trim().min(1).max(500) }).strict();
-export type RuleMatch = z.infer<typeof RuleMatchSchema>;
 export const RuleAssessmentSchema = RuleMatchSchema.extend({ matched: z.boolean() }).strict();
 export type RuleAssessment = z.infer<typeof RuleAssessmentSchema>;
 export const AdmissionDirectionSchema = z
@@ -154,7 +153,6 @@ export const AdmissionTableSchema = z.record(z.string(), AdmissionRowSchema);
 export const SourcePolicySchema = z
   .object({ allowed: z.array(AllowedSchema).default([]), admission: AdmissionTableSchema.default({}) })
   .catchall(z.unknown());
-export type SourcePolicy = z.infer<typeof SourcePolicySchema>;
 export const PolicyConfigSchema = z
   .object({
     rules: z

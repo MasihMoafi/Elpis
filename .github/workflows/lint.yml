@@ -67,7 +67,7 @@ jobs:
   strict:
     name: desktop strict checks (types, oxlint, jscpd)
     # The ratchet in apps/elpis-desktop/strict-baseline.json: counts may only go down and new files must be clean
-    # (scripts/strict-baseline.mts; docs/specs/typescript-migration.md).
+    # (apps/elpis-desktop/TESTING.md#static-checks).
     runs-on: ubuntu-latest
     defaults:
       run:

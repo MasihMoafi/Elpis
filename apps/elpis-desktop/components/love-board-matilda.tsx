@@ -301,5 +301,3 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
     stepPage,
   };
 }
-
-export type LoveBoardMatilda = ReturnType<typeof useLoveBoardMatilda>;

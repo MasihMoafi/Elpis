@@ -190,7 +190,6 @@ export function fixtureData({
   };
 }
 
-export type FixtureData = ReturnType<typeof fixtureData>;
 
 export function required<T>(value: T | null | undefined): T {
   assert.ok(value !== null && value !== undefined);

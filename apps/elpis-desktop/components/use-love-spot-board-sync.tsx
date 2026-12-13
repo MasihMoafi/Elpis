@@ -282,5 +282,3 @@ export function useLoveSpotBoardSync(previous: LoveSpotSaveState) {
   };
   return { ...previous, save, sendWithBoard, changed, cancelScheduledSaves };
 }
-
-export type LoveSpotBoardSync = ReturnType<typeof useLoveSpotBoardSync>;

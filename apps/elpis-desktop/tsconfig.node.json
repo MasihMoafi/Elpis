@@ -1,7 +1,5 @@
 {
-  // Type checks the bridge, Electron main process, shared lib and scripts as they are (plain .mjs/.cjs), with the strict
-  // flags DeepSeek Harness uses (its tsconfig.base.json). Existing errors are a ratcheting baseline:
-  // scripts/check-baseline.mjs (docs/specs/typescript-migration.md).
+  // See TESTING.md#static-checks for the renderer and Node checks.
   "compilerOptions": {
     "target": "es2024",
     "lib": ["es2024", "dom", "dom.iterable"],

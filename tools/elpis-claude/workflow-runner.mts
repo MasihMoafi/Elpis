@@ -50,7 +50,7 @@ const Stopped = () => Object.assign(new Error("The run was stopped."), { name: "
 
 export class WorkflowRunner extends EventEmitter {
   #home: string; #executor: Executor; #slots: { running: number; queue: { runId: string; resolve: () => void; reject: (reason: unknown) => void }[]; limit: () => number };
-  #retry: { attempts: number; delays: number[] }; #schemaTries: number; #maxAgents: number; #maxItems: number; #owner: Owner; #log: (message: string) => void; #now: () => number;
+  #retry: { attempts: number; delays: number[] }; #schemaTries: number; #maxAgents: number; #owner: Owner; #log: (message: string) => void; #now: () => number;
   #records: ReturnType<typeof createRunRecords>;
   #processes: ReturnType<typeof createWorkflowProcesses>;
 
@@ -63,7 +63,6 @@ export class WorkflowRunner extends EventEmitter {
     this.#retry = { attempts: retry.attempts ?? 4, delays: retry.delays ?? [2000, 8000, 30000] };
     this.#schemaTries = schemaTries;
     this.#maxAgents = maxAgents;
-    this.#maxItems = maxItems;
     this.#owner = { pid: process.pid, token: startTokenOf(process.pid), instance: randomUUID() };
     this.#log = log;
     this.#now = now;

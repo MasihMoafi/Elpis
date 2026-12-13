@@ -36,9 +36,7 @@ export function chooseEditor(id: string | null) {
   } catch {
     /* The choice holds until the app closes. */
   }
-  changed();
 }
-export const useEditorChoice = () => useSyncExternalStore(subscribe, editorChoice, () => null);
 
 let installed: EditorInfo[] | undefined,
   asked = false;
