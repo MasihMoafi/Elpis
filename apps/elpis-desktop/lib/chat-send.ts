@@ -89,7 +89,7 @@ export function createChatSend({
   loadThread,
   sendAfterFiles,
 }: SendInputs) {
-  const { selected, busy, sending, setBusy, request, stickToBottom, setSubmissions, entries, setThreads, selectedRef, setDisplayedThreadId } =
+  const { selected, busy, sending, setBusy, request, stickToBottom, setSubmissions, entries, selectedRef, setDisplayedThreadId } =
     session;
   const { model, newMode, effort, newPlan, setThreadPlans, setNewPlan, setNextTurn } = options;
   const { projectChanging, cwd, projectId } = projectState;
@@ -191,7 +191,6 @@ export function createChatSend({
         errorThreadId = thread.id;
         noteStartedMode(result.thread.id, result.permissions ?? newMode);
         updateSubmission({ scope: thread.id });
-        await browser.adoptSession(browserDraft, thread.id);
         saveDraft(thread.id, originalRequest === request.current ? textRef.current : sentText,
           originalRequest === request.current ? [...pickedMentions.current.values()] : sentMentions);
         saveAttachments(thread.id, originalRequest === request.current ? attachmentsRef.current : sentAttachments);
@@ -201,7 +200,9 @@ export function createChatSend({
           select(thread);
           setDisplayedThreadId(thread.id);
         }
-        setThreads(prev => [thread!, ...prev]);
+        // Move the message and the visible draft together before waiting on desktop services.
+        upsertThread(thread);
+        await browser.adoptSession(browserDraft, thread.id);
         if (projectId) await assignProject(thread.id, projectId);
       }
       const used: (NextTurn & { effort?: string }) | undefined = selected

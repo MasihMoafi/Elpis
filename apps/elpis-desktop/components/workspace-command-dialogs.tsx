@@ -65,7 +65,7 @@ export function WorkspaceCommandDialogs({
     setCommandMenuOpen,
     commandReturnFocus,
   } = dialogs;
-  const { projects, projectChanging } = projectState,
+  const { projects } = projectState,
     { ordinaryThreads } = sidebarModel,
     { holdAgentPanel } = childrenState;
   return (
@@ -75,7 +75,7 @@ export function WorkspaceCommandDialogs({
       {commandMenuOpen && (
         <CommandMenu
           threads={ordinaryThreads}
-          projects={busy || projectChanging ? [] : projects}
+          projects={busy ? [] : projects}
           actions={actions}
           returnFocus={commandReturnFocus}
           onClose={() => setCommandMenuOpen(false)}

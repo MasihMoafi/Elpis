@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import type { Thread } from "@/lib/api";
 import type { Project } from "@/lib/projects";
 
-export function useProjectState() {
+export function useProjectState(selected: Thread | null) {
   const [cwd, setCwd] = useState("");
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -14,7 +14,11 @@ export function useProjectState() {
   const [projectMove, setProjectMove] = useState<Thread[] | null>(null);
   const [newProjectFor, setNewProjectFor] = useState<Thread[] | null>(null);
   const [nestTargets, setNestTargets] = useState<Thread[] | null>(null);
-  const [projectChanging, setProjectChanging] = useState(false);
+  const projectRequest = useRef(0);
+  const [check, setProjectCheck] = useState<{ id: string; error?: string } | null>(null);
+  const [workflowChanging, setWorkflowChanging] = useState(false);
+  const draftCheck = !selected && check?.id === projectId ? check : null;
+  const projectChanging = !!draftCheck || workflowChanging;
   const project = projects.find(item => item.id === projectId) ?? null;
   const workflowProject = projects.find(item => item.id === workflowProjectId) ?? null;
   const [projectEdit, setProjectEdit] = useState<Project | null | undefined>(undefined);
@@ -38,7 +42,10 @@ export function useProjectState() {
     nestTargets,
     setNestTargets,
     projectChanging,
-    setProjectChanging,
+    projectRequest,
+    setProjectCheck,
+    projectError: draftCheck?.error,
+    setWorkflowChanging,
     project,
     workflowProject,
     projectEdit,

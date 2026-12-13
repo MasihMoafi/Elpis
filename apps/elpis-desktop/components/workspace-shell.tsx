@@ -184,7 +184,6 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
               appearance={workspace.appearance}
               pages={workspace.pages}
               preferences={workspace.preferences}
-              projectState={workspace.projectState}
               runtime={workspace.runtime}
               loveActivity={workspace.loveActivity}
               search={workspace.search}
