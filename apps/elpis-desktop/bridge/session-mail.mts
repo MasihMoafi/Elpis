@@ -50,7 +50,8 @@ export function sessionMail(client: Directory, home: string) {
       object(raw, []);
       if (!existsSync(file(home))) return { messages: [] };
       return access(home, db => {
-        const messages = db.prepare(`SELECT ${fields} FROM mail WHERE recipient=? ORDER BY opened IS NOT NULL, CASE WHEN opened IS NULL THEN rowid ELSE -rowid END LIMIT 20`).all(from);
+        const messages = db.prepare(`SELECT ${fields} FROM mail WHERE recipient=?
+          ORDER BY opened IS NOT NULL, CASE WHEN opened IS NULL THEN rowid ELSE -rowid END LIMIT 20`).all(from);
         const mark = db.prepare("UPDATE mail SET opened=? WHERE id=? AND recipient=? AND opened IS NULL");
         for (const row of messages) mark.run(Date.now(), String(row.item), from);
         return { messages, untrusted: true };

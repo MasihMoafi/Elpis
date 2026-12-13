@@ -78,11 +78,15 @@ export function ActivityGroup({
   const [open, setOpen] = useState(false);
   const items = entries.filter(entry => entry.item.type !== "smartPrune").map(entry => entry.item);
   const pending = live ? entries.find(entry => entry.item.status === "inProgress") : undefined;
+  const detailDelay = 240;
   const pendingId = pending?.item.id;
-  const [detail, setDetail] = useState<string>();
+  // Opening a conversation midway through a slow step should show that step immediately.
+  const [detail, setDetail] = useState(() =>
+    pending?.startedAtMs && Date.now() - pending.startedAtMs >= detailDelay ? pendingId : undefined,
+  );
   useEffect(() => {
     if (!pendingId) return;
-    const timer = setTimeout(() => setDetail(pendingId), 240);
+    const timer = setTimeout(() => setDetail(pendingId), detailDelay);
     return () => clearTimeout(timer);
   }, [pendingId]);
   // Quick tools update the existing count without flashing the raw command in its place.
