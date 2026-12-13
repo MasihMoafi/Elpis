@@ -91,7 +91,7 @@ export function useSidebarKeys() {
     const target = event.target as HTMLElement;
     const stops = [
       ...event.currentTarget.querySelectorAll<HTMLElement>(
-        ".nav-list > button, input[aria-label='Search conversations'], .sidebar-group-toggle, .thread-row > .thread-link, [data-sidebar-stop]",
+        ".nav-list button, input[aria-label='Search conversations'], .sidebar-group-toggle, .thread-row > .thread-link, [data-sidebar-stop]",
       ),
     ].filter(element => !element.matches(":disabled") && element.getClientRects().length > 0);
     const at = stops.indexOf(target);
@@ -108,7 +108,7 @@ export function useSidebarKeys() {
     destination?.focus();
     // Selection follows focus after a pause so holding the key does not open every row on the way.
     clearTimeout(arrowSelect.current);
-    if (destination?.matches(".nav-list > button:not(.new-chat), .thread-row > .thread-link"))
+    if (destination?.matches(".nav-list button:not(.new-chat), .thread-row > .thread-link"))
       arrowSelect.current = setTimeout(() => {
         arrowSelect.current = undefined;
         if (destination.isConnected && document.activeElement === destination) destination.click();
