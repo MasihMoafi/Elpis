@@ -48,7 +48,7 @@ impl ChatWidget {
         if !is_antigravity(&model) {
             match self.current_preset() {
                 Some(preset) if preset.supported_reasoning_efforts.len() > 1 => {
-                    self.open_reasoning_popup(preset);
+                    self.show_reasoning_levels(preset, /*effort_only*/ true);
                 }
                 Some(_) => self.say_no_effort_levels(),
                 None => {
@@ -70,6 +70,7 @@ impl ChatWidget {
                                     choice.model,
                                     Some(choice.effort),
                                     prompt,
+                                    /*effort_only*/ true,
                                 ),
                                 dismiss_on_select: true,
                                 ..Default::default()
@@ -104,6 +105,7 @@ impl ChatWidget {
                     choice.model,
                     Some(choice.effort),
                     /*should_prompt_plan_mode_scope*/ false,
+                    /*effort_only*/ false,
                 ),
                 dismiss_on_select: true,
                 ..Default::default()
@@ -141,7 +143,14 @@ impl ChatWidget {
         });
         match picked {
             Some(choice) => {
-                self.apply_model_and_effort(choice.model.clone(), Some(choice.effort.clone()));
+                for action in self.model_selection_actions(
+                    choice.model.clone(),
+                    Some(choice.effort.clone()),
+                    /*should_prompt_plan_mode_scope*/ false,
+                    choice.model == self.current_model(),
+                ) {
+                    action(&self.app_event_tx);
+                }
             }
             None => {
                 let levels: Vec<&str> = choices.iter().map(|choice| choice.name.as_str()).collect();

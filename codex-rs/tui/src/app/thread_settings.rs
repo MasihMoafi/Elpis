@@ -30,6 +30,11 @@ impl App {
             return;
         };
         params.effort = effort;
+        // Permission changes still need their acknowledgement before taking effect.
+        if params.permissions.is_none() {
+            self.enqueue_effort_write(app_server, params).await;
+            return;
+        }
         let defaulted_to_auto_review = params.approvals_reviewer
             == Some(AppServerApprovalsReviewer::AutoReview)
             && (self.chat_widget.config_ref().approvals_reviewer != ApprovalsReviewer::AutoReview
@@ -145,7 +150,7 @@ impl App {
         self.enqueue_effort_write(app_server, params).await;
     }
 
-    async fn enqueue_effort_write(
+    pub(super) async fn enqueue_effort_write(
         &mut self,
         app_server: &mut AppServerSession,
         params: ThreadSettingsUpdateParams,

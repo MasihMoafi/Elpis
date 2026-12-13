@@ -2342,7 +2342,7 @@ impl App {
                 {
                     params.collaboration_mode =
                         Some(self.chat_widget.effective_collaboration_mode());
-                    self.send_thread_settings_update(app_server, params).await;
+                    self.enqueue_effort_write(app_server, params).await;
                 }
                 self.sync_active_thread_service_tier_to_cached_session()
                     .await;
@@ -2554,39 +2554,43 @@ impl App {
                     let _ = (preset, mode, profile_selection);
                 }
             }
+            AppEvent::PersistEffortSelection(effort) => {
+                self.app_event_tx.send(AppEvent::FollowTranscript);
+                self.queue_model_defaults(
+                    app_server.request_handle(),
+                    vec![crate::config_update::reasoning_effort_edit(effort.as_ref())],
+                    "default reasoning effort",
+                    None,
+                ).await;
+            }
             AppEvent::PersistModelSelection { model, effort } => {
                 self.app_event_tx.send(AppEvent::FollowTranscript);
-                match self.persist_model_defaults(
+                let mut message = format!("Model changed to {model}");
+                if let Some(label) = Self::reasoning_label_for(&model, effort.as_ref()) {
+                    message.push(' ');
+                    message.push_str(&label);
+                }
+                self.queue_model_defaults(
                     app_server.request_handle(),
-                    crate::config_update::build_model_selection_edits(
-                        model.as_str(),
-                        effort.as_ref(),
-                    ),
+                    crate::config_update::build_model_selection_edits(&model, effort.as_ref()),
                     "default model and reasoning effort",
-                )
-                .await
-                {
-                    Ok(()) => {
-                        let effort_label = effort
-                            .as_ref()
-                            .map(std::string::ToString::to_string)
-                            .unwrap_or_else(|| "default".to_string());
-                        tracing::info!("Selected model: {model}, Selected effort: {effort_label}");
-                        let mut message = format!("Model changed to {model}");
-                        if let Some(label) = Self::reasoning_label_for(&model, effort.as_ref()) {
-                            message.push(' ');
-                            message.push_str(&label);
+                    Some(message),
+                ).await;
+            }
+            AppEvent::ModelDefaultsWritten { thread_id, setting, confirmation, result } => {
+                match result {
+                    Ok(overridden) => {
+                        if overridden {
+                            self.chat_widget.add_warning_message(format!(
+                                "Saved {setting}, but a higher-priority configuration layer overrides the saved value."
+                            ));
                         }
-                        self.chat_widget.add_info_message(message, /*hint*/ None);
+                        if self.active_thread_id == thread_id && let Some(message) = confirmation {
+                            self.chat_widget.add_info_message(message, /*hint*/ None);
+                        }
                     }
-                    Err(err) => {
-                        let error = format_config_error(&err);
-                        tracing::error!(
-                            error = %error,
-                            "failed to persist model selection"
-                        );
-                        self.chat_widget
-                            .add_error_message(format!("Failed to save default model: {error}"));
+                    Err(error) => {
+                        self.chat_widget.add_error_message(format!("Failed to save {setting}: {error}"));
                     }
                 }
             }
@@ -2846,21 +2850,12 @@ impl App {
                 } else {
                     crate::config_update::clear_config_value(key_path)
                 };
-                if let Err(err) = self.persist_model_defaults(
+                self.queue_model_defaults(
                     app_server.request_handle(),
                     vec![edit],
                     "Plan mode reasoning effort",
-                )
-                .await
-                {
-                    tracing::error!(
-                        error = %err,
-                        "failed to persist plan mode reasoning effort"
-                    );
-                    self.chat_widget.add_error_message(format!(
-                        "Failed to save Plan mode reasoning effort: {err}"
-                    ));
-                }
+                    None,
+                ).await;
             }
             AppEvent::PersistModelMigrationPromptAcknowledged {
                 from_model,

@@ -286,19 +286,13 @@ impl App {
             ),
             crate::config_update::replace_config_value("model", serde_json::json!(model)),
         ];
-        if let Err(err) = self
-            .persist_model_defaults(
-                app_server.request_handle(),
-                edits,
-                "default provider and model",
-            )
-            .await
-        {
-            self.chat_widget.add_error_message(format!(
-                "Could not save {name} as the default provider: {}",
-                crate::config_update::format_config_error(&err)
-            ));
-        }
+        self.queue_model_defaults(
+            app_server.request_handle(),
+            edits,
+            "default provider and model",
+            None,
+        )
+        .await;
         // New sessions in this terminal use it too.
         self.harness_overrides.model_provider = Some(provider_id.clone());
         self.harness_overrides.model = Some(model.clone());

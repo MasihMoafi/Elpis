@@ -164,6 +164,10 @@ async fn settings_picker_save_failures_reveal_their_errors() -> Result<()> {
         hold_older_history(&mut app, &mut tui);
         while events.try_recv().is_ok() {}
         let selection = format!("{event:?}");
+        let pending = matches!(
+            event,
+            AppEvent::PersistModelSelection { .. } | AppEvent::PersistPlanModeReasoningEffort(_)
+        );
         let is_theme = matches!(event, AppEvent::SyntaxThemeSelected { .. });
         if is_theme {
             submit_local_command(&mut app, "/theme");
@@ -171,6 +175,18 @@ async fn settings_picker_save_failures_reveal_their_errors() -> Result<()> {
                 .await?;
         } else {
             app.handle_event(&mut tui, &mut server, event).await?;
+        }
+        if pending {
+            loop {
+                let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+                    .await?
+                    .expect("save response");
+                let done = matches!(event, AppEvent::ModelDefaultsWritten { .. });
+                app.handle_event(&mut tui, &mut server, event).await?;
+                if done {
+                    break;
+                }
+            }
         }
         while let Ok(event) = events.try_recv() {
             app.handle_event(&mut tui, &mut server, event).await?;

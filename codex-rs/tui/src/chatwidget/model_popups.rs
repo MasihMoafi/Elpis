@@ -163,6 +163,7 @@ impl ChatWidget {
                         model.clone(),
                         Some(preset.default_reasoning_effort.clone()),
                         should_prompt_plan_mode_scope,
+                        /*effort_only*/ false,
                     )
                 };
                 SelectionItem {
@@ -342,6 +343,7 @@ impl ChatWidget {
         model_for_action: String,
         effort_for_action: Option<ReasoningEffortConfig>,
         should_prompt_plan_mode_scope: bool,
+        effort_only: bool,
     ) -> Vec<SelectionAction> {
         let warning = effort_for_action
             .as_ref()
@@ -375,10 +377,14 @@ impl ChatWidget {
                         .into_picker_event(sparkle_thread, model_for_action.clone()),
                 );
                 tx.send(AppEvent::UpdateReasoningEffort(effort_for_action.clone()));
-                tx.send(AppEvent::PersistModelSelection {
-                    model: model_for_action.clone(),
-                    effort: effort_for_action.clone(),
-                });
+                if effort_only {
+                    tx.send(AppEvent::PersistEffortSelection(effort_for_action.clone()));
+                } else {
+                    tx.send(AppEvent::PersistModelSelection {
+                        model: model_for_action.clone(),
+                        effort: effort_for_action.clone(),
+                    });
+                }
             }
             if let Some(warning) = warning.clone() {
                 tx.send(AppEvent::InsertHistoryCell(Box::new(
@@ -483,10 +489,7 @@ impl ChatWidget {
             tx.send(AppEvent::UpdateReasoningEffort(effort.clone()));
             tx.send(AppEvent::UpdatePlanModeReasoningEffort(effort.clone()));
             tx.send(AppEvent::PersistPlanModeReasoningEffort(effort.clone()));
-            tx.send(AppEvent::PersistModelSelection {
-                model: model.clone(),
-                effort: effort.clone(),
-            });
+            tx.send(AppEvent::PersistEffortSelection(effort.clone()));
             if let Some(warning) = warning.clone() {
                 tx.send(AppEvent::InsertHistoryCell(Box::new(
                     history_cell::new_warning_event(warning),
@@ -525,6 +528,10 @@ impl ChatWidget {
     /// Max and Ultra require an explicit second step so expensive efforts cannot
     /// be selected accidentally while moving through the normal effort scale.
     pub(crate) fn open_reasoning_popup(&mut self, preset: ModelPreset) {
+        self.show_reasoning_levels(preset, /*effort_only*/ false);
+    }
+
+    pub(super) fn show_reasoning_levels(&mut self, preset: ModelPreset, effort_only: bool) {
         let default_effort = preset.default_reasoning_effort.clone();
         let supported = &preset.supported_reasoning_efforts;
         let in_plan_mode =
@@ -637,6 +644,7 @@ impl ChatWidget {
                 model_slug.clone(),
                 choice_effort.clone(),
                 should_prompt_plan_mode_scope,
+                effort_only,
             );
 
             items.push(SelectionItem {
@@ -735,6 +743,7 @@ impl ChatWidget {
                 model_slug.clone(),
                 Some(effort.clone()),
                 should_prompt_plan_mode_scope,
+                is_current_model,
             );
 
             items.push(SelectionItem {
@@ -822,7 +831,12 @@ impl ChatWidget {
         effort: Option<ReasoningEffortConfig>,
     ) {
         for action in self
-            .model_selection_actions(model, effort, /*should_prompt_plan_mode_scope*/ false)
+            .model_selection_actions(
+                model,
+                effort,
+                /*should_prompt_plan_mode_scope*/ false,
+                /*effort_only*/ false,
+            )
         {
             action(&self.app_event_tx);
         }

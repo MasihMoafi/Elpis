@@ -27,6 +27,8 @@ const queueCodeModeDelivery = process.argv.includes('--queue-code-mode-delivery'
 const queueEmptyEnter = process.argv.includes('--queue-empty-enter');
 const nativeCodeMode = queueCodeModeDelivery || queueEmptyEnter;
 const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaudeDelivery;
+const effortCase = process.argv.find(arg => arg.startsWith('--effort-case='))?.split('=')[1];
+const effortFullscreen = effortCase && process.argv.includes('--fullscreen');
 const delayedRecall = process.argv.includes('--queue-delayed-recall');
 const useBridge = process.argv.includes('--bridge') || queueClaude;
 const useLauncher = process.argv.includes('--launcher');
@@ -115,7 +117,7 @@ async function startAppServer(env: NodeJS.ProcessEnv) {
           QUEUE_STEER_FIXTURE_ROOT: root, QUEUE_STEER_FIXTURE_AUTO_FINISH: queueClaudeDelivery ? '0' : '1' } : {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
-    : spawn(binary, ['app-server', '--listen', reference ? 'unix://' : 'ws://127.0.0.1:0'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    : spawn(process.env.PROBE_ENGINE ?? binary, ['app-server', '--listen', reference ? 'unix://' : 'ws://127.0.0.1:0'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   appServer = child;
   appServerExit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
   child.on('error', error => { appServerError = error; });
@@ -190,10 +192,19 @@ async function stopAppServer() {
       + JSON.stringify(provider.url + '/unavailable-background')
       + '\nwire_api="responses"\nrequires_openai_auth=false\n');
   }
+  if (effortFullscreen) {
+    const file = path.join(home, 'config.toml');
+    const config = fs.readFileSync(file, 'utf8')
+      .replace('[tui]', '[tui]\nfullscreen_transcript=true\nalternate_screen="always"')
+      .replace('model="gpt-5.5"', 'model="gpt-6.3-astra"');
+    fs.writeFileSync(file, config);
+    const models = ['gpt-6.2-astra', 'gpt-6.3-astra'].map(slug => ({ ...model, slug, display_name: slug }));
+    fs.writeFileSync(catalogPath, JSON.stringify({ models }));
+  }
   const isolatedEnv = { ...process.env, HOME: userHome, CODEX_HOME: home, ELPIS_HOME: home, CODEX_AUTH_HOME: home,
     ELPIS_SHARED_BRIDGE: '', ELPIS_BRIDGE_SOCKET: '', TERM: 'xterm-256color' };
   let remote = useLauncher ? null : await startAppServer(isolatedEnv);
-  if (delayedRecall) {
+  if (delayedRecall || effortCase) {
     assert.ok(typeof remote === 'string' && remote.startsWith('ws://'), 'Delayed recall requires the private websocket fixture');
     const WebSocket: SocketApi = require('../tools/elpis-claude/node_modules/ws');
     const upstreamAddress = remote;
@@ -211,6 +222,10 @@ async function stopAppServer() {
         const data = raw.toString();
         const message: RecallReply = JSON.parse(data);
         if (message.method === 'turn/steer' || message.method === 'turn/start') proxiedSubmissions++;
+        if (effortCase && message.method === (effortCase === 'menu' || effortCase === 'inline'
+          ? 'config/batchWrite' : 'thread/settings/update')) {
+          recallIds.add(message.id);
+        }
         if (message.method === 'turn/steer/cancel') recallIds.add(message.id);
         if (upstream.readyState === WebSocket.OPEN) upstream.send(data); else queued.push(data);
       });
@@ -227,12 +242,63 @@ async function stopAppServer() {
     });
   }
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), '--no-alt-screen', '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
-  tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, queueClaude ? 'claude/haiku' : undefined));
+  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(effortFullscreen ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
+  tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, effortFullscreen ? 'gpt-6.2-astra' : queueClaude ? 'claude/haiku' : undefined));
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
+    // The footer can show the launch override before the thread accepts shortcuts.
+    if (effortFullscreen) return /6[.]2[- ]astra/i.test(s) && s.includes('/init - create');
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
+  if (effortCase) {
+    const saved = effortCase === 'menu' || effortCase === 'inline';
+    const draft = 'typing during save';
+    if (effortCase === 'menu' || effortCase === 'session') {
+      type('/effort'); await pause(250); key('Enter');
+      const screen = await screenWhen(s => s.includes('Select Reasoning Level') && s.includes('High'), 'choose-effort');
+      console.log(screen);
+      if (effortCase === 'session') {
+        key('Down'); key('s');
+      } else {
+        const rows = screen.split('\n');
+        const row = rows.findIndex(line => /\bHigh\b/.test(line));
+        assert(row >= 0);
+        const point = (rows[row].indexOf('High') + 1) + ';' + (row + 1);
+        type('\x1b[<0;' + point + 'M\x1b[<0;' + point + 'm');
+      }
+    } else if (effortCase === 'inline') {
+      type('/effort high'); await pause(250); key('Enter');
+    } else {
+      assert.equal(effortCase, 'shortcut');
+      key('S-Up');
+    }
+    await screenWhen(() => Boolean(releaseRecallReply), 'held-save');
+    type(draft);
+    await pause(350);
+    const before = capture();
+    console.log(before);
+    const responsive = before.includes(draft) && !before.includes('Select Reasoning Level');
+    console.log(JSON.stringify({ effortCase, responsive }));
+    releaseRecallReply!();
+    await screenWhen(s => s.includes(draft), 'draft-still-visible');
+    provider.actions.push(message('EFFORT_RECEIVED'));
+    key('Enter');
+    await screenWhen(s => s.includes('EFFORT_RECEIVED'), 'effort-applied');
+    assert.equal(provider.requests.length, 1);
+    const request = provider.requests[0].body;
+    assert.equal(request.model, effortFullscreen ? 'gpt-6.2-astra' : 'gpt-5.5');
+    assert.equal((request.reasoning as { effort?: string })?.effort, 'high');
+    const config = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
+    if (effortFullscreen) {
+      const defaultModel = config.match(/^model\s*=\s*"([^"]+)"/m)?.[1];
+      console.log(JSON.stringify({ effortCase, activeModel: request.model, originalDefault: 'gpt-6.3-astra', defaultModel }));
+      assert.equal(defaultModel, process.argv.includes('--expect-model-overwrite') ? 'gpt-6.2-astra' : 'gpt-6.3-astra');
+    }
+    assert.equal(config.match(/model_reasoning_effort\s*=\s*"([^"]+)"/)?.[1], saved ? 'high' : 'medium');
+    assert.equal(responsive, !process.argv.includes('--expect-blocked'));
+    pass('Verified the active model, draft and saved settings for ' + effortCase);
+    return;
+  }
   if (checkQueue) {
     const remap = process.argv.includes('--remap-queue');
     const unbound = process.argv.includes('--disable-queue');

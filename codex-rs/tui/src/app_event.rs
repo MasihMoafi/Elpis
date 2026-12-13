@@ -1279,6 +1279,15 @@ pub(crate) enum AppEvent {
     /// Run after any nested settings events emitted while handling the close event.
     SettingsSelectionSettled,
 
+    /// Save only effort, even when a restored chat uses a different model.
+    PersistEffortSelection(Option<ReasoningEffort>),
+    ModelDefaultsWritten {
+        thread_id: Option<ThreadId>,
+        setting: &'static str,
+        confirmation: Option<String>,
+        result: Result<bool, String>,
+    },
+
     /// Persist the selected model and reasoning effort to the appropriate config.
     PersistModelSelection {
         model: String,
