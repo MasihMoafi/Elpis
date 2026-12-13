@@ -1725,13 +1725,10 @@ async fn remote_compact_preserves_a_scoped_decision_across_two_windows() -> Resu
         )
     };
     let mut history = vec![
-        message("user", "What did you find?"),
-        message(
-            "assistant",
-            "Verified the bug. I propose changing both clients.",
-        ),
-        message("user", "Approved."),
-        message("user", "Terminal only."),
+        message("user", "کدام نسخه؟"),
+        message("assistant", "نسخهٔ دسکتاپ یا ترمینال؟"),
+        message("user", "دومی."),
+        message("user", "اولی بماند برای بعد."),
     ];
     // Each newer exchange fits alone. Together they would push out the decision
     // under recency-only selection. Use multiple ordinary inputs, not one huge item.
@@ -1753,21 +1750,37 @@ async fn remote_compact_preserves_a_scoped_decision_across_two_windows() -> Resu
         .await?
         .thread;
     for cycle in 0..2 {
-        let mock = mount_sse_once(
-            harness.server(),
-            sse(vec![
-                json!({"type": "response.output_item.done", "item": {
-                    "type": "compaction", "encrypted_content": format!("checkpoint-{cycle}")
-                }}),
-                responses::ev_completed(&format!("compact-{cycle}")),
-            ]),
-        )
-        .await;
+        let mut replies = vec![sse(vec![
+            json!({"type": "response.output_item.done", "item": {
+                "type": "compaction", "encrypted_content": format!("checkpoint-{cycle}")
+            }}),
+            responses::ev_completed(&format!("compact-{cycle}")),
+        ])];
+        if cycle == 0 {
+            replies.push(sse(vec![
+                responses::ev_assistant_message("selection", r#"{"ranges":[{"start":0,"end":2}]}"#),
+                responses::ev_completed("selection"),
+            ]));
+        }
+        let mock = responses::mount_sse_sequence(harness.server(), replies).await;
         thread.submit(Op::Compact).await?;
         wait_for_turn_complete(&thread).await;
-        let request = mock.single_request();
+        let requests = mock.requests();
         if cycle == 0 {
-            assert!(request.body_contains_text("chatter 0:"));
+            assert_eq!(requests.len(), 2);
+            assert!(requests[0].body_contains_text("chatter 0:"));
+            let selection = &requests[1];
+            assert!(selection.body_contains_text("دومی."));
+            assert!(selection.body_contains_text("Check the keyboard shortcut."));
+            assert!(!selection.body_contains_text("checkpoint-0"));
+            assert!(selection.inputs_of_type("compaction_trigger").is_empty());
+            assert!(
+                selection.body_json()["tools"]
+                    .as_array()
+                    .is_none_or(Vec::is_empty)
+            );
+        } else {
+            assert_eq!(requests.len(), 1);
         }
         let follow = mount_sse_once(
             harness.server(),
@@ -1787,9 +1800,9 @@ async fn remote_compact_preserves_a_scoped_decision_across_two_windows() -> Resu
         let body = follow.single_request().body_json().to_string();
         let mut rest = body.as_str();
         for excerpt in [
-            "I propose changing both clients.",
-            "Approved.",
-            "Terminal only.",
+            "نسخهٔ دسکتاپ یا ترمینال؟",
+            "دومی.",
+            "اولی بماند برای بعد.",
             "omitted during compaction",
             "What remains?",
             "Check the keyboard shortcut.",
@@ -1801,6 +1814,7 @@ async fn remote_compact_preserves_a_scoped_decision_across_two_windows() -> Resu
                 .1;
         }
         assert!(!body.contains("chatter 0:"));
+        assert!(!body.contains("ranges\""));
         assert_eq!(body.matches("omitted during compaction").count(), 1);
     }
     thread.shutdown_and_wait().await?;
