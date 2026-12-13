@@ -58,7 +58,7 @@ for (const scenario of ['creating', 'existing', 'refused', 'newer draft']) {
     const { promise: held, resolve: release } = Promise.withResolvers<void>();
     const { promise: started, resolve: sending } = Promise.withResolvers<void>();
     let created = !fresh;
-    const f = await fixture({ routes: {
+    const f = await fixture({ readyThreadId: 'chat-b', routes: {
       '/api/threads': async (body: unknown) => {
         if (!body) return { data: created ? THREADS : THREADS.slice(1), nextCursor: null };
         sending(); await held; created = true;
