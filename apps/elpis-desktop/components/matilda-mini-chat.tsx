@@ -145,10 +145,21 @@ export function useMatildaMiniChat(open: boolean) {
       controller.abort();
     };
   }, [open, conversation.busy, posting, read]);
+  const sendAfterReading = useRef<string | null>(null);
+  useEffect(() => {
+    if (pictures.reading || sendAfterReading.current === null) return;
+    const requested = sendAfterReading.current;
+    sendAfterReading.current = null;
+    if (!pictures.notice && draft === requested && pictures.images.length) send();
+  });
   function send() {
+    if (pictures.pending.current) {
+      sendAfterReading.current = draft;
+      return;
+    }
     const sent = draft.trim();
     const attachments = pictures.images;
-    if ((!sent && !attachments.length) || pictures.pending.current) return;
+    if (!sent && !attachments.length) return;
     const id = crypto.randomUUID();
     const item = { id, type: "userMessage", content: submittedContent(sent, attachments) };
     setOutgoing(current => [...current, { turnId: id, item }]);
@@ -513,7 +524,7 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
           size="icon-sm"
           aria-label="Send to Matilda"
           title="Send to Matilda"
-          disabled={(!chat.draft.trim() && !chat.pictures.images.length) || chat.pictures.reading}
+          disabled={!chat.draft.trim() && !chat.pictures.images.length && !chat.pictures.reading}
         >
           <SendIcon size={18} />
         </Button>

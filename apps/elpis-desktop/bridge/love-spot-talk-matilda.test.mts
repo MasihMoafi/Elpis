@@ -410,3 +410,27 @@ test("pinned images start a conversation and follow-ups steer it while board sen
   await assert.rejects(f.talk.send({ pinned: true, text: "bad", attachments: [{ ...image, dataUrl: "file:///bad" }] }));
   assert.equal(calls.length, 1);
 });
+
+test("a pinned follow-up during board startup joins the turn as soon as it starts", async t => {
+  const f = await fixture(t);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const send = f.client.send;
+  f.client.send = async (id, body) => {
+    started.resolve();
+    await release.promise;
+    return send(id, body);
+  };
+  const joined: string[] = [];
+  Object.assign(f.client, { steer: async (_id: string, body: { expectedTurnId: string }) => {
+    joined.push(body.expectedTurnId);
+    return { turnId: body.expectedTurnId };
+  } });
+  const first = f.talk.send({ text: "Read this" });
+  await started.promise;
+  const followUp = f.talk.send({ pinned: true, text: "One more thing" });
+  await assert.rejects(f.talk.send({ text: "Duplicate board request" }), /already replying/);
+  release.resolve();
+  await Promise.all([first, followUp]);
+  assert.deepEqual(joined, ["turn-1"]);
+});

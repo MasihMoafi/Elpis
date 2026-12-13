@@ -44,7 +44,7 @@ export function createLoveSpotTalk({
     finishedTurnId: string | null = null,
     error = "",
     loaded = false,
-    sending = false,
+    sending: Promise<void> | null = null,
     closed = false,
     stale: string | null | undefined;
   let work = Promise.resolve(),
@@ -84,7 +84,7 @@ export function createLoveSpotTalk({
   const snapshot = () => ({
     thread,
     entries: entries.map(shown),
-    busy: sending || !!activeTurnId,
+    busy: !!sending || !!activeTurnId,
     error,
     voice: talkVoice.state(),
     matilda,
@@ -305,7 +305,7 @@ export function createLoveSpotTalk({
     return { thread, permissions: created.permissions ?? input.permissions };
   }
   return {
-    busy: () => sending || !!activeTurnId,
+    busy: () => !!sending || !!activeTurnId,
     startFresh,
     /** Replies off: the reply she is writing stops, and her voice with it. */
     /** The one Matilda setting: on or off, and her model. Off also stops the reply she is writing. */
@@ -375,8 +375,13 @@ export function createLoveSpotTalk({
         model: body.model ?? matilda.model ?? undefined,
         provider: body.provider ?? matilda.provider ?? undefined,
       };
-      if (sending) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
-      sending = true;
+      while (sending) {
+        if (!pinned) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
+        await sending;
+        if (closed) throw new BridgeError("Matilda chat closed before sending.", 409);
+      }
+      const submitted = Promise.withResolvers<void>();
+      sending = submitted.promise;
       error = "";
       publish();
       try {
@@ -491,7 +496,8 @@ export function createLoveSpotTalk({
         talkVoice.emit({ type: "stop" });
         throw cause;
       } finally {
-        sending = false;
+        sending = null;
+        submitted.resolve();
         sendingPage = undefined;
         publish();
       }
