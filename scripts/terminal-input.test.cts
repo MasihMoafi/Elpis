@@ -30,6 +30,7 @@ const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaud
 const effortCase = process.argv.find(arg => arg.startsWith('--effort-case='))?.split('=')[1];
 const effortFullscreen = effortCase && process.argv.includes('--fullscreen');
 const providerCase = process.argv.find(arg => arg.startsWith('--provider-case='))?.split('=')[1];
+const math = process.argv.includes('--math');
 const creditErrors = process.argv.includes('--credit-errors');
 const documents = process.argv.includes('--documents');
 const upgrade = process.argv.includes('--upgrade-astra');
@@ -199,7 +200,7 @@ async function stopAppServer() {
       + JSON.stringify(provider.url + '/unavailable-background')
       + '\nwire_api="responses"\nrequires_openai_auth=false\n');
   }
-  if (providerCase || documents || creditErrors) {
+  if (providerCase || documents || creditErrors || math) {
     const file = path.join(home, 'config.toml');
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('[tui]', '[tui]\nfullscreen_transcript=true\nalternate_screen="always"'));
   }
@@ -286,7 +287,7 @@ async function stopAppServer() {
     });
   }
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(documents ? ['--no-daemon'] : reference || useLauncher ? [] : ['--remote', remote as string]), ...(effortFullscreen || providerCase || documents || creditErrors ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
+  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(documents ? ['--no-daemon'] : reference || useLauncher ? [] : ['--remote', remote as string]), ...(effortFullscreen || providerCase || documents || creditErrors || math ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
   tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, effortFullscreen ? 'gpt-6.2-astra' : queueClaude ? 'claude/haiku' : undefined));
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
@@ -294,10 +295,10 @@ async function stopAppServer() {
     if (effortFullscreen) return (upgrade ? /6[.]3[- ]astra/i : /6[.]2[- ]astra/i).test(s) && s.includes('/init - create');
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
-  if (effortCase || documents || providerCase || creditErrors) {
+  if (effortCase || documents || providerCase || creditErrors || math) {
     const frames = process.env.EFFORT_FRAMES;
     if (frames) {
-      const term = spawn('xterm', ['-class', 'EffortReview', '-geometry', '100x35', '-fa', 'DejaVu Sans Mono', '-fs', '11', '-fg', '#e5e5e5', '-bg', '#181818', '-e', 'tmux', '-S', socket, 'attach-session', '-t', 'test'], { stdio: 'ignore' });
+      const term = spawn('xterm', ['-class', 'EffortReview', '-geometry', math ? '140x36' : '100x35', '-fa', 'DejaVu Sans Mono', '-fs', '11', '-fg', '#e5e5e5', '-bg', '#181818', '-e', 'tmux', '-S', socket, 'attach-session', '-t', 'test'], { stdio: 'ignore' });
       term.unref();
       await screenWhen(() => tmux('list-clients', '-F', '#{client_name}').trim(), 'visible-terminal');
     }
@@ -316,6 +317,37 @@ async function stopAppServer() {
       const point = (rows[y]!.indexOf(label) + 2) + ';' + (y + 1);
       type('\x1b[<0;' + point + 'M\x1b[<0;' + point + 'm');
     };
+    if (math) {
+      tmux('resize-window', '-t', 'test', '-x', '140', '-y', '36');
+      const proof = String.raw`We define
+
+\[
+C=\{n\in\mathbb N\mid n\geq2,\ n\text{ cannot be expressed as a product of primes}\}
+\]
+
+We assume \(C\neq\varnothing\).
+
+For a prime \(p\mid n\) and \(q\nmid n\).
+
+Literal: ` + '`\\mid`';
+      const checkProof = async (label: string) => {
+        const screen = await screenWhen(s => s.includes('Literal:') && s.includes('∅'), label);
+        assert(screen.includes('C={n∈ℕ ∣ n≥2, n cannot be expressed as a product of primes}'), screen);
+        assert(screen.includes('C≠∅') && screen.includes('p ∣ n') && screen.includes('q ∤ n'), screen);
+        assert(screen.includes('Literal: \\mid') && !screen.includes('\\mathbb'), screen);
+        await frame(label);
+      };
+      provider.actions.push(message(proof));
+      type('Show the counterexample set'); await pause(250); key('Enter');
+      await checkProof('streamed-proof');
+      const row = threadSettings().find(r => r.model === 'gpt-5.5');
+      assert(row);
+      tmux('respawn-pane', '-k', '-t', 'test', command(cwd) + ' resume ' + quote(row.id));
+      await checkProof('reopened-proof');
+      assert.equal(provider.requests.length, 1);
+      pass('Set builder, divisibility and literal code survive a streamed turn and replay');
+      return;
+    }
     if (creditErrors) {
       const prefix = 'provider `openrouter` returned 402 Payment Required: ';
       provider.actions.push(
@@ -411,7 +443,7 @@ async function stopAppServer() {
         key('C-u');
         await screenWhen(s => !composer(s).includes('draft during provider change'), 'cleared-draft');
         type('/new'); await pause(250); key('Enter');
-        await screenWhen(s => s.includes('gpt-5.5') && !s.includes('ROUTER_ORIGINAL'), 'original-default');
+        await screenWhen(s => /gpt-5[.]5 medium/i.test(s) && !s.includes('ROUTER_ORIGINAL'), 'original-default');
         provider.actions.push(message('NEW_CHAT_OK'));
         type('Check the new chat'); await pause(250); key('Enter');
         await screenWhen(s => s.includes('NEW_CHAT_OK'), 'new-chat');

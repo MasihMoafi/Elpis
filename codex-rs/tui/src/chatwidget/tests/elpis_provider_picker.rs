@@ -841,7 +841,7 @@ async fn model_search_switches_directly_and_offers_replacement_without_revealing
     add_keyless_vendor(&mut chat, home.path());
     codex_elpis_gateway::save_provider_key(home.path(), VENDOR, "fixture-secret").unwrap();
     chat.provider_picker_cache
-        .insert(VENDOR.into(), vec![fixture_preset()]);
+        .insert(VENDOR.into(), (uuid::Uuid::new_v4(), vec![fixture_preset()]));
     chat.open_model_command_popup();
     for c in "fixture-model".chars() {
         chat.handle_key_event(KeyCode::Char(c).into());

@@ -149,6 +149,18 @@ impl MathParser<'_> {
                     .single()
                     .is_some_and(|text| text.graphemes(/*is_extended*/ true).count() == 1);
             }
+            // Keep a set condition or divisibility relation distinct from its operands
+            // even when a TeX control sequence consumes the only separator.
+            if ch == '\\'
+                && atom.single().is_some_and(|text| {
+                    matches!(text, "∣" | "∤" | "mod") || text.starts_with("(mod ")
+                })
+                && result
+                    .single()
+                    .is_some_and(|left| !left.is_empty() && !left.ends_with(' '))
+            {
+                result = result.join(Layout::text(" "))?;
+            }
             result = result.join(atom)?;
         }
         self.depth -= 1;
@@ -325,7 +337,7 @@ impl MathParser<'_> {
                 self.remaining = &self.remaining[end + 1..];
                 Some(Layout::text(text))
             }
-            "left" | "right" | "bigl" | "bigr" => {
+            "left" | "middle" | "right" | "bigl" | "bigm" | "bigr" => {
                 self.remaining = self.remaining.trim_start();
                 match self.take()? {
                     '.' => Some(Layout::text("")),
@@ -346,7 +358,13 @@ impl MathParser<'_> {
                     _ => None,
                 }
             }
-            "quad" | "qquad" => Some(Layout::text(" ")),
+            "quad" | "qquad" | "thinspace" | "enspace" => Some(Layout::text(" ")),
+            "pmod" => {
+                let modulus = self.compact_argument()?;
+                Some(Layout::text(format!("(mod {})", modulus.single()?)))
+            }
+            "bmod" | "mod" => Some(Layout::text("mod")),
+            "gcd" | "lcm" => Some(Layout::text(name)),
             "sin" | "cos" | "tan" | "log" | "ln" | "exp" | "lim" | "max" | "min" => {
                 Some(Layout::text(name))
             }
@@ -445,14 +463,23 @@ fn symbol(name: &str) -> Option<&'static str> {
         "gg" => "≫",
         "perp" => "⊥",
         "parallel" => "∥",
+        "mid" => "∣",
+        "nmid" => "∤",
+        "colon" => ":",
+        "therefore" => "∴",
+        "because" => "∵",
         "equiv" => "≡",
         "in" => "∈",
         "notin" => "∉", // codespell:ignore notin
         "ni" => "∋",
         "subset" => "⊂",
         "subseteq" => "⊆",
+        "subsetneq" => "⊊",
+        "nsubseteq" => "⊈",
         "supset" => "⊃",
         "supseteq" => "⊇",
+        "supsetneq" => "⊋",
+        "nsupseteq" => "⊉",
         "cup" => "∪",
         "cap" => "∩",
         "bigcup" => "⋃",

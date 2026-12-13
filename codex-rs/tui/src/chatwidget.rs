@@ -571,7 +571,7 @@ pub(crate) struct ChatWidget {
     model_catalog_error: Option<String>,
     /// Elpis: the live model lists of providers other than the app server's own, by provider,
     /// so a model there (Claude through the Anthropic credits) has its effort levels.
-    provider_picker_cache: HashMap<String, Vec<ModelPreset>>,
+    provider_picker_cache: HashMap<String, (uuid::Uuid, Vec<ModelPreset>)>,
     picker_can_use_startup_catalog: bool,
     provider_presets: HashMap<String, Vec<ModelPreset>>,
     effort_sync: settings::EffortSync,
