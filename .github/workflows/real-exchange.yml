@@ -1,0 +1,28 @@
+name: Check recorded agent exchange
+on:
+  push:
+    branches: [check/roadmap-real]
+permissions: {contents: read, actions: read}
+jobs:
+  exchange:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: {node-version: '26.1.0'}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/engine
+          run-id: 49114295847
+          github-token: ${{ github.token }}
+      - name: Send a message between two independent sessions on the real shared engine
+        run: |
+          chmod +x "$RUNNER_TEMP/engine/codex"
+          npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          npm ci --prefix apps/elpis-desktop --ignore-scripts --no-audit --no-fund
+          (cd apps/elpis-desktop && node bridge/build-resources.mts)
+          timeout 110 node ./exchange.mjs
