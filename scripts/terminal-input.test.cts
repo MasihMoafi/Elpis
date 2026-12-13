@@ -30,6 +30,7 @@ const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaud
 const effortCase = process.argv.find(arg => arg.startsWith('--effort-case='))?.split('=')[1];
 const effortFullscreen = effortCase && process.argv.includes('--fullscreen');
 const providerCase = process.argv.find(arg => arg.startsWith('--provider-case='))?.split('=')[1];
+const creditErrors = process.argv.includes('--credit-errors');
 const documents = process.argv.includes('--documents');
 const upgrade = process.argv.includes('--upgrade-astra');
 const delayedRecall = process.argv.includes('--queue-delayed-recall');
@@ -198,7 +199,7 @@ async function stopAppServer() {
       + JSON.stringify(provider.url + '/unavailable-background')
       + '\nwire_api="responses"\nrequires_openai_auth=false\n');
   }
-  if (providerCase || documents) {
+  if (providerCase || documents || creditErrors) {
     const file = path.join(home, 'config.toml');
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('[tui]', '[tui]\nfullscreen_transcript=true\nalternate_screen="always"'));
   }
@@ -285,7 +286,7 @@ async function stopAppServer() {
     });
   }
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(documents ? ['--no-daemon'] : reference || useLauncher ? [] : ['--remote', remote as string]), ...(effortFullscreen || providerCase || documents ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
+  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(documents ? ['--no-daemon'] : reference || useLauncher ? [] : ['--remote', remote as string]), ...(effortFullscreen || providerCase || documents || creditErrors ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
   tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, effortFullscreen ? 'gpt-6.2-astra' : queueClaude ? 'claude/haiku' : undefined));
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
@@ -293,7 +294,7 @@ async function stopAppServer() {
     if (effortFullscreen) return (upgrade ? /6[.]3[- ]astra/i : /6[.]2[- ]astra/i).test(s) && s.includes('/init - create');
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
-  if (effortCase || documents || providerCase) {
+  if (effortCase || documents || providerCase || creditErrors) {
     const frames = process.env.EFFORT_FRAMES;
     if (frames) {
       const term = spawn('xterm', ['-class', 'EffortReview', '-geometry', '100x35', '-fa', 'DejaVu Sans Mono', '-fs', '11', '-fg', '#e5e5e5', '-bg', '#181818', '-e', 'tmux', '-S', socket, 'attach-session', '-t', 'test'], { stdio: 'ignore' });
@@ -315,6 +316,27 @@ async function stopAppServer() {
       const point = (rows[y]!.indexOf(label) + 2) + ';' + (y + 1);
       type('\x1b[<0;' + point + 'M\x1b[<0;' + point + 'm');
     };
+    if (creditErrors) {
+      const prefix = 'provider `openrouter` returned 402 Payment Required: ';
+      provider.actions.push(
+        { httpStatus: 402, httpError: prefix + 'This request would exceed your available credits given your current in-flight requests.' },
+        { httpStatus: 402, httpError: prefix + 'Insufficient credits' },
+        message('MANUAL_RETRY_OK'),
+      );
+      type('Pending request'); await pause(250); key('Enter');
+      const screen = await screenWhen(s => s.includes('OpenRouter reserved credits'), 'reservation');
+      assert(!screen.includes('127.0.0.1') && !screen.includes('unexpected status'), screen);
+      await frame('reservation');
+      assert.equal(provider.requests.length, 1);
+      type('Try again'); await pause(250); key('Enter');
+      await screenWhen(s => s.includes('Insufficient credits'), 'insufficient');
+      assert.equal(provider.requests.length, 2);
+      type('Manual retry'); await pause(250); key('Enter');
+      await screenWhen(s => s.includes('MANUAL_RETRY_OK'), 'retry');
+      assert.equal(provider.requests.length, 3);
+      pass('Credit reservations and balance errors stay distinct and only manual retries send requests');
+      return;
+    }
     if (documents) {
       const files = ['note.md', 'plain.txt', 'page.html', 'binary.txt', 'outside.txt'];
       provider.actions.push(message(files.map(file => '[view](./' + file + ')').join('\n\n')));
@@ -357,13 +379,14 @@ async function stopAppServer() {
       type('choice 499');
       const filtered = await screenWhen(s => s.includes('Router choice 499'), 'filtered-model');
       await frame('filtered');
+      const selectedAt = Date.now();
       click(filtered, 'Router choice 499');
       await screenWhen(() => !!releaseRecallReply, 'provider-switch-held');
       const beforeSwitch = proxiedSubmissions;
       assert.equal(provider.requests.length, 1);
       type('draft during provider change');
-      await pause(350);
-      assert(capture().includes('draft during provider change'), capture());
+      await screenWhen(s => s.includes('draft during provider change'), 'editable-while-switching');
+      console.log({ providerDraftVisibleMs: Date.now() - selectedAt });
       key('Enter');
       await frame('switch-pending');
       assert.equal(proxiedSubmissions, beforeSwitch);
@@ -384,30 +407,47 @@ async function stopAppServer() {
       console.log({ catalogReads, defaultWrites });
       assert.equal(proxiedSubmissions, beforeSwitch);
       assert.equal(provider.requests.length, 1);
+      if (providerCase === 'switch') {
+        key('C-u');
+        await screenWhen(s => !composer(s).includes('draft during provider change'), 'cleared-draft');
+        type('/new'); await pause(250); key('Enter');
+        await screenWhen(s => s.includes('gpt-5.5') && !s.includes('ROUTER_ORIGINAL'), 'original-default');
+        provider.actions.push(message('NEW_CHAT_OK'));
+        type('Check the new chat'); await pause(250); key('Enter');
+        await screenWhen(s => s.includes('NEW_CHAT_OK'), 'new-chat');
+        const request = provider.requests[1]!.body;
+        assert.equal(request.model, 'gpt-5.5');
+        assert.equal((request.reasoning as { effort?: string })?.effort, 'medium');
+        assert.equal(defaultWrites, 0);
+        await frame('new-chat');
+      }
       pass('500-model gateway catalog and delayed provider switch: ' + providerCase);
       return;
     }
     const saved = effortCase === 'default';
     const draft = 'typing during save';
+    let selectedAt = 0;
     if (effortCase === 'menu' || effortCase === 'session' || saved) {
       type('/effort'); await pause(250); key('Enter');
       const screen = await screenWhen(s => s.includes('Select Reasoning Level') && s.includes('High'), 'choose-effort');
       await frame('effort-menu');
+      selectedAt = Date.now();
       if (effortCase === 'session' || saved) {
         key('Down'); key(saved ? 'd' : 's');
       } else {
         click(screen, 'High');
       }
     } else if (effortCase === 'inline') {
-      type('/effort high'); await pause(250); key('Enter');
+      type('/effort high'); await pause(250); selectedAt = Date.now(); key('Enter');
     } else {
       assert.equal(effortCase, 'shortcut');
+      selectedAt = Date.now();
       key('S-Up');
     }
-    await screenWhen(() => Boolean(releaseRecallReply), 'held-save');
     type(draft);
-    await pause(350);
-    const before = capture();
+    const before = await screenWhen(s => s.includes(draft) && !s.includes('Select Reasoning Level'), 'editable');
+    console.log({ effortCase, draftVisibleMs: Date.now() - selectedAt });
+    await screenWhen(() => Boolean(releaseRecallReply), 'held-save');
     await frame('chat-during-save');
     const responsive = before.includes(draft) && !before.includes('Select Reasoning Level');
     console.log(JSON.stringify({ effortCase, responsive }));
