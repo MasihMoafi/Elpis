@@ -1,0 +1,32 @@
+.workflow-roadmap { flex:1; min-height:0; min-width:0; overflow:auto; container-type:inline-size; }
+.roadmap-body { max-width:90rem; margin-inline:auto; padding:24px clamp(16px,4cqw,56px); overflow-wrap:anywhere; }
+.roadmap-body h2 { font-size:var(--text-heading); font-weight:600; margin-bottom:12px; }
+.roadmap-body h3 { font-weight:600; }
+.roadmap-status { display:flex; flex-wrap:wrap; gap:8px 24px; color:var(--muted-foreground); margin-block:16px; }
+.roadmap-status strong { color:var(--foreground); }
+.roadmap-next { border-inline-start:2px solid var(--primary); background:var(--selected); padding:12px 16px; }
+.roadmap-next strong { margin-inline-end:12px; }
+.roadmap-columns { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:32px; margin-block:24px; }
+.roadmap-columns article { border-top:1px solid var(--border); padding-block:8px; }
+.roadmap-columns article ol > li { position:relative; display:flex; gap:12px; padding-block:12px; }
+.roadmap-columns article ol > li:not(:last-child)::after {
+  content:""; position:absolute; inset-inline-start:8px; top:36px; bottom:-10px; border-inline-start:1px solid var(--border);
+}
+.roadmap-columns article ol > li > svg { flex:none; margin-top:3px; color:var(--muted-foreground); }
+.roadmap-columns article p, .roadmap-state, .roadmap-columns details { color:var(--muted-foreground); font-size:var(--text-sm); }
+.roadmap-columns article details { margin-top:6px; }
+.roadmap-columns article [data-stage="Verified"] :is(svg,.roadmap-state),
+.roadmap-columns article [data-stage="In progress"] :is(svg,.roadmap-state) { color:var(--primary); }
+.roadmap-columns article [data-stage="Blocked"] :is(svg,.roadmap-state,.roadmap-action) { color:var(--destructive); }
+.roadmap-columns button { white-space:normal; overflow-wrap:anywhere; height:auto; }
+.roadmap-columns .roadmap-link {
+  display:grid; width:100%; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); text-align:start; padding:12px 4px; row-gap:4px;
+}
+.roadmap-link > span:last-of-type { text-align:end; }
+.roadmap-link time { grid-column:1/-1; font-size:var(--text-xs); }
+.roadmap-arrow { display:flex; align-items:center; gap:6px; color:var(--muted-foreground); font-size:var(--text-sm); }
+.roadmap-link[data-kind="Messages"] .roadmap-arrow { color:var(--primary); }
+.roadmap-link[data-kind="Depends on"] .roadmap-arrow { border-bottom:1px dashed currentColor; }
+@container (max-width: 62rem) {
+  .roadmap-columns { grid-template-columns:minmax(0,1fr); gap:20px; }
+}

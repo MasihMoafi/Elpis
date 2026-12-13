@@ -7,7 +7,7 @@ const { assertReachable } = require('./ui-fit.cts');
 const { fixture } = require('./parity-fixture.cts');
 
 const report = (name: string) => ({
-  name, commit: 'abc1234', date: '2026-11-10',
+  root: `/work/${name}`, name, commit: 'abc1234', date: '2026-11-10',
   code: [{ k: 'src', v: 4200, d: '31 files' }, { k: 'tests', v: 900, d: '12 files' }],
   docs: [['docs', 4, 380]],
   churnFiles: [['src/app.ts', 300]],
@@ -17,9 +17,6 @@ const report = (name: string) => ({
   review: { previous: "2026-11-01", introduced: 1, remaining: 0, resolved: 2, scanned: 4, skipped: 0,
     items: [{ file: "src/app.ts", line: 42, subject: "save", kind: "Arguments", value: 5 }] },
   git: { checkouts: [{ folder: `/work/${name}`, ignored: 1, outside: 3 }], base: "origin/main", merged: ["old"], branches: 4, stashes: 1 },
-  delivery: { project: '0123456789abcdef', tip: 'a'.repeat(40), from: '2026-09-12', current: '2026-10-12', through: '2026-11-10',
-    changes: [{ id: 'a'.repeat(40), date: '2026-11-09', subject: 'Speed up launch', revert: false, reverted: false },
-      { id: 'b'.repeat(40), date: '2026-11-10', subject: 'Improve menus', revert: false, reverted: false }] },
   pillars: [
     ['Documentation', [['A README', 1, 'README.md'], ['Agent instructions are in Git', 0, 'no AGENTS.md or CLAUDE.md in Git: a fresh clone has none']]],
     ['Testing', [['Tests exist', 1, '12 test files']]],
@@ -151,50 +148,13 @@ test('with no Git project in any chat, the page keeps the plain sentence and the
   } finally { await f.close(); }
 });
 
-test('Outcomes separates working behavior from impact and counts the cost of misses across reloads', async () => {
-  const f = await fixture({ width: 1300, height: 850, routes: routes(PROJECTS, '/work/demo') });
-  try {
-    const { page } = f;
-    await openCodebase(page);
-    const frame = page.frameLocator('iframe[title="Codebase"]');
-    await frame.getByRole('button', { name: /^Outcomes/ }).click();
-    const record = frame.getByRole('button', { name: 'Record outcome', exact: true });
-    await record.click();
-    await frame.getByRole('radio', { name: 'Passed', exact: true }).click();
-    await frame.getByRole('radio', { name: 'Met', exact: true }).click();
-    const save = frame.getByRole('button', { name: 'Save outcome' });
-    await save.click();
-    await frame.getByText('Add evidence for the result.').waitFor();
-    await frame.getByLabel('Evidence', {exact:true}).fill('Launch passed and took 1 second against a 2 second target.');
-    await frame.getByLabel('Human minutes').fill('12');
-    await frame.getByLabel('Spend in dollars').fill('0');
-    await save.click();
-    await frame.getByText('12 min per success (1/1)').waitFor();
-    await record.click();
-    await frame.getByRole('combobox', { name: 'Change', exact: true }).click();
-    await frame.getByRole('option', { name: /Improve menus/ }).click();
-    await frame.getByRole('radio', { name: 'Passed', exact: true }).click();
-    await frame.getByRole('radio', { name: 'Missed', exact: true }).click();
-    await frame.getByLabel('Evidence', {exact:true}).fill('Menus opened but users still needed four clicks.');
-    await frame.getByLabel('Human minutes').fill('8');
-    await save.click();
-    await frame.getByText('20 min per success (1/2)').waitFor();
-    await page.reload();
-    await openCodebase(page);
-    await frame.getByRole('button', { name: /^Outcomes/ }).click();
-    await frame.getByText('1 met · 1 missed · 0 unknown').waitFor();
-    await frame.getByText('$0.00 per success (1/1)').waitFor();
-    assert.deepEqual(f.errors, []);
-  } finally { await f.close(); }
-});
-
-test('each report opens in sight and changing sections keeps the selected change and its unsaved text', async () => {
+test('each report opens in sight with reachable navigation', async () => {
   const f = await fixture({ width: 1100, height: 760, routes: routes(PROJECTS, '/work/demo') });
   try {
     await openCodebase(f.page);
     const frame = f.page.frameLocator('iframe[title="Codebase"]');
     const section = (name: string) => frame.getByRole('button', { name, exact: true });
-    for (const name of ['Code', 'Churn', 'Docs', 'Worktrees', 'Code review', 'Readiness', 'Duplicates', 'Outcomes']) {
+    for (const name of ['Code', 'Churn', 'Docs', 'Worktrees', 'Code review', 'Readiness', 'Duplicates']) {
       await section(name).click();
       await frame.getByRole('main', { name, exact: true }).waitFor();
       const title = frame.getByRole('heading', { level: 1 });
@@ -214,23 +174,6 @@ test('each report opens in sight and changing sections keeps the selected change
       await f.page.setViewportSize({ width, height: 760 });
       await assertReachable(frame.getByRole('navigation').getByRole('button'), 'Report navigation at ' + width);
     }
-    await frame.getByRole('button', { name: 'Record outcome' }).click();
-    const picker = frame.getByRole('combobox', { name: 'Change', exact: true });
-    await picker.click();
-    const search = frame.getByLabel('Find a change');
-    await search.fill('nowhere');
-    await frame.getByText(/No matching changes/).waitFor();
-    assert.equal(await frame.getByRole('option').count(), 0);
-    await search.fill('menu');
-    await frame.getByRole('option', { name: /Improve menus/ }).click();
-    const evidence = frame.getByLabel('Evidence', {exact:true});
-    await evidence.fill('هنوز ذخیره نشده');
-    await section('Docs').click();
-    await section('Outcomes').click();
-    assert.match(await picker.innerText(), /Improve menus/);
-    assert.equal(await evidence.inputValue(), 'هنوز ذخیره نشده');
-    await frame.getByRole('button', { name: 'Back to comparison' }).click();
-    assert.equal(await frame.getByText('Recorded outcomes', {exact:true}).count(), 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
