@@ -246,7 +246,8 @@ async function stopAppServer() {
   tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, effortFullscreen ? 'gpt-6.2-astra' : queueClaude ? 'claude/haiku' : undefined));
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
-    if (effortFullscreen) return /6[.]2[- ]astra/i.test(s);
+    // The footer can show the launch override before the thread accepts shortcuts.
+    if (effortFullscreen) return /6[.]2[- ]astra/i.test(s) && s.includes('/init - create');
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
   if (effortCase) {
