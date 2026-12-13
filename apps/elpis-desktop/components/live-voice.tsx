@@ -1,10 +1,12 @@
 "use client";
 
+import { MATILDA_CHANGED, savedPersona } from "@/lib/matilda";
 import { playRemoteAudio } from "@/lib/remote-audio";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, sessionReady } from "@/lib/api";
 import { errorText } from "@/lib/error-text.mts";
 
+type CallTarget = "chat" | "board" | "matilda";
 type Heard = {
   events: Record<string, number>;
   bytes: number;
@@ -40,7 +42,7 @@ export type LiveCallState = {
 type LiveVoice = {
   call: LiveCallState | null;
   error: { threadId: string; message: string } | null;
-  start: (threadId: string, persistent: boolean) => void;
+  start: (threadId: string, target: CallTarget) => void;
   end: (message?: string) => void;
   setMicMuted: (muted: boolean) => void;
   setHerMuted: (muted: boolean) => void;
@@ -122,7 +124,8 @@ export function LiveVoiceProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  async function start(threadId: string, persistent: boolean) {
+  async function start(threadId: string, target: CallTarget) {
+    const persistent = target !== "chat";
     if (call.current) end();
     const current: Call = {
       threadId,
@@ -273,6 +276,20 @@ export function LiveVoiceProvider({ children }: { children: ReactNode }) {
       });
       if (call.current !== current) return;
       await sessionReady();
+      if (persistent) {
+        const resolved = await api<{ threadId: string }>(
+          "/love-spot/talk/call",
+          { threadId, persona: savedPersona(), selected: target === "board" },
+          current.controller.signal,
+        );
+        if (call.current !== current) return;
+        if (threadId !== resolved.threadId) {
+          threadId = resolved.threadId;
+          current.threadId = threadId;
+          update({ threadId });
+          window.dispatchEvent(new Event(MATILDA_CHANGED));
+        }
+      }
       const response = await fetch("/api/voice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -351,7 +368,7 @@ export function LiveVoiceProvider({ children }: { children: ReactNode }) {
   const value: LiveVoice = {
     call: state,
     error,
-    start: (threadId, persistent) => void start(threadId, persistent),
+    start: (threadId, target) => void start(threadId, target),
     end,
     setMicMuted: muted => {
       update({ micMuted: muted });

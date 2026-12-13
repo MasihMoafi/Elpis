@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { speechChunks } from "./speech-chunks.mts";
 import type { DesktopClient } from "./client.mts";
 import type { ServerResponse } from "node:http";
-import { BridgeError, object, text, threadId } from "./validate.mts";
+import { BridgeError, missingThread, object, text, threadId } from "./validate.mts";
 
 type Item = { id: string; type: string; phase?: string; text?: string; handoff_id?: string; input_transcript?: string };
 type Turn = { id: string; status: string; items?: Item[] };
@@ -419,9 +419,11 @@ export function createVoice(client: DesktopClient) {
             });
     current.started.catch(error =>
       fail(
-        error instanceof BridgeError && error.status < 500
-          ? error.message
-          : "Voice could not start. Check your ChatGPT connection and try again.",
+        chatId && missingThread(error, chatId)
+          ? "This chat is no longer available. Open another chat to start voice."
+          : error instanceof BridgeError && error.status < 500
+            ? error.message
+            : "Voice could not start. Check your ChatGPT connection and try again.",
       ),
     );
     if (source) {

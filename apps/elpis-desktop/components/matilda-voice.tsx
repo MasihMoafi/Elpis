@@ -138,7 +138,7 @@ export function HerVoiceControls({
         size="icon-xs"
         aria-label="Call Matilda"
         title="Call Matilda"
-        onClick={() => live.start(threadId, true)}
+        onClick={() => live.start(threadId, "matilda")}
       >
         <Phone size={14} />
       </Button>
