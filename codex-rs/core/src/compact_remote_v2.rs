@@ -887,7 +887,13 @@ mod tests {
 
         assert_eq!(
             raw(history),
-            vec![message("user", "user", /*phase*/ None), hook, output]
+            vec![
+                message("user", "user", /*phase*/ None),
+                hook,
+                message("assistant", "commentary", Some(MessagePhase::Commentary)),
+                message("assistant", "final", Some(MessagePhase::FinalAnswer)),
+                output,
+            ]
         );
     }
 

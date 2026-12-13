@@ -8,7 +8,7 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, follow-check, ui, full, build]
+        options: [check, follow-check, compaction, ui, full, build]
       ui_filter:
         description: 'Optional Rust test-name filter for UI-only diagnostics; full verification always runs every test'
         required: false
@@ -85,7 +85,7 @@ jobs:
           key: ${{ steps.schema_cache.outputs.cache-primary-key }}
 
   check:
-    if: github.event_name == 'workflow_dispatch' && (inputs.verification == 'check' || inputs.verification == 'follow-check')
+    if: github.event_name == 'workflow_dispatch' && (inputs.verification == 'check' || inputs.verification == 'follow-check' || inputs.verification == 'compaction')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -134,6 +134,15 @@ jobs:
             codex-rs/target
           key: elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
           restore-keys: elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+      - name: Check compaction history and the next request
+        if: inputs.verification == 'compaction'
+        working-directory: codex-rs
+        env:
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          cargo test --profile dev-small --locked -p codex-core --lib -- compact_remote_v2:: compact::tests:: remote_compaction_v2_retains
+          cargo test --profile dev-small --locked -p codex-core --test all -- compact_remote:: compact::
       - name: Check core, UI, CLI and their tests
         if: inputs.verification == 'check'
         working-directory: codex-rs
