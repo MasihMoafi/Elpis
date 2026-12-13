@@ -346,7 +346,8 @@ test('the discreet jump follows the last of several prompts in one active turn',
     '/api/threads/chat-a': () => ({ thread, data: [reply('last'), ask('Newest request'), reply('middle'), ask('Earlier request'), ask('Start here')], nextCursor: null }),
   } });
   try {
-    await f.open('chat-a');
+    await f.page.locator('.thread-row[data-thread-id="chat-a"] .thread-link').click();
+    await f.page.getByText('Newest request', { exact: true }).first().waitFor({ state: 'attached' });
     const mine = f.page.getByRole('button', { name: 'My last message', exact: true });
     await mine.waitFor();
     assert.equal((await mine.innerText()).trim(), '');

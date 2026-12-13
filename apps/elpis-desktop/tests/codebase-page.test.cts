@@ -242,7 +242,11 @@ test('a project without workflow runs still lists its own chats and outstanding 
     { id: 'chat-b', name: 'Unconfirmed edit', cwd: '/work/demo/sub', status: { type: 'idle' } },
     { id: 'chat-c', name: 'Other work', cwd: '/work/demo-other', status: { type: 'idle' } },
   ];
-  const f = await fixture({ threads, routes: { ...routes(PROJECTS, '/work/demo'),
+  const f = await fixture({ threads, cwd: '/work/demo', routes: { ...routes(PROJECTS, '/work/demo'),
+    '/api/threads': (_body: unknown, url: URL) => ({
+      data: url.searchParams.has('ancestorThreadId') || url.searchParams.get('archived') === 'true' ? [] : threads,
+      nextCursor: null,
+    }),
     '/api/workflows/history': () => ({ data: [] }), '/api/workflows/messages': () => ({ before: null, messages: [] }),
   } });
   try {
