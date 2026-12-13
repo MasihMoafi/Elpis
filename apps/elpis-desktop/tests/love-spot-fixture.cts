@@ -51,7 +51,11 @@ async function loveSpotFixture({ threadId, colorScheme = 'light', reply = 'I am 
       emitter.emit('event', { type: 'message', data: { method: 'thread/started', params: { thread } } });
       return { thread };
     },
-    readThread: async (id: string) => ({ thread: chats.find(chat => chat.id === id), data: entries.filter(entry => entry.threadId === id).reverse(), nextCursor: null }),
+    readThread: async (id: string) => {
+      const thread = chats.find(chat => chat.id === id);
+      if (!thread) throw new Error(`thread not loaded: ${id}`);
+      return { thread, data: entries.filter(entry => entry.threadId === id).reverse(), nextCursor: null };
+    },
     resume: async (id: string) => ({ thread: chats.find(chat => chat.id === id), activeTurnId: null }),
     send: async (id: string, body: Omit<Turn, 'id'>) => {
       const turn = { id: `turn-${turns.length + 1}` }; turns.push({ id, ...body });
