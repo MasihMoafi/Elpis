@@ -160,3 +160,64 @@ for (const colorScheme of ['light', 'dark']) {
     }
   });
 }
+
+for (const scenario of ['completion before list refresh', 'stale active list', 'late completion of a prior turn']) {
+  test(`background chat spinner: ${scenario}`, async () => {
+    const { THREADS }: { THREADS: Array<{ id: string; cwd: string }> } = require('./parity-fixture.cts');
+    const { captureReview } = require('./controls.cts');
+    let hold = false;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const f = await fixture({ routes: {
+      '/api/threads': async (_body, url) => {
+        if (url.searchParams.has('ancestorThreadId') || url.searchParams.has('includeAgentRuns') || url.searchParams.get('archived') === 'true')
+          return { data: [], nextCursor: null };
+        if (hold) await pending;
+        // A separate row's rename proves the renderer applied this list, even if it rejected the stale status.
+        const data = THREADS.map(row => {
+          if (row.id === 'chat-c' && hold) return { ...row, name: 'Updated list' };
+          if (row.id === 'chat-b' && (hold || scenario === 'completion before list refresh'))
+            return { ...row, status: { type: 'active' } };
+          return row;
+        });
+        return { data, nextCursor: null };
+      },
+    } });
+    try {
+      await f.open('chat-a');
+      const page = f.page as unknown as Page;
+      const row = page.locator('aside.sidebar .thread-row[data-thread-id="chat-b"]');
+      const spinner = row.locator('.elpis-working-mark');
+      const unread = row.getByRole('button', { name: 'Unread response. Mark as read' });
+      const turn = (id: string, status: 'inProgress' | 'completed') => f.emit('message', {
+        method: status === 'completed' ? 'turn/completed' : 'turn/started',
+        params: { threadId: 'chat-b', turn: { id, status, items: [] } },
+      });
+      // The first case joins a chat mid-turn and never receives turn/started or a separate idle notification.
+      if (scenario !== 'completion before list refresh') turn('first', 'inProgress');
+      await spinner.waitFor();
+      hold = true;
+      if (scenario === 'late completion of a prior turn') {
+        turn('second', 'inProgress');
+        turn('first', 'completed');
+        // Wait for a later event on the same stream before checking that the new turn survived.
+        f.emit('message', { method: 'thread/status/changed', params: { threadId: 'chat-c', status: { type: 'active' } } });
+        await page.locator('aside.sidebar [data-thread-id="chat-c"] .elpis-working-mark').waitFor();
+        assert.ok(await spinner.isVisible(), 'the older completion must not stop the newer turn');
+        turn('second', 'completed');
+      } else {
+        turn('first', 'completed');
+      }
+      await unread.waitFor();
+      if (scenario === 'stale active list') {
+        release();
+        await page.locator('aside.sidebar [data-thread-id="chat-c"]').getByText('Updated list', { exact: true }).waitFor();
+        assert.ok(await unread.isVisible(), 'the stale active list must not restart a completed turn');
+      }
+      assert.equal(await spinner.count(), 0);
+      assert.equal(await f.shown(), 'chat-a', 'the background chat never needed opening');
+      await captureReview(page, 'sidebar-' + scenario.replaceAll(' ', '-'));
+      assert.deepEqual(f.errors, []);
+    } finally { release(); await f.close(); }
+  });
+}

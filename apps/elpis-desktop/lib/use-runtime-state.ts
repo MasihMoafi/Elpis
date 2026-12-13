@@ -9,7 +9,14 @@ export function useRuntimeState() {
   const [connectionStatus, setConnectionStatus] = useState("Connecting to Elpis…");
   const [ready, setReady] = useState(false);
   const [runtimeNotices, setRuntimeNotices] = useState<Record<string, string>>({});
-  const [activeTurns, setActiveTurns] = useState<Record<string, string>>({});
+  // Events can arrive back to back before React renders. Every writer, including
+  // reconnects and start acknowledgments, must see the latest turn identity.
+  const [activeTurns, renderActiveTurns] = useState<Record<string, string>>({});
+  const activeTurnsRef = useRef(activeTurns);
+  const setActiveTurns = (update: (previous: Record<string, string>) => Record<string, string>) => {
+    activeTurnsRef.current = update(activeTurnsRef.current);
+    renderActiveTurns(activeTurnsRef.current);
+  };
   const [stoppingTurns, setStoppingTurns] = useState<Record<string, string>>({});
   const stoppingTurnsRef = useRef<Record<string, string>>({});
   const markTurnStopping = (threadId: string, turnId: string) => {
@@ -55,6 +62,7 @@ export function useRuntimeState() {
     runtimeNotices,
     setRuntimeNotices,
     activeTurns,
+    activeTurnsRef,
     setActiveTurns,
     stoppingTurns,
     stoppingTurnsRef,

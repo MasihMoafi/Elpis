@@ -89,8 +89,7 @@ export function useRuntimeEvents({
   clearApprovalDraft,
 }: RuntimeEvents) {
   const { liveRevision, liveVersions, liveKeysAfter, applyHistoryPage, noteHistoryGap } = history;
-  const { refreshThreads, hidden, threadsRef, statusRevisions, settingsOf, patchThread, upsertThread, select } =
-    conversations;
+  const { refreshThreads, hidden, threadsRef, settingsOf, patchThread, upsertThread, select } = conversations;
   const {
     setConnected,
     setConnectionStatus,
@@ -102,6 +101,7 @@ export function useRuntimeEvents({
     setReady,
     setReplays,
     completedTurns,
+    activeTurnsRef,
     setPlans,
     setActiveTurns,
     clearTurnStopping,
@@ -271,6 +271,9 @@ export function useRuntimeEvents({
             const reaction = nativeHeartReaction(method, params);
             if (reaction) window.dispatchEvent(new CustomEvent(HEART_REACTION, { detail: reaction }));
           }
+          const currentTurn = threadId && activeTurnsRef.current[threadId];
+          const finishing = method === "turn/completed" && !completedTurns.current.has(params.turn.id);
+          const endsCurrent = finishing && (!currentTurn || currentTurn === params.turn.id);
           if (threadId && method === "turn/started" && !completedTurns.current.has(params.turn.id)) {
             turnRevisions.current[threadId] = (turnRevisions.current[threadId] ?? 0) + 1;
             planTurns.current.delete(threadId);
@@ -280,8 +283,7 @@ export function useRuntimeEvents({
             planTurns.current.set(threadId, params.turnId);
           if (
             threadId &&
-            method === "turn/completed" &&
-            !completedTurns.current.has(params.turn.id) &&
+            endsCurrent &&
             params.turn.status === "completed" &&
             !params.turn.error &&
             !isAgentRun(threadsRef.current.find(thread => thread.id === threadId) ?? {})
@@ -318,10 +320,13 @@ export function useRuntimeEvents({
             setStoppedTurns(prev => without(prev, params.threadId));
             clearTurnStopping(params.threadId);
           }
-          if (method === "turn/completed") {
+          if (finishing) completedTurns.current.add(params.turn.id);
+          if (endsCurrent) {
             turnRevisions.current[params.threadId] = (turnRevisions.current[params.threadId] ?? 0) + 1;
-            statusRevisions.current[params.threadId] = (statusRevisions.current[params.threadId] ?? 0) + 1;
-            completedTurns.current.add(params.turn.id);
+            // Capture list revisions first. The completion is authoritative even if
+            // this refresh still sees an active row or no idle event follows it.
+            refreshThreads().catch(e => setError(String(e)));
+            patchThread(params.threadId, { status: { type: "idle" } });
             setStoppedTurns(prev =>
               params.turn?.status === "interrupted"
                 ? { ...prev, [params.threadId]: params.turn.id }
@@ -329,7 +334,6 @@ export function useRuntimeEvents({
             );
             setActiveTurns(prev => (prev[params.threadId] !== params.turn.id ? prev : without(prev, params.threadId)));
             clearTurnStopping(params.threadId, params.turn.id);
-            refreshThreads().catch(e => setError(String(e)));
             if (params.turn?.error) {
               setFailedTurns(prev => ({
                 ...prev,
