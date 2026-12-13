@@ -233,7 +233,7 @@
 /* Keep the artwork intact. The chat owns the bevel and the mark, outside the image pixels. */
 .chat-image-frame {
   position:relative; display:inline-block; max-width:100%; margin-top:var(--cut-lg);
-  padding:var(--cut); border:1px solid var(--primary); vertical-align:top;
+  padding:var(--cut-lg); border:1px solid var(--primary); vertical-align:top;
   border-radius:var(--corner-radius-lg, var(--cut-lg)); corner-shape:var(--corner-shape, bevel);
 }
 .chat-image-frame > :where(img:not(.activity-image)) { display:block; max-width:100%; height:auto; }
