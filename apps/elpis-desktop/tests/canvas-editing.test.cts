@@ -136,6 +136,13 @@ test('assigned board links show the recorded handoff in flat and isometric views
       await wireClick(f, iso ? '.iso-link[data-id="a->c"] .iso-wire' : '.react-flow__edge[data-id="a->c"] .react-flow__edge-path');
       const panel = f.canvas.getByRole('region', { name: 'Message exchange' });
       await panel.getByText(text).waitFor();
+      if (!iso) await f.page.waitForFunction(() => {
+        const board = document.querySelector('.canvas-board .react-flow')!.getBoundingClientRect();
+        return ['a', 'c'].every(id => {
+          const card = document.querySelector('.react-flow__node[data-id="' + id + '"]')!.getBoundingClientRect();
+          return card.left >= board.left && card.right <= board.right && card.top >= board.top && card.bottom <= board.bottom;
+        });
+      });
       await require('./controls.cts').captureReview(f.page, iso ? 'iso-link' : 'flat-link');
       await f.page.keyboard.press('Escape');
       await panel.waitFor({ state: 'detached' });

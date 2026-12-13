@@ -1,5 +1,27 @@
-import { BaseEdge, Position, getBezierPath, type EdgeProps, type Node } from "@xyflow/react";
+import { useLayoutEffect } from "react";
+import { useReactFlow, useStore, BaseEdge, Position, getBezierPath, type EdgeProps, type Node } from "@xyflow/react";
 import { type CanvasEdge } from "@/lib/canvas";
+
+/** Shrinking the board for dialogue should leave both speakers visible without resetting a deliberate zoom. */
+export function KeepSpeakersVisible({ source, target }: Pick<CanvasEdge, "source" | "target">) {
+  const flow = useReactFlow();
+  const width = useStore(state => state.width);
+  const height = useStore(state => state.height);
+  useLayoutEffect(() => {
+    if (!width || !height || !flow.getNode(source) || !flow.getNode(target)) return;
+    const rect = flow.getNodesBounds([source, target]);
+    const { x, y, zoom } = flow.getViewport();
+    const margin = 12;
+    if (rect.width * zoom + 2 * margin > width || rect.height * zoom + 2 * margin > height) {
+      void flow.fitView({ nodes: [{ id: source }, { id: target }], maxZoom: zoom, padding: 0.1 });
+      return;
+    }
+    const nx = Math.max(margin - rect.x * zoom, Math.min(x, width - margin - (rect.x + rect.width) * zoom));
+    const ny = Math.max(margin - rect.y * zoom, Math.min(y, height - margin - (rect.y + rect.height) * zoom));
+    if (nx !== x || ny !== y) void flow.setViewport({ x: nx, y: ny, zoom });
+  }, [flow, source, target, width, height]);
+  return null;
+}
 
 /** The Mother's first segment is shared; one label names what every first-wave agent receives. */
 export function MotherEdge({ id, sourceX, sourceY, targetX, targetY, markerEnd, data }: EdgeProps) {

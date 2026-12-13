@@ -5,7 +5,7 @@ import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from "
 import { ArrowLeft, ArrowRight, MessageSquare } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Switch } from "@/components/ui/switch";
-import { EDGE_TYPES } from "@/components/agents-canvas/edges";
+import { EDGE_TYPES, KeepSpeakersVisible } from "@/components/agents-canvas/edges";
 import { api, type Thread } from "@/lib/api";
 import { keepMeasured, layoutSessions, type MapNode, type SessionsGraph } from "@/lib/sessions-map";
 import { Button } from "@/components/ui/button";
@@ -192,6 +192,7 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
               }}
               onNodeClick={(_, node) => { if (node.data.threadId) onOpenChat(node.data.threadId); }}
               colorMode={dark ? "dark" : "light"} proOptions={{ hideAttribution: true }}>
+              {edge && <KeepSpeakersVisible source={edge.source} target={edge.target} />}
               <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
               <Controls showInteractive={false} fitViewOptions={{ padding: 0.08, maxZoom: 1 }} />
             </ReactFlow>

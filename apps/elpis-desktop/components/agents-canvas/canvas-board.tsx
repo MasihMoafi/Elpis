@@ -10,7 +10,7 @@ import { insidePolygon } from "@/lib/canvas-editing";
 import { FATHER, MOTHER, waits, checkOf, type CanvasEdge } from "@/lib/canvas";
 import { FIT, OVERVIEW } from "./constants";
 import { NODE_TYPES } from "./nodes";
-import { EDGE_TYPES } from "./edges";
+import { EDGE_TYPES, KeepSpeakersVisible } from "./edges";
 import { CommandBar } from "./command-bar";
 import { CanvasMenu } from "./menu";
 import { AgentDashboard } from "./dashboard";
@@ -338,6 +338,7 @@ export function CanvasBoard({ view }: { view: CanvasController }) {
           minZoom={FIT.minZoom}
           proOptions={{ hideAttribution: true }}
         >
+          {wire && <KeepSpeakersVisible source={wire.source} target={wire.target} />}
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
           <Controls showInteractive={false} fitViewOptions={OVERVIEW} />
           {view.minimap && <MiniMap pannable zoomable className="canvas-minimap" style={{ width: 150, height: 100 }} />}
