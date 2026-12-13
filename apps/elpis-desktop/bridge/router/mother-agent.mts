@@ -382,14 +382,21 @@ export class MotherAgent {
         throw new Error(
           "Elpis chat creation was interrupted. Bind the existing chat in router/mother.json before enabling it again.",
         );
-      await client.models();
+      const { model, provider } = this.roles.dispatch;
+      const native = provider === "openai";
+      const listed = await client.models();
+      // The window can outlive a catalog change. Refresh a missing native choice before
+      // marking creation in progress. Never replace a saved model with the first listed model.
+      if (native && !listed.data.some(entry => entry.model === model)) {
+        const fresh = await client.models({ refresh: true });
+        if (!fresh.data.some(entry => entry.model === model))
+          throw new BridgeError(`The Elpis model ${model} is unavailable. Choose a model in Configuration.`, 409);
+      }
       this.file.write({ ...config, creating: true });
       const created = await client.createThread({
-        model: this.roles.dispatch.model,
-        // Omitting the implicit provider lets the engine apply its native default; the settings provider catalog can
-        // be empty even though the built-in OpenAI provider is available.
-        ...(this.roles.dispatch.provider === "openai" && !settings.providers.some(p => p.id === "openai") &&
-        !settings.managed.modelProvider && !inherited.provider ? {} : { provider: this.roles.dispatch.provider }),
+        model,
+        ...(native && !settings.providers.some(p => p.id === "openai") &&
+        !settings.managed.modelProvider && !inherited.provider ? {} : { provider }),
       });
       config = this.file.write({ ...config, creating: false, threadId: created.thread.id });
     }

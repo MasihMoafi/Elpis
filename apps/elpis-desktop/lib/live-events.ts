@@ -131,7 +131,7 @@ export function mergeLiveItem(
     }
   }
   const index = entries.findIndex(entry => entry.turnId === event.turnId && entry.item.id === item.id);
-  const timing = item.type === "contextCompaction"
+  const timing = item.type === "contextCompaction" || item.type === "agentMessage"
     ? method === "item/started" ? { startedAtMs: Date.now() } : { completedAtMs: Date.now() }
     : {};
   if (index < 0) return [...entries, { turnId: event.turnId, item, ...timing, ...(event.model ? { model: event.model } : {}) }];

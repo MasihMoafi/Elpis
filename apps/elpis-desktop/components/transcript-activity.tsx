@@ -77,7 +77,17 @@ export function ActivityGroup({
 }: { entries: Entry[]; live: boolean } & Draw) {
   const [open, setOpen] = useState(false);
   const items = entries.filter(entry => entry.item.type !== "smartPrune").map(entry => entry.item);
-  const running = live ? entries.find(entry => entry.item.status === "inProgress") : undefined;
+  const pending = live ? entries.find(entry => entry.item.status === "inProgress") : undefined;
+  const pendingId = pending?.item.id;
+  const [detail, setDetail] = useState<string>();
+  useEffect(() => {
+    if (!pendingId) return;
+    const timer = setTimeout(() => setDetail(pendingId), 240);
+    return () => clearTimeout(timer);
+  }, [pendingId]);
+  // Quick tools update the existing count without flashing the raw command in its place.
+  const running = pendingId === detail ? pending : undefined;
+  const finished = pending ? items.filter(item => item.status !== "inProgress") : items;
   const views = entries
     .filter(entry => entry.item.type === "imageView" && typeof entry.item.path === "string" && mediaOf?.(entry))
     .slice(0, 3);
@@ -99,7 +109,7 @@ export function ActivityGroup({
           />
         ) : (
           <span className="activity-group-label">
-            {summaryParts(items).map((part, index) => (
+            {!finished.length && pending ? "Working…" : summaryParts(finished).map((part, index) => (
               <Fragment key={index}>
                 {index > 0 && ", "}
                 {part.text}

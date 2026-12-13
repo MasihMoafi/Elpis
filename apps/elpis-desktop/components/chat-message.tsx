@@ -38,6 +38,7 @@ import { BROWSER_COMMENTS, DRAWING_NOTE } from "@/lib/browser-notes";
 import { CircleCheck, CircleX, Signpost, RefreshCw, Volume2, Pause, Play } from "lucide-react";
 import { RightClickMenu } from "@/components/action-menu";
 
+import { StreamingReply } from "@/components/streaming-reply";
 import { MarkdownText } from "@/components/markdown-text";
 import { ImageViewStep } from "@/components/image-view-step";
 
@@ -82,11 +83,13 @@ export function ChatMessage({
   activityLabel,
   onReply,
   reference,
+  streaming = false,
   readAloud = false,
   version,
 }: {
   version?: VersionControl;
   onDelete?: DeleteControl;
+  streaming?: boolean;
   readAloud?: boolean;
   onReply?: () => void;
   reference?: string;
@@ -349,7 +352,7 @@ export function ChatMessage({
               <MarkdownText text={verdict.text} />
             </section>
           ) : (
-            <MarkdownText text={item.text || ""} />
+            <StreamingReply text={item.text || ""} live={streaming} />
           )}
         </div>
         {speech?.error?.id === speechId && (

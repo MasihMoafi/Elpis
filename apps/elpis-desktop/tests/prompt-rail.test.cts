@@ -337,3 +337,28 @@ test('one prompt needs a jump only when its answer pushes it above the viewport'
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('the discreet jump follows the last of several prompts in one active turn', async () => {
+  const thread = { id: 'chat-a', name: 'Fix the parser', cwd: '/tmp/parity-fixture', status: { type: 'active' } };
+  const ask = (id: string) => ({ turnId: 't4', item: { type: 'userMessage', id, content: [{ type: 'text', text: id }] } });
+  const reply = (id: string) => ({ turnId: 't4', item: { type: 'agentMessage', id, text: 'Reading the project.\n\n'.repeat(38) } });
+  const f = await fixture({ running: true, height: 630, routes: {
+    '/api/threads/chat-a': () => ({ thread, data: [reply('last'), ask('Newest request'), reply('middle'), ask('Earlier request'), ask('Start here')], nextCursor: null }),
+  } });
+  try {
+    await f.open('chat-a');
+    const mine = f.page.getByRole('button', { name: 'My last message', exact: true });
+    await mine.waitFor();
+    assert.equal((await mine.innerText()).trim(), '');
+    await mine.focus();
+    await mine.press('Enter');
+    await f.page.waitForFunction(() => {
+      const root = document.querySelector('.chat-scroll');
+      if (!root) return false;
+      const top = root.getBoundingClientRect().top;
+      return [...root.querySelectorAll('.message.user')].some(element =>
+        element.textContent?.includes('Newest request') && Math.abs(element.getBoundingClientRect().top - top) < 70);
+    });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

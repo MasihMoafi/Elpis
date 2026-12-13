@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
-import { ArrowDown, Bookmark } from "lucide-react";
+import { ArrowDown, ArrowUp, Bookmark } from "lucide-react";
 import { api, type Entry } from "@/lib/api";
 import { appStorage } from "@/lib/projects";
 import { messageDomId } from "@/lib/message-reply";
@@ -62,6 +62,7 @@ export function PromptRail({
   const elements = useRef(new Map<string, HTMLElement>());
   const loadedOrder = useRef<string[]>([]);
   const loadingEarlier = useRef(false);
+  const latestJump = useRef<string | null>(null);
   const frame = useRef(0);
 
   const elementOf = ({ turnId, itemId }: Pick<Prompt, "turnId" | "itemId">) =>
@@ -158,7 +159,7 @@ export function PromptRail({
     setHovered({ turnId, top: (rect.top + rect.bottom) / 2 - rail.current.getBoundingClientRect().top });
   };
 
-  const revision = (lastUser?.turnId ?? "") + ":" + (lastUser?.clientPending ? "pending" : "saved");
+  const revision = (latestId ?? "") + ":" + (lastUser?.clientPending ? "pending" : "saved");
   useEffect(() => {
     elements.current.clear();
     loadedOrder.current = [];
@@ -199,6 +200,11 @@ export function PromptRail({
   useEffect(read, [threadId, entries]);
   useEffect(() => {
     if (!target || target.threadId !== threadId) return;
+    if (latestJump.current && latestId && latestJump.current !== latestId && lastUser) {
+      latestJump.current = latestId;
+      setTarget({ threadId, turnId: lastUser.turnId, itemId: lastUser.item.id });
+      return;
+    }
     const element = elementOf(target);
     if (element && scroller.current?.contains(element)) {
       for (let parent = element.parentElement; parent && parent !== scroller.current; parent = parent.parentElement) {
@@ -365,14 +371,20 @@ export function PromptRail({
       <ArrowDown size={16} />
     </Button>
   ) : jump === "prompt" && lastUser && threadId ? (
-    <Button type="button" variant="outline" size="sm" className="jump-to-my-message"
-      onClick={() => setTarget({ threadId, turnId: lastUser.turnId, itemId: lastUser.item.id })}>
-      My last message
+    <Button type="button" variant="ghost" size="icon-sm" className="jump-to-my-message"
+      aria-label="My last message" title="My last message"
+      onClick={() => {
+        latestJump.current = latestId || null;
+        onNavigate();
+        setTarget({ threadId, turnId: lastUser.turnId, itemId: lastUser.item.id });
+      }}>
+      <ArrowUp size={16} aria-hidden />
     </Button>
   ) : null;
   if (prompts.length < 4) return latestButton;
 
   const select = ({ turnId, itemId }: Prompt) => {
+    latestJump.current = null;
     if (threadId) setTarget({ threadId, turnId, ...(itemId === undefined ? {} : { itemId }) });
   };
   const toggleBookmark = (turnId: string) => {

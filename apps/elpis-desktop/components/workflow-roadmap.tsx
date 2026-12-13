@@ -7,6 +7,7 @@ import { CodebaseProjectPicker } from "@/components/codebase-project-picker";
 import { RoadmapConnections, useExchanges } from "@/components/roadmap-connections";
 import type { RecordedWorkflow } from "@/components/workflow-chat";
 import type { WorkflowCatalog } from "@/lib/workflow-identity";
+import { agentState } from "@/lib/agents";
 import type { Thread } from "@/lib/api";
 import type { Project } from "@/lib/projects";
 import { checkpoints, connections, owner } from "@/lib/roadmap";
@@ -59,7 +60,21 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
   const links = connections(selected, messages.filter(m => included(m.from) || included(m.to)));
   const groups = selected.map(run => ({ run, milestones: checkpoints(run) }));
   const steps = groups.flatMap(group => group.milestones);
-  const count = (state: string) => steps.filter(step => step.state === state).length;
+  // Project chats also carry work outside recorded runs. An idle chat has no proof of completion.
+  const tracked = new Set(steps.map(step => owner(step.task)));
+  const chats = threads.filter(thread =>
+    !tracked.has(thread.id) && !thread.archivedAt && !thread.motherAgent && !!thread.name?.trim() &&
+    inProject(rootFor(thread.id)) && (project || membership[thread.id] || thread.workflowTaskTitle),
+  ).map(thread => {
+    const status = agentState(thread);
+    const state = status === "waiting" ? "Needs you" : status === "working" ? "In progress" :
+      status === "error" ? "Blocked" : "Needs review";
+    return { thread, state };
+  }).sort((a, b) => {
+    const order = ["Needs you", "Blocked", "In progress", "Needs review"];
+    return order.indexOf(a.state) - order.indexOf(b.state) || (b.thread.updatedAt ?? 0) - (a.thread.updatedAt ?? 0);
+  });
+  const count = (state: string) => steps.filter(step => step.state === state).length + chats.filter(chat => chat.state === state).length;
   const next = steps.find(s => s.state === "In progress") ?? steps.find(s => s.state === "Blocked") ?? steps.find(s => s.state !== "Verified");
   return <section className="workflow-roadmap" aria-label="Project roadmap">
     <div className="roadmap-body">
@@ -71,7 +86,8 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
       </header>
       {catalog.error && <p role="alert">{catalog.error}</p>}
       <div className="roadmap-status">
-        <span><strong>{count("Verified")} / {steps.length}</strong> verified</span>
+        {!!chats.length && <span><strong>{chats.length}</strong> chat checkpoints</span>}
+        {!!steps.length && <span><strong>{count("Verified")} / {steps.length}</strong> verified</span>}
         <span>{count("In progress")} in progress</span>
         <span>{count("Blocked")} blocked</span>
         <span>{count("Needs evidence")} {count("Needs evidence") === 1 ? "needs" : "need"} evidence</span>
@@ -80,7 +96,26 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
       <div className="roadmap-columns">
         <section aria-label="Milestones">
           <h2>Milestones</h2>
-          {!steps.length && <p className="text-muted-foreground">No milestones yet. Plan the steps, owners and acceptance checks on the Board.</p>}
+          {!!chats.length && <article aria-label="Chat checkpoints">
+            <h3>Chat checkpoints</h3>
+            <ol>
+              {chats.map(({ thread, state }) => {
+                const Icon = state === "In progress" ? CircleDot : state === "Needs review" ? Circle : CircleAlert;
+                return <li key={thread.id} data-stage={state}>
+                  <Icon size={17} aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <Button variant="link" size="sm" className="h-auto whitespace-normal p-0 text-left"
+                        onClick={() => open(thread.id)}>{thread.name}</Button>
+                      <span className="roadmap-state">{state}</span>
+                    </div>
+                    {thread.preview && thread.preview !== thread.name && <p className="line-clamp-2">{thread.preview}</p>}
+                  </div>
+                </li>;
+              })}
+            </ol>
+          </article>}
+          {!steps.length && !chats.length && <p className="text-muted-foreground">No milestones yet. Plan the steps, owners and acceptance checks on the Board.</p>}
           {groups.map(({ run, milestones }) => <article key={run.id}>
             <div className="flex items-center justify-between gap-2">
               <h3>{identities[run.id]?.name || run.name || name(run.rootThreadId)}</h3>

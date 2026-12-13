@@ -10,6 +10,27 @@ import { WebSocketServer } from "ws";
 import { CHAT, panel, fixture, roles } from "./mother-agent.fixtures.mts";
 import { elpisChatRefusal } from "./mother-agent.mts";
 
+test("clear refreshes a stale catalog and preserves the exact saved choice", async () => {
+  const h = fixture({ distinctChats: true }), mother = h.create();
+  try {
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const list = h.client.models.bind(h.client);
+    let refreshed = false;
+    h.client.models = async options => {
+      if (options?.refresh) refreshed = true;
+      const page = await list(options);
+      return refreshed ? page : { ...page, data: [] };
+    };
+    const result = await mother.clearChat(CHAT);
+    assert.ok(refreshed);
+    assert.equal(result.thread.previousElpisChatId, CHAT);
+    assert.equal(h.calls.findLast(c => c.method === "thread/start")?.params.model, "chosen-main");
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
 test("clear opens a new router chat and keeps the original transcript accessible", async () => {
   const h = fixture({ distinctChats: true }), mother = h.create();
   try {

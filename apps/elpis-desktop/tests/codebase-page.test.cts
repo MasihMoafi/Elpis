@@ -235,3 +235,26 @@ for (const colorScheme of ['light', 'dark']) test(`Codebase opens the live proje
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('a project without workflow runs still lists its own chats and outstanding decisions', async () => {
+  const threads = [
+    { id: 'chat-a', name: 'Review the draft', cwd: '/work/demo', status: { type: 'active', activeFlags: ['waitingOnApproval'] } },
+    { id: 'chat-b', name: 'Unconfirmed edit', cwd: '/work/demo/sub', status: { type: 'idle' } },
+    { id: 'chat-c', name: 'Other work', cwd: '/work/demo-other', status: { type: 'idle' } },
+  ];
+  const f = await fixture({ threads, routes: { ...routes(PROJECTS, '/work/demo'),
+    '/api/workflows/history': () => ({ data: [] }), '/api/workflows/messages': () => ({ before: null, messages: [] }),
+  } });
+  try {
+    const { page } = f;
+    await openCodebase(page);
+    await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
+    const view = page.getByRole('region', { name: 'Project roadmap' });
+    await view.getByText('Needs you', { exact: true }).waitFor();
+    await view.getByText('Needs review', { exact: true }).waitFor();
+    assert.equal(await view.getByText('Other work').count(), 0);
+    assert.equal(await view.locator('[data-stage="Verified"]').count(), 0);
+    await view.getByRole('button', { name: 'Unconfirmed edit' }).click();
+    await page.locator('.chat-scroll[data-thread="chat-b"]').waitFor();
+  } finally { await f.close(); }
+});

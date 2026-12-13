@@ -183,6 +183,7 @@ export function useConversationTranscript({
                 key={e.clientKey ?? editKey}
                 item={e.item}
                 {...(model !== undefined ? { model } : {})}
+                streaming={e.turnId === activeTurn && e.completedAtMs === undefined && e.item.status !== "completed"}
                 readAloud={
                   !e.clientPending &&
                   (e.turnId !== activeTurn || e.completedAtMs !== undefined) &&
