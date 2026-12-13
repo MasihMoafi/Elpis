@@ -190,6 +190,7 @@ pub(super) async fn select(
     };
     // A malformed or unavailable ranking falls back to recent whole exchanges.
     // A valid empty list means no earlier material earned space.
+    let fallback = selection.is_none();
     let ranked = selection.unwrap_or_else(|| {
         (0..first)
             .rev()
@@ -221,6 +222,9 @@ pub(super) async fn select(
         if needed <= available {
             keep[start..=end].fill(true);
             remaining = available - needed;
+        } else if fallback {
+            // Backfilling with short older replies can separate them from their referents.
+            break;
         }
     }
     let mut history = Vec::new();
@@ -359,7 +363,13 @@ mod tests {
             r#"{"ranges":[{"start":0,"end":1},{"start":1,"end":2}]}"#,
             r#"{"ranges":[{"start":0,"end":0,"text":"invented"}]}"#,
         ] {
-            let input = vec![old.clone(), later.clone(), recent.clone(), tail.clone()];
+            let input = vec![
+                line("user", "Yes."),
+                old.clone(),
+                later.clone(),
+                recent.clone(),
+                tail.clone(),
+            ];
             assert_eq!(
                 compact(input, 60, answer).await,
                 vec![recent.clone(), tail.clone()]
