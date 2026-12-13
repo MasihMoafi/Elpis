@@ -5,7 +5,7 @@
 const http: typeof import('node:http') = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-type Turn = [string, string, string, unknown[]?, (number | null)?];
+type Turn = [string, string, string, unknown[]?, (number | null)?, string?];
 type Thread = { id: string; cwd: string; [key: string]: unknown };
 type Locator = { first(): Locator; waitFor(options?: object): Promise<void>; click(): Promise<void>; getAttribute(name: string, options?: object): Promise<string | null> };
 type FixturePage = { url(): string; setDefaultTimeout(ms: number): void; on(event: string, callback: (error: Error) => void): void; addInitScript(fn: () => unknown): Promise<void>; addInitScript<T>(fn: (value: T) => unknown, value: T): Promise<void>; context(): { grantPermissions(values: string[]): Promise<void> }; clock: { install(options: { time: string | number | Date }): Promise<void> }; goto(url: string): Promise<void>; getByRole(role: string, options?: object): Locator; getByText(text: string, options?: object): Locator; locator(selector: string): Locator; evaluate<T>(fn: () => T): Promise<Awaited<T>> };
@@ -47,9 +47,9 @@ async function fixtureImpl({ staticDir = out, cwd = CWD, width = 1130, height = 
   let rewindSaved: Turn[] | null = null, rewindAction: string | undefined;
   // A turn may give its start time (ms) fifth, or null for a turn with no recorded times; otherwise turns are two
   // minutes apart, ending now.
-  const entries = () => turns.flatMap(([id, prompt, reply, work, startedAt], index) => {
+  const entries = () => turns.flatMap(([id, prompt, reply, work, startedAt, imageUrl], index) => {
     const at = startedAt ?? Date.now() - (turns.length - index) * 120_000;
-    const turn = [{ turnId: id, item: { id: `u-${id}`, type: 'userMessage', content: [{ type: 'text', text: prompt }] }, startedAtMs: at, completedAtMs: at },
+    const turn = [{ turnId: id, item: { id: `u-${id}`, type: 'userMessage', content: [{ type: 'text', text: prompt }, ...(imageUrl ? [{ type: 'image', url: imageUrl }] : [])] }, startedAtMs: at, completedAtMs: at },
       ...(work ?? []).map(item => ({ turnId: id, item, startedAtMs: at + 1000, completedAtMs: at + 2000 })),
       { turnId: id, item: { id: `a-${id}`, type: 'agentMessage', text: reply }, startedAtMs: at + 5000, completedAtMs: at + 5000 }];
     return startedAt === null ? turn.map(({ turnId, item }) => ({ turnId, item })) : turn;
