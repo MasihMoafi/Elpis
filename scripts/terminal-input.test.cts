@@ -272,7 +272,11 @@ async function stopAppServer() {
         if(children)queue.push(...children.split(/\s+/).map(Number));
       }
       assert(client && appServer?.pid);
-      console.log(JSON.stringify({footprint:label,twoArenas:trialArenas,clientPrivateMiB:byPid(client),enginePrivateMiB:byPid(appServer.pid),clientThreads:fs.readdirSync(`/proc/${client}/task`).length}));
+      const cpu=(pid:number) => {
+        const s=fs.readFileSync(`/proc/${pid}/stat`,'utf8').split(/\) /).at(-1)!.split(' ');
+        return Number(s[11])+Number(s[12]);
+      };
+      console.log(JSON.stringify({footprint:label,clockTicksPerSec:Number(execFileSync('getconf',['CLK_TCK'],{encoding:'utf8'})),clientTicks:cpu(client),engineTicks:cpu(appServer.pid),twoArenas:trialArenas,clientPrivateMiB:byPid(client),enginePrivateMiB:byPid(appServer.pid),clientThreads:fs.readdirSync(`/proc/${client}/task`).length}));
     }
     await pause(500); measure('blank');
     if (toolHistory) {
@@ -294,6 +298,7 @@ async function stopAppServer() {
     key('Escape'); await pause(300);
     type('unsent note'); await screenWhen(x=>x.includes('unsent note'),'editable-with-history');
     await pause(1000); measure('back-to-draft');
+    for (let i=1;i<=5;i++){await pause(60_000);measure('untouched-minute-'+i);}
     assert.equal(provider.requests.length,toolHistory?10:5);
     pass('remote footprint across an empty chat, 1750 lines of replies, scrolling and returning to a draft');
     return;
