@@ -22,14 +22,16 @@ test('a refused helper start preserves its managed-policy reason and closes its 
   const methods: (string | undefined)[] = [];
   let closed = false;
   server.on('connection', socket => {
-    socket.on('close', () => { closed = true; });
+    let started = false;
+    socket.on('close', () => { if (started) closed = true; });
     socket.on('message', data => {
       const msg = JSON.parse(String(data));
       methods.push(msg.method);
+      if (msg.method === 'thread/start') started = true;
       if (msg.id === undefined) return;
       socket.send(JSON.stringify({ id: msg.id, ...(msg.method === 'thread/start'
         ? { error: { code: -32600, message: reason } }
-        : { result: {} }) }));
+        : { result: msg.method === 'config/read' ? { config: {} } : {} }) }));
     });
   });
   const child = spawn(process.execPath, [new URL('../elpis-agents-mcp.mts', import.meta.url).pathname], {
@@ -86,7 +88,7 @@ test('a helper is parented to the chat that called delegate, never another chat'
       if (msg.id === undefined) return;
       if (msg.method === 'thread/start') starts.push(msg.params);
       socket.send(JSON.stringify({ id: msg.id, ...(msg.method === 'thread/start'
-        ? { error: { code: -32600, message: 'fixture stops here' } } : { result: {} }) }));
+        ? { error: { code: -32600, message: 'fixture stops here' } } : { result: msg.method === 'config/read' ? { config: {} } : {} }) }));
     });
   });
   const child = spawn(process.execPath, [new URL('../elpis-agents-mcp.mts', import.meta.url).pathname], {

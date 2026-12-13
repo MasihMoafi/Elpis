@@ -31,9 +31,8 @@ const bridgedModel = (m: string | null | undefined) => /^(claude|agy)\//.test(m 
 const connect = (name?: string) => connectAppServer({ url: BRIDGE, engineBin: ENGINE, ...(name && { name }) });
 
 // A running tool server can outlive either position of the desktop switch. Read the
-// originating workspace's settings on the shared bridge, never the helper's private engine.
+// originating workspace's settings before starting work, including in standalone mode.
 async function delegationBlock() {
-  if (!BRIDGE) return;
   const blocked = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
   const conn = connect("elpis-delegation-settings");
   const timer = setTimeout(() => conn.close(), 3000);

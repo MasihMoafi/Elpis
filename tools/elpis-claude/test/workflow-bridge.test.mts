@@ -170,6 +170,21 @@ return { a, b }`;
     const runOf = (text: string) => /as (wf_[\w-]+)/.exec(text)?.[1];
     const runFile = (id: string): Run => JSON.parse(fs.readFileSync(path.join(root, "workflows/runs", id, "run.json"), "utf8"));
 
+    await t.test("a standalone delegate cannot bypass the saved switch", async () => {
+      const chat = await tool({ ELPIS_BRIDGE_URL: "", ELPIS_AGENT_TOOLS: "1" });
+      const invoke = async () => {
+        const reply = await chat.callTool({ name: "delegate", arguments: { task: "standalone", model: "fake-model", cwd: root } });
+        assert.ok(Array.isArray(reply.content));
+        return reply.content[0].text as string;
+      };
+      assert.match(await invoke(), /Subagents are off/);
+      const enabled = path.join(root, "enabled");
+      try {
+        fs.writeFileSync(enabled, "");
+        assert.match(await invoke(), /engine answered: standalone/);
+      } finally { fs.rmSync(enabled, { force: true }); }
+    });
+
     await t.test("one open chat follows both switch changes, fails closed and can still stop a helper", async () => {
       const enabled = path.join(root, "enabled"), unreadable = path.join(root, "unreadable");
       const parent = (await ok("thread/start", { cwd: root, approvalPolicy: "never", sandbox: "danger-full-access" })).thread.id;
