@@ -1,0 +1,71 @@
+name: Measure packaged Desktop launch
+on:
+  push:
+    branches: [check/desktop-launch-process-cost]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  launch:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: installed, source: f8a44c2697ce6be25d7f4e66daed169c91c00edd, renderer: 49024175670 }
+          - { variant: candidate, source: 91001563d7d5f2b58bb84582f39a5843821f3bd5, renderer: 49074957528 }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.source }}
+          path: product
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - name: Fetch released inputs and package the exact checkout
+        working-directory: product/apps/elpis-desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ matrix.renderer }}
+          RELEASE_SHA: ${{ matrix.source }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN" --jq '[.head_sha,.conclusion]|join(" ")')" = "$RELEASE_SHA success"
+          gh run download "$RELEASE_RUN" -n renderer -D "$RUNNER_TEMP/accepted" -R "$GITHUB_REPOSITORY"
+          cp -a "$RUNNER_TEMP/accepted/out" out
+          test "$(cat out/.commit)" = "$(git rev-parse HEAD)"
+          cp -a "$RUNNER_TEMP/accepted/bridge/resources" bridge/
+          gh run download 49023673538 -n elpis-linux-x86_64 -D "$RUNNER_TEMP/engine" -R "$GITHUB_REPOSITORY"
+          (cd "$RUNNER_TEMP/engine" && sha256sum -c elpis-*.sha256)
+          printf '%s  %s\n' 952b05bf1e4cbfa9b08f257bc07464b55b316a935669fe372c837b09524aa02f "$RUNNER_TEMP/engine/elpis-linux-x86_64" | sha256sum -c
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool python3-psutil
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/electron/install.js
+          electron=$(node -p 'require("./node_modules/electron/package.json").version')
+          gyp="$(npm root -g)/npm/node_modules/node-gyp/bin/node-gyp.js"
+          (cd node_modules/node-pty && node "$gyp" rebuild --target="$electron" --dist-url=https://electronjs.org/headers --arch=x64)
+          npm ci --prefix ../../tools/elpis-claude --omit=dev --ignore-scripts --no-audit --no-fund
+          node desktop/package.mts --source . --destination "$RUNNER_TEMP/desktop" --link-runtime
+          cd "$RUNNER_TEMP/engine"
+          install -Dm755 elpis-linux-x86_64 package/bin/codex
+          install -Dm755 elpis-code-mode-host-linux-x86_64 package/bin/codex-code-mode-host
+          install -Dm755 elpis-bwrap-linux-x86_64 package/codex-resources/bwrap
+          mkdir tools
+          ln -s "$GITHUB_WORKSPACE/product/tools/elpis-claude" tools/elpis-claude
+      - name: Sample a blank start, second launch, and restored session index without a provider
+        working-directory: product/apps/elpis-desktop
+        run: |
+          exec /usr/bin/python3 "$GITHUB_WORKSPACE/.github/launch-measure/observe.py"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: launch-${{ matrix.variant }}
+          path: ${{ runner.temp }}/launch-readings/*.json
+          if-no-files-found: warn
+          retention-days: 7
