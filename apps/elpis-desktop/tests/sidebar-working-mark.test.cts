@@ -17,10 +17,8 @@ test('accented corners end at the diagonal without a tail on tabs or messages', 
     ] as const) {
       const element = page.locator(selector).last();
       await element.scrollIntoViewIfNeeded();
-      const cut = await element.evaluate(node => {
-        const style = getComputedStyle(node);
-        return parseFloat(style.getPropertyValue('--edge-cut') || style.getPropertyValue('--cut'));
-      });
+      const cut = await element.evaluate(node => parseFloat(getComputedStyle(node).borderBottomRightRadius));
+      assert.ok(cut > 0, `${name}: expected a beveled corner`);
       const png = await element.screenshot({ animations: 'disabled', ...(process.env.ELPIS_REVIEW_SHOTS
         ? { path: path.join(process.env.ELPIS_REVIEW_SHOTS, `corner-end-${name}.png`) } : {}) });
       const { data, info: { width, height, channels } } = await sharp(png).raw().toBuffer({ resolveWithObject: true });

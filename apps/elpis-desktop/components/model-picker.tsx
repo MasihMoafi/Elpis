@@ -129,11 +129,13 @@ export function plainCatalogError(error: string, label = "this connection") {
  * Scheduled page (E26, 12 Nov). A saved level the model no longer lists stays shown, so it is never silently changed. */
 export function EffortPicker({
   efforts,
+  returnFocus,
   value,
   disabled,
   onChange,
 }: {
   efforts: string[];
+  returnFocus?: React.RefObject<HTMLElement | null>;
   value: string;
   disabled: boolean;
   onChange: (effort: string) => void;
@@ -141,6 +143,7 @@ export function EffortPicker({
   return (
     <OptionSelect
       aria-label="Reasoning effort"
+      finalFocus={returnFocus}
       size="sm"
       className="model-select"
       value={value}
@@ -164,6 +167,7 @@ export function EffortPicker({
 /** Cloudroom's searchable model/provider pattern, backed by Elpis's own catalog. */
 export function ModelPicker({
   catalogState,
+  returnFocus,
   choices,
   models,
   model,
@@ -177,6 +181,7 @@ export function ModelPicker({
   onKeySaved,
 }: {
   catalogState?: ReturnType<typeof useProviderCatalogs>;
+  returnFocus?: React.RefObject<HTMLElement | null>;
   choices: ProviderChoice[];
   models: Model[];
   model: string;
@@ -287,7 +292,7 @@ export function ModelPicker({
   const current = available.find(item => item.model === currentModel && item.choiceId === connection?.id) ?? null;
   const currentLabel = current?.label || modelLabel(currentModel, models);
   const currentProvider = current?.providerLabel || subscriptionOf(currentModel)?.label || connection?.label;
-  const rows = tab === "all" ? available : available.filter(item => item.choiceId === tab);
+  const rows = useMemo(() => tab === "all" ? available : available.filter(item => item.choiceId === tab), [available, tab]);
   const groups = connectionOrder(choices);
   const configured = choices.filter(choice => !!choice.provider);
   const choose = (choice: { model: string; choiceId: string }) => {
@@ -332,7 +337,7 @@ export function ModelPicker({
         {currentProvider && <span className="model-trigger-provider">{currentProvider}</span>}
         <ChevronDown size={16} />
       </ComboboxTrigger>
-      <ComboboxContent className="model-picker-content">
+      <ComboboxContent finalFocus={returnFocus} className="model-picker-content">
         <SearchField variant="bare">
           <ComboboxInput aria-label="Search models" placeholder="Search models…" autoFocus />
         </SearchField>

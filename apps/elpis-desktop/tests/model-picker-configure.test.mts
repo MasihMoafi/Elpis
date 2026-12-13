@@ -20,6 +20,13 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 function fixture<T = Element>(relative: string, name: string, props: object | string, seed: Record<number, unknown> = {}): View<T> {
   const slots: unknown[] = [], pending: (() => void)[] = [], cache = new Map<string, { exports: Record<string, (props: object | string) => T> }>(); let cursor = 0;
   const hooks = { ...React,
+    useMemo(make: () => unknown, deps: unknown[]) {
+      const key = cursor++, old = slots[key] as { deps: unknown[]; value: unknown } | undefined;
+      if (old && deps.every((value, index) => Object.is(value, old.deps[index]))) return old.value;
+      const value = make();
+      slots[key] = { deps, value };
+      return value;
+    },
     useState(initial: unknown) { const key = cursor++; if (!(key in slots)) slots[key] = key in seed ? seed[key] : typeof initial === 'function' ? initial() : initial; return [slots[key], (next: unknown) => { slots[key] = typeof next === 'function' ? next(slots[key]) : next; }]; },
     useRef(initial: unknown) { const key = cursor++; if (!(key in slots)) slots[key] = { current: initial }; return slots[key]; },
     useEffect(effect: () => undefined | (() => void), deps: unknown[]) { const key = cursor++, old = slots[key] as EffectSlot | undefined; if (!old || deps.some((value, index) => !Object.is(value, old.deps[index]))) { const slot: EffectSlot = { deps, cleanup: old?.cleanup }; slots[key] = slot; pending.push(() => { old?.cleanup?.(); slot.cleanup = effect(); }); } },

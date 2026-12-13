@@ -147,6 +147,8 @@ for(const action of ['Send now','Remove from queue'])test(`queued follow-up ${ac
 test('a queued turn uses the model and Plan mode selected with its message; the effort is saved to the chat at once',()=>fixture(async({page,composer,open,emit,posts})=>{
  await open();emit('turn/started',{threadId:'ux-chat',turn:{id:'running'}});await page.getByRole('button',{name:'Stop response',exact:true}).waitFor();
  await chooseOption(page.getByLabel('Model',{exact:true}),'sol-fast');
+ const typing = () => page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message Elpis');
+ await typing();
  const effort = page.getByLabel('Reasoning effort',{exact:true});
  let release: (() => void) | undefined;
  await page.route('**/api/threads/ux-chat/effort',async route=>{
@@ -158,9 +160,12 @@ test('a queued turn uses the model and Plan mode selected with its message; the 
  await chooseOption(effort,'max');
  await chooseOption(effort,'medium');
  await chooseOption(effort,'high');
+ await typing();
+ await page.keyboard.type('Use these queued choices');
+ assert.equal(await composer.inputValue(),'Use these queued choices');
  assert.ok(release);
  await page.getByRole('button',{name:'Add files and more',exact:true}).click();await page.getByRole('menuitem',{name:/Plan mode/}).click();
- await composer.fill('Use these queued choices');await composer.press('Alt+n');const queue=page.getByRole('list',{name:'Queued follow-ups'});await queue.waitFor();
+ await composer.press('Alt+n');const queue=page.getByRole('list',{name:'Queued follow-ups'});await queue.waitFor();
  assert.equal(posts.filter(p=>p.path.endsWith('/turns')||p.path.endsWith('/steer')).length,0);
  const frames = await page.evaluate(() => ['.composer','.message.user','.follow-up-tray'].map(selector => {
    const edge = getComputedStyle(document.querySelector(selector)!, '::before');

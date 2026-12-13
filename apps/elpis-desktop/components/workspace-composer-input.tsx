@@ -98,7 +98,6 @@ export function WorkspaceComposerInput({
   show,
 }: Props) {
   const { selected, selectedRef, busy } = session;
-  const { model, choiceId, setModel, setChoiceId, setEffort } = options;
   const { shellMode, textRef, composerRef, setCaret, filePickerRef } = composer;
   const { fileNotice } = attachmentsState;
   const { projectChanging } = projectState;
@@ -197,12 +196,7 @@ export function WorkspaceComposerInput({
         settingsSnapshot={settingsSnapshot}
         providerSettings={providerSettings}
         preferences={preferences}
-        model={model}
-        choiceId={choiceId}
-        setModel={setModel}
-        catalogState={options.catalogState}
-        setChoiceId={setChoiceId}
-        setEffort={setEffort}
+        options={options}
         newDraftKey={newDraftKey}
         permissionMode={permissionMode}
         planMode={planMode}

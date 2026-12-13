@@ -6,6 +6,7 @@ type Model = {
   description?: string;
   architecture?: { input_modalities: string[]; output_modalities?: string[] };
   voices?: string[];
+  supportedReasoningEfforts?: { reasoningEffort: string }[];
 };
 type ResponseLike = {
   ok: boolean;
@@ -28,6 +29,7 @@ type Options = {
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_ROWS = 2000;
 const TIMEOUT_MS = 8000;
+const OPENROUTER_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
@@ -308,10 +310,34 @@ function gatewayRows(catalogue: unknown) {
     throw unavailable("The Elpis gateway did not return a model list.");
   return catalogue.models
     .filter(record)
-    .map(row => ({ id: row.slug, display_name: row.display_name, context_window: row.context_window }));
+    .map(row => ({
+      id: row.slug,
+      display_name: row.display_name,
+      context_window: row.context_window,
+      supported_reasoning_efforts: Array.isArray(row.supported_reasoning_levels)
+        ? row.supported_reasoning_levels.filter(record).map(level => level.effort)
+        : undefined,
+    }));
 }
 
-function choices(catalogue: unknown, wire: unknown = "responses", inputModality?: string, outputModality?: string) {
+function reasoningLevels(row: Record<string, unknown>, gateway: boolean, openRouter: boolean) {
+  const advertised = row.supported_reasoning_efforts;
+  if (gateway) {
+    return Array.isArray(advertised)
+      ? advertised.filter((level): level is string => typeof level === "string" && /^[a-z]{2,16}$/.test(level))
+      : [];
+  }
+  if (!openRouter || !Array.isArray(row.supported_parameters) || !row.supported_parameters.includes("reasoning")) return [];
+  return Array.isArray(advertised) ? OPENROUTER_EFFORTS.filter(level => advertised.includes(level)) : OPENROUTER_EFFORTS;
+}
+
+function choices(
+  catalogue: unknown,
+  wire: unknown = "responses",
+  inputModality?: string,
+  outputModality?: string,
+  openRouter = false,
+) {
   if (wire === "gemini_generate_content") catalogue = { data: geminiRows(catalogue, outputModality === "image") };
   if (wire === "gateway") catalogue = { data: gatewayRows(catalogue) };
   if (!record(catalogue) || !Array.isArray(catalogue.data))
@@ -366,8 +392,10 @@ function choices(catalogue: unknown, wire: unknown = "responses", inputModality?
           .filter(value => typeof value === "string" && MODEL_ID.test(value))
           .slice(0, 500)
       : null;
+    const levels = reasoningLevels(row, wire === "gateway", openRouter);
     data.push({
       id: row.id,
+      ...(levels.length ? { supportedReasoningEfforts: levels.map(reasoningEffort => ({ reasoningEffort })) } : {}),
       model: row.id,
       displayName,
       ...(description ? { description } : {}),
@@ -402,13 +430,15 @@ async function codingFirst(models: Model[], url: string, headers: Headers, fetch
       return models;
     }
     const order = choices(await readCatalogue(response, signal)).data.map(row => row.id);
+    const rest = new Map(models.map(model => [model.id, model]));
     const top = order.flatMap((id, index) => {
-      const row = models.find(model => model.id === id);
+      const row = rest.get(id);
+      rest.delete(id);
       return row
         ? [{ ...row, description: [`Top for coding #${index + 1}`, row.description].filter(Boolean).join(" · ") }]
         : [];
     });
-    return [...top, ...models.filter(model => !order.includes(model.id))];
+    return [...top, ...rest.values()];
   } catch {
     return models;
   }
@@ -453,15 +483,20 @@ export async function providerModels(
         `This connection could not list models (HTTP ${Number.isInteger(response.status) ? response.status : "error"}).`,
       );
     }
+    const openRouter = !inputModality && !outputModality && listing.hostname === "openrouter.ai";
     const listed = choices(
       await readCatalogue(response, requestSignal),
       gateway ? "gateway" : wireOf(definition),
       inputModality,
       outputModality,
+      openRouter,
     );
-    return !inputModality && !outputModality && new URL(url).hostname === "openrouter.ai"
-      ? { ...listed, data: await codingFirst(listed.data, url, headers, fetchImpl, requestSignal) }
-      : listed;
+    if (!openRouter) return listed;
+    // A slow optional ranking must not hold back a usable list for the full connection timeout.
+    const ranking = AbortSignal.any([requestSignal, AbortSignal.timeout(250)]);
+    const data = await codingFirst(listed.data, url, headers, fetchImpl, ranking);
+    signal?.throwIfAborted();
+    return { ...listed, data };
   } catch (error) {
     if (signal?.aborted) throw unavailable("Model loading was cancelled.");
     if (timeout.signal.aborted) throw unavailable("The connection took too long to list models. Try again.");

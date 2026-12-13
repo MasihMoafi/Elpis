@@ -146,6 +146,7 @@ test("a key saved in the Elpis home stands before the variable, and models witho
       model: "deepseek/deepseek-v4.1-flash",
       displayName: "DeepSeek V4.1 Flash",
       description: "Top for coding #1 · ≈164k context",
+      supportedReasoningEfforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"].map(reasoningEffort => ({ reasoningEffort })),
     },
   ]);
 });
@@ -243,6 +244,25 @@ test("OpenRouter lists its top programming models first, marked, then the rest n
   );
 });
 
+test("a stalled programming ranking preserves the advertised effort subset and leaves plain models alone", async () => {
+  const result = await providerModels({ base_url: "https://openrouter.ai/api/v1", wire_api: "chat" }, {
+    fetchImpl: async (url, { signal }) => {
+      if (url.includes("category=programming")) return new Promise<Response>((resolve, reject) => {
+        const late = setTimeout(() => resolve(json({ data: [{ id: "plain" }] })), 1500);
+        signal.addEventListener("abort", () => { clearTimeout(late); reject(Error("late ranking")); }, { once: true });
+      });
+      return json({ data: [
+        { id: "thinking", supported_parameters: ["reasoning", "tools"], supported_reasoning_efforts: ["low", "max", "invalid"] },
+        { id: "plain", supported_parameters: ["tools"] },
+      ] });
+    },
+  });
+  assert.deepEqual(result.data.map(model => [model.id, model.supportedReasoningEfforts]), [
+    ["thinking", [{ reasoningEffort: "low" }, { reasoningEffort: "max" }]],
+    ["plain", undefined],
+  ]);
+});
+
 test("OpenRouter audio choices keep audio inputs without requiring tools and exclude text-only models", async () => {
   const definition = { base_url: "https://openrouter.ai/api/v1", wire_api: "chat" };
   const rows = [
@@ -320,11 +340,12 @@ test("a gateway-routed connection lists the models its loopback gateway serves, 
       return json({
         models: [
           { slug: "claude-opus-5-5", display_name: "Claude Opus 5.5", context_window: 1000000 },
-          { slug: "claude-sonnet-5-5", display_name: "Claude Sonnet 5.5" },
+          { slug: "claude-sonnet-5-5", display_name: "Claude Sonnet 5.5", supported_reasoning_levels: [{ effort: "high" }] },
         ],
       });
     },
   });
+  assert.deepEqual(result.data[1]?.supportedReasoningEfforts, [{ reasoningEffort: "high" }]);
   assert.deepEqual(
     result.data.map(row => [row.model, row.displayName, row.description]),
     [
