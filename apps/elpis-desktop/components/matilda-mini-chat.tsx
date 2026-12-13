@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { AttachmentChips } from "@/components/attachment-chips";
 import { useMatildaImages } from "@/components/use-matilda-images";
 import { transferFiles, inlineMediaUrl } from "@/lib/attachments";
-import { submittedContent } from "@/lib/submitted-messages";
+import { entryKey, submittedContent, withSubmittedMessages, type SubmittedMessage } from "@/lib/submitted-messages";
 import { History, Paperclip, Volume2, VolumeX } from "lucide-react";
 import { Dictation } from "@/components/dictation";
 import { insertTranscript } from "@/lib/dictation";
@@ -64,7 +64,7 @@ export function useMatildaMiniChat(open: boolean) {
   // What he sent and has not yet come back from the bridge: shown at once, as sent (13 Nov, Masih: "when I press enter in
   // the pinned chat for the first message it doesn't send the message right away"; the first send waits while Love Spot's
   // chat loads).
-  const [outgoing, setOutgoing] = useState<Entry[]>([]);
+  const [outgoing, setOutgoing] = useState<SubmittedMessage[]>([]);
   const submissions = useRef(Promise.resolve());
   const rememberEarlier = useCallback((result: Conversation, sentTurn?: string) => {
     const pending = sentTurn ?? (result.busy ? result.entries.at(-1)?.turnId : undefined);
@@ -161,8 +161,11 @@ export function useMatildaMiniChat(open: boolean) {
     const attachments = pictures.images;
     if (!sent && !attachments.length) return;
     const id = crypto.randomUUID();
-    const item = { id, type: "userMessage", content: submittedContent(sent, attachments) };
-    setOutgoing(current => [...current, { turnId: id, item }]);
+    const submission = {
+      key: id, scope: "matilda", newTurn: true, content: submittedContent(sent, attachments),
+      previousKeys: conversation.entries.map(entryKey),
+    };
+    setOutgoing(current => [...current, submission]);
     pictures.setImages([]);
     pictures.setNotice("");
     setDraft("");
@@ -225,7 +228,7 @@ export function useMatildaMiniChat(open: boolean) {
       sending.current = false;
       if (mounted.current) {
         setPosting(false);
-        setOutgoing(current => current.filter(entry => entry.item.id !== id));
+        setOutgoing(current => current.filter(entry => entry.key !== id));
       }
     }
   }
@@ -328,10 +331,13 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
     fromBottom.current = null;
   }, [chat.shownEarlier]);
   const said = chat.conversation.entries.filter(entry => message(entry).trim() || messageImages(entry).length);
-  const before = chat.earlier ? said.filter(entry => chat.earlier!.has(entry.turnId)) : said;
-  const fresh = said.filter(entry => !before.includes(entry));
+  const before: Entry[] = [], fresh: Entry[] = [];
+  for (const entry of said) (chat.earlier && !chat.earlier.has(entry.turnId) ? fresh : before).push(entry);
   // His message shows as sent at once; once the bridge has it, its own entry takes its place.
-  const entries = [...(chat.history ? before.slice(-chat.shownEarlier) : []), ...fresh, ...chat.outgoing];
+  const entries = [
+    ...(chat.history ? before.slice(-chat.shownEarlier) : []),
+    ...withSubmittedMessages(fresh, chat.outgoing, "matilda"),
+  ];
   const moreEarlier = chat.history && before.length > chat.shownEarlier;
   // The newest message is in view whenever one arrives, grows or the earlier ones open (29 Oct: they opened at the oldest,
   // her answers below the fold); asking again while she replies changes nothing, so it never moves what he scrolled to.

@@ -85,7 +85,11 @@ for (const first of ['stream', 'send']) test(`a reply stays visible when ${first
   await mini.getByRole('button', { name: 'Send to Matilda', exact: true }).click();
   await conversation.getByText('How are you?', { exact: true }).waitFor({ timeout: 5000 });
   // 13 Nov, Masih: Enter "doesn't send the message right away". Shown as sent, it leaves the box at once, and only once.
-  if (first === 'stream') assert.equal(await input.inputValue(), '', 'a message on its way is out of the box');
+  if (first === 'stream') {
+    assert.equal(await input.inputValue(), '', 'a message on its way is out of the box');
+    // Keep the POST response held until the stream has shown the real turn.
+    await conversation.getByText('Here is my answer, love.', { exact: true }).last().waitFor({ timeout: 5000 });
+  }
   assert.equal(await conversation.getByText('How are you?', { exact: true }).count(), 1, 'and shown once while on its way');
   releasePost();
   await completed;
