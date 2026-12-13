@@ -19,7 +19,7 @@ import { errorText } from "@/lib/error-text.mts";
 type Act = { id: string; label: string; icon: ReactNode; destructive?: boolean; run: (origin: Element | null) => void };
 
 const TRAY =
-  "mx-auto mb-2 w-full max-w-[var(--transcript-width,740px)] overflow-hidden rounded-sm border bg-card text-sm";
+  "follow-up-tray mx-auto mb-2 w-full max-w-[var(--transcript-width,740px)] border bg-card text-sm";
 const ROW = "flex min-h-10 items-center gap-2 px-3";
 const count = (n: number) => `${n} message${n === 1 ? "" : "s"} queued`;
 const preview = (item: FollowUp) =>

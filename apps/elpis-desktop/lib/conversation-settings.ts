@@ -165,11 +165,31 @@ export function createConversationSettings({
     };
     apply(value);
     setError("");
+    // Keep the picker responsive. Only one write per chat can be in flight, and intermediate picks coalesce.
+    const writes = conversations.savingEfforts.current;
+    const pending = writes.get(id);
+    if (pending) {
+      pending.value = value;
+      return;
+    }
+    const latest = { value };
+    writes.set(id, latest);
+    let confirmed = before;
     try {
-      await api(`/threads/${encodeURIComponent(id)}/effort`, { effort: value });
-    } catch (e) {
-      apply(before);
-      setError(errorText(e));
+      while (latest.value !== confirmed) {
+        const effort = latest.value;
+        try {
+          await api(`/threads/${encodeURIComponent(id)}/effort`, { effort });
+          confirmed = effort;
+        } catch (e) {
+          if (latest.value !== effort) continue;
+          apply(confirmed);
+          setError(errorText(e));
+          break;
+        }
+      }
+    } finally {
+      writes.delete(id);
     }
   }
   function setOverride(id: string, patch: NextTurn) {

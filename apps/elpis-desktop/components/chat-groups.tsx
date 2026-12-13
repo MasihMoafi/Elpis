@@ -134,7 +134,7 @@ export function GroupAndSortMenu({
   const changed = !isDefaultView(state),
     label = "Sort chats";
   const current = SORT_BY.find(([value]) => value === state.sortBy)?.[1];
-  // Match the drawing width of the sidebar's filled plus icons inside the same 16px icon box.
+  // Match the drawing width of the sidebar's plus icons inside the same 16px icon box.
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
