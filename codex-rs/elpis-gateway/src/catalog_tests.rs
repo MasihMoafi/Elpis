@@ -8,7 +8,7 @@ use pretty_assertions::assert_eq;
 /// Rows as core reads them: through the gateway's own check and core's `ModelsResponse`.
 fn read(wire: GatewayWire, body: Value) -> Vec<ModelInfo> {
     let catalog =
-        catalog_response(models_from_listing(wire, &body)).expect("core reads the catalog");
+        catalog_response(models_from_listing(wire, &body, "fixture")).expect("core reads the catalog");
     serde_json::from_value::<ModelsResponse>(catalog)
         .expect("core reads the catalog")
         .models
@@ -132,11 +132,11 @@ fn a_listing_that_cannot_be_read_lists_nothing() {
         GatewayWire::GeminiGenerateContent,
     ] {
         assert!(
-            models_from_listing(wire, &json!({"error": {"message": "Invalid API key"}})).is_empty()
+            models_from_listing(wire, &json!({"error": {"message": "Invalid API key"}}), "fixture").is_empty()
         );
     }
-    assert!(models_from_listing(GatewayWire::Chat, &json!({"data": "nope"})).is_empty());
-    assert!(models_from_listing(GatewayWire::Chat, &json!([{"object": "model"}])).is_empty());
+    assert!(models_from_listing(GatewayWire::Chat, &json!({"data": "nope"}), "fixture").is_empty());
+    assert!(models_from_listing(GatewayWire::Chat, &json!([{"object": "model"}]), "fixture").is_empty());
 }
 
 #[test]
@@ -323,4 +323,20 @@ fn each_claude_model_offers_exactly_the_thinking_levels_it_accepts() {
             .iter()
             .all(|preset| !preset.description.is_empty())
     );
+}
+
+#[test]
+fn openrouter_efforts_respect_model_capabilities() {
+    let listing = json!({"data": [
+        {"id": "reasoner", "supported_parameters": ["tools", "reasoning"]},
+        {"id": "plain", "supported_parameters": ["tools"]},
+        {"id": "limited", "supported_parameters": ["tools", "reasoning"],
+            "supported_reasoning_efforts": ["high", "xhigh"]}
+    ]});
+    let models = models_from_listing(GatewayWire::Chat, &listing, "openrouter");
+    assert_eq!(models[0]["supported_reasoning_levels"].as_array().unwrap().len(), 7);
+    assert_eq!(models[1]["supported_reasoning_levels"], json!([]));
+    assert_eq!(models[2]["default_reasoning_level"], "high");
+    assert_eq!(models[2]["supported_reasoning_levels"][1]["effort"], "xhigh");
+    catalog_response(models).expect("all seven request levels are readable");
 }

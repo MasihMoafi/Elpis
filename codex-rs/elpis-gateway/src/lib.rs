@@ -300,6 +300,12 @@ impl GatewayError {
     /// handling applies, except 401 (see [`Self::forbidden`]) and Anthropic's 529 overload.
     fn from_vendor(status: StatusCode, body: &str, provider_id: &str) -> Self {
         let parsed = serde_json::from_str::<Value>(body).unwrap_or(Value::Null);
+        if status == StatusCode::PAYMENT_REQUIRED
+            && provider_id == codex_model_provider_info::OPENROUTER_PROVIDER_ID
+            && parsed["error"]["metadata"]["limit_source"] == "openrouter_in_flight_budget"
+        {
+            return Self::new(status, "OpenRouter reserved credits for current in-flight requests.");
+        }
         let detail = vendor_error_message(&parsed, body);
         let message = format!("provider `{provider_id}` returned {status}: {detail}");
         match status.as_u16() {
@@ -471,7 +477,7 @@ async fn serve_models(state: &GatewayState, headers: &HeaderMap) -> Result<Value
     let key = keys::resolve(&state.home, &route, |name| std::env::var(name).ok());
     let client = state.client_for(&route.models_url());
     let listing = fetch_listing(client, &route, key.as_deref()).await?;
-    catalog::catalog_response(catalog::models_from_listing(route.wire, &listing))
+    catalog::catalog_response(catalog::models_from_listing(route.wire, &listing, &route.provider_id))
         .map_err(|message| GatewayError::new(StatusCode::INTERNAL_SERVER_ERROR, message))
 }
 
@@ -528,8 +534,9 @@ pub async fn provider_models(
         let listing = fetch_listing(client, &route, key.as_deref())
             .await
             .map_err(|error| error.message)?;
-        let catalog =
-            catalog::catalog_response(catalog::models_from_listing(route.wire, &listing))?;
+        let models = catalog::models_from_listing(route.wire, &listing, &route.provider_id);
+        let mut catalog = Value::Object(Default::default());
+        catalog["models"] = Value::Array(models);
         serde_json::from_value::<ModelsResponse>(catalog).map_err(|error| error.to_string())
     }
     .await;

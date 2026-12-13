@@ -59,19 +59,13 @@ impl ChatWidget {
                         .map(|choice| {
                             let current =
                                 self.effective_reasoning_effort() == Some(choice.effort.clone());
-                            let prompt = self.should_prompt_plan_mode_reasoning_scope(
-                                &choice.model,
-                                Some(choice.effort.clone()),
-                            );
                             SelectionItem {
                                 name: Self::reasoning_effort_label(&choice.effort),
                                 is_current: current,
-                                actions: self.model_selection_actions(
+                                actions: vec![self.session_model_action(
                                     choice.model,
                                     Some(choice.effort),
-                                    prompt,
-                                    /*effort_only*/ true,
-                                ),
+                                )],
                                 dismiss_on_select: true,
                                 ..Default::default()
                             }
@@ -101,12 +95,7 @@ impl ChatWidget {
             .map(|choice| SelectionItem {
                 name: capitalized(&choice.name),
                 is_current: choice.model == model,
-                actions: self.model_selection_actions(
-                    choice.model,
-                    Some(choice.effort),
-                    /*should_prompt_plan_mode_scope*/ false,
-                    /*effort_only*/ false,
-                ),
+                actions: vec![self.session_model_action(choice.model, Some(choice.effort))],
                 dismiss_on_select: true,
                 ..Default::default()
             })
@@ -143,14 +132,7 @@ impl ChatWidget {
         });
         match picked {
             Some(choice) => {
-                for action in self.model_selection_actions(
-                    choice.model.clone(),
-                    Some(choice.effort.clone()),
-                    /*should_prompt_plan_mode_scope*/ false,
-                    choice.model == self.current_model(),
-                ) {
-                    action(&self.app_event_tx);
-                }
+                self.apply_model_and_effort(choice.model.clone(), Some(choice.effort.clone()));
             }
             None => {
                 let levels: Vec<&str> = choices.iter().map(|choice| choice.name.as_str()).collect();
@@ -167,7 +149,6 @@ impl ChatWidget {
     /// otherwise.
     fn effort_choices(&self) -> Vec<EffortChoice> {
         let model = self.current_model();
-        let catalog = self.model_catalog.try_list_models().unwrap_or_default();
         if is_antigravity(model) {
             let Some((family, _)) = model
                 .rsplit_once('-')
@@ -179,7 +160,7 @@ impl ChatWidget {
                 .iter()
                 .filter_map(|level| {
                     let id = format!("{family}-{level}");
-                    let preset = catalog.iter().find(|preset| preset.model == id)?;
+                    let preset = self.model_catalog.models.iter().find(|preset| preset.model == id)?;
                     Some(EffortChoice {
                         name: level.to_string(),
                         model: id,
@@ -212,13 +193,17 @@ impl ChatWidget {
 
     /// The current model's catalog entry: the app server's own list, else the live list of the
     /// provider the thread runs on (Claude through the Anthropic credits, say).
-    pub(super) fn preset_for_current_model(&self) -> Option<ModelPreset> {
+    pub(crate) fn preset_for_current_model(&self) -> Option<ModelPreset> {
         let model = self.current_model();
         self.provider_presets
             .get(&self.config.model_provider_id)
             .and_then(|presets| presets.iter().find(|p| p.model == model))
             .or_else(|| self.model_catalog.models.iter().find(|p| p.model == model))
             .cloned()
+    }
+
+    pub(crate) fn take_provider_presets(&mut self, provider_id: &str) -> Option<Vec<ModelPreset>> {
+        self.provider_presets.remove(provider_id)
     }
 
     /// Keeps a provider's live list for effort lookups. Selection and effort are untouched.
