@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: b395ef0d157f483c5dd95400c891cfff46d6e5e0
+          ref: cf48dfb14223f597c18236f8a3f8ce1bd7d469a6
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -29,12 +29,12 @@ jobs:
         run: |
           set -euo pipefail
           for i in {1..70}; do
-            state=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/49079321816 --jq '.status')
+            state=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/49079521899 --jq '.status')
             [[ "$state" != completed ]] || break
             sleep 4
           done
-          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/49079321816 --jq .conclusion)" = success
-          id=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/49079321816/artifacts --jq '.artifacts[]|select(.name=="launched-desktop-linux-x64")|.id')
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/49079521899 --jq .conclusion)" = success
+          id=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/49079521899/artifacts --jq '.artifacts[]|select(.name=="launched-desktop-linux-x64")|.id')
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/package.zip"
           gh run download 49074212773 --name elpis-linux-x86_64 --dir "$RUNNER_TEMP/engine"
           (cd product/apps/elpis-desktop && bash scripts/fetch-retained.sh)
@@ -55,7 +55,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/trap/Xvfb"
           export PATH="$RUNNER_TEMP/trap:$PATH"
           ln -s "$old/launch" "$HOME/.local/bin/elpis-next"
-          select_package() { node apps/elpis-desktop/scripts/install-desktop.mts tested --remote-package 49079321816 "$1" "$PWD/product"; }
+          select_package() { node apps/elpis-desktop/scripts/install-desktop.mts tested --remote-package 49079521899 "$1" "$PWD/product"; }
           if select_package "$RUNNER_TEMP/package.zip" > "$RUNNER_TEMP/error" 2>&1; then exit 1; fi
           grep -F 'Package tested a different engine' "$RUNNER_TEMP/error"
           test "$(readlink "$HOME/.local/bin/elpis-app")" = "$old/launch"
