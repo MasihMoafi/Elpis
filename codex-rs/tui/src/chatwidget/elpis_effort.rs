@@ -218,24 +218,11 @@ impl ChatWidget {
     /// provider the thread runs on (Claude through the Anthropic credits, say).
     pub(super) fn preset_for_current_model(&self) -> Option<ModelPreset> {
         let model = self.current_model();
-        let find = |presets: Vec<ModelPreset>| presets.into_iter().find(|p| p.model == model);
-        self.model_catalog
-            .try_list_models()
-            .ok()
-            .and_then(find)
-            .or_else(|| {
-                self.provider_presets
-                    .get(&self.config.model_provider_id)
-                    .cloned()
-                    .and_then(find)
-            })
-            .or_else(|| {
-                self.provider_presets
-                    .values()
-                    .flatten()
-                    .find(|p| p.model == model)
-                    .cloned()
-            })
+        self.provider_presets
+            .get(&self.config.model_provider_id)
+            .and_then(|presets| presets.iter().find(|p| p.model == model))
+            .or_else(|| self.model_catalog.models.iter().find(|p| p.model == model))
+            .cloned()
     }
 
     /// Keeps a provider's live list for effort lookups. Selection and effort are untouched.

@@ -1929,6 +1929,8 @@ pub(crate) fn status_account_display_from_auth_mode(
 }
 
 pub(crate) fn model_preset_from_api_model(model: ApiModel) -> ModelPreset {
+    let show_in_picker =
+        !model.hidden && codex_models_manager::preferred_model(&model.model) == model.model;
     let upgrade = model.upgrade.map(|upgrade_id| {
         let upgrade_info = model.upgrade_info.clone();
         ModelUpgrade {
@@ -1981,7 +1983,7 @@ pub(crate) fn model_preset_from_api_model(model: ApiModel) -> ModelPreset {
         available_access_programs: model.available_access_programs.map(Into::into),
         is_default: model.is_default,
         upgrade,
-        show_in_picker: !model.hidden,
+        show_in_picker,
         multi_agent_version: None,
         availability_nux: model.availability_nux.map(|nux| ModelAvailabilityNux {
             message: nux.message,

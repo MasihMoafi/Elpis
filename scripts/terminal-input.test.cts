@@ -29,6 +29,7 @@ const nativeCodeMode = queueCodeModeDelivery || queueEmptyEnter;
 const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaudeDelivery;
 const effortCase = process.argv.find(arg => arg.startsWith('--effort-case='))?.split('=')[1];
 const effortFullscreen = effortCase && process.argv.includes('--fullscreen');
+const upgrade = process.argv.includes('--upgrade-astra');
 const delayedRecall = process.argv.includes('--queue-delayed-recall');
 const useBridge = process.argv.includes('--bridge') || queueClaude;
 const useLauncher = process.argv.includes('--launcher');
@@ -192,6 +193,7 @@ async function stopAppServer() {
       + JSON.stringify(provider.url + '/unavailable-background')
       + '\nwire_api="responses"\nrequires_openai_auth=false\n');
   }
+  if (upgrade) fs.writeFileSync(path.join(home, '.env'), 'ELPIS_ASTRA_63=1\n');
   if (effortFullscreen) {
     const file = path.join(home, 'config.toml');
     const config = fs.readFileSync(file, 'utf8')
@@ -247,16 +249,30 @@ async function stopAppServer() {
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
     // The footer can show the launch override before the thread accepts shortcuts.
-    if (effortFullscreen) return /6[.]2[- ]astra/i.test(s) && s.includes('/init - create');
+    if (effortFullscreen) return (upgrade ? /6[.]3[- ]astra/i : /6[.]2[- ]astra/i).test(s) && s.includes('/init - create');
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
   if (effortCase) {
+    const frames = process.env.EFFORT_FRAMES;
+    if (frames) {
+      const term = spawn('xterm', ['-class', 'EffortReview', '-geometry', '100x35', '-fa', 'DejaVu Sans Mono', '-fs', '11', '-fg', '#e5e5e5', '-bg', '#181818', '-e', 'tmux', '-S', socket, 'attach-session', '-t', 'test'], { stdio: 'ignore' });
+      term.unref();
+      await screenWhen(() => tmux('list-clients', '-F', '#{client_name}').trim(), 'visible-terminal');
+    }
+    const frame = async (label: string) => {
+      if (!frames) return;
+      await pause(150);
+      fs.mkdirSync(frames, { recursive: true });
+      const win = execFileSync('xdotool', ['search', '--onlyvisible', '--class', 'EffortReview'], { encoding: 'utf8' }).trim().split('\n')[0];
+      assert(win);
+      execFileSync('import', ['-window', win, path.join(frames, label + '.png')]);
+    };
     const saved = effortCase === 'menu' || effortCase === 'inline';
     const draft = 'typing during save';
     if (effortCase === 'menu' || effortCase === 'session') {
       type('/effort'); await pause(250); key('Enter');
       const screen = await screenWhen(s => s.includes('Select Reasoning Level') && s.includes('High'), 'choose-effort');
-      console.log(screen);
+      await frame('effort-menu');
       if (effortCase === 'session') {
         key('Down'); key('s');
       } else {
@@ -276,7 +292,7 @@ async function stopAppServer() {
     type(draft);
     await pause(350);
     const before = capture();
-    console.log(before);
+    await frame('chat-during-save');
     const responsive = before.includes(draft) && !before.includes('Select Reasoning Level');
     console.log(JSON.stringify({ effortCase, responsive }));
     releaseRecallReply!();
@@ -284,18 +300,19 @@ async function stopAppServer() {
     provider.actions.push(message('EFFORT_RECEIVED'));
     key('Enter');
     await screenWhen(s => s.includes('EFFORT_RECEIVED'), 'effort-applied');
+    await frame('high-applied');
     assert.equal(provider.requests.length, 1);
     const request = provider.requests[0].body;
-    assert.equal(request.model, effortFullscreen ? 'gpt-6.2-astra' : 'gpt-5.5');
+    assert.equal(request.model, upgrade ? 'gpt-6.3-astra' : effortFullscreen ? 'gpt-6.2-astra' : 'gpt-5.5');
     assert.equal((request.reasoning as { effort?: string })?.effort, 'high');
     const config = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
     if (effortFullscreen) {
       const defaultModel = config.match(/^model\s*=\s*"([^"]+)"/m)?.[1];
       console.log(JSON.stringify({ effortCase, activeModel: request.model, originalDefault: 'gpt-6.3-astra', defaultModel }));
-      assert.equal(defaultModel, process.argv.includes('--expect-model-overwrite') ? 'gpt-6.2-astra' : 'gpt-6.3-astra');
+      assert.equal(defaultModel, 'gpt-6.3-astra');
     }
     assert.equal(config.match(/model_reasoning_effort\s*=\s*"([^"]+)"/)?.[1], saved ? 'high' : 'medium');
-    assert.equal(responsive, !process.argv.includes('--expect-blocked'));
+    assert(responsive);
     pass('Verified the active model, draft and saved settings for ' + effortCase);
     return;
   }

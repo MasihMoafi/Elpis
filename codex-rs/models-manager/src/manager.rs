@@ -187,6 +187,7 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
 
     /// Build picker-ready presets from the active catalog snapshot.
     fn build_available_models(&self, mut remote_models: Vec<ModelInfo>) -> Vec<ModelPreset> {
+        remote_models.retain(|model| crate::preferred_model(&model.slug) == model.slug);
         remote_models.sort_by_key(|model| model.priority);
 
         let mut presets: Vec<ModelPreset> = remote_models.into_iter().map(Into::into).collect();
@@ -229,7 +230,7 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
         Box::pin(
             async move {
                 if let Some(model) = model.as_ref() {
-                    return model.to_string();
+                    return crate::preferred_model(model).to_string();
                 }
                 default_model_from_available(
                     self.list_models(refresh_strategy, http_client_factory)
@@ -845,7 +846,7 @@ impl ModelsManager for StaticModelsManager {
                 let available_models = self
                     .list_models(refresh_strategy, http_client_factory)
                     .await;
-                let requested_model = model.as_deref();
+                let requested_model = model.as_deref().map(crate::preferred_model);
 
                 if allow_provider_model_fallback {
                     if requested_model_is_available(requested_model, &available_models)
@@ -856,8 +857,8 @@ impl ModelsManager for StaticModelsManager {
                     return default_model_from_available(available_models);
                 }
 
-                model
-                    .clone()
+                requested_model
+                    .map(str::to_owned)
                     .unwrap_or_else(|| default_model_from_available(available_models))
             }
             .instrument(tracing::info_span!(
