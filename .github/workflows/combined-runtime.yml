@@ -1,0 +1,85 @@
+name: Combined Elpis runtime
+on:
+  push:
+    branches: [check/combined-elpis-runtime]
+permissions: {contents: read, actions: read}
+jobs:
+  terminal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CODEX_SKIP_BWRAP_BUILD: '1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
+      CARGO_PROFILE_RELEASE_DEBUG: 'none'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: 75332968a8031c04dee24e053a44c7173739e15b, persist-credentials: false}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            codex-rs/target
+          key: elpis-040-build-Linux-${{ hashFiles('codex-rs/Cargo.lock') }}-75332968a8031c04dee24e053a44c7173739e15b
+          restore-keys: elpis-040-build-Linux-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: {node-version: '24'}
+      - name: Build the combined engine and interactive launcher
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config tmux xvfb xauth xterm xdotool imagemagick fonts-dejavu-core
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          cd codex-rs
+          cargo build --release --locked -p codex-cli --bin codex
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate
+          path: codex-rs/target/release/codex
+      - name: Check the exact release in isolated terminals
+        run: |
+          npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          terminal="$PWD/codex-rs/target/release/codex"
+          chmod +x "$terminal"
+          sha256sum "$terminal"
+          failed=0
+          for action in --provider-case=switch --provider-case=reject --credit-errors --math --documents; do
+            EFFORT_FRAMES="$RUNNER_TEMP/screens/$action" xvfb-run -a node scripts/terminal-input.test.cts "$terminal" "$action" || failed=1
+          done
+          EFFORT_FRAMES="$RUNNER_TEMP/screens/resume" xvfb-run -a node scripts/terminal-input.test.cts "$terminal" --fullscreen --effort-case=menu --resume-astra || failed=1
+          for action in menu session inline shortcut default; do
+            node scripts/terminal-input.test.cts "$terminal" --fullscreen --effort-case="$action" --upgrade-astra || failed=1
+          done
+          test "$failed" = 0
+          mkdir -p "$RUNNER_TEMP/verified"
+          cp "$terminal" "$RUNNER_TEMP/verified/"
+          git rev-parse HEAD > "$RUNNER_TEMP/verified/source"
+          cd "$RUNNER_TEMP/verified"
+          sha256sum codex > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-terminal
+          path: ${{ runner.temp }}/verified
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: screens
+          path: ${{ runner.temp }}/screens
+      - if: failure()
+        run: |
+          for f in /tmp/elpis-terminal-input-*/*.txt; do
+            if test -f "$f"; then echo "$f"; tail -35 "$f"; fi
+          done
+      - if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            codex-rs/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
