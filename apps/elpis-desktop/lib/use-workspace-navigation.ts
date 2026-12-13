@@ -87,14 +87,25 @@ export function useSidebarKeys() {
   }, []);
   return function sidebarKeys(event: React.KeyboardEvent<HTMLElement>) {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     const target = event.target as HTMLElement;
+    // Up and down follow rows. A shortcut beside a page stays reachable across its row.
+    const action = target.matches("[data-nav-action]");
+    const row = action ? target.previousElementSibling : target;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      const next = event.key === "ArrowRight" ? target.nextElementSibling : action ? row : null;
+      if (next instanceof HTMLElement && (action || next.matches("[data-nav-action]"))) {
+        event.preventDefault();
+        next.focus();
+      }
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || !(row instanceof HTMLElement)) return;
     const stops = [
       ...event.currentTarget.querySelectorAll<HTMLElement>(
-        ".nav-list button, input[aria-label='Search conversations'], .sidebar-group-toggle, .thread-row > .thread-link, [data-sidebar-stop]",
+        ".nav-list button:not([data-nav-action]), input[aria-label='Search conversations'], .sidebar-group-toggle, .thread-row > .thread-link, [data-sidebar-stop]",
       ),
     ].filter(element => !element.matches(":disabled") && element.getClientRects().length > 0);
-    const at = stops.indexOf(target);
+    const at = stops.indexOf(row);
     if (at < 0 || !event.currentTarget.contains(target)) return;
     if (target instanceof HTMLInputElement && target.value && (event.key === "Home" || event.key === "End")) return;
     const index =

@@ -146,7 +146,7 @@ export function WorkspaceSidebar({
           if (page.id !== "canvas") return row;
           return <div key={page.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-0.5">
             {row}
-            <Button variant="ghost" aria-label="Schedule" title="Schedule automations"
+            <Button data-nav-action="" variant="ghost" aria-label="Schedule" title="Schedule automations"
               aria-current={view === "canvas" && scheduleTab ? "page" : undefined}
               onClick={() => { pages.setWorkflowTab("scheduled"); show("canvas"); }}>
               <CalendarClock size={16} />

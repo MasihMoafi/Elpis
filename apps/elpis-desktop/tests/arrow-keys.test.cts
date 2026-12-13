@@ -53,7 +53,12 @@ test('pending sidebar navigation stops when focus leaves its control and activat
     await sources.waitFor();
     await page.clock.pauseAt(new Date(time.getTime() + 60_000));
 
-    await workflows.focus(); await page.keyboard.press('ArrowDown');
+    const schedule = nav.getByRole('button', { name: 'Schedule', exact: true });
+    await workflows.focus(); await page.keyboard.press('ArrowRight');
+    assert.ok(await schedule.evaluate((element: Element) => element === document.activeElement));
+    await page.keyboard.press('ArrowLeft');
+    assert.ok(await workflows.evaluate((element: Element) => element === document.activeElement));
+    await page.keyboard.press('ArrowDown');
     assert.equal(await loveSpot.evaluate((element: Element) => element === document.activeElement), true);
     await sources.focus();
     await page.clock.runFor(1000);

@@ -1,4 +1,3 @@
-// S8, S12, S18: the packaged app ships Lab and Workflows hidden and (desktop/preferences.cjs); their code and tests stay.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
@@ -35,6 +34,6 @@ test('with hiddenPages empty, every page shows, as before', async () => {
   const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({ hiddenPages: '' }) } });
   try {
     await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
-    assert.deepEqual(await nav(f.page).getByRole('button').allTextContents(), ['New chat', 'Lab', 'Workflows', 'Love Spot', 'Elpis', 'Observability', 'Customize']);
+    assert.deepEqual(await nav(f.page).getByRole('button').allTextContents(), ['New chat', 'Lab', 'Workflows', 'Schedule', 'Love Spot', 'Elpis', 'Observability', 'Customize']);
   } finally { await f.close(); }
 });

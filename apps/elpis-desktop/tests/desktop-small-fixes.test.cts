@@ -297,7 +297,7 @@ test('sidebar pages reorder by drag and drop and by Alt+Arrow, and keep their or
   t.after(async () => { await f.close(); assert.deepEqual(f.errors, []); });
   const { page } = f, nav = page.getByRole('navigation', { name: 'Workspace', exact: true });
   await page.locator('.startup-splash').waitFor({ state: 'detached' });
-  const order = () => nav.getByRole('button').allInnerTexts().then(names => names.map(name => name.trim()));
+  const order = () => nav.locator('.new-chat, [data-nav-page]').allInnerTexts().then(names => names.map(name => name.trim()));
   assert.deepEqual(await order(), ['New chat', 'Lab', 'Workflows', 'Love Spot', 'Elpis', 'Observability', 'Customize']);
   await nav.getByRole('button', { name: 'Love Spot', exact: true }).dragTo(nav.getByRole('button', { name: 'Lab', exact: true }), { targetPosition: { x: 20, y: 4 } });
   assert.deepEqual(await order(), ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Elpis', 'Observability', 'Customize'], 'dropped on the top half of Lab, it goes above Lab');
