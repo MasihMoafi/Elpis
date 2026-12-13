@@ -14,8 +14,8 @@ export type SessionsGraph = {
 };
 
 /** The map's grid: a card is 260 px wide with a title of up to two lines (`.agent-node[data-wide]`). */
+export const SESSION_ROW = 130;
 const COLUMN = 330,
-  ROW = 130,
   GROUP_GAP = 40,
   SINGLES_PER_ROW = 3;
 
@@ -52,16 +52,16 @@ export function layoutSessions(graph: SessionsGraph) {
     const result = group.ids.map(({ id, depth }) => {
       const slot = slots.get(depth) ?? 0;
       slots.set(depth, slot + 1);
-      return place(id, depth * COLUMN, top + slot * ROW);
+      return place(id, depth * COLUMN, top + slot * SESSION_ROW);
     });
-    top += Math.max(...slots.values()) * ROW + GROUP_GAP;
+    top += Math.max(...slots.values()) * SESSION_ROW + GROUP_GAP;
     return result;
   });
   // Sessions that started nobody sit together in rows, so a long history is not one tall column.
   const singles = groups
     .filter(group => group.ids.length === 1)
     .map((group, index) =>
-      place(group.ids[0]!.id, (index % SINGLES_PER_ROW) * COLUMN, top + Math.floor(index / SINGLES_PER_ROW) * ROW),
+      place(group.ids[0]!.id, (index % SINGLES_PER_ROW) * COLUMN, top + Math.floor(index / SINGLES_PER_ROW) * SESSION_ROW),
     );
   return [...trees, ...singles];
 }

@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { Switch } from "@/components/ui/switch";
 import { EDGE_TYPES, KeepSpeakersVisible } from "@/components/agents-canvas/edges";
 import { api, type Thread } from "@/lib/api";
-import { keepMeasured, layoutSessions, type MapNode, type SessionsGraph } from "@/lib/sessions-map";
+import { keepMeasured, layoutSessions, SESSION_ROW, type MapNode, type SessionsGraph } from "@/lib/sessions-map";
 import { Button } from "@/components/ui/button";
 import { ExchangeDialogue, useExchanges } from "@/components/roadmap-connections";
 import { connections } from "@/lib/roadmap";
@@ -18,12 +18,21 @@ function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) 
   const { sourceX, sourceY, targetX, targetY } = ends;
   const backward = targetX < sourceX;
   const Direction = backward ? ArrowLeft : ArrowRight;
-  // A return wire along the same row otherwise crosses both cards and covers the outgoing button.
+  // The receiving card owns the outgoing label. Its reply travels in the gap
+  // immediately below it. Midpoints collide when one coordinator talks to siblings.
   let [path, x, y] = getSmoothStepPath(ends);
-  if (backward && Math.abs(sourceY - targetY) < 40) {
-    y = Math.max(sourceY, targetY) + 70;
+  if (backward) {
+    y = sourceY + SESSION_ROW / 2;
     x = (sourceX + targetX) / 2;
-    path = `M${sourceX},${sourceY} h12 q8,0 8,8 V${y - 8} q0,8 -8,8 H${targetX - 12} q-8,0 -8,-8 V${targetY + 8} q0,-8 8,-8 H${targetX}`;
+    const sign = targetY < y ? -1 : 1;
+    path = `M${sourceX},${sourceY} h12 q8,0 8,8 V${y - 8} q0,8 -8,8 H${targetX - 12} ` +
+      `q-8,0 -8,${8 * sign} V${targetY - 8 * sign} q0,${8 * sign} 8,${8 * sign} H${targetX}`;
+  } else if (targetY !== sourceY) {
+    // Separate the paths at the sender so a click on the fork selects that branch.
+    const bend = Math.min(28, (targetX - sourceX) / 4);
+    x = (sourceX + targetX) / 2;
+    y = targetY;
+    path = `M${sourceX},${sourceY} Q${sourceX + bend},${targetY} ${sourceX + 2 * bend},${targetY} H${targetX}`;
   }
   const inspect = data?.inspect;
   return <>

@@ -200,3 +200,33 @@ test('map dialogue follows the clicked wire, pages through replies and returns f
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('two chats can each send and receive without covering another exchange', async () => {
+  const { captureReview } = require('./controls.cts');
+  const names = ['Fix the parser', 'Write the docs', 'Plan the release'];
+  const ids = ['chat-a', 'chat-b', 'chat-c'];
+  const messages = [[0, 1], [1, 0], [0, 2], [2, 0]].map(([from, to], i) => ({
+    from: ids[from!], to: ids[to!], text: `Message ${i}`, description: `Inspect messages from ${names[from!]} to ${names[to!]}`,
+    item: String(i), at: 1797174004910 + i, turn: '', source: 'inbox', opened: true,
+  }));
+  const f = await fixture({ width: 1100, height: 750, colorScheme: 'dark', storage: { 'elpis-workflows-view-v1': 'map' }, routes: {
+    '/api/sessions-map': () => ({ nodes: graph.nodes.slice(0, 3), edges: [] }),
+    '/api/workflows/workspace': () => ({ cwd: '/tmp/parity-fixture' }),
+    '/api/workflows/messages': () => ({ messages, before: null }),
+  } });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    const map = page.getByRole('region', { name: 'Sessions map' });
+    const panel = map.getByRole('region', { name: 'Message exchange' });
+    await map.getByRole('button', { name: messages[3]!.description }).waitFor();
+    await captureReview(page, 'two-exchanges');
+    for (const message of messages) {
+      await map.getByRole('button', { name: message.description }).click();
+      await panel.getByText(message.text, { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      await panel.waitFor({ state: 'detached' });
+    }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
