@@ -32,17 +32,74 @@ jobs:
           node bridge/build-resources.mts
           npm run -s build
           printf '%s\n' "$(git rev-parse HEAD)" > out/.commit
-      - name: Exercise transcript controls
+      - name: Check the native desktop window
         env:
-          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/pw/node_modules/playwright-core
+          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
-          ELPIS_REVIEW_SHOTS: ${{ runner.temp }}/shots
         run: |
-          npm install --prefix "$RUNNER_TEMP/pw" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
-          node --test --test-concurrency=1 tests/{prompt-rail,scroll-to-bottom,chat-scroll-follow,chat-switch-rendering,history-paging}.test.cts
+          node node_modules/electron/install.js
+          xvfb-run -a node - desktop <<'JS'
+          const { fixture } = require('./tests/parity-fixture.cts');
+          const { _electron } = require('playwright-core');
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const fs = require('node:fs');
+          (async () => {
+           const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'transcript-'));
+           const f = await fixture({ desktop:false, chat:[['one','Earlier prompt','Earlier reply'],['two','Explain the review process','Review the proposal.\n\n'.repeat(65)+'Final line.']] });
+           let app;
+           try {
+            app = await _electron.launch({ executablePath:require('electron'), args:['--no-sandbox','--ozone-platform=x11',path.resolve('tests/session-windows-electron.cts')],env:{...process.env,XDG_SESSION_TYPE:'x11',WAYLAND_DISPLAY:'',HOME:root,ELPIS_HOME:root,SESSION_WINDOW_PROFILE:path.join(root,'profile'),SESSION_WINDOW_URL:f.page.url()} });
+            const page=await app.firstWindow(); page.setDefaultTimeout(6000);
+            const native=await app.browserWindow(page);
+            const dir=process.env.RUNNER_TEMP+'/screens/';
+            fs.mkdirSync(dir,{recursive:true});
+            const capture=async name=>fs.writeFileSync(dir+process.argv[2]+name+'.png',Buffer.from(await native.evaluate(async w=>(await w.webContents.capturePage()).toPNG().toString('base64')),'base64'));
+            const old=page.locator('.thread-row[data-thread-id="chat-a"] .thread-link').first();
+            const mine=page.getByRole('button',{name:'My last message',exact:true});
+            const down=page.getByRole('button',{name:'Scroll to bottom',exact:true});
+            const bottom=()=>page.waitForFunction(()=>{
+              const el=document.querySelector('.chat-scroll[data-thread="chat-a"]');
+              return el && el.querySelector('.turn') && el.scrollHeight-el.scrollTop-el.clientHeight<=2;
+            });
+            await old.click();
+            await bottom();
+            await mine.waitFor();
+            assert.equal(await down.count(),0);
+            await capture('end');
+            await mine.click();
+            await down.waitFor();
+            await page.waitForFunction(()=>{
+              const el=document.querySelector('.chat-scroll');
+              const y=el.querySelectorAll('.message.user')[1].getBoundingClientRect().top-el.getBoundingClientRect().top;
+              return y>=0 && y<90;
+            });
+            assert.equal(await mine.count(),0);
+            await capture('prompt');
+            await page.locator('.thread-row[data-thread-id="chat-b"] .thread-link').first().click();
+            await page.locator('.chat-scroll[data-thread="chat-b"]').waitFor();
+            await page.waitForTimeout(300);
+            assert.equal(await mine.count()+await down.count(),0);
+            await capture('short');
+            await old.click();
+            await bottom();
+            await mine.waitFor();
+            await capture('reopened');
+            await page.locator('.chat-scroll').hover();
+            await page.mouse.wheel(0,-800);
+            await down.waitFor();
+            assert.equal(await mine.count(),0);
+            await capture('scrolled');
+            await down.click();
+            await bottom();
+            await mine.waitFor();
+            console.log('Opened, jumped to prompt, switched to short chat, returned to latest, scrolled up and followed again');
+           } finally {await app?.close();await f.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: transcript
-          path: ${{ runner.temp }}/shots
+          name: native
+          path: ${{ runner.temp }}/screens
           retention-days: 1
