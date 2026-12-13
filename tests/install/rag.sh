@@ -22,3 +22,10 @@ setup
 "$cli" mcp add rag -- /opt/custom/search serve
 setup
 "$cli" mcp get rag --json | jq -e '.transport.command == "/opt/custom/search" and .transport.args == ["serve"]'
+# A previous installation can have the executable but no registration.
+"$cli" mcp remove rag
+setup
+"$cli" mcp get rag --json | jq -e --arg rag "$HOME/.local/bin/rag" '.enabled and .transport.command == $rag'
+printf '[invalid\n' > "$config"
+if setup; then echo 'Invalid configuration was ignored' >&2; exit 1; fi
+grep -Fx '[invalid' "$config"

@@ -28,8 +28,6 @@ This command installs both apps, the desktop app and the terminal app, on Linux 
 curl -fsSL https://raw.githubusercontent.com/MasihMoafi/Elpis/main/scripts/install.sh | bash
 ```
 
-The combined installer also sets up [RAG](https://github.com/MasihMoafi/rag-mcp) for local document search. It reuses an installed `rag` command or installs one for your account. Search starts enabled and needs no key. Turn it off below the message box. Updates keep your existing server settings.
-
 Then run `elpis-app` for the desktop app or `elpis` for the terminal app. Sign in with ChatGPT or Claude, or set up a provider. Claude models run through your own [Claude Code](https://code.claude.com) install. Open a chat and look at its Context Ledger before you send the first message.
 
 <details>
