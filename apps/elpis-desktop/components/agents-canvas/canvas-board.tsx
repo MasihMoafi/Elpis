@@ -1,5 +1,5 @@
-import { useLayoutEffect } from "react";
-import { CanvasOverlays } from "./canvas-overlays";
+import { useLayoutEffect, useState, type MouseEvent } from "react";
+import { BoardExchange, CanvasOverlays } from "./canvas-overlays";
 import type { CanvasController } from "./use-canvas-controller";
 import { Background, BackgroundVariant, Controls, MiniMap, ReactFlow } from "@xyflow/react";
 import { X } from "lucide-react";
@@ -20,6 +20,23 @@ export function CanvasBoard({ view }: { view: CanvasController }) {
   // Keep the selected card's Add button inside the board without resetting the zoom.
   const { board, flow, iso, panelOpen, nodeDrag, boxDrag } = view;
   const agentId = view.selected?.id;
+  type Wire = Pick<CanvasEdge, "id" | "source" | "target">;
+  const [picked, pick] = useState<{ edge: Wire; run: string }>();
+  const wire = picked && picked.run === view.run?.graphId ? picked.edge : undefined;
+  const chat = (id: string) => id === MOTHER ? view.run?.rootThreadId : view.states[id]?.chat;
+  const from = wire && chat(wire.source), to = wire && chat(wire.target);
+  function openWire(event: MouseEvent, edge: Wire) {
+    if (edge.source !== MOTHER && edge.source !== FATHER) view.setSelection([edge.id]);
+    if (!event.shiftKey && view.run && chat(edge.source) && chat(edge.target)) {
+      event.stopPropagation();
+      view.setFlowEdit(null);
+      setMenu(null);
+      pick({ edge, run: view.run.graphId });
+    } else {
+      pick(undefined);
+      view.editFlow(event, edge);
+    }
+  }
   useLayoutEffect(() => {
     if (!board.current || !panelOpen || !agentId || iso || nodeDrag.current || boxDrag.current) return;
     const add = board.current.querySelector(`.react-flow__node[data-id="${CSS.escape(agentId)}"] [data-side="right"]`);
@@ -199,10 +216,7 @@ export function CanvasBoard({ view }: { view: CanvasController }) {
           onSelect={view.setSelection}
           onOpen={view.setDashboardId}
           onRename={view.renameAgent}
-          onWireClick={(event, edge) => {
-            if (edge.source !== MOTHER && edge.source !== FATHER) view.setSelection([edge.id]);
-            view.editFlow(event, edge);
-          }}
+          onWireClick={openWire}
           dark={view.dark}
           controller={view.isoController}
           modelLabel={view.modelLabel}
@@ -271,10 +285,7 @@ export function CanvasBoard({ view }: { view: CanvasController }) {
           onNodeDoubleClick={(_, node) => {
             if (node.type === "agent") view.setDashboardId(node.id);
           }}
-          onEdgeClick={(event, edge) => {
-            if (edge.source !== MOTHER && edge.source !== FATHER) view.setSelection([edge.id]);
-            view.editFlow(event, { id: edge.id, source: edge.source, target: edge.target });
-          }}
+          onEdgeClick={openWire}
           onEdgeContextMenu={(event, edge) => {
             event.preventDefault();
             view.onEdgeClick(event, edge);
@@ -318,10 +329,7 @@ export function CanvasBoard({ view }: { view: CanvasController }) {
             )
           }
           disableKeyboardA11y
-          onPaneClick={() => {
-            view.setSelection([]);
-            setMenu(null);
-          }}
+          onPaneClick={() => { pick(undefined); view.setSelection([]); setMenu(null); }}
           deleteKeyCode={null}
           zoomOnDoubleClick={false}
           colorMode={view.dark ? "dark" : "light"}
@@ -370,6 +378,8 @@ export function CanvasBoard({ view }: { view: CanvasController }) {
           }}
         />
       )}
+      {wire && from && to && <BoardExchange key={JSON.stringify([wire.id, from, to])}
+        edge={wire} from={from} to={to} view={view} close={() => { pick(undefined); view.focusBoard(); }} />}
       <CanvasOverlays view={view} />
       {adding && (
         <CommandBar

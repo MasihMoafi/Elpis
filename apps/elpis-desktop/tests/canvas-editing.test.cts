@@ -119,6 +119,31 @@ for (const iso of [true, false]) test(`wire noun labels persist and reach receiv
   } finally { await f.close(); }
 });
 
+test('assigned board links show the recorded handoff in flat and isometric views', async () => {
+  const f = await openCanvas({ graph, listed: run => ({
+    id: run.graphId, name: run.name, status: 'succeeded',
+    tasks: run.tasks.map(task => ({ id: task.id, status: 'succeeded', assignedThreadId: 'owner-' + task.id })),
+  }) });
+  try {
+    const text = 'Take the new parser into review.';
+    await f.page.route('**/api/workflows/messages', route => route.fulfill({ json: {
+      messages: [{ from: 'owner-a', to: 'owner-c', at: 1797174004910, text, item: 'one', turn: 't1', source: 'sendInput' }], before: null,
+    } }));
+    await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
+    await f.page.waitForFunction(() => /Finished/.test(document.querySelector('.canvas-header')?.textContent ?? ''));
+    for (const iso of [false, true]) {
+      await mode(f, iso);
+      await wireClick(f, iso ? '.iso-link[data-id="a->c"] .iso-wire' : '.react-flow__edge[data-id="a->c"] .react-flow__edge-path');
+      const panel = f.canvas.getByRole('region', { name: 'Message exchange' });
+      await panel.getByText(text).waitFor();
+      await require('./controls.cts').captureReview(f.page, iso ? 'iso-link' : 'flat-link');
+      await f.page.keyboard.press('Escape');
+      await panel.waitFor({ state: 'detached' });
+    }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 // Direct creation and the Workflows page name.
 {
 
