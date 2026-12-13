@@ -92,7 +92,7 @@ impl App {
                 .response::<ConfigWriteResponse>()
                 .await
                 .map(|response| response.status == WriteStatus::OkOverridden)
-                .map_err(|error| error.to_string());
+                .map_err(|error| format!("config/batchWrite failed in TUI: {error:#}"));
             tx.send(AppEvent::ModelDefaultsWritten {
                 thread_id,
                 setting,

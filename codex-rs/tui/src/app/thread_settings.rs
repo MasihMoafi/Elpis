@@ -74,11 +74,8 @@ impl App {
         model: String,
     ) -> Option<ThreadSettingsUpdateParams> {
         let thread_id = self.active_thread_id?;
-        let is_cyber_model = self.model_catalog.try_list_models().is_ok_and(|models| {
-            models.iter().any(|preset| {
-                preset.model == model
-                    && preset.model_specialty.as_deref() == Some(MODEL_SPECIALTY_CYBER)
-            })
+        let is_cyber_model = self.model_catalog.models.iter().any(|preset| {
+            preset.model == model && preset.model_specialty.as_deref() == Some(MODEL_SPECIALTY_CYBER)
         });
 
         let mut params = ThreadSettingsUpdateParams {

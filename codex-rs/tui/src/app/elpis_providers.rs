@@ -374,8 +374,9 @@ impl App {
             .await
         {
             self.config = old_config;
-            self.chat_widget
-                .add_error_message(format!("Could not open the conversation on {name}: {error}"));
+            self.chat_widget.add_error_message(format!(
+                "Could not open the conversation on {name}: {error}"
+            ));
             return;
         }
         self.carry_input_after_provider_switch(source, input).await;

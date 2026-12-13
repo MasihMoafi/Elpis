@@ -29,6 +29,8 @@ const nativeCodeMode = queueCodeModeDelivery || queueEmptyEnter;
 const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaudeDelivery;
 const effortCase = process.argv.find(arg => arg.startsWith('--effort-case='))?.split('=')[1];
 const effortFullscreen = effortCase && process.argv.includes('--fullscreen');
+const providerCase = process.argv.find(arg => arg.startsWith('--provider-case='))?.split('=')[1];
+const documents = process.argv.includes('--documents');
 const upgrade = process.argv.includes('--upgrade-astra');
 const delayedRecall = process.argv.includes('--queue-delayed-recall');
 const useBridge = process.argv.includes('--bridge') || queueClaude;
@@ -118,7 +120,7 @@ async function startAppServer(env: NodeJS.ProcessEnv) {
           QUEUE_STEER_FIXTURE_ROOT: root, QUEUE_STEER_FIXTURE_AUTO_FINISH: queueClaudeDelivery ? '0' : '1' } : {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
-    : spawn(process.env.PROBE_ENGINE ?? binary, ['app-server', '--listen', reference ? 'unix://' : 'ws://127.0.0.1:0'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    : spawn(process.env.PROBE_ENGINE ?? binary, ['app-server', '--listen', reference || documents ? 'unix://' : 'ws://127.0.0.1:0'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   appServer = child;
   appServerExit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
   child.on('error', error => { appServerError = error; });
@@ -135,7 +137,7 @@ async function startAppServer(env: NodeJS.ProcessEnv) {
     const bridgePort = useBridge && fs.existsSync(bridgeLog)
       ? fs.readFileSync(bridgeLog, 'utf8').match(/LISTENING (\d+)/)?.[1] : null;
     const address = bridgePort ? `ws://127.0.0.1:${bridgePort}` : appServerLog.match(/ws:\/\/127\.0\.0\.1:\d+/)?.[0];
-    if (reference && fs.existsSync(path.join(home, 'app-server-control', 'app-server-control.sock'))) return 'unix://';
+    if ((reference || documents) && fs.existsSync(path.join(home, 'app-server-control', 'app-server-control.sock'))) return 'unix://';
     if (address) return address;
     await pause(100);
   }
@@ -193,6 +195,34 @@ async function stopAppServer() {
       + JSON.stringify(provider.url + '/unavailable-background')
       + '\nwire_api="responses"\nrequires_openai_auth=false\n');
   }
+  if (providerCase || documents) {
+    const file = path.join(home, 'config.toml');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('[tui]', '[tui]\nfullscreen_transcript=true\nalternate_screen="always"'));
+  }
+  if (providerCase) {
+    const serve = provider.server.listeners('request')[0] as import('node:http').RequestListener;
+    provider.server.removeAllListeners('request');
+    provider.server.on('request', (req, res) => {
+      if (req.url !== '/v1/models') return serve(req, res);
+      const data = Array.from({ length: 500 }, (_, n) => ({
+        id: 'vendor/option-' + n, name: 'Router choice ' + n, supported_parameters: ['tools', 'reasoning'],
+      }));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data }));
+    });
+    fs.appendFileSync(path.join(home, 'config.toml'), '\n[model_providers.routerfixture]\nname="Router fixture"\nwire_api="chat"\nbase_url=' + JSON.stringify(provider.url) + '\n');
+  }
+  if (documents) {
+    fs.writeFileSync(path.join(cwd, 'note.md'), '# Markdown sample\n\n**Preview ready**');
+    fs.writeFileSync(path.join(cwd, 'plain.txt'), '**Literal text**');
+    fs.writeFileSync(path.join(cwd, 'binary.txt'), 'BLOCKED_BINARY\0');
+    fs.writeFileSync(path.join(cwd, 'page.html'), '<h1>HTML sample</h1>');
+    fs.writeFileSync(path.join(otherCwd, 'outside.txt'), 'BLOCKED_OUTSIDE');
+    fs.symlinkSync(path.join(otherCwd, 'outside.txt'), path.join(cwd, 'outside.txt'));
+    const browser = path.join(root, 'test-browser');
+    fs.writeFileSync(browser, '#!/bin/sh\nprintf "%s" "$1" > "' + root + '/opened"\n', { mode: 0o700 });
+    process.env.BROWSER = browser;
+  }
   if (upgrade) fs.writeFileSync(path.join(home, '.env'), 'ELPIS_ASTRA_63=1\n');
   if (effortFullscreen) {
     const file = path.join(home, 'config.toml');
@@ -206,7 +236,7 @@ async function stopAppServer() {
   const isolatedEnv = { ...process.env, HOME: userHome, CODEX_HOME: home, ELPIS_HOME: home, CODEX_AUTH_HOME: home,
     ELPIS_SHARED_BRIDGE: '', ELPIS_BRIDGE_SOCKET: '', TERM: 'xterm-256color' };
   let remote = useLauncher ? null : await startAppServer(isolatedEnv);
-  if (delayedRecall || effortCase) {
+  if (delayedRecall || effortCase || providerCase) {
     assert.ok(typeof remote === 'string' && remote.startsWith('ws://'), 'Delayed recall requires the private websocket fixture');
     const WebSocket: SocketApi = require('../tools/elpis-claude/node_modules/ws');
     const upstreamAddress = remote;
@@ -224,6 +254,7 @@ async function stopAppServer() {
         const data = raw.toString();
         const message: RecallReply = JSON.parse(data);
         if (message.method === 'turn/steer' || message.method === 'turn/start') proxiedSubmissions++;
+        if (providerCase && message.method === 'thread/fork') recallIds.add(message.id);
         if (effortCase && message.method === (effortCase === 'menu' || effortCase === 'inline'
           ? 'config/batchWrite' : 'thread/settings/update')) {
           recallIds.add(message.id);
@@ -236,7 +267,8 @@ async function stopAppServer() {
         const message: RecallReply = JSON.parse(data);
         if (recallIds.delete(message.id) && !delayedRecallReply) {
           delayedRecallReply = message;
-          releaseRecallReply = () => downstream.send(data);
+          releaseRecallReply = () => downstream.send(providerCase === 'reject'
+            ? JSON.stringify({ id: message.id, error: { code: -32000, message: 'Fixture declined switch' } }) : data);
         } else if (downstream.readyState === WebSocket.OPEN) downstream.send(data);
       });
       upstream.on('error', (error: Error) => { appServerError = error; downstream.close(); });
@@ -244,7 +276,7 @@ async function stopAppServer() {
     });
   }
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(effortFullscreen ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
+  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(documents ? ['--elpis-local-bridge'] : []), ...(effortFullscreen || providerCase || documents ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
   tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, effortFullscreen ? 'gpt-6.2-astra' : queueClaude ? 'claude/haiku' : undefined));
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
@@ -252,7 +284,7 @@ async function stopAppServer() {
     if (effortFullscreen) return (upgrade ? /6[.]3[- ]astra/i : /6[.]2[- ]astra/i).test(s) && s.includes('/init - create');
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
-  if (effortCase) {
+  if (effortCase || documents || providerCase) {
     const frames = process.env.EFFORT_FRAMES;
     if (frames) {
       const term = spawn('xterm', ['-class', 'EffortReview', '-geometry', '100x35', '-fa', 'DejaVu Sans Mono', '-fs', '11', '-fg', '#e5e5e5', '-bg', '#181818', '-e', 'tmux', '-S', socket, 'attach-session', '-t', 'test'], { stdio: 'ignore' });
@@ -267,6 +299,77 @@ async function stopAppServer() {
       assert(win);
       execFileSync('import', ['-window', win, path.join(frames, label + '.png')]);
     };
+    const click = (screen: string, label: string) => {
+      const rows = screen.split('\n');
+      const y = rows.findIndex(row => row.includes(label));
+      assert(y >= 0, label);
+      const point = (rows[y]!.indexOf(label) + 2) + ';' + (y + 1);
+      type('\x1b[<0;' + point + 'M\x1b[<0;' + point + 'm');
+    };
+    if (documents) {
+      const files = ['note.md', 'plain.txt', 'page.html', 'binary.txt', 'outside.txt'];
+      provider.actions.push(message(files.map(file => '[view](./' + file + ')').join('\n\n')));
+      type('Show the reports'); await pause(250); key('Enter');
+      await screenWhen(s => s.includes('outside.txt'), 'file-targets');
+      await pause(400);
+      await frame('links');
+      for (const [file, content] of [['note.md', 'Preview ready'], ['plain.txt', '**Literal text**']] as const) {
+        click(capture(), file);
+        await screenWhen(s => s.includes(content), 'read-' + file);
+        await frame(file);
+        key('Escape'); await screenWhen(s => s.includes('outside.txt'), 'close-' + file);
+      }
+      click(capture(), 'page.html');
+      const opened = path.join(root, 'opened');
+      await screenWhen(() => fs.existsSync(opened), 'html-in-browser');
+      assert.equal(fs.readFileSync(opened, 'utf8'), 'file://' + path.join(cwd, 'page.html'));
+      for (const file of ['binary.txt', 'outside.txt']) {
+        click(capture(), file);
+        const screen = await screenWhen(s => s.includes('Could not open ' + file), 'refused-' + file);
+        assert(!screen.includes('BLOCKED_'));
+      }
+      assert.equal(provider.requests.length, 1);
+      pass('Markdown and plain text open, HTML goes to a browser, binary and outside files stay closed');
+      return;
+    }
+    if (providerCase) {
+      provider.actions.push(message('ROUTER_ORIGINAL'));
+      type('First message'); await pause(250); key('Enter');
+      await screenWhen(s => s.includes('ROUTER_ORIGINAL'), 'original-chat');
+      await pause(300);
+      type('/model'); await pause(250); key('Enter');
+      await screenWhen(s => s.includes('Choose a provider'), 'provider-picker');
+      type('Router fixture');
+      await screenWhen(s => s.includes('Router fixture'), 'router-fixture');
+      await pause(300);
+      click(capture(), 'Router fixture');
+      await screenWhen(s => s.includes('Router choice 0'), 'router-catalog');
+      type('choice 499');
+      const filtered = await screenWhen(s => s.includes('Router choice 499'), 'filtered-model');
+      await frame('filtered');
+      click(filtered, 'Router choice 499');
+      await screenWhen(() => !!releaseRecallReply, 'provider-switch-held');
+      type('draft during provider change');
+      await pause(350);
+      assert(capture().includes('draft during provider change'), capture());
+      key('Enter');
+      await frame('switch-pending');
+      assert.equal(proxiedSubmissions, 1);
+      releaseRecallReply!();
+      if (providerCase === 'reject') {
+        await screenWhen(s => s.includes('Could not switch') && s.includes('draft during provider change'), 'switch-rejected');
+      } else {
+        await screenWhen(s => s.includes('Now on Router fixture') || s.includes('Select Reasoning Level'), 'switch-complete');
+        if (capture().includes('Select Reasoning Level')) key('Escape');
+        await screenWhen(s => s.includes('draft during provider change'), 'carried-draft');
+      }
+      await frame('switch-result');
+      const selected = providerCase === 'reject' ? 'fixture' : 'routerfixture';
+      await screenWhen(() => fs.readFileSync(path.join(home, 'config.toml'), 'utf8').match(/^model_provider\s*=\s*"([^"]+)"/m)?.[1] === selected, 'provider-default');
+      assert.equal(proxiedSubmissions, 1);
+      pass('500-model gateway catalog and delayed provider switch: ' + providerCase);
+      return;
+    }
     const saved = effortCase === 'menu' || effortCase === 'inline';
     const draft = 'typing during save';
     if (effortCase === 'menu' || effortCase === 'session') {
@@ -276,11 +379,7 @@ async function stopAppServer() {
       if (effortCase === 'session') {
         key('Down'); key('s');
       } else {
-        const rows = screen.split('\n');
-        const row = rows.findIndex(line => /\bHigh\b/.test(line));
-        assert(row >= 0);
-        const point = (rows[row].indexOf('High') + 1) + ';' + (row + 1);
-        type('\x1b[<0;' + point + 'M\x1b[<0;' + point + 'm');
+        click(screen, 'High');
       }
     } else if (effortCase === 'inline') {
       type('/effort high'); await pause(250); key('Enter');

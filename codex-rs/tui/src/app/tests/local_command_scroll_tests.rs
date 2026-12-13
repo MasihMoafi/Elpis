@@ -166,7 +166,9 @@ async fn settings_picker_save_failures_reveal_their_errors() -> Result<()> {
         let selection = format!("{event:?}");
         let pending = matches!(
             event,
-            AppEvent::PersistModelSelection { .. } | AppEvent::PersistPlanModeReasoningEffort(_)
+            AppEvent::PersistModelSelection { .. }
+                | AppEvent::PersistPlanModeReasoningEffort(_)
+                | AppEvent::ApplyAdvancedReasoning { .. }
         );
         let is_theme = matches!(event, AppEvent::SyntaxThemeSelected { .. });
         if is_theme {
