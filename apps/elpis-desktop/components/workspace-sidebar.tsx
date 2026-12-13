@@ -104,6 +104,7 @@ export function WorkspaceSidebar({
           New chat
         </Button>
         {arrangedPages.map(page => {
+          const scheduleTab = page.id === "canvas" && pages.workflowTab === "scheduled";
           const row = <ReorderItem
             key={page.id}
             reorder={pageReorder}
@@ -117,11 +118,14 @@ export function WorkspaceSidebar({
                 aria-label={page.name}
                 data-shortcut={shortcutHint(shownPageShortcut(page.id) ?? "", preferences)}
                 aria-current={
-                  (view === page.id && !(page.id === "canvas" && pages.workflowTab === "scheduled")) || (page.id === "mother" && view === "chat" && selected?.motherAgent)
+                  (view === page.id && !scheduleTab) || (page.id === "mother" && view === "chat" && selected?.motherAgent)
                     ? "page"
                     : undefined
                 }
-                onClick={() => show(page.id)}
+                onClick={() => {
+                  if (scheduleTab) pages.setWorkflowTab("roadmap");
+                  show(page.id);
+                }}
                 title={`${page.name} (drag, or Alt+Up/Down, to reorder)`}
               >
                 <page.Icon size={16} />
@@ -139,11 +143,10 @@ export function WorkspaceSidebar({
             }
           />;
           if (page.id !== "canvas") return row;
-          const scheduled = view === "canvas" && pages.workflowTab === "scheduled";
           return <div key={page.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-0.5">
             {row}
             <Button variant="ghost" aria-label="Schedule" title="Schedule automations"
-              aria-current={scheduled ? "page" : undefined}
+              aria-current={view === "canvas" && scheduleTab ? "page" : undefined}
               onClick={() => { pages.setWorkflowTab("scheduled"); show("canvas"); }}>
               <CalendarClock size={16} />
               {sidebarWidth >= 240 && "Schedule"}

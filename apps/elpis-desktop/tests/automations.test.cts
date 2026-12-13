@@ -44,6 +44,8 @@ test('scheduling puts timing and actions in sight, explains missing days and ret
     await button('Cancel').click();
     await page.getByText('No automations yet', { exact: true }).waitFor();
     assert.ok(await newTask.evaluate((el: HTMLElement) => el === document.activeElement));
+    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    await page.getByRole('region', { name: 'Project roadmap' }).waitFor();
     assert.equal(f.turns.length, 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
