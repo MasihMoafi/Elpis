@@ -248,7 +248,7 @@ async function stopAppServer() {
     });
   }
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(trialArenas ? ['MALLOC_ARENA_MAX=2'] : []), ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(pickerTrial || historyTrial ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
+  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(historyTrial ? ['TOKIO_WORKER_THREADS=16'] : []), ...(trialArenas ? ['MALLOC_ARENA_MAX=2'] : []), ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(pickerTrial || historyTrial ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
   tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, queueClaude ? 'claude/haiku' : undefined));
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
@@ -272,7 +272,7 @@ async function stopAppServer() {
         if(children)queue.push(...children.split(/\s+/).map(Number));
       }
       assert(client && appServer?.pid);
-      console.log(JSON.stringify({footprint:label,twoArenas:trialArenas,clientPrivateMiB:byPid(client),enginePrivateMiB:byPid(appServer.pid)}));
+      console.log(JSON.stringify({footprint:label,twoArenas:trialArenas,clientPrivateMiB:byPid(client),enginePrivateMiB:byPid(appServer.pid),clientThreads:fs.readdirSync(`/proc/${client}/task`).length}));
     }
     await pause(500); measure('blank');
     if (toolHistory) {
