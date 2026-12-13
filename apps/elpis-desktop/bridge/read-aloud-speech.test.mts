@@ -424,3 +424,15 @@ test("a Claude chat's speech thread names a model the engine lists, never a miss
   await assert.rejects(none.client.createSpeechThread(CHAT), /ChatGPT model/);
   assert.equal(none.methods("thread/start").length, 0);
 });
+
+test("a missing ordinary chat does not start a different conversation or blame sign-in", async t => {
+  const f = await fixture(t);
+  f.client.readThreadMetadata = async () => { throw new Error(`thread not loaded: ${CHAT}`); };
+  const live = await f.open(null, { live: true });
+  const result = await live.next();
+  assert.equal(result.type, "error");
+  assert.match(String(result.message), /chat is no longer available/i);
+  assert.equal(f.methods("thread/start").length, 0);
+  assert.equal(f.methods("thread/realtime/start").length, 0);
+  live.controller.abort();
+});

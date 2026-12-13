@@ -421,6 +421,11 @@ test("a failed lookup or an old window cannot replace a working chat", async t =
   f.client.readThread = async () => { throw new Error("Connection lost"); };
   await assert.rejects(f.talk.callTarget("chat", "Hello"), /Connection lost/);
   await assert.rejects(f.talk.callTarget("old", "Hello"), /changed/);
+  assert.equal(await f.talk.callTarget("other-agent", "Hello", true), "other-agent");
+  for (const reason of ["thread not loaded: other", "Elpis rejected the operation (-32600)."]) {
+    f.client.readThread = async () => { throw new Error(reason); };
+    await assert.rejects(f.talk.callTarget("chat", "Hello"), { message: reason });
+  }
   assert.equal(await f.store.chat(), "chat");
   assert.equal(f.created.length, 0);
 });
