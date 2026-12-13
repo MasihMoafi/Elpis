@@ -291,7 +291,7 @@ async function stopAppServer() {
     if (effortFullscreen) {
       const defaultModel = config.match(/^model\s*=\s*"([^"]+)"/m)?.[1];
       console.log(JSON.stringify({ effortCase, activeModel: request.model, originalDefault: 'gpt-6.3-astra', defaultModel }));
-      assert.equal(defaultModel, saved && process.argv.includes('--expect-blocked') ? 'gpt-6.2-astra' : 'gpt-6.3-astra');
+      assert.equal(defaultModel, process.argv.includes('--expect-model-overwrite') ? 'gpt-6.2-astra' : 'gpt-6.3-astra');
     }
     assert.equal(config.match(/model_reasoning_effort\s*=\s*"([^"]+)"/)?.[1], saved ? 'high' : 'medium');
     assert.equal(responsive, !process.argv.includes('--expect-blocked'));

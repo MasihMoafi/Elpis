@@ -29,15 +29,20 @@ jobs:
              cp bwrap codex-resources/)
           }
           get_runtime 49082978479 engine 56d27527dace23066106dfd714aa95a52e6ee3d1
+          get_runtime 49023673538 resumed 3faae3a3d6e532a15620bae1f4d462c8e2b05a73
           get_runtime 49091775347 terminal 87f0925d29bf49d7ce3ebdb4ea48f7ca8ae04483
       - name: Hold only the acknowledgement while typing
         run: |
           export PROBE_ENGINE="$RUNNER_TEMP/engine/elpis"
           result=0
-          for action in menu session inline shortcut; do
-            args=()
-            if [[ "$action" != shortcut ]]; then args+=(--expect-blocked); fi
-            node scripts/terminal-input.test.cts "$RUNNER_TEMP/terminal/elpis" --fullscreen --effort-case="$action" "${args[@]}" || result=1
+          for version in resumed terminal; do
+            for action in menu session inline shortcut; do
+              echo "Checking $version / $action"
+              args=()
+              if [[ "$action" != shortcut || "$version" = resumed ]]; then args+=(--expect-blocked); fi
+              if [[ "$action" = menu || "$action" = inline ]]; then args+=(--expect-model-overwrite); fi
+              node scripts/terminal-input.test.cts "$RUNNER_TEMP/$version/elpis" --fullscreen --effort-case="$action" "${args[@]}" || result=1
+            done
           done
           exit "$result"
       - if: failure()
