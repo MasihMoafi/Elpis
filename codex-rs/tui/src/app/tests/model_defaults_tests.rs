@@ -167,6 +167,8 @@ async fn model_default_saves_report_server_outcomes_and_target_server_profile() 
                 event,
                 AppEvent::PersistModelSelection { .. }
                     | AppEvent::PersistPlanModeReasoningEffort(_)
+                    | AppEvent::PersistServiceTierSelection { .. }
+                    | AppEvent::ApplyAdvancedReasoning { .. }
             );
             Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
             if pending {

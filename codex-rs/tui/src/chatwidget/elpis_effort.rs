@@ -20,7 +20,7 @@ impl ChatWidget {
     /// After a switch to another provider: the new model's effort levels, as Codex offers them
     /// after a model is picked. A model with one level or none offers nothing.
     pub(crate) fn offer_effort_levels(&mut self) {
-        match self.current_preset() {
+        match self.preset_for_current_model() {
             Some(preset) if preset.supported_reasoning_efforts.len() > 1 => {
                 self.open_reasoning_popup(preset);
             }
@@ -46,7 +46,7 @@ impl ChatWidget {
         }
         let model = self.current_model().to_string();
         if !is_antigravity(&model) {
-            match self.current_preset() {
+            match self.preset_for_current_model() {
                 Some(preset) if preset.supported_reasoning_efforts.len() > 1 => {
                     self.show_reasoning_levels(preset, /*effort_only*/ true);
                 }
@@ -129,7 +129,7 @@ impl ChatWidget {
 
     /// `/effort <level>`: that level of the current model, if it has it.
     pub(super) fn dispatch_effort_with_args(&mut self, name: &str) {
-        if !is_antigravity(self.current_model()) && self.current_preset().is_none() {
+        if !is_antigravity(self.current_model()) && self.preset_for_current_model().is_none() {
             self.request_provider_presets(/*offer*/ false);
         }
         let choices = self.effort_choices();
@@ -188,7 +188,7 @@ impl ChatWidget {
                 })
                 .collect();
         }
-        self.current_preset()
+        self.preset_for_current_model()
             .map(|preset| {
                 preset
                     .supported_reasoning_efforts
@@ -208,10 +208,6 @@ impl ChatWidget {
                 effort,
             })
             .collect()
-    }
-
-    fn current_preset(&self) -> Option<ModelPreset> {
-        self.preset_for_current_model()
     }
 
     /// The current model's catalog entry: the app server's own list, else the live list of the

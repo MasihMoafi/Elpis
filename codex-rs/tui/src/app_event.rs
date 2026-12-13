@@ -887,6 +887,12 @@ pub(crate) enum AppEvent {
         url: String,
     },
 
+    DocumentLoaded {
+        thread_id: ThreadId,
+        name: String,
+        result: Result<Vec<ratatui::text::Line<'static>>, String>,
+    },
+
     /// Open the current thread in Codex Desktop.
     OpenDesktopThread {
         thread_id: ThreadId,

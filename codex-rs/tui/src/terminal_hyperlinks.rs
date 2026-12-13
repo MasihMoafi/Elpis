@@ -52,6 +52,8 @@ enum DestinationKind {
     Web,
     // App actions participate in hit testing but are never emitted as terminal OSC 8 links.
     AppAction,
+    /// Workspace documents can only be opened by the in-app reader.
+    Document,
     /// A generated visualization or a capability-validated spoken workspace artifact.
     TrustedFile,
 }
@@ -126,6 +128,14 @@ impl TerminalHyperlink {
         }
     }
 
+    pub(crate) fn document(columns: Range<usize>, path: String) -> Self {
+        Self {
+            columns,
+            destination: path,
+            destination_kind: DestinationKind::Document,
+        }
+    }
+
     pub(crate) fn with_columns(&self, columns: Range<usize>) -> Self {
         Self {
             columns,
@@ -138,12 +148,13 @@ impl TerminalHyperlink {
         match self.destination_kind {
             DestinationKind::Web => web_destination(&self.destination),
             DestinationKind::TrustedFile => trusted_file_destination(&self.destination),
-            DestinationKind::AppAction => None,
+            DestinationKind::AppAction | DestinationKind::Document => None,
         }
     }
 
     pub(crate) fn action_destination(&self) -> Option<String> {
         match self.destination_kind {
+            DestinationKind::Document => Some(format!("elpis-document:{}", self.destination)),
             DestinationKind::AppAction => web_destination(&self.destination),
             _ => self.terminal_destination(),
         }

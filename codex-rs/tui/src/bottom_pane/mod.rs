@@ -814,7 +814,8 @@ impl BottomPane {
     pub(crate) fn edit_provider_draft(&mut self, key: KeyEvent) {
         self.composer.set_disable_paste_burst(/*disabled*/ true);
         self.composer.edit_draft(key);
-        self.composer.set_disable_paste_burst(self.disable_paste_burst);
+        self.composer
+            .set_disable_paste_burst(self.disable_paste_burst);
         self.request_redraw();
     }
 

@@ -1398,6 +1398,26 @@ impl App {
                     self.chat_widget.show_security_setup(identity, notice);
                 }
             }
+            AppEvent::DocumentLoaded { thread_id, name, result } => {
+                if self.active_thread_id == Some(thread_id)
+                    && self.overlay.is_none()
+                    && self.chat_widget.no_modal_or_popup_active()
+                {
+                    match result {
+                        Ok(lines) => {
+                            tui.enter_alt_screen()?;
+                            self.reset_backtrack_state();
+                            self.overlay = Some(Overlay::new_static_with_lines(
+                                lines,
+                                name,
+                                crate::pager_overlay::escape_first_pager_keymap(&self.keymap.pager),
+                            ));
+                            tui.frame_requester().schedule_frame();
+                        }
+                        Err(error) => self.chat_widget.add_error_message(error),
+                    }
+                }
+            }
             AppEvent::OpenUrlInBrowser { url } => {
                 self.open_url_in_browser(url);
             }
@@ -2347,26 +2367,19 @@ impl App {
                 self.sync_active_thread_service_tier_to_cached_session()
                     .await;
 
-                if let Some(default_effort) = default_effort.as_ref()
-                    && let Err(err) = self.persist_model_defaults(
+                let message = format!("Model changed to {model} {effort} for this conversation");
+                if let Some(default_effort) = default_effort.as_ref() {
+                    self.queue_model_defaults(
                         app_server.request_handle(),
                         crate::config_update::build_model_selection_edits(
                             model.as_str(),
                             Some(default_effort),
                         ),
                         "default model and reasoning effort",
-                    )
-                    .await
-                {
-                    let error = format_config_error(&err);
-                    tracing::error!(error = %error, "failed to persist conversation model");
-                    self.chat_widget
-                        .add_error_message(format!("Failed to save default model: {error}"));
+                        Some(message),
+                    ).await;
                 } else {
-                    self.chat_widget.add_info_message(
-                        format!("Model changed to {model} {effort} for this conversation"),
-                        /*hint*/ None,
-                    );
+                    self.chat_widget.add_info_message(message, /*hint*/ None);
                 }
             }
             AppEvent::OpenPlanReasoningScopePrompt { model, effort } => {
@@ -2590,7 +2603,11 @@ impl App {
                         }
                     }
                     Err(error) => {
-                        self.chat_widget.add_error_message(format!("Failed to save {setting}: {error}"));
+                        let mut message = format!("Failed to save {setting}: {error}");
+                        if setting == "default service tier" {
+                            message.push_str("\nYou can continue this task. To save the default, resolve the error above, then switch to a different tier and back to the desired tier.");
+                        }
+                        self.chat_widget.add_error_message(message);
                     }
                 }
             }
@@ -2673,26 +2690,16 @@ impl App {
                 let edits = crate::config_update::build_service_tier_selection_edits(
                     service_tier.as_deref(),
                 );
-                match self.persist_model_defaults(app_server.request_handle(), edits, "default service tier")
-                    .await
-                {
-                    Ok(()) => {
-                        let message = if let Some(service_tier) = service_tier {
-                            format!("Service tier set to {service_tier}")
-                        } else {
-                            "Service tier cleared".to_string()
-                        };
-                        self.chat_widget.add_info_message(message, /*hint*/ None);
-                    }
-                    Err(err) => {
-                        tracing::error!(error = %err, "failed to persist service tier selection");
-                        let error = format_config_error(&err);
-                        self.chat_widget.add_error_message(format!(
-                            "Failed to save default service tier: {error}\n\
-                             You can continue this task. To save the default, resolve the error above, then switch to a different tier and back to the desired tier."
-                        ));
-                    }
-                }
+                let message = match service_tier {
+                    Some(tier) => format!("Service tier set to {tier}"),
+                    None => "Service tier cleared".to_string(),
+                };
+                self.queue_model_defaults(
+                    app_server.request_handle(),
+                    edits,
+                    "default service tier",
+                    Some(message),
+                ).await;
             }
             AppEvent::UpdateAskForApprovalPolicy(policy) => {
                 if self.reject_pending_permission_change() {

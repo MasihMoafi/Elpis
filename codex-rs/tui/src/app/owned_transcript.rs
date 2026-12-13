@@ -640,7 +640,13 @@ impl App {
                     self.transcript_view.follow_pending_copy();
                 }
             }
-            ViewAction::OpenLink(url) => self.open_url_in_browser(url),
+            ViewAction::OpenLink(url) => {
+                if let Some(path) = url.strip_prefix("elpis-document:") {
+                    self.preview_document(path, tui.terminal.last_known_screen_size.width);
+                } else {
+                    self.open_url_in_browser(url);
+                }
+            }
         }
         self.request_owned_history(tui, app_server);
         tui.frame_requester().schedule_frame();
