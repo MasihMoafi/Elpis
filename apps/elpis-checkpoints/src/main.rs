@@ -52,8 +52,14 @@ impl eframe::App for Roadmap {
             ui.add_space(10.0);
             let query = self.filter.trim().to_lowercase();
             let rows: Vec<_> = self.rows.iter().filter(|r| r.matches(&query, self.attention)).collect();
-            if rows.is_empty() {
+            if self.rows.is_empty() {
+                ui.weak("No project chats in this snapshot.");
+            } else if rows.is_empty() {
                 ui.weak("No checkpoints match this view.");
+            }
+            if !rows.is_empty() {
+                let pending = rows.iter().filter(|row| row.matches("", true)).count();
+                ui.weak(format!("Showing {} of {}  ·  Needs attention  {}", rows.len(), self.rows.len(), pending));
             }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for row in rows {

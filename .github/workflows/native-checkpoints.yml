@@ -17,7 +17,13 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update -qq && sudo apt-get install -y xvfb xdotool imagemagick libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libgl1-mesa-dri
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.1.0'
+      - run: node --test snapshot.test.mts
       - run: cargo test && cargo build --locked
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
       - name: Inspect a native window using synthetic chat titles
         run: |
           echo '[{"project":"Library","name":"Restore unsent messages","status":"waiting"},{"project":"Desktop","name":"Verify message navigation","status":"idle"},{"project":"Desktop","name":"Check follow-up delivery","status":"working"}]' > sample.json
@@ -49,3 +55,8 @@ jobs:
           path: |
             apps/elpis-checkpoints/*.png
             apps/elpis-checkpoints/Cargo.lock
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-checkpoints-linux
+          path: apps/elpis-checkpoints/target/debug/elpis-checkpoints
+          if-no-files-found: error
