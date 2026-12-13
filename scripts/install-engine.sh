@@ -230,6 +230,7 @@ fi
 } > "$NEW/rollback.sh"
 chmod 755 "$NEW/rollback.sh"
 cmp -s "$HOME/.local/bin/elpis" "$NEW/previous-wrapper" || { printf 'the live launcher changed during installation\n' >&2; exit 1; }
+bash "$HERE/install.sh" --configure-rag "$NEW/elpis-next"
 # Preserve rollback files if either launcher selection fails during activation.
 activated=true
 cp "$NEW/elpis-wrapper" "$HOME/.local/bin/elpis.new"
