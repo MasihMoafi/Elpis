@@ -302,6 +302,7 @@ async function stopAppServer() {
     assert([70,700,4000].includes(lines));
     const turns = 16;
     console.log(JSON.stringify({turns,linesPerAnswer:lines}));
+    const historyStart=performance.now();
     for(let i=0;i<turns;i++){
       const tag='END_SAMPLE_'+i+'_.';
       const body=Array.from({length:lines},(_,j)=>'Line '+j+' of section '+i+': an ordinary sentence with a **highlight** and `symbol`.').join('\n')+'\n\n'+tag;
@@ -311,6 +312,7 @@ async function stopAppServer() {
       type('Show sample '+i+' please'); await pause(150); key('Enter');
       await screenWhen(x=>x.includes(tag) && !x.includes('esc to interrupt'),'reply-'+i);
     }
+    console.log(JSON.stringify({replySequenceMs:Math.round(performance.now()-historyStart)}));
     measure('long-conversation');
     const savedThread=threadSettings()[0];assert(savedThread);console.log(JSON.stringify({savedMiB:fs.statSync(savedThread.rollout_path).size/1048576}));
     tmux('kill-session','-t','test');
@@ -324,8 +326,10 @@ async function stopAppServer() {
     const reading=await screenWhen(x=>x.includes('My last message'),'paused-history');
     const rows=reading.split('\n'), y=rows.findIndex(x=>x.includes('My last message'));
     const x=rows[y]!.indexOf('My last message')+2;
+    const jumpStart=performance.now();
     type(`\x1b[<0;${x};${y+1}M\x1b[<0;${x};${y+1}m`);
     const landed=await screenWhen(x=>x.includes('Show sample 15 please'),'jumped-to-last-prompt');
+    console.log(JSON.stringify({jumpVisibleMs:Math.round(performance.now()-jumpStart)}));
     assert(!landed.includes('END_SAMPLE_15_.'),'jump should show the prompt, not the end of the long reply');
     key('Escape');await pause(300);
     type('unsent note'); await screenWhen(x=>x.includes('unsent note'),'editable-with-history');

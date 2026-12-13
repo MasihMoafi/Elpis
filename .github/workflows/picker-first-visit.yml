@@ -1,7 +1,7 @@
-name: Shared runtime terminal footprint
+name: Compare retained layout storage
 on:
   push:
-    branches: [check/terminal-history-volume]
+    branches: [check/layout-cache-memory]
 permissions:
   contents: read
   actions: read
@@ -11,11 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - run: '49082978479'
-            mode: ''
-            sha: '56d27527dace23066106dfd714aa95a52e6ee3d1'
-    timeout-minutes: 12
+        lines: [70, 700, 4000]
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,29 +24,27 @@ jobs:
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
           sudo apt-get install -y --no-install-recommends tmux
           npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
-      - name: Fetch and verify the exact remote runtime
+      - name: Fetch both exact builds and compare on this worker
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN: ${{ matrix.run }}
-          EXPECT: ${{ matrix.sha }}
+          SAMPLE_LINES: ${{ matrix.lines }}
         run: |
           set -eu
-          end=$((SECONDS + 4800))
-          while ! gh run download "$RUN" -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/package" 2>/dev/null; do
-            test "$(gh run view "$RUN" --json status --jq .status)" != completed
-            test "$SECONDS" -lt "$end"
-            sleep 20
+          for record in '49095427119:8e97e8114f4fe4a6ec9f09941640fafca67c12c6' '49095734106:86b71686e933c748554c27c8d6714fb052b00b18'; do
+            run="${record%%:*}"
+            expect="${record#*:}"
+            dir="$RUNNER_TEMP/$run"
+            end=$((SECONDS + 4800))
+            until gh run download "$run" -n unverified-diagnostic-runtime -D "$dir" 2>/dev/null; do
+              test "$(gh run view "$run" --json status --jq .status)" != completed
+              test "$SECONDS" -lt "$end"
+              sleep 20
+            done
+            (cd "$dir" && test "$(cat runtime-source.txt)" = "$expect" && sha256sum -c runtime-SHA256SUMS && chmod +x elpis bwrap codex-code-mode-host && mkdir -p codex-resources && cp bwrap codex-resources/)
           done
-          cd "$RUNNER_TEMP/package"
-          test "$(cat runtime-source.txt)" = "$EXPECT"
-          sha256sum -c runtime-SHA256SUMS
-          chmod +x elpis bwrap codex-code-mode-host
-          mkdir -p codex-resources
-          cp bwrap codex-resources/
-      - name: Measure real typing and resume with the same turn count and different answer lengths
-        run: |
-          for lines in 70 700 4000; do
-            SAMPLE_LINES="$lines" node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --history-footprint --launcher
+          for run in 49095427119 49095734106 49095734106 49095427119; do
+            echo "Layout comparison run=$run lines=$SAMPLE_LINES"
+            node scripts/terminal-input.test.cts "$RUNNER_TEMP/$run/elpis" --history-footprint --launcher
           done
       - name: Last screen on failure
         if: failure()
