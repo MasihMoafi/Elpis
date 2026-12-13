@@ -110,9 +110,9 @@ html { font-size:var(--interface-size, 16px); }
 :where(.settings-group-heading, .customize-title) > :is(h2, h3) { flex:0 1 auto; min-width:0; margin:0; font-size:var(--text-base); font-weight:600; overflow-wrap:anywhere; }
 :where(.settings-group-heading, .customize-title) > :not(h2, h3) { order:2; }
 /* One cut per role. Controls and the rows that light on hover or selection, and code blocks inside panels: --cut. */
-:where(.search-field, .model-select, .composer-chip, .field select, .composer-pill, .context-ring, .feature-chip, .task-tab,
+:where(.search-field, .model-select, .composer-chip, .field select, .composer-pill, .context-ring, .feature-chip, .task-tab:not(.chat-tab),
   .browser-toolbar input, .browser-find input, .annotation-editor textarea, .canvas-chip, .agent-dashboard header button,
-  .thread-row, .account-row, .back-link, .usage-summary, .team-row, .activity-card, .activity-heading, .activity-group > summary, .hud-menu-item,
+  .account-row, .back-link, .usage-summary, .team-row, .activity-card, .activity-heading, .activity-group > summary, .hud-menu-item,
   .sidebar-group-row, .command-row, .canvas-template, .step-head, .turn-changes-toggle, .choice, .change-row,
   .markdown pre, .step-script, .decision-body pre, .hud-tooltip, .canvas-count-error) { border-radius:var(--corner-radius, var(--cut) 0); corner-shape:var(--corner-shape, bevel); }
 /* Badges and keycaps: --cut-sm. */
@@ -120,7 +120,8 @@ html { font-size:var(--interface-size, 16px); }
   .canvas-inspector-actions kbd, .settings-badge, .choice-key:not([data-radio]), .change-status, .browser-zoom, .annotation-hint kbd) { border-radius:var(--corner-radius-sm, var(--cut-sm) 0); corner-shape:var(--corner-shape, bevel); }
 /* Panels (edge --border) and the accented ones: floating surfaces and the composer (edge --hud-edge, set by each): --cut-lg. */
 :where(.view-error, .customize-list, .file-card, .provider-key-form, .plan-card, .task-list, .canvas-notice, .agent-node,
-  .settings-rows, .settings-card, .step-card, .decision-card, .failed-turn-card, .message.user, .follow-up-tray,
+  .settings-rows, .settings-card, .step-card, .decision-card, .failed-turn-card,
+  .thread-row, .task-tab.chat-tab, .message.user, .follow-up-tray,
   .hud-menu, .hud-popover, .hud-dialog, .side-chat, .pending-input-panel, .full-view > .workspace-content, .composer) { border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel); }
 @layer base { * { box-sizing:border-box; border-color:var(--border); } [hidden] { display:none!important; } }
 /* Chromium ignores the ::-webkit-scrollbar rules below on any element that sets scrollbar-width or scrollbar-color, and then
