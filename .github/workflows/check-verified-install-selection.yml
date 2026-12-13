@@ -1,0 +1,72 @@
+name: Check verified installation and rollback selection
+on:
+  push:
+    branches: [check/verified-install-selection]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b395ef0d157f483c5dd95400c891cfff46d6e5e0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 91001563d7d5f2b58bb84582f39a5843821f3bd5
+          path: product
+          fetch-depth: 10
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - name: Fetch the unaltered launch artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in {1..70}; do
+            state=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/49079321816 --jq '.status')
+            [[ "$state" != completed ]] || break
+            sleep 4
+          done
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/49079321816 --jq .conclusion)" = success
+          id=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/49079321816/artifacts --jq '.artifacts[]|select(.name=="launched-desktop-linux-x64")|.id')
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/package.zip"
+          gh run download 49074212773 --name elpis-linux-x86_64 --dir "$RUNNER_TEMP/engine"
+          (cd product/apps/elpis-desktop && bash scripts/fetch-retained.sh)
+      - name: Only matching bytes switch the launcher; no local window is opened
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/isolated-home"
+          unset DISPLAY WAYLAND_DISPLAY
+          old="$HOME/.local/lib/elpis-desktop/versions/previous-f8a44c269"
+          mkdir -p "$HOME/.local/bin" "$old/app/out" "$RUNNER_TEMP/trap"
+          printf '#!/bin/sh\nexit 78\n' > "$old/launch"
+          chmod +x "$old/launch"
+          printf '%s\n' f8a44c2697ce6be25d7f4e66daed169c91c00edd > "$old/app/out/.commit"
+          ln -s "$old/launch" "$HOME/.local/bin/elpis-app"
+          printf '#!/bin/sh\ntouch "$RUNNER_TEMP/unexpected-launch"\nexit 79\n' > "$RUNNER_TEMP/trap/Xvfb"
+          chmod +x "$RUNNER_TEMP/trap/Xvfb"
+          export PATH="$RUNNER_TEMP/trap:$PATH"
+          ln -s "$old/launch" "$HOME/.local/bin/elpis-next"
+          select_package() { node apps/elpis-desktop/scripts/install-desktop.mts tested --remote-package 49079321816 "$1" "$PWD/product"; }
+          if select_package "$RUNNER_TEMP/package.zip" > "$RUNNER_TEMP/error" 2>&1; then exit 1; fi
+          grep -F 'Package tested a different engine' "$RUNNER_TEMP/error"
+          test "$(readlink "$HOME/.local/bin/elpis-app")" = "$old/launch"
+          ln -sfn "$RUNNER_TEMP/engine/elpis-linux-x86_64" "$HOME/.local/bin/elpis-next"
+          printf 'different bytes' > "$RUNNER_TEMP/wrong.zip"
+          if select_package "$RUNNER_TEMP/wrong.zip" > "$RUNNER_TEMP/error" 2>&1; then exit 1; fi
+          grep -F 'Downloaded archive does not match GitHub' "$RUNNER_TEMP/error"
+          test "$(readlink "$HOME/.local/bin/elpis-app")" = "$old/launch"
+          select_package "$RUNNER_TEMP/package.zip" | tee "$RUNNER_TEMP/installed"
+          selected=$(dirname "$(readlink -f "$HOME/.local/bin/elpis-app")")
+          test "$(cat "$selected/app/out/.commit")" = 91001563d7d5f2b58bb84582f39a5843821f3bd5
+          test "$(jq -r .commit "$selected/source.json")" = "$(cat "$selected/app/out/.commit")"
+          grep -F "Roll back: ln -sfn $old/launch " "$RUNNER_TEMP/installed"
+          test ! -e "$RUNNER_TEMP/unexpected-launch"
