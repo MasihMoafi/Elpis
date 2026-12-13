@@ -362,3 +362,35 @@ test('the discreet jump follows the last of several prompts in one active turn',
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('live text advances through a burst, flushes corrections and respects reduced motion', async () => {
+  const f = await fixture();
+  try {
+    await f.open('chat-a');
+    const send = (method: string, value: object) =>
+      f.emit('message', { method, params: { threadId: 'chat-a', turnId: 'live', ...value } });
+    send('turn/started', { turn: { id: 'live' } });
+    const item = { type: 'agentMessage', id: 'answer', text: 'Lead', status: 'inProgress' };
+    send('item/started', { item });
+    const area = f.page.locator('.message.agent .message-body').filter({ hasText: 'Lead' }).last();
+    await area.waitFor();
+    await area.evaluate((node: HTMLElement) => {
+      const sizes = new Set<number>();
+      new MutationObserver(() => {
+        sizes.add(node.textContent?.length ?? 0);
+        node.dataset.samples = String(sizes.size);
+      }).observe(node, { childList: true, characterData: true, subtree: true });
+    });
+    send('item/agentMessage/delta', { itemId: 'answer', delta: ' into the garden past the orchard and down to the sea.' });
+    await area.getByText(/down to the sea/).waitFor();
+    assert.ok(Number(await area.getAttribute('data-samples')) > 1);
+    await f.page.emulateMedia({ reducedMotion: 'reduce' });
+    const before = Number(await area.getAttribute('data-samples'));
+    send('item/agentMessage/delta', { itemId: 'answer', delta: ' This entire sentence appears in one update.' });
+    await area.getByText(/one update/).waitFor();
+    assert.equal(Number(await area.getAttribute('data-samples')), before + 1);
+    send('item/completed', { item: { ...item, text: 'Lead corrected.', status: 'completed' } });
+    await area.getByText('Lead corrected.', { exact: true }).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

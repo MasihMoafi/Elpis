@@ -210,3 +210,30 @@ for (const scheme of ['light']) for (const input of ['pointer', 'keyboard']) {
     } finally { await f.close(); }
   });
 }
+
+test('fast commands advance the group count without flashing the raw script', async () => {
+  const f = await fixture({ running: true });
+  try {
+    await f.open('chat-a');
+    const page = f.page;
+    await page.evaluate(() => {
+      const flashes = document.createElement('output');
+      flashes.id = 'observed-flashes';
+      document.body.append(flashes);
+      new MutationObserver(() => {
+        if ([...document.querySelectorAll('.activity-group > summary')].some(row => row.textContent?.includes('quick-probe')))
+          flashes.dataset.seen = 'yes';
+      }).observe(document.querySelector('.chat-scroll')!, { childList: true, subtree: true, characterData: true });
+    });
+    const send = (method: string, item: object) =>
+      f.emit('message', { method, params: { threadId: 'chat-a', turnId: 't4', item } });
+    send('item/completed', command('first'));
+    send('item/started', command('quick-probe', { status: 'inProgress' }));
+    await page.waitForTimeout(90);
+    send('item/completed', command('quick-probe'));
+    await page.locator('.activity-group > summary').filter({ hasText: 'Ran 2 commands' }).waitFor();
+    assert.equal(await page.locator('#observed-flashes').getAttribute('data-seen'), null);
+    send('item/started', command('slow-probe', { status: 'inProgress' }));
+    await page.locator('.activity-group .live-label').filter({ hasText: 'slow-probe' }).waitFor();
+  } finally { await f.close(); }
+});

@@ -9,7 +9,14 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export function StreamingReply({ text, live }: { text: string; live: boolean }) {
   const [shown, setShown] = useState(text);
   const position = useRef(shown);
+  const latest = useRef(text);
+  const queued = useRef<number | null>(null);
+  useLayoutEffect(() => () => {
+    if (queued.current !== null) cancelAnimationFrame(queued.current);
+    queued.current = null;
+  }, []);
   useLayoutEffect(() => {
+    latest.current = text;
     if (text === position.current) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
     const publish = (next: string) => {
@@ -17,11 +24,15 @@ export function StreamingReply({ text, live }: { text: string; live: boolean }) 
       setShown(next);
     };
     if (!live || reduced.matches || document.hidden || !text.startsWith(position.current)) {
+      if (queued.current !== null) cancelAnimationFrame(queued.current);
+      queued.current = null;
       publish(text);
       return;
     }
-    let frame = 0;
+    if (queued.current !== null) return;
     const advance = () => {
+      queued.current = null;
+      const text = latest.current;
       const start = position.current.length;
       const left = text.length - start;
       if (left <= 3 || left > 4096 || reduced.matches || document.hidden) {
@@ -33,10 +44,9 @@ export function StreamingReply({ text, live }: { text: string; live: boolean }) 
       const part = graphemes.segment(text.slice(start)).containing(offset - 1);
       const end = part ? start + part.index + part.segment.length : text.length;
       publish(text.slice(0, end));
-      if (end < text.length) frame = requestAnimationFrame(advance);
+      if (end < text.length) queued.current = requestAnimationFrame(advance);
     };
-    frame = requestAnimationFrame(advance);
-    return () => cancelAnimationFrame(frame);
+    queued.current = requestAnimationFrame(advance);
   }, [text, live]);
   return <MarkdownText text={live && text.startsWith(shown) ? shown : text} />;
 }

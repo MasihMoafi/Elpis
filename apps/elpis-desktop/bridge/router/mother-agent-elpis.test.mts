@@ -18,7 +18,7 @@ test("clear refreshes a stale catalog and preserves the exact saved choice", asy
     const list = h.client.models.bind(h.client);
     let refreshed = false;
     h.client.models = async options => {
-      if (options?.refresh) refreshed = true;
+      if (options && typeof options === "object" && "refresh" in options && options.refresh) refreshed = true;
       const page = await list(options);
       return refreshed ? page : { ...page, data: [] };
     };
