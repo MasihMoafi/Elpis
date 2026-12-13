@@ -253,7 +253,10 @@ async function stopAppServer() {
       downstream.on('message', (raw: { toString(): string }) => {
         const data = raw.toString();
         const message: RecallReply = JSON.parse(data);
-        if (message.method === 'turn/steer' || message.method === 'turn/start') proxiedSubmissions++;
+        if (message.method === 'turn/steer' || message.method === 'turn/start') {
+          proxiedSubmissions++;
+          if (providerCase) console.log('Submission', message.method, proxiedSubmissions);
+        }
         if (providerCase && message.method === 'thread/fork') recallIds.add(message.id);
         if (effortCase && message.method === (effortCase === 'menu' || effortCase === 'inline'
           ? 'config/batchWrite' : 'thread/settings/update')) {
@@ -349,12 +352,15 @@ async function stopAppServer() {
       await frame('filtered');
       click(filtered, 'Router choice 499');
       await screenWhen(() => !!releaseRecallReply, 'provider-switch-held');
+      const beforeSwitch = proxiedSubmissions;
+      assert.equal(provider.requests.length, 1);
       type('draft during provider change');
       await pause(350);
       assert(capture().includes('draft during provider change'), capture());
       key('Enter');
       await frame('switch-pending');
-      assert.equal(proxiedSubmissions, 1);
+      assert.equal(proxiedSubmissions, beforeSwitch);
+      assert.equal(provider.requests.length, 1);
       releaseRecallReply!();
       if (providerCase === 'reject') {
         await screenWhen(s => s.includes('Could not switch') && s.includes('draft during provider change'), 'switch-rejected');
@@ -366,7 +372,8 @@ async function stopAppServer() {
       await frame('switch-result');
       const selected = providerCase === 'reject' ? 'fixture' : 'routerfixture';
       await screenWhen(() => fs.readFileSync(path.join(home, 'config.toml'), 'utf8').match(/^model_provider\s*=\s*"([^"]+)"/m)?.[1] === selected, 'provider-default');
-      assert.equal(proxiedSubmissions, 1);
+      assert.equal(proxiedSubmissions, beforeSwitch);
+      assert.equal(provider.requests.length, 1);
       pass('500-model gateway catalog and delayed provider switch: ' + providerCase);
       return;
     }
@@ -402,7 +409,7 @@ async function stopAppServer() {
     await frame('high-applied');
     assert.equal(provider.requests.length, 1);
     const request = provider.requests[0].body;
-    assert.equal(request.model, upgrade ? 'gpt-6.3-astra' : effortFullscreen ? 'gpt-6.2-astra' : 'gpt-5.5');
+    assert.equal(request.model, effortFullscreen ? (upgrade ? 'gpt-6.3-astra' : 'gpt-6.2-astra') : 'gpt-5.5');
     assert.equal((request.reasoning as { effort?: string })?.effort, 'high');
     const config = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
     if (effortFullscreen) {
@@ -412,6 +419,21 @@ async function stopAppServer() {
     }
     assert.equal(config.match(/model_reasoning_effort\s*=\s*"([^"]+)"/)?.[1], saved ? 'high' : 'medium');
     assert(responsive);
+    if (process.argv.includes('--resume-astra')) {
+      const row = threadSettings().find(r => r.model === 'gpt-6.2-astra');
+      assert(row, 'a persisted older chat is required');
+      fs.writeFileSync(path.join(home, '.env'), 'ELPIS_ASTRA_63=1\n');
+      tmux('respawn-pane', '-k', '-t', 'test', command(cwd) + ' resume ' + quote(row.id));
+      await screenWhen(s => s.includes('EFFORT_RECEIVED') && /6[.]3[- ]astra high/i.test(s), 'upgraded-resume');
+      await frame('upgraded-resume');
+      provider.actions.push(message('RESUME_RECEIVED'));
+      type('Continue the same chat'); await pause(250); key('Enter');
+      await screenWhen(s => s.includes('RESUME_RECEIVED'), 'resumed-reply');
+      assert.equal(provider.requests.length, 2);
+      assert.equal(provider.requests[1]!.body.model, 'gpt-6.3-astra');
+      assert.equal((provider.requests[1]!.body.reasoning as { effort?: string })?.effort, 'high');
+      pass('Resumed the original Astra 6.2 thread on 6.3 and kept High');
+    }
     pass('Verified the active model, draft and saved settings for ' + effortCase);
     return;
   }
