@@ -1,0 +1,40 @@
+name: Ledger while answering
+on:
+  push:
+    branches: [check/ledger-during-turn]
+jobs:
+  behavior:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [active-ledger, native-ledger]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    permissions: {contents: read, actions: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: {node-version: '24'}
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends tmux xvfb xauth xterm xdotool imagemagick fonts-dejavu-core
+          npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
+      - name: Click the actual ledger on the installed package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 49082978479 -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/engine"
+          cd "$RUNNER_TEMP/engine"
+          test "$(cat runtime-source.txt)" = 56d27527dace23066106dfd714aa95a52e6ee3d1
+          sha256sum -c runtime-SHA256SUMS
+          chmod +x elpis bwrap codex-code-mode-host
+          mkdir -p codex-resources
+          cp bwrap codex-resources/
+          cd "$GITHUB_WORKSPACE"
+          node scripts/terminal-input.test.cts "$RUNNER_TEMP/engine/elpis" --ledger-roundtrip "--${{ matrix.mode }}"
+      - if: failure()
+        run: |
+          for f in /tmp/elpis-terminal-input-*/*.txt; do
+            if test -f "$f"; then echo "$f"; tail -50 "$f"; fi
+          done

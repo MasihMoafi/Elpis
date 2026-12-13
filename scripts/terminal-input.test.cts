@@ -29,6 +29,8 @@ const nativeCodeMode = queueCodeModeDelivery || queueEmptyEnter;
 const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaudeDelivery;
 const effortProbe = process.argv.includes('--effort-roundtrip');
 const ledgerProbe = process.argv.includes('--ledger-roundtrip');
+const nativeLedger = process.argv.includes('--native-ledger');
+const activeLedger = process.argv.includes('--active-ledger');
 const slowEffortExpected = process.argv.includes('--expect-blocked');
 let takeEffortReply = false;
 const effortsSent: string[] = [];
@@ -208,7 +210,7 @@ async function stopAppServer() {
   if (ledgerProbe) {
     fs.writeFileSync(path.join(cwd,'AGENTS.md'), 'SYNTHETIC_LEDGER_NOTE_80782');
     const config=path.join(home,'config.toml');
-    fs.writeFileSync(config,fs.readFileSync(config,'utf8').replace('[tui]','[tui]\nfullscreen_transcript=true\nalternate_screen="always"'));
+    if(!nativeLedger) fs.writeFileSync(config,fs.readFileSync(config,'utf8').replace('[tui]','[tui]\nfullscreen_transcript=true\nalternate_screen="always"'));
   }
   let remote = useLauncher ? null : await startAppServer(isolatedEnv);
   if (delayedRecall || effortProbe) {
@@ -262,7 +264,7 @@ async function stopAppServer() {
     });
   }
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(ledgerProbe ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
+  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(ledgerProbe && !nativeLedger ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
   tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, queueClaude ? 'claude/haiku' : undefined));
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
@@ -357,6 +359,26 @@ async function stopAppServer() {
       type('ordinary note '+i);await pause(200);key('Enter');
       await screenWhen(s=>s.includes(answer),'ledger-answer-'+i);await pause(250);
     };
+    if(activeLedger) {
+      // These assertions use provider requests and the local fixture's admission file.
+      const admission = () => fs.readdirSync(home,{recursive:true}).map(String).filter(n=>path.basename(n)==='admission.toml').sort().map(n=>fs.readFileSync(path.join(home,n),'utf8'));
+      await turn(1);
+      for (const [i,changes] of [[2,2],[4,1]] as const) {
+        const before=admission();const prior=provider.requests.length;
+        provider.actions.push({hang:true});type('hold ordinary note '+i);await pause(180);key('Enter');
+        await screenWhen(()=>provider.requests.length===prior+1,'held-turn-'+i);
+        await toggleCount(changes);
+        assert.equal(provider.requests.length,prior+1);
+        assert.deepEqual(admission(),before,'active clicks cannot change persisted admission');
+        provider.finishHeld('RESULT_HELD_'+i);
+        await screenWhen(s=>s.includes('RESULT_HELD_'+i),'finished-'+i);await pause(300);
+        await turn(i+1);
+      }
+      const counts=provider.requests.map(r=>JSON.stringify(r.body).split('SYNTHETIC_LEDGER_NOTE_80782').length-1);
+      console.log(JSON.stringify({activeTurnSourceCopies:counts}));
+      assert.deepEqual(counts,[1,1,1,1,0]);assert.equal(admission().length,1);
+      pass('undo while answering cancels the queued change; a retained withdrawal first applies on the next turn');return;
+    }
     await turn(1); await toggleCount(2); await turn(2);
     await toggleCount(1); await turn(3); await toggleCount(1); await turn(4);
     await toggleCount(1); await turn(5);
