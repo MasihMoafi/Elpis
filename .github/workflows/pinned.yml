@@ -33,6 +33,7 @@ jobs:
         if: always()
         run: |
           node node_modules/electron/install.js
+          command -v xclip || (sudo apt-get update -qq && sudo apt-get install -y xclip)
           xvfb-run -a node <<'JS'
           const { fixture } = require('./tests/parity-fixture.cts');
           const { _electron } = require('playwright-core');
@@ -52,7 +53,8 @@ jobs:
             try {
               app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox','--ozone-platform=x11',path.resolve('tests/session-windows-electron.cts')], env: {...process.env, XDG_SESSION_TYPE:'x11',WAYLAND_DISPLAY:'',HOME:root,ELPIS_HOME:root,SESSION_WINDOW_PROFILE:path.join(root,'profile'),SESSION_WINDOW_URL:f.page.url()} });
               const page = await app.firstWindow(); page.setDefaultTimeout(10000);
-              const capture = name => page.screenshot({path:shots+name+'.png'});
+              const native = await app.browserWindow(page);
+              const capture = async name=>fs.writeFileSync(shots+name+'.png',Buffer.from(await native.evaluate(async w=>(await w.webContents.capturePage()).toPNG().toString('base64')),'base64'));
               await page.getByRole('button',{name:'Chat with Matilda',exact:true}).click();
               const mini = page.getByRole('dialog',{name:'Small chat with Matilda'});
               await mini.getByText('Matilda is replying…').waitFor();
@@ -64,7 +66,13 @@ jobs:
               let request = post();
               await field.press('Enter');
               assert.equal((await request).postDataJSON().text,'Wait, check this first');
-              await app.evaluate(({clipboard,nativeImage},url)=>clipboard.writeImage(nativeImage.createFromDataURL(url)),FACE_DATA_URL);
+              const png = await page.evaluate(() => {
+                const c = document.createElement('canvas'), ctx = c.getContext('2d');
+                ctx.fillStyle = '#168'; ctx.fillRect(0,0,c.width,c.height);
+                ctx.fillStyle = '#fd7'; ctx.fillRect(24,22,80,54);
+                return c.toDataURL();
+              });
+              require('node:child_process').execFileSync('xclip',['-selection','clipboard','-t','image/png','-i'],{input:Buffer.from(png.split(',')[1],'base64'),stdio:['pipe','ignore','ignore']});
               await field.press('Control+v');
               await mini.getByRole('list',{name:'Message attachments'}).waitFor();
               await capture('clipboard');
@@ -73,7 +81,7 @@ jobs:
               assert.equal((await request).postDataJSON().attachments[0].type,'image');
               const picker = page.waitForEvent('filechooser');
               await mini.getByRole('button',{name:'Attach images'}).click();
-              await (await picker).setFiles({name:'portrait.png',mimeType:'image/png',buffer:Buffer.from(FACE_DATA_URL.split(',')[1],'base64')});
+              await (await picker).setFiles({name:'portrait.png',mimeType:'image/png',buffer:Buffer.from(png.split(',')[1],'base64')});
               const remove = mini.getByRole('button',{name:'Remove portrait.png'});
               await remove.waitFor();
               await field.fill('Keep this draft');
