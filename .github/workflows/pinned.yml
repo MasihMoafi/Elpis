@@ -26,10 +26,75 @@ jobs:
           npm ci --no-audit --no-fund --ignore-scripts
           node bridge/build-resources.mts
           mkdir -p ~/.cache
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - run: node --test bridge/love-spot-talk-*.test.mts
+      - run: npm run -s build
+        if: always()
+      - name: Check the desktop window and reply in a private profile
+        if: always()
+        run: |
+          node node_modules/electron/install.js
+          xvfb-run -a node <<'JS'
+          const { fixture } = require('./tests/parity-fixture.cts');
+          const { _electron } = require('playwright-core');
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const fs = require('node:fs');
+          const { FACE_DATA_URL } = require('./bridge/matilda-face.cts');
+          (async () => {
+            const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'mini-'));
+            const shots = process.env.RUNNER_TEMP+'/screens/';
+            fs.mkdirSync(shots);
+            const f = await fixture({ desktop:false, routes: {
+              '/api/love-spot/companion': () => ({pinned:true, face:FACE_DATA_URL, threadId:'chat-a', favorite:null, music:null, reason:''}),
+              '/api/love-spot/talk': () => ({busy:true, entries:[]})
+            } });
+            let app;
+            try {
+              app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox','--ozone-platform=x11',path.resolve('tests/session-windows-electron.cts')], env: {...process.env, XDG_SESSION_TYPE:'x11',WAYLAND_DISPLAY:'',HOME:root,ELPIS_HOME:root,SESSION_WINDOW_PROFILE:path.join(root,'profile'),SESSION_WINDOW_URL:f.page.url()} });
+              const page = await app.firstWindow(); page.setDefaultTimeout(10000);
+              const capture = name => page.screenshot({path:shots+name+'.png'});
+              await page.getByRole('button',{name:'Chat with Matilda',exact:true}).click();
+              const mini = page.getByRole('dialog',{name:'Small chat with Matilda'});
+              await mini.getByText('Matilda is replying…').waitFor();
+              const field = mini.getByRole('textbox');
+              const send = mini.getByRole('button',{name:'Send to Matilda'});
+              const post = () => page.waitForRequest(r=>r.method()==='POST' && r.url().endsWith('/api/love-spot/talk'));
+              await field.fill('Wait, check this first');
+              await capture('text');
+              let request = post();
+              await field.press('Enter');
+              assert.equal((await request).postDataJSON().text,'Wait, check this first');
+              await app.evaluate(({clipboard,nativeImage},url)=>clipboard.writeImage(nativeImage.createFromDataURL(url)),FACE_DATA_URL);
+              await field.press('Control+v');
+              await mini.getByRole('list',{name:'Message attachments'}).waitFor();
+              await capture('clipboard');
+              request = post();
+              await send.click();
+              assert.equal((await request).postDataJSON().attachments[0].type,'image');
+              const picker = page.waitForEvent('filechooser');
+              await mini.getByRole('button',{name:'Attach images'}).click();
+              await (await picker).setFiles({name:'portrait.png',mimeType:'image/png',buffer:Buffer.from(FACE_DATA_URL.split(',')[1],'base64')});
+              const remove = mini.getByRole('button',{name:'Remove portrait.png'});
+              await remove.waitFor();
+              await field.fill('Keep this draft');
+              await page.route('**/api/love-spot/talk',r=>r.request().method()==='POST'?r.fulfill({status:400,json:{error:'Try again'}}):r.continue());
+              await send.click();
+              await mini.getByRole('alert').waitFor();
+              await remove.waitFor();
+              assert.equal(await field.inputValue(),'Keep this draft');
+              await capture('retry');
+              await remove.click();
+              await remove.waitFor({state:'detached'});
+            } finally {await app?.close(); await f.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
         with:
-          name: renderer-unverified
-          path: apps/elpis-desktop/out
-          run-id: 49030865670
-          github-token: ${{ github.token }}
-      - run: node --test --test-name-pattern='pinned images|pinned chat accepts' tests/matilda-pin-pet.test.cts bridge/love-spot-talk-matilda.test.mts
+          name: pinned
+          path: ${{ runner.temp }}/screens
+          retention-days: 2
+      - run: node --test --test-concurrency=1 tests/matilda-pin-pet.test.cts tests/matilda-companion.test.cts
+        if: always()
+      - run: node_modules/.bin/tsc --noEmit -p .
+        if: always()
