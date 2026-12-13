@@ -62,7 +62,7 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
     await page.bringToFront();
     const xid = await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getNativeWindowHandle().readUInt32LE(0));
     execFileSync('xdotool', ['windowfocus', '--sync', String(xid)], { env: { ...process.env, DISPLAY: display } });
-    realKey('ctrl+equal'); const regular = await waitZoom(); await resetZoom();
+    realKey('ctrl+plus'); const regular = await waitZoom(); await resetZoom();
     realKey('ctrl+KP_Add'); assert.equal(await waitZoom(), regular); await resetZoom();
     realKey('KP_Add'); assert.equal(await windowZoom(), 1);
     const initial = await state();

@@ -12,7 +12,7 @@ const { openThreadArgument }: typeof import("./open-thread.cts") = require("./op
 const { createTray, createCloseToTray }: typeof import("./tray.cts") = require("./tray.cts");
 const { startQuickEntry }: typeof import("./quick-entry.cts") = require("./quick-entry.cts");
 const { createScreenshotPopup }: typeof import("./screenshot-popup.cts") = require("./screenshot-popup.cts");
-const { createAppMenu, bindWindowZoom }: typeof import("./app-menu.cts") = require("./app-menu.cts");
+const { createAppMenu }: typeof import("./app-menu.cts") = require("./app-menu.cts");
 const { createAppUpdates, executableLauncher }: typeof import("./app-updates.cts") = require("./app-updates.cts");
 const { configureMainProfile }: typeof import("./main-profile.cts") = require("./main-profile.cts");
 const { createMainBackend }: typeof import("./main-backend.cts") = require("./main-backend.cts");
@@ -114,7 +114,6 @@ if (!app.requestSingleInstanceLock(profile.lockData)) {
     .whenReady()
     .then(async () => {
       // Built once: rebuilding an unchanged menu redraws the Linux menu row (Cloudroom's flicker).
-      app.on("browser-window-created", (_event, window) => bindWindowZoom(window));
       const appMenu = createAppMenu({
         ipcMain,
         windows: () => sessionWindows?.windows ?? [],

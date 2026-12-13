@@ -4,14 +4,13 @@ const path = require('node:path');
 const { app, Menu } = electron;
 process.on('uncaughtException', error => { console.error(error); app.exit(1); });
 process.on('unhandledRejection', error => { console.error(error); app.exit(1); });
-const { createSessionWindows, sessionWindowMenu } = require('../desktop/session-windows.cts');
+const { createSessionWindows } = require('../desktop/session-windows.cts');
 const { createStateStore } = require('../desktop/state.cts');
 const { startQuickEntry } = require('../desktop/quick-entry.cts');
 const { allowHiddenBrowserInput } = require('../desktop/main-profile.cts');
 app.setPath('userData', process.env.SESSION_WINDOW_PROFILE);
 allowHiddenBrowserInput(app.commandLine);
 app.commandLine.appendSwitch('disable-gpu');
-app.on('browser-window-created', (_event, window) => require('../desktop/app-menu.cts').bindWindowZoom(window));
 app.whenReady().then(async () => {
   const store = createStateStore(path.join(app.getPath('userData'), 'workspace.json'));
   await store.set('elpis-preferences-v1', JSON.stringify({ confirmClose: false }));
@@ -21,7 +20,9 @@ app.whenReady().then(async () => {
   const sessionWindows = createSessionWindows({ electron, quickEntry, browserAgentSocket: browserSocket, url: process.env.SESSION_WINDOW_URL, store,
     closeToTray: { hides: () => false, closed: () => {} }, mayClose: () => true, onDark: () => {} });
   Object.assign(global, { sessionWindows });
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'File', submenu: [sessionWindowMenu(() => sessionWindows.open({ newSession: true }))] }]));
+  const appMenu = require('../desktop/app-menu.cts').createAppMenu({ ipcMain: electron.ipcMain, windows: () => sessionWindows.windows,
+    origin: () => new URL(process.env.SESSION_WINDOW_URL).origin, newWindow: () => sessionWindows.open({ newSession: true }), quit: () => app.quit() });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu.template()));
   if (process.argv.includes('--love-spot')) await sessionWindows.openLoveSpot();
   else await sessionWindows.open();
 });

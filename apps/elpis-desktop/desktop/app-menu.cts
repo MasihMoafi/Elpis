@@ -7,17 +7,6 @@ const commands = APP_MENUS.flatMap(group => group.items as readonly unknown[]).f
 );
 const nativeCommands = new Set(commands.filter(item => item.target === "native").map(item => item.id));
 
-/** All app windows use the same zoom increment whether the plus comes from the keyboard or keypad. */
-function bindWindowZoomImpl(window: BrowserWindow) {
-  const contents = window.webContents;
-  contents.on("before-input-event", (event, input) => {
-    if (input.type !== "keyDown" || !(input.control || input.meta) || input.alt) return;
-    if (input.code !== "NumpadAdd" && input.key !== "+" && input.key !== "=") return;
-    event.preventDefault();
-    contents.setZoomFactor(zoomStep(contents.getZoomFactor(), "in")!);
-  });
-}
-
 /** A fixed native command surface; no role, script, path or clipboard data comes from the renderer. */
 function createAppMenuImpl({
   ipcMain,
@@ -66,7 +55,7 @@ function createAppMenuImpl({
     template: () =>
       APP_MENUS.map(group => ({
         label: group.label,
-        submenu: group.items.map(item => {
+        submenu: [...group.items.map(item => {
           if ("separator" in item) return { type: "separator" };
           if ("role" in item) return { label: item.label, role: item.role };
           return {
@@ -82,11 +71,10 @@ function createAppMenuImpl({
               else void execute(item.id, host).catch(report);
             },
           };
-        }),
+        }), ...("View" === group.label ? [{ role: "zoomIn", accelerator: "CommandOrControl+numadd", visible: false, acceleratorWorksWhenHidden: true }] : [])],
       })),
     dispose: () => ipcMain.removeHandler("elpis:menu:command"),
   };
 }
 export declare const createAppMenu: typeof createAppMenuImpl;
-export declare const bindWindowZoom: typeof bindWindowZoomImpl;
-module.exports = { createAppMenu: createAppMenuImpl, bindWindowZoom: bindWindowZoomImpl };
+module.exports = { createAppMenu: createAppMenuImpl };
