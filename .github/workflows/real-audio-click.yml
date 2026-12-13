@@ -47,13 +47,20 @@ jobs:
           pactl set-default-sink quiet
           trap 'audtool shutdown || true; pulseaudio -k || true' EXIT
           printf '[Default Applications]\naudio/vnd.wave=audacious.desktop;\naudio/x-wav=audacious.desktop;\n' > "$HOME/.config/mimeapps.list"
+          export XDG_CONFIG_HOME="$HOME/.config"
           audacious --headless &
           first=$!
           sleep 2
+          audtool plugin-enable mpris2 || true
+          audtool plugin-is-enabled mpris2 || true
           audtool shutdown
           wait "$first"
-          sed -i '/^general .*mpris2.so$/,/^enabled/ s/^enabled 0/enabled 1/' "$HOME/.config/audacious/plugin-registry"
-          grep -A10 'mpris2.so' "$HOME/.config/audacious/plugin-registry"
+          ls -la "$HOME/.config/audacious"
+          registry=$(find "$HOME/.config/audacious" -iname '*registry*' | head -1)
+          if test -n "$registry"; then
+          sed -i '/^general .*mpris2.so$/,/^enabled/ s/^enabled 0/enabled 1/' "$registry"
+          grep -A10 'mpris2.so' "$registry"
+          fi
           /usr/bin/python3 - <<'PY' &
           import dbus, dbus.service, dbus.mainloop.glib, os, wave
           from gi.repository import GLib, Gio
@@ -81,13 +88,14 @@ jobs:
           import assert from 'node:assert/strict';
           import {execFileSync} from 'node:child_process';
           import {pathToFileURL} from 'node:url';
-          import {fixture} from './tests/parity-fixture.cts';
+          import parity from './tests/parity-fixture.cts';
+          const {fixture}=parity;
           import {createMatildaCompanion} from './bridge/matilda-companion.mts';
           const companion=createMatildaCompanion({store:{companion:async()=>({pinned:[],favorite:null}),chat:async()=>null}});
           const paths=['OpenAI-Alloy-demo.wav','another recording #2.wav','missing.wav'].map(x=>process.env.HOME+'/Music/'+x);
           const reply=paths.map((file,i)=>'[sample '+i+']('+pathToFileURL(file).href+')').join(' ');
           let result;
-          const f=await fixture({chat:[['t1','Listen',reply]],routes:{'/api/love-spot/companion':async body=>{
+          const f=await fixture({chat:[['t1','Listen',reply],['t2','Next','Ready.']],routes:{'/api/love-spot/companion':async body=>{
             if(!body) return {pinned:false,music:null,threadId:null};
             try {result=await companion.act(body)} catch(e){result={__http:404,error:e.message}}
             console.log(body,result?.music?.uri,result?.music?.status,result?.error);
