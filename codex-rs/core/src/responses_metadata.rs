@@ -168,6 +168,7 @@ pub(crate) enum CodexResponsesRequestKind {
     Memory,
     /// Elpis: admission-time optimization of fresh tool outputs (session/smart_prune.rs).
     SmartPrune,
+    Retention,
 }
 
 impl CodexResponsesRequestKind {
@@ -177,6 +178,7 @@ impl CodexResponsesRequestKind {
             CodexResponsesRequestKind::Prewarm => ("prewarm", None),
             CodexResponsesRequestKind::Compaction(metadata) => ("compaction", Some(metadata)),
             CodexResponsesRequestKind::Memory => ("memory", None),
+            CodexResponsesRequestKind::Retention => ("retention", None),
             CodexResponsesRequestKind::SmartPrune => ("smart_prune", None), // Elpis
         }
     }

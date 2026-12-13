@@ -34,9 +34,11 @@ An approval makes sense only with its proposal. If the user then says “Termina
 
 [Remote compaction](../codex-rs/core/src/compact_remote_v2.rs) produces an encrypted checkpoint. Elpis separately budgets 64,000 estimated tokens for verbatim history. Current instructions and admitted files are rebuilt separately. Tool results and private reasoning are outside the verbatim selection.
 
-The [selector](../codex-rs/core/src/elpis_retention.rs) keeps all eligible messages if they fit. Under pressure it protects the newest quarter of the budget, extending to a complete exchange where possible. It ranks older exchanges by signs of constraints and decisions, then findings and unfinished work. Newer exchanges win ties. It restores transcript order and marks internal gaps. An oversized recent exchange can still be truncated.
+The [selector](../codex-rs/core/src/elpis_retention.rs) keeps all eligible messages if they fit. Under pressure it protects the newest quarter of the budget, extending to a complete exchange where possible. An oversized recent exchange can still be truncated.
 
-Every compaction reassesses the surviving messages. A later pass cannot recover a discarded passage from the encrypted checkpoint. The original transcript remains the place to verify exact wording. Local ranking uses English word cues, so it can miss implicit decisions and other languages. It makes no additional model request.
+With ChatGPT authentication, [one extra request](../codex-rs/core/src/elpis_retention_model.rs) can rank older exchanges. It uses the compaction model and consumes additional tokens. The model sees bounded text previews with speakers and exchange numbers. It can select a proposal together with an implicit reply in any language. It has no tools and returns only ranges of numbers. Elpis validates the ranges, fits them in priority order, then restores original messages in transcript order and marks internal gaps.
+
+Long previews can omit details in the middle. If ranking is unavailable, times out after 30 seconds or returns invalid ranges, Elpis keeps recent whole exchanges. A valid empty selection keeps just the protected tail. API-key sessions use the fallback without an extra request. Each pass considers only surviving messages. Check the original transcript to recover exact wording lost in a previous pass.
 
 The [local summary path](../codex-rs/core/src/compact.rs) has its own user-text budget. The remote policy above applies to providers using the encrypted checkpoint.
 

@@ -1700,13 +1700,21 @@ async fn remote_mid_turn_compact_v2_sends_turn_state_over_websocket() -> Result<
     Ok(())
 }
 
+#[test_case(true, Some(r#"{"ranges":[{"start":0,"end":2}]}"#); "implicit choice in Persian")]
+#[test_case(false, Some(r#"{"ranges":[{"start":0,"end":99999}]}"#); "invalid model references")]
+#[test_case(false, None; "no extra metered request")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_compact_preserves_a_scoped_decision_across_two_windows() -> Result<()> {
+async fn remote_compact_preserves_a_scoped_decision_across_two_windows(
+    retains_decision: bool,
+    selection_reply: Option<&str>,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    let harness = TestCodexHarness::with_builder(
-        test_codex().with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing()),
-    )
-    .await?;
+    let auth = if selection_reply.is_some() {
+        CodexAuth::create_dummy_chatgpt_auth_for_testing()
+    } else {
+        CodexAuth::from_api_key("dummy")
+    };
+    let harness = TestCodexHarness::with_builder(test_codex().with_auth(auth)).await?;
     let message = |role: &str, text: &str| {
         let part = if role == "assistant" {
             ContentItem::OutputText { text: text.into() }
@@ -1756,9 +1764,11 @@ async fn remote_compact_preserves_a_scoped_decision_across_two_windows() -> Resu
             }}),
             responses::ev_completed(&format!("compact-{cycle}")),
         ])];
-        if cycle == 0 {
+        if cycle == 0
+            && let Some(answer) = selection_reply
+        {
             replies.push(sse(vec![
-                responses::ev_assistant_message("selection", r#"{"ranges":[{"start":0,"end":2}]}"#),
+                responses::ev_assistant_message("selection", answer),
                 responses::ev_completed("selection"),
             ]));
         }
@@ -1766,11 +1776,20 @@ async fn remote_compact_preserves_a_scoped_decision_across_two_windows() -> Resu
         thread.submit(Op::Compact).await?;
         wait_for_turn_complete(&thread).await;
         let requests = mock.requests();
-        if cycle == 0 {
+        if cycle == 0 && selection_reply.is_some() {
             assert_eq!(requests.len(), 2);
             assert!(requests[0].body_contains_text("chatter 0:"));
             let selection = &requests[1];
-            assert!(selection.body_contains_text("دومی."));
+            let preview: Value = serde_json::from_str(&selection.message_input_texts("user")[0])?;
+            assert_eq!(
+                preview["exchanges"][0]["messages"][1]["text"],
+                "نسخهٔ دسکتاپ یا ترمینال؟"
+            );
+            assert_eq!(preview["exchanges"][1]["messages"][0]["text"], "دومی.");
+            assert_eq!(
+                preview["exchanges"][2]["messages"][0]["text"],
+                "اولی بماند برای بعد."
+            );
             assert!(selection.body_contains_text("Check the keyboard shortcut."));
             assert!(!selection.body_contains_text("checkpoint-0"));
             assert!(selection.inputs_of_type("compaction_trigger").is_empty());
@@ -1797,7 +1816,15 @@ async fn remote_compact_preserves_a_scoped_decision_across_two_windows() -> Resu
             }]))
             .await?;
         wait_for_turn_complete(&thread).await;
-        let body = follow.single_request().body_json().to_string();
+        let body = serde_json::to_string(&follow.single_request().input())?;
+        assert!(!body.contains("chatter 0:"));
+        assert!(!body.contains("recent_start"));
+        assert!(body.contains("Check the keyboard shortcut."));
+        if !retains_decision {
+            assert!(!body.contains("دومی."));
+            assert!(body.contains("chatter 69:"));
+            continue;
+        }
         let mut rest = body.as_str();
         for excerpt in [
             "نسخهٔ دسکتاپ یا ترمینال؟",
@@ -1813,8 +1840,6 @@ async fn remote_compact_preserves_a_scoped_decision_across_two_windows() -> Resu
                 .with_context(|| format!("missing {excerpt} in cycle {cycle}"))?
                 .1;
         }
-        assert!(!body.contains("chatter 0:"));
-        assert!(!body.contains("ranges\""));
         assert_eq!(body.matches("omitted during compaction").count(), 1);
     }
     thread.shutdown_and_wait().await?;
