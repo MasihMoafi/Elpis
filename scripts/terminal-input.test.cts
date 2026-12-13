@@ -122,7 +122,7 @@ async function startAppServer(env: NodeJS.ProcessEnv) {
           QUEUE_STEER_FIXTURE_ROOT: root, QUEUE_STEER_FIXTURE_AUTO_FINISH: queueClaudeDelivery ? '0' : '1' } : {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
-    : spawn(binary, ['app-server', '--listen', reference ? 'unix://' : 'ws://127.0.0.1:0'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    : spawn(pickerTrial && process.env.PICKER_ENGINE ? process.env.PICKER_ENGINE : binary, ['app-server', '--listen', reference ? 'unix://' : 'ws://127.0.0.1:0'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   appServer = child;
   appServerExit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
   child.on('error', error => { appServerError = error; });
@@ -283,6 +283,7 @@ async function stopAppServer() {
     let shown = await screenWhen(s => s.includes('Loading models') || s.includes('Picker fixture model'), 'first-visit');
     if (baselinePicker) {
       assert(shown.includes('Loading models') && !shown.includes('Picker fixture model'), shown);
+      await pause(120); captureFrame('waiting');
       await pause(2000);
       assert(!capture().includes('Picker fixture model'), 'old picker unexpectedly became usable without a reply');
       assert(releaseCatalog); releaseCatalog(); holdCatalog = false;

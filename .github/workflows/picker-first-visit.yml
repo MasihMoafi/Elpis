@@ -49,6 +49,18 @@ jobs:
           chmod +x elpis bwrap codex-code-mode-host
           mkdir -p codex-resources
           cp bwrap codex-resources/
+      - name: Keep the installed shared engine for both clients
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 49074212773 -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/engine"
+          cd "$RUNNER_TEMP/engine"
+          test "$(cat runtime-source.txt)" = a7fb2fa4acd01d31e3b71acddd2534a88c76b293
+          sha256sum -c runtime-SHA256SUMS
+          chmod +x elpis bwrap codex-code-mode-host
+          mkdir -p codex-resources
+          cp bwrap codex-resources/
+          echo "PICKER_ENGINE=$RUNNER_TEMP/engine/elpis" >> "$GITHUB_ENV"
       - name: Click the visible rows with the catalog reply held back
         env:
           MODE: ${{ matrix.mode }}
