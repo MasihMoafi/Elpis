@@ -58,6 +58,12 @@ jobs:
           path: ${{ runner.temp }}/engine
           run-id: ${{ steps.inputs.outputs.engine }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/selected
+          run-id: 49103774822
+          github-token: ${{ github.token }}
       - name: Exercise install guards, package and launch on the worker
         working-directory: product/apps/elpis-desktop
         env:
@@ -75,7 +81,8 @@ jobs:
           npm ci --prefix ../../tools/elpis-claude --omit=dev --ignore-scripts --no-audit --no-fund
           engine="$RUNNER_TEMP/engine"
           (cd "$engine" && sha256sum -c elpis-*.sha256)
-          install -Dm755 "$engine/elpis-linux-x86_64" "$engine/package/bin/codex"
+          echo "5855929c7e086064adabd15a53a712585e85a4e622e07e42c38480cd2b29c828  $RUNNER_TEMP/selected/codex" | sha256sum -c -
+          install -Dm755 "$RUNNER_TEMP/selected/codex" "$engine/package/bin/codex"
           install -Dm755 "$engine/elpis-code-mode-host-linux-x86_64" "$engine/package/bin/codex-code-mode-host"
           install -Dm755 "$engine/elpis-bwrap-linux-x86_64" "$engine/package/codex-resources/bwrap"
           mkdir "$engine/tools"
