@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 00891c13655c82d6f26176b1cb5ef6363c74a474
+          ref: d312fd4409a86a9116057e2ecd872c71893f7e98
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: {node-version: '24'}
@@ -29,6 +29,8 @@ jobs:
           for action in --provider-case=switch --provider-case=reject --documents; do
             EFFORT_FRAMES="$RUNNER_TEMP/screens/$action" xvfb-run -a node scripts/terminal-input.test.cts "$terminal" "$action" || failed=1
           done
+          EFFORT_FRAMES="$RUNNER_TEMP/screens/resume" xvfb-run -a node scripts/terminal-input.test.cts "$terminal" --fullscreen --effort-case=menu --resume-astra || failed=1
+          node scripts/terminal-input.test.cts "$terminal" --effort-case=inline --upgrade-astra || failed=1
           exit "$failed"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
