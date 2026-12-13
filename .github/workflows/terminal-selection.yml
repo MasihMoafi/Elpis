@@ -1,0 +1,78 @@
+name: Terminal selection
+on:
+  push:
+    branches: [verify/terminal-effort-and-ledger]
+permissions: {contents: read, actions: read}
+jobs:
+  terminal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CODEX_SKIP_BWRAP_BUILD: '1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
+      CARGO_PROFILE_RELEASE_DEBUG: 'none'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, fetch-depth: 5}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            codex-rs/target
+          key: elpis-040-build-Linux-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: elpis-040-build-Linux-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: {node-version: '24'}
+      - name: Build just the interactive launcher
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config tmux xvfb xauth xterm xdotool imagemagick fonts-dejavu-core
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          cd codex-rs
+          cargo build --release --locked -p codex-cli --bin codex
+      - name: Test against the installed engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          gh run download 49082978479 -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/engine"
+          (cd "$RUNNER_TEMP/engine"
+           test "$(cat runtime-source.txt)" = 56d27527dace23066106dfd714aa95a52e6ee3d1
+           sha256sum -c runtime-SHA256SUMS
+           chmod +x elpis bwrap codex-code-mode-host
+           mkdir -p codex-resources
+           cp bwrap codex-resources/)
+          export PROBE_ENGINE="$RUNNER_TEMP/engine/elpis"
+          terminal="$PWD/codex-rs/target/release/codex"
+          for action in menu session inline shortcut; do
+            node scripts/terminal-input.test.cts "$terminal" --fullscreen --effort-case="$action"
+          done
+          mkdir -p "$RUNNER_TEMP/verified"
+          cp "$terminal" "$RUNNER_TEMP/verified/"
+          cd "$RUNNER_TEMP/verified"
+          sha256sum codex > SHA256SUMS
+          echo "$GITHUB_SHA" > source
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-terminal
+          path: ${{ runner.temp }}/verified
+      - if: failure()
+        run: |
+          for f in /tmp/elpis-terminal-input-*/*.txt; do
+            if test -f "$f"; then echo "$f"; tail -35 "$f"; fi
+          done
+      - if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            codex-rs/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
