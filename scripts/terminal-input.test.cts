@@ -275,14 +275,14 @@ async function stopAppServer() {
         thread_id:fixtureThread,chat_title:'Pointer sample',timestamp:'2026-01-02T03:04:05Z',turn_id:'t1',turn_number:1,
         model:'fixture',reasoning_effort:'low',status:'unchanged',input:JSON.stringify({items:[candidate]})}));
       type('/smart-prune log'); await pause(250); key('Enter');
-      const list = await screenWhen(s=>s.includes('Pointer sample'), 'prune-list');
-      clickText(list, 'Pointer sample');
+      const list = await screenWhen(s=>s.includes('Turn 1'), 'prune-list');
+      clickText(list, 'Turn 1');
       const report = await screenWhen(s=>s.includes('Close [esc]') && s.includes('Open HTML'), 'prune-open');
       clickText(report, 'Close [esc]');
-      const back = await screenWhen(s=>s.includes('Pointer sample') && !s.includes('Close [esc]'), 'prune-click-close');
-      clickText(back, 'Pointer sample');
+      const back = await screenWhen(s=>s.includes('Turn 1') && !s.includes('Close [esc]'), 'prune-click-close');
+      clickText(back, 'Turn 1');
       await screenWhen(s=>s.includes('Close [esc]'), 'prune-reopen'); key('Escape');
-      await screenWhen(s=>s.includes('Pointer sample') && !s.includes('Close [esc]'), 'prune-escape');
+      await screenWhen(s=>s.includes('Turn 1') && !s.includes('Close [esc]'), 'prune-escape');
       key('Escape');
       type('draft after report');
       await screenWhen(s=>s.includes('draft after report') && !s.includes('Smart Prune log'), 'prune-composer');
