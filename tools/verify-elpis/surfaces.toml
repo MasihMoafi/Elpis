@@ -20,10 +20,10 @@ kind = "cargo"
 mode = "test"
 argv = ["test", "-p", "codex-tui", "--lib", "--locked", "context_usage"]
 
-[commands.tui-launcher]
+[commands.cli-launcher]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-tui", "--bin", "elpis", "--locked"]
+argv = ["test", "-p", "codex-cli", "--bin", "codex", "--locked"]
 
 [commands.tui-branding]
 kind = "cargo"
@@ -40,35 +40,35 @@ kind = "cargo"
 mode = "test"
 argv = ["test", "-p", "codex-tui", "--lib", "--locked", "model_catalog_"]
 
-[commands.tui-model-reasoning-openai]
+[commands.tui-effort]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-tui", "--lib", "--locked", "model_reasoning_selection_for_openai"]
+argv = ["test", "-p", "codex-tui", "--lib", "--locked", "elpis_effort::"]
 
 [commands.tui-provider-model-selection]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-tui", "--lib", "--locked", "provider_model_selection"]
+argv = ["test", "-p", "codex-tui", "--lib", "--locked", "elpis_provider_picker::"]
 
-[commands.tui-ollama-atomic-selection]
+[commands.tui-session-model-selection]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-tui", "--lib", "--locked", "ollama_model_selection_emits_one_atomic_selection"]
+argv = ["test", "-p", "codex-tui", "--lib", "--locked", "session_model_selection_tests::"]
 
 [commands.tui-thread-setting-model-reasoning]
 kind = "cargo"
 mode = "test"
 argv = ["test", "-p", "codex-tui", "--lib", "--locked", "thread_setting_update_params_sync_model_and_default_reasoning"]
 
-[commands.tui-enabled-skills]
+[commands.tui-skill-menu]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-tui", "--lib", "enabled_skills_render_before_available_candidates_with_origins", "--locked"]
+argv = ["test", "-p", "codex-tui", "--lib", "skills_menu_default_mentions_shortcut_snapshot", "--locked"]
 
-[commands.features-automatic-pruning]
+[commands.tui-smart-prune]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-features", "--lib", "--locked", "automatic_context_pruning_is_experimental_and_opt_in"]
+argv = ["test", "-p", "codex-tui", "--lib", "--locked", "elpis_smart_prune::"]
 
 [commands.core-context-cleaner]
 kind = "cargo"
@@ -83,12 +83,12 @@ argv = ["test", "-p", "codex-core", "--lib", "--locked", "elpis_context"]
 [commands.core-context-prune]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-core", "--test", "all", "--locked", "suite::context_prune::"]
+argv = ["test", "-p", "codex-core", "--lib", "--locked", "smart_prune::tests::"]
 
-[commands.core-skills-default-enable]
+[commands.skills-selection]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-core-skills", "--lib", "default_disabled_skills_require_one_explicit_enable", "--locked"]
+argv = ["test", "-p", "codex-skills", "--lib", "selection::tests::", "--locked"]
 
 [commands.core-dev-rule-roots]
 kind = "cargo"
@@ -100,11 +100,6 @@ kind = "cargo"
 mode = "test"
 argv = ["test", "-p", "codex-tui", "--lib", "context_ledger", "--locked"]
 
-[commands.tui-manual-memory]
-kind = "cargo"
-mode = "test"
-argv = ["test", "-p", "codex-tui", "--lib", "--locked", "manual_memory_"]
-
 [commands.app-server-list-models]
 kind = "cargo"
 mode = "test"
@@ -113,17 +108,17 @@ argv = ["test", "-p", "codex-app-server", "--test", "all", "--locked", "list_mod
 [commands.backend-turn-usage]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-backend-client", "--test", "turn_usage", "--locked"]
+argv = ["test", "-p", "codex-backend-client", "--lib", "--locked", "thread_usage"]
 
 [commands.otel-turn-cost]
 kind = "cargo"
 mode = "test"
 argv = ["test", "-p", "codex-otel", "--test", "tests", "--locked", "turn_cost"]
 
-[commands.otel-turn-profile]
+[commands.otel-timing]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-otel", "--test", "tests", "--locked", "turn_profile"]
+argv = ["test", "-p", "codex-otel", "--test", "tests", "--locked", "suite::timing::"]
 
 [commands.core-turn-timing]
 kind = "cargo"
@@ -155,15 +150,15 @@ kind = "cargo"
 mode = "test"
 argv = ["test", "-p", "codex-tui", "--lib", "--locked", "work_graph"]
 
-[commands.app-server-memory-recall]
+[commands.app-server-memory-read]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-app-server", "--test", "all", "--locked", "memory_recall"]
+argv = ["test", "-p", "codex-app-server", "--test", "all", "--locked", "memory_read"]
 
 [commands.core-memory-dir-bounds]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-core", "--lib", "--locked", "memory_dir_is_readable_without_creating_or_widening_writes"]
+argv = ["test", "-p", "codex-core", "--lib", "--locked", "memory_tool_makes_memories_root_readable_without_creating_or_widening_writes"]
 
 [commands.core-memory-permission-profile]
 kind = "cargo"
@@ -175,10 +170,10 @@ kind = "cargo"
 mode = "test"
 argv = ["test", "-p", "codex-model-provider-info", "--lib", "--locked"]
 
-[commands.core-chat-completions]
+[commands.gateway-chat]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-core", "--lib", "--locked", "chat_completions"]
+argv = ["test", "-p", "codex-elpis-gateway", "--lib", "--locked", "chat::tests::"]
 
 [commands.nightly-tui-elpis-context]
 kind = "cargo"
@@ -190,10 +185,10 @@ kind = "cargo"
 mode = "check"
 argv = ["test", "-p", "codex-tui", "--lib", "--locked", "--no-run"]
 
-[commands.nightly-welcome-animation]
+[commands.nightly-welcome-mark]
 kind = "cargo"
 mode = "test"
-argv = ["test", "-p", "codex-tui", "--lib", "--locked", "onboarding::welcome::tests::welcome_renders_animation_on_first_draw", "--", "--exact"]
+argv = ["test", "-p", "codex-tui", "--lib", "--locked", "onboarding::welcome::tests::welcome_draws_elpis_mark_in_the_reserved_stage", "--", "--exact"]
 
 [[surfaces]]
 name = "docs"
@@ -203,26 +198,26 @@ commands = ["diff-check"]
 name = "tui"
 commands = [
     "fmt-check",
-    "tui-launcher",
+    "cli-launcher",
     "tui-branding",
     "tui-slash-command",
     "tui-model-catalog",
-    "tui-model-reasoning-openai",
+    "tui-effort",
     "tui-provider-model-selection",
-    "tui-ollama-atomic-selection",
+    "tui-session-model-selection",
     "tui-thread-setting-model-reasoning",
-    "tui-enabled-skills",
+    "tui-skill-menu",
 ]
 
 [[surfaces]]
 name = "context-compaction"
 commands = [
     "fmt-check",
-    "features-automatic-pruning",
+    "tui-smart-prune",
     "core-context-cleaner",
     "core-elpis-context",
     "core-context-prune",
-    "core-skills-default-enable",
+    "skills-selection",
     "core-dev-rule-roots",
     "tui-context-ledger",
 ]
@@ -237,7 +232,7 @@ commands = [
     "fmt-check",
     "backend-turn-usage",
     "otel-turn-cost",
-    "otel-turn-profile",
+    "otel-timing",
     "core-turn-timing",
     "app-server-turn-cost",
 ]
@@ -257,10 +252,9 @@ name = "memory"
 commands = [
     "fmt-check",
     "core-elpis-context",
-    "app-server-memory-recall",
+    "app-server-memory-read",
     "core-memory-dir-bounds",
     "core-memory-permission-profile",
-    "tui-manual-memory",
     "tui-context-ledger",
     "tui-context-usage",
 ]
@@ -272,48 +266,47 @@ commands = [
     "fmt-check",
     "workspace-check",
     "tui-context-usage",
-    "tui-launcher",
+    "cli-launcher",
     "tui-branding",
     "tui-slash-command",
     "tui-model-catalog",
-    "tui-model-reasoning-openai",
+    "tui-effort",
     "tui-provider-model-selection",
-    "tui-ollama-atomic-selection",
+    "tui-session-model-selection",
     "tui-thread-setting-model-reasoning",
-    "tui-enabled-skills",
-    "features-automatic-pruning",
+    "tui-skill-menu",
+    "tui-smart-prune",
     "core-context-cleaner",
     "core-elpis-context",
     "core-context-prune",
-    "core-skills-default-enable",
+    "skills-selection",
     "core-dev-rule-roots",
     "tui-context-ledger",
-    "tui-manual-memory",
     "app-server-list-models",
     "backend-turn-usage",
     "otel-turn-cost",
-    "otel-turn-profile",
+    "otel-timing",
     "core-turn-timing",
     "app-server-turn-cost",
     "state-work-graph",
     "core-work-graph",
     "core-work-graph-integration",
     "tui-work-graph",
-    "app-server-memory-recall",
+    "app-server-memory-read",
     "core-memory-dir-bounds",
     "core-memory-permission-profile",
     "provider-info",
-    "core-chat-completions",
+    "gateway-chat",
 ]
 
 [[surfaces]]
 name = "nightly-release"
 commands = [
-    "app-server-memory-recall",
+    "app-server-memory-read",
     "nightly-tui-elpis-context",
     "core-elpis-context",
     "nightly-tui-compile",
-    "nightly-welcome-animation",
+    "nightly-welcome-mark",
 ]
 
 # First match owns the path. Keep safety and cross-cutting exceptions before
@@ -335,14 +328,6 @@ glob = ".github/workflows/**"
 surfaces = ["full"]
 
 [[path_rules]]
-glob = "Cargo.toml"
-surfaces = ["full"]
-
-[[path_rules]]
-glob = "Cargo.lock"
-surfaces = ["full"]
-
-[[path_rules]]
 glob = "codex-rs/**/Cargo.toml"
 surfaces = ["full"]
 
@@ -351,15 +336,11 @@ glob = "codex-rs/Cargo.lock"
 surfaces = ["full"]
 
 [[path_rules]]
-glob = ".cargo/**"
-surfaces = ["full"]
-
-[[path_rules]]
 glob = "codex-rs/.cargo/**"
 surfaces = ["full"]
 
 [[path_rules]]
-glob = "scripts/install-elpis*"
+glob = "scripts/install-engine.sh"
 surfaces = ["full"]
 
 [[path_rules]]
@@ -415,7 +396,7 @@ glob = "codex-rs/app-server/src/extensions.rs"
 surfaces = ["memory", "app-server"]
 
 [[path_rules]]
-glob = "codex-rs/app-server/tests/suite/v2/memory_recall.rs"
+glob = "codex-rs/app-server/tests/suite/v2/memory_read.rs"
 surfaces = ["memory"]
 
 [[path_rules]]
@@ -427,7 +408,7 @@ glob = "codex-rs/tui/src/chatwidget/context_ledger.rs"
 surfaces = ["memory", "context-compaction"]
 
 [[path_rules]]
-glob = "codex-rs/tui/src/chatwidget/tests/context_ledger.rs"
+glob = "codex-rs/tui/src/chatwidget/tests/elpis_context_ledger.rs"
 surfaces = ["memory", "context-compaction"]
 
 [[path_rules]]
@@ -463,7 +444,7 @@ glob = "codex-rs/tui/src/app/tests.rs"
 surfaces = ["memory", "tui"]
 
 [[path_rules]]
-glob = "codex-rs/tui/src/app/tests/manual_memory.rs"
+glob = "codex-rs/tui/src/app/elpis_ledger.rs"
 surfaces = ["memory", "tui"]
 
 [[path_rules]]
@@ -547,7 +528,7 @@ glob = "codex-rs/features/**"
 surfaces = ["context-compaction"]
 
 [[path_rules]]
-glob = "codex-rs/core-skills/**"
+glob = "codex-rs/skills/**"
 surfaces = ["context-compaction"]
 
 [[path_rules]]
@@ -559,7 +540,7 @@ glob = "codex-rs/core/src/*compact*"
 surfaces = ["context-compaction"]
 
 [[path_rules]]
-glob = "codex-rs/core/src/tasks/prune.rs"
+glob = "codex-rs/core/src/smart_prune*"
 surfaces = ["context-compaction"]
 
 [[path_rules]]
@@ -567,7 +548,7 @@ glob = "codex-rs/core/src/tasks/compact.rs"
 surfaces = ["context-compaction"]
 
 [[path_rules]]
-glob = "codex-rs/core/src/session/context_prune*"
+glob = "codex-rs/core/src/session/smart_prune*"
 surfaces = ["context-compaction"]
 
 [[path_rules]]
@@ -628,10 +609,6 @@ surfaces = ["tui"]
 
 [[path_rules]]
 glob = "docs/**"
-surfaces = ["docs"]
-
-[[path_rules]]
-glob = "README.md"
 surfaces = ["docs"]
 
 [[path_rules]]

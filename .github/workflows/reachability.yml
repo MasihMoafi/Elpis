@@ -21,50 +21,12 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
-      - name: Trace named exports against resolved imports
-        run: |
-          node --input-type=module <<'JS'
-          import ts from 'typescript'
-          import {execSync} from 'node:child_process'
-          import {readFileSync} from 'node:fs'
-          import {join,dirname,normalize} from 'node:path'
-          const files=execSync("git ls-files . ../../tools/elpis-claude",{encoding:"utf8"}).split('\n').filter(f=>/\.[mc]?tsx?$/.test(f))
-          const sources=files.map(f=>ts.createSourceFile(f,readFileSync(f,"utf8"),ts.ScriptTarget.Latest,true))
-          const names=new Map()
-          for (const sf of sources) for (const word of sf.text.match(/[a-zA-Z_$][\w$]*/g)||[]) {
-            if(!names.has(word)) names.set(word,new Set())
-            names.get(word).add(sf.fileName)
-          }
-          const modules=new Map(files.map(f=>[f.replace(/\.[mc]?tsx?$/,''),f]))
-          const used = new Map, all=new Set()
-          for (const sf of sources) for (const s of sf.statements){
-            if (!s.moduleSpecifier) continue
-            const m=s.moduleSpecifier.text
-            if(!m.startsWith(".")&&!m.startsWith("@/")) continue
-            const base=(m.startsWith("@/")?m.slice(2):join(dirname(sf.fileName),m)).replace(/\.[mc]?[jt]sx?$/,"")
-            const target=modules.get(base)||modules.get(base+"/index")
-            if(!target) continue
-            const list=s.importClause?.namedBindings||s.exportClause
-            if(!list?.elements){all.add(target);continue}
-            if(!used.has(target))used.set(target,new Set())
-            for(const e of list.elements)used.get(target).add((e.propertyName??e.name).text)
-          }
-          for(const sf of sources){
-            const f=sf.fileName
-            if(!used.has(f)||all.has(f)||/\.test\.|\/tests?\/|fixtures|\.generated/.test(f))continue
-            for(const s of sf.statements) if(s.modifiers?.some(t=>t.kind===ts.SyntaxKind.ExportKeyword)&&!s.modifiers?.some(t=>t.kind===ts.SyntaxKind.DefaultKeyword)){
-              for(const d of s.declarationList?.declarations||[s])if(d.name?.text&&!used.get(f).has(d.name.text)){
-                const key=d.name.text
-                const count=sf.text.split(key).length-1
-                if(names.get(key)?.size===1)console.log('LOCAL',f,key,count)
-              }
-            }
-          }
-          JS
+      - name: Clean test home
+        run: HOME="$(mktemp -d)" node --test tests/temp-root.test.mts
       - name: Focused checks
         if: always()
         run: |
-          node --test --test-timeout=90000 --test-reporter=tap desktop/package.test.mts desktop/{state-survive,editors,browser,browser-annotations}.test.cts bridge/{schedule,matilda-companion,chat-worktree,love-agents,provider-models-connection}.test.mts bridge/router/{infra/environment,app/setup,app/views-ticket,app/views-names,policy-settings,executor/service}.test.mts tests/chat-worktree.test.mts ../../tools/elpis-claude/test/workflow-runner.test.mts
+          HOME="$(mktemp -d)" node --test --test-timeout=90000 --test-reporter=tap desktop/package.test.mts desktop/{state-survive,editors,browser,browser-annotations}.test.cts bridge/{schedule,matilda-companion,chat-worktree,love-agents,provider-models-connection}.test.mts bridge/router/{infra/environment,app/setup,app/views-ticket,app/views-names,policy-settings,executor/service}.test.mts tests/chat-worktree.test.mts ../../tools/elpis-claude/test/workflow-runner.test.mts
       - name: Check legacy drawings in Chrome
         if: always()
         run: |

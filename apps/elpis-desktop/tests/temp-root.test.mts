@@ -7,7 +7,6 @@ import { createTestTempDir, removeTestTempDir } from './temp-root.cts';
 
 test('cleanup removes its own mkdtemp roots in both allowed locations', t => {
   for (const base of [os.tmpdir(), path.join(os.homedir(), '.cache/elpis-tests')]) {
-    fs.mkdirSync(base, { recursive: true });
     const root = createTestTempDir(path.join(base, 'cleanup-owned-'));
     t.after(() => removeTestTempDir(root));
     fs.mkdirSync(path.join(root, 'nested'));
