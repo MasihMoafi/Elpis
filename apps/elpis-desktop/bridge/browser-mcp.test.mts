@@ -200,7 +200,13 @@ test("existing chats exchange attributed mail through the desktop without starti
   t.after(async () => { await endpoint.close(); await fs.rm(home, { recursive: true, force: true }); });
   const a = "12345678-0000-7000-8000-0123456789ab", b = "12345678-0000-7000-8000-0123456789ac";
   let subagents = false, archived = false;
+  const wake: string[][] = [];
   endpoint.setMail(sessionMail({
+    requestInboxReply: async (to, from, id) => {
+      wake.push([to, from, id]);
+      if (wake.length === 3) throw Error("Lost receipt");
+      return wake.length === 1 ? "reply-turn" : null;
+    },
     contextSwitches: async () => ({ subagents }),
     readThreadMetadata: async id => ({ id, archived }),
   }, home));
@@ -227,6 +233,17 @@ test("existing chats exchange attributed mail through the desktop without starti
   assert.equal(inboxNotice(home, b), "");
   const message = (await messagePage(home)).messages[0];
   assert.deepEqual([message?.from, message?.to, message?.text, message?.opened], [a, b, note.text, true]);
+  assert.deepEqual(wake, []);
+  await assert.rejects(post({ ...note, delivery: "force" }), /delivery/);
+  const request = async () => await post({ ...note, delivery: "request_reply" }) as { id: string; startedTurn: boolean | null; turnId?: string };
+  const sent = await request();
+  assert.deepEqual(wake, [[b, a, sent.id]]);
+  assert.equal(sent.turnId, "reply-turn");
+  assert.equal(sent.startedTurn, true);
+  assert.equal((await request()).startedTurn, false);
+  assert.equal((await request()).startedTurn, null);
+  assert.equal((await messagePage(home)).messages.length, 4, "a lost start receipt never duplicates the note");
   subagents = false;
+  await assert.rejects(request(), /off/);
   await assert.rejects(read(b), /off/);
 });

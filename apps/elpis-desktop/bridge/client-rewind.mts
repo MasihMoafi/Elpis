@@ -276,8 +276,9 @@ export async function impl_rewind(this: DesktopClient, clientState: ClientState,
 }
 
 /** Both new turns and follow-ups need the setting that was saved at send time. */
-export async function delegationContext(client: DesktopClient, state: ClientState, recipient: string) {
+export async function delegationContext(client: DesktopClient, state: ClientState, recipient: string, source?: "inbox") {
   const { config } = await internal_rpc(client, state, "config/read", { includeLayers: false });
+  if (source === "inbox" && config?.features?.multi_agent === false) throw new BridgeError("Subagents are off.", 409);
   const policy = config?.features?.multi_agent === false ? SUBAGENT_POLICY.disabled :
     [SUBAGENT_POLICY.enabled, inboxNotice(state.profileHome, recipient)].filter(Boolean).join(" ");
   return {
@@ -290,11 +291,8 @@ export async function internal_startTurn(
   clientState: ClientState,
   thread: { id: string; cwd?: string | undefined; model?: unknown },
   params: Record<string, unknown> & { model?: unknown; additionalContext?: Record<string, unknown> | undefined },
+  source?: "inbox",
 ) {
-  params = {
-    ...params,
-    additionalContext: { ...params.additionalContext, ...(await delegationContext(this, clientState, thread.id)) },
-  };
   // Snapshot before turn/start can execute tools. Non-Git or oversized folders still support conversation rewind.
   const pending = `pending-${randomUUID()}`;
   let snapshot = false;
@@ -304,7 +302,10 @@ export async function internal_startTurn(
   } catch {
     /* Preview reports unavailable. */
   }
-  const result = await internal_rpc(this, clientState, "turn/start", params);
+  const additionalContext = await delegationContext(this, clientState, thread.id, source);
+  const result = await internal_rpc(this, clientState, "turn/start", {
+    ...params, additionalContext: { ...params.additionalContext, ...additionalContext },
+  });
   const model = typeof params.model === "string" && params.model.trim() ? params.model : thread.model;
   if (result.turn?.id && typeof model === "string" && model.trim())
     clientState.liveTurnModels.set(`${thread.id}:${result.turn.id}`, model);

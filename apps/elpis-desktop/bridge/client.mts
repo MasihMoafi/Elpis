@@ -468,6 +468,9 @@ export class DesktopClient extends EventEmitter {
   async resume(id?: unknown, body?: unknown) {
     return clientRewind.impl_resume.call(this, this.#state, id, body);
   }
+  async requestInboxReply(to: string, from: string, item: string) {
+    return clientTurns.impl_requestInboxReply.call(this, this.#state, to, from, item);
+  }
   async send(id?: unknown, body?: unknown) {
     return clientTurns.impl_send.call(this, this.#state, id, body);
   }

@@ -5,8 +5,10 @@ import path from "node:path";
 import { object, text, threadId } from "./validate.mts";
 import type { Exchange } from "./roadmap-messages.mts";
 
-// Local inboxes do not create or steer a turn. Chat content never becomes a user or application instruction.
+// Delivery and asking an idle recipient to read a note have distinct receipts.
+// Never interpolate mail text into a turn or an application instruction.
 type Directory = {
+  requestInboxReply(to: string, from: string, item: string): Promise<string | null>;
   contextSwitches(): Promise<{ subagents: boolean }>;
   readThreadMetadata(id: string): Promise<{ id: string; archived?: boolean }>;
 };
@@ -58,7 +60,9 @@ export function sessionMail(client: Directory, home: string) {
       });
     }
     if (name !== "session_message") throw Error("Unknown message operation.");
-    const args = object(raw, ["to", "text"]) as Record<string, unknown>;
+    const args = object(raw, ["to", "text", "delivery"]) as Record<string, unknown>;
+    const delivery = args.delivery === undefined ? "inbox" : args.delivery;
+    if (delivery !== "inbox" && delivery !== "request_reply") throw Error("Invalid delivery mode.");
     const to = threadId(args.to);
     const message = text(args.text, "agent message", 4000);
     if (from === to) throw Error("Choose another chat.");
@@ -67,6 +71,15 @@ export function sessionMail(client: Directory, home: string) {
     if (!(await client.contextSwitches()).subagents) throw Error("Subagents are off.");
     const id = randomUUID();
     access(home, db => db.prepare("INSERT INTO mail VALUES(?,?,?,?,?,NULL)").run(id, from, to, Date.now(), message));
-    return { id, from, to, status: "inbox", startedTurn: false };
+    const receipt = { id, from, to, status: "inbox" };
+    if (delivery === "inbox") return { ...receipt, startedTurn: false };
+    try {
+      const turnId = await client.requestInboxReply(to, from, id);
+      return turnId ? { ...receipt, startedTurn: true, turnId } :
+        { ...receipt, startedTurn: false, reason: "Recipient unavailable for an idle reply. The note remains in the inbox." };
+    } catch {
+      // The note is durable, but a timeout can leave the turn outcome unknown. Never retry a send here.
+      return { ...receipt, startedTurn: null, reason: "Reply start unconfirmed. Check the recipient before retrying." };
+    }
   };
 }

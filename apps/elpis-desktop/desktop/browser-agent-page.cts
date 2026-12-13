@@ -77,8 +77,9 @@ const toolsImpl = [
   tool(
     "session_message",
     "Send a direct note to an existing Elpis chat by ID from sessions_list when the user requests coordination. " +
-      "Requires Subagents. Records the sender on the board. Does not start or interrupt any turn.",
-    { to: string, text: string },
+      "Use request_reply only when authorized to run that chat. It starts an idle recipient through the desktop with current permissions. " +
+      "Use inbox for replies and ordinary notes. Never interrupts or starts new chats. Requires Subagents.",
+    { to: string, text: string, delivery: { type: "string", enum: ["inbox", "request_reply"] } },
     ["to", "text"],
   ),
   tool(

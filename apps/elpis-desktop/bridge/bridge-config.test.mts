@@ -195,6 +195,29 @@ test("conversation pages keep a full page of chats when recent agent runs outnum
   }
 });
 
+test("inbox replies refresh a previously disabled chat without steering or forking it", async () => {
+  const { client, socket, threads, configRead } = fixture();
+  try {
+    await client.initialize();
+    await client.resume(ROOT, {});
+    const from = randomUUID(), item = randomUUID();
+    configRead.config.features.multi_agent = false;
+    await assert.rejects(client.requestInboxReply(ROOT, from, item), /Subagents are off/);
+    configRead.config.features.multi_agent = true;
+    assert.equal(await client.requestInboxReply(ROOT, from, item), "new-turn");
+    const params = required(required(socket.sent.findLast(row => row.method === "turn/start")).params);
+    assert.equal(params.elpisPermissionSource, "automatic");
+    assert.match(required(params.additionalContext?.["elpis.subagents"]).value, /Subagents are enabled/);
+    assert.ok(params.input?.[0]?.text?.includes(from));
+    assert.ok(params.input?.[0]?.text?.includes(item));
+    assert.equal(await client.requestInboxReply(ROOT, from, randomUUID()), null);
+    required(threads.get(ROOT)).status = { type: "idle" };
+    configRead.config.features.multi_agent = false;
+    await assert.rejects(client.requestInboxReply(ROOT, from, randomUUID()), /Subagents are off/);
+    assert.deepEqual(socket.sent.filter(row => ["turn/start", "turn/steer", "thread/fork"].includes(row.method ?? "")).map(row => row.method), ["turn/start"]);
+  } finally { client.close(); }
+});
+
 test("follow-ups refresh Subagents in both directions without restarting the active turn", async () => {
   const { client, socket, configRead } = fixture();
   try {
