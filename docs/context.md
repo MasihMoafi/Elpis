@@ -26,6 +26,20 @@ The chat says “Compacting the context” while compaction is running, and “C
 
 Compaction and pruning can lose detail. Check consequential claims against the transcript and artifacts; do not treat pruned tokens as total cost savings. See [evaluation evidence](evals/RESULTS.md).
 
+### What survives compaction
+
+**Importance decides what survives. Chronology decides how it's presented.**
+
+An approval makes sense only with its proposal. If the user then says “Terminal only,” dropping that correction broadens the apparent scope. Keep the three messages together, in their original words and with their original speakers.
+
+[Remote compaction](../codex-rs/core/src/compact_remote_v2.rs) produces an encrypted checkpoint. Elpis separately budgets 64,000 estimated tokens for verbatim history. Current instructions and admitted files are rebuilt separately. Tool results and private reasoning are outside the verbatim selection.
+
+The [selector](../codex-rs/core/src/elpis_retention.rs) keeps all eligible messages if they fit. Under pressure it protects the newest quarter of the budget, extending to a complete exchange where possible. It ranks older exchanges by signs of constraints and decisions, then findings and unfinished work. Newer exchanges win ties. It restores transcript order and marks internal gaps. An oversized recent exchange can still be truncated.
+
+Every compaction reassesses the surviving messages. A later pass cannot recover a discarded passage from the encrypted checkpoint. The original transcript remains the place to verify exact wording. Local ranking uses English word cues, so it can miss implicit decisions and other languages. It makes no additional model request.
+
+The [local summary path](../codex-rs/core/src/compact.rs) has its own user-text budget. The remote policy above applies to providers using the encrypted checkpoint.
+
 ## 3. Memory and checkpoints
 
 [Sessions](sessions.md#3-portable-checkpoint-layout) owns the generated `GOAL.md` and `ES.md` layout, per-thread isolation, legacy fallback, handoff and deterministic checkpoint writes. For continuity admission, `GOAL.md` is capped at 6,000 trimmed characters; `ES.md` and `MEMORY.md` are each capped at 8,000. [Limits](../codex-rs/core/src/elpis_context.rs).

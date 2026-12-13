@@ -159,7 +159,9 @@ Settings: unavailable (items only)
     </environment_context>
 04:message/user:
     Plan the release.
-05:compaction:encrypted=true; chars=31; hash=8255caf138edede8
+05:message/assistant:
+    The release plan has three steps.
+06:compaction:encrypted=true; chars=31; hash=8255caf138edede8
 
 ## Window 3 (after request 3: input diverged at item 00)
 Settings: same as window 1
@@ -248,6 +250,8 @@ Settings: same as window 1
     </environment_context>
 06:message/user:
     Plan the release.
-07:compaction:encrypted=true; chars=31; hash=8255caf138edede8
-08:message/user:
+07:message/assistant:
+    The release plan has three steps.
+08:compaction:encrypted=true; chars=31; hash=8255caf138edede8
+09:message/user:
     Continue with the first step.

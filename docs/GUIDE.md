@@ -1,57 +1,116 @@
 # Elpis Technical Guide
 
-This guide holds the architecture of Elpis and the contracts its parts keep. The [README](../readme.md) introduces the product; [ES.md](../ES.md) holds the current state and acceptance, and [REQUESTS.md](../REQUESTS.md) the open requests. A behaviour is accepted through the user-visible checks of its feature.
+A user approves a proposal, narrows its scope, then switches models halfway through the work. What can the next model do? Which decision still applies? Where can the user see what actually changed?
 
-## Requirements
+Those questions define the architecture. Elpis controls what goes into each request, which actions may run and what evidence survives. A model can propose a plan or summarize a result. The application must still enforce the user's permissions and preserve the record behind that result.
 
-These are the confirmed product requirements. Implementation state belongs in [ES.md](../ES.md). Requirements per feature: [terminal](TUI_SPEC.md) and [desktop](../apps/elpis-desktop/SPEC.md).
+## Runtime Architecture
 
-### Confirmed Requirements
+Follow one request through the system.
 
-**R1. Provider-neutral Elpis environment** — Elpis owns the interface (terminal and desktop), provider/runtime selection, context projection, durable memory, provider-neutral continuity, behavioral policy, permissions bridge, and evidence. A selected runtime may own its low-level model loop and native tools. Authentication must never silently transfer Elpis-owned state or product identity to that runtime.
+| Step | Responsibility | Where to look |
+| --- | --- | --- |
+| 1. Receive | The desktop bridge or terminal sends a request for a particular thread. The interface shows the selected runtime, provider and model. | [Desktop bridge](../apps/elpis-desktop/bridge/server-threads.mts) · [Terminal](../codex-rs/tui/src/chatwidget.rs) |
+| 2. Assemble | The session combines active history with the instructions, files and memory admitted for this workspace. | [Admission](../codex-rs/core/src/elpis_admission.rs) · [History](../codex-rs/core/src/context_manager/history.rs) |
+| 3. Run | The chosen runtime runs the model loop. A provider adapter translates the request when the provider uses a different protocol. | [Turn loop](../codex-rs/core/src/session/turn.rs) · [Provider routes](providers.md#1-routes) |
+| 4. Authorize | Before a tool runs, the runtime applies the current permission policy and any limits imposed by the execution environment. | [Permission baseline](#permission-baseline) · [Security](SECURITY.md) |
+| 5. Record | The session records events and checkpoints. The interface uses those records to show commands, changes, failures and verification. | [Session](../codex-rs/core/src/session/mod.rs) · [Replay](../codex-rs/core/src/session/rollout_reconstruction.rs) |
 
-**R2. Visible and controlled agency** — Commands and file changes follow explicit permission and sandbox policies. The interface preserves changed paths, diffs, command status, failures, and verification evidence.
+A tool result can start another pass through the loop. A user can change permissions during that loop. Checking only at the start of the turn would let later actions run under stale permissions.
 
-**R3. Context lifecycle** — [Context reference](context.md).
+## Session Semantics
 
-**R4. Continuity** — [Session reference](sessions.md).
+Three records answer different questions.
 
-**R5. Memory** and **R6. Creator and project rules** — [Memory and checkpoints](context.md#3-memory-and-checkpoints).
+| Question | Record | What changes it |
+| --- | --- | --- |
+| What happened? | The session transcript, command results and workspace artifacts | New actions and observations |
+| What can the model see now? | The active request | Admission changes, new messages and compaction |
+| What should travel to a fresh thread? | The admitted goal, checkpoint and durable memory | Explicit edits and configured saving rules |
 
-**R8. Expensive capabilities are plugged in, not built in** — Workspace semantic search comes from an MCP server the user registers. Voice capture and transcription belong to an external program such as [WhisperType](https://github.com/MasihMoafi/WhisperType), which may offer a transcription tool through MCP. Never add a machine-learning dependency to this repository for those capabilities.
+A provider thread identifier helps resume a conversation on that provider. A [portable checkpoint](sessions.md#3-portable-checkpoint-layout) lets another runtime continue without that identifier. [Exact resume and lean continuation](sessions.md#1-two-continuation-modes) have different costs and preserve different evidence.
 
-**R11. Explicit Claude provider and subscription paths** — Preserve two paths: the native Anthropic API, and the Claude subscription ACP bridge the user selects, [`tools/elpis-claude/acp-bridge.mts`](../tools/elpis-claude/acp-bridge.mts). Authentication and provider selection stay explicit. Separately, `elpis claude` starts Claude Code through a loopback Smart Prune proxy. [`claude-accounts.mts`](../tools/elpis-claude/claude-accounts.mts) switches accounts.
+### A decision across compaction
 
-**R12. Deterministic multi-agent orchestration** — [Work-graph contract](WORK_GRAPHS.md).
+An assistant proposes changing both clients. The user says “Approved,” then adds “Terminal only.” The first reply means little without the proposal. Dropping the correction makes the approval look broader than it was.
+
+The [retention policy](context.md#what-survives-compaction) governs which original passages accompany the summary. Elpis rebuilds the active request from those passages, the summary and current context. An old permission mentioned in that history cannot authorize a tool call. For a disputed result, follow the evidence back to the transcript or artifact.
 
 ### State Layout
 
-The runtime home and its override: [README](../readme.md#how-it-works). Checkpoint layout: [session reference](sessions.md#3-portable-checkpoint-layout). Provider transcripts and workspace artifacts stay sources of evidence.
+[Runtime home](../readme.md#how-it-works) · [Memory and checkpoints](context.md#3-memory-and-checkpoints) · [Context Ledger](context.md#4-context-ledger-and-admission)
+
+### Deferred Decisions
+
+Whether Elpis should ever switch automatically from exact resume to lean continuation remains open. Today the user chooses the mode.
+
+## Providers
+
+Runtime selection determines who runs the loop. Provider selection determines where inference runs. Authentication identifies the account that can use that route. Changing one must leave the other choices visible and preserve the workspace's continuity records.
+
+See [provider routes and limitations](providers.md) for native connections, the local translation gateway and subscription bridges.
+
+### Authentication Boundary
+
+Checking an account through the app server must leave threads, turns and tools idle. The [status check](../scripts/codex-auth-status-smoke.sh) exercises that boundary. Compatible OpenAI routes may share the contained login and refresh implementation. Keep bearer tokens out of interface events, logs and secondary credential stores.
+
+### Permission Baseline
+
+| Mode | Allowed without a prompt | Requires approval |
+| --- | --- | --- |
+| Read Only | Read workspace files | Edits or internet access |
+| Default | Read and edit workspace files and run commands within the workspace | Internet access or work outside the workspace |
+| Full Access | Commands, filesystem access and internet access | No Elpis approval prompts |
+
+A confirmed permission change governs later tool dispatches in the active turn. Switching Claude or Gemini (Antigravity) out of Full Access stops the active turn, so its provider process cannot keep bypass permissions. The next message uses the selected mode. For attached environments, the restrictions of the environment's owner stay authoritative.
+
+## UI Identity
+
+The terminal and desktop expose the same working agreement. Users need to see the active model, workspace, admitted context and permission mode where they direct the work. The interface should link a reported result to the action that produced it.
+
+## Requirements
+
+### Confirmed Requirements
+
+The identifiers below connect the architecture to the [terminal](TUI_SPEC.md) and [desktop](../apps/elpis-desktop/SPEC.md) contracts. [Current acceptance](../ES.md) and [open requests](../REQUESTS.md) are tracked separately.
+
+| Requirement | Contract |
+| --- | --- |
+| R1 | [Runtime ownership](#runtime-architecture) and [provider choice](#providers) |
+| R2 | [Permission enforcement](#permission-baseline) and [visible evidence](#acceptance) |
+| R3 | [Context admission](context.md#1-admission-requirements) and [what survives compaction](context.md#what-survives-compaction) |
+| R4 | [Session continuity](sessions.md) |
+| R5 and R6 | [Memory, creator rules and project instructions](context.md#3-memory-and-checkpoints) |
+| R8 | Workspace semantic search uses a user-registered Model Context Protocol server. Dictation uses an external tool. Keep their machine learning dependencies outside Elpis. See [desktop dictation](../apps/elpis-desktop/README.md). |
+| R11 | Keep native Anthropic access and the [Claude subscription bridge](../tools/elpis-claude/acp-bridge.mts) separately selectable. The standalone `elpis claude` proxy has its own [account switcher](../tools/elpis-claude/claude-accounts.mts). |
+| R12 | [Work graph scheduling and verification](WORK_GRAPHS.md) |
 
 ### Product Scope Decisions
 
-- UI changes keep Codex-quality content, rendering and interactions, unless a change of behaviour is explicitly approved.
-- Dictation: [desktop README](../apps/elpis-desktop/README.md).
-- Add no slash command unless Masih explicitly selects it.
+Preserve shared Codex terminal behavior and interaction quality. Document approved departures. New slash commands require an explicit product decision.
+
+### Acceptance
+
+Follow one task through a compaction or provider change. Can the user identify which runtime acted, which instructions survived, what changed and where to inspect the verification? Repeat with a revoked permission and a failed command. The interface must distinguish a proposal, an attempted action and a verified result.
 
 ## Source Map
 
-Treat upstream behaviour as evidence: read its committed source, not memory. An upstream capability becomes an Elpis feature only when it fits Elpis's contracts and passes its Elpis acceptance check.
+Check upstream behavior against its committed source. An upstream capability becomes an Elpis feature only when it fits Elpis's contracts and passes its Elpis acceptance check.
 
 ### Codex: Execution and Interface Reference
 
-Source: [openai/codex](https://github.com/openai/codex). Key areas: app-server and protocol (`codex-rs/app-server`, `codex-rs/app-server-protocol`), Rust TUI (`codex-rs/tui`), core runtime (`codex-rs/core`).
+The source is [openai/codex](https://github.com/openai/codex). The contained tree includes the app server, protocol, terminal and core runtime.
 
 Codex is the contained foundation for thread/turn semantics, streaming, file changes, commands, approvals, sandboxing, sessions, and TUI ergonomics. At runtime, Elpis never loads code from the donor clone and never requires it.
 
-The foundation strategy is **vendor and carry**:
+Keep the upstream boundary easy to audit.
 
 - Pin an unmodified upstream Codex release.
 - Carry Elpis as copied Elpis-owned modules and crates, plus a few small, marked seams in upstream files.
 - Switch unwanted upstream surfaces off by configuration, proven by a network-capture eval, instead of deleting them.
 - Absorb a new release by rebasing the Elpis commits onto a new vendor commit.
 
-Providers that do not speak Responses reach Codex through an Elpis-owned local Responses gateway.
+See [provider routes](providers.md#1-routes) for protocol translation.
 
 ### Codex Import Provenance
 
@@ -79,59 +138,9 @@ Preserve these seams and their tests when changing the foundation. Paths are rel
 
 Action rendering, permissions, and mouse selection and copy (terminal-native selection, copy-faithful raw scrollback) each own their files in the table above. Keep their colocated tests and snapshots. `chatwidget.rs` and `chatwidget/protocol.rs` are shared seams, not areas for general cleanup.
 
-### Permission Baseline
-
-- **Read Only:** may read workspace files; edits or internet require approval.
-- **Default:** may read/edit within the workspace and run commands; internet or work outside the workspace requires approval.
-- **Full Access:** no approval prompts; filesystem and internet restrictions are off.
-
-A confirmed permission change governs later tool dispatches in the active turn. Switching Claude or Gemini (Antigravity) out of Full Access stops the active turn, so its provider process cannot keep bypass permissions. The next message uses the selected mode. For attached environments, the restrictions of the environment's owner stay authoritative.
-
-## Runtime Architecture
-
-```text
-User
-  -> Elpis TUI (presentation, selection, approvals, context visibility)
-  -> Elpis control layer (runtime choice, context, memory, session mirror, policy)
-       -> selected agent runtime
-            -> Codex app-server/native runtime
-            -> Elpis provider-neutral direct model path
-            -> other explicitly supported runtimes
-  -> Workspace + durable Elpis state ($ELPIS_HOME)
-```
-
-The `elpis` executable is built from the contained `codex-rs/` foundation. When Codex is selected, it may own the low-level model loop, native tools, native thread, and native compaction; Elpis keeps everything R1 lists. The active model, the provider and the owner of the runtime must be visible.
-
-## Authentication Boundary
-
-Authentication alone must never select a runtime.
-
-- Status-only Codex authentication uses the app-server account RPCs. It must not start threads, turns, commands, approvals or tools. `scripts/codex-auth-status-smoke.sh` checks this without starting a model turn and without printing account or token data.
-- An Elpis-owned direct OpenAI path may reuse the contained Codex login component for compatible credentials and refresh. Bearer tokens must never be rendered, logged, returned to the TUI, or stored in a second Elpis credential store.
-- A path dependency on the donor clone is never a finished runtime boundary.
-
-## Providers
-
-Provider changes must not discard Elpis-owned state. Routes, credentials, BYOK setup, wire-protocol translation, compatibility aliases, limitations, and smoke tests: [providers.md](providers.md).
-
-## Session Semantics
-
-Elpis keeps its own provider-neutral continuity state, even when a provider offers thread IDs. Resume, fork, rollback, compaction and provider changes therefore have Elpis semantics. Provider thread IDs are adapter state, not project truth. Exact resume and lean continuation, including `GOAL.md` and `ES.md`: [sessions.md](sessions.md).
-
-## UI Identity
-
-Elpis-specific controls keep context, memory, provider, and permission state legible.
-
-### Acceptance
-
-A user watches one task cross a compaction or a provider change. Afterwards the user can explain which runtime performed each turn; which goal, context and memories survived; what expired; what changed and was verified; and where the exact evidence can be inspected.
-
 ## Engineering Rules
 
-- Keep upstream protocol handling version-aware; derive exact schemas from the contained/upstream version when message shapes matter.
-- Do not call a temporary directory a sandbox; state the actual isolation boundary.
-- Cover protocol and context changes with focused tests of user-visible behaviour.
-- Record implemented behaviour separately from intended behaviour.
+Derive protocol shapes from the contained version. Name the actual isolation mechanism when describing a sandbox. Cover each change with focused behavior checks and distinguish implemented behavior from design proposals.
 
 ## Verification
 
