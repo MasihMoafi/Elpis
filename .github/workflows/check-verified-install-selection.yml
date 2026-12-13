@@ -37,6 +37,8 @@ jobs:
           id=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/49079720150/artifacts --jq '.artifacts[]|select(.name=="launched-desktop-linux-x64")|.id')
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/package.zip"
           gh run download 49074212773 --name elpis-linux-x86_64 --dir "$RUNNER_TEMP/engine"
+          npm ci --prefix product/apps/elpis-desktop --ignore-scripts --no-fund --no-audit
+          ln -s "$PWD/product/apps/elpis-desktop/node_modules" apps/elpis-desktop/node_modules
           (cd product/apps/elpis-desktop && bash scripts/fetch-retained.sh)
       - name: Only matching bytes switch the launcher; no local window is opened
         env:
