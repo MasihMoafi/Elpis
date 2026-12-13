@@ -144,7 +144,7 @@ jobs:
           cargo test --profile dev-small --locked -p codex-core --lib -- compact_remote_v2:: compact::tests:: remote_compaction_v2_retains
           cargo test --profile dev-small --locked -p codex-core --test all -- compact_remote:: remote_slash_compact_preserves_context_across_windows astra_kickoff_with_skills_plugins_and_remote_compaction
       - name: Exercise automatic compaction through the app server
-        if: inputs.verification == 'compaction'
+        if: "!cancelled() && inputs.verification == 'compaction'"
         working-directory: codex-rs
         env:
           CARGO_BUILD_JOBS: '4'
