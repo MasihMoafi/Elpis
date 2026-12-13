@@ -1,0 +1,20 @@
+name: RAG installation
+on:
+  push:
+    paths:
+      - scripts/install.sh
+      - scripts/install-engine.sh
+      - apps/elpis-desktop/scripts/install-desktop.mts
+      - tests/install/rag.sh
+      - .github/workflows/rag-install.yml
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash tests/install/rag.sh
