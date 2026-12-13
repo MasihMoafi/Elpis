@@ -1,7 +1,7 @@
-name: High concurrency terminal footprint
+name: Resumed conversation footprint
 on:
   push:
-    branches: [check/terminal-thread-footprint]
+    branches: [check/terminal-resumed-footprint]
 permissions:
   contents: read
   actions: read
@@ -50,14 +50,14 @@ jobs:
         env:
           MODE: ${{ matrix.mode }}
         run: |
-          for flags in default bounded bounded default; do
+          for flags in default bounded; do
             args=()
             if test "$flags" = bounded; then args+=(--two-arenas); fi
-            node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --history-footprint --tool-history "${args[@]}"
+            node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --history-footprint "${args[@]}"
           done
       - name: Last screen on failure
         if: failure()
         run: |
-          for f in /tmp/elpis-terminal-input-*/reply-*.txt; do
+          for f in /tmp/elpis-terminal-input-*/{same-saved-thread,paused-history,jumped-to-last-prompt,editable-with-history}.txt; do
             if test -f "$f"; then tail -42 "$f"; fi
           done

@@ -256,7 +256,7 @@ async function stopAppServer() {
   }, 'startup');
   if (historyTrial) {
     tmux('resize-window', '-t', 'test', '-x', '120', '-y', '42');
-    const pane = Number(tmux('display-message', '-p', '-t', 'test', '#{pane_pid}').trim());
+    let pane = Number(tmux('display-message', '-p', '-t', 'test', '#{pane_pid}').trim());
     function measure(label: string) {
       const byPid = (pid: number) => {
         const data = fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
@@ -281,21 +281,36 @@ async function stopAppServer() {
       fs.writeFileSync(path.join(cwd,'sample.txt'),Array.from({length:8000},(_,i)=>
         String(i).padStart(6,'0')+' '+('sample-output '.repeat(9))).join('\n'));
     }
-    for(let i=0;i<5;i++){
-      const tag='END_SAMPLE_'+i;
-      const body=Array.from({length:350},(_,j)=>'Line '+j+' of section '+i+': an ordinary sentence with a **highlight** and `symbol`.').join('\n')+'\n\n'+tag;
+    const turns = 80;
+    for(let i=0;i<turns;i++){
+      const tag='END_SAMPLE_'+i+'_.';
+      const body=Array.from({length:70},(_,j)=>'Line '+j+' of section '+i+': an ordinary sentence with a **highlight** and `symbol`.').join('\n')+'\n\n'+tag;
       if(toolHistory) provider.actions.push(call('sample_'+i,'exec_command',{cmd:'cat sample.txt',max_output_tokens:2000}));
       provider.actions.push(message(body));
-      type('Show sample '+i); await pause(150); key('Enter');
+      type('Show sample '+i+' please'); await pause(150); key('Enter');
       await screenWhen(x=>x.includes(tag) && !x.includes('esc to interrupt'),'reply-'+i);
     }
     measure('long-conversation');
-    key('PageUp'); await pause(300);
-    key('Escape'); await pause(300);
+    const savedThread=threadSettings()[0];assert(savedThread);
+    tmux('kill-session','-t','test');
+    const shell=command(cwd)+' resume '+quote(savedThread.id);
+    tmux('new-session','-d','-s','test','-x','120','-y','42',shell);
+    pane=Number(tmux('display-message','-p','-t','test','#{pane_pid}').trim());
+    await screenWhen(x=>{if(x.includes('Hooks need review'))key('Escape');return x.includes('END_SAMPLE_79_.');},'same-saved-thread');
+    await pause(500); measure('resumed');
+    // Scroll up across a turn boundary, then activate the displayed explicit prompt target.
+    for(let i=0;i<7;i++){key('PageUp');await pause(70);}
+    const reading=await screenWhen(x=>x.includes('My last message'),'paused-history');
+    const rows=reading.split('\n'), y=rows.findIndex(x=>x.includes('My last message'));
+    const x=rows[y]!.indexOf('My last message')+2;
+    type(`\x1b[<0;${x};${y+1}M\x1b[<0;${x};${y+1}m`);
+    const landed=await screenWhen(x=>x.includes('Show sample 79 please'),'jumped-to-last-prompt');
+    assert(!landed.includes('END_SAMPLE_79_.'),'jump should show the prompt, not the end of the long reply');
+    key('Escape');await pause(300);
     type('unsent note'); await screenWhen(x=>x.includes('unsent note'),'editable-with-history');
     await pause(1000); measure('back-to-draft');
-    assert.equal(provider.requests.length,toolHistory?10:5);
-    pass('remote footprint across an empty chat, 1750 lines of replies, scrolling and returning to a draft');
+    assert.equal(provider.requests.length,turns);
+    pass('80 live turns, resume exact saved thread, mouse jumps to last user prompt, return to draft');
     return;
   }
   if (pickerTrial) {
