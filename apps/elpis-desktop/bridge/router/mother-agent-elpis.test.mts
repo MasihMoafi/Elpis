@@ -31,6 +31,34 @@ test("clear refreshes a stale catalog and preserves the exact saved choice", asy
   }
 });
 
+test("clear replaces a retired router choice only when the previous chat and main setting agree", async () => {
+  const h = fixture({ distinctChats: true }), mother = h.create();
+  try {
+    await h.client.initialize();
+    await mother.save({ version: mother.snapshot().version, enabled: true });
+    const dispatch = { provider: "openai", model: "retired", reasoningEffort: "medium" };
+    const worker = roles("saved").worker;
+    await mother.save({ version: mother.snapshot().version, roles: { dispatch, worker } });
+    const read = h.client.readThreadMetadata.bind(h.client);
+    let model = "chosen-background", modelProvider = "openai";
+    h.client.readThreadMetadata = async id => ({ ...await read(id), model, modelProvider });
+    await assert.rejects(mother.clearChat(CHAT), /retired is unavailable/);
+    model = "chosen-main";
+    modelProvider = "another-provider";
+    await assert.rejects(mother.clearChat(CHAT), /retired is unavailable/);
+    assert.deepEqual(mother.snapshot().roles, { dispatch, worker });
+    assert.equal(h.calls.filter(c => c.method === "thread/start").length, 1);
+    modelProvider = "openai";
+    const result = await mother.clearChat(CHAT);
+    assert.equal(result.thread.previousElpisChatId, CHAT);
+    assert.equal(h.calls.findLast(c => c.method === "thread/start")?.params.model, "chosen-main");
+    await mother.start();
+    assert.deepEqual(mother.snapshot().roles, { dispatch: { ...dispatch, model }, worker });
+  } finally {
+    await mother.close(); h.client.close(); rmSync(h.home, { recursive: true, force: true });
+  }
+});
+
 test("clear opens a new router chat and keeps the original transcript accessible", async () => {
   const h = fixture({ distinctChats: true }), mother = h.create();
   try {

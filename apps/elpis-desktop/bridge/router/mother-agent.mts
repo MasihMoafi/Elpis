@@ -341,7 +341,7 @@ export class MotherAgent {
       return this.snapshot();
     });
   }
-  private async reconcile(): Promise<void> {
+  private async reconcile(previousChat?: string): Promise<void> {
     let config = this.file.read();
     if (this.closed || !config.enabled || !this.options.client.connected) return;
     const { client, home } = this.options,
@@ -377,24 +377,34 @@ export class MotherAgent {
     }
     await this.stop();
     this.roles = roles;
+    let recovered: RoleModel | undefined;
     if (!config.threadId) {
       if (config.creating)
         throw new Error(
           "Elpis chat creation was interrupted. Bind the existing chat in router/mother.json before enabling it again.",
         );
-      const { model, provider } = this.roles.dispatch;
+      const { provider } = roles.dispatch;
+      const model = roles.dispatch.model;
       const native = provider === "openai";
       const listed = await client.models();
       // The window can outlive a catalog change. Refresh a missing native choice before
       // marking creation in progress. Never replace a saved model with the first listed model.
       if (native && !listed.data.some(entry => entry.model === model)) {
         const fresh = await client.models({ refresh: true });
-        if (!fresh.data.some(entry => entry.model === model))
-          throw new BridgeError(`The Elpis model ${model} is unavailable. Choose a model in Configuration.`, 409);
+        if (!fresh.data.some(entry => entry.model === model)) {
+          // A retired router model can outlive a migration of the actual chat. Only carry
+          // forward its working choice if the current account and main setting agree.
+          const prior = previousChat && await client.readThreadMetadata(previousChat);
+          if (!prior || prior.archived || prior.modelProvider !== provider || fallback.provider !== provider ||
+              !inherited.model || prior.model !== inherited.model || !fresh.data.some(entry => entry.model === prior.model))
+            throw new BridgeError(`The Elpis model ${model} is unavailable. Choose a model in Configuration.`, 409);
+          recovered = { ...roles.dispatch, model: inherited.model };
+          this.roles = { ...roles, dispatch: recovered };
+        }
       }
       this.file.write({ ...config, creating: true });
       const created = await client.createThread({
-        model,
+        model: this.roles.dispatch.model,
         ...(native && !settings.providers.some(p => p.id === "openai") &&
         !settings.managed.modelProvider && !inherited.provider ? {} : { provider }),
       });
@@ -431,10 +441,12 @@ export class MotherAgent {
         },
       });
       const current = app.store.settings();
-      if (!current.eval.model || !current.executor.model)
+      if (recovered && JSON.stringify(current.eval.model) !== JSON.stringify(saved.eval.model))
+        throw new BridgeError("Elpis settings changed while clearing the chat. Try again.", 409);
+      if (recovered || !current.eval.model || !current.executor.model)
         app.store.saveSettings({
           ...current,
-          eval: { ...current.eval, model: current.eval.model ?? this.roles.dispatch },
+          eval: { ...current.eval, model: recovered ?? current.eval.model ?? this.roles.dispatch },
           executor: { ...current.executor, model: current.executor.model ?? this.roles.worker },
         });
       if (config.roles.dispatch || config.roles.worker)
@@ -500,7 +512,7 @@ export class MotherAgent {
         try {
           await client.renameThread(id, { name: "Elpis history · " + new Date().toISOString() });
           this.file.write({ ...previous, threadId: null, creating: false });
-          await this.reconcile();
+          await this.reconcile(id);
           const next = this.file.read().threadId;
           if (!next || next === id || !this.active) throw new BridgeError("Elpis could not open a fresh chat.", 503);
           this.passive().store.set(KV.elpisChat.previous(next), id);
