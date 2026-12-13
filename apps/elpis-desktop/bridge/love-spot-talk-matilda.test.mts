@@ -434,3 +434,32 @@ test("a pinned follow-up during board startup joins the turn as soon as it start
   await Promise.all([first, followUp]);
   assert.deepEqual(joined, ["turn-1"]);
 });
+
+test("calling a deleted Matilda chat replaces it once and keeps the selected persona and model", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "gone");
+  await f.store.matildaSettings({ replies: true, model: "luna", provider: "openai" });
+  const read = f.client.readThread;
+  f.client.readThread = async id => {
+    if (id === "gone") throw new Error("thread not loaded: gone");
+    return read(id);
+  };
+  assert.equal(await f.talk.callTarget("gone", "Keep it brief"), "chat");
+  assert.equal(await f.store.chat(), "chat");
+  assert.equal(await f.talk.callTarget("chat", "Keep it brief"), "chat");
+  assert.equal(f.created.length, 1);
+  assert.equal(f.created[0]?.model, "luna");
+  assert.match(f.created[0]!.instructions, /Keep it brief/);
+  assert.equal(f.sent.length, 0);
+});
+
+test("a failed lookup or an old window cannot replace a working chat", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "chat");
+  assert.equal(await f.talk.callTarget("chat", "Hello"), "chat");
+  f.client.readThread = async () => { throw new Error("Connection lost"); };
+  await assert.rejects(f.talk.callTarget("chat", "Hello"), /Connection lost/);
+  await assert.rejects(f.talk.callTarget("old", "Hello"), /changed/);
+  assert.equal(await f.store.chat(), "chat");
+  assert.equal(f.created.length, 0);
+});

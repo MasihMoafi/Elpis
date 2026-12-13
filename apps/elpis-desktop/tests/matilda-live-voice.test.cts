@@ -196,6 +196,13 @@ test('Call Matilda beside her face starts her Love Spot call from any page; Hang
     await callButton.waitFor();
     { const end = Date.now() + 5000; while (!stops.includes(love) && Date.now() < end) await page.waitForTimeout(50); }
     assert.ok(stops.includes(love), 'Hang up ends her call');
+
+    // The saved link survives deletion while the window is open.
+    f.chats[0]!.id = chatId(99);
+    await callButton.click();
+    { const end = Date.now() + 10000; while (starts.length < 2 && Date.now() < end) await page.waitForTimeout(100); }
+    assert.deepEqual(starts, [love, chatId(1)], 'the second call reaches the replacement, never the missing chat');
+    await face.getByRole('button', { name: 'End voice chat with Matilda' }).click();
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
