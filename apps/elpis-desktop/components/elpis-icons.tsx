@@ -130,7 +130,7 @@ export const MicIcon = icon(
 export function PlusIcon({ size = 16, ...props }: IconProps) {
   return (
     <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor"
-      strokeWidth="1.5" strokeLinecap="round" aria-hidden="true" focusable="false" {...props} data-elpis-add="">
+      strokeLinecap="round" aria-hidden="true" focusable="false" {...props} data-elpis-add="">
       <path d="M8 2.25v11.5M2.25 8h11.5" />
     </svg>
   );
