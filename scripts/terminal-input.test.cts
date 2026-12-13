@@ -27,6 +27,10 @@ const queueCodeModeDelivery = process.argv.includes('--queue-code-mode-delivery'
 const queueEmptyEnter = process.argv.includes('--queue-empty-enter');
 const nativeCodeMode = queueCodeModeDelivery || queueEmptyEnter;
 const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaudeDelivery;
+const pickerTrial = process.argv.includes('--known-picker');
+const baselinePicker = process.argv.includes('--expect-loading');
+let holdCatalog = false;
+let releaseCatalog: (() => void) | undefined;
 const delayedRecall = process.argv.includes('--queue-delayed-recall');
 const useBridge = process.argv.includes('--bridge') || queueClaude;
 const useLauncher = process.argv.includes('--launcher');
@@ -193,7 +197,7 @@ async function stopAppServer() {
   const isolatedEnv = { ...process.env, HOME: userHome, CODEX_HOME: home, ELPIS_HOME: home, CODEX_AUTH_HOME: home,
     ELPIS_SHARED_BRIDGE: '', ELPIS_BRIDGE_SOCKET: '', TERM: 'xterm-256color' };
   let remote = useLauncher ? null : await startAppServer(isolatedEnv);
-  if (delayedRecall) {
+  if (delayedRecall || pickerTrial) {
     assert.ok(typeof remote === 'string' && remote.startsWith('ws://'), 'Delayed recall requires the private websocket fixture');
     const WebSocket: SocketApi = require('../tools/elpis-claude/node_modules/ws');
     const upstreamAddress = remote;
@@ -206,17 +210,31 @@ async function stopAppServer() {
       const upstream = new WebSocket(upstreamAddress);
       const queued: string[] = [];
       const recallIds = new Set<number | string>();
+      const modelIds = new Set<number | string>();
       upstream.on('open', () => { for (const data of queued) upstream.send(data); });
       downstream.on('message', (raw: { toString(): string }) => {
         const data = raw.toString();
         const message: RecallReply = JSON.parse(data);
         if (message.method === 'turn/steer' || message.method === 'turn/start') proxiedSubmissions++;
+        if (pickerTrial && message.method === 'model/list') modelIds.add(message.id);
         if (message.method === 'turn/steer/cancel') recallIds.add(message.id);
         if (upstream.readyState === WebSocket.OPEN) upstream.send(data); else queued.push(data);
       });
       upstream.on('message', (raw: { toString(): string }) => {
         const data = raw.toString();
         const message: RecallReply = JSON.parse(data);
+        if (modelIds.delete(message.id)) {
+          const wire = JSON.parse(data);
+          const native = wire.result?.data?.[0];
+          assert(native, 'real engine supplied a model for the isolated fixture');
+          wire.result.data.push({ ...native, id: 'claude/fixture', model: 'claude/fixture',
+            displayName: 'Picker fixture model', hidden: false, isDefault: false,
+            supportedReasoningEfforts: [{reasoningEffort:'low', description:'Low'}, {reasoningEffort:'high',description:'High'}],
+            defaultReasoningEffort: 'low' });
+          const reply = () => { if (downstream.readyState === WebSocket.OPEN) downstream.send(JSON.stringify(wire)); };
+          if (holdCatalog) releaseCatalog = reply; else reply();
+          return;
+        }
         if (recallIds.delete(message.id) && !delayedRecallReply) {
           delayedRecallReply = message;
           releaseRecallReply = () => downstream.send(data);
@@ -227,12 +245,49 @@ async function stopAppServer() {
     });
   }
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), '--no-alt-screen', '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
+  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(pickerTrial ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
   tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, queueClaude ? 'claude/haiku' : undefined));
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
+  if (pickerTrial) {
+    tmux('resize-window', '-t', 'test', '-x', '120', '-y', '42');
+    const clickText = (screen: string, label: string) => {
+      const rows = screen.split('\n');
+      const y = rows.findIndex(row => row.includes(label)); assert(y >= 0, label);
+      const x = rows[y]!.indexOf(label) + 2;
+      type(`\x1b[<0;${x};${y+1}M\x1b[<0;${x};${y+1}m`);
+    };
+    type('/model'); await pause(250); key('Enter');
+    const providers = await screenWhen(s => s.includes('Choose a provider') && s.includes('Claude subscription'), 'providers');
+    holdCatalog = true;
+    const start = performance.now();
+    clickText(providers, 'Claude subscription');
+    let shown = await screenWhen(s => s.includes('Loading models') || s.includes('Picker fixture model'), 'first-visit');
+    if (baselinePicker) {
+      assert(shown.includes('Loading models') && !shown.includes('Picker fixture model'), shown);
+      await pause(2000);
+      assert(!capture().includes('Picker fixture model'), 'old picker unexpectedly became usable without a reply');
+      assert(releaseCatalog); releaseCatalog(); holdCatalog = false;
+      shown = await screenWhen(s => s.includes('Picker fixture model'), 'after-release');
+    } else {
+      assert(shown.includes('Picker fixture model'), shown);
+    }
+    console.log(JSON.stringify({ knownRowVisibleMs: Math.round(performance.now()-start), beforeRefresh: !baselinePicker }));
+    clickText(shown, 'Picker fixture model');
+    await screenWhen(s => /Select Reasoning Level/i.test(s), 'select-known');
+    key('Escape');
+    await screenWhen(s => !/Select Reasoning Level/i.test(s), 'back-from-effort');
+    key('Escape');
+    await screenWhen(s => !s.includes('Choose a mind') && !s.includes('Choose a provider'), 'back-to-chat');
+    if (!baselinePicker) { assert(releaseCatalog); releaseCatalog(); holdCatalog = false; }
+    type('unsent note');
+    await screenWhen(s => s.includes('unsent note') && !s.includes('Choose a mind'), 'editable-after-late-response');
+    assert.equal(provider.requests.length, 0);
+    pass('click provider, click known model, escape back and retain unsent input');
+    return;
+  }
   if (checkQueue) {
     const remap = process.argv.includes('--remap-queue');
     const unbound = process.argv.includes('--disable-queue');

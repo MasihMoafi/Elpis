@@ -1,0 +1,61 @@
+name: Model picker interaction
+on:
+  push:
+    branches: [check/picker-first-visit]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - run: '49074212773'
+            mode: '--expect-loading'
+            sha: 'a7fb2fa4acd01d31e3b71acddd2534a88c76b293'
+          - run: '49082521111'
+            mode: ''
+            sha: '13ebaa6673613bd3eb03f07e9185a9560b921596'
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends tmux
+          npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
+      - name: Fetch and verify the exact remote runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ matrix.run }}
+          EXPECT: ${{ matrix.sha }}
+        run: |
+          set -eu
+          end=$((SECONDS + 4800))
+          while ! gh run download "$RUN" -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/package" 2>/dev/null; do
+            test "$(gh run view "$RUN" --json status --jq .status)" != completed
+            test "$SECONDS" -lt "$end"
+            sleep 20
+          done
+          cd "$RUNNER_TEMP/package"
+          test "$(cat runtime-source.txt)" = "$EXPECT"
+          sha256sum -c runtime-SHA256SUMS
+          chmod +x elpis bwrap codex-code-mode-host
+          mkdir -p codex-resources
+          cp bwrap codex-resources/
+      - name: Click the visible rows with the catalog reply held back
+        env:
+          MODE: ${{ matrix.mode }}
+        run: node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --known-picker $MODE
+      - name: Rendered terminal screens
+        if: always()
+        run: |
+          for f in /tmp/elpis-terminal-input-*/*.txt; do
+            if test -f "$f"; then echo "$f"; cat "$f"; fi
+          done
