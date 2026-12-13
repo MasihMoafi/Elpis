@@ -21,9 +21,10 @@ use uuid::Uuid;
 /// The live catalog of `model_provider` (default: the provider the app server started with).
 pub(crate) async fn list_live_models(
     request_handle: AppServerRequestHandle,
-    request_id: Uuid,
     model_provider: Option<String>,
 ) -> Result<Vec<ModelPreset>, String> {
+    // One picker refresh can ask several providers concurrently. Each wire call needs its own ID.
+    let request_id = Uuid::new_v4();
     request_handle
         .request_typed::<ModelListResponse>(ClientRequest::ModelList {
             request_id: RequestId::String(format!("model-list-{request_id}")),
@@ -70,8 +71,7 @@ impl AppServerSession {
     pub(crate) fn fetch_models(&self, request_id: Uuid, app_event_tx: AppEventSender) {
         let request_handle = self.request_handle();
         tokio::spawn(async move {
-            let result =
-                list_live_models(request_handle, request_id, /*model_provider*/ None).await;
+            let result = list_live_models(request_handle, /*model_provider*/ None).await;
             app_event_tx.send(AppEvent::ModelsLoaded { request_id, result });
         });
     }
@@ -87,8 +87,7 @@ impl AppServerSession {
     ) {
         let request_handle = self.request_handle();
         tokio::spawn(async move {
-            let result =
-                picker_deadline(list_live_models(request_handle, request_id, model_provider)).await;
+            let result = picker_deadline(list_live_models(request_handle, model_provider)).await;
             app_event_tx.send(AppEvent::Elpis(ElpisAppEvent::Provider(
                 ElpisProviderEvent::ModelsLoaded {
                     provider_id,

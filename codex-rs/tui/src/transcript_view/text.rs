@@ -270,6 +270,14 @@ impl TextLayout {
         &self.text
     }
 
+    /// Lower bound on this layout's heap storage. Styled rows and logical lines
+    /// occupy space even when their plain text is only a few characters long.
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.text.capacity()
+            + self.logical.capacity() * size_of::<LogicalLine>()
+            + self.rows.capacity() * size_of::<TextRow>()
+    }
+
     pub(super) fn row_count(&self) -> usize {
         self.rows.len()
     }

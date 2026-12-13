@@ -134,6 +134,7 @@ impl ChatWidget {
             provider_picker_cache: HashMap::new(),
             picker_can_use_startup_catalog: true,
             provider_presets: HashMap::new(),
+            effort_sync: Default::default(),
             claude_accounts: None,
             claude_accounts_request_id: None,
             permission_popup_request_id: None,

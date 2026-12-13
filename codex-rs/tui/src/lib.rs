@@ -1326,11 +1326,7 @@ async fn run_ratatui_app(
         match startup_draft
             .run_until(
                 &mut tui,
-                app_server_session::list_live_models(
-                    request_handle,
-                    Uuid::new_v4(),
-                    /*model_provider*/ None,
-                ),
+                app_server_session::list_live_models(request_handle, /*model_provider*/ None),
             )
             .await
         {

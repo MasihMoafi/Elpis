@@ -148,6 +148,7 @@ async fn model_default_saves_report_server_outcomes_and_target_server_profile() 
         }
         while events.try_recv().is_ok() {}
         let mut tui = crate::tui::test_support::make_test_tui()?;
+        let mut history = Vec::new();
         for event in [
             AppEvent::PersistModelSelection {
                 model: "gpt-5.5".into(),
@@ -162,10 +163,32 @@ async fn model_default_saves_report_server_outcomes_and_target_server_profile() 
                 effort: ReasoningEffortConfig::Ultra,
             },
         ] {
+            let pending = matches!(
+                event,
+                AppEvent::PersistModelSelection { .. }
+                    | AppEvent::PersistPlanModeReasoningEffort(_)
+                    | AppEvent::PersistServiceTierSelection { .. }
+                    | AppEvent::ApplyAdvancedReasoning { .. }
+            );
             Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
+            if pending {
+                loop {
+                    let event =
+                        tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+                            .await?
+                            .expect("save response");
+                    if matches!(event, AppEvent::ModelDefaultsWritten { .. }) {
+                        Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
+                        break;
+                    }
+                    history.push(event);
+                }
+            }
         }
         let mut service_tier_error = None;
-        let messages = std::iter::from_fn(|| events.try_recv().ok())
+        let messages = history
+            .into_iter()
+            .chain(std::iter::from_fn(|| events.try_recv().ok()))
             .filter_map(|event| match event {
                 AppEvent::InsertHistoryCell(cell) => {
                     if outcome == "rejected" {

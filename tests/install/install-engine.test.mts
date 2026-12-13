@@ -363,3 +363,29 @@ test('an install moves old engine bundles to the trash', (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readdirSync(versions).sort(), ['extra-3', 'extra-4', 'extra-5', 'extra-6', 'frontend', 'old', path.basename(f.bundle())].sort());
 });
+
+test('frontend-only selection routes interactive launches without replacing the engine, backend or local wrapper settings', (t) => {
+  const f = fixture(t);
+  const oldEngine = readlinkSync(f.bin+'/elpis-next');
+  const wrapper = readFileSync(f.bin+'/elpis','utf8') + '\n# Local wrapper settings\n';
+  writeFileSync(f.bin+'/elpis',wrapper);
+  const result = f.run('--frontend-only','picker');
+  assert.equal(result.status,0,result.stderr);
+  const selected = readFileSync(f.bin+'/elpis','utf8');
+  assert.notEqual(selected,wrapper);
+  assert.equal(selected.replace(/^FRONTEND=.*$/m,'pin'),wrapper.replace(/^FRONTEND=.*$/m,'pin'));
+  const frontend = selected.match(/^FRONTEND='(.*)'$/m)?.[1];
+  assert.ok(frontend);
+  assert.equal(readlinkSync(f.bin+'/elpis-next'),oldEngine);
+  assert.equal(execFileSync(f.bin+'/elpis',[],{encoding:'utf8'}).trim(),'elpis 0.4.1');
+  const dir = path.dirname(frontend);
+  assert.ok(!existsSync(dir+'/tools/elpis-claude'));
+  const rollback = () => spawnSync('bash',[dir+'/rollback.sh'],{env:{...process.env,HOME:f.home}});
+  writeFileSync(f.bin+'/elpis', selected+'# later edit\n');
+  assert.notEqual(rollback().status,0);
+  assert.match(readFileSync(f.bin+'/elpis','utf8'),/later edit/);
+  writeFileSync(f.bin+'/elpis', selected);
+  assert.equal(rollback().status,0);
+  assert.equal(readFileSync(f.bin+'/elpis','utf8'),wrapper);
+  assert.equal(readlinkSync(f.bin+'/elpis-next'),oldEngine);
+});

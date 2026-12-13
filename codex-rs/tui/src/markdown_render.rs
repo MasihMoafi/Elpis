@@ -424,6 +424,7 @@ struct LinkState {
     /// When this is present, label spans are buffered until the link closes so path-like labels
     /// can collapse to this canonical target without losing descriptive labels.
     local_target_display: Option<String>,
+    document: Option<String>,
     local_label_spans: Vec<Span<'static>>,
     local_label_inline: Vec<Vec<crate::markdown_copy::Inline>>,
 }
@@ -2165,12 +2166,14 @@ impl<'a, 'policy> Writer<'a, 'policy> {
         if style_label {
             self.push_inline_style(self.styles.link);
         }
-        let show_destination = !style_label && should_render_link_destination(&dest_url);
+        let document = local_links::document_link(&dest_url);
+        let show_destination =
+            !style_label && document.is_none() && should_render_link_destination(&dest_url);
         self.link = Some(LinkState {
             show_destination,
             style_label,
             has_visible_label: false,
-            local_target_display: if is_local_path_like_link(&dest_url) {
+            local_target_display: if document.is_some() || is_local_path_like_link(&dest_url) {
                 Some(
                     render_local_link_target(&dest_url, self.cwd.as_deref())
                         .unwrap_or_else(|| dest_url.clone()),
@@ -2178,6 +2181,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
             } else {
                 None
             },
+            document,
             local_label_spans: Vec::new(),
             local_label_inline: Vec::new(),
             destination: dest_url,
@@ -2266,7 +2270,19 @@ impl<'a, 'policy> Writer<'a, 'policy> {
                         self.push_span(" (".into());
                     }
                     self.copy_inline.push(crate::markdown_copy::Inline::Literal);
-                    self.push_span(span);
+                    if let Some(path) = link.document {
+                        let mut line =
+                            HyperlinkLine::new(Line::from(span.patch_style(self.styles.link)));
+                        line.hyperlinks.push(
+                            crate::terminal_hyperlinks::TerminalHyperlink::document(
+                                0..line.width(),
+                                path,
+                            ),
+                        );
+                        self.push_annotated(line);
+                    } else {
+                        self.push_span(span);
+                    }
                     self.copy_inline.pop();
                     if show_label {
                         self.push_span(")".into());

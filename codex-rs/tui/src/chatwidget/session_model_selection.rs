@@ -10,9 +10,6 @@ use crate::model_catalog::LUNA_RESERVE_MODEL;
 #[derive(Debug)]
 pub(crate) enum AstraModelPickerAction {
     UpdateModel,
-    ApplyAdvancedReasoning {
-        effort: ReasoningEffortConfig,
-    },
     SelectSessionModel {
         effort: Option<ReasoningEffortConfig>,
     },
@@ -33,59 +30,106 @@ impl AstraModelPickerAction {
     pub(crate) fn into_app_event(self, model: String) -> AppEvent {
         match self {
             Self::UpdateModel => AppEvent::UpdateModel(model),
-            Self::ApplyAdvancedReasoning { effort } => {
-                AppEvent::ApplyAdvancedReasoning { model, effort }
-            }
             Self::SelectSessionModel { effort } => AppEvent::SelectSessionModel { model, effort },
         }
     }
 }
 
 impl ChatWidget {
-    pub(super) fn session_model_selection_action(
+    pub(super) fn session_model_action(
         &self,
         model: String,
         effort: Option<ReasoningEffortConfig>,
-    ) -> Option<SelectionSecondaryAction> {
-        // Reserve selections are already session-only.
-        if model == LUNA_RESERVE_MODEL {
-            return None;
-        }
-        let key = key_hint::plain(KeyCode::Char('s'));
-        let keymap = self.bottom_pane.list_keymap();
-        let mut hints = Vec::new();
-        if let Some(accept) = keymap.primary_hint(ListAction::Accept) {
-            let label = if effort == Some(ReasoningEffortConfig::Ultra) {
-                " apply · "
-            } else {
-                " default · "
-            };
-            hints.extend([accept.into(), label.dim()]);
-        }
-        hints.extend([key.into(), " session".dim()]);
-        if let Some(cancel) = keymap.primary_hint(ListAction::Cancel) {
-            hints.extend([" · ".dim(), cancel.into(), " back".dim()]);
-        }
+    ) -> SelectionAction {
+        let thread_id = self.thread_id();
         let warning = effort
             .as_ref()
             .and_then(|effort| self.ultra_reasoning_concurrency_warning(effort));
         let sparkle_thread = self.sparkle_thread_for_picker_action(&model);
-        Some(SelectionSecondaryAction {
-            key,
-            footer_hint: hints.into(),
-            action: Box::new(move |tx| {
+        Box::new(move |tx| {
+            if model == LUNA_RESERVE_MODEL {
+                if let Some(thread_id) = thread_id {
+                    tx.send(AppEvent::UpdateLunaReserveReasoning {
+                        thread_id,
+                        effort: effort.clone(),
+                    });
+                }
+            } else {
                 tx.send(
                     AstraModelPickerAction::SelectSessionModel {
                         effort: effort.clone(),
                     }
                     .into_picker_event(sparkle_thread, model.clone()),
                 );
-                if let Some(warning) = warning.clone() {
-                    tx.send(AppEvent::InsertHistoryCell(Box::new(
-                        history_cell::new_warning_event(warning),
-                    )));
+            }
+            if let Some(warning) = warning.clone() {
+                tx.send(AppEvent::InsertHistoryCell(Box::new(
+                    history_cell::new_warning_event(warning),
+                )));
+            }
+        })
+    }
+
+    pub(super) fn default_model_selection_action(
+        &self,
+        model: String,
+        effort: Option<ReasoningEffortConfig>,
+        effort_only: bool,
+    ) -> Option<SelectionSecondaryAction> {
+        if model == LUNA_RESERVE_MODEL {
+            return None;
+        }
+        let session = key_hint::plain(KeyCode::Char('s'));
+        let ultra = effort == Some(ReasoningEffortConfig::Ultra);
+        let key = if ultra {
+            session
+        } else {
+            key_hint::plain(KeyCode::Char('d'))
+        };
+        let keymap = self.bottom_pane.list_keymap();
+        let mut hints = Vec::new();
+        if let Some(accept) = keymap.primary_hint(ListAction::Accept) {
+            hints.extend([accept.into(), " this chat".dim()]);
+        }
+        if !ultra {
+            hints.extend([" · ".dim(), key.into(), " save default".dim()]);
+        }
+        if let Some(cancel) = keymap.primary_hint(ListAction::Cancel) {
+            hints.extend([" · ".dim(), cancel.into(), " back".dim()]);
+        }
+        let prompt = self.should_prompt_plan_mode_reasoning_scope(&model, effort.clone());
+        let sparkle_thread = self.sparkle_thread_for_picker_action(&model);
+        let action: SelectionAction = if ultra {
+            self.session_model_action(model, effort)
+        } else {
+            Box::new(move |tx| {
+                if prompt {
+                    tx.send(AppEvent::OpenPlanReasoningScopePrompt {
+                        model: model.clone(),
+                        effort: effort.clone(),
+                    });
+                    return;
                 }
-            }),
+                tx.send(
+                    AstraModelPickerAction::UpdateModel
+                        .into_picker_event(sparkle_thread, model.clone()),
+                );
+                tx.send(AppEvent::UpdateReasoningEffort(effort.clone()));
+                if effort_only {
+                    tx.send(AppEvent::PersistEffortSelection(effort.clone()));
+                } else {
+                    tx.send(AppEvent::PersistModelSelection {
+                        model: model.clone(),
+                        effort: effort.clone(),
+                    });
+                }
+            })
+        };
+        Some(SelectionSecondaryAction {
+            key,
+            primary_alias: Some(session),
+            footer_hint: hints.into(),
+            action,
         })
     }
 }

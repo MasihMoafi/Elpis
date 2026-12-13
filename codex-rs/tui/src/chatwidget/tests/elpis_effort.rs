@@ -37,8 +37,13 @@ fn effort_events(
     let mut efforts = Vec::new();
     for event in std::iter::from_fn(|| rx.try_recv().ok()) {
         match event {
-            AppEvent::UpdateModel(model) => models.push(model),
-            AppEvent::UpdateReasoningEffort(effort) => efforts.push(effort),
+            AppEvent::SelectSessionModel { model, effort } => {
+                models.push(model);
+                efforts.push(effort);
+            }
+            AppEvent::PersistModelSelection { .. } | AppEvent::PersistEffortSelection(_) => {
+                panic!("/effort changed the launch defaults")
+            }
             AppEvent::Elpis(ElpisAppEvent::Provider(ElpisProviderEvent::PrefetchPresets {
                 offer: false,
                 ..
@@ -126,12 +131,17 @@ async fn missing_catalog_and_effort_reports_unavailable() {
 }
 
 #[tokio::test]
-async fn missing_active_provider_list_uses_other_cached_preset() {
+async fn effort_levels_belong_to_the_provider_serving_the_model() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
     let mut preset = get_available_model(&chat, "gpt-5.5");
-    preset.model = "gpt-6.1-terra".to_string();
-    chat.remember_provider_presets("other-provider".to_string(), vec![preset.clone()]);
-    chat.set_model("gpt-6.1-terra");
+    preset.model = "vendor/shared-model".to_string();
+    let mut other = preset.clone();
+    other.supported_reasoning_efforts.clear();
+    chat.remember_provider_presets("other-provider".to_string(), vec![other]);
+    chat.set_model(&preset.model);
+    assert_eq!(chat.preset_for_current_model(), None);
+
+    chat.remember_provider_presets(chat.config.model_provider_id.clone(), vec![preset.clone()]);
     assert_eq!(chat.preset_for_current_model(), Some(preset));
 }
 

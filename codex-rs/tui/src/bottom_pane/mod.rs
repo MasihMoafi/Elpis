@@ -811,6 +811,14 @@ impl BottomPane {
         result
     }
 
+    pub(crate) fn edit_provider_draft(&mut self, key: KeyEvent) {
+        self.composer.set_disable_paste_burst(/*disabled*/ true);
+        self.composer.edit_draft(key);
+        self.composer
+            .set_disable_paste_burst(self.disable_paste_burst);
+        self.request_redraw();
+    }
+
     /// Forward a key event to the active view or the composer.
     pub fn handle_key_event(&mut self, key_event: KeyEvent) -> InputResult {
         let records_composer_activity =

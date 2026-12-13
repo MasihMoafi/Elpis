@@ -93,11 +93,15 @@ static BRIDGED_PROVIDERS: [BridgedProvider; 3] = [
 ];
 
 impl BridgedProvider {
+    fn lists(&self, preset: &ModelPreset) -> bool {
+        preset.show_in_picker && preset.model.starts_with(self.model_prefix)
+    }
+
     /// Its models in a model list; none without the bridge.
     pub(crate) fn presets(&self, catalog: &[ModelPreset]) -> Vec<ModelPreset> {
         catalog
             .iter()
-            .filter(|preset| preset.show_in_picker && preset.model.starts_with(self.model_prefix))
+            .filter(|preset| self.lists(preset))
             .cloned()
             .collect()
     }
@@ -192,6 +196,10 @@ impl std::fmt::Debug for ElpisSecret {
 pub(crate) enum ElpisProviderEvent {
     /// Open the provider list ("Change provider…").
     OpenProviders,
+    SearchCatalog {
+        provider_id: String,
+        request_id: uuid::Uuid,
+    },
     /// List a provider's models.
     Browse { provider_id: String },
     /// Fetch a provider's list for effort lookups; `offer` opens the current model's levels
@@ -306,7 +314,9 @@ fn elpis_chat_model_providers(
         );
     listed_ids
         .filter_map(|id| match bridged_provider(id) {
-            Some(bridged) => (!bridged.presets(catalog).is_empty())
+            Some(bridged) => catalog
+                .iter()
+                .any(|preset| bridged.lists(preset))
                 .then(|| (id.to_string(), bridged.name.to_string())),
             None => providers.get(id).map(|provider| {
                 (
@@ -319,6 +329,10 @@ fn elpis_chat_model_providers(
 }
 
 impl ChatWidget {
+    pub(crate) fn edit_provider_draft(&mut self, key: KeyEvent) {
+        self.bottom_pane.edit_provider_draft(key);
+    }
+
     /// The provider a person sees for the chat model. A bridged subscription's model (Claude
     /// subscription, Antigravity) is served by the bridge, so it shows as that subscription;
     /// `config.model_provider_id` stays the configured provider because `/model` and the key
@@ -408,8 +422,7 @@ impl ChatWidget {
         ]
     }
 
-    /// "Change provider…" and, while `provider_id` has no key, "Add API key…", each with the id
-    /// the picker uses to keep its highlight. They open each list, as in v0.3.0.
+    /// Provider navigation and editable credentials for the current route.
     pub(super) fn elpis_picker_rows(&self, provider_id: &str) -> Vec<(String, SelectionItem)> {
         let mut rows = vec![(
             "elpis:change-provider".to_string(),
@@ -424,7 +437,14 @@ impl ChatWidget {
                 ..Default::default()
             },
         )];
-        if self.elpis_needs_key(provider_id) {
+        if let Some(source @ (KeySource::Missing | KeySource::Environment | KeySource::Saved)) =
+            self.elpis_key_source(provider_id)
+        {
+            let label = if source == KeySource::Missing {
+                "Add API key…"
+            } else {
+                "Change API key…"
+            };
             let description = match api_key_url(provider_id) {
                 Some(url) => format!("Paste it here · get one at {url}"),
                 None => "Paste it here; it is saved in this Elpis home".to_string(),
@@ -433,7 +453,8 @@ impl ChatWidget {
             rows.push((
                 "elpis:add-api-key".to_string(),
                 SelectionItem {
-                    name: "Add API key…".to_string(),
+                    name: label.to_string(),
+                    search_value: Some(format!("{label} {provider_id}")),
                     description: Some(description),
                     actions: vec![Box::new(move |tx| {
                         send(
@@ -471,6 +492,7 @@ impl ChatWidget {
     /// Every configured provider, each with what it needs to answer, and each bridged
     /// subscription while the model list carries its models.
     pub(crate) fn open_elpis_provider_popup(&mut self) {
+        self.model_catalog_error = None;
         self.fetch_claude_accounts();
         self.show_elpis_provider_popup();
     }
@@ -481,19 +503,40 @@ impl ChatWidget {
         }
     }
 
+    fn searchable_providers(&self) -> Vec<(String, String)> {
+        elpis_chat_model_providers(
+            &self.config.model_providers,
+            &self.config.model_provider_id,
+            &self.model_catalog.models,
+        )
+    }
+
+    pub(super) fn refresh_model_search(&mut self) {
+        let request_id = uuid::Uuid::new_v4();
+        self.model_popup_request_id = Some(request_id);
+        for (provider_id, _) in self.searchable_providers() {
+            if bridged_provider(&provider_id).is_none() && !self.elpis_needs_key(&provider_id) {
+                send(
+                    &self.app_event_tx,
+                    ElpisProviderEvent::SearchCatalog {
+                        provider_id,
+                        request_id,
+                    },
+                );
+            }
+        }
+    }
+
     fn show_elpis_provider_popup(&mut self) {
         // A bridged subscription's model answers instead of the configured provider.
         let active = match bridged_provider_of_model(self.current_model()) {
             Some(bridged) => bridged.id.to_string(),
             None => self.config.model_provider_id.clone(),
         };
-        let providers = elpis_chat_model_providers(
-            &self.config.model_providers,
-            &self.config.model_provider_id,
-            &self.model_catalog.try_list_models().unwrap_or_default(),
-        );
+        let providers = self.searchable_providers();
         let mut items: Vec<SelectionItem> = providers
-            .into_iter()
+            .iter()
+            .cloned()
             .map(|(id, name)| {
                 let provider_for_action = id.clone();
                 SelectionItem {
@@ -518,6 +561,31 @@ impl ChatWidget {
         if let Some(row) = self.claude_accounts_picker_row(&active) {
             items.push(row);
         }
+        for (id, name) in providers {
+            if let Some((_, mut key)) = self
+                .elpis_picker_rows(&id)
+                .into_iter()
+                .find(|(action, _)| action == "elpis:add-api-key")
+            {
+                key.name = format!("{name} · {}", key.name);
+                key.description = Some(self.elpis_credential_label(&id));
+                key.search_only = true;
+                items.push(key);
+            }
+            if self.elpis_needs_key(&id) {
+                continue;
+            }
+            let subscription = bridged_provider(&id).is_some();
+            for preset in self.cached_picker_models(&id).unwrap_or_default() {
+                if !preset.show_in_picker || subscription != is_bridged_model(&preset.model) {
+                    continue;
+                }
+                let mut row = self.provider_model_item(&id, preset);
+                row.description = Some(name.clone());
+                row.search_only = true;
+                items.push(row);
+            }
+        }
         let selected_index = self
             .bottom_pane
             .selected_index_for_present_view(ELPIS_PROVIDER_SELECTION_VIEW_ID);
@@ -525,14 +593,13 @@ impl ChatWidget {
             selected_index.or_else(|| items.iter().position(|item| item.is_current));
         let params = SelectionViewParams {
             view_id: Some(ELPIS_PROVIDER_SELECTION_VIEW_ID),
-            title: Some("Choose a provider".to_string()),
-            subtitle: Some(
-                "The next step lists that provider's own models; nothing changes until you pick one"
-                    .to_string(),
-            ),
+            title: Some("Choose a provider or search all models".to_string()),
+            subtitle: Some(self.model_catalog_error.clone().unwrap_or_else(|| {
+                "Type a model name to switch directly, or type key to manage credentials.".into()
+            })),
             items,
             is_searchable: true,
-            search_placeholder: Some("Search providers".to_string()),
+            search_placeholder: Some("Search providers or models".to_string()),
             initial_selected_idx,
             ..SelectionViewParams::picker()
         };
@@ -555,19 +622,39 @@ impl ChatWidget {
     }
 
     fn cached_picker_models(&self, provider: &str) -> Option<Vec<ModelPreset>> {
-        if let Some(models) = self.provider_picker_cache.get(provider) {
+        if let Some((_, models)) = self.provider_picker_cache.get(provider) {
             return Some(models.clone());
         }
-        // Startup knows the app-server provider, not every configured provider.
-        if !self.picker_can_use_startup_catalog
-            || elpis_catalog_provider().as_deref() != Some(provider)
-        {
+        if !self.picker_can_use_startup_catalog {
             return None;
         }
-        self.model_catalog.try_list_models().ok().filter(|rows| {
-            rows.iter()
-                .any(|m| m.show_in_picker && !is_bridged_model(&m.model))
-        })
+        // The same server catalog that made a subscription visible already contains its
+        // selectable rows. Never borrow another provider's rows, or reuse them after sign-in changes.
+        let catalog = &self.model_catalog.models;
+        if let Some(bridged) = bridged_provider(provider) {
+            let rows = bridged.presets(catalog);
+            return (!rows.is_empty()).then_some(rows);
+        }
+        (elpis_catalog_provider().as_deref() == Some(provider)
+            && catalog
+                .iter()
+                .any(|m| m.show_in_picker && !is_bridged_model(&m.model)))
+        .then(|| catalog.clone())
+    }
+
+    /// Reuse only results from this opening of the provider picker. Earlier lists
+    /// can still populate a loading view, but must be refreshed after a new search.
+    pub(crate) fn open_fresh_provider_models(&mut self, provider_id: &str) -> bool {
+        let Some((request_id, models)) = self.provider_picker_cache.get(provider_id) else {
+            return false;
+        };
+        if self.model_popup_request_id != Some(*request_id) {
+            return false;
+        }
+        let models = models.clone();
+        self.model_popup_request_id = None;
+        self.open_elpis_provider_models(provider_id.to_string(), Ok(models));
+        true
     }
 
     /// Shows a "loading" picker while the App lists `provider_id`'s models, and returns the id
@@ -619,10 +706,24 @@ impl ChatWidget {
         if self.model_popup_request_id != Some(request_id) {
             return;
         }
+        if self.bottom_pane.active_view_id() == Some(ELPIS_PROVIDER_SELECTION_VIEW_ID) {
+            match result {
+                Ok(models) => {
+                    self.provider_picker_cache
+                        .insert(provider_id, (request_id, models));
+                    self.refresh_elpis_provider_popup();
+                }
+                Err(error) => {
+                    self.model_catalog_error = Some(format!("{provider_id}: {error}"));
+                    self.refresh_elpis_provider_popup();
+                }
+            }
+            return;
+        }
         self.model_popup_request_id = None;
         if let Ok(models) = &result {
             self.provider_picker_cache
-                .insert(provider_id.clone(), models.clone());
+                .insert(provider_id.clone(), (request_id, models.clone()));
         }
         let loading = self
             .bottom_pane
@@ -654,6 +755,30 @@ impl ChatWidget {
         result: Result<Vec<ModelPreset>, String>,
     ) {
         self.show_provider_model_rows(provider_id, result, None);
+    }
+
+    fn provider_model_item(&self, provider: &str, preset: ModelPreset) -> SelectionItem {
+        if provider == self.config.model_provider_id || bridged_provider(provider).is_some() {
+            return self.catalog_model_item(preset);
+        }
+        let provider_id = provider.to_string();
+        let model = preset.model;
+        SelectionItem {
+            search_value: Some(format!("{} {model}", preset.display_name)),
+            name: preset.display_name,
+            description: (!preset.description.is_empty()).then_some(preset.description),
+            actions: vec![Box::new(move |tx| {
+                send(
+                    tx,
+                    ElpisProviderEvent::Switch {
+                        provider_id: provider_id.clone(),
+                        model: model.clone(),
+                    },
+                );
+            })],
+            dismiss_on_select: true,
+            ..Default::default()
+        }
     }
 
     fn show_provider_model_rows(
@@ -728,35 +853,11 @@ impl ChatWidget {
             dismiss_on_select: true,
             ..Default::default()
         });
-        for preset in presets {
-            // Codex parity: on the conversation's own provider a row is Codex's model row, so
-            // picking a model opens its effort levels, as `/model` does in Codex.
-            if is_active {
-                items.push(self.catalog_model_item(preset));
-                continue;
-            }
-            let model = preset.model.clone();
-            let provider_for_action = provider_id.clone();
-            let model_for_action = model.clone();
-            items.push(SelectionItem {
-                name: preset.display_name.clone(),
-                description: (!preset.description.is_empty()).then_some(preset.description.clone()),
-                // Searchable rows need a search value, or a search hides them.
-                search_value: Some(format!("{} {model}", preset.display_name)),
-                is_current: is_active && model == current_model,
-                actions: vec![Box::new(move |tx| {
-                    send(
-                        tx,
-                        ElpisProviderEvent::Switch {
-                            provider_id: provider_for_action.clone(),
-                            model: model_for_action.clone(),
-                        },
-                    );
-                })],
-                dismiss_on_select: true,
-                ..Default::default()
-            });
-        }
+        items.extend(
+            presets
+                .into_iter()
+                .map(|preset| self.provider_model_item(&provider_id, preset)),
+        );
         items.extend(current_row);
         let elpis_rows = self.elpis_picker_rows(&provider_id);
         // Without a current model, the first model starts highlighted.
@@ -860,6 +961,8 @@ impl ChatWidget {
             &key.0,
         ) {
             Ok(()) => {
+                self.invalidate_provider_picker_cache();
+                self.provider_presets.remove(&provider_id);
                 self.add_info_message(
                     format!("{name} key saved."),
                     Some(

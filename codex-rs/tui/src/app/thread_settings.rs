@@ -5,6 +5,7 @@ use crate::app_command::AppCommand;
 use crate::app_event::AppEvent;
 use crate::app_event::PermissionProfileSelection;
 use crate::app_server_session::AppServerSession;
+use crate::app_server_session::SettingsSaveFailure;
 use crate::chatwidget::cyber_model_approval_reviewer;
 use crate::session_state::ThreadSessionState;
 use codex_app_server_protocol::ApprovalsReviewer as AppServerApprovalsReviewer;
@@ -29,6 +30,11 @@ impl App {
             return;
         };
         params.effort = effort;
+        // Permission changes still need their acknowledgement before taking effect.
+        if params.permissions.is_none() {
+            self.enqueue_effort_write(app_server, params).await;
+            return;
+        }
         let defaulted_to_auto_review = params.approvals_reviewer
             == Some(AppServerApprovalsReviewer::AutoReview)
             && (self.chat_widget.config_ref().approvals_reviewer != ApprovalsReviewer::AutoReview
@@ -68,11 +74,9 @@ impl App {
         model: String,
     ) -> Option<ThreadSettingsUpdateParams> {
         let thread_id = self.active_thread_id?;
-        let is_cyber_model = self.model_catalog.try_list_models().is_ok_and(|models| {
-            models.iter().any(|preset| {
-                preset.model == model
-                    && preset.model_specialty.as_deref() == Some(MODEL_SPECIALTY_CYBER)
-            })
+        let is_cyber_model = self.model_catalog.models.iter().any(|preset| {
+            preset.model == model
+                && preset.model_specialty.as_deref() == Some(MODEL_SPECIALTY_CYBER)
         });
 
         let mut params = ThreadSettingsUpdateParams {
@@ -113,7 +117,7 @@ impl App {
         let Some(params) = self.active_thread_reasoning_setting_update_params(effort) else {
             return;
         };
-        self.send_thread_settings_update(app_server, params).await;
+        self.enqueue_effort_write(app_server, params).await;
     }
 
     pub(super) fn active_thread_reasoning_setting_update_params(
@@ -141,7 +145,34 @@ impl App {
             collaboration_mode: Some(self.chat_widget.effective_collaboration_mode()),
             ..ThreadSettingsUpdateParams::default()
         };
-        self.send_thread_settings_update(app_server, params).await;
+        self.enqueue_effort_write(app_server, params).await;
+    }
+
+    pub(super) async fn enqueue_effort_write(
+        &mut self,
+        app_server: &mut AppServerSession,
+        params: ThreadSettingsUpdateParams,
+    ) {
+        let (Some(thread_id), Some(mode)) =
+            (self.active_thread_id, params.collaboration_mode.as_ref())
+        else {
+            return;
+        };
+        let serial = self.chat_widget.track_effort_write(thread_id, mode);
+        let reply = app_server.enqueue_thread_settings_update(params).await;
+        let tx = self.app_event_tx.clone();
+        tokio::spawn(async move {
+            let error = match reply.await {
+                Ok(true) => return,
+                Ok(false) => None,
+                Err(err) => Some(SettingsSaveFailure::from_report(&err)),
+            };
+            tx.send(AppEvent::EffortSyncNotSaved {
+                thread_id,
+                serial,
+                error,
+            });
+        });
     }
 
     pub(super) async fn sync_override_turn_context_settings(
@@ -239,8 +270,10 @@ impl App {
             }
             Err(err) => {
                 tracing::warn!("failed to update app-server thread settings from TUI: {err}");
-                self.chat_widget
-                    .add_error_message(format!("Failed to update thread settings: {err}"));
+                self.chat_widget.report_settings_save_failure(
+                    "conversation settings",
+                    SettingsSaveFailure::from_report(&err),
+                );
                 false
             }
         }

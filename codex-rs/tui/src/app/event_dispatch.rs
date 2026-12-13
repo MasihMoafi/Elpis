@@ -1398,6 +1398,26 @@ impl App {
                     self.chat_widget.show_security_setup(identity, notice);
                 }
             }
+            AppEvent::DocumentLoaded { thread_id, name, result } => {
+                if self.active_thread_id == Some(thread_id)
+                    && self.overlay.is_none()
+                    && self.chat_widget.no_modal_or_popup_active()
+                {
+                    match result {
+                        Ok(lines) => {
+                            tui.enter_alt_screen()?;
+                            self.reset_backtrack_state();
+                            self.overlay = Some(Overlay::new_static_with_lines(
+                                lines,
+                                name,
+                                crate::pager_overlay::escape_first_pager_keymap(&self.keymap.pager),
+                            ));
+                            tui.frame_requester().schedule_frame();
+                        }
+                        Err(error) => self.chat_widget.add_error_message(error),
+                    }
+                }
+            }
             AppEvent::OpenUrlInBrowser { url } => {
                 self.open_url_in_browser(url);
             }
@@ -2163,6 +2183,9 @@ impl App {
                 self.sync_active_thread_reasoning_setting(app_server, effort)
                     .await;
             }
+            AppEvent::EffortSyncNotSaved { thread_id, serial, error } => {
+                self.chat_widget.effort_write_not_saved(thread_id, serial, error);
+            }
             AppEvent::UpdateLunaReserveReasoning { thread_id, effort } => {
                 self.update_luna_reserve_reasoning(app_server, thread_id, effort)
                     .await;
@@ -2339,31 +2362,24 @@ impl App {
                 {
                     params.collaboration_mode =
                         Some(self.chat_widget.effective_collaboration_mode());
-                    self.send_thread_settings_update(app_server, params).await;
+                    self.enqueue_effort_write(app_server, params).await;
                 }
                 self.sync_active_thread_service_tier_to_cached_session()
                     .await;
 
-                if let Some(default_effort) = default_effort.as_ref()
-                    && let Err(err) = self.persist_model_defaults(
+                let message = format!("Model changed to {model} {effort} for this conversation");
+                if let Some(default_effort) = default_effort.as_ref() {
+                    self.queue_model_defaults(
                         app_server.request_handle(),
                         crate::config_update::build_model_selection_edits(
                             model.as_str(),
                             Some(default_effort),
                         ),
                         "default model and reasoning effort",
-                    )
-                    .await
-                {
-                    let error = format_config_error(&err);
-                    tracing::error!(error = %error, "failed to persist conversation model");
-                    self.chat_widget
-                        .add_error_message(format!("Failed to save default model: {error}"));
+                        Some(message),
+                    ).await;
                 } else {
-                    self.chat_widget.add_info_message(
-                        format!("Model changed to {model} {effort} for this conversation"),
-                        /*hint*/ None,
-                    );
+                    self.chat_widget.add_info_message(message, /*hint*/ None);
                 }
             }
             AppEvent::OpenPlanReasoningScopePrompt { model, effort } => {
@@ -2551,44 +2567,64 @@ impl App {
                     let _ = (preset, mode, profile_selection);
                 }
             }
+            AppEvent::PersistEffortSelection(effort) => {
+                self.app_event_tx.send(AppEvent::FollowTranscript);
+                self.queue_model_defaults(
+                    app_server.request_handle(),
+                    vec![crate::config_update::reasoning_effort_edit(effort.as_ref())],
+                    "default reasoning effort",
+                    None,
+                ).await;
+            }
             AppEvent::PersistModelSelection { model, effort } => {
                 self.app_event_tx.send(AppEvent::FollowTranscript);
-                match self.persist_model_defaults(
+                let mut message = format!("Model changed to {model}");
+                if let Some(label) = Self::reasoning_label_for(&model, effort.as_ref()) {
+                    message.push(' ');
+                    message.push_str(&label);
+                }
+                let mut edits = crate::config_update::build_model_selection_edits(&model, effort.as_ref());
+                edits.push(crate::config_update::replace_config_value(
+                    "model_provider",
+                    serde_json::json!(self.chat_widget.config_ref().model_provider_id),
+                ));
+                self.queue_model_defaults(
                     app_server.request_handle(),
-                    crate::config_update::build_model_selection_edits(
-                        model.as_str(),
-                        effort.as_ref(),
-                    ),
+                    edits,
                     "default model and reasoning effort",
-                )
-                .await
-                {
-                    Ok(()) => {
-                        let effort_label = effort
-                            .as_ref()
-                            .map(std::string::ToString::to_string)
-                            .unwrap_or_else(|| "default".to_string());
-                        tracing::info!("Selected model: {model}, Selected effort: {effort_label}");
-                        let mut message = format!("Model changed to {model}");
-                        if let Some(label) = Self::reasoning_label_for(&model, effort.as_ref()) {
-                            message.push(' ');
-                            message.push_str(&label);
+                    Some(message),
+                ).await;
+            }
+            AppEvent::ModelDefaultsWritten { thread_id, setting, confirmation, result } => {
+                match result {
+                    Ok(overridden) => {
+                        if overridden {
+                            self.chat_widget.add_warning_message(format!(
+                                "Saved {setting}, but a higher-priority configuration layer overrides the saved value."
+                            ));
                         }
-                        self.chat_widget.add_info_message(message, /*hint*/ None);
+                        if self.active_thread_id == thread_id && let Some(message) = confirmation {
+                            self.chat_widget.add_info_message(message, /*hint*/ None);
+                        }
                     }
-                    Err(err) => {
-                        let error = format_config_error(&err);
-                        tracing::error!(
-                            error = %error,
-                            "failed to persist model selection"
-                        );
-                        self.chat_widget
-                            .add_error_message(format!("Failed to save default model: {error}"));
+                    Err(error) => {
+                        let mut message = format!("Failed to save {setting}: {error}");
+                        if setting == "default service tier" {
+                            message.push_str("\nYou can continue this task. To save the default, resolve the error above, then switch to a different tier and back to the desired tier.");
+                        }
+                        self.chat_widget.add_error_message(message);
                     }
                 }
             }
             AppEvent::PersistDaybreakSelection { thread_id, enabled } => {
                 self.persist_daybreak_selection(app_server, thread_id, enabled).await;
+            }
+            AppEvent::UpgradeSessionModel { thread_id, model, effort } => {
+                if self.active_thread_id == Some(thread_id)
+                    && codex_models_manager::preferred_model(self.chat_widget.current_model()) == model
+                {
+                    self.select_session_model(app_server, model, effort).await;
+                }
             }
             AppEvent::SelectSessionModel { model, effort } => {
                 self.app_event_tx.send(AppEvent::FollowTranscript);
@@ -2659,26 +2695,16 @@ impl App {
                 let edits = crate::config_update::build_service_tier_selection_edits(
                     service_tier.as_deref(),
                 );
-                match self.persist_model_defaults(app_server.request_handle(), edits, "default service tier")
-                    .await
-                {
-                    Ok(()) => {
-                        let message = if let Some(service_tier) = service_tier {
-                            format!("Service tier set to {service_tier}")
-                        } else {
-                            "Service tier cleared".to_string()
-                        };
-                        self.chat_widget.add_info_message(message, /*hint*/ None);
-                    }
-                    Err(err) => {
-                        tracing::error!(error = %err, "failed to persist service tier selection");
-                        let error = format_config_error(&err);
-                        self.chat_widget.add_error_message(format!(
-                            "Failed to save default service tier: {error}\n\
-                             You can continue this task. To save the default, resolve the error above, then switch to a different tier and back to the desired tier."
-                        ));
-                    }
-                }
+                let message = match service_tier {
+                    Some(tier) => format!("Service tier set to {tier}"),
+                    None => "Service tier cleared".to_string(),
+                };
+                self.queue_model_defaults(
+                    app_server.request_handle(),
+                    edits,
+                    "default service tier",
+                    Some(message),
+                ).await;
             }
             AppEvent::UpdateAskForApprovalPolicy(policy) => {
                 if self.reject_pending_permission_change() {
@@ -2843,21 +2869,12 @@ impl App {
                 } else {
                     crate::config_update::clear_config_value(key_path)
                 };
-                if let Err(err) = self.persist_model_defaults(
+                self.queue_model_defaults(
                     app_server.request_handle(),
                     vec![edit],
                     "Plan mode reasoning effort",
-                )
-                .await
-                {
-                    tracing::error!(
-                        error = %err,
-                        "failed to persist plan mode reasoning effort"
-                    );
-                    self.chat_widget.add_error_message(format!(
-                        "Failed to save Plan mode reasoning effort: {err}"
-                    ));
-                }
+                    None,
+                ).await;
             }
             AppEvent::PersistModelMigrationPromptAcknowledged {
                 from_model,

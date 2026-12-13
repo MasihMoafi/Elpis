@@ -88,7 +88,14 @@ pub(crate) fn build_model_selection_edits(
     model: &str,
     effort: Option<impl ToString>,
 ) -> Vec<ConfigEdit> {
-    let effort_edit = effort.map_or_else(
+    vec![
+        replace_config_value("model", serde_json::json!(model)),
+        reasoning_effort_edit(effort),
+    ]
+}
+
+pub(crate) fn reasoning_effort_edit(effort: Option<impl ToString>) -> ConfigEdit {
+    effort.map_or_else(
         || clear_config_value("model_reasoning_effort"),
         |effort| {
             replace_config_value(
@@ -96,11 +103,7 @@ pub(crate) fn build_model_selection_edits(
                 serde_json::json!(effort.to_string()),
             )
         },
-    );
-    vec![
-        replace_config_value("model", serde_json::json!(model)),
-        effort_edit,
-    ]
+    )
 }
 
 pub(crate) fn build_service_tier_selection_edits(service_tier: Option<&str>) -> Vec<ConfigEdit> {
@@ -175,9 +178,22 @@ async fn write_config_batch_inner(
     expected_version: Option<String>,
     reload_user_config: bool,
 ) -> Result<ConfigWriteResponse> {
+    enqueue_config_batch(request_handle, edits, expected_version, reload_user_config)
+        .await
+        .response()
+        .await
+        .wrap_err("config/batchWrite failed in TUI")
+}
+
+pub(crate) async fn enqueue_config_batch(
+    request_handle: AppServerRequestHandle,
+    edits: Vec<ConfigEdit>,
+    expected_version: Option<String>,
+    reload_user_config: bool,
+) -> codex_app_server_client::PendingRequest {
     let request_id = RequestId::String(format!("tui-config-write-{}", Uuid::new_v4()));
     request_handle
-        .request_typed(ClientRequest::ConfigBatchWrite {
+        .enqueue_request(ClientRequest::ConfigBatchWrite {
             request_id,
             params: ConfigBatchWriteParams {
                 edits,
@@ -187,7 +203,6 @@ async fn write_config_batch_inner(
             },
         })
         .await
-        .wrap_err("config/batchWrite failed in TUI")
 }
 
 pub(crate) async fn read_config_with_layers(
