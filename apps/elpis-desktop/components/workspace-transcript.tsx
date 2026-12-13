@@ -1,3 +1,4 @@
+import { FollowReply } from "@/components/streaming-reply";
 import { announceScrollIntent } from "@/lib/scroll-intent";
 import { useCallback } from "react";
 import type React from "react";
@@ -134,6 +135,10 @@ export function WorkspaceTranscript({
       [followingBottom, stickToBottom],
     ),
   );
+  const followReply = useCallback(() => {
+    const element = scroll.current;
+    if (element && stickToBottom.current) element.scrollTop = element.scrollHeight;
+  }, [scroll, stickToBottom]);
   if (clearing) return (
     <div className="chat-scroll-wrap">
       <div className="chat-scroll"><div className="chat-content"><EmptyConversation /></div></div>
@@ -255,7 +260,9 @@ export function WorkspaceTranscript({
               </div>
             )
           )}
-          <WorkingPlacement.Provider value={workingHost}>{chatConversation}</WorkingPlacement.Provider>
+          <FollowReply.Provider value={followReply}>
+            <WorkingPlacement.Provider value={workingHost}>{chatConversation}</WorkingPlacement.Provider>
+          </FollowReply.Provider>
           {replacementPending && !activeTurn && (
             <p className="turn-stopped" role="status">
               Replacing the conversation…
