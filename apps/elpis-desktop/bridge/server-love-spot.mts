@@ -1,4 +1,4 @@
-import { BridgeError, object, text } from "./validate.mts";
+import { BridgeError, object, text, threadId } from "./validate.mts";
 import { PORTRAIT_ATTACHMENT_NAME, PORTRAIT_INSTRUCTIONS } from "./matilda-face.cts";
 import { body, json } from "./server-http.mts";
 
@@ -56,6 +56,13 @@ export async function handleLoveSpotRoutes(
   }
   if (url.pathname === "/api/love-spot/talk/stop" && method === "POST") {
     json(response, 200, await loveTalk.stop());
+    return true;
+  }
+  if (url.pathname === "/api/love-spot/talk/call" && method === "POST") {
+    const input = object(await body(request), ["threadId", "persona", "selected"]);
+    if (typeof input.selected !== "boolean") throw new BridgeError("Invalid call target");
+    const id = await loveTalk.callTarget(threadId(input.threadId), text(input.persona, "persona", 4000), input.selected);
+    json(response, 200, { threadId: id });
     return true;
   }
   if (url.pathname === "/api/love-spot/talk/new" && method === "POST") {

@@ -16,7 +16,7 @@ import { createTalkWriting } from "./love-spot-talk-writing.mts";
 import { INSTRUCTIONS, drawing, SUBSCRIPTION_MODEL, SUBSCRIPTION_BLOCKED } from "./love-spot-talk-prompt.mts";
 export { SUBSCRIPTION_BLOCKED } from "./love-spot-talk-prompt.mts";
 import type { Store, Page, Client, Item, Entry, Thread, HeartReaction, EngineEvent } from "./love-spot-talk-types.mts";
-import { BridgeError, object, text } from "./validate.mts";
+import { BridgeError, missingThread, object, text } from "./validate.mts";
 import { agentColor } from "../lib/love-spot.ts";
 import { splitPainting, withoutPainting } from "./love-spot-painting.cts";
 import { LOVE_SPOT_AUDIO } from "../lib/love-spot-audio.mts";
@@ -258,16 +258,18 @@ export function createLoveSpotTalk({
     publish(heartReaction);
   };
   client.on("event", event);
-  async function startFresh(input: Record<string, unknown>) {
+  async function startFresh(input: Record<string, unknown>, missingId?: string) {
     const { sourceId, model, provider, persona } = freshChatInput(input);
     await load();
     await work;
 
     const currentId = await store.chat();
+    if (missingId && currentId !== missingId)
+      throw new BridgeError("Love Spot changed in another window. Try again.", 409);
     if (sending || (activeTurnId && threadId === currentId))
       throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
     for (const id of new Set([currentId, sourceId].filter(Boolean))) {
-      if (id === stale) continue;
+      if (id === stale || id === missingId) continue;
       const live = await client.resume(id, {});
       if (live.activeTurnId) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
     }
@@ -307,6 +309,26 @@ export function createLoveSpotTalk({
   return {
     busy: () => sending || !!activeTurnId,
     startFresh,
+    async callTarget(id: string, persona: string, selected = false) {
+      // A selected board agent can have its own chat. Never redirect it into Matilda's.
+      if ((await store.chat()) !== id) {
+        if (selected) return id;
+        throw new BridgeError("Love Spot changed in another window. Try again.", 409);
+      }
+      try {
+        await client.readThread(id, { limit: 1 });
+        return id;
+      } catch (cause) {
+        // Only a missing chat warrants replacement. A generic rejected request is ambiguous.
+        if (!missingThread(cause, id)) throw cause;
+      }
+      const { model, provider } = await store.matildaSettings();
+      const created = await startFresh(
+        { threadId: id, persona, model: model ?? undefined, provider: provider ?? undefined },
+        id,
+      );
+      return created.thread.id;
+    },
     /** Replies off: the reply she is writing stops, and her voice with it. */
     /** The one Matilda setting: on or off, and her model. Off also stops the reply she is writing. */
     async setMatilda(body: Record<string, unknown>) {
