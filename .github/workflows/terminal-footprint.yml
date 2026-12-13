@@ -1,0 +1,48 @@
+name: Compare packaged terminal entry points
+on:
+  push:
+    branches: [check/fx-elpis-command-footprint]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Fetch two published build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir fx elpis
+          gh run download 49023673538 -R "$GITHUB_REPOSITORY" -n elpis-linux-x86_64 -D elpis
+          gh release download v0.0.14 -R vercel-labs/fx --pattern fx-linux-x86_64.tar.gz -D fx
+          tar -xzf fx/fx-linux-x86_64.tar.gz -C fx
+          binary="$(find fx -type f -name fx -print -quit)"
+          test -n "$binary" && install -m755 "$binary" "$RUNNER_TEMP/fx"
+          install -m755 elpis/elpis-linux-x86_64 "$RUNNER_TEMP/elpis"
+          sha256sum "$RUNNER_TEMP/fx" "$RUNNER_TEMP/elpis"
+      - name: Measure help startup only, without credentials or sessions
+        shell: python
+        run: |
+          import os, time, statistics, tempfile, json
+          from pathlib import Path
+          scratch = Path(tempfile.mkdtemp())
+          env = {"HOME": str(scratch), "PATH": "/usr/bin:/bin", "TERM": "dumb", "LC_ALL": "C"}
+          samples = {"fx": [], "elpis": []}
+          with open(os.devnull, "wb") as sink:
+              for i in range(17):
+                  for name in (("fx","elpis") if i%2 else ("elpis","fx")):
+                      binary = str(Path(os.environ["RUNNER_TEMP"])/name)
+                      t = time.perf_counter_ns()
+                      pid = os.posix_spawn(binary, [binary, "--help"], env,
+                          file_actions=[(os.POSIX_SPAWN_DUP2, sink.fileno(), 1), (os.POSIX_SPAWN_DUP2, sink.fileno(), 2)])
+                      _, status, usage = os.wait4(pid, 0)
+                      assert os.waitstatus_to_exitcode(status) == 0
+                      if i: samples[name].append(((time.perf_counter_ns()-t)/1e6, usage.ru_maxrss/1024))
+          for name, rows in samples.items():
+              ms, mib = zip(*rows)
+              print(json.dumps({"command":name+" --help", "n":len(rows), "median_ms":round(statistics.median(ms),2),
+                  "median_peak_rss_MiB":round(statistics.median(mib),2),
+                  "binary_bytes":(Path(os.environ["RUNNER_TEMP"])/name).stat().st_size}))
