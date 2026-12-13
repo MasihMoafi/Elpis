@@ -103,6 +103,8 @@
 /* Tabs, as in the ChatGPT app and Obsidian: the top strip (chats) and the side panel's (terminals and pages) share one style. */
 .tab-strip { display:flex; align-items:center; gap:2px; min-width:0; flex:1 1 auto; }
 .task-tabs { display:flex; align-items:center; gap:2px; min-width:0; overflow-x:auto; scrollbar-width:none; padding:0; }
+/* Let the glow extend into the header padding without shifting the tabs or the add button. */
+.task-tabs:has(.chat-tab) { padding:5px; margin:-5px; scroll-padding:5px; }
 .task-tab { display:flex; align-items:center; gap:2px; min-width:128px; max-width:240px; flex:0 1 auto; border:1px solid transparent; color:var(--muted-foreground); padding:0 2px 0 0; position:relative; }
 .task-tab > button[role="tab"] { display:flex; flex:1 1 auto; align-items:center; gap:6px; min-width:0; border:0; background:none; color:inherit; font:inherit; font-size:var(--text-sm); height:var(--control-h); padding:0 6px 0 8px; }
 .task-tab > button[role="tab"] span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

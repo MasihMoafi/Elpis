@@ -128,12 +128,19 @@ for (const colorScheme of ['light', 'dark']) {
       const frames = page.locator('.thread-row.active, .task-tab.chat-tab.active, .composer, .turn[data-working] .message.user');
       const readFrames = () => frames.evaluateAll(nodes => nodes.map(node => {
         const edge = getComputedStyle(node, '::before');
-        return [edge.border, edge.boxShadow, edge.animationName];
+        return [edge.border, edge.boxShadow, edge.animationName, edge.borderRadius, edge.getPropertyValue('corner-shape')];
       }));
       const active = await readFrames();
       assert.equal(active.length, 4);
       assert.equal(active[0]?.[2], 'elpis-selection-pulse');
-      for (const frame of active) assert.deepEqual(frame, active[0]);
+      for (const frame of active) assert.deepEqual(frame, active[0], 'all four chat outlines match through both diagonals');
+      await page.locator('.chat-tab.active').hover();
+      const clearance = await page.locator('.chat-tab.active').evaluate(tab => {
+        const strip = tab.closest('.task-tabs')!.getBoundingClientRect();
+        const box = tab.getBoundingClientRect();
+        return Math.min(box.left - strip.left, strip.right - box.right, box.top - strip.top, strip.bottom - box.bottom);
+      });
+      assert.ok(clearance >= 4, 'the scrollable strip leaves room for the active tab glow');
       assert.equal(await page.locator('.message.user').first().evaluate(node => getComputedStyle(node, '::before').animationName), 'none');
       if (process.env.ELPIS_REVIEW_SHOTS) {
         await page.evaluate(() => document.documentElement.setAttribute('data-accent', 'teal'));

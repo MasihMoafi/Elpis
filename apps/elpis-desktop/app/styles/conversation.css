@@ -458,7 +458,7 @@
   border:1px solid color-mix(in srgb, var(--workflow-colour, var(--primary)) 80%, var(--hud-edge));
   box-shadow:var(--chat-box-glow);
 }
-:is(.composer, .message.user, .composer-tray, .follow-up-tray)::before { inset:-1px; }
+:is(.task-tab.chat-tab.active, .composer, .message.user, .composer-tray, .follow-up-tray)::before { inset:-1px; }
 [data-conversation-colour] { --chat-box-glow:0 0 4px var(--workflow-colour, var(--primary)); }
 .jump-to-my-message { border-color:color-mix(in srgb, var(--workflow-colour, var(--primary)) 80%, var(--hud-edge)); box-shadow:var(--chat-box-glow); }
 @media (prefers-reduced-motion:no-preference) {
