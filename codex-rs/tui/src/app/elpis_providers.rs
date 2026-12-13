@@ -195,7 +195,6 @@ impl App {
         tokio::spawn(async move {
             let result = crate::app_server_session::list_live_models(
                 request_handle,
-                uuid::Uuid::new_v4(),
                 Some(provider_id.clone()),
             )
             .await;
