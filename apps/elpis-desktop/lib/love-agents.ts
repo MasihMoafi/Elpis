@@ -2,14 +2,14 @@ import { newElementWith } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement, FileId } from "@excalidraw/excalidraw/element/types";
 import type { BinaryFileData, BinaryFiles } from "@excalidraw/excalidraw/types";
 import { boardPortraits } from "./love-characters";
-
 import { characters, type Character } from "./agent-characters";
 
 function savedPreset(e: ExcalidrawElement) {
   const a: unknown = e.customData?.loveAgent;
   if (e.isDeleted || e.type !== "rectangle" || !a || typeof a !== "object") return;
   const data = a as Record<string, unknown>;
-  if (!["preset", "name", "prompt", "task", "model", "provider"].every(key => typeof data[key] === "string")) return;
+  if (typeof data.preset !== "string") return;
+  if (!["name", "prompt", "task", "model", "provider"].every(key => typeof data[key] === "string")) return;
   return data.preset;
 }
 function portraitFile(character: Character): BinaryFileData {

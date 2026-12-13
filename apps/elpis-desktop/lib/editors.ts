@@ -16,25 +16,12 @@ const changed = () => {
   for (const listener of listeners) listener();
 };
 
-let choice: string | null | undefined;
-/** The editor id chosen last, or null for the default app. */
-export function editorChoice(): string | null {
-  if (choice === undefined) {
-    try {
-      choice = appStorage().getItem(KEY) || null;
-    } catch {
-      choice = null;
-    }
-  }
-  return choice;
-}
 export function chooseEditor(id: string | null) {
-  choice = id;
   try {
     if (id) appStorage().setItem(KEY, id);
     else appStorage().removeItem(KEY);
   } catch {
-    /* The choice holds until the app closes. */
+    /* Opening a file still works when storage is unavailable. */
   }
 }
 

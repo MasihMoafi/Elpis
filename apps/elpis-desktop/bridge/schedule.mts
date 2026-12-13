@@ -76,8 +76,6 @@ const shown = (task: Task) => ({
   ...(task.workflow ? { workflow: { id: task.workflow.id, name: task.workflow.name } } : {}),
   description: describeRule(task.rule),
 });
-/** A task's saved board, for the window that replays it. */
-export const boardOf = (task: Task) => task.workflow?.board ?? null;
 
 /** `dispatchWorkflow(job)` runs a scheduled workflow in an open window and resolves to its chat. */
 export function createSchedule({

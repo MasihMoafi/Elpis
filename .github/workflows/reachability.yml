@@ -30,6 +30,11 @@ jobs:
           import {join,dirname,normalize} from 'node:path'
           const files=execSync("git ls-files . ../../tools/elpis-claude",{encoding:"utf8"}).split('\n').filter(f=>/\.[mc]?tsx?$/.test(f))
           const sources=files.map(f=>ts.createSourceFile(f,readFileSync(f,"utf8"),ts.ScriptTarget.Latest,true))
+          const names=new Map()
+          for (const sf of sources) for (const word of sf.text.match(/[a-zA-Z_$][\w$]*/g)||[]) {
+            if(!names.has(word)) names.set(word,new Set())
+            names.get(word).add(sf.fileName)
+          }
           const modules=new Map(files.map(f=>[f.replace(/\.[mc]?tsx?$/,''),f]))
           const used = new Map, all=new Set()
           for (const sf of sources) for (const s of sf.statements){
@@ -51,7 +56,7 @@ jobs:
               for(const d of s.declarationList?.declarations||[s])if(d.name?.text&&!used.get(f).has(d.name.text)){
                 const key=d.name.text
                 const count=sf.text.split(key).length-1
-                console.log('CAND',f,key,count)
+                if(names.get(key)?.size===1)console.log('LOCAL',f,key,count)
               }
             }
           }
@@ -59,7 +64,7 @@ jobs:
       - name: Focused checks
         if: always()
         run: |
-          node --test --test-timeout=90000 --test-reporter=tap desktop/package.test.mts desktop/{editors,browser,browser-annotations}.test.cts bridge/{matilda-companion,chat-worktree,love-agents,provider-models-connection}.test.mts bridge/router/{infra/environment,app/setup,app/views-ticket,app/views-names,policy-settings,executor/service}.test.mts tests/chat-worktree.test.mts ../../tools/elpis-claude/test/workflow-runner.test.mts
+          node --test --test-timeout=90000 --test-reporter=tap desktop/package.test.mts desktop/{state-survive,editors,browser,browser-annotations}.test.cts bridge/{schedule,matilda-companion,chat-worktree,love-agents,provider-models-connection}.test.mts bridge/router/{infra/environment,app/setup,app/views-ticket,app/views-names,policy-settings,executor/service}.test.mts tests/chat-worktree.test.mts ../../tools/elpis-claude/test/workflow-runner.test.mts
       - name: Check legacy drawings in Chrome
         if: always()
         run: |
@@ -84,3 +89,31 @@ jobs:
             console.log('BOARD',results)
           }finally{await browser.close()}
           JS
+      - name: Validate command filters against the Rust sources
+        if: always()
+        working-directory: .
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import tomllib,re
+          tree=Path("codex-rs")
+          contents={}
+          for k,v in tomllib.loads(Path("tools/verify-elpis/surfaces.toml").read_text())["commands"].items():
+              a=v['argv']
+              if v['mode']!='test' or '-p' not in a:continue
+              package=a[a.index('-p')+1]
+              target=next((x for x in tree.glob('*/Cargo.toml') if tomllib.loads(x.read_text()).get('package',{}).get('name')==package),None)
+              if not target:
+                  print('MISSING_PACKAGE',k,package)
+                  continue
+              if package not in contents:
+                  contents[package]='\n'.join(str(p)+'\n'+p.read_text(errors='ignore') for p in target.parent.rglob('*.rs'))
+              if '--bin' in a:print('BINARY',k,a[a.index('--bin')+1],tomllib.loads(target.read_text()).get('bin',[]))
+              if '--test' in a and not (target.parent/'tests'/(a[a.index('--test')+1]+'.rs')).exists():print('SUITE',k,a[a.index('--test')+1])
+              arg=next((word for i,word in enumerate(a) if i and not word.startswith('-') and a[i-1] not in ('-p','--test','--bin')),None)
+              if arg and arg.split('::')[0] not in contents[package]:print('STALE',k,arg)
+          PY
+      - name: Exercise existing verification script
+        if: always()
+        working-directory: .
+        run: bash tests/verify-elpis/test_verify_elpis.sh
