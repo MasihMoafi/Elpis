@@ -120,6 +120,13 @@ async function main() {
         await setup.waitFor({ timeout: 5000 });
         await setup.scrollIntoViewIfNeeded();
         await shot('skills');
+        const switches = page.locator('[role="switch"][aria-label^="Use pstack:"]');
+        const total = await switches.count();
+        const active = await page.locator('[role="switch"][aria-label^="Use pstack:"][aria-checked=true]').count();
+        console.log('pstack active skills', active, 'of', total);
+        assert.ok(total > 1);
+        assert.equal(active, total);
+        await checked('pstack:setup-pstack', true);
         await page.reload(); await ledger('Plugins'); await checked('pstack', true);
         assert.equal(await install.count(), 0);
         await page.getByRole('switch', { name: 'Use pstack' }).click();
@@ -128,6 +135,10 @@ async function main() {
         await theme('dark');
         await shot('disabled');
         assert.equal(await install.count(), 0);
+        await page.getByRole('switch', { name: 'Use pstack' }).click();
+        await checked('pstack', true);
+        await ledger('Skills');
+        await checked('pstack:setup-pstack', true);
         assert.deepEqual(errors, []);
       } catch (error) {
         await shot('failure');
