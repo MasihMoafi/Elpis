@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useState } from "react";
-import { ArrowRight, MessageSquare } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, ChevronLeft, ChevronRight, MessageSquare, X } from "lucide-react";
+import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { Connection } from "@/lib/roadmap";
@@ -8,6 +9,7 @@ import type { Exchange, MessagePage } from "@/bridge/roadmap-messages.mts";
 
 export function useExchanges() {
   const [messages, setMessages] = useState<Exchange[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [before, setBefore] = useState<number | null>();
   const [error, setError] = useState("");
   const [older, setOlder] = useState(false);
@@ -16,10 +18,11 @@ export function useExchanges() {
       const page = await api<MessagePage>("/workflows/messages" + (cursor ? "?before=" + cursor : ""), undefined, signal);
       if (signal?.aborted || !Array.isArray(page.messages)) return;
       setMessages(previous => {
-        const byId = new Map([...previous, ...page.messages].map(m => [m.from + ":" + m.item + ":" + m.to, m]));
+        const byId = new Map([...previous, ...page.messages].map(m => [messageId(m), m]));
         const next = [...byId.values()].sort((a, b) => b.at - a.at);
         return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
       });
+      setLoaded(true);
       setBefore(value => cursor || value === undefined ? page.before : value);
       setError("");
     } catch { if (!signal?.aborted) setError("Message history could not be refreshed."); }
@@ -34,7 +37,7 @@ export function useExchanges() {
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
   }, []);
-  return { messages, error, earlier: before ? (
+  return { messages, error, loaded, earlier: before ? (
     <Button size="sm" variant="ghost" disabled={older} onClick={() => {
       setOlder(true); void read(undefined, before).finally(() => setOlder(false));
     }}>{older ? "Reading history…" : "Load earlier messages"}</Button>
@@ -46,22 +49,73 @@ const stamp = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle
 
 export function ExchangeDetails({ messages, name, open }: People & { messages: Exchange[] }) {
   return <ol className="divide-y divide-border">
-    {messages.map(m => <li key={m.from + m.item + m.to} className="space-y-2 py-3">
+    {messages.map(m => <li key={messageId(m)} className="space-y-2 py-3">
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <strong>{name(m.from)}</strong><ArrowRight size={14} aria-label="to" /><strong>{name(m.to)}</strong>
+        <strong className="text-primary">{name(m.from)}</strong><ArrowRight size={14} aria-label="to" /><strong>{name(m.to)}</strong>
         <time dateTime={new Date(m.at).toISOString()}>{stamp(m.at)}</time>
       </div>
-      <p className="whitespace-pre-wrap break-words" dir="auto">{m.text}</p>
+      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]" dir="auto">{m.text}</p>
       <p className="text-sm text-muted-foreground">{m.receipt ? "Recorded in recipient chat" : "Sent · Receipt unconfirmed"}</p>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => open(m.from)}>Open source chat</Button>
         <Button size="sm" variant="ghost" onClick={() => open(m.to)}>Open recipient</Button>
       </div>
-      <div className="break-all font-mono text-xs text-muted-foreground">{m.source} · {m.turn} / {m.item}
+      <Disclosure>
+        <DisclosureSummary>Message source</DisclosureSummary>
+        <div className="break-all text-xs text-muted-foreground">{m.source} · {m.turn} / {m.item}
         {m.receipt && <p>Receipt · {m.receipt.turn} / {m.receipt.item}</p>}
-      </div>
+        </div>
+      </Disclosure>
     </li>)}
   </ol>;
+}
+
+const messageId = (m: Exchange) => JSON.stringify([m.from, m.turn, m.item, m.to]);
+
+/** Open on the selected direction and keep the same line visible if a reply arrives. */
+export function ExchangeDialogue({ messages, from, to, name, open, close, pending, error }: People & {
+  messages: Exchange[]; from: string; to: string; close: () => void; pending: boolean; error: string;
+}) {
+  const panel = useRef<HTMLElement>(null);
+  const [chosen, choose] = useState("");
+  const items = messages.filter(m => (m.from === from && m.to === to) || (m.from === to && m.to === from));
+  const current = items.find(m => messageId(m) === chosen) ?? items.find(m => m.from === from) ?? items[0];
+  const index = current ? items.indexOf(current) : -1;
+  useEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => {
+    if (current && !chosen) choose(messageId(current));
+  }, [chosen, current]);
+  function step(delta: number) {
+    const next = items[index + delta];
+    if (next) choose(messageId(next));
+  }
+  return <section ref={panel} tabIndex={-1} aria-label="Message exchange"
+    className="hud-cut z-10 mx-2 mb-2 flex max-h-[48%] min-h-0 flex-col border border-border border-t-2 border-t-primary bg-card shadow-lg"
+    onKeyDown={event => {
+      if (items.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight"))
+        step(event.key === "ArrowLeft" ? 1 : -1);
+      else return;
+      event.stopPropagation();
+      event.preventDefault();
+    }}>
+    <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1">
+      <MessageSquare className="text-primary" size={16} />
+      <strong className="mr-auto text-sm">{current ? "Messages" : "Connection"}</strong>
+      {items.length > 1 && <>
+        <Button size="icon-sm" variant="ghost" focusableWhenDisabled aria-label="Older message" title="Older message" disabled={!items[index + 1]} onClick={() => step(1)}><ChevronLeft /></Button>
+        <span className="text-xs tabular-nums">{items.length - index} / {items.length}</span>
+        <Button size="icon-sm" variant="ghost" focusableWhenDisabled aria-label="Newer message" title="Newer message" disabled={!index} onClick={() => step(-1)}><ChevronRight /></Button>
+      </>}
+      <Button size="icon-sm" variant="ghost" aria-label="Close exchange" title="Close exchange" onClick={close}><X /></Button>
+    </div>
+    <div key={current && messageId(current)} aria-live="polite" className="min-h-0 select-text overflow-auto px-4 [overflow-wrap:anywhere]">
+      {current ? <ExchangeDetails messages={[current]} name={name} open={open} /> :
+        <div className="space-y-2 py-3">
+          <strong>{name(from)} · {name(to)}</strong>
+          <p>{error || (pending ? "Reading message history…" : "No recorded message between these agents in the loaded history.")}</p>
+        </div>}
+    </div>
+  </section>;
 }
 
 export function RoadmapConnections({ links, name, open }: People & { links: Connection[] }) {

@@ -9,7 +9,7 @@ import { EDGE_TYPES } from "@/components/agents-canvas/edges";
 import { api, type Thread } from "@/lib/api";
 import { keepMeasured, layoutSessions, type MapNode, type SessionsGraph } from "@/lib/sessions-map";
 import { Button } from "@/components/ui/button";
-import { ExchangeDetails, useExchanges } from "@/components/roadmap-connections";
+import { ExchangeDialogue, useExchanges } from "@/components/roadmap-connections";
 import { connections } from "@/lib/roadmap";
 import type { WorkflowRun } from "@/lib/workflow-identity";
 import { SessionNode } from "./session-node";
@@ -22,7 +22,7 @@ function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) 
     <EdgeLabelRenderer>
       <Button variant="outline" size="sm" className="nodrag nopan pointer-events-auto absolute"
         style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
-        aria-label={String(data?.description)} onClick={() => { if (typeof inspect === "function") inspect(); }}>
+        aria-label={String(data?.description)} onClick={e => { if (typeof inspect === "function") inspect(e.currentTarget); }}>
         <MessageSquare size={16} />{label}
       </Button>
     </EdgeLabelRenderer>
@@ -54,8 +54,17 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
   const [loading, setLoading] = useState(true);
   const refresh = useRef<() => void>(() => {});
   const named = useRef(runNames);
-  const { messages, earlier, error: historyError } = useExchanges();
-  const [pair, setPair] = useState<[string, string]>();
+  const { messages, earlier, loaded, error: historyError } = useExchanges();
+  const [selected, select] = useState<string>();
+  const trigger = useRef<HTMLElement | SVGElement | null>(null);
+  function inspect(id: string, element: HTMLElement | SVGElement) {
+    trigger.current = element;
+    select(id);
+  }
+  function close() {
+    select(undefined);
+    trigger.current?.focus({ preventScroll: true });
+  }
   const sources = useRef({ messages, runs, threads });
   useEffect(() => { sources.current = { messages, runs, threads }; refresh.current(); }, [messages, runs, threads]);
   // A run he renames shows its new name at once, without restarting a reading that is under way.
@@ -90,11 +99,12 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
           ? link.messages.length + " · " + new Date(first.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
           : "Depends on";
         const color = first ? "var(--primary)" : "var(--muted-foreground)";
-        extra.push({ id: link.kind + source + target, source, target, type: first ? "message" : "smoothstep", label,
+        const id = JSON.stringify([link.kind, source, target]);
+        extra.push({ id, source, target, type: first ? "message" : "smoothstep", label,
           ariaLabel: first ? "Messages from " + link.from + " to " + link.to : "Task dependency",
           style: { stroke: color, strokeDasharray: first ? undefined : "5 4" },
           markerEnd: { type: MarkerType.ArrowClosed, color },
-          data: first ? { from: link.from, to: link.to, inspect: () => setPair([link.from, link.to]),
+          data: first ? { inspect: (button: HTMLElement) => inspect(id, button),
             description: "Inspect messages from " + (people.get(link.from)?.name || link.from) + " to " + (people.get(link.to)?.name || link.to) } : {} });
       }
       const layout = { nodes: value.nodes, edges: [...value.edges, ...extra] };
@@ -125,9 +135,29 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
     return () => { disposed = true; clearInterval(timer); };
   }, [showAll, setNodes]);
   const name = (id: string) => nodes.find(n => n.data.threadId === id)?.data.title ?? id;
-  const exchange = pair ? messages.filter(m => (m.from === pair[0] && m.to === pair[1]) || (m.from === pair[1] && m.to === pair[0])) : [];
+  const edge = edges.find(item => item.id === selected);
+  const endpoint = (id: string) => nodes.find(n => n.id === id)?.data;
+  const from = edge && endpoint(edge.source);
+  const to = edge && endpoint(edge.target);
   return (
-    <section className="flex min-h-0 flex-1 flex-col" aria-label="Sessions map">
+    <section className="flex min-h-0 flex-1 flex-col" aria-label="Sessions map"
+      onKeyDownCapture={event => {
+        if (event.key === "Escape" && selected) {
+          close();
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if (event.key !== "Enter" && event.key !== " ") return;
+        const line = event.target;
+        if (!(line instanceof SVGElement) || !line.matches(".react-flow__edge")) return;
+        const id = line.dataset.id;
+        if (id) {
+          event.stopPropagation();
+          event.preventDefault();
+          inspect(id, line);
+        }
+      }}>
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <Switch aria-label="Show all chats" checked={showAll} onCheckedChange={onShowAll} />
         <span>Show all chats</span>
@@ -140,25 +170,26 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
           <p className="p-4">No chats with agents yet. Start a workflow on the Board, or ask Elpis to run something.</p>
         ) : (
           <div className="canvas-board relative flex-1 min-h-0">
-            {pair && <section aria-label="Message exchange"
-              className="absolute inset-y-0 right-0 z-10 w-full max-w-sm overflow-auto border-l border-border bg-background p-4">
-              <Button variant="outline" size="sm" onClick={() => setPair(undefined)}>Close exchange</Button>
-              <ExchangeDetails messages={exchange} name={name} open={onOpenChat} />
-            </section>}
-            <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={MAP_EDGES}
+            <ReactFlow nodes={nodes} edges={edge ? edges.map(e => e.id === selected ? { ...e, selected: true } : e) : edges} nodeTypes={NODE_TYPES} edgeTypes={MAP_EDGES}
               // The map keeps what it measures of its cards, and nothing else: a card is not moved or selected.
               onNodesChange={changes => onNodesChange(changes.filter(change => change.type === "dimensions"))}
               defaultViewport={viewport.current ?? { x: 48, y: 48, zoom: OPEN_ZOOM }}
               onMoveEnd={(_, next) => { viewport.current = next; }}
               minZoom={MIN_ZOOM} maxZoom={2} nodesDraggable={false} nodesConnectable={false}
-              onEdgeClick={(_, edge) => {
-                if (typeof edge.data?.from === "string" && typeof edge.data.to === "string") setPair([edge.data.from, edge.data.to]);
+              onPaneClick={() => select(undefined)}
+              onEdgeClick={(event, link) => {
+                const line = (event.target as Element).closest<SVGElement>(".react-flow__edge");
+                if (line) inspect(link.id, line);
               }}
               onNodeClick={(_, node) => { if (node.data.threadId) onOpenChat(node.data.threadId); }}
               colorMode={dark ? "dark" : "light"} proOptions={{ hideAttribution: true }}>
               <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
               <Controls showInteractive={false} fitViewOptions={{ padding: 0.08, maxZoom: 1 }} />
             </ReactFlow>
+            {edge && from && to && <ExchangeDialogue key={edge.id}
+              messages={messages} from={from.threadId ?? from.id} to={to.threadId ?? to.id}
+              pending={!loaded} error={historyError} close={close} open={onOpenChat}
+              name={id => id === from.id ? from.title : id === to.id ? to.title : name(id)} />}
           </div>
         )}
     </section>

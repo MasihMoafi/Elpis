@@ -1,5 +1,5 @@
 import type React from "react";
-import { PanelLeft } from "lucide-react";
+import { CalendarClock, PanelLeft } from "lucide-react";
 import { BrandWordmark } from "@/components/brand-wordmark";
 import { NewChatIcon, SettingsIcon, ThemeIcon } from "@/components/elpis-icons";
 import { ReorderItem, type useReorder } from "@/components/reorder";
@@ -103,8 +103,8 @@ export function WorkspaceSidebar({
           <NewChatIcon size={16} />
           New chat
         </Button>
-        {arrangedPages.map(page => (
-          <ReorderItem
+        {arrangedPages.map(page => {
+          const row = <ReorderItem
             key={page.id}
             reorder={pageReorder}
             itemId={page.id}
@@ -117,7 +117,7 @@ export function WorkspaceSidebar({
                 aria-label={page.name}
                 data-shortcut={shortcutHint(shownPageShortcut(page.id) ?? "", preferences)}
                 aria-current={
-                  view === page.id || (page.id === "mother" && view === "chat" && selected?.motherAgent)
+                  (view === page.id && !(page.id === "canvas" && pages.workflowTab === "scheduled")) || (page.id === "mother" && view === "chat" && selected?.motherAgent)
                     ? "page"
                     : undefined
                 }
@@ -137,8 +137,19 @@ export function WorkspaceSidebar({
                 )}
               </Button>
             }
-          />
-        ))}
+          />;
+          if (page.id !== "canvas") return row;
+          const scheduled = view === "canvas" && pages.workflowTab === "scheduled";
+          return <div key={page.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-0.5">
+            {row}
+            <Button variant="ghost" aria-label="Schedule" title="Schedule automations"
+              aria-current={scheduled ? "page" : undefined}
+              onClick={() => { pages.setWorkflowTab("scheduled"); show("canvas"); }}>
+              <CalendarClock size={16} />
+              {sidebarWidth >= 240 && "Schedule"}
+            </Button>
+          </div>;
+        })}
       </nav>
       <SearchField
         ref={searchInput}
