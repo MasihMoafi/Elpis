@@ -183,6 +183,11 @@ function catalogPage(t: TestContext, added?: FixtureMarket) {
     path: path.join(home, ".tmp/plugins/.agents/plugins/marketplace.json"),
     plugins: [plugin, { id: "notes@openai-curated", name: "notes", installPolicy: "AVAILABLE" }],
   };
+  const skills = [
+    { name: "pstack:architect", pluginId: "pstack@cursor-plugins", path: "/architect/SKILL.md", enabled: false },
+    { name: "pstack:arena", pluginId: "pstack@cursor-plugins", path: "/arena/SKILL.md", enabled: false },
+    { name: "local", path: "/local/SKILL.md", enabled: false },
+  ];
   const f = {
     plugin,
     market,
@@ -223,7 +228,19 @@ function catalogPage(t: TestContext, added?: FixtureMarket) {
         return {};
       }
       if (method === "plugin/installed") return f.catalog;
-      if (method === "skills/list") return { data: [] };
+      if (method === "skills/list") return { data: added ? [{ skills }] : [] };
+      if (method === "config/read") return {
+        layers: [{ name: { type: "user" }, version: "v1" }],
+        config: { skills: { config: [{ name: "pstack:arena", enabled: false }] } },
+      };
+      if (method === "config/batchWrite") {
+        const { edits } = params as { edits: { value: { path?: string; enabled: boolean }[] }[] };
+        for (const entry of edits[0]!.value) {
+          const skill = skills.find(item => item.path === entry.path);
+          if (skill) skill.enabled = entry.enabled;
+        }
+        return {};
+      }
       throw new Error(`Unexpected method ${method}`);
     },
   } as unknown as ConstructorParameters<typeof CustomizePage>[0]);
@@ -397,6 +414,9 @@ test("pstack adds Cursor only on install and respects existing catalogs and inst
     { method: "marketplace/add", params: { source: "https://github.com/cursor/plugins.git" } },
     { method: "plugin/install", params: { pluginName: "pstack", marketplacePath: market.path } },
   ]);
+  assert.deepEqual(result.skills.data?.filter(skill => skill.enabled).map(skill => skill.id), ["pstack:architect"]);
+  const updated = await f.page.changePlugin({ action: "enable-skills", id });
+  assert.deepEqual(updated.skills.data?.filter(skill => skill.enabled).map(skill => skill.id), ["pstack:architect", "pstack:arena"]);
   plugin.installed = false;
   plugin.installPolicy = "NOT_AVAILABLE";
   await assert.rejects(f.page.changePlugin({ action: "install", id }), /Installation unavailable/);
