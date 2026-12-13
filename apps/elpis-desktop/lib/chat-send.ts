@@ -92,7 +92,7 @@ export function createChatSend({
   const { selected, busy, sending, setBusy, request, stickToBottom, setSubmissions, entries, selectedRef, setDisplayedThreadId } =
     session;
   const { model, newMode, effort, newPlan, setThreadPlans, setNewPlan, setNextTurn } = options;
-  const { projectChanging, cwd, projectId } = projectState;
+  const { draftCheck, cwd, projectId } = projectState;
   const { shellMode, textRef, setText, pickedMentions, dictating } = composer;
   const { select, settingsOf, patchThread, upsertThread } = conversations;
   const { ready, connected, markTurnStarted, setRuntimeNotices } = runtime;
@@ -123,7 +123,7 @@ export function createChatSend({
     }
     const outgoing = own ?? textRef.current,
       files = own === undefined ? attachmentsRef.current : [];
-    if ((!outgoing.trim() && !files.length) || (busy && !canSendFollowUp) || dictating || attaching || projectChanging)
+    if ((!outgoing.trim() && !files.length) || (busy && !canSendFollowUp) || dictating || attaching || draftCheck?.error)
       return;
     if (imageBlocked && own === undefined) return; // the box already says why
     if (missingChoiceNotice) return;
@@ -183,9 +183,13 @@ export function createChatSend({
       ...(sentMentions.length ? { mentions: sentMentions } : {}),
     };
     let errorThreadId = selected?.id;
+    let checkingFolder = !!draftCheck;
     try {
       let thread = selected;
       if (!thread) {
+        // Enter paints above, but only a verified folder can receive the actual request.
+        if (draftCheck) await draftCheck.ready;
+        checkingFolder = false;
         const result = await startThread(newMode, model, newChoice?.provider, newChatFolder(cwd), newWorktree);
         thread = result.thread;
         errorThreadId = thread.id;
@@ -317,7 +321,7 @@ export function createChatSend({
         saveAttachments(target, sentAttachments);
       }
       if (errorThreadId) setRuntimeNotices(previous => ({ ...previous, [errorThreadId!]: errorText(e) }));
-      else if (originalRequest === request.current) setError(String(errorText(e)));
+      else if (!checkingFolder && originalRequest === request.current) setError(errorText(e));
     } finally {
       sending.current--;
       setBusy(sending.current > 0);
