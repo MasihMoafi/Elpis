@@ -332,6 +332,7 @@ export function CanvasHeader({ view }: { view: CanvasController }) {
             <Button
               variant="ghost"
               size="sm"
+              aria-label="Schedule this workflow"
               title={
                 view.requestText.trim() ? "Run this workflow on a schedule" : "Write what the workflow should do first"
               }

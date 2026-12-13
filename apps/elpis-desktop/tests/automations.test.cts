@@ -142,7 +142,7 @@ test('Schedule on the Workflows board opens the form with that workflow, and the
   try {
     const { page } = f;
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
-    const schedule = page.getByRole('button', { name: 'Schedule', exact: true });
+    const schedule = page.getByRole('button', { name: 'Schedule this workflow', exact: true });
     assert.equal(await schedule.isDisabled(), true, 'nothing to schedule before the workflow says what to do');
     await page.getByLabel('Workflow request', { exact: true }).fill('Review yesterday\'s pull requests');
     await schedule.click();
@@ -163,7 +163,7 @@ test('Run now on a scheduled workflow replays its saved board in the window, out
     const { page } = f;
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
     await page.getByLabel('Workflow request', { exact: true }).fill('Summarise the open issues');
-    await page.getByRole('button', { name: 'Schedule', exact: true }).click();
+    await page.getByRole('button', { name: 'Schedule this workflow', exact: true }).click();
     await page.getByRole('button', { name: 'Create', exact: true }).click();
     // The draft changes after scheduling; the replay must use the saved board, and must not touch the draft.
     await page.getByRole('radio', { name: 'Board', exact: true }).click();
