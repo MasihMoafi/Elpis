@@ -192,6 +192,44 @@ test("stdio MCP initializes, forwards tools over the socket, and fails closed wh
   await assert.rejects(callBrowser(endpoint.path, "browser_tabs", {}));
 });
 
+test("the same schedule tool follows a desktop restart and rejects a different chat or revoked scope", { timeout: 10000 }, async () => {
+  const { scheduleMcpConfig } = await import("./schedule-mcp.mts");
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "schedule-reconnect-"));
+  const connectionFile = path.join(home, "connection.json");
+  let endpoint = await startBrowserAgentSocket({ connectionFile });
+  const config = scheduleMcpConfig(connectionFile, endpoint.scope("chat"), process.execPath)["mcp_servers.elpis_automations"];
+  const child = spawn(config.command, config.args, { env: config.env, stdio: ["pipe", "pipe", "pipe"] });
+  const lines = createInterface({ input: child.stdout });
+  const replies = lines[Symbol.asyncIterator]();
+  let id = 0;
+  const call = async (threadId = "chat", name = "automation_list") => {
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, _meta: { threadId } } }) + "\n");
+    const reply = JSON.parse((await replies.next()).value as string) as Response;
+    return reply.result;
+  };
+  try {
+    endpoint.setSchedules(() => ({ automations: ["first"] }));
+    assert.deepEqual(JSON.parse((await call()).content[0]!.text), { automations: ["first"] });
+    await endpoint.close();
+    assert.equal((await call()).isError, true);
+    endpoint = await startBrowserAgentSocket({ connectionFile });
+    const calls: string[] = [];
+    endpoint.setSchedules((owner: string) => { calls.push(owner); return { automations: ["second"] }; });
+    assert.deepEqual(JSON.parse((await call()).content[0]!.text), { automations: ["second"] });
+    assert.equal((await call("other")).isError, true);
+    assert.equal((await call("chat", "session_message")).isError, true);
+    endpoint.revoke("chat");
+    assert.equal((await call()).isError, true);
+    assert.deepEqual(calls, ["chat"]);
+  } finally {
+    child.stdin.end();
+    child.kill();
+    lines.close();
+    await endpoint.close();
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
+
 test("existing chats exchange attributed mail through the desktop without starting a turn", async t => {
   const { sessionMail, inboxNotice } = await import("./session-mail.mts");
   const { messagePage } = await import("./roadmap-messages.mts");

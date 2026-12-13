@@ -111,6 +111,17 @@ export async function handleMcp(
   return { jsonrpc: "2.0", id: request.id, error: { code: -32601, message: "Unknown MCP method" } };
 }
 
+// A running chat may outlive the window. Resolve its private endpoint on every
+// request and never replay a write after losing a response.
+export async function callDesktop(name: string, args: unknown, meta?: { threadId?: unknown }) {
+  const threadId = typeof meta?.threadId === "string" ? meta.threadId : process.env.ELPIS_THREAD_ID;
+  if (!threadId) throw Error("The browser requires host-owned session metadata.");
+  const socketPath = process.env.ELPIS_BROWSER_CONNECTION
+    ? JSON.parse(await fs.readFile(process.env.ELPIS_BROWSER_CONNECTION, "utf8")).socketPath
+    : process.env.ELPIS_BROWSER_SOCKET;
+  return callBrowser(socketPath, name, args, process.env.ELPIS_BROWSER_CAPABILITY, threadId);
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   lines.on("line", line => {
@@ -125,15 +136,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         );
         return;
       }
-      const response = await handleMcp(request, async (name, args, meta) => {
-        // A Claude session's MCP calls carry no _meta; its host names the thread in the environment (A37).
-        const threadId = typeof meta?.threadId === "string" ? meta.threadId : process.env.ELPIS_THREAD_ID;
-        if (typeof threadId !== "string") throw Error("The browser requires host-owned session metadata.");
-        const socketPath = process.env.ELPIS_BROWSER_CONNECTION
-          ? JSON.parse(await fs.readFile(process.env.ELPIS_BROWSER_CONNECTION, "utf8")).socketPath
-          : process.env.ELPIS_BROWSER_SOCKET;
-        return callBrowser(socketPath, name, args, process.env.ELPIS_BROWSER_CAPABILITY, threadId);
-      });
+      const response = await handleMcp(request, callDesktop);
       if (response) process.stdout.write(JSON.stringify(response) + "\n");
     })();
   });

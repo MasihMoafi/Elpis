@@ -3,6 +3,7 @@
 // MCP server, attached per chat like bridge/browser-mcp.mts; it reaches only /api/automations, with the key the app gives
 // it (bridge/server.mts automationAccess).
 import path from "node:path";
+import { callDesktop } from "./browser-mcp.mts";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
@@ -100,12 +101,12 @@ export const tools = [
   },
 ];
 
-export function scheduleMcpConfig(access: { url: string; key: string }, node = process.env.ELPIS_NODE_BIN || "node") {
+export function scheduleMcpConfig(connectionFile: string, capability: string, node = process.env.ELPIS_NODE_BIN || "node") {
   return {
     "mcp_servers.elpis_automations": {
       command: node,
       args: [fileURLToPath(import.meta.url)],
-      env: { ELPIS_AUTOMATIONS_URL: access.url, ELPIS_AUTOMATIONS_KEY: access.key },
+      env: { ELPIS_BROWSER_CONNECTION: connectionFile, ELPIS_BROWSER_CAPABILITY: capability },
     },
   };
 }
@@ -192,14 +193,13 @@ export async function handleMcp(
   return { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Unknown MCP method" } };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const base = process.env.ELPIS_AUTOMATIONS_URL,
-    key = process.env.ELPIS_AUTOMATIONS_KEY;
+// The current window owns the HTTP credential. Never send it to a long-lived chat.
+export function scheduleHandler({ url, key }: { url: string; key: string }) {
   const request: Request = async (route, body) => {
-    const response = await fetch(new URL(route, base as string), {
+    const response = await fetch(new URL(route, url), {
       method: body === undefined ? "GET" : "POST",
       headers: {
-        "x-elpis-automations": key as string,
+        "x-elpis-automations": key,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -214,6 +214,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       );
     return value as Task & { data: Task[] };
   };
+  return (id: string, name: string, args: unknown) => callTool(name, args, id, request);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   lines.on("line", line => {
     void (async () => {
@@ -227,9 +231,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         );
         return;
       }
-      const response = await handleMcp(message, (name, args, meta) =>
-        callTool(name, args, typeof meta?.threadId === "string" ? meta.threadId : process.env.ELPIS_THREAD_ID, request),
-      );
+      const response = await handleMcp(message, (name, args, meta) => {
+        if (typeof name !== "string" || !tools.some(tool => tool.name === name)) throw Error("Unknown automation tool.");
+        return callDesktop(name, args, meta);
+      });
       if (response) process.stdout.write(JSON.stringify(response) + "\n");
     })();
   });

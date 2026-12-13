@@ -20,6 +20,7 @@ export type MainServer = {
 export type BrowserAgentSocket = {
   path: string;
   connectionFile: string;
+  setSchedules: (handler: (id: string, name: string, args: unknown) => unknown) => void;
   setMail: (handler: (id: string, name: string, args: unknown) => unknown) => void;
   scope: (id: string) => unknown;
   rebind: (from: string, to: string) => void;
@@ -135,7 +136,7 @@ function createMainBackendImpl({
       );
       const { ensureInstalledRuntime, selectedDesktopEngine } = await import(pathToFileURL(path.join(appDir, "runtime.mts")).href);
       const { browserMcpConfig } = await import(pathToFileURL(path.join(appDir, "../bridge/browser-mcp.mts")).href);
-      const { scheduleMcpConfig } = await import(pathToFileURL(path.join(appDir, "../bridge/schedule-mcp.mts")).href);
+      const { scheduleMcpConfig, scheduleHandler } = await import(pathToFileURL(path.join(appDir, "../bridge/schedule-mcp.mts")).href);
       const browserAgentSocket = (await startBrowserAgentSocket({
         connectionFile: path.join(app.getPath("userData"), "browser-connection.json"),
       })) as BrowserAgentSocket;
@@ -154,7 +155,7 @@ function createMainBackendImpl({
                 browserAgentSocket.scope(id),
                 browserAgentSocket.connectionFile,
               ),
-              ...(state.getServer()?.automationAccess ? scheduleMcpConfig(state.getServer()?.automationAccess) : {}),
+              ...(state.getServer()?.automationAccess ? scheduleMcpConfig(browserAgentSocket.connectionFile, browserAgentSocket.scope(id)) : {}),
             }),
             bind: (from: string, to: string) => browserAgentSocket.rebind(from, to),
             close: (id: string) => {
@@ -189,6 +190,8 @@ function createMainBackendImpl({
               automations: true,
             }),
           );
+          const access = state.getServer()?.automationAccess;
+          if (access) browserAgentSocket.setSchedules(scheduleHandler(access));
         } catch (error) {
           client.close();
           throw error;

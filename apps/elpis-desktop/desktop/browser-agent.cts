@@ -396,6 +396,7 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
       | { call: (name: string, args: unknown) => unknown }
       | null = () => null,
     mail: ToolHandler | null = null,
+    schedules: ToolHandler | null = null,
     documents: ToolHandler | null = null,
     screenCapture: ToolHandler | null = null;
   if (connectionFile) {
@@ -449,6 +450,9 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
           if (request.name === "session_message" || request.name === "session_inbox") {
             if (!mail || id !== owner) throw Error("A chat can only use its own mailbox.");
             result = await mail(owner, request.name, request.arguments);
+          } else if (typeof request.name === "string" && request.name.startsWith("automation_")) {
+            if (!schedules || id !== owner) throw Error("Schedules are unavailable for this chat.");
+            result = await schedules(owner, request.name, request.arguments);
           } else if (screenTools.some(tool => tool.name === request.name)) {
             if (!screenCapture) throw Error("Screen capture is unavailable in this desktop.");
             result = await screenCapture(id, request.name, request.arguments);
@@ -478,6 +482,9 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
     connectionFile,
     setResolver(value: typeof resolveAgent) {
       resolveAgent = value;
+    },
+    setSchedules(value: ToolHandler) {
+      schedules = value;
     },
     setMail(value: ToolHandler) {
       mail = value;
@@ -514,6 +521,7 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
     async close() {
       resolveAgent = () => null;
       mail = null;
+      schedules = null;
       documents = null;
       screenCapture = null;
       scopes.clear();
