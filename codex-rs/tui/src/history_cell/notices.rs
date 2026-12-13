@@ -327,9 +327,15 @@ pub(crate) fn new_info_event(message: String, hint: Option<String>) -> PlainHist
 }
 
 pub(crate) fn new_error_event(message: String) -> PlainHistoryCell {
-    // Use a hair space (U+200A) to create a subtle, near-invisible separation
-    // before the text. VS16 is intentionally omitted to keep spacing tighter
-    // in terminals like Ghostty.
+    // Older engines return the vendor text wrapped in a loopback transport error.
+    let message = if message.contains("OpenRouter reserved credits for current in-flight requests.")
+        || (message.contains("provider `openrouter` returned 402")
+            && message.contains("current in-flight requests"))
+    {
+        "OpenRouter reserved credits for pending requests. Wait for them to finish, then retry."
+    } else {
+        &message
+    };
     let lines: Vec<Line<'static>> = vec![vec![format!("■ {message}").red()].into()];
     PlainHistoryCell { lines }
 }

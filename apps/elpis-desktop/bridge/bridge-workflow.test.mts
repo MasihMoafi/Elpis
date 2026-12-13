@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { DesktopClient } from "./client.mts";
 import { startDesktopServer } from "./server.mts";
@@ -380,5 +381,31 @@ test("browser rag command reaches actual native turn input without changing plai
       assert(required(submitted).endsWith(input === "/rag" ? "RAG request: " : "RAG request: show"));
     } else assert.equal(submitted, input);
     client.close();
+  }
+});
+
+test("an older workflow keeps its criteria and dependencies after its workers leave the recent chat list", async () => {
+  const home = createTestTempDir(path.join(os.tmpdir(), "roadmap-"));
+  const id = "00000000-0000-0000-0000-000000000098";
+  const { client, workflowRecords } = fixture({ clientOptions: { home } });
+  try {
+    const db = new DatabaseSync(path.join(home, "work_graphs_1.sqlite"));
+    try {
+      db.exec("CREATE TABLE work_graphs(id TEXT, root_thread_id TEXT, created_at_ms INTEGER);" +
+        "CREATE TABLE work_graph_tasks(graph_id TEXT, task_id TEXT, acceptance_criteria_json TEXT)");
+      db.prepare("INSERT INTO work_graphs VALUES (?,?,1)").run(id, ROOT);
+      db.prepare("INSERT INTO work_graph_tasks VALUES (?,?,?)").run(id, "check", JSON.stringify(["Reopen the saved thread"]));
+    } finally { db.close(); }
+    const check = { id: "check", kind: "verify", dependencies: ["build"], assignedThreadId: CHILD };
+    workflowRecords.push({ id, rootThreadId: ROOT, tasks: [{ id: "build" }, check] });
+    await client.initialize();
+    const history = await client.workflowHistory();
+    const task = history.data.find(run => run.id === id)?.tasks?.[1];
+    assert.ok(task);
+    assert.deepEqual(Reflect.get(task, "dependsOn"), ["build"]);
+    assert.deepEqual(Reflect.get(task, "acceptanceCriteria"), ["Reopen the saved thread"]);
+  } finally {
+    client.close();
+    removeTestTempDir(home);
   }
 });

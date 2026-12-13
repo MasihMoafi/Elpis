@@ -1,8 +1,8 @@
 //! Elpis: the App side of the provider-aware `/model` picker.
 //!
 //! The picker (chatwidget/elpis_providers.rs) asks the App to list a provider's models and to
-//! switch providers. A switch persists the new provider and model as the defaults and then
-//! continues the conversation on the new provider in a fork, reusing `thread/fork` with a
+//! switch providers. A switch leaves launch defaults alone and continues the conversation
+//! on the new provider in a fork, reusing `thread/fork` with a
 //! `model_provider`: a loaded thread ignores new settings on `thread/resume` while this TUI holds
 //! it, and a fork keeps the whole history while the old thread keeps its provider. A thread with
 //! no turns yet has nothing to carry, so it is replaced by a fresh session on the new provider.
@@ -11,6 +11,7 @@ use super::session_lifecycle::ThreadAttachPresentation;
 use super::*;
 use crate::app_server_session::ForkGoalContinuation;
 use crate::chatwidget::ElpisProviderEvent;
+use tokio_stream::StreamExt;
 
 /// Whether the app server's own list holds `provider_id`'s models: the provider it started with,
 /// or a bridged subscription whose models the bridge adds to that list.
@@ -32,13 +33,27 @@ impl App {
         match event {
             ElpisProviderEvent::OpenProviders => self.chat_widget.open_elpis_provider_popup(),
             ElpisProviderEvent::Browse { provider_id } => {
-                self.elpis_browse_provider(app_server, provider_id);
+                if !self.chat_widget.open_fresh_provider_models(&provider_id) {
+                    let request_id = self.chat_widget.begin_elpis_models_loading(&provider_id);
+                    self.elpis_browse_provider(app_server, provider_id, request_id);
+                }
+            }
+            ElpisProviderEvent::SearchCatalog {
+                provider_id,
+                request_id,
+            } => {
+                if self.chat_widget.model_popup_request_is_current(request_id) {
+                    self.elpis_browse_provider(app_server, provider_id, request_id);
+                }
             }
             ElpisProviderEvent::ModelsLoaded {
                 provider_id,
                 request_id,
                 result,
             } => {
+                if !self.chat_widget.model_popup_request_is_current(request_id) {
+                    return;
+                }
                 // Every provider's live list is kept for effort lookups once a model there runs.
                 if let Ok(presets) = &result
                     && crate::chatwidget::bridged_provider(&provider_id).is_none()
@@ -48,8 +63,7 @@ impl App {
                 }
                 // The app server's own list refreshes the shared catalog too, so a model added
                 // since startup can be picked and its effort levels are known.
-                if self.chat_widget.model_popup_request_is_current(request_id)
-                    && elpis_lists_app_server_catalog(&provider_id)
+                if elpis_lists_app_server_catalog(&provider_id)
                     && let Ok(presets) = &result
                     && self.chat_widget.replace_model_catalog(presets.clone())
                 {
@@ -61,7 +75,12 @@ impl App {
                     .finish_elpis_models_loading(request_id, provider_id, result);
             }
             ElpisProviderEvent::PrefetchPresets { provider_id, offer } => {
-                self.elpis_prefetch_presets(app_server, provider_id, offer);
+                // Attachment can queue a prefetch before the picker hands over its catalog.
+                if provider_id == self.chat_widget.config_ref().model_provider_id
+                    && self.chat_widget.preset_for_current_model().is_none()
+                {
+                    self.elpis_prefetch_presets(app_server, provider_id, offer);
+                }
             }
             ElpisProviderEvent::PresetsLoaded {
                 provider_id,
@@ -105,7 +124,12 @@ impl App {
     /// Lists a provider's models live, off the event loop, behind a loading picker. A gateway
     /// provider is asked directly, so a key saved a moment ago counts; every other provider,
     /// including ChatGPT while another provider is the default, is listed by the app server.
-    fn elpis_browse_provider(&mut self, app_server: &AppServerSession, provider_id: String) {
+    fn elpis_browse_provider(
+        &mut self,
+        app_server: &AppServerSession,
+        provider_id: String,
+        request_id: uuid::Uuid,
+    ) {
         let gateway = match crate::chatwidget::bridged_provider(&provider_id) {
             Some(_) => None,
             None => {
@@ -119,7 +143,6 @@ impl App {
                     .then_some(provider)
             }
         };
-        let request_id = self.chat_widget.begin_elpis_models_loading(&provider_id);
         let tx = self.app_event_tx.clone();
         let Some(provider) = gateway else {
             let model_provider =
@@ -182,7 +205,6 @@ impl App {
         tokio::spawn(async move {
             let result = crate::app_server_session::list_live_models(
                 request_handle,
-                uuid::Uuid::new_v4(),
                 Some(provider_id.clone()),
             )
             .await;
@@ -190,15 +212,40 @@ impl App {
         });
     }
 
-    /// A switch landed on the new provider: carry the unsent input over, then offer the new
-    /// model's effort levels, as Codex does after a model is picked.
-    async fn finish_provider_switch(
+    /// Keep editing the source draft until the destination is ready. Navigation and
+    /// submission must never race a provider change or send a draft to the old provider.
+    async fn wait_for_provider<T>(
         &mut self,
-        source: Option<ThreadId>,
-        input: Option<ThreadInputState>,
-    ) {
-        self.carry_input_after_provider_switch(source, input).await;
-        self.chat_widget.offer_effort_levels();
+        tui: &mut tui::Tui,
+        operation: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let mut events = tui.event_stream().fuse();
+        tui.frame_requester().schedule_frame();
+        tokio::pin!(operation);
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut operation => return result,
+                Some(event) = events.next() => {
+                    let size = tui.screen_size_for_event(&event)?;
+                    match event {
+                        TuiEvent::Key(key) if crate::key_hint::plain(KeyCode::Esc).is_press(key) => {
+                            color_eyre::eyre::bail!("switch cancelled");
+                        }
+                        TuiEvent::Key(key) => self.chat_widget.edit_provider_draft(key),
+                        TuiEvent::Paste(text) => {
+                            self.chat_widget.handle_paste(text.replace("\r\n", "\n").replace('\r', "\n"));
+                        }
+                        TuiEvent::Mouse(_) | TuiEvent::FocusLost => {}
+                        _ => {
+                            self.handle_draw_pre_render(tui, size)?;
+                            self.chat_widget.pre_draw_tick();
+                            self.render_chat_widget_frame(tui, size)?;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Move only unsent input to the replacement chat. The source keeps its questions and
@@ -246,10 +293,7 @@ impl App {
     ) {
         if provider_id == self.chat_widget.config_ref().model_provider_id {
             // The thread's own provider: an ordinary model change.
-            self.app_event_tx.send(AppEvent::UpdateModel(model.clone()));
-            self.app_event_tx
-                .send(AppEvent::UpdateReasoningEffort(None));
-            self.app_event_tx.send(AppEvent::PersistModelSelection {
+            self.app_event_tx.send(AppEvent::SelectSessionModel {
                 model,
                 effort: None,
             });
@@ -266,117 +310,91 @@ impl App {
             provider.name.clone()
         };
 
-        // The next launch starts here, with the provider's full model details.
-        let edits = vec![
-            crate::config_update::replace_config_value(
-                "model_provider",
-                serde_json::json!(provider_id),
-            ),
-            crate::config_update::replace_config_value("model", serde_json::json!(model)),
-        ];
-        if let Err(err) = self
-            .persist_model_defaults(
-                app_server.request_handle(),
-                edits,
-                "default provider and model",
-            )
-            .await
-        {
-            self.chat_widget.add_error_message(format!(
-                "Could not save {name} as the default provider: {}",
-                crate::config_update::format_config_error(&err)
-            ));
-        }
-        // New sessions in this terminal use it too.
-        self.harness_overrides.model_provider = Some(provider_id.clone());
-        self.harness_overrides.model = Some(model.clone());
-        self.config.model_provider_id = provider_id;
-        self.config.model_provider = provider;
-        self.config.model = Some(model.clone());
-        self.config.model_reasoning_effort = None;
-
-        let Some(thread_id) = self.chat_widget.thread_id() else {
-            let input = self.chat_widget.capture_thread_input_state();
-            self.start_fresh_session(
-                tui, app_server, /*session_start_source*/ None,
-                /*initial_user_message*/ None, /*new_thread_name*/ None,
-            )
-            .await;
-            self.finish_provider_switch(/*source*/ None, input).await;
+        if self.reject_pending_permission_root_switch() {
             return;
-        };
-        let mut fork_config = self.config.clone();
+        }
+        let source = self.chat_widget.thread_id();
+        let profile = source.and_then(|id| self.selected_server_profile(id));
+        let local_settings = self.local_settings.clone();
+        let mut config = self.config.clone();
+        config.model_provider_id = provider_id.clone();
+        config.model_provider = provider;
+        config.model = Some(model.clone());
+        config.model_reasoning_effort = None;
         if app_server.uses_remote_workspace() {
-            fork_config
+            config
                 .workspace_roots
                 .clone_from(&self.chat_widget.config_ref().workspace_roots);
         }
-        let selected_profile = self.selected_server_profile(thread_id);
-        match app_server
-            .fork_thread_at(
-                &self.local_settings,
-                fork_config,
-                thread_id,
-                /*last_turn_id*/ None,
-                /*before_turn_id*/ None,
-                ForkGoalContinuation::StartIfIdle,
-                selected_profile.as_ref(),
+        let start = async {
+            if let Some(thread_id) = source {
+                let fork = app_server
+                    .fork_thread_at(
+                        &local_settings,
+                        config.clone(),
+                        thread_id,
+                        /*last_turn_id*/ None,
+                        /*before_turn_id*/ None,
+                        ForkGoalContinuation::StartIfIdle,
+                        profile.as_ref(),
+                    )
+                    .await;
+                match fork {
+                    Ok(thread) => return Ok((thread, ThreadAttachPresentation::SessionLineage)),
+                    Err(err) if err.chain().any(|e| e.to_string().contains(NO_ROLLOUT)) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            let thread = app_server
+                .start_thread_with_session_start_source(
+                    &local_settings,
+                    &config,
+                    /*session_start_source*/ None,
+                    /*remote_cwd_override*/ None,
+                    profile.as_ref(),
+                )
+                .await?;
+            Ok((thread, ThreadAttachPresentation::Fresh))
+        };
+        let (thread, presentation) = match self.wait_for_provider(tui, start).await {
+            Ok(result) => result,
+            Err(error) => {
+                self.chat_widget
+                    .add_error_message(format!("Could not switch to {name}: {error}"));
+                return;
+            }
+        };
+        let presets = self.chat_widget.take_provider_presets(&provider_id);
+        let input = self.chat_widget.capture_thread_input_state();
+        self.detach_current_thread_for_navigation(app_server, Some(thread.session.thread_id))
+            .await;
+        let old_config = std::mem::replace(&mut self.config, config);
+        if let Err(error) = self
+            .replace_chat_widget_with_app_server_thread(
+                tui,
+                thread,
+                presentation,
+                /*initial_user_message*/ None,
             )
             .await
         {
-            Ok(forked) => {
-                let input = self.chat_widget.capture_thread_input_state();
-                self.detach_current_thread_for_navigation(
-                    app_server,
-                    Some(forked.session.thread_id),
-                )
-                .await;
-                match self
-                    .replace_chat_widget_with_app_server_thread(
-                        tui,
-                        forked,
-                        ThreadAttachPresentation::SessionLineage,
-                        /*initial_user_message*/ None,
-                    )
-                    .await
-                {
-                    Ok(()) => {
-                        self.finish_provider_switch(Some(thread_id), input).await;
-                        self.chat_widget.add_info_message(
-                            format!("Now on {name} · {model}."),
-                            Some(
-                                "This conversation continues in a fork; the previous thread \
-                                 keeps its provider."
-                                    .to_string(),
-                            ),
-                        );
-                    }
-                    Err(err) => self.chat_widget.add_error_message(format!(
-                        "Could not open the conversation on {name}: {err}"
-                    )),
-                }
-            }
-            Err(err)
-                if err
-                    .chain()
-                    .any(|cause| cause.to_string().contains(NO_ROLLOUT)) =>
-            {
-                // No turns yet: nothing to carry over but the owner's input.
-                let input = self.chat_widget.capture_thread_input_state();
-                self.start_fresh_session(
-                    tui, app_server, /*session_start_source*/ None,
-                    /*initial_user_message*/ None, /*new_thread_name*/ None,
-                )
-                .await;
-                self.finish_provider_switch(Some(thread_id), input).await;
-                self.chat_widget
-                    .add_info_message(format!("Now on {name} · {model}."), /*hint*/ None);
-            }
-            Err(err) => self.chat_widget.add_error_message(format!(
-                "Could not continue this conversation on {name}: {err}. New sessions (/new) \
-                 start on it."
-            )),
+            self.config = old_config;
+            self.chat_widget.add_error_message(format!(
+                "Could not open the conversation on {name}: {error}"
+            ));
+            return;
         }
+        self.carry_input_after_provider_switch(source, input).await;
+        if let Some(presets) = presets {
+            self.chat_widget
+                .remember_provider_presets(provider_id, presets);
+        }
+        self.chat_widget.offer_effort_levels();
+        self.chat_widget.add_info_message(
+            format!("Now on {name} · {model}."),
+            matches!(presentation, ThreadAttachPresentation::SessionLineage)
+                .then(|| "The previous thread keeps its provider.".to_string()),
+        );
     }
 }
 

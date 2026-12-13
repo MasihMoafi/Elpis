@@ -3,12 +3,14 @@
 set -euo pipefail
 
 WITH_FRONTEND=false
+FRONTEND_ONLY=false
 # --binaries-from <installed version> --reason <text>: the engine binaries (and the prompts built with them) come
 # from that installed version, which is only read; the bridge scripts come from this checkout. Nothing is built.
 FROM='' REASON=''
 while [ "$#" -gt 1 ]; do
     case "$1" in
         --with-frontend) WITH_FRONTEND=true; shift ;;
+        --frontend-only) WITH_FRONTEND=true; FRONTEND_ONLY=true; shift ;;
         --binaries-from) FROM=$2; shift 2 ;;
         --reason) REASON=$2; shift 2 ;;
         *) break ;;
@@ -16,7 +18,7 @@ while [ "$#" -gt 1 ]; do
 done
 NAME_RE='^[[:alnum:]][[:alnum:]_.-]*$'
 if [ "$#" -ne 1 ] || ! [[ "$1" =~ $NAME_RE ]] || { [ -n "$FROM" ] && ! [[ "$FROM" =~ $NAME_RE ]]; }; then
-    printf 'usage: %s [--with-frontend | --binaries-from <installed version> --reason <text>] <bundle-name> (letters, digits, dots, underscores and hyphens)\n' "$0" >&2
+    printf 'usage: %s [--with-frontend | --frontend-only | --binaries-from <installed version> --reason <text>] <bundle-name> (letters, digits, dots, underscores and hyphens)\n' "$0" >&2
     exit 2
 fi
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -111,26 +113,28 @@ fs.writeFileSync(process.argv[2], JSON.stringify({
 }) + '\n');
 NODE
 cp -a "$PROMPTS" "$NEW/codex-rs/"
-cp -a "$OLD/tools/elpis-claude" "$NEW/tools/"
-while IFS= read -r -d '' file; do
-    case "$file" in *.test.mjs|*.test.mts|*-e2e.mjs|*-e2e.mts|*/probe.mts|*/install-local.sh|*/elpis-wrapper|*/.gitignore) continue ;; esac
-    mkdir -p "$(dirname "$NEW/$file")"
-    cp -a "$R/$file" "$NEW/$file"
-done < <(git -C "$R" ls-files -z tools/elpis-claude)
-BRIDGE=tools/elpis-claude
-if [ -f "$NEW/$BRIDGE/package-lock.json" ] && ! cmp -s "$OLD/$BRIDGE/package-lock.json" "$NEW/$BRIDGE/package-lock.json"; then
-    # A copied symlink still points into the previous installation.
-    if [ -L "$NEW/$BRIDGE/node_modules" ]; then unlink "$NEW/$BRIDGE/node_modules"; fi
-    npm ci --prefix "$NEW/$BRIDGE" --omit=dev --ignore-scripts --no-fund --no-audit
+if [ "$FRONTEND_ONLY" = false ]; then
+    cp -a "$OLD/tools/elpis-claude" "$NEW/tools/"
+    while IFS= read -r -d '' file; do
+        case "$file" in *.test.mjs|*.test.mts|*-e2e.mjs|*-e2e.mts|*/probe.mts|*/install-local.sh|*/elpis-wrapper|*/.gitignore) continue ;; esac
+        mkdir -p "$(dirname "$NEW/$file")"
+        cp -a "$R/$file" "$NEW/$file"
+    done < <(git -C "$R" ls-files -z tools/elpis-claude)
+    BRIDGE=tools/elpis-claude
+    if [ -f "$NEW/$BRIDGE/package-lock.json" ] && ! cmp -s "$OLD/$BRIDGE/package-lock.json" "$NEW/$BRIDGE/package-lock.json"; then
+        # A copied symlink still points into the previous installation.
+        if [ -L "$NEW/$BRIDGE/node_modules" ]; then unlink "$NEW/$BRIDGE/node_modules"; fi
+        npm ci --prefix "$NEW/$BRIDGE" --omit=dev --ignore-scripts --no-fund --no-audit
+    fi
+    mkdir -p "$NEW/tools/elpis-claude/matilda"
+    cp "$R/apps/elpis-desktop/bridge/matilda-goals.mts" "$NEW/tools/elpis-claude/matilda/"
+    cp "$R/apps/elpis-desktop/bridge/router/executor/discovery.mts" "$NEW/tools/elpis-claude/matilda/matilda-sessions.mts"
 fi
-mkdir -p "$NEW/tools/elpis-claude/matilda"
-cp "$R/apps/elpis-desktop/bridge/matilda-goals.mts" "$NEW/tools/elpis-claude/matilda/"
-cp "$R/apps/elpis-desktop/bridge/router/executor/discovery.mts" "$NEW/tools/elpis-claude/matilda/matilda-sessions.mts"
 # The live launcher is the template: the bundle's own copy can be older (21 Oct: it lacked the
 # pinned TUI frontend and the shared bridge). Frontend changes require the explicit flag below.
 grep -qF "$OLD/" "$HOME/.local/bin/elpis" || { printf 'the live launcher does not use %s\n' "$OLD" >&2; exit 1; }
 # Literal replacement also supports paths containing sed delimiters or ampersands.
-node - "$HOME/.local/bin/elpis" "$NEW/elpis-wrapper" "$OLD" "$NEW" "$R/tools/elpis-claude/elpis-wrapper" "$WITH_FRONTEND" "$R" "$HEADC" <<'NODE'
+node - "$HOME/.local/bin/elpis" "$NEW/elpis-wrapper" "$OLD" "$NEW" "$R/tools/elpis-claude/elpis-wrapper" "$WITH_FRONTEND" "$R" "$HEADC" "$FRONTEND_ONLY" <<'NODE'
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -172,12 +176,19 @@ if (process.argv[7] === 'true') {
     }
     frontendLine = `FRONTEND='${`${process.argv[5]}/elpis-next`.replace(/'/g, "'\\''")}'`;
 }
-const direct = fs.readFileSync(process.argv[6], 'utf8').match(/^direct\(\) \{[\s\S]*?^\}/m)?.[0];
-if (!direct) throw new Error('The launcher permission policy is missing');
-const previous = live.split('\n').map(line => line.startsWith('FRONTEND=')
-    ? frontendLine ?? line : line.split(process.argv[4]).join(process.argv[5])).join('\n');
-const updated = previous.replace(/^direct\(\) \{[^\n]*\}$|^direct\(\) \{\n[\s\S]*?^\}/m, direct);
-if (updated === previous && !previous.includes(direct)) throw new Error('The installed launcher has no recognized direct entry point');
+let updated;
+if (process.argv[10] === 'true') {
+    // Update only the verified literal selector. Keep the existing engine, provider routes,
+    // shell setup and launch policy byte-for-byte, including any workstation customization.
+    updated = live.replace(/^FRONTEND=.*$/m, () => frontendLine);
+} else {
+    const direct = fs.readFileSync(process.argv[6], 'utf8').match(/^direct\(\) \{[\s\S]*?^\}/m)?.[0];
+    if (!direct) throw new Error('The launcher permission policy is missing');
+    const previous = live.split('\n').map(line => line.startsWith('FRONTEND=')
+        ? frontendLine ?? line : line.split(process.argv[4]).join(process.argv[5])).join('\n');
+    updated = previous.replace(/^direct\(\) \{[^\n]*\}$|^direct\(\) \{\n[\s\S]*?^\}/m, direct);
+    if (updated === previous && !previous.includes(direct)) throw new Error('The installed launcher has no recognized direct entry point');
+}
 fs.writeFileSync(process.argv[3], updated, { mode: 0o755 });
 fs.writeFileSync(path.join(process.argv[5], 'previous-wrapper'), live, { mode: 0o755 });
 NODE
@@ -207,6 +218,21 @@ fs.writeFileSync(file, JSON.stringify({
 }) + '\n');
 NODE
     printf 'skipped: %s\nreason: %s\n' "$SKIPPED" "$REASON" >&2
+fi
+if [ "$FRONTEND_ONLY" = true ]; then
+    # A later install may have changed the wrapper. Refuse an out-of-order rollback.
+    {
+        printf '#!/usr/bin/env bash\nset -euo pipefail\n'
+        printf 'cmp -s %q "$HOME/.local/bin/elpis" || { echo "Launcher changed; rollback refused." >&2; exit 1; }\n' "$NEW/elpis-wrapper"
+        printf 'cp %q "$HOME/.local/bin/elpis.new"\nmv "$HOME/.local/bin/elpis.new" "$HOME/.local/bin/elpis"\n' "$NEW/previous-wrapper"
+    } > "$NEW/rollback.sh"
+    chmod 755 "$NEW/rollback.sh"
+    cmp -s "$HOME/.local/bin/elpis" "$NEW/previous-wrapper" || { echo 'Launcher changed during install.' >&2; exit 1; }
+    cp "$NEW/elpis-wrapper" "$HOME/.local/bin/elpis.new"
+    mv "$HOME/.local/bin/elpis.new" "$HOME/.local/bin/elpis"
+    activated=true
+    printf 'Selected terminal %s (rollback: bash %s/rollback.sh). Desktop and engine selectors unchanged.\n' "$NEW" "$NEW"
+    exit 0
 fi
 {
     # The generated rollback expands HOME when it runs.

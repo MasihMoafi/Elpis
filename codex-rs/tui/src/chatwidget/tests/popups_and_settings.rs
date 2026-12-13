@@ -3772,19 +3772,10 @@ async fn model_reasoning_selection_popup_applies_custom_effort() {
     chat.handle_key_event(KeyEvent::from(KeyCode::Down));
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
-    let selected_effort_events = std::iter::from_fn(|| rx.try_recv().ok())
-        .filter_map(|event| match event {
-            AppEvent::UpdateReasoningEffort(effort) => Some((None, effort)),
-            AppEvent::PersistModelSelection { model, effort } => Some((Some(model), effort)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        selected_effort_events,
-        vec![
-            (None, Some(custom_effort.clone())),
-            (Some("gpt-5.5".to_string()), Some(custom_effort)),
-        ]
+    assert_matches!(
+        rx.try_recv(),
+        Ok(AppEvent::SelectSessionModel { model, effort: Some(effort) })
+            if model == "gpt-5.5" && effort == custom_effort
     );
 }
 
@@ -3824,8 +3815,8 @@ async fn select_ultra_with_multi_agent_thread_limit(max_threads: usize) -> (bool
     let mut warnings = Vec::new();
     while let Ok(event) = rx.try_recv() {
         match event {
-            AppEvent::ApplyAdvancedReasoning {
-                effort: ReasoningEffortConfig::Ultra,
+            AppEvent::SelectSessionModel {
+                effort: Some(ReasoningEffortConfig::Ultra),
                 ..
             } => {
                 selected_ultra = true;
@@ -3861,7 +3852,7 @@ async fn ultra_reasoning_selection_skips_warning_below_threshold() {
 }
 
 #[tokio::test]
-async fn max_reasoning_selection_persists_model_selection() {
+async fn max_reasoning_default_shortcut_saves_effort_for_current_model() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
     chat.set_reasoning_effort(Some(ReasoningEffortConfig::High));
 
@@ -3871,7 +3862,7 @@ async fn max_reasoning_selection_persists_model_selection() {
         description: "Maximum reasoning".to_string(),
     }];
     chat.open_advanced_reasoning_popup(preset);
-    chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
+    chat.handle_key_event(KeyEvent::from(KeyCode::Char('d')));
 
     let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
     assert!(events.iter().any(|event| matches!(
@@ -3880,10 +3871,7 @@ async fn max_reasoning_selection_persists_model_selection() {
     )));
     assert!(events.iter().any(|event| matches!(
         event,
-        AppEvent::PersistModelSelection {
-            model,
-            effort: Some(ReasoningEffortConfig::Max),
-        } if model == "gpt-5.5"
+        AppEvent::PersistEffortSelection(Some(ReasoningEffortConfig::Max))
     )));
     assert!(
         events

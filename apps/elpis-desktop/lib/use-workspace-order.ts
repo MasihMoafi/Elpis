@@ -13,7 +13,7 @@ export function useWorkspaceOrder(
   projectState: ReturnType<typeof useProjectState>,
   setError: Dispatch<SetStateAction<string>>,
 ) {
-  const { projects, workflowProjectId, setProjects } = projectState;
+  const { projects, projectId, setProjects } = projectState;
   const orderSave = useRef<Promise<typeof projects> | null>(null);
   // The sidebar's pages in the person's order (drag and drop, or Alt+Up/Down), saved with the preferences.
   const arrangedPages = arrange(
@@ -60,7 +60,7 @@ export function useWorkspaceOrder(
       // visible move, to the last order that actually reached storage.
       const saved = (orderSave.current ?? Promise.resolve(projects)).then(async confirmed => {
         try {
-          await saveProjects(next, workflowProjectId);
+          await saveProjects(next, projectId);
           return next;
         } catch (cause) {
           setProjects(current => current === next ? confirmed : current);

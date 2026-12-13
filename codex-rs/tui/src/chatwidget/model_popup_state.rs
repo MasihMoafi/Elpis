@@ -53,9 +53,7 @@ impl ChatWidget {
     /// never changed here, even when the new list no longer carries it.
     pub(crate) fn replace_model_catalog(&mut self, presets: Vec<ModelPreset>) -> bool {
         self.model_catalog_error = None;
-        if presets.is_empty()
-            || self.model_catalog.try_list_models().ok().as_ref() == Some(&presets)
-        {
+        if presets.is_empty() || self.model_catalog.models == presets {
             return false;
         }
         Arc::make_mut(&mut self.model_catalog).models = presets;

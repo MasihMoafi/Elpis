@@ -26,6 +26,21 @@ fn proof_symbols_render_inline_and_in_display_math_but_not_code() {
 }
 
 #[test]
+fn set_builder_and_divisibility_render_without_rewriting_code() {
+    let source = r"\[
+C=\{n\in\mathbb N\mid n\geq2,\ n\text{ cannot be expressed as a product of primes}\}
+\]";
+    assert_eq!(
+        plain(source, 100).trim(),
+        "C={n∈ℕ ∣ n≥2, n cannot be expressed as a product of primes}"
+    );
+    assert_eq!(plain(r"\(p\mid n,\ q\nmid n\)", 80), "p ∣ n, q ∤ n");
+    assert_eq!(plain(r"\(a\equiv b\pmod{m}\)", 80), "a≡ b (mod m)");
+    assert_eq!(plain(r"\(\left\{x\middle|x>0\right\}\)", 80), "{x|x>0}");
+    assert_eq!(plain(r"`\mid`", 80), r"\mid");
+}
+
+#[test]
 fn unicode_math_snapshot() {
     let source = r"The spectrum is $\lambda_1 \leq \lambda_2$ on $\mathbb{R}^n$.
 

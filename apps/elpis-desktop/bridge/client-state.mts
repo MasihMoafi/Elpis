@@ -59,6 +59,7 @@ export type BrowserConfig = {
 };
 
 export type ClientStateOptions = {
+  profileHome: string;
   chatHistory: ElpisChatHistory;
   socket: ClientSocket;
   openSocket: (() => Promise<ClientSocket>) | undefined;
@@ -83,6 +84,7 @@ export type ClientStateOptions = {
 export interface ClientState extends ClientStateOptions {}
 export class ClientState {
   constructor(options: ClientStateOptions) {
+    this.profileHome = options.profileHome;
     this.chatHistory = options.chatHistory;
     this.socket = options.socket;
     this.openSocket = options.openSocket;

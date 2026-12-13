@@ -249,7 +249,7 @@ async fn reasoning_selection_in_plan_mode_opens_scope_prompt_event() {
     let preset = get_available_model(&chat, "gpt-5.5");
     chat.open_reasoning_popup(preset);
     chat.handle_key_event(KeyEvent::from(KeyCode::Down));
-    chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
+    chat.handle_key_event(KeyEvent::from(KeyCode::Char('d')));
 
     let event = rx.try_recv().expect("expected AppEvent");
     assert_matches!(
@@ -276,7 +276,7 @@ async fn reasoning_selection_in_plan_mode_without_effort_change_does_not_open_sc
 
     let preset = get_available_model(&chat, "gpt-5.5");
     chat.open_reasoning_popup(preset);
-    chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
+    chat.handle_key_event(KeyEvent::from(KeyCode::Char('d')));
 
     let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
     assert!(
@@ -307,13 +307,13 @@ async fn reasoning_selection_in_plan_mode_matching_plan_effort_but_different_glo
     set_chatgpt_auth(&mut chat);
 
     // Reproduce: Plan effective reasoning remains the preset (medium), but the
-    // global default differs (high). Pressing Enter on the current Plan choice
+    // global default differs (high). Explicitly saving the current Plan choice
     // should open the scope prompt rather than silently rewriting the global default.
     chat.set_reasoning_effort(Some(ReasoningEffortConfig::High));
 
     let preset = get_available_model(&chat, "gpt-5.5");
     chat.open_reasoning_popup(preset);
-    chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
+    chat.handle_key_event(KeyEvent::from(KeyCode::Char('d')));
 
     let event = rx.try_recv().expect("expected AppEvent");
     assert_matches!(
@@ -420,29 +420,19 @@ async fn advanced_reasoning_selection_in_plan_mode_uses_expected_scope() {
         chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
         let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
-        if effort == ReasoningEffortConfig::Ultra {
-            assert!(events.iter().any(|event| matches!(
-                event,
-                AppEvent::ApplyAdvancedReasoning {
-                    model,
-                    effort: ReasoningEffortConfig::Ultra,
-                } if model == "gpt-5.5"
-            )));
-            assert!(events.iter().all(|event| !matches!(
-                event,
-                AppEvent::OpenPlanReasoningScopePrompt { .. }
-                    | AppEvent::PersistPlanModeReasoningEffort(_)
-                    | AppEvent::PersistModelSelection { .. }
-            )));
-        } else {
-            assert!(events.iter().any(|event| matches!(
-                event,
-                AppEvent::OpenPlanReasoningScopePrompt {
-                    model,
-                    effort: Some(ReasoningEffortConfig::Max),
-                } if model == "gpt-5.5"
-            )));
-        }
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AppEvent::SelectSessionModel {
+                model,
+                effort: Some(selected),
+            } if model == "gpt-5.5" && selected == &effort
+        )));
+        assert!(events.iter().all(|event| !matches!(
+            event,
+            AppEvent::OpenPlanReasoningScopePrompt { .. }
+                | AppEvent::PersistPlanModeReasoningEffort(_)
+                | AppEvent::PersistModelSelection { .. }
+        )));
     }
 }
 
@@ -484,19 +474,15 @@ async fn reasoning_selection_in_plan_mode_model_switch_does_not_open_scope_promp
     chat.open_reasoning_popup(preset);
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
 
-    let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
-    assert!(
-        events.iter().any(|event| matches!(
-            event,
-            AppEvent::UpdateModel(model) if model == "gpt-5.6-terra"
-        )),
-        "expected model update event; events: {events:?}"
+    assert_matches!(
+        rx.try_recv(),
+        Ok(AppEvent::SelectSessionModel { model, effort: Some(_) }) if model == "gpt-5.6-terra"
     );
     assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, AppEvent::UpdateReasoningEffort(Some(_)))),
-        "expected reasoning update event; events: {events:?}"
+        std::iter::from_fn(|| rx.try_recv().ok()).all(|event| !matches!(
+            event,
+            AppEvent::OpenPlanReasoningScopePrompt { .. } | AppEvent::PersistModelSelection { .. }
+        ))
     );
 }
 
@@ -526,8 +512,7 @@ async fn plan_reasoning_scope_popup_all_modes_persists_global_and_plan_override(
     assert!(
         events.iter().any(|event| matches!(
             event,
-            AppEvent::PersistModelSelection { model, effort: Some(ReasoningEffortConfig::High) }
-                if model == "gpt-5.5"
+            AppEvent::PersistEffortSelection(Some(ReasoningEffortConfig::High))
         )),
         "expected global model reasoning selection persistence; events: {events:?}"
     );

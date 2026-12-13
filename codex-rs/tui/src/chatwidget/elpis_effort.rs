@@ -20,7 +20,7 @@ impl ChatWidget {
     /// After a switch to another provider: the new model's effort levels, as Codex offers them
     /// after a model is picked. A model with one level or none offers nothing.
     pub(crate) fn offer_effort_levels(&mut self) {
-        match self.current_preset() {
+        match self.preset_for_current_model() {
             Some(preset) if preset.supported_reasoning_efforts.len() > 1 => {
                 self.open_reasoning_popup(preset);
             }
@@ -46,9 +46,9 @@ impl ChatWidget {
         }
         let model = self.current_model().to_string();
         if !is_antigravity(&model) {
-            match self.current_preset() {
+            match self.preset_for_current_model() {
                 Some(preset) if preset.supported_reasoning_efforts.len() > 1 => {
-                    self.open_reasoning_popup(preset);
+                    self.show_reasoning_levels(preset, /*effort_only*/ true);
                 }
                 Some(_) => self.say_no_effort_levels(),
                 None => {
@@ -59,18 +59,12 @@ impl ChatWidget {
                         .map(|choice| {
                             let current =
                                 self.effective_reasoning_effort() == Some(choice.effort.clone());
-                            let prompt = self.should_prompt_plan_mode_reasoning_scope(
-                                &choice.model,
-                                Some(choice.effort.clone()),
-                            );
                             SelectionItem {
                                 name: Self::reasoning_effort_label(&choice.effort),
                                 is_current: current,
-                                actions: self.model_selection_actions(
-                                    choice.model,
-                                    Some(choice.effort),
-                                    prompt,
-                                ),
+                                actions: vec![
+                                    self.session_model_action(choice.model, Some(choice.effort)),
+                                ],
                                 dismiss_on_select: true,
                                 ..Default::default()
                             }
@@ -100,11 +94,7 @@ impl ChatWidget {
             .map(|choice| SelectionItem {
                 name: capitalized(&choice.name),
                 is_current: choice.model == model,
-                actions: self.model_selection_actions(
-                    choice.model,
-                    Some(choice.effort),
-                    /*should_prompt_plan_mode_scope*/ false,
-                ),
+                actions: vec![self.session_model_action(choice.model, Some(choice.effort))],
                 dismiss_on_select: true,
                 ..Default::default()
             })
@@ -127,7 +117,7 @@ impl ChatWidget {
 
     /// `/effort <level>`: that level of the current model, if it has it.
     pub(super) fn dispatch_effort_with_args(&mut self, name: &str) {
-        if !is_antigravity(self.current_model()) && self.current_preset().is_none() {
+        if !is_antigravity(self.current_model()) && self.preset_for_current_model().is_none() {
             self.request_provider_presets(/*offer*/ false);
         }
         let choices = self.effort_choices();
@@ -158,7 +148,6 @@ impl ChatWidget {
     /// otherwise.
     fn effort_choices(&self) -> Vec<EffortChoice> {
         let model = self.current_model();
-        let catalog = self.model_catalog.try_list_models().unwrap_or_default();
         if is_antigravity(model) {
             let Some((family, _)) = model
                 .rsplit_once('-')
@@ -170,7 +159,11 @@ impl ChatWidget {
                 .iter()
                 .filter_map(|level| {
                     let id = format!("{family}-{level}");
-                    let preset = catalog.iter().find(|preset| preset.model == id)?;
+                    let preset = self
+                        .model_catalog
+                        .models
+                        .iter()
+                        .find(|preset| preset.model == id)?;
                     Some(EffortChoice {
                         name: level.to_string(),
                         model: id,
@@ -179,7 +172,7 @@ impl ChatWidget {
                 })
                 .collect();
         }
-        self.current_preset()
+        self.preset_for_current_model()
             .map(|preset| {
                 preset
                     .supported_reasoning_efforts
@@ -201,32 +194,19 @@ impl ChatWidget {
             .collect()
     }
 
-    fn current_preset(&self) -> Option<ModelPreset> {
-        self.preset_for_current_model()
-    }
-
     /// The current model's catalog entry: the app server's own list, else the live list of the
     /// provider the thread runs on (Claude through the Anthropic credits, say).
-    pub(super) fn preset_for_current_model(&self) -> Option<ModelPreset> {
+    pub(crate) fn preset_for_current_model(&self) -> Option<ModelPreset> {
         let model = self.current_model();
-        let find = |presets: Vec<ModelPreset>| presets.into_iter().find(|p| p.model == model);
-        self.model_catalog
-            .try_list_models()
-            .ok()
-            .and_then(find)
-            .or_else(|| {
-                self.provider_presets
-                    .get(&self.config.model_provider_id)
-                    .cloned()
-                    .and_then(find)
-            })
-            .or_else(|| {
-                self.provider_presets
-                    .values()
-                    .flatten()
-                    .find(|p| p.model == model)
-                    .cloned()
-            })
+        self.provider_presets
+            .get(&self.config.model_provider_id)
+            .and_then(|presets| presets.iter().find(|p| p.model == model))
+            .or_else(|| self.model_catalog.models.iter().find(|p| p.model == model))
+            .cloned()
+    }
+
+    pub(crate) fn take_provider_presets(&mut self, provider_id: &str) -> Option<Vec<ModelPreset>> {
+        self.provider_presets.remove(provider_id)
     }
 
     /// Keeps a provider's live list for effort lookups. Selection and effort are untouched.

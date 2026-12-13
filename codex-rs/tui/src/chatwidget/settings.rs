@@ -2,7 +2,45 @@
 
 use super::*;
 use crate::app_event::AppEvent;
+use crate::app_server_session::SettingsSaveFailure;
 use crate::chatwidget::rate_limits::RATE_LIMIT_SWITCH_PROMPT_VIEW_ID;
+
+/// Keep newer local effort choices visible while older settings snapshots arrive.
+/// The rest of each settings snapshot (permissions, directory, etc.) is always applied.
+#[derive(Default)]
+pub(super) struct EffortSync {
+    serial: u64,
+    connection_notice_shown: bool,
+    scope: Option<(ThreadId, String, String, ModeKind)>,
+    writes: std::collections::VecDeque<(u64, Option<ReasoningEffortConfig>)>,
+}
+
+impl EffortSync {
+    fn reconcile(&mut self, thread: ThreadId, settings: &mut ThreadSettings) {
+        let Some((id, provider, model, mode)) = self.scope.as_ref() else {
+            return;
+        };
+        if *id != thread
+            || *provider != settings.model_provider
+            || *model != settings.model
+            || *mode != settings.collaboration_mode.mode
+        {
+            return;
+        }
+        // A snapshot from another client is authoritative. Only mask an echo we recognize.
+        let Some(index) = self
+            .writes
+            .iter()
+            .position(|(_, effort)| *effort == settings.effort)
+        else {
+            return;
+        };
+        self.writes.drain(..=index);
+        if let Some((_, newest)) = self.writes.back() {
+            settings.effort.clone_from(newest);
+        }
+    }
+}
 
 impl ChatWidget {
     pub(crate) fn set_daybreak_enabled(&mut self, enabled: bool) {
@@ -392,6 +430,78 @@ impl ChatWidget {
         self.effective_reasoning_effort()
     }
 
+    pub(crate) fn track_effort_write(&mut self, thread: ThreadId, mode: &CollaborationMode) -> u64 {
+        let state = &mut self.effort_sync;
+        state.serial = state.serial.wrapping_add(1);
+        let scope = (
+            thread,
+            self.config.model_provider_id.clone(),
+            mode.model().to_string(),
+            mode.mode,
+        );
+        if state.scope.as_ref() != Some(&scope) {
+            state.writes.clear();
+            state.scope = Some(scope);
+        }
+        // Old servers can acknowledge writes without publishing snapshots. Keep the UI
+        // bookkeeping bounded even if the shortcut is held down on such a connection.
+        if state.writes.len() == 64 {
+            state.writes.pop_front();
+        }
+        state
+            .writes
+            .push_back((state.serial, mode.reasoning_effort()));
+        state.serial
+    }
+
+    pub(crate) fn effort_write_not_saved(
+        &mut self,
+        thread: ThreadId,
+        serial: u64,
+        error: Option<SettingsSaveFailure>,
+    ) {
+        if self
+            .effort_sync
+            .scope
+            .as_ref()
+            .is_some_and(|s| s.0 == thread)
+        {
+            self.effort_sync.writes.retain(|(n, _)| *n != serial);
+        }
+        if self.thread_id == Some(thread)
+            && self.effort_sync.serial == serial
+            && let Some(error) = error
+        {
+            self.report_settings_save_failure("reasoning effort", error);
+        }
+    }
+
+    pub(crate) fn report_settings_save_failure(
+        &mut self,
+        setting: &str,
+        failure: SettingsSaveFailure,
+    ) {
+        match failure {
+            SettingsSaveFailure::ConnectionLost => {
+                if !self.effort_sync.connection_notice_shown {
+                    self.effort_sync.connection_notice_shown = true;
+                    self.add_info_message("Connection lost before Elpis could confirm a settings change. Check the setting after reconnecting.".to_string(), None);
+                }
+            }
+            SettingsSaveFailure::Rejected(reason) => {
+                self.add_error_message(format!("Could not save {setting}: {reason}"));
+            }
+            SettingsSaveFailure::Unconfirmed => {
+                self.add_error_message(format!("Elpis could not confirm the change to {setting}."));
+            }
+        }
+    }
+
+    pub(crate) fn settings_connection_restored(&mut self) {
+        self.effort_sync.connection_notice_shown = false;
+        self.effort_sync.writes.clear();
+    }
+
     pub(crate) fn on_thread_settings_updated(
         &mut self,
         notification: ThreadSettingsUpdatedNotification,
@@ -407,7 +517,9 @@ impl ChatWidget {
             return;
         }
 
-        self.apply_thread_settings(notification.thread_settings);
+        let mut settings = notification.thread_settings;
+        self.effort_sync.reconcile(thread_id, &mut settings);
+        self.apply_thread_settings(settings);
     }
 
     #[cfg(test)]

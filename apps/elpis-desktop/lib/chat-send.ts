@@ -196,6 +196,7 @@ export function createChatSend({
         noteStartedMode(result.thread.id, result.permissions ?? newMode);
         updateSubmission({ scope: thread.id });
         if (originalRequest === request.current) {
+          // Only the still-open composer moves to the new thread. The failure path owns the submitted copy.
           saveDraft(thread.id, textRef.current, [...pickedMentions.current.values()]);
           saveAttachments(thread.id, attachmentsRef.current);
           saveDraft(originalId, "");

@@ -4,6 +4,7 @@ import { elpisHome } from "./client-paths.mts";
 import { planCanvas } from "./canvas-plan.mts";
 import { workflowWorkspace } from "./folders.mts";
 import { body, json } from "./server-http.mts";
+import { messagePage } from "./roadmap-messages.mts";
 import { buildSessionsMap, type MapThread, type SessionsMapInputs } from "./sessions-map.mts";
 
 const START_WAIT = 15 * 60_000;
@@ -231,6 +232,12 @@ export async function handleWorkflowRoutes(
   method: string,
 ) {
   const { client, options, experimentLab, automations, workflowDispatcher } = state;
+  if (url.pathname === "/api/workflows/messages" && method === "GET") {
+    const before = url.searchParams.has("before") ? Number(url.searchParams.get("before")) : undefined;
+    if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw new BridgeError("Invalid history cursor.");
+    json(response, 200, await messagePage(options.elpisHome ?? elpisHome(), before));
+    return true;
+  }
   if (url.pathname === "/api/sessions-map" && method === "GET") {
     json(response, 200, await sessionsMap(state, url.searchParams.get("all") === "1"));
     return true;

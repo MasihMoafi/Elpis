@@ -63,6 +63,11 @@ pub(crate) async fn handle_response_stream_error(
     step_context: &StepContext,
     request: ResponsesStreamRequest,
 ) -> Result<(), CodexErr> {
+    // A payment refusal is not a dropped connection. Retrying could spend credits
+    // as soon as another request settles, without a new submission from the user.
+    if err.http_status_code_value() == Some(402) {
+        return Err(err);
+    }
     let turn_context = &step_context.turn;
     if matches!(request, ResponsesStreamRequest::Sampling)
         && matches!(err.details(), CodexErrorDetails::ContentFilter)

@@ -7,7 +7,8 @@ export function useProjectState(selected: Thread | null) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<string | null>(null);
   // Workflows and Love Spot use the last project; new chats start without one.
-  const [workflowProjectId, setWorkflowProjectId] = useState<string | null>(null);
+  // A folder opened from Codebase can be planned in without saving a sidebar project or changing defaults.
+  const [workflowSelection, setWorkflowSelection] = useState<string | Project | null>(null);
   const [projectChats, setProjectChats] = useState<Record<string, string>>({});
   const projectChatsRef = useRef(projectChats),
     projectChatSave = useRef(Promise.resolve());
@@ -20,7 +21,8 @@ export function useProjectState(selected: Thread | null) {
   const draftCheck = !selected && check?.project.id === projectId ? check : null;
   const projectChanging = !!draftCheck;
   const project = projects.find(item => item.id === projectId) ?? draftCheck?.project ?? null;
-  const workflowProject = projects.find(item => item.id === workflowProjectId) ?? null;
+  const workflowProject = typeof workflowSelection === "string"
+    ? projects.find(item => item.id === workflowSelection) ?? null : workflowSelection;
   const [projectEdit, setProjectEdit] = useState<Project | null | undefined>(undefined);
   return {
     cwd,
@@ -29,8 +31,7 @@ export function useProjectState(selected: Thread | null) {
     setProjects,
     projectId,
     setProjectId,
-    workflowProjectId,
-    setWorkflowProjectId,
+    setWorkflowSelection,
     projectChats,
     setProjectChats,
     projectChatsRef,

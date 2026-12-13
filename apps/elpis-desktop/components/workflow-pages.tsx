@@ -1,10 +1,11 @@
+import { WorkflowRoadmap } from "@/components/workflow-roadmap";
 import { AgentsCanvas } from "@/components/agents-canvas";
 import { SessionsMap } from "@/components/sessions-map/sessions-map";
 import { useEffect, useRef, useState } from "react";
 import type { Viewport } from "@xyflow/react";
 import { AutomationsView } from "@/components/automations-view";
 import { CanvasGuideHelp } from "@/components/canvas-guide-help";
-import { ProjectMenu } from "@/components/project-picker";
+import { ProjectMenu, projectAt } from "@/components/project-picker";
 import { ViewBoundary } from "@/components/view-boundary";
 import type { Model, Thread } from "@/lib/api";
 import type { createChatNavigation } from "@/lib/chat-navigation";
@@ -72,10 +73,36 @@ export function WorkflowPages({
   const { workflowCatalog } = sidebarModel;
   const { projects, workflowProject, workflowChanging } = projectState;
   const { ready, connected, replays } = runtime;
+  const [roadmapRoot, setRoadmapRoot] = useState<string>();
+  useEffect(() => {
+    function openRoadmap(event: Event) {
+      const root = (event as CustomEvent).detail;
+      if (typeof root !== "string" || !root.startsWith("/")) return;
+      setRoadmapRoot(root);
+      setWorkflowTab("roadmap");
+      show("canvas");
+    }
+    window.addEventListener("elpis:roadmap", openRoadmap);
+    return () => window.removeEventListener("elpis:roadmap", openRoadmap);
+  }, [setWorkflowTab, show]);
   return (
     <>
       {view === "canvas" && (
         <ViewBoundary label="Workflows">
+          {workflowTab === "roadmap" && workflowCatalog && (
+            <WorkflowRoadmap catalog={workflowCatalog} threads={threads} projects={projects}
+              membership={projectState.projectChats} project={roadmapRoot ?? workflowProject?.cwd ?? ""}
+              choose={setRoadmapRoot} open={id => { show("chat"); openById(id); }}
+              board={run => {
+                if (!run && roadmapRoot) {
+                  const target = projectAt(projects, roadmapRoot);
+                  projectState.setWorkflowSelection(projects.includes(target) ? target.id : target);
+                  setRoadmapRoot(undefined);
+                }
+                setRecordedWorkflow(run);
+                setWorkflowTab("board");
+              }} />
+          )}
           {workflowTab === "map" && (
             <SessionsMap
               threads={threads}
@@ -85,6 +112,7 @@ export function WorkflowPages({
               onShowAll={setShowAllChats}
               onOpenChat={id => { show("chat"); openById(id); }}
               runNames={workflowCatalog?.identities}
+              runs={workflowCatalog?.runs ?? []}
             />
           )}
           {boardOpened && <div className="contents" hidden={workflowTab !== "board"}>

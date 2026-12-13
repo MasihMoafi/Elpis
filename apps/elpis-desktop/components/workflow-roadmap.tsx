@@ -1,0 +1,132 @@
+"use client";
+import { useEffect, useMemo } from "react";
+import { CheckCircle2, Circle, CircleAlert, CircleDot } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { CodebaseProjectPicker } from "@/components/codebase-project-picker";
+import { RoadmapConnections, useExchanges } from "@/components/roadmap-connections";
+import type { RecordedWorkflow } from "@/components/workflow-chat";
+import type { WorkflowCatalog } from "@/lib/workflow-identity";
+import type { Thread } from "@/lib/api";
+import type { Project } from "@/lib/projects";
+import { checkpoints, connections, owner } from "@/lib/roadmap";
+import "./workflow-roadmap.css";
+
+type Props = {
+  catalog: WorkflowCatalog;
+  threads: Thread[];
+  projects: Project[];
+  membership: Record<string, string>;
+  project: string;
+  choose: (root: string) => void;
+  open: (id: string) => void;
+  board: (run?: RecordedWorkflow) => void;
+};
+const folderName = (root: string) => root.split("/").filter(Boolean).at(-1) || root;
+
+export function WorkflowRoadmap({ catalog, threads, projects, membership, project, choose, open, board }: Props) {
+  const { messages, earlier, error } = useExchanges();
+  const { runs, identities, refresh } = catalog;
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 5000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+  const byId = useMemo(() => new Map(threads.map(t => [t.id, t])), [threads]);
+  const labels = new Map<string, string>();
+  for (const run of runs) {
+    labels.set(run.rootThreadId, identities[run.id]?.name || run.name || "Coordinator");
+    for (const task of run.tasks ?? []) {
+      const id = owner(task);
+      if (id) labels.set(id, task.title || task.id);
+    }
+  }
+  const name = (id: string) => {
+    const thread = byId.get(id);
+    return thread?.agentNickname || thread?.name || thread?.workflowTaskTitle || labels.get(id) || thread?.preview?.slice(0, 60) || "Chat " + id.slice(-8);
+  };
+  const rootFor = (id: string) => projects.find(p => p.id === membership[id])?.cwd || byId.get(id)?.cwd;
+  const rootOf = (run: RecordedWorkflow) => run.projectCwd || rootFor(run.rootThreadId);
+  const folders = new Map(projects.map(p => [p.cwd, p.name]));
+  for (const root of [project, ...runs.map(rootOf), ...threads.map(t => t.cwd)]) {
+    if (root && !folders.has(root)) folders.set(root, folderName(root));
+  }
+  const inProject = (root?: string) => !project || root === project || root?.startsWith(project + "/");
+  const selected = runs.filter(run => inProject(rootOf(run)));
+  const members = new Set(selected.flatMap(run => [run.rootThreadId, ...(run.tasks ?? []).flatMap(t => t.threads ?? []),
+    ...(run.tasks ?? []).map(owner)]));
+  const included = (id: string) => members.has(id) || inProject(rootFor(id));
+  const links = connections(selected, messages.filter(m => included(m.from) || included(m.to)));
+  const groups = selected.map(run => ({ run, milestones: checkpoints(run) }));
+  const steps = groups.flatMap(group => group.milestones);
+  const count = (state: string) => steps.filter(step => step.state === state).length;
+  const next = steps.find(s => s.state === "In progress") ?? steps.find(s => s.state === "Blocked") ?? steps.find(s => s.state !== "Verified");
+  return <section className="workflow-roadmap" aria-label="Project roadmap">
+    <div className="roadmap-body">
+      <header className="flex flex-wrap items-center gap-3">
+        <h1 className="mr-auto text-xl font-semibold">Project roadmap</h1>
+        <CodebaseProjectPicker root={project} onChoose={choose}
+          projects={[{ root: "", name: "All projects", usedAt: 0 }, ...Array.from(folders, ([root, label]) => ({ root, name: label, usedAt: 0 }))]} />
+        <Button size="sm" variant="outline" onClick={() => board()}>Plan on Board</Button>
+      </header>
+      {catalog.error && <p role="alert">{catalog.error}</p>}
+      <div className="roadmap-status">
+        <span><strong>{count("Verified")} / {steps.length}</strong> verified</span>
+        <span>{count("In progress")} in progress</span>
+        <span>{count("Blocked")} blocked</span>
+        <span>{count("Needs evidence")} {count("Needs evidence") === 1 ? "needs" : "need"} evidence</span>
+      </div>
+      {next && <p className="roadmap-next"><strong>Next checkpoint</strong> {next.task.title || next.task.id} · {next.next}</p>}
+      <div className="roadmap-columns">
+        <section aria-label="Milestones">
+          <h2>Milestones</h2>
+          {!steps.length && <p className="text-muted-foreground">No milestones yet. Plan the steps, owners and acceptance checks on the Board.</p>}
+          {groups.map(({ run, milestones }) => <article key={run.id}>
+            <div className="flex items-center justify-between gap-2">
+              <h3>{identities[run.id]?.name || run.name || name(run.rootThreadId)}</h3>
+              <Button size="sm" variant="ghost" onClick={() => board(run)}>Inspect run</Button>
+            </div>
+            <ol>
+              {milestones.map(({ task, state, criteria, evidence, next: action }) => {
+                const agent = owner(task);
+                const Icon = state === "Verified" ? CheckCircle2 : state === "Blocked" ? CircleAlert : state === "In progress" ? CircleDot : Circle;
+                const current = task.progress?.at(-1);
+                const result = typeof task.result === "object" ? task.result : null;
+                return <li key={task.id} data-stage={state}>
+                  <Icon size={17} aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <strong>{task.title || task.id}</strong><span className="roadmap-state">{state}</span>
+                    </div>
+                    {agent ? <Button variant="link" size="sm" className="h-auto p-0" onClick={() => open(agent)}>{name(agent)}</Button> : "Unassigned"}
+                    {!!task.dependsOn?.length && <p>After {task.dependsOn.map(id => run.tasks?.find(t => t.id === id)?.title || id).join(", ")}</p>}
+                    {state === "In progress" && <p>{current?.title || current?.text || task.instruction}</p>}
+                    {state !== "Verified" && <p className="roadmap-action">{action}</p>}
+                    <Disclosure>
+                      <DisclosureSummary>Acceptance criteria and evidence</DisclosureSummary>
+                      <ul className="list-disc pl-5">{criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
+                      {!criteria.length && <p>No criteria recorded.</p>}
+                      {result?.candidateCommit && <p>Candidate <code>{result.candidateCommit}</code></p>}
+                      {result?.file && <p>Report <code>{result.file}</code></p>}
+                      {!evidence.some(proof => proof.summary) && <p>No passing check recorded.</p>}
+                      {evidence.map((proof, index) => proof.summary && proof.agent && <div key={index}>
+                        <p className="whitespace-pre-wrap">{proof.summary}</p>
+                        <Button size="sm" variant="outline" onClick={() => open(proof.agent!)}>Open check by {name(proof.agent)}</Button>
+                      </div>)}
+                    </Disclosure>
+                  </div>
+                </li>;
+              })}
+            </ol>
+          </article>)}
+        </section>
+        <section aria-label="Agent connections">
+          <h2>Agent connections</h2>
+          {error && <p role="alert">{error}</p>}
+          <RoadmapConnections links={links} name={name} open={open} />
+          {earlier}
+        </section>
+      </div>
+    </div>
+  </section>;
+}

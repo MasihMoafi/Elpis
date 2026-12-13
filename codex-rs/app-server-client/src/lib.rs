@@ -664,6 +664,17 @@ impl InProcessAppServerClient {
 
 impl InProcessAppServerRequestHandle {
     pub async fn request(&self, request: ClientRequest) -> IoResult<RequestResult> {
+        receive_reply(
+            self.enqueue(request).await?,
+            "in-process app-server request channel is closed",
+        )
+        .await
+    }
+
+    async fn enqueue(
+        &self,
+        request: ClientRequest,
+    ) -> IoResult<oneshot::Receiver<IoResult<RequestResult>>> {
         let (response_tx, response_rx) = oneshot::channel();
         self.command_tx
             .send(ClientCommand::Request {
@@ -677,12 +688,7 @@ impl InProcessAppServerRequestHandle {
                     "in-process app-server worker channel is closed",
                 )
             })?;
-        response_rx.await.map_err(|_| {
-            IoError::new(
-                ErrorKind::BrokenPipe,
-                "in-process app-server request channel is closed",
-            )
-        })?
+        Ok(response_rx)
     }
 
     pub async fn request_typed<T>(&self, request: ClientRequest) -> Result<T, TypedRequestError>
@@ -695,7 +701,42 @@ impl InProcessAppServerRequestHandle {
     }
 }
 
+async fn receive_reply(
+    receiver: oneshot::Receiver<IoResult<RequestResult>>,
+    closed: &'static str,
+) -> IoResult<RequestResult> {
+    receiver
+        .await
+        .map_err(|_| IoError::new(ErrorKind::BrokenPipe, closed))?
+}
+
+/// A request already in the transport queue. Waiting for its reply need not hold up the caller.
+pub struct PendingRequest {
+    method: &'static str,
+    receiver: IoResult<oneshot::Receiver<IoResult<RequestResult>>>,
+}
+
+impl PendingRequest {
+    pub async fn response<T: DeserializeOwned>(self) -> Result<T, TypedRequestError> {
+        let response = match self.receiver {
+            Ok(rx) => receive_reply(rx, "app-server request channel is closed").await,
+            Err(error) => Err(error),
+        };
+        decode_typed_response(self.method, response)
+    }
+}
+
 impl AppServerRequestHandle {
+    /// Enqueue in caller order, returning before the server acknowledges the request.
+    pub async fn enqueue_request(&self, request: ClientRequest) -> PendingRequest {
+        let method = request.method_name();
+        let receiver = match self {
+            Self::InProcess(handle) => handle.enqueue(request).await,
+            Self::Remote(handle) => handle.enqueue_request(request).await,
+        };
+        PendingRequest { method, receiver }
+    }
+
     pub async fn request(&self, request: ClientRequest) -> IoResult<RequestResult> {
         match self {
             Self::InProcess(handle) => handle.request(request).await,

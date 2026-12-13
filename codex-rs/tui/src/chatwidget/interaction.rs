@@ -20,7 +20,8 @@ impl ChatWidget {
     }
 
     pub(crate) fn has_inline_pointer_controls(&self) -> bool {
-        !self.bottom_pane.no_modal_or_popup_active()
+        self.context_ledger_has_focus()
+            || !self.bottom_pane.no_modal_or_popup_active()
             || self.bottom_pane.terminal_title_requires_action()
     }
 
