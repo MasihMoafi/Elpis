@@ -1,0 +1,51 @@
+name: Project marks and keypad interaction
+on:
+  push:
+    branches: [check/desktop-project-zoom-proof]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 5c14b31226c314585233c7976e3d6db605319c4f
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer-unverified
+          path: apps/elpis-desktop/out
+          run-id: 49074255019
+          github-token: ${{ github.token }}
+      - name: Install native input and window prerequisites
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          node node_modules/electron/install.js
+          npm install --prefix "$RUNNER_TEMP/ui" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          sudo apt-get install -y --no-install-recommends xdotool
+          mkdir -p "$RUNNER_TEMP/evidence"
+      - name: Capture the verified sidebar and test native keypad input
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/ui/node_modules/playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          ELPIS_PROJECT_ISOLATION_SCREENSHOT: ${{ runner.temp }}/evidence/sidebar.png
+        run: |
+          set -o pipefail
+          test "$(cat out/.commit)" = "$(git rev-parse HEAD)"
+          node --test tests/project-membership.test.cts | tee "$RUNNER_TEMP/evidence/sidebar.log"
+          dbus-run-session -- node --test tests/browser-sessions-electron.test.cts | tee "$RUNNER_TEMP/evidence/zoom.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: project-zoom-evidence
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
