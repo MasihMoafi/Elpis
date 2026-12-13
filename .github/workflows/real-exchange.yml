@@ -14,7 +14,7 @@ jobs:
       - run: cp exchange.mjs "$RUNNER_TEMP/exchange.mjs"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 145ec73d825cc01c2951837d42d4c13b04aabca4
+          ref: d0bfa3158460f381fb4eb8cc893380b5b4eb0993
           persist-credentials: false
       - run: cp "$RUNNER_TEMP/exchange.mjs" exchange.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -40,7 +40,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in {1..35}; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49129036255/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49131036102/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
             sleep 5
           done
           exit 1
@@ -48,7 +48,7 @@ jobs:
         with:
           name: renderer-unverified
           path: apps/elpis-desktop/out
-          run-id: 49129036255
+          run-id: 49131036102
           github-token: ${{ github.token }}
       - name: Verify project milestones and inspect the actual message on the graph
         working-directory: apps/elpis-desktop
@@ -80,6 +80,49 @@ jobs:
           })().catch(e=>{console.error(e);process.exitCode=1});
           JS
           node --test --test-name-pattern="live project roadmap|recorded exchange between" tests/codebase-page.test.cts tests/sessions-map.test.cts
+          node --test --test-concurrency=2 --test-name-pattern="recorded spawned agents|reopening after switching|chat frames a wide|clicking the displayed newest|one prompt needs|a fresh chat stays" tests/sidebar-groups.test.cts tests/send-feedback-ui.test.cts tests/chat-local-images.test.cts tests/prompt-rail.test.cts tests/chat-load-layout.test.cts
+          node node_modules/electron/install.js
+          xvfb-run -a node <<'JS'
+          const { fixture } = require('./tests/parity-fixture.cts');
+          const { _electron } = require('playwright-core');
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const fs = require('node:fs');
+          (async () => {
+            const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'framed-'));
+            const f = await fixture({ desktop: false, chat: [['art','Show a picture','![Night](art.png)'], ['tail','Thanks','Ready.']] });
+            let app;
+            try {
+              const data = await f.page.evaluate(() => {
+                const c = document.createElement('canvas'); c.width = 1080; c.height = 540;
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = '#102334'; ctx.fillRect(0,0,c.width,c.height);
+                ctx.fillStyle = '#ffd294'; ctx.beginPath(); ctx.arc(700,210,120,0,Math.PI*2); ctx.fill();
+                for(let i=0;i<80;i++){ctx.fillStyle=i%2?'#254760':'#305574';ctx.fillRect(i*14,245+Math.sin(i*3)*64,16,480)}
+                ctx.fillStyle = '#162039'; ctx.fillRect(0,350,c.width,190);
+                return c.toDataURL().split(',')[1];
+              });
+              app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox','--ozone-platform=x11',path.resolve('tests/session-windows-electron.cts')], env: {...process.env, XDG_SESSION_TYPE:'x11',WAYLAND_DISPLAY:'',HOME:root,ELPIS_HOME:root,SESSION_WINDOW_PROFILE:path.join(root,'profile'),SESSION_WINDOW_URL:f.page.url()} });
+              const page = await app.firstWindow(); page.setDefaultTimeout(10000);
+              await page.route('**/api/file/asset?**', r => r.fulfill({ contentType:'image/png',body:Buffer.from(data,'base64') }));
+              await page.locator('.thread-row[data-thread-id="chat-a"] .thread-link').click();
+              const img = page.getByRole('img',{name:'Night',exact:true}); await img.scrollIntoViewIfNeeded();
+              await img.evaluate(async e => {await e.decode();e.scrollIntoView({block:'center'})});
+              const shots = process.env.RUNNER_TEMP+'/screens/';
+              const native = await app.browserWindow(page);
+              const capture = async name=>fs.writeFileSync(shots+name,Buffer.from(await native.evaluate(async w=>(await w.webContents.capturePage()).toPNG().toString('base64')),'base64'));
+              await capture('desktop.png');
+              console.log(await img.evaluate(e=>[e,e.parentElement,e.parentElement.querySelector('svg')].map(n=>n.getBoundingClientRect().toJSON())));
+              assert.ok(await img.evaluate(e=>{const box=e.getBoundingClientRect(), parent=e.parentElement, mark=parent.querySelector('svg')?.getBoundingClientRect();return mark && mark.bottom<=box.top && parseFloat(getComputedStyle(parent).borderTopWidth)>0 && Math.abs(box.width/box.height-2)<.01}), 'center mark must clear the picture at desktop zoom');
+              await page.getByRole('button',{name:'Reply to image: Night'}).click();
+              const reply = page.locator('.composer [data-slot="reply-preview"] img'); await reply.waitFor();
+              assert.equal(await reply.evaluate(async e=>{await e.decode();return e.naturalWidth}),1080);
+              await capture('reply.png');
+              await page.getByRole('button',{name:'Cancel reply'}).click();
+              await reply.waitFor({state:'detached'});
+            } finally {await app?.close(); await f.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
