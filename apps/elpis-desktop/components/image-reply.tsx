@@ -63,11 +63,11 @@ export function ReplyableImage({
   const { onReply: reply, reference } = useContext(ImageReply);
   const root = useRef<HTMLSpanElement>(null);
   const framed = Boolean(reference) && !compact && !diagram;
-  const enabled = framed || Boolean(reply);
+  const interactive = Boolean(reply);
   useEffect(() => {
     const wrapper = root.current;
     const image = wrapper?.querySelector<HTMLImageElement>("img");
-    if (!enabled || !wrapper || !image || image.classList.contains("activity-thumb")) return;
+    if (!wrapper || !image || compact) return;
     let observer: ResizeObserver | undefined;
     let restore: (() => void) | undefined;
     const inspect = () => {
@@ -110,12 +110,12 @@ export function ReplyableImage({
       observer?.disconnect();
       restore?.();
     };
-  }, [src, enabled]);
+  }, [src, compact, framed, interactive]);
   const picture = framed ? (
     <span className="chat-image-frame">
       {children}
       <span className="chat-image-crest" aria-hidden="true">
-        <Box size={18} strokeWidth={1.4} />
+        <Box size={16} strokeWidth={1.5} />
       </span>
     </span>
   ) : children;
