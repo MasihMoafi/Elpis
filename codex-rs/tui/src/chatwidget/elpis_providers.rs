@@ -93,11 +93,15 @@ static BRIDGED_PROVIDERS: [BridgedProvider; 3] = [
 ];
 
 impl BridgedProvider {
+    fn lists(&self, preset: &ModelPreset) -> bool {
+        preset.show_in_picker && preset.model.starts_with(self.model_prefix)
+    }
+
     /// Its models in a model list; none without the bridge.
     pub(crate) fn presets(&self, catalog: &[ModelPreset]) -> Vec<ModelPreset> {
         catalog
             .iter()
-            .filter(|preset| preset.show_in_picker && preset.model.starts_with(self.model_prefix))
+            .filter(|preset| self.lists(preset))
             .cloned()
             .collect()
     }
@@ -306,7 +310,7 @@ fn elpis_chat_model_providers(
         );
     listed_ids
         .filter_map(|id| match bridged_provider(id) {
-            Some(bridged) => (!bridged.presets(catalog).is_empty())
+            Some(bridged) => catalog.iter().any(|preset| bridged.lists(preset))
                 .then(|| (id.to_string(), bridged.name.to_string())),
             None => providers.get(id).map(|provider| {
                 (
@@ -490,7 +494,7 @@ impl ChatWidget {
         let providers = elpis_chat_model_providers(
             &self.config.model_providers,
             &self.config.model_provider_id,
-            &self.model_catalog.try_list_models().unwrap_or_default(),
+            &self.model_catalog.models,
         );
         let mut items: Vec<SelectionItem> = providers
             .into_iter()
@@ -558,16 +562,19 @@ impl ChatWidget {
         if let Some(models) = self.provider_picker_cache.get(provider) {
             return Some(models.clone());
         }
-        // Startup knows the app-server provider, not every configured provider.
-        if !self.picker_can_use_startup_catalog
-            || elpis_catalog_provider().as_deref() != Some(provider)
-        {
+        if !self.picker_can_use_startup_catalog {
             return None;
         }
-        self.model_catalog.try_list_models().ok().filter(|rows| {
-            rows.iter()
-                .any(|m| m.show_in_picker && !is_bridged_model(&m.model))
-        })
+        // The same server catalog that made a subscription visible already contains its
+        // selectable rows. Never borrow another provider's rows, or reuse them after sign-in changes.
+        let catalog = &self.model_catalog.models;
+        if let Some(bridged) = bridged_provider(provider) {
+            let rows = bridged.presets(catalog);
+            return (!rows.is_empty()).then_some(rows);
+        }
+        (elpis_catalog_provider().as_deref() == Some(provider)
+            && catalog.iter().any(|m| m.show_in_picker && !is_bridged_model(&m.model)))
+            .then(|| catalog.clone())
     }
 
     /// Shows a "loading" picker while the App lists `provider_id`'s models, and returns the id
