@@ -514,7 +514,7 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
       }
     },
     revoke(id: string) {
-      tokens.delete(id);
+      if (!tokens.delete(id)) return;
       for (const [token, owner] of scopes) if (owner === id) scopes.delete(token);
       persist();
     },
@@ -524,8 +524,8 @@ async function startBrowserAgentSocketImpl({ connectionFile }: { connectionFile?
       schedules = null;
       documents = null;
       screenCapture = null;
-      scopes.clear();
-      tokens.clear();
+      // Shutdown purges deleted chats concurrently. Keep the scope map until the
+      // endpoint itself is released so a late revoke persists the surviving chats.
       for (const socket of connections) socket.destroy();
       await new Promise(resolve => server.close(resolve));
       await fs.rmdir(directory);

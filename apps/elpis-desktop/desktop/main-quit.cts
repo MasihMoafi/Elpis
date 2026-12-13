@@ -75,7 +75,13 @@ function createMainQuitImpl({
         state.setClosing(true);
         state.getSleepBlocker()?.dispose();
         state.setSleepBlocker(undefined);
-        await Promise.all([server?.close(), state.getBrowserAgentSocket()?.close()]);
+        // The server purges queued deletions, which revoke individual session tools.
+        // Finish that work before retiring the desktop connection record.
+        try {
+          await server?.close();
+        } finally {
+          await state.getBrowserAgentSocket()?.close();
+        }
         quickEntry?.dispose?.();
         state.getScreenshotPopup()?.dispose?.();
         state.getTray()?.destroy();
