@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
 
-test('a cached chat opens at its reading position on the first painted frame', async () => {
+test('a cached chat opens at the latest reply on the first painted frame', async () => {
   const chat = Array.from({ length: 25 }, (_, i) => [`turn-${i}`, `Question ${i}`, `Answer ${i}`]);
   const f = await fixture({ chat });
   try {
@@ -16,7 +16,7 @@ test('a cached chat opens at its reading position on the first painted frame', a
       const offsets: number[] = [], deadline = performance.now() + 4000;
       const sample = () => {
         const reading = document.querySelector<HTMLElement>('.chat-scroll[data-thread="chat-a"]');
-        if (reading?.querySelector('.turn')) offsets.push(reading.scrollTop);
+        if (reading?.querySelector('.turn')) offsets.push(reading.scrollHeight - reading.clientHeight - reading.scrollTop);
         if (offsets.length >= 20) resolve(offsets);
         else if (performance.now() > deadline) reject(new Error('Chat did not paint'));
         else requestAnimationFrame(sample);
@@ -25,8 +25,7 @@ test('a cached chat opens at its reading position on the first painted frame', a
     }));
     await f.open('chat-a');
     const offsets = await frames;
-    assert.ok(offsets[0] > 0, 'the reader had scrolled into the conversation');
-    assert.ok(Math.max(...offsets) - Math.min(...offsets) <= 2, `Reading position shifted: ${offsets.join(', ')}`);
+    assert.ok(offsets.every(gap => Math.abs(gap) <= 2), `Distance from newest reply: ${offsets.join(', ')}`);
   } finally { await f.close(); }
 });
 
