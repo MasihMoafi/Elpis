@@ -1,50 +1,43 @@
-name: Review effort changes
+name: Review terminal behavior
 on:
   push:
     branches: [check/effort-only-review]
 permissions: {contents: read, actions: read}
 jobs:
-  installed:
+  terminal:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {persist-credentials: false}
+        with:
+          ref: 2f4220f7de73c9712f2d27def7da835d5b351352
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: {node-version: '24'}
-      - name: Load the two installed revisions
+      - name: Compare with the installed terminal
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends tmux
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+          sudo apt-get install -y --no-install-recommends tmux xvfb xauth xterm xdotool imagemagick fonts-dejavu-core
           npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
-          get_runtime() {
-            gh run download "$1" -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/$2"
-            (cd "$RUNNER_TEMP/$2"
-             test "$(cat runtime-source.txt)" = "$3"
-             sha256sum -c runtime-SHA256SUMS
-             chmod +x elpis bwrap codex-code-mode-host
-             mkdir -p codex-resources
-             cp bwrap codex-resources/)
-          }
-          get_runtime 49082978479 engine 56d27527dace23066106dfd714aa95a52e6ee3d1
-          get_runtime 49023673538 resumed 3faae3a3d6e532a15620bae1f4d462c8e2b05a73
-          get_runtime 49091775347 terminal 87f0925d29bf49d7ce3ebdb4ea48f7ca8ae04483
-      - name: Hold only the acknowledgement while typing
-        run: |
-          export PROBE_ENGINE="$RUNNER_TEMP/engine/elpis"
-          result=0
-          for version in resumed terminal; do
-            for action in menu session inline shortcut; do
-              echo "Checking $version / $action"
-              args=()
-              if [[ "$action" != shortcut || "$version" = resumed ]]; then args+=(--expect-blocked); fi
-              if [[ "$action" = menu || "$action" = inline ]]; then args+=(--expect-model-overwrite); fi
-              node scripts/terminal-input.test.cts "$RUNNER_TEMP/$version/elpis" --fullscreen --effort-case="$action" "${args[@]}" || result=1
-            done
+          gh run download 49091775347 -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/engine"
+          (cd "$RUNNER_TEMP/engine"
+           sha256sum -c runtime-SHA256SUMS
+           chmod +x elpis bwrap codex-code-mode-host
+           mkdir -p codex-resources
+           cp bwrap codex-resources/)
+          terminal="$RUNNER_TEMP/engine/elpis"
+          failed=0
+          for action in --provider-case=switch --documents; do
+            EFFORT_FRAMES="$RUNNER_TEMP/screens/$action" xvfb-run -a node scripts/terminal-input.test.cts "$terminal" "$action" || failed=1
           done
-          exit "$result"
+          exit "$failed"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: screens
+          path: ${{ runner.temp }}/screens
       - if: failure()
         run: |
           for f in /tmp/elpis-terminal-input-*/*.txt; do
