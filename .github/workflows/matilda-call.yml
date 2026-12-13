@@ -1,0 +1,28 @@
+name: Matilda call check
+on:
+  push:
+    branches: [check/matilda-call-target]
+permissions:
+  contents: read
+jobs:
+  call:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.1.0'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run -s build
+      - name: Call from the desktop
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+        run: node --test --test-timeout=120000 tests/matilda-live-voice.test.cts
+      - name: Chat recovery
+        if: always()
+        run: node --test bridge/love-spot-talk-matilda.test.mts bridge/love-spot-talk-note.test.mts
