@@ -1,0 +1,40 @@
+name: Native checkpoint preview
+on:
+  push:
+    branches: ['work/native-checkpoints-*']
+    paths: ['apps/elpis-checkpoints/**', '.github/workflows/native-checkpoints.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: apps/elpis-checkpoints
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y xvfb xdotool imagemagick libxkbcommon-dev libwayland-dev
+      - run: cargo test && cargo build --locked
+      - name: Inspect a native window using synthetic chat titles
+        run: |
+          echo '[{"project":"Library","name":"Restore unsent messages","status":"waiting"},{"project":"Desktop","name":"Verify message navigation","status":"idle"},{"project":"Desktop","name":"Check follow-up delivery","status":"working"}]' > sample.json
+          xvfb-run -a bash -euc '
+            target/debug/elpis-checkpoints < sample.json &
+            pid=$!
+            trap "kill $pid || true" EXIT
+            window=$(timeout 20 xdotool search --sync --onlyvisible --name Checkpoints | head -1)
+            sleep 1
+            import -window "$window" preview.png
+            xdotool mousemove --window "$window" 90 95 click 1 type Library
+            sleep 1
+            import -window "$window" filtered.png
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-preview
+          path: |
+            apps/elpis-checkpoints/*.png
+            apps/elpis-checkpoints/Cargo.lock
