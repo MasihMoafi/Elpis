@@ -10,7 +10,7 @@ app=tmp/'desktop'; engine=tmp/'engine/package/bin/codex'; helper=w/'isolated-pac
 def visible(port,main):
  if not main:return None
  try:
-  r=subprocess.run(['node',w/'window.mjs',str(port)],timeout=8,capture_output=True,text=True)
+  r=subprocess.run(['node',w/'window.mts',str(port)],timeout=8,capture_output=True,text=True)
   if r.returncode:print('Window probe:',r.stderr[-800:],flush=True);return None
   out=json.loads(r.stdout)
   x=subprocess.run(['xdotool','search','--onlyvisible','--class','[Ee]lpis'],env=main.environ(),capture_output=True,timeout=3,text=True)
