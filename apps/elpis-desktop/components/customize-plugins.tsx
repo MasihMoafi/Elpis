@@ -47,7 +47,7 @@ function PstackOffer({ busy, error, install }: {
   install: () => void;
 }) {
   return (
-    <CustomizeRow name="pstack" description={pstack.description} badge="Cursor" error={error}>
+    <CustomizeRow name="pstack" notice={pstack.description} badge="Cursor" error={error}>
       <Button size="sm" variant="outline" disabled={busy} onClick={install}>
         Install pstack
       </Button>
@@ -123,10 +123,11 @@ export function CustomizePlugins({
           <CustomizeRow
             key={plugin.id}
             name={plugin.name}
-            description={plugin.id === pstack.id ? "Planning, coding and review skills. Type $setup-pstack in a new chat to configure models." : plugin.description}
+            description={plugin.id === pstack.id ? "Planning, coding and review skills" : plugin.description}
             badge={plugin.marketplace || "Local"}
             error={errors[plugin.id]}
-            notice={!writable ? "Reload Customize to read writable plugin settings." : undefined}
+            notice={!writable ? "Reload Customize to read writable plugin settings."
+              : plugin.id === pstack.id && plugin.enabled ? "Set up models in a new chat with $pstack:setup-pstack." : undefined}
           >
             <Switch
               aria-label={`Use ${plugin.name}`}
@@ -258,7 +259,7 @@ function PluginCatalog({
   const installAndRefresh = async (id: string) => {
     if (await install(id)) await load();
   };
-  const suggest = offerPstack && "pstack".includes(search.toLowerCase()) &&
+  const suggest = offerPstack && (search ? "pstack".includes(search.toLowerCase()) : !catalog?.plugins.length) &&
     !catalog?.plugins.some(plugin => plugin.id === pstack.id);
   const busy = pending || changing !== null || loading;
   return (
