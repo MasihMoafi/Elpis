@@ -85,6 +85,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) try {
     try { await (await import('./smoke-launch.mts')).smokeLaunch(destination); }
     catch (error) { execFileSync('gio', ['trash', destination]); throw new Error(`The new package does not open, so nothing was switched.\n${error instanceof Error ? error.message : String(error)}`); }
   }
+  if (!rollback && !process.env.ELPIS_SKIP_LAUNCH_CHECK) {
+    execFileSync('bash', [path.resolve(root, '../../scripts/install.sh'), '--configure-rag', path.join(os.homedir(), '.local/bin/elpis')], { stdio: 'inherit' });
+  }
   const staged = `${link}.new-${process.pid}`;
   fs.symlinkSync(path.join(destination, 'launch'), staged);
   assertSourceCommit(root, commit);
