@@ -296,6 +296,44 @@ pub(crate) async fn request_thread_start_with_history_fallback(
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum SettingsSaveFailure {
+    ConnectionLost,
+    Rejected(String),
+    Unconfirmed,
+}
+
+impl SettingsSaveFailure {
+    pub(crate) fn from_report(error: &color_eyre::eyre::Report) -> Self {
+        match error.downcast_ref::<TypedRequestError>() {
+            Some(TypedRequestError::Transport { source, .. })
+                if matches!(
+                    source.kind(),
+                    std::io::ErrorKind::BrokenPipe
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::NotConnected
+                        | std::io::ErrorKind::UnexpectedEof
+                ) =>
+            {
+                Self::ConnectionLost
+            }
+            Some(TypedRequestError::Server { source, .. }) => {
+                // Only the server's explanation belongs in the UI, never its raw data payload.
+                Self::Rejected(
+                    source
+                        .message
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(200)
+                        .collect(),
+                )
+            }
+            _ => Self::Unconfirmed,
+        }
+    }
+}
+
 fn is_thread_settings_update_unsupported(source: &JSONRPCErrorError) -> bool {
     source.code == JSONRPC_METHOD_NOT_FOUND
         || (source.code == JSONRPC_INVALID_REQUEST

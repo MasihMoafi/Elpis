@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app_event::AppEvent;
+use crate::app_server_session::SettingsSaveFailure;
 use crate::chatwidget::rate_limits::RATE_LIMIT_SWITCH_PROMPT_VIEW_ID;
 
 /// Keep newer local effort choices visible while older settings snapshots arrive.
@@ -9,6 +10,7 @@ use crate::chatwidget::rate_limits::RATE_LIMIT_SWITCH_PROMPT_VIEW_ID;
 #[derive(Default)]
 pub(super) struct EffortSync {
     serial: u64,
+    connection_notice_shown: bool,
     scope: Option<(ThreadId, String, String, ModeKind)>,
     writes: std::collections::VecDeque<(u64, Option<ReasoningEffortConfig>)>,
 }
@@ -456,7 +458,7 @@ impl ChatWidget {
         &mut self,
         thread: ThreadId,
         serial: u64,
-        error: Option<String>,
+        error: Option<SettingsSaveFailure>,
     ) {
         if self
             .effort_sync
@@ -467,12 +469,37 @@ impl ChatWidget {
             self.effort_sync.writes.retain(|(n, _)| *n != serial);
         }
         if self.thread_id == Some(thread)
+            && self.effort_sync.serial == serial
             && let Some(error) = error
         {
-            self.add_error_message(format!(
-                "Could not save this conversation’s reasoning effort: {error}"
-            ));
+            self.report_settings_save_failure("reasoning effort", error);
         }
+    }
+
+    pub(crate) fn report_settings_save_failure(
+        &mut self,
+        setting: &str,
+        failure: SettingsSaveFailure,
+    ) {
+        match failure {
+            SettingsSaveFailure::ConnectionLost => {
+                if !self.effort_sync.connection_notice_shown {
+                    self.effort_sync.connection_notice_shown = true;
+                    self.add_info_message("Connection lost before Elpis could confirm a settings change. Check the setting after reconnecting.".to_string(), None);
+                }
+            }
+            SettingsSaveFailure::Rejected(reason) => {
+                self.add_error_message(format!("Could not save {setting}: {reason}"));
+            }
+            SettingsSaveFailure::Unconfirmed => {
+                self.add_error_message(format!("Elpis could not confirm the change to {setting}."));
+            }
+        }
+    }
+
+    pub(crate) fn settings_connection_restored(&mut self) {
+        self.effort_sync.connection_notice_shown = false;
+        self.effort_sync.writes.clear();
     }
 
     pub(crate) fn on_thread_settings_updated(

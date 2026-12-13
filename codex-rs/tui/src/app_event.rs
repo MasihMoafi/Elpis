@@ -1235,7 +1235,7 @@ pub(crate) enum AppEvent {
     EffortSyncNotSaved {
         thread_id: ThreadId,
         serial: u64,
-        error: Option<String>,
+        error: Option<crate::app_server_session::SettingsSaveFailure>,
     },
 
     /// Change Reserve effort only on the task that opened the picker, without saving defaults.

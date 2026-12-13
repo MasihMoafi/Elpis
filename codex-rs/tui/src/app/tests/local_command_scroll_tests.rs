@@ -234,14 +234,14 @@ async fn settings_confirmations_reveal_their_history_output() -> Result<()> {
                 model: "gpt-5.5".into(),
                 effort: Some(ReasoningEffortConfig::High),
             },
-            "Failed to update thread settings",
+            "Could not save conversation settings",
         ),
         (
             AppEvent::UpdateLunaReserveReasoning {
                 thread_id,
                 effort: Some(ReasoningEffortConfig::High),
             },
-            "Failed to update thread settings",
+            "Could not save conversation settings",
         ),
         (AppEvent::ResetMemories, "Reset local memories."),
         (

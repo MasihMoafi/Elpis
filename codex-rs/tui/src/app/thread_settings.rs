@@ -5,6 +5,7 @@ use crate::app_command::AppCommand;
 use crate::app_event::AppEvent;
 use crate::app_event::PermissionProfileSelection;
 use crate::app_server_session::AppServerSession;
+use crate::app_server_session::SettingsSaveFailure;
 use crate::chatwidget::cyber_model_approval_reviewer;
 use crate::session_state::ThreadSessionState;
 use codex_app_server_protocol::ApprovalsReviewer as AppServerApprovalsReviewer;
@@ -161,7 +162,7 @@ impl App {
             let error = match reply.await {
                 Ok(true) => return,
                 Ok(false) => None,
-                Err(err) => Some(err.to_string()),
+                Err(err) => Some(SettingsSaveFailure::from_report(&err)),
             };
             tx.send(AppEvent::EffortSyncNotSaved {
                 thread_id,
@@ -266,8 +267,10 @@ impl App {
             }
             Err(err) => {
                 tracing::warn!("failed to update app-server thread settings from TUI: {err}");
-                self.chat_widget
-                    .add_error_message(format!("Failed to update thread settings: {err}"));
+                self.chat_widget.report_settings_save_failure(
+                    "conversation settings",
+                    SettingsSaveFailure::from_report(&err),
+                );
                 false
             }
         }
