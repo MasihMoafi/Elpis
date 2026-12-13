@@ -343,6 +343,10 @@ async function stopAppServer() {
       // Toggle the actual source row with its mouse hit target.
       if (!capture().includes('Space/Enter')) key('M-c');
       const screen=await screenWhen(s=>s.includes('Project AGENTS.md'),'source-visible');
+      if(nativeLedger && process.argv.includes('--check-native-capture')) {
+        const flags=tmux('display-message','-p','-t','test','#{mouse_any_flag} #{mouse_standard_flag} #{mouse_button_flag}').trim();
+        assert(/1/.test(flags),'open Ledger must enable real mouse reporting: '+flags);
+      }
       let last=screen;
       for(let i=0;i<count;i++){
         const rows=last.split('\n');const y=rows.findIndex(s=>s.includes('Project AGENTS.md'));
@@ -352,6 +356,10 @@ async function stopAppServer() {
         console.log('Project rule selected:',!wasOn);
       }
       key('M-c');await pause(150);
+      if(nativeLedger && process.argv.includes('--check-native-capture')) {
+        const flags=tmux('display-message','-p','-t','test','#{mouse_any_flag} #{mouse_standard_flag} #{mouse_button_flag}').trim();
+        assert(!/1/.test(flags),'close must restore native terminal selection: '+flags);
+      }
     };
     const turn=async (i:number) => {
       const answer='RESULT_LEDGER_'+i;
