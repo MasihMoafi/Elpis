@@ -308,9 +308,9 @@ test('the follow-up hint, tooltip and summary name the keys that followUpKey rea
     for (const choice of followUpChoices(settings)) assert.equal(followUpKey(key(press[choice.keys as keyof typeof press]), settings), choice.follow, `${sendShortcut}/${followUp}: ${choice.keys} is ${choice.label}`);
     texts[`${sendShortcut}/${followUp}`] = [followUpHint(settings), followUpTooltip(settings), followUpSummary(settings)];
   }
-  assert.deepEqual(texts['enter/steer'], ['Enter to send, Ctrl+Enter or Alt+N to queue for later', 'Send (Enter)\nQueue for later (Ctrl+Enter or Alt+N)', 'While Elpis runs, Enter sends the message into the current run and Ctrl+Enter queues it for later.']);
-  assert.deepEqual(texts['enter/queue'], ['Enter or Alt+N to queue for later, Ctrl+Enter to send now', 'Queue for later (Enter or Alt+N)\nSend now (Ctrl+Enter)', 'While Elpis runs, Enter queues the message for later and Ctrl+Enter sends it into the current run.']);
-  assert.deepEqual(texts['modEnter/steer'], ['Ctrl+Enter to send, Ctrl+Shift+Enter or Alt+N to queue for later', 'Send (Ctrl+Enter)\nQueue for later (Ctrl+Shift+Enter or Alt+N)', 'While Elpis runs, Ctrl+Enter sends the message into the current run and Ctrl+Shift+Enter queues it for later.']);
+  assert.deepEqual(texts['enter/steer'], ['Enter to send, Ctrl+Enter to queue for later', 'Send (Enter)\nQueue for later (Ctrl+Enter)', 'While Elpis runs, Enter sends the message into the current run and Ctrl+Enter queues it for later.']);
+  assert.deepEqual(texts['enter/queue'], ['Enter to queue for later, Ctrl+Enter to send now', 'Queue for later (Enter)\nSend now (Ctrl+Enter)', 'While Elpis runs, Enter queues the message for later and Ctrl+Enter sends it into the current run.']);
+  assert.deepEqual(texts['modEnter/steer'], ['Ctrl+Enter to send, Ctrl+Shift+Enter to queue for later', 'Send (Ctrl+Enter)\nQueue for later (Ctrl+Shift+Enter)', 'While Elpis runs, Ctrl+Enter sends the message into the current run and Ctrl+Shift+Enter queues it for later.']);
 });
 
 test('queued follow-ups wait for a completed turn, survive stops and failures, and steer only when chosen', async () => {

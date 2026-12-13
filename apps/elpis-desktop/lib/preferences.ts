@@ -257,17 +257,16 @@ export function followUpChoices(preferences = readPreferences()): [FollowUpChoic
     { follow: second, label: label(second, false), keys: otherKey },
   ];
 }
-const followUpKeys = (choice: FollowUpChoice) =>
-  choice.follow === "queue" ? `${choice.keys} or Alt+N` : choice.keys;
+/** The composer's hint while a turn runs: "Enter to send, Ctrl+Enter to queue for later", worded for the settings. */
 export function followUpHint(preferences = readPreferences()) {
   return followUpChoices(preferences)
-    .map(choice => `${followUpKeys(choice)} to ${choice.label.toLowerCase()}`)
+    .map(choice => `${choice.keys} to ${choice.label.toLowerCase()}`)
     .join(", ");
 }
 /** The send button's tooltip while a turn runs: one row per key, as Claude's. */
 export function followUpTooltip(preferences = readPreferences()) {
   return followUpChoices(preferences)
-    .map(choice => `${choice.label} (${followUpKeys(choice)})`)
+    .map(choice => `${choice.label} (${choice.keys})`)
     .join("\n");
 }
 /** Settings → General → Follow-up behavior says what each key does, so the setting and the per-message key read as one rule. */
