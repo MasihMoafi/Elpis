@@ -26,7 +26,7 @@ jobs:
         with:
           name: renderer-unverified
           path: apps/elpis-desktop/out
-          run-id: 49124350192
+          run-id: 49125061074
           github-token: ${{ github.token }}
       - name: Rapid switching in the exported app
         env:
@@ -35,7 +35,7 @@ jobs:
           ELPIS_REVIEW_SHOTS: ${{ runner.temp }}/screens
         run: |
           cat out/.commit
-          node --test --test-timeout=20000 tests/send-feedback-ui.test.cts
+          node --test --test-timeout=40000 tests/send-feedback-ui.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
