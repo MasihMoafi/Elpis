@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { AttachmentChips } from "@/components/attachment-chips";
 import { useMatildaImages } from "@/components/use-matilda-images";
 import { transferFiles, inlineMediaUrl } from "@/lib/attachments";
@@ -63,7 +64,8 @@ export function useMatildaMiniChat(open: boolean) {
   // What he sent and has not yet come back from the bridge: shown at once, as sent (13 Nov, Masih: "when I press enter in
   // the pinned chat for the first message it doesn't send the message right away"; the first send waits while Love Spot's
   // chat loads).
-  const [outgoing, setOutgoing] = useState<Entry | null>(null);
+  const [outgoing, setOutgoing] = useState<Entry[]>([]);
+  const submissions = useRef(Promise.resolve());
   const rememberEarlier = useCallback((result: Conversation, sentTurn?: string) => {
     const pending = sentTurn ?? (result.busy ? result.entries.at(-1)?.turnId : undefined);
     setEarlier(
@@ -143,21 +145,25 @@ export function useMatildaMiniChat(open: boolean) {
       controller.abort();
     };
   }, [open, conversation.busy, posting, read]);
-  async function send() {
+  function send() {
     const sent = draft.trim();
     const attachments = pictures.images;
-    if ((!sent && !attachments.length) || sending.current || pictures.pending.current) return;
+    if ((!sent && !attachments.length) || pictures.pending.current) return;
+    const id = crypto.randomUUID();
+    const item = { id, type: "userMessage", content: submittedContent(sent, attachments) };
+    setOutgoing(current => [...current, { turnId: id, item }]);
+    pictures.setImages([]);
+    pictures.setNotice("");
+    setDraft("");
+    // Wait only for the previous submission to acquire its turn, never for the reply.
+    submissions.current = submissions.current.then(() => post(id, sent, attachments));
+  }
+
+  async function post(id: string, sent: string, attachments: typeof pictures.images) {
     sending.current = true;
     streamedWhileSending.current = null;
     setPosting(true);
     setError("");
-    setOutgoing({
-      turnId: "outgoing",
-      item: { id: "outgoing", type: "userMessage", content: submittedContent(sent, attachments) },
-    });
-    pictures.setImages([]);
-    pictures.setNotice("");
-    setDraft(current => (current.trim() === sent ? "" : current));
     latestRead.current++;
     try {
       const response = received(
@@ -208,7 +214,7 @@ export function useMatildaMiniChat(open: boolean) {
       sending.current = false;
       if (mounted.current) {
         setPosting(false);
-        setOutgoing(null);
+        setOutgoing(current => current.filter(entry => entry.item.id !== id));
       }
     }
   }
@@ -314,8 +320,7 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
   const before = chat.earlier ? said.filter(entry => chat.earlier!.has(entry.turnId)) : said;
   const fresh = said.filter(entry => !before.includes(entry));
   // His message shows as sent at once; once the bridge has it, its own entry takes its place.
-  const outgoing = chat.outgoing ? [chat.outgoing] : [];
-  const entries = [...(chat.history ? before.slice(-chat.shownEarlier) : []), ...fresh, ...outgoing];
+  const entries = [...(chat.history ? before.slice(-chat.shownEarlier) : []), ...fresh, ...chat.outgoing];
   const moreEarlier = chat.history && before.length > chat.shownEarlier;
   // The newest message is in view whenever one arrives, grows or the earlier ones open (29 Oct: they opened at the oldest,
   // her answers below the fold); asking again while she replies changes nothing, so it never moves what he scrolled to.
@@ -435,8 +440,9 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
           void chat.send();
         }}
       >
-        <input
-          hidden
+        <Input
+          className="hidden"
+          aria-label="Choose images"
           ref={picker}
           type="file"
           multiple
@@ -507,7 +513,7 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
           size="icon-sm"
           aria-label="Send to Matilda"
           title="Send to Matilda"
-          disabled={(!chat.draft.trim() && !chat.pictures.images.length) || chat.posting || chat.pictures.reading}
+          disabled={(!chat.draft.trim() && !chat.pictures.images.length) || chat.pictures.reading}
         >
           <SendIcon size={18} />
         </Button>
