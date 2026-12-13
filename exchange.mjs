@@ -36,7 +36,7 @@ try {
   await new Promise(r=>setTimeout(r,500));
   const filename=home+'/thread_history_1.sqlite';
   const db=new DatabaseSync(filename,{readOnly:true});
-  console.log(db.prepare("select thread_id,item_type,substr(item_json,1,950) as record from thread_items where item_type in ('userMessage','commandExecution')").all());db.close();
+  console.log(db.prepare("select thread_id,turn_id,created_at_ms,started_at_ms,completed_at_ms,item_type,json_extract(item_json,'$.aggregatedOutput') as output,substr(item_json,1,850) as record from thread_items where item_type in ('userMessage','commandExecution')").all());db.close();
   const page=await messagePage(home);console.log(page);
   assert.equal(page.messages.length,1);const [sent]=page.messages;
   assert.equal(sent.from,a);assert.equal(sent.to,b);assert.equal(sent.text,prompt);assert.equal(sent.receipt.turn,active);
