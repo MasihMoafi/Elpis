@@ -36,6 +36,7 @@ jobs:
           ELPIS_REVIEW_SHOTS: ${{ runner.temp }}/screens
         run: |
           cat out/.commit
+          sed -i "s/assignedThreadId: 'chat-a', status: 'blocked'/assignedThreadId: 'release-owner', status: 'blocked'/; s/id: 'release-7', name: 'Release rehearsal', rootThreadId: 'chat-a'/id: 'release-7', name: 'Release rehearsal', rootThreadId: 'lead'/" tests/codebase-page.test.cts
           sed -i '/const view = page.getByRole.*Project roadmap/a\    await page.waitForTimeout(500); await captureReview(page, "initial-" + colorScheme);' tests/codebase-page.test.cts
           node --test --test-name-pattern="live project roadmap" tests/codebase-page.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
