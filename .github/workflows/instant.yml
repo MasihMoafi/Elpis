@@ -44,7 +44,7 @@ jobs:
         run: xvfb-run -a node instant.cts after
       - name: Journeys
         if: always() && github.event.head_commit.message != 'Check the old behavior'
-        run: node --test --test-concurrency=1 tests/project-membership.test.cts tests/brand-style-scope.test.cts tests/tabs.test.cts tests/quick-entry.test.cts tests/desktop-small-fixes.test.cts
+        run: node --test --test-concurrency=1 tests/project-membership.test.cts tests/brand-style-scope.test.cts tests/tabs.test.cts tests/sidebar.test.cts tests/chat-folder.test.cts tests/quick-entry.test.cts tests/desktop-small-fixes.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
