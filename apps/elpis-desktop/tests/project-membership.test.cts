@@ -64,7 +64,7 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
       assert.ok(strokes.length > await marks.count(), 'check add buttons beyond the sidebar too');
       for (const [ink, thumb, width, opacity] of strokes) {
         assert.equal(ink, thumb);
-        assert.equal(width, '1.5px');
+        assert.equal(width, '2.5px');
         assert.equal(opacity, '1');
       }
     };
