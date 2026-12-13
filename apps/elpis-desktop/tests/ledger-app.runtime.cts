@@ -88,9 +88,19 @@ async function main() {
       return;
     }
     if (process.argv.includes('--pstack')) {
+      await page.getByRole('button', { name: 'Not now', exact: true }).click();
       await ledger('Plugins');
       const install = page.getByRole('button', { name: 'Install pstack', exact: true });
       await shot('before');
+      if (process.argv.includes('--before')) {
+        assert.equal(await install.count(), 0);
+        await page.getByRole('button', { name: 'Add plugins' }).click();
+        const search = page.getByRole('textbox', { name: 'Search plugins' });
+        await search.fill('pstack'); await search.press('Enter');
+        await page.getByText('No plugins match this search').waitFor();
+        await shot('empty-search');
+        return;
+      }
       try {
         await install.click();
         page.setDefaultTimeout(90000);

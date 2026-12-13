@@ -7,6 +7,10 @@ permissions:
   actions: read
 jobs:
   desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        renderer: ['49074957528', '49116216090']
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -29,6 +33,12 @@ jobs:
           install -m755 elpis-linux-x86_64 codex
           install -m755 elpis-code-mode-host-linux-x86_64 codex-code-mode-host
           install -Dm755 elpis-bwrap-linux-x86_64 codex-resources/bwrap
+      - uses: actions/download-artifact@v5
+        with:
+          name: renderer-unverified
+          run-id: ${{ matrix.renderer }}
+          github-token: ${{ github.token }}
+          path: apps/elpis-desktop/out
       - name: Package the desktop
         run: |
           npm ci --prefix ../../tools/elpis-claude --omit=dev --ignore-scripts --no-audit --no-fund
@@ -38,7 +48,6 @@ jobs:
           gyp="$(npm root -g)/npm/node_modules/node-gyp/bin/node-gyp.js"
           (cd node_modules/node-pty && node "$gyp" rebuild --target="$electron" --dist-url=https://electronjs.org/headers --arch=x64)
           node bridge/build-resources.mts
-          npm run -s build
           node desktop/package.mts --source . --destination "$RUNNER_TEMP/app" --link-runtime --electron-dist node_modules/electron/dist --ws-directory node_modules/ws
           npm install --prefix "$RUNNER_TEMP/pw" --ignore-scripts --no-save playwright-core@1.62.1
       - name: Exercise Customize
@@ -47,10 +56,14 @@ jobs:
           ELPIS_SHOTS: ${{ runner.temp }}/shots
           ELPIS_CHROMIUM: /usr/bin/google-chrome
         run: |
+          if [[ "${{ matrix.renderer }}" == 49074957528 ]]; then
+            node tests/ledger-app.runtime.cts "$RUNNER_TEMP/app" "$RUNNER_TEMP/engine/codex" 9486 --no-sandbox --pstack --before
+            exit
+          fi
           node tests/ledger-app.runtime.cts "$RUNNER_TEMP/app" "$RUNNER_TEMP/engine/codex" 9486 --no-sandbox --pstack
           node --test bridge/customize.test.mts tests/customize.test.cts
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screens
+          name: screens-${{ matrix.renderer }}
           path: ${{ runner.temp }}/shots/*.png
