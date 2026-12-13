@@ -24,6 +24,8 @@ Gateway providers list the vendor's own models; a listing that cannot be read yi
 
 ## 2. Keys and launch
 
+In `/model`, type a model name or identifier and select the result labelled with its provider. Type `key` to add or replace a provider key. A saved key takes precedence over the environment. If OpenRouter requires a separate network route, set `ELPIS_OPENROUTER_PROXY` to the proxy URL. This applies to the OpenRouter catalog and chat requests only.
+
 `--provider <id>` sets `model_provider` and takes any built-in or `config.toml` provider. Three aliases route through OpenRouter and select its rolling latest-model alias (`codex-rs/cli/src/elpis_provider.rs`):
 
 | Alias | Model |

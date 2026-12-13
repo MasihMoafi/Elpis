@@ -95,7 +95,11 @@ impl ChatComposer {
             }
         }
 
-        // Other commands and prompts stay in the draft while offline.
+        self.edit_draft(key);
+        InputResult::None
+    }
+
+    pub(crate) fn edit_draft(&mut self, key: KeyEvent) {
         // The basic editor reconciles attachments without invoking composer-level shortcuts.
         if !matches!(key.code, KeyCode::Enter | KeyCode::Tab)
             && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
@@ -110,7 +114,6 @@ impl ChatComposer {
             let (result, _) = self.handle_input_basic(key);
             self.after_sparkle_key(before, &result);
         }
-        InputResult::None
     }
 }
 

@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import type { CodebaseReport } from "@/bridge/codebase.mts";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { Outcomes } from "./outcomes";
 import { Churn, Code, Docs, Duplicates, Readiness, Review, Worktrees } from "./reports";
 import "./report.css";
 
@@ -13,7 +12,6 @@ const pages = [
   { id: "churn", title: "Churn", View: Churn },
   { id: "docs", title: "Docs", View: Docs },
   { id: "worktrees", title: "Worktrees", View: Worktrees },
-  { id: "outcomes", title: "Outcomes", View: Outcomes },
   { id: "review", title: "Code review", View: Review },
   { id: "ready", title: "Readiness", View: Readiness },
   { id: "dups", title: "Duplicates", View: Duplicates },
@@ -45,6 +43,9 @@ function Project({ report }: { report: CodebaseReport }) {
             {page.title}
           </Button>
         ))}
+        <Button variant="ghost" size="sm" onClick={() =>
+          window.parent.dispatchEvent(new CustomEvent("elpis:roadmap", { detail: report.root }))
+        }>Roadmap</Button>
       </div></nav>
       <main ref={content} aria-label={active.title} tabIndex={0}>
         <div className="report-body"><active.View report={report} /></div>

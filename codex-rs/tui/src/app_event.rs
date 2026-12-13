@@ -887,6 +887,12 @@ pub(crate) enum AppEvent {
         url: String,
     },
 
+    DocumentLoaded {
+        thread_id: ThreadId,
+        name: String,
+        result: Result<Vec<ratatui::text::Line<'static>>, String>,
+    },
+
     /// Open the current thread in Codex Desktop.
     OpenDesktopThread {
         thread_id: ThreadId,
@@ -1231,6 +1237,12 @@ pub(crate) enum AppEvent {
 
     /// Update the current reasoning effort in the running app and widget.
     UpdateReasoningEffort(Option<ReasoningEffort>),
+    /// A failed effort-only write belongs to the thread that requested it.
+    EffortSyncNotSaved {
+        thread_id: ThreadId,
+        serial: u64,
+        error: Option<crate::app_server_session::SettingsSaveFailure>,
+    },
 
     /// Change Reserve effort only on the task that opened the picker, without saving defaults.
     UpdateLunaReserveReasoning {
@@ -1273,6 +1285,15 @@ pub(crate) enum AppEvent {
     /// Run after any nested settings events emitted while handling the close event.
     SettingsSelectionSettled,
 
+    /// Save only effort, even when a restored chat uses a different model.
+    PersistEffortSelection(Option<ReasoningEffort>),
+    ModelDefaultsWritten {
+        thread_id: Option<ThreadId>,
+        setting: &'static str,
+        confirmation: Option<String>,
+        result: Result<bool, String>,
+    },
+
     /// Persist the selected model and reasoning effort to the appropriate config.
     PersistModelSelection {
         model: String,
@@ -1280,6 +1301,11 @@ pub(crate) enum AppEvent {
     },
 
     /// Apply a model and effort only to the active session, preserving saved defaults.
+    UpgradeSessionModel {
+        thread_id: ThreadId,
+        model: String,
+        effort: Option<ReasoningEffort>,
+    },
     SelectSessionModel {
         model: String,
         effort: Option<ReasoningEffort>,

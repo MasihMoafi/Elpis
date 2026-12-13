@@ -19,7 +19,7 @@ export function useWorkspacePagesState() {
   const viewRef = useRef(view);
   viewRef.current = view;
   const [workflowTab, showWorkflowTab] = useState<WorkflowTab>(() =>
-    typeof window === "undefined" ? "map" : storedWorkflowTab(appStorage().getItem(WORKFLOWS_VIEW_KEY)),
+    storedWorkflowTab(typeof window === "undefined" ? null : appStorage().getItem(WORKFLOWS_VIEW_KEY)),
   );
   const setWorkflowTab = useCallback((tab: WorkflowTab) => {
     showWorkflowTab(tab);

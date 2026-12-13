@@ -11,7 +11,7 @@ use std::sync::Weak;
 use super::*;
 
 const MAX_CACHED_ENTRIES: usize = 64;
-const MAX_CACHED_TEXT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CACHED_LAYOUT_BYTES: usize = 8 * 1024 * 1024;
 
 /// The selected activity presentation and any live content that follows it.
 pub(crate) struct ActivityTranscriptLines {
@@ -293,13 +293,13 @@ impl LayoutCache {
         let mut bytes = self
             .entries
             .iter()
-            .map(|entry| entry.layout.text().len())
+            .map(|entry| entry.layout.retained_bytes())
             .sum::<usize>();
         // Retain a single oversized entry rather than repeatedly laying it out while visible.
         while self.entries.len() > 1
-            && (self.entries.len() > MAX_CACHED_ENTRIES || bytes > MAX_CACHED_TEXT_BYTES)
+            && (self.entries.len() > MAX_CACHED_ENTRIES || bytes > MAX_CACHED_LAYOUT_BYTES)
         {
-            bytes -= self.entries.remove(/*index*/ 0).layout.text().len();
+            bytes -= self.entries.remove(/*index*/ 0).layout.retained_bytes();
         }
     }
 }

@@ -180,7 +180,7 @@ async fn a_listing_error_is_shown_instead_of_models() {
 fn provider_rows(popup: &str) -> Vec<String> {
     popup
         .lines()
-        .skip_while(|line| line.trim() != "Search providers")
+        .skip_while(|line| line.trim() != "Search providers or models")
         .skip(1)
         .map(|line| line.trim_start_matches(['›', ' ']))
         .filter(|row| !row.is_empty())
@@ -642,17 +642,11 @@ async fn picking_an_antigravity_model_selects_it_with_provider_antigravity() {
         chat.handle_key_event(KeyEvent::from(KeyCode::Char(ch)));
     }
     chat.handle_key_event(KeyEvent::from(KeyCode::Enter));
-    let preset = assert_matches!(
-        rx.try_recv(),
-        Ok(AppEvent::OpenReasoningPopup { model }) => model
-    );
-    assert_eq!(preset.model, AGY_MODEL);
-    chat.open_reasoning_popup(preset);
     let events: Vec<AppEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
     assert!(
         events
             .iter()
-            .any(|event| matches!(event, AppEvent::UpdateModel(model) if model == AGY_MODEL)),
+            .any(|event| matches!(event, AppEvent::SelectSessionModel { model, .. } if model == AGY_MODEL)),
         "{events:?}"
     );
     assert!(
@@ -804,4 +798,68 @@ async fn provider_picker_keeps_known_options_through_delay_failure_and_cancel() 
     chat.invalidate_provider_picker_cache();
     chat.begin_elpis_models_loading(VENDOR);
     assert!(!render_bottom_popup(&chat, 120).contains("Fixture Model"));
+}
+
+#[tokio::test]
+async fn first_subscription_browse_can_select_a_known_model_before_the_network_replies() {
+    let (mut chat, mut rx, _ops) = make_chatwidget_manual(Some("native")).await;
+    let mut known = fixture_preset();
+    known.model = "claude/fixture".into();
+    known.display_name = "Known subscription model".into();
+    let mut other = known.clone();
+    other.model = "agy/other".into();
+    other.display_name = "Other subscription model".into();
+    chat.replace_model_catalog(vec![known, other]);
+
+    let provider = crate::chatwidget::elpis_providers::CLAUDE_SUBSCRIPTION_PROVIDER_ID;
+    let pending = chat.begin_elpis_models_loading(provider);
+    let shown = render_bottom_popup(&chat, 120);
+    assert!(shown.contains("Known subscription model"), "{shown}");
+    assert!(!shown.contains("Other subscription model"), "{shown}");
+    for ch in "Known subscription".chars() {
+        chat.handle_key_event(KeyCode::Char(ch).into());
+    }
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|ev| matches!(
+        ev, AppEvent::SelectSessionModel { model, .. } if model == "claude/fixture"
+    )));
+    chat.finish_elpis_models_loading(pending, provider.to_string(), Err("offline".into()));
+    assert!(!render_bottom_popup(&chat, 120).contains("Choose a mind"));
+
+    chat.invalidate_provider_picker_cache();
+    chat.begin_elpis_models_loading(provider);
+    let shown = render_bottom_popup(&chat, 120);
+    assert!(!shown.contains("Known subscription model"), "{shown}");
+    assert!(shown.contains("Loading models"), "{shown}");
+}
+
+#[tokio::test]
+async fn model_search_switches_directly_and_offers_replacement_without_revealing_keys() {
+    let (mut chat, mut rx, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    let home = tempfile::tempdir().unwrap();
+    add_keyless_vendor(&mut chat, home.path());
+    codex_elpis_gateway::save_provider_key(home.path(), VENDOR, "fixture-secret").unwrap();
+    chat.provider_picker_cache.insert(
+        VENDOR.into(),
+        (uuid::Uuid::new_v4(), vec![fixture_preset()]),
+    );
+    chat.open_model_command_popup();
+    for c in "fixture-model".chars() {
+        chat.handle_key_event(KeyCode::Char(c).into());
+    }
+    let popup = render_bottom_popup(&chat, 120);
+    assert!(
+        popup.contains("Fixture Model") && popup.contains("Fixture Vendor"),
+        "{popup}"
+    );
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert!(provider_events(&mut rx).iter().any(|e| matches!(e,
+        ElpisProviderEvent::Switch { provider_id, model }
+        if provider_id == VENDOR && model == "fixture-model"
+    )));
+    chat.open_elpis_provider_models(VENDOR.into(), Ok(vec![fixture_preset()]));
+    let popup = render_bottom_popup(&chat, 120);
+    assert!(popup.contains("Change API key…"), "{popup}");
+    assert!(!popup.contains("fixture-secret"));
 }

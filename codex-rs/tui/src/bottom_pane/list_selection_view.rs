@@ -123,6 +123,7 @@ pub(crate) type SelectionAction = Box<dyn Fn(&AppEventSender) + Send + Sync>;
 
 /// A second way to accept the highlighted row, sharing its dismissal behavior.
 pub(crate) struct SelectionSecondaryAction {
+    pub primary_alias: Option<KeyBinding>,
     pub key: KeyBinding,
     pub action: SelectionAction,
     pub footer_hint: Line<'static>,
@@ -177,6 +178,8 @@ pub(crate) struct SelectionItem {
     pub require_explicit_confirmation: bool,
     pub dismiss_parent_on_child_accept: bool,
     pub search_value: Option<String>,
+    /// A result available by typing, omitted from the unfiltered menu.
+    pub search_only: bool,
     pub disabled_reason: Option<String>,
     /// Optional marker rendered in place of the number for a disabled row.
     pub disabled_gutter_marker: Option<&'static str>,
@@ -613,10 +616,19 @@ impl ListSelectionView {
                 })
                 .collect();
         } else {
-            self.filtered_indices = (0..self.active_items().len()).collect();
+            self.filtered_indices = self
+                .active_items()
+                .iter()
+                .positions(|item| !item.search_only)
+                .collect();
         }
 
         let len = self.filtered_indices.len();
+        // The provider highlighted before typing has no position in a list of model hits.
+        if !self.search_query.is_empty() && self.active_items().iter().any(|item| item.search_only)
+        {
+            self.state.selected_idx = None;
+        }
         let selected_visible_idx = self
             .state
             .selected_idx
@@ -1150,6 +1162,10 @@ impl BottomPaneView for ListSelectionView {
         // making those letters impossible to type into a filter.
         let allow_plain_char_navigation =
             !self.is_searchable || !is_plain_text_key_event(key_event);
+        let secondary = self
+            .selected_actual_idx()
+            .and_then(|idx| self.active_items().get(idx))
+            .and_then(|item| item.secondary_action.as_ref());
 
         match key_event {
             _ if allow_plain_char_navigation && self.keymap.move_up.is_pressed(key_event) => {
@@ -1208,15 +1224,16 @@ impl BottomPaneView for ListSelectionView {
             _ if self.allow_cancel && self.keymap.cancel.is_pressed(key_event) => {
                 self.on_ctrl_c();
             }
-            _ if self.keymap.accept.is_pressed(key_event) => {
+            _ if self.keymap.accept.is_pressed(key_event)
+                || (allow_plain_char_navigation
+                    && secondary
+                        .and_then(|action| action.primary_alias)
+                        .is_some_and(|key| key.is_press(key_event))) =>
+            {
                 self.accept(SelectionActionKind::Primary)
             }
             _ if allow_plain_char_navigation
-                && self
-                    .selected_actual_idx()
-                    .and_then(|idx| self.active_items().get(idx))
-                    .and_then(|item| item.secondary_action.as_ref())
-                    .is_some_and(|action| action.key.is_press(key_event)) =>
+                && secondary.is_some_and(|action| action.key.is_press(key_event)) =>
             {
                 self.accept(SelectionActionKind::Secondary);
             }
@@ -1934,6 +1951,7 @@ mod tests {
                             tx.send(AppEvent::UpdateModel("primary".into()))
                         })],
                         secondary_action: Some(SelectionSecondaryAction {
+                            primary_alias: None,
                             key: crate::key_hint::plain(KeyCode::Char('s')),
                             action: Box::new(|tx| {
                                 tx.send(AppEvent::UpdateModel("secondary".into()))

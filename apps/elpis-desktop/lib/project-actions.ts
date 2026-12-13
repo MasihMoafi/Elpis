@@ -76,7 +76,7 @@ export function createProjectActions({
     projectRequest,
     setProjectCheck,
     setWorkflowChanging,
-    setWorkflowProjectId,
+    setWorkflowSelection,
     setProjectEdit,
   } = projectState;
   const { patchThread, threadsRef } = conversations;
@@ -200,7 +200,7 @@ export function createProjectActions({
         if (next && window.elpisDesktop?.resolveFolder) await window.elpisDesktop.resolveFolder(next.cwd);
         if (revision === projectRequest.current) await saveProjects(projects, next?.id ?? null);
       }
-      if (revision === projectRequest.current) setWorkflowProjectId(next?.id ?? null);
+      if (revision === projectRequest.current) setWorkflowSelection(next?.id ?? null);
     }
     const ready = confirmProject();
     const check = !workflow && next ? { project: next, ready } : null;

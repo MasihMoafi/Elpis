@@ -183,6 +183,15 @@ impl ChatWidget {
                 self.update_collaboration_mode_indicator();
             }
         }
+        // An older shared server may still have the original selection in memory.
+        let preferred = codex_models_manager::preferred_model(&session.model);
+        if preferred != session.model {
+            self.app_event_tx.send(AppEvent::UpgradeSessionModel {
+                thread_id: session.thread_id,
+                model: preferred.to_owned(),
+                effort: session.reasoning_effort.clone(),
+            });
+        }
         let effort = self.effective_reasoning_effort();
         self.bottom_pane
             .set_active_reasoning_effort_baseline(effort.as_ref());

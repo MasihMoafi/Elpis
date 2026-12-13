@@ -4,6 +4,8 @@ import { BridgeError, object, text, threadId } from "./validate.mts";
 import { MOTHER_MODEL, WORKFLOW_PRESETS, workflowPreset } from "./workflow-presets.mts";
 import { agentOutput } from "./agent-output.mts";
 import path from "node:path";
+import { existsSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { workflowRoute } from "./workflow-models.mts";
 
 import { internal_current, internal_effort } from "./client-rewind.mts";
@@ -29,22 +31,52 @@ export type FinishedWorkflow = {
   } | null;
 };
 
+// A workflow can outlive the recent chat list. Use the profile's durable root IDs and acceptance
+// criteria, then let the engine supply live statuses and evidence for those roots.
+function graphIndex(home: string) {
+  const roots = new Set<string>();
+  const criteria = new Map<string, string[]>();
+  const file = path.join(home, "work_graphs_1.sqlite");
+  if (!existsSync(file)) return { roots, criteria };
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    const query = db.prepare(
+      "SELECT g.root_thread_id, t.graph_id, t.task_id, t.acceptance_criteria_json " +
+      "FROM work_graphs g LEFT JOIN work_graph_tasks t ON g.id=t.graph_id ORDER BY g.created_at_ms DESC",
+    );
+    for (const row of query.iterate()) {
+      roots.add(String(row.root_thread_id));
+      if (!row.task_id) continue;
+      const values: unknown = JSON.parse(String(row.acceptance_criteria_json));
+      if (Array.isArray(values) && values.every(value => typeof value === "string")) criteria.set(String(row.graph_id) + ":" + String(row.task_id), values);
+    }
+  } catch {
+    // When the engine has a separate or older store, fall back to visible worker threads.
+    roots.clear();
+  } finally { db?.close(); }
+  return { roots, criteria };
+}
+
 async function internal_workflowRecords(this: DesktopClient, clientState: ClientState) {
   const saved = await clientState.workflowRuns.list();
-  const threads = (await this.listThreads({ limit: 100, includeAgentRuns: true })).data ?? [];
-  const roots = new Set(
-    threads
-      .filter(thread => {
-        const other = subAgentSource(thread.source)?.other;
-        return typeof other === "string" && other.startsWith("work_graph:");
-      })
-      .map((thread: { parentThreadId?: unknown }) => thread.parentThreadId)
-      .filter(Boolean),
-  );
+  const { roots, criteria } = graphIndex(clientState.profileHome);
+  if (!roots.size) {
+    const threads = (await this.listThreads({ limit: 100, includeAgentRuns: true })).data ?? [];
+    for (const thread of threads) {
+      const other = subAgentSource(thread.source)?.other;
+      if (typeof other === "string" && other.startsWith("work_graph:") && typeof thread.parentThreadId === "string") roots.add(thread.parentThreadId);
+    }
+  }
   const native = [];
   for (const rootThreadId of roots) {
     const listed = await internal_rpc(this, clientState, "workGraph/list", { rootThreadId });
-    native.push(...(listed.data ?? []).map(record => ({ ...record, rootThreadId, chatHosted: true })));
+    for (const record of listed.data ?? []) {
+      const tasks = record.tasks.map(task => ({
+        ...task, dependsOn: task.dependencies, acceptanceCriteria: criteria.get(record.id + ":" + task.id) ?? [],
+      }));
+      native.push({ ...record, tasks, rootThreadId, chatHosted: true });
+    }
   }
   const byId = new Map([...native, ...saved].map(record => [record.id, record]));
   return [...byId.values()].sort((a, b) => (b.startedAt ?? b.createdAt ?? 0) - (a.startedAt ?? a.createdAt ?? 0));

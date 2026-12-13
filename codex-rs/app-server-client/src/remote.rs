@@ -664,6 +664,25 @@ impl RemoteAppServerRequestHandle {
     }
 
     pub async fn request_json_rpc(&self, request: JSONRPCRequest) -> IoResult<RequestResult> {
+        crate::receive_reply(
+            self.enqueue_json_rpc(request).await?,
+            "remote app-server request channel is closed",
+        )
+        .await
+    }
+
+    pub(super) async fn enqueue_request(
+        &self,
+        request: ClientRequest,
+    ) -> IoResult<oneshot::Receiver<IoResult<RequestResult>>> {
+        self.enqueue_json_rpc(jsonrpc_request_from_client_request(request))
+            .await
+    }
+
+    async fn enqueue_json_rpc(
+        &self,
+        request: JSONRPCRequest,
+    ) -> IoResult<oneshot::Receiver<IoResult<RequestResult>>> {
         let (response_tx, response_rx) = oneshot::channel();
         self.command_tx
             .send(RemoteClientCommand::Request {
@@ -677,12 +696,7 @@ impl RemoteAppServerRequestHandle {
                     "remote app-server worker channel is closed",
                 )
             })?;
-        response_rx.await.map_err(|_| {
-            IoError::new(
-                ErrorKind::BrokenPipe,
-                "remote app-server request channel is closed",
-            )
-        })?
+        Ok(response_rx)
     }
 
     pub async fn request_typed<T>(&self, request: ClientRequest) -> Result<T, TypedRequestError>

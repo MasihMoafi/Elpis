@@ -2,7 +2,7 @@
 import type { IncomingHttpHeaders, Server, ServerResponse } from 'node:http';
 
 type ModelRequest = { input?: unknown; text?: { format?: { schema?: { required?: string[] } } }; [key: string]: unknown };
-type ProviderAction = { hang?: boolean; httpError?: string; type?: string; id?: string; content?: { text: string }[]; [key: string]: unknown };
+type ProviderAction = { hang?: boolean; httpError?: string; httpStatus?: number; type?: string; id?: string; content?: { text: string }[]; [key: string]: unknown };
 type MessageAction = ProviderAction & { type: 'message'; content: [{ text: string }, ...{ text: string }[]] };
 type Action = ProviderAction | ((request: ModelRequest, headers: IncomingHttpHeaders) => ProviderAction);
 type RecordedRequest = { path: string | undefined; body: ModelRequest };
@@ -48,7 +48,7 @@ class Provider {
         // A scripted function may itself answer `{ hang: true }`.
         const item = typeof action === 'function' ? action(request, req.headers) : action;
         if (item.hang) { this.hanging.add(res); res.on('close', () => this.hanging.delete(res)); return; }
-        if (item.httpError) {res.writeHead(400,{'content-type':'application/json'});res.end(JSON.stringify({error:{message:item.httpError,type:'invalid_request_error'}}));return;}
+        if (item.httpError) {res.writeHead(item.httpStatus ?? 400,{'content-type':'application/json'});res.end(JSON.stringify({error:{message:item.httpError,type:'invalid_request_error'}}));return;}
         this.send(res, item);
       } catch (error) {
         this.error ??= error;

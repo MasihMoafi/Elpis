@@ -5,23 +5,22 @@ import { Button } from "@/components/ui/button";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Input } from "@/components/ui/input";
 
-export type ProjectReport = { report: CodebaseReport };
+type ProjectReport = { report: CodebaseReport };
 const fmt = (n: number) => n.toLocaleString("en-US");
 const count = (n: number, name: string, plural = name + "s") => fmt(n) + " " + (n === 1 ? name : plural);
 const space = (mb: number) => mb < 0 ? "Not measured" : mb >= 1000 ? (mb / 1000).toFixed(1) + " GB" : mb + " MB";
 const bytes = (n: number) => n >= 1e6 ? space(n / 1e6) : n >= 1e3 ? fmt(Math.round(n / 1e3)) + " KB" : n + " B";
 
-export function Heading({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+function Heading({ title, children }: { title: string; children?: ReactNode; }) {
   return <header className="report-heading">
     <div><h1>{title}</h1>{children && <p>{children}</p>}</div>
-    {action}
   </header>;
 }
 
-export function ReportTable({ headers, rows, label, comparison }: {
-  headers: string[]; rows: ReactNode[][]; label: string; comparison?: boolean;
+function ReportTable({ headers, rows, label }: {
+  headers: string[]; rows: ReactNode[][]; label: string;
 }) {
-  return <table aria-label={label} className="report-table" data-comparison={comparison}>
+  return <table aria-label={label} className="report-table">
     <thead><tr>{headers.map(name => <th scope="col" key={name}>{name}</th>)}</tr></thead>
     <tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) =>
       <td data-field={headers[j]} key={headers[j]}>{cell}</td>)}</tr>)}</tbody>

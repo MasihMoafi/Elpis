@@ -7,7 +7,7 @@ const { assertReachable } = require('./ui-fit.cts');
 const { fixture } = require('./parity-fixture.cts');
 
 const report = (name: string) => ({
-  name, commit: 'abc1234', date: '2026-11-10',
+  root: `/work/${name}`, name, commit: 'abc1234', date: '2026-11-10',
   code: [{ k: 'src', v: 4200, d: '31 files' }, { k: 'tests', v: 900, d: '12 files' }],
   docs: [['docs', 4, 380]],
   churnFiles: [['src/app.ts', 300]],
@@ -17,9 +17,6 @@ const report = (name: string) => ({
   review: { previous: "2026-11-01", introduced: 1, remaining: 0, resolved: 2, scanned: 4, skipped: 0,
     items: [{ file: "src/app.ts", line: 42, subject: "save", kind: "Arguments", value: 5 }] },
   git: { checkouts: [{ folder: `/work/${name}`, ignored: 1, outside: 3 }], base: "origin/main", merged: ["old"], branches: 4, stashes: 1 },
-  delivery: { project: '0123456789abcdef', tip: 'a'.repeat(40), from: '2026-09-12', current: '2026-10-12', through: '2026-11-10',
-    changes: [{ id: 'a'.repeat(40), date: '2026-11-09', subject: 'Speed up launch', revert: false, reverted: false },
-      { id: 'b'.repeat(40), date: '2026-11-10', subject: 'Improve menus', revert: false, reverted: false }] },
   pillars: [
     ['Documentation', [['A README', 1, 'README.md'], ['Agent instructions are in Git', 0, 'no AGENTS.md or CLAUDE.md in Git: a fresh clone has none']]],
     ['Testing', [['Tests exist', 1, '12 test files']]],
@@ -151,50 +148,13 @@ test('with no Git project in any chat, the page keeps the plain sentence and the
   } finally { await f.close(); }
 });
 
-test('Outcomes separates working behavior from impact and counts the cost of misses across reloads', async () => {
-  const f = await fixture({ width: 1300, height: 850, routes: routes(PROJECTS, '/work/demo') });
-  try {
-    const { page } = f;
-    await openCodebase(page);
-    const frame = page.frameLocator('iframe[title="Codebase"]');
-    await frame.getByRole('button', { name: /^Outcomes/ }).click();
-    const record = frame.getByRole('button', { name: 'Record outcome', exact: true });
-    await record.click();
-    await frame.getByRole('radio', { name: 'Passed', exact: true }).click();
-    await frame.getByRole('radio', { name: 'Met', exact: true }).click();
-    const save = frame.getByRole('button', { name: 'Save outcome' });
-    await save.click();
-    await frame.getByText('Add evidence for the result.').waitFor();
-    await frame.getByLabel('Evidence', {exact:true}).fill('Launch passed and took 1 second against a 2 second target.');
-    await frame.getByLabel('Human minutes').fill('12');
-    await frame.getByLabel('Spend in dollars').fill('0');
-    await save.click();
-    await frame.getByText('12 min per success (1/1)').waitFor();
-    await record.click();
-    await frame.getByRole('combobox', { name: 'Change', exact: true }).click();
-    await frame.getByRole('option', { name: /Improve menus/ }).click();
-    await frame.getByRole('radio', { name: 'Passed', exact: true }).click();
-    await frame.getByRole('radio', { name: 'Missed', exact: true }).click();
-    await frame.getByLabel('Evidence', {exact:true}).fill('Menus opened but users still needed four clicks.');
-    await frame.getByLabel('Human minutes').fill('8');
-    await save.click();
-    await frame.getByText('20 min per success (1/2)').waitFor();
-    await page.reload();
-    await openCodebase(page);
-    await frame.getByRole('button', { name: /^Outcomes/ }).click();
-    await frame.getByText('1 met · 1 missed · 0 unknown').waitFor();
-    await frame.getByText('$0.00 per success (1/1)').waitFor();
-    assert.deepEqual(f.errors, []);
-  } finally { await f.close(); }
-});
-
-test('each report opens in sight and changing sections keeps the selected change and its unsaved text', async () => {
+test('each report opens in sight with reachable navigation', async () => {
   const f = await fixture({ width: 1100, height: 760, routes: routes(PROJECTS, '/work/demo') });
   try {
     await openCodebase(f.page);
     const frame = f.page.frameLocator('iframe[title="Codebase"]');
     const section = (name: string) => frame.getByRole('button', { name, exact: true });
-    for (const name of ['Code', 'Churn', 'Docs', 'Worktrees', 'Code review', 'Readiness', 'Duplicates', 'Outcomes']) {
+    for (const name of ['Code', 'Churn', 'Docs', 'Worktrees', 'Code review', 'Readiness', 'Duplicates']) {
       await section(name).click();
       await frame.getByRole('main', { name, exact: true }).waitFor();
       const title = frame.getByRole('heading', { level: 1 });
@@ -214,23 +174,64 @@ test('each report opens in sight and changing sections keeps the selected change
       await f.page.setViewportSize({ width, height: 760 });
       await assertReachable(frame.getByRole('navigation').getByRole('button'), 'Report navigation at ' + width);
     }
-    await frame.getByRole('button', { name: 'Record outcome' }).click();
-    const picker = frame.getByRole('combobox', { name: 'Change', exact: true });
-    await picker.click();
-    const search = frame.getByLabel('Find a change');
-    await search.fill('nowhere');
-    await frame.getByText(/No matching changes/).waitFor();
-    assert.equal(await frame.getByRole('option').count(), 0);
-    await search.fill('menu');
-    await frame.getByRole('option', { name: /Improve menus/ }).click();
-    const evidence = frame.getByLabel('Evidence', {exact:true});
-    await evidence.fill('هنوز ذخیره نشده');
-    await section('Docs').click();
-    await section('Outcomes').click();
-    assert.match(await picker.innerText(), /Improve menus/);
-    assert.equal(await evidence.inputValue(), 'هنوز ذخیره نشده');
-    await frame.getByRole('button', { name: 'Back to comparison' }).click();
-    assert.equal(await frame.getByText('Recorded outcomes', {exact:true}).count(), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+const { captureReview } = require('./controls.cts');
+
+for (const colorScheme of ['light', 'dark']) test(`Codebase opens the live project roadmap and separates checks from messages (${colorScheme})`, async () => {
+  const criteria = ['Resume a session without losing its unsent message'];
+  const run = { id: 'release-7', name: 'Release rehearsal', rootThreadId: 'lead', projectCwd: '/work/demo', status: 'running',
+    tasks: [
+      { id: 'release', title: 'Release candidate', dependsOn: ['test'], assignedThreadId: 'release-owner', status: 'blocked',
+        failureReason: 'Waiting for release sign-off', acceptanceCriteria: ['Review the signed build'] },
+      { id: 'patch', title: 'Restore drafts', assignedThreadId: 'chat-b', status: 'succeeded', acceptanceCriteria: criteria },
+      { id: 'test', title: 'Check the resumed session', assignedThreadId: 'chat-c', kind: 'verify', status: 'succeeded',
+        dependsOn: ['patch'], acceptanceCriteria: criteria, result: { summary: JSON.stringify({ passed: true, summary: 'Reopened twice and found one draft.' }) } },
+      { id: 'notes', title: 'Publish notes', status: 'succeeded', assignedThreadId: 'chat-b', acceptanceCriteria: ['Read the release diff'] },
+    ] };
+  const f = await fixture({ width: 1440, height: 900, colorScheme, routes: {
+    ...routes(PROJECTS, '/work/demo'),
+    '/api/workflows/workspace': () => ({ cwd: '/work/unrelated-sandbox' }),
+    '/api/workflows/history': () => ({ data: [run, { ...run, id: 'other', rootThreadId: 'other', projectCwd: '/work/other', name: 'Unrelated run' }] }),
+    '/api/workflows/messages': () => ({ before: null, messages: [
+      { from: 'chat-a', to: 'chat-b', source: 'sendMessage', at: 1797174004910, turn: 'tr-1', item: 'msg-7', text: 'Can you check this change?' },
+    ] }),
+  } });
+  try {
+    const { page } = f;
+    await openCodebase(page);
+    await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
+    const view = page.getByRole('region', { name: 'Project roadmap' });
+    await view.getByText('Release rehearsal', { exact: true }).first().waitFor();
+    assert.equal(await view.getByText('Unrelated run').count(), 0);
+    const milestones = view.getByRole('region', { name: 'Milestones' });
+    const steps = milestones.locator('li[data-stage]');
+    assert.deepEqual(await steps.evaluateAll((items: HTMLElement[]) => items.map(el => el.dataset.stage)),
+      ['Verified', 'Verified', 'Blocked', 'Needs evidence']);
+    await steps.first().getByText('Acceptance criteria and evidence').click();
+    await steps.first().getByText('Reopened twice and found one draft.').waitFor();
+    const diagram = view.getByRole('region', { name: 'Agent connections' });
+    assert.equal(await diagram.getByRole('button', { name: /1 message/ }).count(), 1);
+    await diagram.getByRole('button', { name: /Depends on/ }).first().click();
+    await diagram.getByText('Task prerequisite · No message implied').waitFor();
+    await diagram.getByRole('button', { name: /1 message/ }).click();
+    await diagram.getByText('Can you check this change?').waitFor();
+    await diagram.getByText('Sent · Receipt unconfirmed').waitFor();
+    await captureReview(page, 'roadmap-' + colorScheme);
+    await page.setViewportSize({ width: 780, height: 860 });
+    assert.ok(await view.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1));
+    if (colorScheme === 'dark') {
+      await view.getByRole('button', { name: 'Plan on Board' }).click();
+      const board = page.getByRole('region', { name: 'Workflows', exact: true });
+      await board.getByRole('button', { name: 'Choose project' }).filter({ hasText: 'demo' }).waitFor();
+      assert.equal(await board.getByRole('button', { name: 'Choose project' }).getAttribute('title'), '/work/demo');
+      assert.deepEqual(f.errors, []);
+      return;
+    }
+    await diagram.getByRole('button', { name: 'Open source chat' }).click();
+    await page.locator('.thread-row.active[data-thread-id="chat-a"]').waitFor({ state: 'attached' });
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

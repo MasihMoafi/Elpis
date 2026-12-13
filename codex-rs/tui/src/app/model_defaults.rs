@@ -4,9 +4,11 @@
 //! replacing the active task's explicit selection with launch-time configuration.
 
 use super::App;
+use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol::ConfigEdit;
+use codex_app_server_protocol::ConfigWriteResponse;
 use codex_app_server_protocol::WriteStatus;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::openai_models::ReasoningEffort;
@@ -55,7 +57,7 @@ impl App {
             self.active_thread_reasoning_setting_update_params(effort.clone())
         {
             params.collaboration_mode = Some(self.chat_widget.effective_collaboration_mode());
-            self.send_thread_settings_update(app_server, params).await;
+            self.enqueue_effort_write(app_server, params).await;
         }
         self.sync_active_thread_service_tier_to_cached_session()
             .await;
@@ -66,6 +68,38 @@ impl App {
         }
         message.push_str(" for this session only");
         self.chat_widget.add_info_message(message, /*hint*/ None);
+    }
+
+    /// Queue writes in selection order. A delayed save must not hold the input loop.
+    pub(super) async fn queue_model_defaults(
+        &self,
+        request_handle: AppServerRequestHandle,
+        edits: Vec<ConfigEdit>,
+        setting: &'static str,
+        confirmation: Option<String>,
+    ) {
+        let tx = self.app_event_tx.clone();
+        let thread_id = self.active_thread_id;
+        let pending = crate::config_update::enqueue_config_batch(
+            request_handle,
+            edits,
+            /*expected_version*/ None,
+            /*reload_user_config*/ true,
+        )
+        .await;
+        tokio::spawn(async move {
+            let result = pending
+                .response::<ConfigWriteResponse>()
+                .await
+                .map(|response| response.status == WriteStatus::OkOverridden)
+                .map_err(|error| format!("config/batchWrite failed in TUI: {error:#}"));
+            tx.send(AppEvent::ModelDefaultsWritten {
+                thread_id,
+                setting,
+                confirmation,
+                result,
+            });
+        });
     }
 
     pub(super) async fn persist_model_defaults(

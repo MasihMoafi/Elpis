@@ -6,7 +6,9 @@ const { fixture } = require('./parity-fixture.cts');
 test('audio file links play through Matilda without opening the Files preview', async () => {
   const cwd = '/workspace/audio-project', opened: { path: string }[] = [];
   const formats = ['mp3', 'wav', 'm4a', 'flac', 'ogg', 'opus'];
-  const reply = formats.map(ext => `[${ext}](<audio/recording with spaces.${ext}>)`).join(' ') + ' [missing](<audio/missing.mp3>)';
+  const demo = '/home/masih/Music/OpenAI-Alloy-demo.wav';
+  const reply = formats.map(ext => `[${ext}](<audio/recording with spaces.${ext}>)`).join(' ') +
+    ` [missing](<audio/missing.mp3>) [demo](file://${demo})`;
   const work = [{ id: 'created-audio', type: 'fileChange', status: 'completed', changes: formats.map(ext => ({ path: `audio/created recording.${ext}`, kind: { type: 'add' } })) }];
   const f = await fixture({ cwd, chat: [['t1', 'Listen', reply, work], ['t2', 'Continue', 'Ready.']],
     ...(process.env.ELPIS_TEST_STATIC_DIR ? { staticDir: process.env.ELPIS_TEST_STATIC_DIR } : {}),
@@ -47,6 +49,10 @@ test('audio file links play through Matilda without opening the Files preview', 
       assert.deepEqual(opened.at(-1), { action: 'play-file', page: 'global', path: path.join(cwd, `recording with spaces.${ext}`) });
     }
     assert.equal(await f.page.getByRole('region', { name: 'File viewer' }).count(), 0);
+    const request = f.page.waitForRequest((req: import('playwright-core').Request) =>
+      req.url().endsWith('/api/love-spot/companion') && req.postDataJSON()?.path === demo);
+    await links.getByRole('button', { name: 'demo', exact: true }).click();
+    assert.deepEqual((await request).postDataJSON(), { action: 'play-file', page: 'global', path: demo });
     await links.getByRole('button', { name: 'missing', exact: true }).click();
     await links.getByRole('alert').filter({ hasText: 'This audio file is unavailable.' }).waitFor();
     assert.deepEqual(f.errors, []);

@@ -188,3 +188,32 @@ test("a chat that started working before the Map was first read is on the Map as
   const node = graph.nodes.find((item: { threadId?: string }) => item.threadId === "early");
   assert.equal(node?.state, "working");
 });
+
+test("message history survives restart and ignores delegation, failed sends and uncorroborated commands", async t => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { messagePage } = await import("./roadmap-messages.mts");
+  const home = createTestTempDir(path.join(os.tmpdir(), "roadmap-"));
+  t.after(() => removeTestTempDir(home));
+  const db = new DatabaseSync(path.join(home, "thread_history_1.sqlite"));
+  db.exec("CREATE TABLE thread_items(thread_id,turn_id,item_id,item_type,item_json,created_at_ms,started_at_ms,completed_at_ms)");
+  const insert = db.prepare("INSERT INTO thread_items VALUES(?,?,?,?,?,?,?,?)");
+  const from = "12345678-0000-7000-8000-0123456789ab", to = "12345678-0000-7000-8000-0123456789ac";
+  const send = { type: "collabAgentToolCall", senderThreadId: from, receiverThreadIds: [to], prompt: "Check the build", status: "completed" };
+  for (const [tool, status] of [["sendMessage", "completed"], ["spawnAgent", "completed"], ["sendInput", "failed"]] as const)
+    insert.run(from, "turn", tool, send.type, JSON.stringify({ ...send, tool, status }), 1, 1, 2);
+  const command = "const c=await DesktopClient.connect();await c.steer('" + to + "',{text:\"Ready?\"})";
+  const item = { type: "commandExecution", command, status: "completed", aggregatedOutput: 'sent [ "turnId" ]' };
+  insert.run(from, "other-turn", "call", item.type, JSON.stringify(item), 5, 5, 7);
+  const receipt = (at: number, text: string) => insert.run(to, "turn2", "item" + at, "userMessage", JSON.stringify({ content: [{ text }] }), at, at, at);
+  receipt(3, "Ready?");
+  receipt(6, "Different message");
+  const first = await messagePage(home);
+  assert.deepEqual(first.messages, [{ from, to, at: 1, text: send.prompt, item: "sendMessage", turn: "turn", source: "sendMessage" }]);
+  receipt(7, "Ready?");
+  db.close();
+  const after = await messagePage(home);
+  assert.equal(after.messages.length, 2);
+  assert.deepEqual(after.messages[0], { from, to, at: 7, text: "Ready?", item: "call", turn: "other-turn", source: "steer",
+    receipt: { turn: "turn2", item: "item7" } });
+  assert.deepEqual(await messagePage(home), after);
+});
