@@ -283,6 +283,23 @@ async function stopAppServer() {
     const providers = await screenWhen(s => s.includes('Choose a provider') && s.includes('Claude subscription'), 'providers');
     holdCatalog = true;
     const start = performance.now();
+    if(process.argv.includes('--native-picker')) {
+      clickText(providers, 'Terminal fixture');
+      const shown=await screenWhen(s=>s.includes('Refreshing models') && !s.includes('Loading models'), 'native-first-visit');
+      assert(/gpt-5\.5/i.test(shown),shown);
+      assert(!shown.includes('Picker fixture model'),shown);
+      const elapsed=Math.round(performance.now()-start);
+      await screenWhen(()=>!!releaseCatalog, 'native-lookup-started');
+      assert(releaseCatalog); releaseCatalog(true);
+      const offline=await screenWhen(s=>s.includes('Retry refresh') && /gpt-5\.5/i.test(s),'native-offline');
+      assert(offline.includes('Refresh failed'),offline);
+      key('Escape');type('unsent note');
+      await screenWhen(s=>s.includes('unsent note') && !s.includes('Choose a mind'),'native-back-to-draft');
+      assert.equal(provider.requests.length,0);
+      console.log(JSON.stringify({nativeKnownRowVisibleMs:elapsed, beforeRefresh:true}));
+      pass('native provider shows known models before response, survives failure, and returns to a draft');
+      return;
+    }
     clickText(providers, 'Claude subscription');
     let shown = await screenWhen(s => s.includes('Loading models') || s.includes('Picker fixture model'), 'first-visit');
     if (baselinePicker) {

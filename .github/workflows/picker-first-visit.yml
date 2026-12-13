@@ -1,9 +1,9 @@
-name: Model picker visual review
+name: Native first-visit model picker
 on:
   push:
-    branches: [check/picker-visual-review]
+    branches: [check/picker-native-first-visit]
 concurrency:
-  group: final-picker-visual-review
+  group: native-picker-before-refresh
   cancel-in-progress: true
 permissions:
   contents: read
@@ -18,9 +18,6 @@ jobs:
           - run: '49074212773'
             mode: '--expect-loading'
             sha: 'a7fb2fa4acd01d31e3b71acddd2534a88c76b293'
-          - run: '49084299589'
-            mode: ''
-            sha: 'c1cd51a6c92121bf0fedab9380ddad18bbbed1c5'
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -69,10 +66,7 @@ jobs:
           MODE: ${{ matrix.mode }}
         run: |
           export PICKER_FRAMES="$RUNNER_TEMP/frames"
-          xvfb-run -a -s '-screen 0 1700x960x24' node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --known-picker $MODE
-          if test -z "$MODE"; then
-            xvfb-run -a -s '-screen 0 1700x960x24' node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --known-picker --refresh-error
-          fi
+          xvfb-run -a -s '-screen 0 1700x960x24' node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --known-picker --native-picker
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
