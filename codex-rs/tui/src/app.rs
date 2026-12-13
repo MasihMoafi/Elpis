@@ -228,8 +228,8 @@ mod elpis_continuity;
 mod elpis_ledger;
 // Elpis: the work graph under /agent.
 mod daybreak;
-mod elpis_work_graph;
 mod document;
+mod elpis_work_graph;
 mod event_dispatch;
 mod exit_summary;
 mod experimental_features;

@@ -23,7 +23,11 @@ impl App {
         let path = Path::new(path).to_owned();
         let tx = self.app_event_tx.clone();
         tokio::task::spawn_blocking(move || {
-            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             let result = match load(&cwd, &path, width) {
                 Ok(Some(lines)) => Ok(lines),
                 Ok(None) => return,
@@ -45,12 +49,17 @@ fn load(cwd: &Path, path: &Path, width: u16) -> color_eyre::Result<Option<Vec<Li
     let target = root.join(path).canonicalize()?;
     let relative = target.strip_prefix(&root)?;
     ensure!(
-        !relative.iter().any(|part| part.to_string_lossy().starts_with('.'))
+        !relative
+            .iter()
+            .any(|part| part.to_string_lossy().starts_with('.'))
             && target.extension() == path.extension()
             && target.is_file(),
         "choose a regular, visible file inside this workspace"
     );
-    let extension = target.extension().and_then(|s| s.to_str()).unwrap_or_default();
+    let extension = target
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
     if extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm") {
         let url = url::Url::from_file_path(target)
             .map_err(|()| color_eyre::eyre::eyre!("invalid browser path"))?;
@@ -69,7 +78,10 @@ fn load(cwd: &Path, path: &Path, width: u16) -> color_eyre::Result<Option<Vec<Li
     }
     let file = options.open(&target)?;
     let metadata = file.metadata()?;
-    ensure!(metadata.is_file() && metadata.len() <= LIMIT, "preview limit is 512 KiB");
+    ensure!(
+        metadata.is_file() && metadata.len() <= LIMIT,
+        "preview limit is 512 KiB"
+    );
     let mut text = String::new();
     file.take(LIMIT + 1).read_to_string(&mut text)?;
     ensure!(
