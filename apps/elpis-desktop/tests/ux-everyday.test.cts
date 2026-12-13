@@ -24,7 +24,7 @@ async function fixture(run: (fixture: Fixture) => Promise<void>){
   if(url.pathname==='/api/session')return json({authenticated:true});
   if(url.pathname==='/api/health')return json({connected:true});
   if(url.pathname==='/api/models')return json({data:[{id:'sol',model:'sol',displayName:'Sol',supportedReasoningEfforts:[{reasoningEffort:'high'}]},...(url.searchParams.get('provider')==='fixture'?[{id:'sol-fast',model:'sol-fast',displayName:'Sol fast',supportedReasoningEfforts:['none','minimal','low','medium','high','xhigh','max'].map(reasoningEffort=>({reasoningEffort}))}]:[])],nextCursor:null});
-  if(url.pathname==='/api/settings')return json({main:{model:'sol',provider:'fixture'},providers:[{id:'fixture',displayName:'Local fixture'}]});
+  if(url.pathname==='/api/settings')return json({version:'fixture',background:{},memory:{},smartPrune:{explicitOverride:{}},write:{available:false},main:{model:'sol',provider:'fixture'},providers:[{id:'fixture',displayName:'Local fixture'}]});
   if(url.pathname==='/api/threads')return json(req.method==='POST'?{thread}:{data:url.searchParams.has('searchTerm')?[]:[thread],nextCursor:null});
   if(url.pathname.endsWith('/resume'))return json({thread,activeTurnId:null});
   if(url.pathname.endsWith('/context'))return json({tokenUsage:null});
