@@ -318,3 +318,22 @@ test('clicking the displayed newest prompt or My last message lands on that user
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('one prompt needs a jump only when its answer pushes it above the viewport', async () => {
+  const f = await fixture({ chat: [['t1', 'A single question', 'Answer.\n\n'.repeat(12)]], width: 900, height: 1100, colorScheme: 'dark' });
+  try {
+    await f.open('chat-a');
+    const mine = f.page.getByRole('button', { name: 'My last message', exact: true });
+    const down = f.page.getByRole('button', { name: 'Scroll to bottom', exact: true });
+    await f.page.getByText('A single question', { exact: true }).first().waitFor();
+    assert.equal(await mine.count(), 0);
+    await f.page.setViewportSize({ width: 740, height: 470 });
+    await mine.waitFor();
+    assert.equal(await down.count(), 0);
+    if (process.env.ELPIS_REVIEW_SHOTS) await f.page.screenshot({ path: `${process.env.ELPIS_REVIEW_SHOTS}/one-prompt.png` });
+    await f.page.setViewportSize({ width: 900, height: 1100 });
+    await mine.waitFor({ state: 'detached' });
+    assert.equal(await down.count(), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

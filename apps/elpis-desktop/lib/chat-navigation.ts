@@ -61,7 +61,6 @@ export function createChatNavigation({
     stickToBottom,
     followingBottom,
     restoreScroll,
-    pendingPosition,
     setEntries,
     setDisplayedThreadId,
     setReadIntent,
@@ -80,7 +79,6 @@ export function createChatNavigation({
     stickToBottom.current = true;
     followingBottom.current = false;
     restoreScroll.current = null;
-    pendingPosition.current = null;
     select(null);
     setEntries([]);
     setDisplayedThreadId(null);
