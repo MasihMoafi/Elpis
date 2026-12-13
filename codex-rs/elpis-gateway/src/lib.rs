@@ -100,16 +100,43 @@ struct GatewayState {
     client: reqwest::Client,
     /// Never proxied, for a vendor on this machine (a local server, a test fixture).
     direct: reqwest::Client,
+    openrouter: Option<reqwest::Client>,
 }
 
 impl GatewayState {
     fn client_for(&self, url: &str) -> &reqwest::Client {
-        if is_loopback(url) {
+        if let Some(client) = openrouter_client_for(url, self.openrouter.as_ref()) {
+            client
+        } else if is_loopback(url) {
             &self.direct
         } else {
             &self.client
         }
     }
+}
+
+fn openrouter_client_for<'a>(
+    url: &str,
+    client: Option<&'a reqwest::Client>,
+) -> Option<&'a reqwest::Client> {
+    client.filter(|_| {
+        url.strip_prefix(codex_model_provider_info::OPENROUTER_BASE_URL)
+            .is_some_and(|path| path.starts_with('/'))
+    })
+}
+
+fn openrouter_proxy_client() -> std::io::Result<Option<reqwest::Client>> {
+    let Ok(proxy) = std::env::var("ELPIS_OPENROUTER_PROXY") else {
+        return Ok(None);
+    };
+    let proxy = reqwest::Proxy::https(&proxy)
+        .map_err(|_| std::io::Error::other("Invalid ELPIS_OPENROUTER_PROXY"))?;
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .proxy(proxy)
+        .build()
+        .map(Some)
+        .map_err(std::io::Error::other)
 }
 
 fn is_loopback(url: &str) -> bool {
@@ -161,6 +188,7 @@ async fn start_with_budget_file(
         token: Arc::from(token.as_str()),
         home: Arc::new(home),
         credits_budget_file,
+        openrouter: openrouter_proxy_client()?,
         client,
         direct,
     };
@@ -488,11 +516,15 @@ pub async fn provider_models(
     let result = async {
         let (client, direct) = http_clients().map_err(|error| error.to_string())?;
         let key = keys::resolve(home, &route, |name| std::env::var(name).ok());
-        let client = if is_loopback(&route.models_url()) {
-            &direct
-        } else {
-            &client
-        };
+        let openrouter = openrouter_proxy_client().map_err(|error| error.to_string())?;
+        let client =
+            if let Some(proxy) = openrouter_client_for(&route.models_url(), openrouter.as_ref()) {
+                proxy
+            } else if is_loopback(&route.models_url()) {
+                &direct
+            } else {
+                &client
+            };
         let listing = fetch_listing(client, &route, key.as_deref())
             .await
             .map_err(|error| error.message)?;

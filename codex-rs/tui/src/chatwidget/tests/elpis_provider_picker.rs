@@ -180,7 +180,7 @@ async fn a_listing_error_is_shown_instead_of_models() {
 fn provider_rows(popup: &str) -> Vec<String> {
     popup
         .lines()
-        .skip_while(|line| line.trim() != "Search providers")
+        .skip_while(|line| line.trim() != "Search providers or models")
         .skip(1)
         .map(|line| line.trim_start_matches(['›', ' ']))
         .filter(|row| !row.is_empty())
@@ -853,7 +853,10 @@ async fn model_search_switches_directly_and_offers_replacement_without_revealing
         chat.handle_key_event(KeyCode::Char(c).into());
     }
     let popup = render_bottom_popup(&chat, 120);
-    assert!(popup.contains("Fixture Model") && popup.contains("Fixture Vendor"), "{popup}");
+    assert!(
+        popup.contains("Fixture Model") && popup.contains("Fixture Vendor"),
+        "{popup}"
+    );
     chat.handle_key_event(KeyCode::Enter.into());
     assert!(provider_events(&mut rx).iter().any(|e| matches!(e,
         ElpisProviderEvent::Switch { provider_id, model }

@@ -177,6 +177,8 @@ pub(crate) struct SelectionItem {
     pub require_explicit_confirmation: bool,
     pub dismiss_parent_on_child_accept: bool,
     pub search_value: Option<String>,
+    /// A result available by typing, omitted from the unfiltered menu.
+    pub search_only: bool,
     pub disabled_reason: Option<String>,
     /// Optional marker rendered in place of the number for a disabled row.
     pub disabled_gutter_marker: Option<&'static str>,
@@ -613,10 +615,19 @@ impl ListSelectionView {
                 })
                 .collect();
         } else {
-            self.filtered_indices = (0..self.active_items().len()).collect();
+            self.filtered_indices = self
+                .active_items()
+                .iter()
+                .positions(|item| !item.search_only)
+                .collect();
         }
 
         let len = self.filtered_indices.len();
+        // The provider highlighted before typing has no position in a list of model hits.
+        if !self.search_query.is_empty() && self.active_items().iter().any(|item| item.search_only)
+        {
+            self.state.selected_idx = None;
+        }
         let selected_visible_idx = self
             .state
             .selected_idx
