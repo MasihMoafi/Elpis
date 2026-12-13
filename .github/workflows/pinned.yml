@@ -19,6 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: 64a73bc083b12fdf8cd634e925a69a06346a6c70
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
@@ -79,6 +80,13 @@ jobs:
               request = post();
               await send.click();
               assert.equal((await request).postDataJSON().attachments[0].type,'image');
+              await field.fill('Right away');
+              request = post();
+              await field.press('Control+v');
+              await field.press('Enter');
+              const immediate = (await request).postDataJSON();
+              assert.equal(immediate.text,'Right away');
+              assert.equal(immediate.attachments[0].type,'image');
               const picker = page.waitForEvent('filechooser');
               await mini.getByRole('button',{name:'Attach images'}).click();
               await (await picker).setFiles({name:'portrait.png',mimeType:'image/png',buffer:Buffer.from(png.split(',')[1],'base64')});
