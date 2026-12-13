@@ -58,10 +58,10 @@ jobs:
           install -Dm755 elpis-bwrap-linux-x86_64 package/codex-resources/bwrap
           mkdir tools
           ln -s "$GITHUB_WORKSPACE/product/tools/elpis-claude" tools/elpis-claude
-      - name: Sample a blank start, second launch, and restored session index without a provider
+      - name: Count visible windows throughout single, simultaneous and staggered cold launches
         working-directory: product/apps/elpis-desktop
         run: |
-          exec /usr/bin/python3 "$GITHUB_WORKSPACE/.github/launch-measure/observe.py"
+          exec /usr/bin/python3 "$GITHUB_WORKSPACE/.github/launch-measure/cold.py"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
