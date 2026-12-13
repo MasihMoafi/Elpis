@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { fixture } = require('./parity-fixture.cts');
+const { fixture, THREADS, PNG } = require('./parity-fixture.cts');
 
 for (const colorScheme of ['light']) test(`Enter immediately shows the message and preserves an identical next draft (${colorScheme})`, async () => {
   const { promise: waiting, resolve: acknowledge } = Promise.withResolvers<void>();
@@ -47,7 +47,6 @@ test('a refused send restores the draft and removes the unacknowledged bubble', 
   } finally { acknowledge(); await f.close(); }
 });
 
-const { THREADS } = require('./parity-fixture.cts');
 const { captureReview } = require('./controls.cts');
 
 for (const scenario of ['creating', 'existing', 'refused', 'newer draft']) {
@@ -71,6 +70,13 @@ for (const scenario of ['creating', 'existing', 'refused', 'newer draft']) {
     } });
     try {
       if (!fresh) await f.open('chat-a');
+      const image = f.page.getByRole('button', { name: 'Remove draft.png', exact: true });
+      if (fresh) {
+        await f.page.locator('input[aria-label="Choose files"]').setInputFiles({
+          name: 'draft.png', mimeType: 'image/png', buffer: PNG,
+        });
+        await image.waitFor();
+      }
       await f.composer.fill(prompt);
       const acknowledged = f.page.waitForResponse('**/api/threads/chat-a/turns');
       await f.composer.press('Enter');
@@ -78,7 +84,10 @@ for (const scenario of ['creating', 'existing', 'refused', 'newer draft']) {
       if (scenario === 'newer draft') await f.composer.fill(next);
       await f.open('chat-b');
       await f.composer.fill('Other chat draft');
-      if (!refused) f.turns.push(['sent-once', prompt, 'Acknowledged.']);
+      if (!refused) {
+        const imageUrl = fresh ? 'data:image/png;base64,' + PNG.toString('base64') : undefined;
+        f.turns.push(['sent-once', prompt, 'Acknowledged.', [], null, imageUrl]);
+      }
       release();
       await acknowledged;
       assert.equal(await f.composer.inputValue(), 'Other chat draft');
@@ -87,6 +96,7 @@ for (const scenario of ['creating', 'existing', 'refused', 'newer draft']) {
         if (refused) await f.page.getByText('Test refusal', { exact: true }).waitFor();
         const bubbles = f.page.locator('.message.user').filter({ hasText: prompt });
         if (!visit) await captureReview(f.page, 'reopen-' + scenario.replace(' ', '-'));
+        assert.equal(await image.count(), fresh && refused ? 1 : 0);
         assert.equal(await bubbles.count(), refused ? 0 : 1);
         assert.equal(await f.composer.inputValue(), !refused ? '' : fresh ? prompt : next);
         const recover = f.page.getByText('Recover unsent message', { exact: true });
@@ -98,7 +108,9 @@ for (const scenario of ['creating', 'existing', 'refused', 'newer draft']) {
         await f.open('chat-b');
         assert.equal(await f.composer.inputValue(), 'Other chat draft');
       }
-      assert.equal(f.posts.filter((post: { path: string }) => /\/(turns|steer)$/.test(post.path)).length, 1);
+      const sends = f.posts.filter((post: { path: string }) => /\/(turns|steer)$/.test(post.path));
+      assert.equal(sends.length, 1);
+      if (fresh) assert.equal(sends[0].body.attachments[0].name, 'draft.png');
       assert.deepEqual(f.errors, []);
     } finally { release(); await f.close(); }
   });
