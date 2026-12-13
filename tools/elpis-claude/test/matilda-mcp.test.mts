@@ -69,7 +69,7 @@ test('the session directory distinguishes a saved recipient from a busy chat wit
     server.close(); http.close();
     await fs.rm(home, { recursive: true, force: true });
   });
-  const ids = ['active', 'notLoaded', 'idle'].map((_, i) => '11111111-1111-4111-8111-11111111111' + i);
+  const ids = ['active', 'notLoaded', 'idle', 'no preview', 'archived'].map((_, i) => '11111111-1111-4111-8111-11111111111' + i);
   await fs.mkdir(directory, { recursive: true });
   for (const id of ids) await fs.writeFile(path.join(directory, 'rollout-' + id + '.jsonl'),
     JSON.stringify({ type: 'session_meta', payload: { id, cwd: '/project', originator: 'elpis', source: 'cli' } }) + '\n');
@@ -86,6 +86,11 @@ test('the session directory distinguishes a saved recipient from a busy chat wit
       if (offline) return ws.close();
       const data = ['active', 'notLoaded', 'idle'].map((type, i) => ({ id: ids[i], status: { type } }));
       ws.send(JSON.stringify({ id, result: { data, nextCursor: null } }));
+    } else if (method === 'thread/read') {
+      assert.equal(params.includeTurns, false);
+      const root = params.threadId === ids[3] ? directory : path.join(home, 'archived_sessions');
+      const thread = { id: params.threadId, source: 'vscode', path: path.join(root, 'rollout.jsonl'), status: { type: 'notLoaded' } };
+      ws.send(JSON.stringify({ id, result: { thread } }));
     }
   }));
   http.listen(socket); await once(http, 'listening'); await fs.chmod(socket, 0o600);
@@ -99,11 +104,11 @@ test('the session directory distinguishes a saved recipient from a busy chat wit
     return JSON.parse(result.content[0].text);
   };
   const idle = await call('sessions_list', { state: 'idle' });
-  assert.deepEqual(idle.map((row: { id: string }) => row.id).sort(), ids.slice(1));
+  assert.deepEqual(idle.map((row: { id: string }) => row.id).sort(), ids.slice(1, 4));
   assert.equal((await call('session_status', { id: ids[0] })).state, 'live');
   assert.match((await call('session_status', { id: ids[1] })).evidence, /saved/i);
   offline = true;
   const fallback = await call('session_status', { id: ids[1] });
   assert.match(fallback.evidence, /process/i);
-  assert.ok(calls.every(method => ['initialize', 'initialized', 'thread/list'].includes(method)));
+  assert.ok(calls.every(method => ['initialize', 'initialized', 'thread/list', 'thread/read'].includes(method)));
 });
