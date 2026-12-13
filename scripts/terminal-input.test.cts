@@ -27,6 +27,8 @@ const queueCodeModeDelivery = process.argv.includes('--queue-code-mode-delivery'
 const queueEmptyEnter = process.argv.includes('--queue-empty-enter');
 const nativeCodeMode = queueCodeModeDelivery || queueEmptyEnter;
 const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaudeDelivery;
+const historyTrial = process.argv.includes('--history-footprint');
+const trialArenas = process.argv.includes('--two-arenas');
 const pickerTrial = process.argv.includes('--known-picker');
 const baselinePicker = process.argv.includes('--expect-loading');
 let holdCatalog = false;
@@ -245,12 +247,49 @@ async function stopAppServer() {
     });
   }
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(pickerTrial ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
+  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(trialArenas ? ['MALLOC_ARENA_MAX=2'] : []), ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(pickerTrial || historyTrial ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
   tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, queueClaude ? 'claude/haiku' : undefined));
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
+  if (historyTrial) {
+    tmux('resize-window', '-t', 'test', '-x', '120', '-y', '42');
+    const pane = Number(tmux('display-message', '-p', '-t', 'test', '#{pane_pid}').trim());
+    function measure(label: string) {
+      const byPid = (pid: number) => {
+        const data = fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
+        const kib = (key:string) => Number(new RegExp('^'+key+':\\s+(\\d+)', 'm').exec(data)?.[1]);
+        const privateMiB=(kib('Private_Clean')+kib('Private_Dirty'))/1024;
+        assert(privateMiB > 0);
+        return Math.round(privateMiB*10)/10;
+      };
+      const queue=[pane]; let client: number | undefined;
+      for(const pid of queue){
+        if(fs.realpathSync(`/proc/${pid}/exe`)===fs.realpathSync(binary)){client=pid;break;}
+        const children = fs.readFileSync(`/proc/${pid}/task/${pid}/children`,'utf8').trim();
+        if(children)queue.push(...children.split(/\s+/).map(Number));
+      }
+      assert(client && appServer?.pid);
+      console.log(JSON.stringify({footprint:label,twoArenas:trialArenas,clientPrivateMiB:byPid(client),enginePrivateMiB:byPid(appServer.pid)}));
+    }
+    await pause(500); measure('blank');
+    for(let i=0;i<5;i++){
+      const tag='END_SAMPLE_'+i;
+      const body=Array.from({length:350},(_,j)=>'Line '+j+' of section '+i+': an ordinary sentence with a **highlight** and `symbol`.').join('\n')+'\n\n'+tag;
+      provider.actions.push(message(body));
+      type('Show sample '+i); await pause(150); key('Enter');
+      await screenWhen(x=>x.includes(tag) && !x.includes('esc to interrupt'),'reply-'+i);
+    }
+    measure('long-conversation');
+    key('PageUp'); await pause(300);
+    key('Escape'); await pause(300);
+    type('unsent note'); await screenWhen(x=>x.includes('unsent note'),'editable-with-history');
+    await pause(1000); measure('back-to-draft');
+    assert.equal(provider.requests.length,5);
+    pass('remote footprint across an empty chat, 1750 lines of replies, scrolling and returning to a draft');
+    return;
+  }
   if (pickerTrial) {
     tmux('resize-window', '-t', 'test', '-x', '120', '-y', '42');
     const clickText = (screen: string, label: string) => {

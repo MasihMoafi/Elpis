@@ -1,7 +1,7 @@
-name: Model picker interaction
+name: Interactive terminal footprint
 on:
   push:
-    branches: [check/picker-first-visit]
+    branches: [check/terminal-interactive-footprint]
 permissions:
   contents: read
   actions: read
@@ -13,11 +13,8 @@ jobs:
       matrix:
         include:
           - run: '49074212773'
-            mode: '--expect-loading'
-            sha: 'a7fb2fa4acd01d31e3b71acddd2534a88c76b293'
-          - run: '49082521111'
             mode: ''
-            sha: '13ebaa6673613bd3eb03f07e9185a9560b921596'
+            sha: 'a7fb2fa4acd01d31e3b71acddd2534a88c76b293'
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -49,13 +46,18 @@ jobs:
           chmod +x elpis bwrap codex-code-mode-host
           mkdir -p codex-resources
           cp bwrap codex-resources/
-      - name: Click the visible rows with the catalog reply held back
+      - name: Compare default and bounded allocator arenas on the same worker
         env:
           MODE: ${{ matrix.mode }}
-        run: node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --known-picker $MODE
-      - name: Rendered terminal screens
-        if: always()
         run: |
-          for f in /tmp/elpis-terminal-input-*/*.txt; do
-            if test -f "$f"; then echo "$f"; cat "$f"; fi
+          for flags in default bounded bounded default; do
+            args=()
+            if test "$flags" = bounded; then args+=(--two-arenas); fi
+            node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --history-footprint "${args[@]}"
+          done
+      - name: Last screen on failure
+        if: failure()
+        run: |
+          for f in /tmp/elpis-terminal-input-*/reply-*.txt; do
+            if test -f "$f"; then tail -42 "$f"; fi
           done
