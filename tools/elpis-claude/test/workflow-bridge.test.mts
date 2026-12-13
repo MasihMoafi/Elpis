@@ -50,7 +50,9 @@ if (process.argv.includes("app-server")) {
     const t = p.threadId ? load(p.threadId) : null;
     switch (msg.method) {
       case "initialize": return ok({ userAgent: "workflow-fixture" });
-      case "config/read": return ok({ config: { model: "fake-model", features: { multi_agent: false } } });
+      case "config/read":
+        if (fs.existsSync(path.join(home, "unreadable"))) return send({ id: msg.id, error: { code: -32603, message: "settings unavailable" } });
+        return ok({ config: { model: "fake-model", features: { multi_agent: fs.existsSync(path.join(home, "enabled")) } } });
       case "configRequirements/read": return ok({ requirements: null });
       case "model/list": return ok({ data: [] });
       case "thread/start": {
@@ -167,6 +169,41 @@ const [a, b] = await parallel([() => agent('first ' + args.word), () => agent('s
 return { a, b }`;
     const runOf = (text: string) => /as (wf_[\w-]+)/.exec(text)?.[1];
     const runFile = (id: string): Run => JSON.parse(fs.readFileSync(path.join(root, "workflows/runs", id, "run.json"), "utf8"));
+
+    await t.test("one open chat follows both switch changes, fails closed and can still stop a helper", async () => {
+      const enabled = path.join(root, "enabled"), unreadable = path.join(root, "unreadable");
+      const parent = (await ok("thread/start", { cwd: root, approvalPolicy: "never", sandbox: "danger-full-access" })).thread.id;
+      const saved = JSON.parse(fs.readFileSync(path.join(root, "threads", parent + ".json"), "utf8"));
+      const chat = await tool(saved.config["mcp_servers.elpis-agents"].env);
+      const invoke = async (name: string, args: object) => {
+        const reply = await chat.callTool({ name, arguments: { ...args }, _meta: { threadId: parent } });
+        assert.ok(Array.isArray(reply.content));
+        return reply.content[0].text as string;
+      };
+      const start = () => invoke("delegate", { task: "[hold] check", model: "fake-model", cwd: root, wait: false });
+      try {
+        fs.writeFileSync(enabled, "");
+        const started = await start();
+        const thread_id = /Elpis thread ([\w-]+)/.exec(started)?.[1];
+        assert.ok(thread_id, started);
+        await until("helper work", async () => (await ok("thread/read", { threadId: thread_id })).thread.status.type === "active");
+        fs.unlinkSync(enabled);
+        assert.match(await start(), /Subagents are off/);
+        assert.match(await invoke("delegate_steer", { thread_id, message: "change course" }), /Subagents are off/);
+        assert.match(await invoke("delegate_status", { thread_id }), /status: running/);
+        await invoke("delegate_stop", { thread_id });
+        await until("stop", async () => (await invoke("delegate_status", { thread_id })).includes("status: interrupted"));
+        const resume = () => invoke("delegate", { thread_id, task: "continue" });
+        assert.match(await resume(), /Subagents are off/);
+        fs.writeFileSync(enabled, "");
+        fs.writeFileSync(unreadable, "");
+        assert.match(await resume(), /could not verify/i);
+        fs.unlinkSync(unreadable);
+        assert.match(await resume(), /engine answered: continue/);
+      } finally {
+        for (const file of [enabled, unreadable]) fs.rmSync(file, { force: true });
+      }
+    });
 
     await t.test("an engine chat: refused without the person's request or a running turn, run to the end with it", async () => {
       const chat = await tool({});

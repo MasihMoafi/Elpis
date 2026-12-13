@@ -93,6 +93,8 @@ jobs:
         run: node --test ../../tools/elpis-claude/test/native-proxy.test.mts
       - name: Verify the agent session directory and bundled tools
         run: node --test ../../tools/elpis-claude/test/matilda-mcp.test.mts
+      - name: Verify live delegation changes and explicit workflows through the shared bridge
+        run: node --test ../../tools/elpis-claude/test/workflow-bridge.test.mts
       - name: Renderer typecheck (clean)
         run: npm run -s typecheck -- --incremental false
       - name: Strict type checks, lint and duplication against the baseline
