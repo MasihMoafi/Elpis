@@ -33,7 +33,7 @@ jobs:
           install -m755 elpis-linux-x86_64 codex
           install -m755 elpis-code-mode-host-linux-x86_64 codex-code-mode-host
           install -Dm755 elpis-bwrap-linux-x86_64 codex-resources/bwrap
-          gh run download 49103774822 -n candidate -D "$RUNNER_TEMP/actual"
+          gh run download -R "$GITHUB_REPOSITORY" 49103774822 -n candidate -D "$RUNNER_TEMP/actual"
           sha256sum "$RUNNER_TEMP/actual/codex"
           install -m755 "$RUNNER_TEMP/actual/codex" codex
       - name: Wait for the desktop export
