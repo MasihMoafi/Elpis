@@ -1227,7 +1227,12 @@ impl App {
                     }
                 }
                 TuiEvent::Mouse(mouse) => {
-                    if !tui.is_owned_screen() && self.chat_widget.handle_active_view_mouse(mouse) {
+                    if !tui.is_owned_screen()
+                        && (self.chat_widget.handle_active_view_mouse(mouse)
+                            || (self.chat_widget.no_modal_or_popup_active()
+                                && self.chat_widget.context_ledger_has_focus()
+                                && self.chat_widget.handle_context_ledger_mouse(mouse)))
+                    {
                         tui.frame_requester().schedule_frame();
                     } else {
                         self.start_right_click_paste(tui, mouse);
