@@ -311,17 +311,24 @@ async fn run_remote_compact_task_inner_impl(
         analytics_details.cached_input_tokens = Some(token_usage.cached_input_tokens);
         analytics_details.cache_write_input_tokens = Some(token_usage.cache_write_input_tokens);
     }
-    let (compacted_history, retained_images) = build_v2_compacted_history(
+    let candidates = eligible_groups(
         prompt_input,
         prompt_input_metadata,
-        compaction_output,
         sess.enabled(Feature::RetainClientDeveloperMessages),
-        if sess.enabled(Feature::CompactionImageBudget) {
-            RetainedImageBudget::Enabled
-        } else {
-            RetainedImageBudget::Disabled
-        },
     );
+    let budget = if sess.enabled(Feature::CompactionImageBudget) {
+        RetainedImageBudget::Enabled
+    } else {
+        RetainedImageBudget::Disabled
+    };
+    let retained = retention::select(
+        candidates,
+        RETAINED_MESSAGE_TOKEN_BUDGET,
+        budget,
+        async |input| retention::rank(sess, compaction_turn_context, input).await,
+    )
+    .await?;
+    let (compacted_history, retained_images) = finish_history(retained, compaction_output);
     analytics_details.retained_image_count = Some(retained_images);
     let (new_window_number, new_window_ids) = sess.advance_auto_compact_window().await;
     let (new_history, world_state_baseline) = build_compaction_replacement_history(
@@ -503,20 +510,18 @@ async fn collect_compaction_output(
     })
 }
 
-fn build_v2_compacted_history(
+fn eligible_groups(
     prompt_input: Vec<ResponseItem>,
     prompt_input_metadata: Vec<Option<CodexHarnessMetadata>>,
-    compaction_output: ResponseItem,
     retain_client_developer_messages: bool,
-    image_budget: RetainedImageBudget,
-) -> (Vec<ResponseItemEnvelope>, usize) {
+) -> Vec<HistoryItemGroup<ResponseItemEnvelope>> {
     debug_assert_eq!(prompt_input.len(), prompt_input_metadata.len());
     let prompt_input = prompt_input
         .into_iter()
         .zip(prompt_input_metadata)
         .map(|(item, metadata)| ResponseItemEnvelope { item, metadata })
         .collect::<Vec<_>>();
-    let retained = v2_history_item_groups(prompt_input)
+    v2_history_item_groups(prompt_input)
         .filter(|group| {
             retention::is_gap(&group.source)
                 || is_retained_for_remote_compaction_v2(
@@ -524,8 +529,13 @@ fn build_v2_compacted_history(
                     retain_client_developer_messages,
                 )
         })
-        .collect();
-    let mut retained = retention::select(retained, RETAINED_MESSAGE_TOKEN_BUDGET, image_budget);
+        .collect()
+}
+
+fn finish_history(
+    mut retained: Vec<ResponseItemEnvelope>,
+    compaction_output: ResponseItem,
+) -> (Vec<ResponseItemEnvelope>, usize) {
     let retained_image_count = retained
         .iter()
         .map(|envelope| retained_input_image_count(&envelope.item))
@@ -838,6 +848,25 @@ mod tests {
             phase,
             internal_chat_message_metadata_passthrough: None,
         }
+    }
+
+    fn build_v2_compacted_history(
+        input: Vec<ResponseItem>,
+        metadata: Vec<Option<CodexHarnessMetadata>>,
+        output: ResponseItem,
+        keep_developer: bool,
+        budget: RetainedImageBudget,
+    ) -> (Vec<ResponseItemEnvelope>, usize) {
+        let groups = eligible_groups(input, metadata, keep_developer);
+        use futures::FutureExt;
+        let selected =
+            retention::select(groups, RETAINED_MESSAGE_TOKEN_BUDGET, budget, async |_| {
+                panic!("short histories need no selection request")
+            })
+            .now_or_never()
+            .expect("synchronous fast path")
+            .expect("retain eligible history");
+        finish_history(selected, output)
     }
 
     fn build_without_metadata(

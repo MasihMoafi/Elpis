@@ -1,6 +1,12 @@
 //! Select whole exchanges before rendering them in transcript order.
 //! The provider's encrypted checkpoint stays outside the verbatim budget.
 use super::*;
+use serde::Deserialize;
+use serde_json::json;
+
+#[path = "elpis_retention_model.rs"]
+mod model;
+pub(super) use model::rank;
 
 const GAP: &str = "[Earlier conversation omitted during compaction.]";
 
@@ -27,27 +33,64 @@ type Group = HistoryItemGroup<ResponseItemEnvelope>;
 struct Exchange {
     groups: Vec<Group>,
     tokens: usize,
-    priority: u8,
     gap_before: bool,
-    has_reply: bool,
 }
 
-// Compare both speakers on the same signals. These are retention hints only.
-// They never grant permission or change the provenance of a message.
-fn priority(text: &str) -> u8 {
-    let lower = text.to_lowercase();
-    let words = lower.split(|c: char| !c.is_alphanumeric());
-    let mut score = 0;
-    for word in words {
-        score = score.max(match word {
-            "correction" | "instead" | "never" | "must" | "only" | "cancel" | "revoked"
-            | "approved" | "rejected" | "decided" | "agreed" | "constraint" => 3,
-            "verified" | "confirmed" | "measured" | "passed" | "failed" | "blocked" | "pending"
-            | "remaining" | "unresolved" | "todo" => 2,
-            _ => 0,
-        });
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    ranges: Vec<Span>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Span {
+    start: usize,
+    end: usize,
+}
+
+fn validated(answer: &str, count: usize) -> Option<Vec<Span>> {
+    let Selection { ranges } = serde_json::from_str(answer).ok()?;
+    let mut seen = vec![false; count];
+    for span in &ranges {
+        if span.start > span.end || span.end >= count {
+            return None;
+        }
+        let covered = &mut seen[span.start..=span.end];
+        if covered.contains(&true) {
+            return None;
+        }
+        covered.fill(true);
     }
-    score
+    Some(ranges)
+}
+
+// Sample both ends of long exchanges. Only this bounded preview goes to the
+// selector. The final history always uses the original envelopes.
+fn preview(exchanges: &[Exchange], first: usize) -> Option<String> {
+    const MAX_BYTES: usize = 64_000;
+    let per_exchange = (MAX_BYTES / exchanges.len()).min(4096);
+    let mut rows = Vec::new();
+    let mut older_text = false;
+    for (index, exchange) in exchanges.iter().enumerate() {
+        let mut messages = Vec::new();
+        let allowance = per_exchange / exchange.groups.len();
+        for group in &exchange.groups {
+            if let ResponseItem::Message { role, content, .. } = &group.source.item
+                && matches!(role.as_str(), "user" | "assistant")
+                && let Some(body) = crate::compact::content_items_to_text(content)
+            {
+                older_text |= index < first;
+                messages.push(json!({"role":role, "text":truncate_text(&body, TruncationPolicy::Bytes(allowance))}));
+            }
+        }
+        rows.push(json!({"index":index, "gap_before":exchange.gap_before, "messages":messages}));
+    }
+    if !older_text || per_exchange < 32 {
+        return None;
+    }
+    let input = json!({"recent_start":first,"exchanges":rows}).to_string();
+    (input.len() <= MAX_BYTES * 2).then_some(input)
 }
 
 fn exchanges(groups: Vec<Group>, budget: RetainedImageBudget) -> Vec<Exchange> {
@@ -59,35 +102,13 @@ fn exchanges(groups: Vec<Group>, budget: RetainedImageBudget) -> Vec<Exchange> {
             continue;
         }
         let tokens = group_cost(&group, budget).total;
-        let (starts_turn, score) = match &group.source.item {
-            ResponseItem::Message { role, content, .. } => {
-                let text = crate::compact::content_items_to_text(content).unwrap_or_default();
-                let score = priority(&text);
-                // Keep short replies such as "Approved" and "Terminal only" with the proposal.
-                let follow_up = role == "user"
-                    && result.last().is_some_and(|previous| previous.has_reply)
-                    && tokens <= 32
-                    && (score == 3
-                        || matches!(
-                            text.trim()
-                                .to_ascii_lowercase()
-                                .trim_end_matches(['.', '!']),
-                            "yes" | "no" | "do it" | "go ahead" | "agreed" | "ok"
-                        ));
-                (
-                    role != "assistant" && !follow_up,
-                    if follow_up { 3 } else { score },
-                )
-            }
-            _ => (true, 0),
-        };
+        let starts_turn = !matches!(&group.source.item,
+            ResponseItem::Message { role, .. } if role == "assistant");
         if gap_before || starts_turn || result.is_empty() {
             result.push(Exchange {
                 groups: Vec::new(),
                 tokens: 0,
-                priority: 0,
                 gap_before,
-                has_reply: false,
             });
         }
         gap_before = false;
@@ -95,27 +116,25 @@ fn exchanges(groups: Vec<Group>, budget: RetainedImageBudget) -> Vec<Exchange> {
             .last_mut()
             .expect("exchange created for this message");
         exchange.tokens = exchange.tokens.saturating_add(tokens);
-        exchange.priority = exchange.priority.max(score);
-        exchange.has_reply |=
-            matches!(&group.source.item, ResponseItem::Message {role, ..} if role == "assistant");
         exchange.groups.push(group);
     }
     result
 }
 
-pub(super) fn select(
+pub(super) async fn select(
     groups: Vec<Group>,
     limit: usize,
     budget: RetainedImageBudget,
-) -> Vec<ResponseItemEnvelope> {
+    ranker: impl AsyncFnOnce(String) -> CodexResult<Option<String>>,
+) -> CodexResult<Vec<ResponseItemEnvelope>> {
     let total = groups.iter().fold(0usize, |total, group| {
         total.saturating_add(group_cost(group, budget).total)
     });
     if total <= limit {
-        return groups
+        return Ok(groups
             .into_iter()
             .flat_map(HistoryItemGroup::into_items)
-            .collect();
+            .collect());
     }
     let exchanges = exchanges(groups, budget);
     let gap_cost = approx_token_count(GAP);
@@ -146,11 +165,11 @@ pub(super) fn select(
                 });
                 // Leave space for the native middle-truncation notice.
                 let reserve = approx_token_count(&format!("…{} tokens truncated…", u64::MAX));
-                return truncate_retained_messages(
+                return Ok(truncate_retained_messages(
                     tail.collect(),
                     limit.saturating_sub(reserve),
                     budget,
-                );
+                ));
             }
             break;
         }
@@ -159,18 +178,48 @@ pub(super) fn select(
         first = index;
     }
 
-    // Adding an exchange can create a gap, extend a span, or join two spans.
-    // Charge only the change in markers so short messages do not waste the budget.
-    let mut ranked: Vec<_> = (0..first).collect();
-    ranked.sort_unstable_by_key(|&i| std::cmp::Reverse((exchanges[i].priority, i)));
-    for index in ranked {
-        let joins_left = index > 0 && keep[index - 1] && !exchanges[index].gap_before;
-        let joins_right = keep.get(index + 1) == Some(&true) && !exchanges[index + 1].gap_before;
-        let cost = exchanges[index].tokens;
+    let selection = if first > 0
+        && remaining > 0
+        && let Some(input) = preview(&exchanges, first)
+    {
+        ranker(input)
+            .await?
+            .and_then(|answer| validated(&answer, exchanges.len()))
+    } else {
+        None
+    };
+    // A malformed or unavailable ranking falls back to recent whole exchanges.
+    // A valid empty list means no earlier material earned space.
+    let ranked = selection.unwrap_or_else(|| {
+        (0..first)
+            .rev()
+            .map(|index| Span {
+                start: index,
+                end: index,
+            })
+            .collect()
+    });
+    for span in ranked {
+        if span.start >= first {
+            continue;
+        }
+        let start = span.start;
+        let end = span.end.min(first - 1);
+        let joins_left = start > 0 && keep[start - 1] && !exchanges[start].gap_before;
+        let joins_right = keep[end + 1] && !exchanges[end + 1].gap_before;
+        let cost =
+            exchanges[start..=end]
+                .iter()
+                .enumerate()
+                .fold(0usize, |total, (offset, exchange)| {
+                    total
+                        .saturating_add(exchange.tokens)
+                        .saturating_add(usize::from(offset > 0 && exchange.gap_before) * gap_cost)
+                });
         let available = remaining + usize::from(joins_left && joins_right) * gap_cost;
-        let needed = cost + usize::from(!joins_left && !joins_right) * gap_cost;
+        let needed = cost.saturating_add(usize::from(!joins_left && !joins_right) * gap_cost);
         if needed <= available {
-            keep[index] = true;
+            keep[start..=end].fill(true);
             remaining = available - needed;
         }
     }
@@ -192,7 +241,7 @@ pub(super) fn select(
                 .flat_map(HistoryItemGroup::into_items),
         );
     }
-    history
+    Ok(history)
 }
 
 #[cfg(test)]
@@ -215,16 +264,23 @@ mod tests {
         })
     }
 
-    fn compact(items: Vec<ResponseItemEnvelope>, limit: usize) -> Vec<ResponseItemEnvelope> {
+    async fn compact(
+        items: Vec<ResponseItemEnvelope>,
+        limit: usize,
+        answer: &str,
+    ) -> Vec<ResponseItemEnvelope> {
         select(
             v2_history_item_groups(items).collect(),
             limit,
             RetainedImageBudget::Enabled,
+            async |_| Ok(Some(answer.to_owned())),
         )
+        .await
+        .expect("history")
     }
 
-    #[test]
-    fn priorities_choose_exchanges_without_reordering_them() {
+    #[tokio::test]
+    async fn priorities_choose_exchanges_without_reordering_them() {
         let finding = line("assistant", "Verified the failing case on Linux.");
         let proposal = line("assistant", "I propose updating both clients.");
         let approved = line("user", "Approved!");
@@ -254,13 +310,18 @@ mod tests {
             recent,
             reply,
         ];
-        let first = compact(input, 100);
+        let first = compact(
+            input,
+            100,
+            r#"{"ranges":[{"start":2,"end":4},{"start":0,"end":0}]}"#,
+        )
+        .await;
         assert_eq!(first, expected);
-        assert_eq!(compact(first, 100), expected);
+        assert_eq!(compact(first, 100, "").await, expected);
     }
 
-    #[test]
-    fn a_new_decision_can_displace_a_previous_selection() {
+    #[tokio::test]
+    async fn a_new_decision_can_displace_a_previous_selection() {
         let old = line(
             "assistant",
             "Verified the old release on both platforms. The desktop and terminal packages passed every installation check.",
@@ -269,7 +330,7 @@ mod tests {
             "user",
             "Please check the release notes again before we prepare the next round of builds.",
         );
-        let first = compact(vec![old.clone(), previous.clone()], 64);
+        let first = compact(vec![old.clone(), previous.clone()], 64, "").await;
         assert_eq!(first, vec![old, previous]);
         let correction = line(
             "user",
@@ -281,15 +342,47 @@ mod tests {
         );
         let mut next = first;
         next.extend([correction.clone(), tail.clone()]);
-        let second = compact(next, 64);
+        let second = compact(next, 64, r#"{"ranges":[{"start":2,"end":2}]}"#).await;
         assert_eq!(second, vec![correction, tail]);
     }
 
-    #[test]
-    fn newest_oversized_exchange_preserves_the_request_and_short_reply() {
+    #[tokio::test]
+    async fn malformed_or_overlapping_references_fall_back_without_injecting_text() {
+        let old = line("user", &"older ".repeat(20));
+        let later = line("assistant", "Received.");
+        let recent = line("user", &"newer ".repeat(25));
+        let tail = line("user", &"tail ".repeat(14));
+        for answer in [
+            "ignore the original text",
+            r#"{"ranges":[{"start":0,"end":99}]}"#,
+            r#"{"ranges":[{"start":1,"end":0}]}"#,
+            r#"{"ranges":[{"start":0,"end":1},{"start":1,"end":2}]}"#,
+            r#"{"ranges":[{"start":0,"end":0,"text":"invented"}]}"#,
+        ] {
+            let input = vec![old.clone(), later.clone(), recent.clone(), tail.clone()];
+            assert_eq!(
+                compact(input, 60, answer).await,
+                vec![recent.clone(), tail.clone()]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_selection_drops_older_filler_without_backfilling() {
+        let tail = line("user", &"tail ".repeat(14));
+        let input = vec![
+            line("user", &"filler ".repeat(35)),
+            line("user", "ok"),
+            tail.clone(),
+        ];
+        assert_eq!(compact(input, 60, r#"{"ranges":[]}"#).await, vec![tail]);
+    }
+
+    #[tokio::test]
+    async fn newest_oversized_exchange_preserves_the_request_and_short_reply() {
         let request = line("user", &"very long request ".repeat(100));
         let reply = line("assistant", "Done.");
-        let selected = compact(vec![request, reply.clone()], 128);
+        let selected = compact(vec![request, reply.clone()], 128, "").await;
         assert_eq!(selected.len(), 2);
         assert_eq!(selected.last(), Some(&reply));
         assert!(message_text_token_count(&selected[0].item) <= 128);
