@@ -19,6 +19,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          cp instant.cts "$RUNNER_TEMP/instant.cts"
+          git switch --detach HEAD^2
+          git rev-parse HEAD
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
@@ -34,17 +39,15 @@ jobs:
           github-token: ${{ github.token }}
       - run: node node_modules/electron/install.js
       - name: Installed renderer
-        if: github.event.head_commit.message == 'Check the old behavior'
-        run: node --test --test-concurrency=1 --test-name-pattern='New chat leaves|a refused archive|a refused delete|projects.*explicit|the light on' tests/desktop-small-fixes.test.cts tests/project-membership.test.cts tests/brand-style-scope.test.cts
+        continue-on-error: true
+        run: node --test --test-name-pattern='a fresh chat stays visible' tests/chat-load-layout.test.cts
       - name: Candidate
-        if: github.event.head_commit.message != 'Check the old behavior'
         run: npm run -s build
       - name: Desktop
-        if: github.event.head_commit.message != 'Check the old behavior'
-        run: xvfb-run -a node instant.cts after
+        run: xvfb-run -a node - after < "$RUNNER_TEMP/instant.cts"
       - name: Journeys
-        if: always() && github.event.head_commit.message != 'Check the old behavior'
-        run: node --test --test-concurrency=1 tests/project-membership.test.cts tests/brand-style-scope.test.cts tests/tabs.test.cts tests/sidebar.test.cts tests/chat-folder.test.cts tests/quick-entry.test.cts tests/desktop-small-fixes.test.cts
+        if: always()
+        run: node --test --test-concurrency=2 tests/chat-load-layout.test.cts tests/project-membership.test.cts tests/brand-style-scope.test.cts tests/tabs.test.cts tests/sidebar.test.cts tests/chat-folder.test.cts tests/quick-entry.test.cts tests/desktop-small-fixes.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
