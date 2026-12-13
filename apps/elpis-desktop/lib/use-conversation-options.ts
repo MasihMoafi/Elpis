@@ -1,12 +1,28 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { ChatTabs } from "@/lib/chat-tabs";
 import type { PermissionMode } from "@/components/composer-controls";
+import { useProviderCatalogs } from "@/lib/model-catalog";
 import type { NextTurn } from "@/lib/workspace-types";
 
-/** New-chat defaults and the overrides held for an existing chat's next turn. */
-export function useConversationOptions() {
-  const [choiceId, setChoiceId] = useState("");
-  const [model, setModel] = useState("");
-  const [effort, setEffort] = useState("");
+type DraftModel = { choiceId: string; model: string; effort: string };
+const defaults: DraftModel = { choiceId: "", model: "", effort: "" };
+
+/** A draft owns its choices until its first message starts a chat. */
+export function useConversationOptions({ activeId, tabs }: ChatTabs) {
+  const catalogState = useProviderCatalogs();
+  const [drafts, setDrafts] = useState<Record<string, DraftModel>>({});
+  const draft = drafts[activeId] ?? defaults;
+  useEffect(() => {
+    setDrafts(previous => {
+      const open = new Set(tabs.filter(tab => !tab.threadId).map(tab => tab.id));
+      const kept = Object.entries(previous).filter(([id]) => open.has(id));
+      return kept.length === Object.keys(previous).length ? previous : Object.fromEntries(kept);
+    });
+  }, [tabs]);
+  const setChoice = ({ choiceId, model }: Pick<DraftModel, "choiceId" | "model">) =>
+    setDrafts(previous => ({ ...previous, [activeId]: { choiceId, model, effort: "" } }));
+  const setEffort = (effort: string) =>
+    setDrafts(previous => ({ ...previous, [activeId]: { ...(previous[activeId] ?? defaults), effort } }));
   const [nextTurn, setNextTurn] = useState<Record<string, NextTurn>>({});
   const [threadModes, setThreadModes] = useState<Record<string, PermissionMode>>({});
   const [changingPermissions, setChangingPermissions] = useState(false);
@@ -15,11 +31,9 @@ export function useConversationOptions() {
   const [planAnswered, setPlanAnswered] = useState<Record<string, string>>({});
   const [newMode, setNewMode] = useState<PermissionMode | null>(null);
   return {
-    choiceId,
-    setChoiceId,
-    model,
-    setModel,
-    effort,
+    catalogState,
+    ...draft,
+    setChoice,
     setEffort,
     nextTurn,
     setNextTurn,

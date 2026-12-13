@@ -95,6 +95,7 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
     setError,
   );
   const conversationCommands = createCommandActions({
+    knownModel: selectedModel.knownModel,
     selected,
     selectedRef,
     textRef,

@@ -117,6 +117,7 @@ export function WorkspaceChatPage({
         <div
           className={`chat-view${!selected && !shownEntries.length ? " empty-chat" : ""}`}
           data-conversation-colour={colour}
+          data-working={activeTurn ? "" : undefined}
           data-team-loading={awaitingTeam || undefined}
         >
           {selected?.motherAgent && (

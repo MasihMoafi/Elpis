@@ -14,6 +14,7 @@ import { ATTACHMENT_LIMITS } from "@/lib/attachments";
 import type { createCommandActions } from "@/lib/command-actions";
 import type { createConversationSettings } from "@/lib/conversation-settings";
 import { insertTranscript } from "@/lib/dictation";
+import type { useConversationOptions } from "@/lib/use-conversation-options";
 import type { modelSelection } from "@/lib/model-selection";
 import { followUpTooltip, type useAppPreferences } from "@/lib/preferences";
 import type { usePromptKeys } from "@/lib/prompt-history";
@@ -40,11 +41,7 @@ type Props = {
   settingsSnapshot: ProviderSettings | null;
   providerSettings: ProviderSettings | null;
   preferences: ReturnType<typeof useAppPreferences>;
-  model: string;
-  choiceId: string;
-  setModel: React.Dispatch<React.SetStateAction<string>>;
-  setChoiceId: React.Dispatch<React.SetStateAction<string>>;
-  setEffort: React.Dispatch<React.SetStateAction<string>>;
+  options: ReturnType<typeof useConversationOptions>;
   newDraftKey: React.RefObject<string>;
   permissionMode: PermissionMode;
   planMode: boolean;
@@ -80,11 +77,7 @@ export function ComposerControls({
   settingsSnapshot,
   providerSettings,
   preferences,
-  model,
-  choiceId,
-  setModel,
-  setChoiceId,
-  setEffort,
+  options,
   newDraftKey,
   permissionMode,
   planMode,
@@ -162,10 +155,12 @@ export function ComposerControls({
       <div className="composer-right">
         {!selected?.motherAgent && <ContextUsage {...(selected ? { threadId: selected.id } : {})} />}
         <ModelPicker
+          catalogState={options.catalogState}
+          returnFocus={composerRef}
           choices={modelChoices}
           models={models}
-          model={selected ? turnModel : model}
-          choiceId={selected ? selectedChoice?.id || "" : choiceId}
+          model={selected ? turnModel : options.model}
+          choiceId={selected ? selectedChoice?.id || "" : options.choiceId}
           {...(defaultModel !== undefined ? { defaultModel } : {})}
           disabled={!ready || busy || projectChanging}
           onConfigure={manageConnections}
@@ -175,17 +170,16 @@ export function ComposerControls({
               setOverride(selected.id, { model: choice.model });
               setFailedTurns(previous => without(previous, selected.id));
             } else {
-              setChoiceId(choice.choiceId);
-              setModel(choice.model);
-              setEffort("");
+              options.setChoice(choice);
             }
           }}
         />
         {turnEfforts.length > 0 && (
           <EffortPicker
             efforts={turnEfforts}
+            returnFocus={composerRef}
             value={turnEffort}
-            onChange={effort => (selected ? void saveEffort(selected.id, effort) : setEffort(effort))}
+            onChange={effort => (selected ? void saveEffort(selected.id, effort) : options.setEffort(effort))}
             disabled={!ready || !connected || busy}
           />
         )}

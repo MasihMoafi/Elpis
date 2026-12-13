@@ -211,6 +211,8 @@ export function useAppPreferences(): Preferences {
 
 type Key = {
   key: string;
+  code?: string;
+  repeat?: boolean;
   shiftKey: boolean;
   ctrlKey: boolean;
   metaKey: boolean;
@@ -226,7 +228,10 @@ export function isSendKey(event: Key, preferences = readPreferences()) {
  * the same key with Ctrl (with Ctrl+Shift under the Ctrl+Enter shortcut) does the other, for that one message.
  * Returns what this key press does, or null when it does not send. */
 export function followUpKey(event: Key, preferences = readPreferences()): Preferences["followUp"] | null {
-  if (event.key !== "Enter" || event.nativeEvent?.isComposing) return null;
+  if (event.nativeEvent?.isComposing) return null;
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat &&
+      (event.code === "KeyN" || event.key.toLowerCase() === "n")) return "queue";
+  if (event.key !== "Enter") return null;
   const mod = event.ctrlKey || event.metaKey;
   const other = preferences.sendShortcut === "enter" ? mod && !event.shiftKey : mod && event.shiftKey;
   if (other) return preferences.followUp === "queue" ? "steer" : "queue";

@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { usePromptKeys } from "@/lib/prompt-history";
 import { useNavHistory } from "@/lib/nav-history";
 import { useWorkspaceNavigation } from "@/lib/use-workspace-navigation";
@@ -178,7 +179,11 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
   useRewindStatus(ready, connected, selected?.id, activeTurn, setRewindActions, (id, disposed) =>
     forward.loadVersions(id, disposed),
   );
-  const selectedModel = modelSelection({ models, providerSettings, selected, choiceId, model, effort, nextTurn });
+  const [catalogs] = options.catalogState;
+  const selectedModel = useMemo(
+    () => modelSelection({ catalogs, models, providerSettings, selected, choiceId, model, effort, nextTurn }),
+    [catalogs, models, providerSettings, selected, choiceId, model, effort, nextTurn],
+  );
   const {
     newChoice,
     missingChoiceNotice,

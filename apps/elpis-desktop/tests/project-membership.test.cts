@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require(process.env.ELPIS_PLAYWRIGHT_PACKAGE || 'playwright');
 const { fakeDesktop } = require('./fake-desktop.cts');
-const { threadMenuItem } = require('./controls.cts');
+const { captureReview, threadMenuItem } = require('./controls.cts');
 const { assertCollectionIcon } = require('./collection-icon-assertions.cts');
 type Project = { id: string; name: string; cwd: string };
 type Thread = { id: string; name: string; cwd: string; model: string; modelProvider: string; status: { type: string }; parentThreadId?: string; agentNickname?: string };
@@ -55,15 +55,31 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     await page.evaluate(() => document.documentElement.classList.remove('dark'));
     const marks = sidebar.locator('.project-add-mark');
     assert.ok(await marks.count() >= 3, 'header and project rows expose separate buttons');
-    const ink = () => marks.first().locator('svg').evaluate((node: SVGElement) => Number(getComputedStyle(node).opacity));
-    await page.mouse.move(0, 0); const quiet = await ink();
-    await marks.first().hover(); assert.ok(quiet < await ink(), 'hover restores the light mark');
-    await page.mouse.move(0, 0); await marks.first().focus();
+    const checkMarks = async () => {
+      const strokes = await page.locator('.project-add-mark svg, .task-tab-new svg, .composer-plus svg').evaluateAll((nodes: Element[]) =>
+        nodes.map(node => {
+          const style = getComputedStyle(node);
+          return [style.stroke, getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor, style.strokeWidth, style.opacity];
+        }));
+      assert.ok(strokes.length > await marks.count(), 'check add buttons beyond the sidebar too');
+      for (const [ink, thumb, width, opacity] of strokes) {
+        assert.equal(ink, thumb);
+        assert.equal(width, '1.5px');
+        assert.equal(opacity, '1');
+      }
+    };
+    await checkMarks();
+    await marks.first().hover();
+    await checkMarks();
+    await captureReview(page, 'global-add-buttons');
+    await page.mouse.move(0, 0);
+    await marks.first().focus();
     await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab');
     assert.equal(await marks.first().evaluate((node: HTMLElement) => node.matches(':focus-visible')), true);
-    assert.ok(quiet <= 0.3 && quiet < await ink(), 'keyboard focus restores the quiet light mark');
+    await checkMarks();
     await page.keyboard.press('Tab');
-    await page.emulateMedia({ forcedColors: 'active' }); assert.equal(await ink(), 1);
+    await page.emulateMedia({ forcedColors: 'active' });
+    assert.ok(await marks.first().locator('svg').evaluate((node: Element) => getComputedStyle(node).stroke === getComputedStyle(node).color));
     await page.emulateMedia({ forcedColors: 'none' });
 
     assert.equal(await first.locator('.thread-row').count(), 0, 'matching cwd must not assign unrelated chats to a project');

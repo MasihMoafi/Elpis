@@ -6,7 +6,7 @@ const fs=require('node:fs/promises');
 const http: typeof import('node:http')=require('node:http');
 const path=require('node:path');
 const {chromium}=require(process.env.ELPIS_PLAYWRIGHT_PACKAGE||'playwright');
-const { chooseOption, openSettings } = require('./controls.cts');
+const { captureReview, chooseOption, openSettings } = require('./controls.cts');
 
 type Post = { path: string; data: { text?: string; [key: string]: unknown } };
 type Fixture = { page: Page; composer: Locator; open(): Promise<void>; focused(): Promise<boolean>; emit(method: string, params: unknown): void; approve(id: string): void; posts: Post[]; shot(name: string): Promise<void> };
@@ -23,8 +23,8 @@ async function fixture(run: (fixture: Fixture) => Promise<void>){
   if(url.pathname==='/api/events'){res.writeHead(200,{'content-type':'text/event-stream'});res.write('event: connection\ndata: {"connected":true}\n\n');clients.add(res);req.on('close',()=>clients.delete(res));return;}
   if(url.pathname==='/api/session')return json({authenticated:true});
   if(url.pathname==='/api/health')return json({connected:true});
-  if(url.pathname==='/api/models')return json({data:[{id:'sol',model:'sol',displayName:'Sol',supportedReasoningEfforts:[{reasoningEffort:'high'}]},{id:'sol-fast',model:'sol-fast',displayName:'Sol fast',supportedReasoningEfforts:[{reasoningEffort:'high'}]}],nextCursor:null});
-  if(url.pathname==='/api/settings')return json({main:{model:'sol',provider:'fixture'},providers:[{id:'fixture',displayName:'Local fixture'}]});
+  if(url.pathname==='/api/models')return json({data:[{id:'sol',model:'sol',displayName:'Sol',supportedReasoningEfforts:[{reasoningEffort:'high'}]},...(url.searchParams.get('provider')==='fixture'?[{id:'sol-fast',model:'sol-fast',displayName:'Sol fast',supportedReasoningEfforts:['none','minimal','low','medium','high','xhigh','max'].map(reasoningEffort=>({reasoningEffort}))}]:[])],nextCursor:null});
+  if(url.pathname==='/api/settings')return json({version:'fixture',background:{},memory:{},smartPrune:{explicitOverride:{}},write:{available:false},main:{model:'sol',provider:'fixture'},providers:[{id:'fixture',displayName:'Local fixture'}]});
   if(url.pathname==='/api/threads')return json(req.method==='POST'?{thread}:{data:url.searchParams.has('searchTerm')?[]:[thread],nextCursor:null});
   if(url.pathname.endsWith('/resume'))return json({thread,activeTurnId:null});
   if(url.pathname.endsWith('/context'))return json({tokenUsage:null});
@@ -145,9 +145,38 @@ for(const action of ['Send now','Remove from queue'])test(`queued follow-up ${ac
 }));
 
 test('a queued turn uses the model and Plan mode selected with its message; the effort is saved to the chat at once',()=>fixture(async({page,composer,open,emit,posts})=>{
- await open();await openSettings(page);await page.getByRole('radio',{name:'Queue',exact:true}).click();await page.getByRole('button',{name:'Back to app',exact:true}).click();emit('turn/started',{threadId:'ux-chat',turn:{id:'running'}});await page.getByRole('button',{name:'Stop response',exact:true}).waitFor();
- await chooseOption(page.getByLabel('Model',{exact:true}),'sol-fast');await chooseOption(page.getByLabel('Reasoning effort',{exact:true}),'high');await page.getByRole('button',{name:'Add files and more',exact:true}).click();await page.getByRole('menuitem',{name:/Plan mode/}).click();
- await composer.fill('Use these queued choices');await composer.press('Enter');const queue=page.getByRole('list',{name:'Queued follow-ups'});await queue.waitFor();emit('turn/completed',{threadId:'ux-chat',turn:{id:'running',status:'completed'}});await queue.waitFor({state:'detached'});await page.waitForTimeout(180);
+ await open();emit('turn/started',{threadId:'ux-chat',turn:{id:'running'}});await page.getByRole('button',{name:'Stop response',exact:true}).waitFor();
+ await chooseOption(page.getByLabel('Model',{exact:true}),'sol-fast');
+ const typing = () => page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message Elpis');
+ await typing();
+ const effort = page.getByLabel('Reasoning effort',{exact:true});
+ let release: (() => void) | undefined;
+ await page.route('**/api/threads/ux-chat/effort',async route=>{
+   if (!release) {
+     await new Promise<void>(resolve => release = resolve);
+     await route.fulfill({status:503,json:{error:'First effort failed'}});
+   } else await route.continue();
+ });
+ await chooseOption(effort,'max');
+ await chooseOption(effort,'medium');
+ await chooseOption(effort,'high');
+ await typing();
+ await page.keyboard.type('Use these queued choices');
+ assert.equal(await composer.inputValue(),'Use these queued choices');
+ assert.ok(release);
+ await page.getByRole('button',{name:'Add files and more',exact:true}).click();await page.getByRole('menuitem',{name:/Plan mode/}).click();
+ await composer.press('Alt+n');const queue=page.getByRole('list',{name:'Queued follow-ups'});await queue.waitFor();
+ assert.equal(posts.filter(p=>p.path.endsWith('/turns')||p.path.endsWith('/steer')).length,0);
+ const frames = await page.evaluate(() => ['.composer','.message.user','.follow-up-tray'].map(selector => {
+   const edge = getComputedStyle(document.querySelector(selector)!, '::before');
+   return [edge.border, edge.boxShadow, edge.animationName];
+ }));
+ assert.equal(frames[0]?.[2], 'elpis-selection-pulse');
+ assert.equal(frames[1]?.[2], 'none', 'past messages stay still');
+ for (const frame of frames) assert.deepEqual(frame.slice(0,2), frames[0]?.slice(0,2));
+ await captureReview(page,'alt-n-queue');
+ release();
+ emit('turn/completed',{threadId:'ux-chat',turn:{id:'running',status:'completed'}});await queue.waitFor({state:'detached'});await page.waitForTimeout(180);
  assert.deepEqual(posts.filter(p=>p.path.endsWith('/effort')).map(p=>p.data),[{effort:'high'}]);
- assert.deepEqual(posts.filter(p=>p.path.endsWith('/turns')).map(p=>p.data),[{text:'Use these queued choices',model:'sol-fast',mode:'plan'}]);
+ assert.deepEqual(posts.filter(p=>p.path.endsWith('/turns')).map(p=>p.data),[{text:'Use these queued choices',model:'sol-fast',mode:'plan',effort:'high'}]);
 }));

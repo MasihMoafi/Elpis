@@ -1,6 +1,6 @@
 "use client";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,7 @@ import {
   type Model,
 } from "@/lib/api";
 import { providerLogin } from "@/lib/provider-login";
-import { refreshModelCatalog, useModelCatalog } from "@/lib/model-catalog";
+import { catalogFor, refreshModelCatalog, useModelCatalog, useProviderCatalogs } from "@/lib/model-catalog";
 import { errorText } from "@/lib/error-text.mts";
 import { modelLogo } from "@/lib/model-logos";
 
@@ -129,11 +129,13 @@ export function plainCatalogError(error: string, label = "this connection") {
  * Scheduled page (E26, 12 Nov). A saved level the model no longer lists stays shown, so it is never silently changed. */
 export function EffortPicker({
   efforts,
+  returnFocus,
   value,
   disabled,
   onChange,
 }: {
   efforts: string[];
+  returnFocus?: React.RefObject<HTMLElement | null>;
   value: string;
   disabled: boolean;
   onChange: (effort: string) => void;
@@ -141,6 +143,7 @@ export function EffortPicker({
   return (
     <OptionSelect
       aria-label="Reasoning effort"
+      finalFocus={returnFocus}
       size="sm"
       className="model-select"
       value={value}
@@ -163,6 +166,8 @@ export function EffortPicker({
 
 /** Cloudroom's searchable model/provider pattern, backed by Elpis's own catalog. */
 export function ModelPicker({
+  catalogState,
+  returnFocus,
   choices,
   models,
   model,
@@ -175,6 +180,8 @@ export function ModelPicker({
   onConfigure,
   onKeySaved,
 }: {
+  catalogState?: ReturnType<typeof useProviderCatalogs>;
+  returnFocus?: React.RefObject<HTMLElement | null>;
   choices: ProviderChoice[];
   models: Model[];
   model: string;
@@ -192,9 +199,8 @@ export function ModelPicker({
     [chosenTab, setTab] = useState("all");
   const [customProvider, setCustomProvider] = useState(""),
     [customModel, setCustomModel] = useState("");
-  const [catalogs, setCatalogs] = useState<
-    Record<string, { version: string; data: Model[]; loaded: boolean; loading: boolean; error: string }>
-  >({});
+  const localCatalogs = useProviderCatalogs();
+  const [catalogs, setCatalogs] = catalogState ?? localCatalogs;
   const [retry, setRetry] = useState(0);
   const [keysSaved, setKeysSaved] = useState<string[]>([]);
   // Every open lists the models live: the engine's list (shared) and each connection's own.
@@ -203,11 +209,7 @@ export function ModelPicker({
   // (5 Nov: opened early, the menu showed no models and loaded none).
   const tab = chosenTab === "all" || choices.some(choice => choice.id === chosenTab) ? chosenTab : "all";
   const activeConnection = choices.find(choice => choice.id === tab);
-  const catalogFor = (choice?: ProviderChoice) => {
-    const cached = choice ? catalogs[choice.id] : undefined;
-    return cached?.version === (choice?.catalogVersion ?? "") ? cached : undefined;
-  };
-  const catalog = catalogFor(activeConnection);
+  const catalog = catalogFor(catalogs, activeConnection);
   const needsKey = !!activeConnection?.needsKey && !keysSaved.includes(activeConnection.id);
   // The open tab's connection lists live; the All tab lists every connection that needs no key (5 Nov: since the ChatGPT
   // default took its own list on 2 Nov, All showed only the Claude models until its OpenAI tab had been opened once).
@@ -261,37 +263,42 @@ export function ModelPicker({
       disposed = true;
     };
   }, [open, disabled, targetKey, retry]); // targets are keyed by targetKey; reuse successful catalogs only for the same saved configuration.
-  // A subscription's models (claude/…, agy/…) belong to its own connection, never to another's live list (5 Nov: OpenAI's
-  // live list, now loaded in All, carried the engine's Claude subscription models). A connection's own saved models stay.
-  const own = (choice: ProviderChoice, item: Model) => {
-    const subscription = subscriptionOf(item.model);
-    return !subscription || subscription.prefix === choice.id;
-  };
-  const available: Choice[] = [
-    ...new Map(
-      choices
-        .flatMap(choice =>
-          (catalogFor(choice)?.data.filter(item => own(choice, item)) ?? choice.models).map(item => ({
-            key: `${choice.id}:${item.model}`,
-            model: item.model,
-            choiceId: choice.id,
-            label: modelName(item.displayName || item.model),
-            providerLabel: choice.label,
-            description: item.description,
-          })),
-        )
-        .map(item => [item.key, item]),
-    ).values(),
-  ];
+  const available = useMemo<Choice[]>(() => {
+    // A subscription's models (claude/…, agy/…) belong to its own connection, never to another's live list (5 Nov: OpenAI's
+    // live list, now loaded in All, carried the engine's Claude subscription models). A connection's own saved models stay.
+    const own = (choice: ProviderChoice, item: Model) => {
+      const subscription = subscriptionOf(item.model);
+      return !subscription || subscription.prefix === choice.id;
+    };
+    return [
+      ...new Map(
+        choices
+          .flatMap(choice =>
+            (catalogFor(catalogs, choice)?.data.filter(item => own(choice, item)) ?? choice.models).map(item => ({
+              key: `${choice.id}:${item.model}`,
+              model: item.model,
+              choiceId: choice.id,
+              label: modelName(item.displayName || item.model),
+              providerLabel: choice.label,
+              description: item.description,
+            })),
+          )
+          .map(item => [item.key, item]),
+      ).values(),
+    ];
+  }, [choices, catalogs]);
   const currentModel = model || defaultModel || "";
   const connection = choiceById(choices, choiceId);
   const current = available.find(item => item.model === currentModel && item.choiceId === connection?.id) ?? null;
   const currentLabel = current?.label || modelLabel(currentModel, models);
   const currentProvider = current?.providerLabel || subscriptionOf(currentModel)?.label || connection?.label;
-  const rows = tab === "all" ? available : available.filter(item => item.choiceId === tab);
+  const rows = useMemo(() => tab === "all" ? available : available.filter(item => item.choiceId === tab), [available, tab]);
   const groups = connectionOrder(choices);
   const configured = choices.filter(choice => !!choice.provider);
+  // Only a committed pick returns to typing. Escape restores the trigger for keyboard navigation.
+  const picked = useRef(false);
   const choose = (choice: { model: string; choiceId: string }) => {
+    picked.current = true;
     onChange(choice);
     setOpen(false);
     setQuery("");
@@ -306,6 +313,7 @@ export function ModelPicker({
       onOpenChange={next => {
         setOpen(next);
         if (next) {
+          picked.current = false;
           setQuery("");
           setTab(choices.length === 1 ? (choices[0]?.id ?? "all") : "all");
           setCatalogs(previous =>
@@ -333,7 +341,10 @@ export function ModelPicker({
         {currentProvider && <span className="model-trigger-provider">{currentProvider}</span>}
         <ChevronDown size={16} />
       </ComboboxTrigger>
-      <ComboboxContent className="model-picker-content">
+      <ComboboxContent
+        finalFocus={() => (picked.current && returnFocus?.current) || true}
+        className="model-picker-content"
+      >
         <SearchField variant="bare">
           <ComboboxInput aria-label="Search models" placeholder="Search models…" autoFocus />
         </SearchField>

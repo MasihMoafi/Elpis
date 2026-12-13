@@ -26,7 +26,6 @@
 .thread-row[data-conversation-colour] :is(.conversation-state-slot, .conversation-activity-slot) .thread-dot:not([data-state="working"]):not([data-state="idle"]) { border-color:var(--workflow-colour); background:var(--workflow-colour); }
 .thread-row[data-conversation-colour] :is(.conversation-state-slot, .conversation-activity-slot) .elpis-working-mark { color:var(--workflow-colour); }
 [data-conversation-colour] .turn-working .elpis-working-mark { color:var(--workflow-colour); }
-.thread-row.active[data-conversation-colour]::before, .task-tab.chat-tab.active[data-conversation-colour]::before { --active-edge:var(--workflow-colour); }
 .task-tab.chat-tab[data-conversation-colour] > button[role="tab"] svg { color:var(--workflow-colour); }
 /* A collapsible group of chats (components/sidebar-group.tsx): a project, or a group the person made. */
 .sidebar-group { margin-bottom:2px; }
@@ -35,13 +34,6 @@
 .sidebar-group-actions { display:flex; opacity:0; }
 .project-new-chat { flex-shrink:0; color:var(--muted-foreground); }
 .project-new-chat:hover { color:var(--foreground); }
-/* Quiet repeated marks in light sidebars; the button retains its full hit area and focus ring. */
-@media not (prefers-contrast: more) {
-  @media (forced-colors: none) {
-    :root:not(.dark) .sidebar .project-add-mark:not(:hover):not(:focus-visible) svg { opacity:.25; }
-  }
-}
-.sidebar .project-add-mark:is(:hover, :focus-visible) { color:var(--foreground); }
 .sidebar-group-row:hover .sidebar-group-actions, .sidebar-group-row[data-popup-open] .sidebar-group-actions, .sidebar-group-row:focus-within .sidebar-group-actions, .sidebar-group-actions:has([aria-expanded="true"]) { opacity:1; }
 .sidebar-group-toggle { flex:1; min-width:0; display:flex; align-items:center; gap:6px; height:var(--row-h); border:0; background:none; color:var(--foreground); padding:0 6px; font-size:var(--text-sm); text-align:left; }
 .sidebar-group-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

@@ -300,6 +300,11 @@ test('the follow-up hint, tooltip and summary name the keys that followUpKey rea
   const texts: Record<string, string[]> = {};
   for (const sendShortcut of ['enter', 'modEnter'] as const) for (const followUp of ['steer', 'queue'] as const) {
     const settings = { sendShortcut, followUp };
+    const altN = { key: 'n', altKey: true };
+    assert.equal(followUpKey(key(altN), settings), 'queue');
+    assert.equal(followUpKey(key({ ...altN, code: 'KeyN', key: 'د' }), settings), 'queue');
+    for (const extra of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }, { repeat: true }, { nativeEvent: { isComposing: true } }])
+      assert.equal(followUpKey(key({ ...altN, ...extra }), settings), null);
     for (const choice of followUpChoices(settings)) assert.equal(followUpKey(key(press[choice.keys as keyof typeof press]), settings), choice.follow, `${sendShortcut}/${followUp}: ${choice.keys} is ${choice.label}`);
     texts[`${sendShortcut}/${followUp}`] = [followUpHint(settings), followUpTooltip(settings), followUpSummary(settings)];
   }

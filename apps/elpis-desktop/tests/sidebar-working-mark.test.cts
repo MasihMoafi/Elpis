@@ -17,12 +17,15 @@ test('accented corners end at the diagonal without a tail on tabs or messages', 
     ] as const) {
       const element = page.locator(selector).last();
       await element.scrollIntoViewIfNeeded();
-      const cut = await element.evaluate(node => {
-        const style = getComputedStyle(node);
-        return parseFloat(style.getPropertyValue('--edge-cut') || style.getPropertyValue('--cut'));
+      const cut = await element.evaluate(node => parseFloat(getComputedStyle(node).borderBottomRightRadius));
+      assert.ok(cut > 0, `${name}: expected a beveled corner`);
+      if (process.env.ELPIS_REVIEW_SHOTS) await element.screenshot({
+        animations: 'disabled', path: path.join(process.env.ELPIS_REVIEW_SHOTS, `corner-end-${name}.png`),
       });
-      const png = await element.screenshot({ animations: 'disabled', ...(process.env.ELPIS_REVIEW_SHOTS
-        ? { path: path.join(process.env.ELPIS_REVIEW_SHOTS, `corner-end-${name}.png`) } : {}) });
+      // Sample the solid stroke in isolation. The shared glow intentionally fades over the corner.
+      const png = await element.screenshot({
+        animations: 'disabled', style: '.task-tab.chat-tab.active::before, .message.user::before { box-shadow:none!important; }',
+      });
       const { data, info: { width, height, channels } } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
       const pixel = (x: number, y: number) => [0, 1, 2].map(channel => data[(y * width + x) * channels + channel] ?? 0);
       const at = side === 'bottom'
@@ -45,7 +48,7 @@ for (const colorScheme of ['light', 'dark']) {
       { id: 'chat-c', name: 'Waiting chat', status: { type: 'active', activeFlags: ['waitingOnUserInput'] } },
     ].map(thread => ({ ...thread, cwd: CWD }));
     const staticDir = process.env.ELPIS_STATUS_STATIC_DIR;
-    const f = await fixture({ colorScheme, threads, ...(staticDir ? { staticDir } : {}) });
+    const f = await fixture({ colorScheme, threads, running: true, ...(staticDir ? { staticDir } : {}) });
     // The shared fixture exposes a minimal facade; its page is a real Playwright Page.
     const page = f.page as unknown as Page;
     try {
@@ -121,7 +124,23 @@ for (const colorScheme of ['light', 'dark']) {
           await page.locator('aside.sidebar').screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, `sidebar-outline-${colorScheme}.png`) });
       }
       await f.open('chat-a');
+      await page.locator('.turn[data-working] .message.user').last().waitFor();
+      const frames = page.locator('.thread-row.active, .task-tab.chat-tab.active, .composer, .turn[data-working] .message.user');
+      const readFrames = () => frames.evaluateAll(nodes => nodes.map(node => {
+        const edge = getComputedStyle(node, '::before');
+        return [edge.border, edge.boxShadow, edge.animationName];
+      }));
+      const active = await readFrames();
+      assert.equal(active.length, 4);
+      assert.equal(active[0]?.[2], 'elpis-selection-pulse');
+      for (const frame of active) assert.deepEqual(frame, active[0]);
+      assert.equal(await page.locator('.message.user').first().evaluate(node => getComputedStyle(node, '::before').animationName), 'none');
+      if (process.env.ELPIS_REVIEW_SHOTS) {
+        await page.evaluate(() => document.documentElement.setAttribute('data-accent', 'teal'));
+        await page.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, `chat-frames-${colorScheme}.png`), animations: 'disabled' });
+      }
       await page.emulateMedia({ reducedMotion: 'reduce' });
+      for (const frame of await readFrames()) assert.equal(frame[2], 'none');
       assert.equal(await page.locator('.thread-row.active').evaluate(row =>
         getComputedStyle(row, '::before').animationName), 'none', 'reduced motion keeps the selection outline steady');
       await page.emulateMedia({ reducedMotion: 'no-preference' });

@@ -375,7 +375,7 @@ export function useRuntimeEvents({
             const settings = {
               model: params.threadSettings.model,
               modelProvider: params.threadSettings.modelProvider,
-              reasoningEffort: params.threadSettings.effort ?? null,
+              reasoningEffort: conversations.savingEfforts.current.get(params.threadId)?.value ?? params.threadSettings.effort ?? null,
             };
             settingsOf.current[params.threadId] = settings;
             patchThread(params.threadId, settings);

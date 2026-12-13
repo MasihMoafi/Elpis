@@ -40,7 +40,7 @@ html { font-size:var(--interface-size, 16px); }
   --accent-mark:var(--primary); --accent-text:var(--primary); --primary-action:var(--primary); --primary-action-content:var(--primary-foreground);
   --primary-action-hover:color-mix(in srgb, var(--primary-action), white 8%); --primary-action-pressed:color-mix(in srgb, var(--primary-action), white 16%);
   --hud-edge:var(--border); --hud-face:var(--card); --hud-face-hover:color-mix(in oklab, var(--card), var(--foreground) 8%);
-  --chat-box-glow:0 0 4px var(--primary); --edge-glow:0 0 4px var(--edge-color, var(--primary)); }
+  --chat-box-glow:0 0 4px var(--primary); }
 .dark, .dark .accent-scope { --gold-deep:var(--primary); --hover:color-mix(in oklab, var(--primary) 7%, transparent);
   --selected:color-mix(in oklab, var(--gold) 13%, transparent); --border:color-mix(in srgb, var(--gold) 20%, #191919);
   --hairline:color-mix(in srgb, var(--gold) 11%, #151515); --accent-mark:var(--gold);
@@ -59,8 +59,8 @@ html { font-size:var(--interface-size, 16px); }
 :root { --text-xs:0.75rem; --text-sm:0.8125rem; --text-base:0.875rem; --text-heading:1.125rem; --text-title:1.75rem; --icon-size:16px; --control-h:28px; --scrollbar-size:8px; --row-h:34px; --header-h:52px; --heading-row-gap:15px;
   --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:20px; --page-section-gap:24px;
   --reply-line-height:1.45; --reply-paragraph-gap:.725em;
-  --composer-edge:color-mix(in oklab, var(--foreground) 8%, transparent); --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
-.dark { --composer-edge:color-mix(in oklab, var(--foreground) 14%, transparent); --elevation-composer:0 2px 8px #0000004d, 0 4px 40px 8px #00000033; }
+  --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
+.dark { --elevation-composer:0 2px 8px #0000004d, 0 4px 40px 8px #00000033; }
 :root, :root[data-accent="amber"] { --accent-light:var(--brand-accent); --accent-dark:var(--brand-accent); }
 :root[data-accent="blue"] { --accent-light:#2458b8; --accent-dark:#8bb7ff; }
 :root[data-accent="teal"] { --accent-light:#146b67; --accent-dark:#68d4c7; }
@@ -120,14 +120,19 @@ html { font-size:var(--interface-size, 16px); }
   .canvas-inspector-actions kbd, .settings-badge, .choice-key:not([data-radio]), .change-status, .browser-zoom, .annotation-hint kbd) { border-radius:var(--corner-radius-sm, var(--cut-sm) 0); corner-shape:var(--corner-shape, bevel); }
 /* Panels (edge --border) and the accented ones: floating surfaces and the composer (edge --hud-edge, set by each): --cut-lg. */
 :where(.view-error, .customize-list, .file-card, .provider-key-form, .plan-card, .task-list, .canvas-notice, .agent-node,
-  .settings-rows, .settings-card, .step-card, .decision-card, .failed-turn-card, .message.user,
+  .settings-rows, .settings-card, .step-card, .decision-card, .failed-turn-card, .message.user, .follow-up-tray,
   .hud-menu, .hud-popover, .hud-dialog, .side-chat, .pending-input-panel, .full-view > .workspace-content, .composer) { border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel); }
 @layer base { * { box-sizing:border-box; border-color:var(--border); } [hidden] { display:none!important; } }
 /* Chromium ignores the ::-webkit-scrollbar rules below on any element that sets scrollbar-width or scrollbar-color, and then
  * draws its native bar with arrow buttons. So those two are never set globally: one scrollbar look, here. */
 *::-webkit-scrollbar { width:var(--scrollbar-size); height:var(--scrollbar-size); }
 *::-webkit-scrollbar-track { background:transparent; }
-*::-webkit-scrollbar-thumb { border:2px solid transparent; border-radius:999px; background:color-mix(in oklch, var(--foreground) 22%, transparent); background-clip:content-box; }
+:root, .dark { --scroll-thumb:color-mix(in oklch, var(--foreground) 22%, transparent); }
+:is(svg[data-elpis-add], svg.lucide-plus) { stroke:var(--scroll-thumb); }
+@media (forced-colors:active), (prefers-contrast:more) {
+  :is(svg[data-elpis-add], svg.lucide-plus) { stroke:currentColor; }
+}
+*::-webkit-scrollbar-thumb { border:2px solid transparent; border-radius:999px; background:var(--scroll-thumb); background-clip:content-box; }
 *::-webkit-scrollbar-button { display:none; width:0; height:0; }
 *::-webkit-scrollbar-corner { background:transparent; }
 /* Keep scrollbars inside beveled corners (bottom-right --cut-lg chamfer) on floating/scrollable HUD surfaces. */
