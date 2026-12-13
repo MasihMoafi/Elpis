@@ -368,7 +368,7 @@ export function createLoveSpotTalk({
       // the pinned version").
       if (!matilda.replies && body.pinned !== true)
         throw new BridgeError("Matilda is off. Turn her on to talk to her.", 409);
-      const { pinned: _pinned, drawingOnly, pageSession, ...rest } = body;
+      const { pinned, attachments: images = [], drawingOnly, pageSession, ...rest } = body;
       body = rest;
       body = {
         ...body,
@@ -383,6 +383,17 @@ export function createLoveSpotTalk({
         await load();
         await work;
         await talkVoice.refresh();
+        if (pinned && threadId && activeTurnId) {
+          const result = await client.steer(threadId, {
+            expectedTurnId: activeTurnId,
+            text: body.text,
+            attachments: images,
+          }) as { compacting?: boolean; turn?: { id: string } };
+          if (result.compacting) throw new BridgeError("Matilda is shortening the conversation. Try again shortly.", 409);
+          // The normal steer path starts a new turn if the old one finished in transit.
+          if (result.turn && result.turn.id !== finishedTurnId) activeTurnId = result.turn.id;
+          return { ...snapshot(), busy: !!activeTurnId };
+        }
         if (activeTurnId) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
         const settings = await client.settings(),
           model = body.model || settings.main.model;
@@ -404,6 +415,7 @@ export function createLoveSpotTalk({
           unchanged = !!threadId && seen.get(threadId) === drawn;
         const action = await companion?.command(body.text, board.scene.page.session);
         const attachments: Attachment[] = messageAttachments(board.scene, unchanged, action, body.persona);
+        attachments.push(...images);
         // The board sends the revision it exported and must match it; the small chat elsewhere sends none and gets the
         // picture only while it still shows the drawing.
         // A picture of the drawing she last saw is checked as before but stays out of the chat.
@@ -468,7 +480,10 @@ export function createLoveSpotTalk({
           upsert(result.turn.id, {
             id: `love-prompt-${result.turn.id}`,
             type: "userMessage",
-            content: [{ type: "text", text: body.text }],
+            content: [
+              ...(body.text ? [{ type: "text", text: body.text }] : []),
+              ...images.map(file => ({ type: "image", url: file.dataUrl })),
+            ],
           });
         return { ...snapshot(), busy: !!activeTurnId, turn: result.turn };
       } catch (cause) {

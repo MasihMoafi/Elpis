@@ -10,6 +10,7 @@ export type Client = Pick<
   | "createThread"
   | "resume"
   | "send"
+  | "steer"
   | "interrupt"
   | "settings"
   | "models"

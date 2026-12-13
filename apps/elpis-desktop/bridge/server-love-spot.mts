@@ -1,3 +1,4 @@
+import { ATTACHMENT_BODY_LIMIT } from "./attachments.mts";
 import { BridgeError, object, text } from "./validate.mts";
 import { PORTRAIT_ATTACHMENT_NAME, PORTRAIT_INSTRUCTIONS } from "./matilda-face.cts";
 import { body, json } from "./server-http.mts";
@@ -63,7 +64,7 @@ export async function handleLoveSpotRoutes(
     return true;
   }
   if (url.pathname === "/api/love-spot/talk") {
-    json(response, 200, method === "GET" ? await loveTalk.read() : await loveTalk.send(await body(request, 800000)));
+    json(response, 200, method === "GET" ? await loveTalk.read() : await loveTalk.send(await body(request, ATTACHMENT_BODY_LIMIT)));
     return true;
   }
   if (url.pathname === "/api/love-spot/voice/settings" && ["GET", "POST"].includes(method)) {
