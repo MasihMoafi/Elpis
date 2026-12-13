@@ -256,6 +256,11 @@ test('a project without workflow runs still lists its own chats and outstanding 
     const view = page.getByRole('region', { name: 'Project roadmap' });
     await view.getByText('Needs you', { exact: true }).waitFor();
     await view.getByText('Needs review', { exact: true }).waitFor();
+    f.emit('message', { method: 'turn/plan/updated', params: { threadId: 'chat-a', turnId: 'draft',
+      plan: [{ step: 'Compare the submitted draft', status: 'completed' }, { step: 'Confirm the signed copy', status: 'inProgress' }] } });
+    await view.getByText('Confirm the signed copy', { exact: true }).waitFor();
+    await view.getByText('1 of 2 done').waitFor();
+    await captureReview(page, 'chat-checkpoints');
     assert.equal(await view.getByText('Other work').count(), 0);
     assert.equal(await view.locator('[data-stage="Verified"]').count(), 0);
     await view.getByRole('button', { name: 'Unconfirmed edit' }).click();

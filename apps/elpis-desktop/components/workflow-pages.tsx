@@ -90,7 +90,8 @@ export function WorkflowPages({
       {view === "canvas" && (
         <ViewBoundary label="Workflows">
           {workflowTab === "roadmap" && workflowCatalog && (
-            <WorkflowRoadmap catalog={workflowCatalog} threads={threads} projects={projects}
+            <WorkflowRoadmap catalog={workflowCatalog} threads={threads} projects={projects} plans={runtime.plans}
+              pending={new Set(runtime.approvals.map(a => a.params.threadId).filter((id): id is string => typeof id === "string"))}
               membership={projectState.projectChats} project={roadmapRoot ?? workflowProject?.cwd ?? ""}
               choose={setRoadmapRoot} open={id => { show("chat"); openById(id); }}
               board={run => {

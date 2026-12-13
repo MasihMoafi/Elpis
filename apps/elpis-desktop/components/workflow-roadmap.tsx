@@ -9,12 +9,15 @@ import type { RecordedWorkflow } from "@/components/workflow-chat";
 import type { WorkflowCatalog } from "@/lib/workflow-identity";
 import { agentState } from "@/lib/agents";
 import type { Thread } from "@/lib/api";
+import { TaskList, type TaskPlan } from "@/components/task-list";
 import type { Project } from "@/lib/projects";
 import { checkpoints, connections, owner } from "@/lib/roadmap";
 import "./workflow-roadmap.css";
 
 type Props = {
   catalog: WorkflowCatalog;
+  plans: Record<string, TaskPlan>;
+  pending: ReadonlySet<string>;
   threads: Thread[];
   projects: Project[];
   membership: Record<string, string>;
@@ -25,7 +28,7 @@ type Props = {
 };
 const folderName = (root: string) => root.split("/").filter(Boolean).at(-1) || root;
 
-export function WorkflowRoadmap({ catalog, threads, projects, membership, project, choose, open, board }: Props) {
+export function WorkflowRoadmap({ catalog, threads, projects, membership, project, choose, open, board, plans, pending }: Props) {
   const { messages, earlier, error } = useExchanges();
   const { runs, identities, refresh } = catalog;
   useEffect(() => {
@@ -66,7 +69,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
     !tracked.has(thread.id) && !thread.archivedAt && !thread.motherAgent && !!thread.name?.trim() &&
     inProject(rootFor(thread.id)) && (project || membership[thread.id] || thread.workflowTaskTitle),
   ).map(thread => {
-    const status = agentState(thread);
+    const status = agentState(thread, pending);
     const state = status === "waiting" ? "Needs you" : status === "working" ? "In progress" :
       status === "error" ? "Blocked" : "Needs review";
     return { thread, state };
@@ -100,6 +103,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
             <h3>Chat checkpoints</h3>
             <ol>
               {chats.map(({ thread, state }) => {
+                const plan = plans[thread.id];
                 const Icon = state === "In progress" ? CircleDot : state === "Needs review" ? Circle : CircleAlert;
                 return <li key={thread.id} data-stage={state}>
                   <Icon size={17} aria-hidden />
@@ -109,7 +113,8 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
                         onClick={() => open(thread.id)}>{thread.name}</Button>
                       <span className="roadmap-state">{state}</span>
                     </div>
-                    {thread.preview && thread.preview !== thread.name && <p className="line-clamp-2">{thread.preview}</p>}
+                    {plan?.steps.length ? <TaskList plan={plan} running={state === "In progress" || state === "Needs you"} /> :
+                      thread.preview && thread.preview !== thread.name && <p className="line-clamp-2">{thread.preview}</p>}
                   </div>
                 </li>;
               })}
