@@ -91,6 +91,8 @@ jobs:
         run: node bridge/build-resources.mts
       - name: Preserve launcher-selected shared chat routing and private engine isolation
         run: node --test ../../tools/elpis-claude/test/native-proxy.test.mts
+      - name: Verify the agent session directory and bundled tools
+        run: node --test ../../tools/elpis-claude/test/matilda-mcp.test.mts
       - name: Renderer typecheck (clean)
         run: npm run -s typecheck -- --incremental false
       - name: Strict type checks, lint and duplication against the baseline
