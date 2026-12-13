@@ -622,7 +622,7 @@ impl ChatWidget {
     }
 
     fn cached_picker_models(&self, provider: &str) -> Option<Vec<ModelPreset>> {
-        if let Some(models) = self.provider_picker_cache.get(provider) {
+        if let Some((_, models)) = self.provider_picker_cache.get(provider) {
             return Some(models.clone());
         }
         if !self.picker_can_use_startup_catalog {
@@ -640,6 +640,21 @@ impl ChatWidget {
                 .iter()
                 .any(|m| m.show_in_picker && !is_bridged_model(&m.model)))
         .then(|| catalog.clone())
+    }
+
+    /// Reuse only results from this opening of the provider picker. Earlier lists
+    /// can still populate a loading view, but must be refreshed after a new search.
+    pub(crate) fn open_fresh_provider_models(&mut self, provider_id: &str) -> bool {
+        let Some((request_id, models)) = self.provider_picker_cache.get(provider_id) else {
+            return false;
+        };
+        if self.model_popup_request_id != Some(*request_id) {
+            return false;
+        }
+        let models = models.clone();
+        self.model_popup_request_id = None;
+        self.open_elpis_provider_models(provider_id.to_string(), Ok(models));
+        true
     }
 
     /// Shows a "loading" picker while the App lists `provider_id`'s models, and returns the id
@@ -694,7 +709,8 @@ impl ChatWidget {
         if self.bottom_pane.active_view_id() == Some(ELPIS_PROVIDER_SELECTION_VIEW_ID) {
             match result {
                 Ok(models) => {
-                    self.provider_picker_cache.insert(provider_id, models);
+                    self.provider_picker_cache
+                        .insert(provider_id, (request_id, models));
                     self.refresh_elpis_provider_popup();
                 }
                 Err(error) => {
@@ -707,7 +723,7 @@ impl ChatWidget {
         self.model_popup_request_id = None;
         if let Ok(models) = &result {
             self.provider_picker_cache
-                .insert(provider_id.clone(), models.clone());
+                .insert(provider_id.clone(), (request_id, models.clone()));
         }
         let loading = self
             .bottom_pane

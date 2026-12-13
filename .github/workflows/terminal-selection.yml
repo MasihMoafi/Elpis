@@ -63,9 +63,10 @@ jobs:
           node scripts/terminal-input.test.cts "$terminal" --fullscreen --effort-case=menu --upgrade-astra || failed=1
           unset PROBE_ENGINE
           EFFORT_FRAMES="$RUNNER_TEMP/screens" xvfb-run -a node scripts/terminal-input.test.cts "$terminal" --fullscreen --effort-case=menu --upgrade-astra || failed=1
-          for action in --provider-case=switch --provider-case=reject --documents; do
+          for action in --provider-case=switch --provider-case=reject --documents --credit-errors --math; do
             EFFORT_FRAMES="$RUNNER_TEMP/screens/$action" xvfb-run -a node scripts/terminal-input.test.cts "$terminal" "$action" || failed=1
           done
+          sha256sum "$terminal"
           test "$failed" = 0
           mkdir -p "$RUNNER_TEMP/verified"
           cp "$terminal" "$RUNNER_TEMP/verified/"
@@ -126,4 +127,4 @@ jobs:
           rustup toolchain install 1.95.0 --profile minimal --no-self-update
           cd codex-rs
           cargo test --release --locked -p codex-elpis-gateway --lib -- catalog::tests distinguishes_pending_reservations
-          cargo test --release --locked -p codex-tui --lib -- session_model_selection elpis_effort elpis_provider_picker app::elpis_providers reasoning_selection reasoning_default_shortcut model_picker_filters_hidden_models bedrock_astra_model_and_reasoning_pickers custom_model_display_name
+          cargo test --release --locked -p codex-tui --lib -- set_builder_and_divisibility session_model_selection elpis_effort elpis_provider_picker app::elpis_providers reasoning_selection reasoning_default_shortcut model_picker_filters_hidden_models bedrock_astra_model_and_reasoning_pickers custom_model_display_name

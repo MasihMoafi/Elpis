@@ -33,8 +33,10 @@ impl App {
         match event {
             ElpisProviderEvent::OpenProviders => self.chat_widget.open_elpis_provider_popup(),
             ElpisProviderEvent::Browse { provider_id } => {
-                let request_id = self.chat_widget.begin_elpis_models_loading(&provider_id);
-                self.elpis_browse_provider(app_server, provider_id, request_id);
+                if !self.chat_widget.open_fresh_provider_models(&provider_id) {
+                    let request_id = self.chat_widget.begin_elpis_models_loading(&provider_id);
+                    self.elpis_browse_provider(app_server, provider_id, request_id);
+                }
             }
             ElpisProviderEvent::SearchCatalog {
                 provider_id,
