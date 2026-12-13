@@ -227,7 +227,26 @@
  * picture in its step, the full view over the page, and a card per created file after the reply. */
 .activity-thumb { flex:none; width:var(--control-h); height:var(--control-h); object-fit:cover; border:1px solid var(--border); border-radius:var(--corner-radius-sm, var(--cut-sm) 0); corner-shape:var(--corner-shape, bevel); background:var(--card); cursor:zoom-in; transition:transform .15s ease, box-shadow .15s ease; }
 .activity-thumb:hover { transform:rotate(-2deg); box-shadow:var(--shadow); }
-.activity-image { display:block; max-width:min(100%, 420px); max-height:260px; margin:6px 0; object-fit:contain; border:1px solid var(--border); border-radius:var(--corner-radius, var(--cut) 0); corner-shape:var(--corner-shape, bevel); background:var(--card); cursor:zoom-in; }
+/* Keep the artwork intact. The chat owns the bevel and the mark, outside the image pixels. */
+.chat-image-frame {
+  position:relative; display:inline-block; max-width:100%; margin-top:var(--cut-lg);
+  padding:var(--cut); border:1px solid var(--primary); vertical-align:top;
+  border-radius:var(--corner-radius-lg, var(--cut-lg)); corner-shape:var(--corner-shape, bevel);
+}
+.chat-image-frame > :where(img:not(.activity-image)) { display:block; max-width:100%; height:auto; }
+.chat-image-crest {
+  position:absolute; inset:-1px 0 auto; display:flex; justify-content:center;
+  container-type:inline-size; pointer-events:none; color:var(--primary);
+}
+.chat-image-crest > svg { display:none; }
+@container (min-width:120px) {
+  .chat-image-crest > svg {
+    display:block; position:absolute; transform:translateY(-50%);
+    box-sizing:content-box; padding-inline:var(--cut); background:var(--background);
+  }
+  .message.user .chat-image-crest > svg { background:var(--card); }
+}
+.activity-image { display:block; max-width:min(100%, 420px); max-height:260px; object-fit:contain; cursor:zoom-in; }
 .image-view { max-width:min(92vw, 1400px); max-height:92vh; padding:0; border:0; border-radius:10px; background:transparent; cursor:zoom-out; }
 .image-view::backdrop { background:color-mix(in oklch, #000 72%, transparent); }
 .image-view img { display:block; max-width:min(92vw, 1400px); max-height:92vh; object-fit:contain; border-radius:10px; }
