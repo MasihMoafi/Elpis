@@ -24,7 +24,7 @@ test('a cached chat opens at the latest reply on the first painted frame', async
       sample();
     }));
     await f.open('chat-a');
-    const offsets = await frames;
+    const offsets: number[] = await frames;
     assert.ok(offsets.every(gap => Math.abs(gap) <= 2), `Distance from newest reply: ${offsets.join(', ')}`);
   } finally { await f.close(); }
 });
