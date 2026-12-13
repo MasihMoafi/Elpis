@@ -149,6 +149,7 @@ export function createConversationActions({
     const wasSelected = selectedRef.current?.id === thread.id;
     const ids = new Set([thread.id]);
     removeThreads(ids, false);
+    const afterRemoval = request.current;
     const removed = threadsRef.current.filter(item => ids.has(item.id));
     try {
       const result = await api<{ worktree?: WorktreeOutcome }>(`/threads/${encodeURIComponent(thread.id)}/archive`, {});
@@ -160,7 +161,7 @@ export function createConversationActions({
         for (const id of ids) hidden.current.delete(id);
         for (const item of removed) upsertThread(item);
         await refreshThreads().catch(() => {});
-        if (wasSelected) await loadThread(thread).catch(() => {});
+        if (wasSelected && request.current === afterRemoval) await loadThread(thread).catch(() => {});
         if (!strict) setError(`Could not archive “${title(thread)}”: ${errorText(e)}`);
       }
       if (strict) throw e;

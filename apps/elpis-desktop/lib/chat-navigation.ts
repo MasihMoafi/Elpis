@@ -75,6 +75,10 @@ export function createChatNavigation({
   const { restoreAttachments } = attachments;
   function openNewChat(draftKey = newDraftKey.current) {
     saveDraft(selectedRef.current?.id || newDraftKey.current, textRef.current, [...pickedMentions.current.values()]);
+    // A second New chat can reuse this key before the first send has a thread id.
+    session.setSubmissions(previous => previous.some(sent => sent.scope === draftKey)
+      ? previous.filter(sent => sent.scope !== draftKey)
+      : previous);
     newDraftKey.current = draftKey;
     request.current++;
     stickToBottom.current = true;

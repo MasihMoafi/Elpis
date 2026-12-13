@@ -222,6 +222,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
   const toggleBookmark = (thread: Thread) => toggleBookmarked(thread.id);
   const { chatsOf, chosenChats, withNested } = createSidebarChatSelection(sidebarModel, selection, selected, find);
   const { archiveChats, deleteChats, trashChats, undoDelete, undoChat, redoChat } = createChatDeletion({
+    request: session.request,
     conversations,
     preferences,
     selectedRef,
