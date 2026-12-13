@@ -65,10 +65,14 @@ jobs:
             await old.click();
             await bottom();
             await mine.waitFor();
+            await page.waitForTimeout(350);
+            assert.equal(await mine.count(),1);
             assert.equal(await down.count(),0);
             await capture('end');
             await mine.click();
             await down.waitFor();
+            await page.waitForTimeout(350);
+            assert.equal(await down.count(),1);
             await page.waitForFunction(()=>{
               const el=document.querySelector('.chat-scroll');
               const y=el.querySelectorAll('.message.user')[1].getBoundingClientRect().top-el.getBoundingClientRect().top;
@@ -84,15 +88,21 @@ jobs:
             await old.click();
             await bottom();
             await mine.waitFor();
+            await page.waitForTimeout(350);
+            assert.equal(await mine.count(),1);
             await capture('reopened');
             await page.locator('.chat-scroll').hover();
             await page.mouse.wheel(0,-800);
             await down.waitFor();
+            await page.waitForTimeout(350);
+            assert.equal(await down.count(),1);
             assert.equal(await mine.count(),0);
             await capture('scrolled');
             await down.click();
             await bottom();
             await mine.waitFor();
+            await page.waitForTimeout(350);
+            assert.equal(await mine.count(),1);
             console.log('Opened, jumped to prompt, switched to short chat, returned to latest, scrolled up and followed again');
            } finally {await app?.close();await f.close()}
           })().catch(e=>{console.error(e);process.exitCode=1});
