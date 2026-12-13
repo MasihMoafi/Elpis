@@ -15,12 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - run: '49074212773'
-            mode: '--expect-loading'
-            sha: 'a7fb2fa4acd01d31e3b71acddd2534a88c76b293'
-          - run: '49084299589'
+          - run: '49082978479'
             mode: ''
-            sha: 'c1cd51a6c92121bf0fedab9380ddad18bbbed1c5'
+            sha: '56d27527dace23066106dfd714aa95a52e6ee3d1'
+          - run: '49090434877'
+            mode: ''
+            sha: 'eacab2aa9957fc0701c9df3b9cd477f29d73d7e8'
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -56,9 +56,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 49074212773 -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/engine"
+          gh run download 49082978479 -n unverified-diagnostic-runtime -D "$RUNNER_TEMP/engine"
           cd "$RUNNER_TEMP/engine"
-          test "$(cat runtime-source.txt)" = a7fb2fa4acd01d31e3b71acddd2534a88c76b293
+          test "$(cat runtime-source.txt)" = 56d27527dace23066106dfd714aa95a52e6ee3d1
           sha256sum -c runtime-SHA256SUMS
           chmod +x elpis bwrap codex-code-mode-host
           mkdir -p codex-resources
