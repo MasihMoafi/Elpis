@@ -1,0 +1,62 @@
+name: Native checkpoint preview
+on:
+  push:
+    branches: ['work/native-checkpoints-*']
+    paths: ['apps/elpis-checkpoints/**', '.github/workflows/native-checkpoints.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: apps/elpis-checkpoints
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y xvfb xdotool imagemagick libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libgl1-mesa-dri
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.1.0'
+      - run: node --test snapshot.test.mts
+      - run: cargo test && cargo build --locked
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+      - name: Inspect a native window using synthetic chat titles
+        run: |
+          echo '[{"project":"Library","name":"Restore unsent messages","status":"waiting"},{"project":"Desktop","name":"Verify message navigation","status":"idle"},{"project":"Desktop","name":"Check follow-up delivery","status":"working"}]' > sample.json
+          timeout 55s xvfb-run -a bash -euc '
+            target/debug/elpis-checkpoints < sample.json &
+            pid=$!
+            trap "kill $pid || true" EXIT
+            window=$(timeout 20 xdotool search --sync --onlyvisible --pid "$pid" | head -1)
+            test -n "$window"
+            sleep 1
+            xdotool getwindowname "$window"
+            capture() { timeout 6s import -window root -crop 630x740+0+0 "$1.png"; }
+            capture preview
+            xdotool windowfocus "$window" key ctrl+f
+            sleep 0.3
+            xdotool type Library
+            sleep 1
+            capture filtered
+            xdotool key ctrl+a
+            xdotool type missing
+            sleep 1
+            capture empty
+            if cmp -s preview.png filtered.png || cmp -s filtered.png empty.png; then exit 1; fi
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: native-preview
+          path: |
+            apps/elpis-checkpoints/*.png
+            apps/elpis-checkpoints/Cargo.lock
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-checkpoints-linux
+          path: apps/elpis-checkpoints/target/debug/elpis-checkpoints
+          if-no-files-found: error
