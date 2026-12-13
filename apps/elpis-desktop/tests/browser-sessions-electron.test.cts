@@ -55,16 +55,32 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
     const realKey = (key: string) => execFileSync('xdotool', ['key', '--clearmodifiers', key], { env: { ...process.env, DISPLAY: display } });
     const windowZoom = () => electron!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getZoomFactor());
     const resetZoom = () => electron!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(1));
-    const waitZoom = async () => {
-      for (let i = 0; i < 50; i++) { const factor = await windowZoom(); if (factor > 1) return factor; await new Promise(resolve => setTimeout(resolve, 40)); }
-      throw Error('Focused Desktop window did not zoom');
+    // Chromium applies zoom and notifies the other frames asynchronously. Compare settled
+    // values, including the no-change case, rather than the first intermediate notification.
+    const settled = async (read: () => Promise<number>) => {
+      let last = await read(), since = Date.now();
+      const deadline = since + 4000;
+      while (Date.now() - since < 250) {
+        assert.ok(Date.now() < deadline, 'zoom did not settle');
+        await new Promise(resolve => setTimeout(resolve, 25));
+        const next = await read();
+        if (next !== last) { last = next; since = Date.now(); }
+      }
+      return last;
     };
     await page.bringToFront();
     const xid = await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getNativeWindowHandle().readUInt32LE(0));
     execFileSync('xdotool', ['windowfocus', '--sync', String(xid)], { env: { ...process.env, DISPLAY: display } });
-    realKey('ctrl+plus'); const regular = await waitZoom(); await resetZoom();
-    realKey('ctrl+KP_Add'); assert.equal(await waitZoom(), regular); await resetZoom();
-    realKey('KP_Add'); assert.equal(await windowZoom(), 1);
+    const sequence = async (keys: string, reset: () => Promise<void>, read: () => Promise<number>) => {
+      await reset(); assert.equal(await settled(read), 1);
+      const steps: number[] = [];
+      for (let i = 0; i < 2; i++) { realKey(keys); steps.push(await settled(read)); }
+      return steps;
+    };
+    const regular = await sequence('ctrl+plus', resetZoom, windowZoom);
+    assert.ok(regular[0]! > 1 && regular[1]! > regular[0]!);
+    assert.deepEqual(await sequence('ctrl+KP_Add', resetZoom, windowZoom), regular);
+    assert.deepEqual(await sequence('KP_Add', resetZoom, windowZoom), [1, 1]);
     const initial = await state();
     const background = await electron.evaluate(() => { const target = global as BrowserGlobal; return { path: target.browserSocket.path, capability: target.browserSocket.scope('first-background'), other: target.browserSocket.scope('other-background') }; });
     const backgroundCall = <N extends keyof BrowserResults>(name: N, args: object = {}) => callBrowser(background.path, name, args, background.capability) as Promise<BrowserResults[N]>;
@@ -102,6 +118,16 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
     const nativeA = electron.context().pages().find(page => page.url() === `${base}/a-next`), nativeB = electron.context().pages().find(page => page.url() === `${base}/b`);
     assert.ok(nativeA && nativeB); await nativeA.evaluate(() => { document.cookie = 'browser-sign-in=shared;path=/'; });
     assert.match(await nativeB.evaluate(() => document.cookie), /browser-sign-in=shared/, 'website sign-ins stay shared');
+    const pageZoom = () => electron!.evaluate(({ webContents }, url) => webContents.getAllWebContents().find(wc => wc.getURL() === url)!.getZoomFactor(), base + '/b');
+    const resetPageZoom = () => electron!.evaluate(({ webContents }, url) => {
+      const wc = webContents.getAllWebContents().find(wc => wc.getURL() === url)!; wc.focus(); wc.setZoomFactor(1);
+    }, base + '/b');
+    const browserSteps = await sequence('ctrl+plus', resetPageZoom, pageZoom);
+    assert.ok(browserSteps[0]! > 1 && browserSteps[1]! > browserSteps[0]!);
+    assert.deepEqual(await sequence('ctrl+KP_Add', resetPageZoom, pageZoom), browserSteps);
+    assert.equal(await windowZoom(), 1, 'page zoom does not enlarge the app window');
+    await resetPageZoom();
+
     await select('chat-a'); assert.equal(await address().inputValue(), `${base}/a-next`);
     assert.deepEqual((await state()).tabs.map(tab => tab.id), [a.id, extra.id]);
     await page.getByRole('button', { name: 'Close Page /a-extra tab', exact: true }).click();

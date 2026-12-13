@@ -36,7 +36,11 @@
 .project-new-chat { flex-shrink:0; color:var(--muted-foreground); }
 .project-new-chat:hover { color:var(--foreground); }
 /* Quiet repeated marks in light sidebars; the button retains its full hit area and focus ring. */
-:root:not(.dark) .sidebar .project-add-mark:not(:hover):not(:focus-visible) svg { opacity:.42; }
+@media not (prefers-contrast: more) {
+  @media (forced-colors: none) {
+    :root:not(.dark) .sidebar .project-add-mark:not(:hover):not(:focus-visible) svg { opacity:.25; }
+  }
+}
 .sidebar .project-add-mark:is(:hover, :focus-visible) { color:var(--foreground); }
 .sidebar-group-row:hover .sidebar-group-actions, .sidebar-group-row[data-popup-open] .sidebar-group-actions, .sidebar-group-row:focus-within .sidebar-group-actions, .sidebar-group-actions:has([aria-expanded="true"]) { opacity:1; }
 .sidebar-group-toggle { flex:1; min-width:0; display:flex; align-items:center; gap:6px; height:var(--row-h); border:0; background:none; color:var(--foreground); padding:0 6px; font-size:var(--text-sm); text-align:left; }

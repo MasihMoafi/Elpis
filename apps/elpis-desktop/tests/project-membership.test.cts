@@ -61,7 +61,10 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     await page.mouse.move(0, 0); await marks.first().focus();
     await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab');
     assert.equal(await marks.first().evaluate((node: HTMLElement) => node.matches(':focus-visible')), true);
-    assert.ok(quiet < await ink(), 'keyboard focus restores the light mark');
+    assert.ok(quiet <= 0.3 && quiet < await ink(), 'keyboard focus restores the quiet light mark');
+    await page.keyboard.press('Tab');
+    await page.emulateMedia({ forcedColors: 'active' }); assert.equal(await ink(), 1);
+    await page.emulateMedia({ forcedColors: 'none' });
 
     assert.equal(await first.locator('.thread-row').count(), 0, 'matching cwd must not assign unrelated chats to a project');
     assert.match(await page.getByRole('button', { name: 'Choose project', exact: true }).innerText(), /Work in a project/, 'startup must not inherit the last project');
