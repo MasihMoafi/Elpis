@@ -192,10 +192,10 @@ export function createChatSend({
         noteStartedMode(result.thread.id, result.permissions ?? newMode);
         updateSubmission({ scope: thread.id });
         await browser.adoptSession(browserDraft, thread.id);
-        saveDraft(thread.id, originalRequest === request.current ? textRef.current : sentText,
-          originalRequest === request.current ? [...pickedMentions.current.values()] : sentMentions);
-        saveAttachments(thread.id, originalRequest === request.current ? attachmentsRef.current : sentAttachments);
         if (originalRequest === request.current) {
+          // Only the still-open composer moves to the new thread. The failure path owns the submitted copy.
+          saveDraft(thread.id, textRef.current, [...pickedMentions.current.values()]);
+          saveAttachments(thread.id, attachmentsRef.current);
           saveDraft(originalId, "");
           saveAttachments(originalId, []);
           select(thread);
