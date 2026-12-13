@@ -186,6 +186,9 @@ test('map dialogue follows the clicked wire, pages through replies and returns f
     await panel.getByText(reply.text, { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await panel.waitFor({ state: 'detached' });
+    await map.getByRole('button', { name: 'Inspect messages from Write the docs to Fix the parser' }).click();
+    await panel.getByText(reply.text, { exact: true }).waitFor();
+    await panel.getByRole('button', { name: 'Close exchange' }).click();
     const relation = map.locator('.react-flow__edge[data-id="thread:chat-c:thread:agent"]');
     await relation.press('Enter');
     await panel.getByText(/No recorded message/).waitFor();

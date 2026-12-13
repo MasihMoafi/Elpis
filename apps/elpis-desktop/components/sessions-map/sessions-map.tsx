@@ -2,7 +2,7 @@
 
 import { Background, BackgroundVariant, Controls, MarkerType, ReactFlow, useNodesState, type Edge, type Node, type Viewport } from "@xyflow/react";
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from "@xyflow/react";
-import { MessageSquare } from "lucide-react";
+import { ArrowLeft, ArrowRight, MessageSquare } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Switch } from "@/components/ui/switch";
 import { EDGE_TYPES } from "@/components/agents-canvas/edges";
@@ -15,7 +15,16 @@ import type { WorkflowRun } from "@/lib/workflow-identity";
 import { SessionNode } from "./session-node";
 
 function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) {
-  const [path, x, y] = getSmoothStepPath(ends);
+  const { sourceX, sourceY, targetX, targetY } = ends;
+  const backward = targetX < sourceX;
+  const Direction = backward ? ArrowLeft : ArrowRight;
+  // A return wire along the same row otherwise crosses both cards and covers the outgoing button.
+  let [path, x, y] = getSmoothStepPath(ends);
+  if (backward && Math.abs(sourceY - targetY) < 40) {
+    y = Math.max(sourceY, targetY) + 70;
+    x = (sourceX + targetX) / 2;
+    path = `M${sourceX},${sourceY} h12 q8,0 8,8 V${y - 8} q0,8 -8,8 H${targetX - 12} q-8,0 -8,-8 V${targetY + 8} q0,-8 8,-8 H${targetX}`;
+  }
   const inspect = data?.inspect;
   return <>
     <BaseEdge id={id} path={path} {...(style ? { style } : {})} {...(markerEnd ? { markerEnd } : {})} />
@@ -23,7 +32,7 @@ function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) 
       <Button variant="outline" size="sm" className="nodrag nopan pointer-events-auto absolute"
         style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
         aria-label={String(data?.description)} onClick={e => { if (typeof inspect === "function") inspect(e.currentTarget); }}>
-        <MessageSquare size={16} />{label}
+        <MessageSquare size={16} />{label}<Direction size={16} />
       </Button>
     </EdgeLabelRenderer>
   </>;
