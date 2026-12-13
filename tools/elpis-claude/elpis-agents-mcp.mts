@@ -30,6 +30,27 @@ const bridgedModel = (m: string | null | undefined) => /^(claude|agy)\//.test(m 
 
 const connect = (name?: string) => connectAppServer({ url: BRIDGE, engineBin: ENGINE, ...(name && { name }) });
 
+// A running tool server can outlive either position of the desktop switch. Read the
+// originating workspace's settings on the shared bridge, never the helper's private engine.
+async function delegationBlock() {
+  if (!BRIDGE) return;
+  const blocked = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
+  const conn = connect("elpis-delegation-settings");
+  const timer = setTimeout(() => conn.close(), 3000);
+  try {
+    await conn.ready;
+    const { config } = await conn.call<{ config?: { features?: { multi_agent?: boolean }; agents?: { enabled?: boolean } } }>(
+      "config/read", { includeLayers: false, cwd: process.cwd() });
+    if (!config) throw new Error("Missing configuration");
+    if (config.features?.multi_agent === false || config.agents?.enabled === false) return blocked("Subagents are off.");
+  } catch {
+    return blocked("Elpis could not verify the Subagents setting. Try again when settings are available.");
+  } finally {
+    clearTimeout(timer);
+    conn.close();
+  }
+}
+
 // What each model is for, grouped by where it runs, from the app server's own model list.
 let catalogConn: Connection | null = null;
 async function modelCatalog() {
@@ -184,6 +205,8 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
       },
     },
     async ({ task, thread_id, wait, model, provider, effort, cwd, allow_writes }, extra) => {
+      const blocked = await delegationBlock();
+      if (blocked) return blocked;
       // A Claude chat's server is started for that chat; an engine chat's names its thread in each call (A37).
       const parent = PARENT ?? extra?._meta?.threadId ?? null;
       let threadId = thread_id;
@@ -243,6 +266,9 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
         await conn.call("thread/name/set", { threadId, name: title }).catch(() => {});
         runs.set(threadId, { label, conn });
       }
+      // Opening or recovering a helper may have taken long enough for the setting to change.
+      const changed = await delegationBlock();
+      if (changed) return changed;
       startTurn(threadId, task);
       if (wait) await (runs.get(threadId) as ActiveRun).done;
       const run = runs.get(threadId) as ActiveRun;
@@ -277,6 +303,8 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
       if (!turnId) {
         return { content: [{ type: "text", text: `Thread ${thread_id} is not working now (${run.status}); send a follow-up with delegate and thread_id.` }], isError: true };
       }
+      const blocked = await delegationBlock();
+      if (blocked) return blocked;
       await run.conn.call("turn/steer", { threadId: thread_id, expectedTurnId: turnId, input: [{ type: "text", text: message, text_elements: [] }] });
       log(`delegate steer thread=${thread_id}`);
       return { content: [{ type: "text", text: `Steered thread ${thread_id}. Check it with delegate_status.` }] };

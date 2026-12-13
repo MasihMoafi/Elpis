@@ -450,12 +450,14 @@ function createConnectionState(socket: WebSocket, { HOME, permissionChoices, log
   // config/batchWrite. Asking the engine each Claude turn (~10 ms) follows the switch,
   // /experimental and hand edits alike, as GPT turns do.
   const subagentsAllowed = (cwd: string | undefined) => engineCall("config/read", { includeLayers: false, cwd })
-    .then((r) => r?.config?.features?.multi_agent !== false, (e) => { log(`subagents switch unread: ${e.message ?? JSON.stringify(e)}`); return true; });
-  // The engine's own chats and helpers get the delegate tool while the Subagents switch is on (A37).
+    .then((r) => r?.config?.features?.multi_agent !== false, (e) => { log(`subagents switch unread: ${e.message ?? JSON.stringify(e)}`); return false; });
+  // Engine chats keep their MCP process across settings reloads. Ordinary chats need a stable
+  // tool catalog with permission checked at dispatch. Never promote a restricted chat or helper.
   // WR6: a chat the person talks to gets the workflow tool whatever the switch says; a helper never does.
   const withAgents = async (params: { cwd?: string; config?: Record<string, unknown> } | null | undefined, helper = false) => {
     if (!params) return;
-    const tools = engineAgentsConfig(await subagentsAllowed(params.cwd), !helper);
+    const restricted = params.config?.["features.multi_agent"] === false || params.config?.["agents.enabled"] === false;
+    const tools = engineAgentsConfig(!restricted && (!helper || await subagentsAllowed(params.cwd)), !helper);
     if (Object.keys(tools).length) params.config = { ...params.config, ...tools };
   };
   const activeTurns = new BusyMap<string, ProviderTurn>(); // native history copies do not own the provider's turn status
