@@ -310,7 +310,9 @@ fn elpis_chat_model_providers(
         );
     listed_ids
         .filter_map(|id| match bridged_provider(id) {
-            Some(bridged) => catalog.iter().any(|preset| bridged.lists(preset))
+            Some(bridged) => catalog
+                .iter()
+                .any(|preset| bridged.lists(preset))
                 .then(|| (id.to_string(), bridged.name.to_string())),
             None => providers.get(id).map(|provider| {
                 (
@@ -573,8 +575,10 @@ impl ChatWidget {
             return (!rows.is_empty()).then_some(rows);
         }
         (elpis_catalog_provider().as_deref() == Some(provider)
-            && catalog.iter().any(|m| m.show_in_picker && !is_bridged_model(&m.model)))
-            .then(|| catalog.clone())
+            && catalog
+                .iter()
+                .any(|m| m.show_in_picker && !is_bridged_model(&m.model)))
+        .then(|| catalog.clone())
     }
 
     /// Shows a "loading" picker while the App lists `provider_id`'s models, and returns the id
