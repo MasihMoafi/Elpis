@@ -14,7 +14,7 @@ jobs:
       - run: cp exchange.mjs "$RUNNER_TEMP/exchange.mjs"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: e5ec7319a0d9eed19a478925de46e78d8dab2cc8
+          ref: c12614ca4074598d5a789150dc263eb6dfc92fed
           persist-credentials: false
       - run: cp "$RUNNER_TEMP/exchange.mjs" exchange.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -41,7 +41,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in {1..35}; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49136421482/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49137750695/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
             sleep 5
           done
           exit 1
@@ -49,7 +49,7 @@ jobs:
         with:
           name: renderer-unverified
           path: apps/elpis-desktop/out
-          run-id: 49136421482
+          run-id: 49137750695
           github-token: ${{ github.token }}
       - name: Verify project milestones and inspect the actual message on the graph
         working-directory: apps/elpis-desktop
@@ -81,7 +81,7 @@ jobs:
             }finally{await captureReview(page,'real-last');await f.close()}
           })().catch(e=>{console.error(e);process.exitCode=1});
           JS
-          node --test --test-concurrency=2 --test-name-pattern="live project roadmap|recorded exchange between|map dialogue follows|scheduling puts timing|assigned board links|projects: explicit membership" tests/project-membership.test.cts tests/codebase-page.test.cts tests/sessions-map.test.cts tests/automations.test.cts tests/canvas-editing.test.cts
+          node --test --test-concurrency=2 --test-name-pattern="live project roadmap|recorded exchange between|map dialogue follows|scheduling puts timing|Schedule on the Workflows board|Run now on a scheduled workflow|assigned board links|projects: explicit membership" tests/project-membership.test.cts tests/codebase-page.test.cts tests/sessions-map.test.cts tests/automations.test.cts tests/canvas-editing.test.cts
           node --test --test-concurrency=2 --test-name-pattern="pending sidebar navigation|sidebar pages reorder|hidden pages leave|with hiddenPages|a saved order" tests/arrow-keys.test.cts tests/hidden-pages.test.cts tests/sidebar-pages.test.cts tests/desktop-small-fixes.test.cts
           node --test --test-concurrency=2 --test-name-pattern="recorded spawned agents|reopening after switching|chat frames a wide|clicking the displayed newest|one prompt needs|a fresh chat stays" tests/sidebar-groups.test.cts tests/send-feedback-ui.test.cts tests/chat-local-images.test.cts tests/prompt-rail.test.cts tests/chat-load-layout.test.cts
           node --test --test-concurrency=1 tests/matilda-badge.test.cts tests/matilda-pin-pet.test.cts tests/matilda-live-voice.test.cts
