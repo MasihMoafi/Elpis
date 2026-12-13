@@ -47,6 +47,26 @@ for (const colorScheme of ['light']) test(`Enter paints before thread creation a
   await tick(f.page); assert.equal(await user(f.page).count(), 1);
 });
 
+test('New chat leaves a pending first message behind even when creation is slow', async t => {
+  const create = Promise.withResolvers<void>();
+  const f = await fixture({ routes: {
+    '/api/threads': async body => body ? (await create.promise, { thread: chat('fresh', 'First chat') }) : { data: [personal], nextCursor: null },
+    '/api/threads/fresh/turns': async () => ({ turn: { id: 'first' } }),
+  } });
+  t.after(async () => { create.resolve(); await f.close(); assert.deepEqual(f.errors, []); });
+  await f.composer.fill('Show this immediately.');
+  await f.composer.press('Enter');
+  await user(f.page).waitFor();
+  await f.page.keyboard.press('Control+n');
+  await tick(f.page);
+  assert.equal(await user(f.page).count(), 0);
+  await f.page.keyboard.type('Second draft');
+  create.resolve();
+  await f.page.locator('.thread-row[data-thread-id="fresh"]').waitFor();
+  assert.equal(await f.composer.inputValue(), 'Second draft');
+  assert.equal(await user(f.page).count(), 0);
+});
+
 test('a refused send removes the optimistic message, preserves the draft and never leaks into another chat', async t => {
   let release: () => void = () => { throw Error('Release resolver missing'); };
   const held = new Promise<void>(resolve => { release = resolve; });
@@ -129,13 +149,17 @@ test('a refused archive restores the optimistically hidden row and reports the f
   const held = new Promise<void>(resolve => { release = resolve; });
   const f = await fixture({ routes: { '/api/threads/chat-a/archive': async () => { await held; return { __http: 503, error: 'Archive refused for test.' }; } } });
   t.after(async () => { release(); await f.close(); assert.deepEqual(f.errors, []); });
+  await f.open('chat-a');
   const row = f.page.locator('.thread-row[data-thread-id="chat-a"]');
   await row.getByRole('button', { name: /^Actions for / }).click();
   await f.page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
   await f.page.waitForFunction(() => !document.querySelector('.thread-row[data-thread-id="chat-a"]'), undefined, { timeout: 800 });
+  await f.page.keyboard.press('Control+n');
+  await f.composer.fill('Keep this draft');
   release();
   await f.page.getByText('Archive refused for test.').waitFor();
   await row.waitFor();
+  assert.equal(await f.composer.inputValue(), 'Keep this draft');
 });
 
 test('delete hides the row before the bridge acknowledges it', async t => {
@@ -161,13 +185,17 @@ test('a refused delete restores the optimistically hidden row and reports the fa
     '/api/trash': async () => { await held; return { __http: 503, error: 'Delete refused for test.' }; },
   } });
   t.after(async () => { release(); await f.close(); assert.deepEqual(f.errors, []); });
+  await f.open('chat-a');
   const row = f.page.locator('.thread-row[data-thread-id="chat-a"]');
   await row.getByRole('button', { name: /^Actions for / }).click();
   await f.page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
   await f.page.waitForFunction(() => !document.querySelector('.thread-row[data-thread-id="chat-a"]'), undefined, { timeout: 800 });
+  await f.page.keyboard.press('Control+n');
+  await f.composer.fill('Keep this draft');
   release();
   await f.page.getByText('Delete refused for test.').waitFor();
   await row.waitFor();
+  assert.equal(await f.composer.inputValue(), 'Keep this draft');
 });
 
 for (const colorScheme of ['light']) test(`sidebar arrows cover navigation, Search, projects and Recents with Enter activation (${colorScheme})`, async t => {

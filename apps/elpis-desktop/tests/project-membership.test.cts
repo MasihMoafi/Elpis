@@ -85,6 +85,23 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     assert.equal(await first.locator('.thread-row').count(), 0, 'matching cwd must not assign unrelated chats to a project');
     assert.match(await page.getByRole('button', { name: 'Choose project', exact: true }).innerText(), /Work in a project/, 'startup must not inherit the last project');
 
+    const order = () => sidebar.locator('.project-new-chat').evaluateAll((buttons: Element[]) =>
+      buttons.map(button => button.getAttribute('aria-label')));
+    const original = await order();
+    await page.evaluate(() => {
+      window.elpisDesktop!.storage!.saveItem = () => new Promise((_, reject) => {
+        Object.assign(window, { rejectOrder: () => reject(Error('Order refused')) });
+      });
+    });
+    await first.getByRole('button', { name: 'First project', exact: true }).press('Alt+ArrowDown');
+    assert.deepEqual(await order(), [...original].reverse());
+    await page.evaluate(() => {
+      delete window.elpisDesktop!.storage!.saveItem;
+      (window as typeof window & { rejectOrder(): void }).rejectOrder();
+    });
+    await page.getByText(/Order refused/).first().waitFor();
+    assert.deepEqual(await order(), original);
+
     await first.getByRole('button', { name: 'First project', exact: true }).click();
     await row('alpha').dragTo(first.locator('.project-row'));
     await first.locator('.thread-row[data-thread-id="alpha"]').waitFor();
@@ -110,8 +127,12 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     await row('alpha').getByRole('button', { name: 'Actions for Alpha', exact: true }).click();
     await (await threadMenuItem(page, 'Move to project…')).click();
     const picker = page.getByRole('alertdialog', { name: 'Move chat to project' });
-    await page.evaluate(() => { const storage = window.elpisDesktop?.storage; if (!storage) throw Error('Desktop storage is unavailable'); storage.saveItem = async () => { throw Error('Project membership save failed'); }; });
+    await page.evaluate(() => { const storage = window.elpisDesktop?.storage; if (!storage) throw Error('Desktop storage is unavailable'); storage.saveItem = () => new Promise((_, reject) => {
+      Object.assign(window, { rejectMove: () => reject(Error('Project membership save failed')) });
+    }); });
     await picker.getByRole('button', { name: 'Second project', exact: true }).click();
+    await second.locator('.thread-row[data-thread-id="alpha"]').waitFor();
+    await page.evaluate(() => (window as typeof window & { rejectMove(): void }).rejectMove());
     await picker.getByRole('alert').filter({ hasText: 'Project membership save failed' }).waitFor();
     assert.equal(await first.locator('.thread-row[data-thread-id="alpha"]').count(), 1, 'failed saves retain the previous membership');
     assert.equal(await second.locator('.thread-row').count(), 0);
@@ -158,7 +179,7 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     assert.ok(await page.getByRole('button', { name: 'Send message', exact: true }).isDisabled());
     await page.evaluate(() => {
       delete window.elpisDesktop!.resolveFolder;
-      (window as Window & { finishFolder(): void }).finishFolder();
+      (window as typeof window & { finishFolder(): void }).finishFolder();
     });
     await page.getByRole('button', { name: 'Send message', exact: true, disabled: false }).waitFor();
     assert.equal(await message.inputValue(), 'Early text');
