@@ -7,8 +7,7 @@ export function useProjectState(selected: Thread | null) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<string | null>(null);
   // Workflows and Love Spot use the last project; new chats start without one.
-  // A folder opened from Codebase can be planned in without saving a sidebar project or changing defaults.
-  const [workflowSelection, setWorkflowSelection] = useState<string | Project | null>(null);
+  const [workflowProjectId, setWorkflowProjectId] = useState<string | null>(null);
   const [projectChats, setProjectChats] = useState<Record<string, string>>({});
   const projectChatsRef = useRef(projectChats),
     projectChatSave = useRef(Promise.resolve());
@@ -16,13 +15,14 @@ export function useProjectState(selected: Thread | null) {
   const [newProjectFor, setNewProjectFor] = useState<Thread[] | null>(null);
   const [nestTargets, setNestTargets] = useState<Thread[] | null>(null);
   const projectRequest = useRef(0);
-  const [check, setProjectCheck] = useState<{ id: string; ready: Promise<void>; error?: string } | null>(null);
+  const [check, setProjectCheck] = useState<{ project: Project; ready: Promise<void>; error?: string } | null>(null);
   const [workflowChanging, setWorkflowChanging] = useState(false);
-  const draftCheck = !selected && check?.id === projectId ? check : null;
+  const draftCheck = !selected && check?.project.id === projectId ? check : null;
   const projectChanging = !!draftCheck;
-  const project = projects.find(item => item.id === projectId) ?? null;
-  const workflowProject = typeof workflowSelection === "string"
-    ? projects.find(item => item.id === workflowSelection) ?? null : workflowSelection;
+  const project = projects.find(item => item.id === projectId) ?? draftCheck?.project ?? null;
+  // Planning from Codebase does not change the stored project, including when reordering the sidebar.
+  const [planningFolder, setPlanningFolder] = useState<Project | null>(null);
+  const workflowProject = planningFolder ?? projects.find(item => item.id === workflowProjectId) ?? null;
   const [projectEdit, setProjectEdit] = useState<Project | null | undefined>(undefined);
   return {
     cwd,
@@ -31,7 +31,9 @@ export function useProjectState(selected: Thread | null) {
     setProjects,
     projectId,
     setProjectId,
-    setWorkflowSelection,
+    workflowProjectId,
+    setWorkflowProjectId,
+    setPlanningFolder,
     projectChats,
     setProjectChats,
     projectChatsRef,

@@ -95,8 +95,7 @@ export function WorkflowPages({
               choose={setRoadmapRoot} open={id => { show("chat"); openById(id); }}
               board={run => {
                 if (!run && roadmapRoot) {
-                  const target = projectAt(projects, roadmapRoot);
-                  projectState.setWorkflowSelection(projects.includes(target) ? target.id : target);
+                  projectState.setPlanningFolder(projectAt(projects, roadmapRoot));
                   setRoadmapRoot(undefined);
                 }
                 setRecordedWorkflow(run);

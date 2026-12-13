@@ -76,7 +76,7 @@ export function createProjectActions({
     projectRequest,
     setProjectCheck,
     setWorkflowChanging,
-    setWorkflowSelection,
+    setWorkflowProjectId,
     setProjectEdit,
   } = projectState;
   const { patchThread, threadsRef } = conversations;
@@ -190,13 +190,23 @@ export function createProjectActions({
   async function selectProject(next: Project | null) {
     const workflow = viewRef.current === "canvas";
     const revision = ++projectRequest.current;
+    const adding = next && !projects.some(item => item.id === next.id);
     async function confirmProject() {
-      if (next && window.elpisDesktop?.resolveFolder) await window.elpisDesktop.resolveFolder(next.cwd);
-      if (revision === projectRequest.current) await saveProjects(projects, next?.id ?? null);
-      if (revision === projectRequest.current) setWorkflowSelection(next?.id ?? null);
+      if (adding && next) {
+        // The native chooser or project dialog has already checked this folder.
+        await saveProjects([...projects, next], next.id);
+        setProjects(current => current.some(item => item.id === next.id) ? current : [...current, next]);
+      } else {
+        if (next && window.elpisDesktop?.resolveFolder) await window.elpisDesktop.resolveFolder(next.cwd);
+        if (revision === projectRequest.current) await saveProjects(projects, next?.id ?? null);
+      }
+      if (revision === projectRequest.current) {
+        projectState.setPlanningFolder(null);
+        setWorkflowProjectId(next?.id ?? null);
+      }
     }
     const ready = confirmProject();
-    const check = !workflow && next ? { id: next.id, ready } : null;
+    const check = !workflow && next ? { project: next, ready } : null;
     setWorkflowChanging(workflow);
     if (!workflow) {
       setProjectId(next?.id ?? null);
@@ -209,7 +219,8 @@ export function createProjectActions({
       if (check) setProjectCheck(current => current === check ? null : current);
     } catch (cause) {
       if (check) {
-        const error = `${message(cause).replace(/[.]$/, "")}. Choose the project again to retry.`;
+        const retry = adding ? "Choose the same folder again to retry." : "Choose the project again to retry.";
+        const error = `${message(cause).replace(/[.]$/, "")}. ${retry}`;
         setProjectCheck(current => current === check ? { ...check, error } : current);
       } else if (revision === projectRequest.current) {
         if (workflow) throw cause;
@@ -220,21 +231,11 @@ export function createProjectActions({
     }
   }
   async function saveProject(next: Project) {
-    const known = projects.some(item => item.id === next.id),
-      updated = known ? projects.map(item => (item.id === next.id ? next : item)) : [...projects, next];
-    if (known) {
-      await saveProjects(updated, projectId);
-      setProjects(updated);
-      if (projectId === next.id) setCwd(next.cwd);
-      return;
-    }
-    await saveProjects(updated, next.id);
+    if (!projects.some(item => item.id === next.id)) return selectProject(next);
+    const updated = projects.map(item => item.id === next.id ? next : item);
+    await saveProjects(updated, projectId);
     setProjects(updated);
-    setWorkflowSelection(next.id);
-    if (viewRef.current === "canvas") return;
-    setProjectId(next.id);
-    setCwd(next.cwd);
-    openNewChat(`new-${next.id}`);
+    if (projectId === next.id) setCwd(next.cwd);
   }
   function newProjectFrom(chats: Thread[]) {
     setNewProjectFor(chats);
@@ -259,15 +260,14 @@ export function createProjectActions({
    * A browser has no chooser, so it asks for the path instead. */
   /** Workflows' own folder choice (Transcribe images): the project that has it, or a new one named after it. */
   async function workIn(folder: string) {
-    const next = projectAt(projects, folder);
-    await (projects.some(item => item.id === next.id) ? selectProject(next) : saveProject(next));
+    await selectProject(projectAt(projects, folder));
   }
   async function addProject() {
     try {
-      const chosen = await chooseProject(projects);
+      const pending = projectState.draftCheck?.project;
+      const chosen = await chooseProject(pending ? [...projects, pending] : projects);
       if (chosen === undefined) setProjectEdit(null);
-      else if (chosen)
-        await (projects.some(item => item.id === chosen.id) ? selectProject(chosen) : saveProject(chosen));
+      else if (chosen) await selectProject(chosen);
     } catch (e) {
       setError(errorText(e));
     }

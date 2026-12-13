@@ -30,7 +30,7 @@ export function useWorkspaceRestoration({
   const { setText, pickedMentions } = composer,
     { savedDraft, savedMentions } = drafts,
     { restoreAttachments } = attachments;
-  const { setProjects, setWorkflowSelection, projectChatsRef, setProjectChats } = projects;
+  const { setProjects, setWorkflowProjectId, projectChatsRef, setProjectChats } = projects;
   useEffect(() => {
     setText(savedDraft(newDraftKey.current));
     pickedMentions.current = new Map(savedMentions(newDraftKey.current).map(mention => [mention.path, mention]));
@@ -43,7 +43,7 @@ export function useWorkspaceRestoration({
       pickedMentions.current = new Map(savedMentions(newDraftKey.current).map(mention => [mention.path, mention]));
       restoreAttachments(newDraftKey.current);
       setProjects(stored.projects);
-      setWorkflowSelection(stored.selectedId);
+      setWorkflowProjectId(stored.selectedId);
       const memberships = readProjectChats();
       projectChatsRef.current = memberships;
       setProjectChats(memberships);

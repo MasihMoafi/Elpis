@@ -248,6 +248,19 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
         await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
       }
     }
+    await page.evaluate(() => {
+      const desktop = window.elpisDesktop!;
+      desktop.chooseFolder = async () => '/tmp/New orchard';
+      desktop.storage!.saveItem = (key, value) => new Promise(resolve => {
+        Object.assign(window, { saveFolder: () => { localStorage.setItem(key, value); resolve(); } });
+      });
+    });
+    await page.getByRole('button', { name: 'Add new project', exact: true }).click();
+    await page.getByRole('button', { name: 'Choose project', exact: true }).filter({ hasText: 'New orchard' }).waitFor();
+    await message.fill('Type while saving');
+    await page.evaluate(() => (window as typeof window & { saveFolder(): void }).saveFolder());
+    await sidebar.getByRole('button', { name: 'Start new chat in New orchard' }).waitFor();
+    assert.equal(await message.inputValue(), 'Type while saving');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
