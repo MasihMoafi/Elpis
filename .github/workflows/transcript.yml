@@ -1,0 +1,47 @@
+name: Transcript navigation
+on:
+  push:
+    branches: [check/chat-last-message]
+permissions:
+  contents: read
+jobs:
+  transcript:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+          cache: npm
+          cache-dependency-path: apps/elpis-desktop/package-lock.json
+      - name: Install the locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: apps/elpis-desktop/.next/cache
+          key: next-${{ hashFiles('apps/elpis-desktop/package-lock.json') }}-${{ github.sha }}
+          restore-keys: next-${{ hashFiles('apps/elpis-desktop/package-lock.json') }}-
+      - name: Build the renderer
+        run: |
+          node bridge/build-resources.mts
+          npm run -s build
+          printf '%s\n' "$GITHUB_SHA" > out/.commit
+      - name: Exercise transcript controls
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/pw/node_modules/playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          ELPIS_REVIEW_SHOTS: ${{ runner.temp }}/shots
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          node --test --test-concurrency=1 tests/{prompt-rail,scroll-to-bottom,chat-scroll-follow,chat-switch-rendering}.test.cts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: transcript
+          path: ${{ runner.temp }}/shots
+          retention-days: 1
