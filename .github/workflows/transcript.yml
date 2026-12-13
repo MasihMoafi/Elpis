@@ -14,6 +14,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: ddc16e1d9964ec356fad9121ee7d7a233b172ff4
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
@@ -30,7 +31,7 @@ jobs:
         run: |
           node bridge/build-resources.mts
           npm run -s build
-          printf '%s\n' "$GITHUB_SHA" > out/.commit
+          printf '%s\n' "$(git rev-parse HEAD)" > out/.commit
       - name: Exercise transcript controls
         env:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/pw/node_modules/playwright-core
@@ -38,7 +39,7 @@ jobs:
           ELPIS_REVIEW_SHOTS: ${{ runner.temp }}/shots
         run: |
           npm install --prefix "$RUNNER_TEMP/pw" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
-          node --test --test-concurrency=1 tests/{prompt-rail,scroll-to-bottom,chat-scroll-follow,chat-switch-rendering}.test.cts
+          node --test --test-concurrency=1 tests/{prompt-rail,scroll-to-bottom,chat-scroll-follow,chat-switch-rendering,history-paging}.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
