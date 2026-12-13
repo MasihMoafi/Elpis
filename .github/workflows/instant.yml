@@ -35,7 +35,7 @@ jobs:
       - run: node node_modules/electron/install.js
       - name: Installed renderer
         if: github.event.head_commit.message == 'Check the old behavior'
-        run: node --test --test-concurrency=1 --test-name-pattern='New chat leaves|a refused archive|a refused delete|projects: explicit|the light on' tests/desktop-small-fixes.test.cts tests/project-membership.test.cts tests/brand-style-scope.test.cts
+        run: node --test --test-concurrency=1 --test-name-pattern='New chat leaves|a refused archive|a refused delete|projects.*explicit|the light on' tests/desktop-small-fixes.test.cts tests/project-membership.test.cts tests/brand-style-scope.test.cts
       - name: Candidate
         if: github.event.head_commit.message != 'Check the old behavior'
         run: npm run -s build
