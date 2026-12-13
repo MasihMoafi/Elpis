@@ -395,3 +395,18 @@ test("a painting without a note is still drawn once; a broken or oversized block
   scene = (await f.store.read()).scene;
   assert.equal(scene.elements.filter(e => e.id.startsWith("love-paint-turn-3-")).length, 60, "at most 60 shapes");
 });
+
+test("pinned images start a conversation and follow-ups steer it while board sends stay guarded", async t => {
+  const f = await fixture(t);
+  const image = { id: "shot", name: "shot.png", type: "image", mimeType: "image/png", dataUrl: "data:image/png;base64," + PNG };
+  const calls: unknown[] = [];
+  Object.assign(f.client, { steer: async (...args: unknown[]) => { calls.push(args); return { turnId: "turn-1" }; } });
+  await f.talk.send({ pinned: true, text: "", attachments: [image] });
+  assert.ok(f.sent[0]!.attachments.some(part => part.dataUrl === image.dataUrl));
+  await assert.rejects(f.talk.send({ text: "board" }), /already replying/);
+  await f.talk.send({ pinned: true, text: "Change direction", attachments: [image] });
+  assert.deepEqual(calls, [["chat", { expectedTurnId: "turn-1", text: "Change direction", attachments: [image] }]]);
+  assert.equal(f.sent.length, 1);
+  await assert.rejects(f.talk.send({ pinned: true, text: "bad", attachments: [{ ...image, dataUrl: "file:///bad" }] }));
+  assert.equal(calls.length, 1);
+});
