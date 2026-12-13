@@ -22,6 +22,7 @@ configure_rag() (
   export PATH="$HOME/.local/bin:$PATH"
   rag=$(type -P rag || true)
   if [[ -z $rag ]]; then
+    echo "Installing RAG for local document search in your account."
     uv=$(type -P uv || true)
     if [[ -z $uv ]]; then
       tmp=$(mktemp -d)
@@ -36,6 +37,7 @@ configure_rag() (
   fi
   "$rag" mcp --help >/dev/null
   "$cli" mcp add rag -- "$rag" mcp
+  echo "RAG is on. Local search needs no key. Turn it off below the message box."
 )
 if [[ ${1:-} == --configure-rag ]]; then
   configure_rag "${2:?Missing Elpis executable}"
