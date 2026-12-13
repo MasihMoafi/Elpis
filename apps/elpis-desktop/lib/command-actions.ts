@@ -30,6 +30,7 @@ type Inputs = {
   turnEfforts: string[];
   turnEffort: string;
   turnModel: string;
+  knownModel: Model | undefined;
   models: Model[];
   providerSettings: ProviderSettings | null;
   newChoice: ReturnType<typeof modelSelection>["newChoice"];
@@ -42,7 +43,7 @@ type Inputs = {
   connected: boolean;
   desktop: boolean;
   setSlashNotice: Setter<string>;
-  setEffort: Setter<string>;
+  setEffort: (effort: string) => void;
   setPanel: Setter<ComposerPanel>;
   setError: Setter<string>;
   setBusy: Setter<boolean>;
@@ -59,6 +60,7 @@ export function createCommandActions({
   turnEfforts,
   turnEffort,
   turnModel,
+  knownModel,
   models,
   providerSettings,
   newChoice,
@@ -98,9 +100,7 @@ export function createCommandActions({
     else setEffort(match);
   };
   const stepEffort = (by: -1 | 1) => {
-    const configured = turnModel || providerSettings?.main.model;
-    const model = models.find(item => item.model === configured || item.id === configured);
-    const current = turnEffort || model?.defaultReasoningEffort || "medium";
+    const current = turnEffort || knownModel?.defaultReasoningEffort || "medium";
     const index = Math.max(0, turnEfforts.indexOf(current));
     chooseEffort(turnEfforts[Math.max(0, Math.min(turnEfforts.length - 1, index + by))]);
   };

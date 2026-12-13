@@ -41,12 +41,7 @@ type Props = {
   settingsSnapshot: ProviderSettings | null;
   providerSettings: ProviderSettings | null;
   preferences: ReturnType<typeof useAppPreferences>;
-  model: string;
-  choiceId: string;
-  setModel: React.Dispatch<React.SetStateAction<string>>;
-  catalogState: ReturnType<typeof useConversationOptions>["catalogState"];
-  setChoiceId: React.Dispatch<React.SetStateAction<string>>;
-  setEffort: React.Dispatch<React.SetStateAction<string>>;
+  options: ReturnType<typeof useConversationOptions>;
   newDraftKey: React.RefObject<string>;
   permissionMode: PermissionMode;
   planMode: boolean;
@@ -82,12 +77,7 @@ export function ComposerControls({
   settingsSnapshot,
   providerSettings,
   preferences,
-  model,
-  choiceId,
-  setModel,
-  catalogState,
-  setChoiceId,
-  setEffort,
+  options,
   newDraftKey,
   permissionMode,
   planMode,
@@ -165,11 +155,12 @@ export function ComposerControls({
       <div className="composer-right">
         {!selected?.motherAgent && <ContextUsage {...(selected ? { threadId: selected.id } : {})} />}
         <ModelPicker
-          catalogState={catalogState}
+          catalogState={options.catalogState}
+          returnFocus={composerRef}
           choices={modelChoices}
           models={models}
-          model={selected ? turnModel : model}
-          choiceId={selected ? selectedChoice?.id || "" : choiceId}
+          model={selected ? turnModel : options.model}
+          choiceId={selected ? selectedChoice?.id || "" : options.choiceId}
           {...(defaultModel !== undefined ? { defaultModel } : {})}
           disabled={!ready || busy || projectChanging}
           onConfigure={manageConnections}
@@ -179,17 +170,16 @@ export function ComposerControls({
               setOverride(selected.id, { model: choice.model });
               setFailedTurns(previous => without(previous, selected.id));
             } else {
-              setChoiceId(choice.choiceId);
-              setModel(choice.model);
-              setEffort("");
+              options.setChoice(choice);
             }
           }}
         />
         {turnEfforts.length > 0 && (
           <EffortPicker
             efforts={turnEfforts}
+            returnFocus={composerRef}
             value={turnEffort}
-            onChange={effort => (selected ? void saveEffort(selected.id, effort) : setEffort(effort))}
+            onChange={effort => (selected ? void saveEffort(selected.id, effort) : options.setEffort(effort))}
             disabled={!ready || !connected || busy}
           />
         )}

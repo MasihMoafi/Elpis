@@ -5,6 +5,7 @@ type Change = { target: { value: string }; currentTarget: { value: string } };
 type Props = Omit<React.ComponentProps<"select">, "onChange" | "value" | "defaultValue" | "multiple" | "size"> & {
   /** The trigger's size, as the shared select has them. */
   size?: "sm" | "default";
+  finalFocus?: React.ComponentProps<typeof SelectContent>["finalFocus"];
   value?: string | number;
   defaultValue?: string | number;
   onChange?: (event: Change) => void;
@@ -47,6 +48,7 @@ export function OptionSelect({
   children,
   value,
   defaultValue = "",
+  finalFocus,
   onChange,
   className,
   disabled,
@@ -97,7 +99,7 @@ export function OptionSelect({
       >
         <SelectValue placeholder={label}>{label}</SelectValue>
       </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false} className="elpis-select-content">
+      <SelectContent finalFocus={finalFocus} alignItemWithTrigger={false} className="elpis-select-content">
         {items.map(item => (
           <SelectItem key={item.value} value={item.value} disabled={item.disabled} data-value={item.value}>
             {item.hint ? (
