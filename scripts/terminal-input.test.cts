@@ -57,6 +57,9 @@ let savedPermissions: ThreadRow[] | undefined, releaseTool: string | undefined;
 let appServer: ChildProcessByStdio<null, Readable, Readable> | undefined, appServerExit: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | undefined, appServerError: Error | undefined;
 let recallProxy: SocketServer | undefined, delayedRecallReply: RecallReply | undefined, releaseRecallReply: (() => void) | undefined;
 let proxiedSubmissions = 0;
+let testingSelection = false;
+let defaultWrites = 0;
+let catalogReads = 0;
 let appServerLog = '';
 const tmux = (...args: string[]) => execFileSync('tmux', ['-S', socket, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const capture = (target = 'test') => tmux('capture-pane', '-p', '-t', target);
@@ -204,8 +207,10 @@ async function stopAppServer() {
     provider.server.removeAllListeners('request');
     provider.server.on('request', (req, res) => {
       if (req.url !== '/v1/models') return serve(req, res);
+      catalogReads++;
       const data = Array.from({ length: 500 }, (_, n) => ({
         id: 'vendor/option-' + n, name: 'Router choice ' + n, supported_parameters: ['tools', 'reasoning'],
+        supported_reasoning_efforts: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
       }));
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ data }));
@@ -258,7 +263,8 @@ async function stopAppServer() {
           if (providerCase) console.log('Submission', message.method, proxiedSubmissions);
         }
         if (providerCase && message.method === 'thread/fork') recallIds.add(message.id);
-        if (effortCase && message.method === (effortCase === 'menu' || effortCase === 'inline'
+        if (testingSelection && message.method === 'config/batchWrite') defaultWrites++;
+        if (testingSelection && effortCase && message.method === (effortCase === 'default'
           ? 'config/batchWrite' : 'thread/settings/update')) {
           recallIds.add(message.id);
         }
@@ -335,6 +341,7 @@ async function stopAppServer() {
       pass('Markdown and plain text open, HTML goes to a browser, binary and outside files stay closed');
       return;
     }
+    testingSelection = true;
     if (providerCase) {
       provider.actions.push(message('ROUTER_ORIGINAL'));
       type('First message'); await pause(250); key('Enter');
@@ -365,26 +372,29 @@ async function stopAppServer() {
       if (providerCase === 'reject') {
         await screenWhen(s => s.includes('Could not switch') && s.includes('draft during provider change'), 'switch-rejected');
       } else {
-        await screenWhen(s => s.includes('Now on Router fixture') || s.includes('Select Reasoning Level'), 'switch-complete');
-        if (capture().includes('Select Reasoning Level')) key('Escape');
+        const levels = await screenWhen(s => s.includes('Select Reasoning Level'), 'switch-complete');
+        assert(levels.includes('Minimal') && levels.includes('Extra high') && levels.includes('Max'), levels);
+        await frame('router-efforts');
+        click(levels, 'Extra high');
         await screenWhen(s => s.includes('draft during provider change'), 'carried-draft');
       }
       await frame('switch-result');
-      const selected = providerCase === 'reject' ? 'fixture' : 'routerfixture';
-      await screenWhen(() => fs.readFileSync(path.join(home, 'config.toml'), 'utf8').match(/^model_provider\s*=\s*"([^"]+)"/m)?.[1] === selected, 'provider-default');
+      assert.equal(defaultWrites, 0);
+      assert.equal(fs.readFileSync(path.join(home, 'config.toml'), 'utf8').match(/^model_provider\s*=\s*"([^"]+)"/m)?.[1], 'fixture');
+      console.log({ catalogReads, defaultWrites });
       assert.equal(proxiedSubmissions, beforeSwitch);
       assert.equal(provider.requests.length, 1);
       pass('500-model gateway catalog and delayed provider switch: ' + providerCase);
       return;
     }
-    const saved = effortCase === 'menu' || effortCase === 'inline';
+    const saved = effortCase === 'default';
     const draft = 'typing during save';
-    if (effortCase === 'menu' || effortCase === 'session') {
+    if (effortCase === 'menu' || effortCase === 'session' || saved) {
       type('/effort'); await pause(250); key('Enter');
       const screen = await screenWhen(s => s.includes('Select Reasoning Level') && s.includes('High'), 'choose-effort');
       await frame('effort-menu');
-      if (effortCase === 'session') {
-        key('Down'); key('s');
+      if (effortCase === 'session' || saved) {
+        key('Down'); key(saved ? 'd' : 's');
       } else {
         click(screen, 'High');
       }
@@ -418,6 +428,7 @@ async function stopAppServer() {
       assert.equal(defaultModel, 'gpt-6.3-astra');
     }
     assert.equal(config.match(/model_reasoning_effort\s*=\s*"([^"]+)"/)?.[1], saved ? 'high' : 'medium');
+    assert.equal(defaultWrites, saved ? 1 : 0);
     assert(responsive);
     if (process.argv.includes('--resume-astra')) {
       const row = threadSettings().find(r => r.model === 'gpt-6.2-astra');
