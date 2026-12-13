@@ -14,8 +14,10 @@ test('scheduling puts timing and actions in sight, explains missing days and ret
     const edge = page.getByRole('separator', { name: 'Resize sidebar', exact: true });
     for (let i = 0; i < 4; i++) await edge.press('ArrowRight');
     assert.ok(Number(await edge.getAttribute('aria-valuenow')) >= 320, 'wide sidebar');
-    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
-    await page.getByRole('radio', { name: 'Scheduled', exact: true }).click();
+    await page.locator('.nav-list').getByRole('button', { name: 'Schedule', exact: true }).click();
+    assert.equal(await page.getByRole('radio', { name: 'Scheduled', exact: true }).getAttribute('aria-checked'), 'true');
+    await page.getByText('No automations yet', { exact: true }).waitFor();
+    await require('./controls.cts').captureReview(page, 'schedule-shortcut');
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     const newTask = button('New automation'), create = button('Create');
     await newTask.click();

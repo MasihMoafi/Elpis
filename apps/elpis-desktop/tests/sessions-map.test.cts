@@ -153,3 +153,45 @@ test('a recorded exchange between two independent chats opens from its directed 
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('map dialogue follows the clicked wire, pages through replies and returns focus', async () => {
+  const { captureReview } = require('./controls.cts');
+  const sent = { from: 'chat-a', to: 'chat-b', at: 1797174004910, text: 'Send the final proof.', item: 'one', turn: 't1', source: 'sendInput' };
+  const reply = { ...sent, from: 'chat-b', to: 'chat-a', at: sent.at + 500, text: 'تأیید شد. Release 42', item: 'two' };
+  const f = await fixture({ width: 1100, height: 750, colorScheme: 'dark', storage: { 'elpis-workflows-view-v1': 'map' }, routes: {
+    '/api/sessions-map': () => graph,
+    '/api/workflows/workspace': () => ({ cwd: '/tmp/parity-fixture' }),
+    '/api/workflows/messages': () => ({ messages: [reply, sent], before: null }),
+  } });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    const map = page.getByRole('region', { name: 'Sessions map' });
+    const panel = map.getByRole('region', { name: 'Message exchange' });
+    const wire = map.locator('.react-flow__edge[aria-label="Messages from chat-a to chat-b"]');
+    await wire.waitFor({ state: 'attached' });
+    await captureReview(page, 'before-open');
+    const line = wire.locator('.react-flow__edge-interaction');
+    const point = await line.evaluate((el: SVGPathElement) => {
+      const p = el.getPointAtLength(el.getTotalLength() * 0.1).matrixTransform(el.getScreenCTM()!);
+      return { x: p.x, y: p.y };
+    });
+    await page.mouse.click(point.x, point.y);
+    await panel.getByText(sent.text, { exact: true }).waitFor();
+    assert.equal(await panel.getByText(reply.text).count(), 0, 'start on the selected direction');
+    await captureReview(page, 'dialogue');
+    await panel.getByRole('button', { name: 'Newer message' }).click();
+    await panel.getByText(reply.text, { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'detached' });
+    const relation = map.locator('.react-flow__edge[data-id="thread:chat-c:thread:agent"]');
+    await relation.press('Enter');
+    await panel.getByText(/No recorded message/).waitFor();
+    assert.equal(await panel.getByText(sent.text).count(), 0);
+    await page.setViewportSize({ width: 800, height: 600 });
+    await captureReview(page, 'relationship');
+    await page.keyboard.press('Escape');
+    assert.ok(await relation.evaluate((el: Element) => el === document.activeElement));
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
