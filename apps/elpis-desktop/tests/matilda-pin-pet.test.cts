@@ -111,3 +111,41 @@ test('small chat dictates into the draft and remembers whether to speak new repl
   await f.page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
   assert.equal(await f.page.getByRole('button', { name: "Speak Matilda's replies" }).getAttribute('aria-pressed'), 'false');
 });
+
+test('pinned chat accepts text and images during a reply', async (t: import('node:test').TestContext) => {
+  const f = await fixture({ routes: {
+    '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', favorite: null, music: null, reason: '' }),
+    '/api/love-spot/talk': () => ({ busy: true, entries: [] }),
+  } });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const page = f.page;
+  page.setDefaultTimeout(6000);
+  await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+  await mini.getByText('Matilda is replying…').waitFor();
+  const field = mini.getByRole('textbox');
+  const send = mini.getByRole('button', { name: 'Send to Matilda' });
+  const post = () => page.waitForRequest((req: import('playwright-core').Request) =>
+    req.url().endsWith('/api/love-spot/talk') && req.method() === 'POST');
+  await field.fill('Change direction');
+  assert.equal(await send.isEnabled(), true);
+  const first = post();
+  await field.press('Enter');
+  assert.equal((await first).postDataJSON().text, 'Change direction');
+  await field.evaluate((element: HTMLElement) => {
+    const transfer = new DataTransfer();
+    const canvas = document.createElement('canvas');
+    const data = atob(canvas.toDataURL().split(',')[1]!);
+    transfer.items.add(new File([Uint8Array.from(data, c => c.charCodeAt(0))], 'paste.png', { type: 'image/png' }));
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
+  });
+  await mini.getByRole('img', { name: 'paste.png' }).waitFor();
+  const second = post();
+  await send.click();
+  const body = (await second).postDataJSON();
+  assert.equal(body.text, '');
+  assert.match(body.attachments[0].dataUrl, /^data:image\/png;base64,/);
+  await mini.getByRole('img', { name: 'paste.png' }).waitFor({ state: 'detached' });
+  assert.equal(await send.isDisabled(), true);
+});
