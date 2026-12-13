@@ -12,7 +12,7 @@ import { z } from "zod";
 
 type Connection = ReturnType<typeof connectAppServer>;
 type Model = { id: string; description?: string; displayName?: string; supportedReasoningEfforts?: { reasoningEffort: string }[] };
-type Notification = { threadId?: string; delta?: string; turn?: { id?: string; status?: string; error?: unknown }; item?: { type?: string; command?: string } };
+type Notification = { threadId?: string; delta?: string; turn?: { id?: string; status?: string; error?: unknown }; item?: { type?: string; command?: string; text?: string } };
 type Run = { label: string; conn: Connection; status?: string; text?: string; commands?: (string | undefined)[]; error?: unknown; turnId?: string | null; done?: Promise<void>; parentThreadId?: string; recovered?: boolean };
 type ActiveRun = Run & { status: string; text: string; commands: (string | undefined)[]; turnId: string | null; done: Promise<void> };
 type ReportRun = Pick<ActiveRun, 'label' | 'status' | 'text' | 'commands'> & { error?: unknown };
@@ -117,7 +117,11 @@ function startTurn(threadId: string, task: string) {
       const params = m.params as Notification | undefined;
       if (params?.threadId !== threadId) return;
       if (m.method === "turn/started") run.turnId = params.turn?.id ?? run.turnId;
-      if (m.method === "item/agentMessage/delta") run.text += params.delta;
+      if (m.method === "item/agentMessage/delta") run.text += params.delta ?? "";
+      // A provider can deliver a final answer with no deltas. A completed message
+      // replaces its streamed preview so the answer is never counted twice.
+      if (m.method === "item/completed" && params.item?.type === "agentMessage" && params.item.text) run.text = params.item.text;
+      if (m.method === "turn/completed" && run.turnId && params.turn?.id && params.turn.id !== run.turnId) return;
       if (m.method === "item/completed" && params.item?.type === "commandExecution") run.commands.push(params.item.command);
       if (m.method === "turn/completed") finish(params.turn?.status ?? "completed", params.turn?.error);
     };
@@ -210,6 +214,7 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
       // A Claude chat's server is started for that chat; an engine chat's names its thread in each call (A37).
       const parent = PARENT ?? extra?._meta?.threadId ?? null;
       let threadId = thread_id;
+      let opened: Run | undefined;
       if (threadId) {
         if (runs.get(threadId)?.status === "running") {
           return { content: [{ type: "text", text: `Thread ${threadId} is still working; use delegate_steer or delegate_stop.` }], isError: true };
@@ -232,7 +237,7 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
             conn.close();
             return { content: [{ type: "text", text: `Could not reopen thread ${threadId}: ${(e as Error).message ?? JSON.stringify(e)}` }], isError: true };
           }
-          runs.set(threadId, { label: "resumed agent", conn });
+          opened = { label: "resumed agent", conn };
         }
         log(`delegate follow-up thread=${threadId}`);
       } else {
@@ -264,11 +269,15 @@ if (process.env.ELPIS_AGENT_TOOLS !== "0") {
         const firstLine = task.trim().split("\n")[0] as string;
         const title = firstLine.length <= 80 ? firstLine : `${firstLine.slice(0, 80).replace(/\s+\S*$/, "")}…`;
         await conn.call("thread/name/set", { threadId, name: title }).catch(() => {});
-        runs.set(threadId, { label, conn });
+        opened = { label, conn };
       }
       // Opening or recovering a helper may have taken long enough for the setting to change.
       const changed = await delegationBlock();
-      if (changed) return changed;
+      if (changed || runs.get(threadId)?.status === "running") {
+        opened?.conn.close();
+        return changed ?? { content: [{ type: "text", text: `Thread ${threadId} is already working.` }], isError: true };
+      }
+      if (opened) runs.set(threadId, opened);
       startTurn(threadId, task);
       if (wait) await (runs.get(threadId) as ActiveRun).done;
       const run = runs.get(threadId) as ActiveRun;
