@@ -291,16 +291,30 @@ test('clicking the displayed newest prompt or My last message lands on that user
       const y = prompt.getBoundingClientRect().top - root.getBoundingClientRect().top;
       return y >= -2 && y < 85 && root.scrollHeight - root.scrollTop - root.clientHeight > 200;
     }, { timeout: 3500 });
+    const mine = f.page.getByRole('button', { name: 'My last message', exact: true });
+    const down = f.page.getByRole('button', { name: 'Scroll to bottom', exact: true });
+    const shot = async (name: string) => {
+      if (process.env.ELPIS_REVIEW_SHOTS) await f.page.screenshot({ path: `${process.env.ELPIS_REVIEW_SHOTS}/${name}.png` });
+    };
+    await mine.waitFor({ timeout: 3500 });
+    assert.equal(await down.count(), 0);
+    await shot('long-reply');
     await goUp();
+    await down.waitFor();
+    assert.equal(await mine.count(), 0, 'only the down arrow when the prompt is below the viewport');
+    await shot('older-turns');
     await marksOf(f.page).last().hover();
     await f.page.locator('.prompt-preview-title').click();
     await atPrompt();
     await f.page.setViewportSize({ width: 760, height: 700 });
-    await goUp();
-    await f.page.getByRole('button', { name: 'My last message', exact: true }).click();
+    await mine.waitFor({ state: 'detached' });
+    await down.click();
+    await mine.click();
     await atPrompt();
-    await f.page.getByRole('button', { name: 'Scroll to bottom', exact: true }).click();
-    await f.page.getByRole('button', { name: 'My last message', exact: true }).waitFor({ state: 'detached' });
+    await mine.waitFor({ state: 'detached' });
+    await shot('visible-prompt');
+    await down.click();
+    await mine.waitFor();
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
