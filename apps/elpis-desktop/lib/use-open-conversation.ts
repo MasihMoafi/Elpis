@@ -42,8 +42,6 @@ export function useOpenConversation({
     stickToBottom,
     followingBottom,
     restoreScroll,
-    scrollPositions,
-    pendingPosition,
     setLoading,
     setEntries,
     setDisplayedThreadId,
@@ -103,7 +101,6 @@ export function useOpenConversation({
       setText(savedDraft(thread.id));
       pickedMentions.current = new Map(savedMentions(thread.id).map(mention => [mention.path, mention]));
       const switching = selectedRef.current?.id !== thread.id;
-      // The place was recorded as he scrolled (workspace-transcript.tsx); measured now it is already the next chat's.
       const id = ++request.current;
       followingBottom.current = false;
       restoreScroll.current = null;
@@ -114,9 +111,7 @@ export function useOpenConversation({
       let hasShown = !!shown;
       // Remember which cached items came from the live stream across subsequent reopenings.
       for (const key of shown?.liveKeys ?? []) liveVersions.current.set(key, 0);
-      const position = switching ? scrollPositions.current.get(thread.id) : undefined;
-      pendingPosition.current = position ? { id: thread.id, ...position } : null;
-      if (switching) stickToBottom.current = position?.atBottom ?? true;
+      if (switching) stickToBottom.current = true;
       select(thread);
       setView("chat");
       setSidebar(false);
@@ -149,10 +144,6 @@ export function useOpenConversation({
         if (!Array.isArray(result.data)) throw unreadable("conversations");
         if (!result.thread || result.thread.id !== thread.id) throw unreadable("conversation");
         if (request.current !== id) return;
-        if (switching && result.thread.motherAgent) {
-          pendingPosition.current = null;
-          stickToBottom.current = true;
-        }
         select(remember(result.thread));
         const recovered = result.thread.desktopAccess?.mode === "unavailable";
         if (recovered) liveVersions.current.clear();

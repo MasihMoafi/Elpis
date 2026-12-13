@@ -2,7 +2,6 @@ import { announceScrollIntent } from "@/lib/scroll-intent";
 import { useCallback } from "react";
 import type React from "react";
 import { useChatPageKeys } from "@/lib/use-chat-page-keys";
-import { ArrowDown } from "lucide-react";
 import { ApprovalCard } from "@/components/approval-card";
 import { BrandWordmark } from "@/components/brand-wordmark";
 import type { PermissionMode } from "@/components/composer-controls";
@@ -111,9 +110,6 @@ export function WorkspaceTranscript({
     scroll,
     stickToBottom,
     followingBottom,
-    awayFromBottom,
-    setAwayFromBottom,
-    saveScroll,
   } = session;
   const { ready, connected, stoppedTurns, failedTurns, approvals } = runtime;
   const { itemCursor, heldCount, historyGaps } = history;
@@ -179,9 +175,6 @@ export function WorkspaceTranscript({
           // (specs/chat-scrolling.md C2; 10 Nov: 40px up was yanked 635px down). The button shows a third of a screen away (C4).
           const gap = element.scrollHeight - element.scrollTop - element.clientHeight;
           stickToBottom.current = followingBottom.current || gap <= 2;
-          setAwayFromBottom(gap > element.clientHeight / 3);
-          // Only while it shows that chat: the swap to another chat scrolls too, and must not overwrite its place (C5).
-          if (element.dataset.thread === (selected?.id ?? "")) saveScroll();
         }}
       >
         <div className="chat-content">
@@ -318,7 +311,12 @@ export function WorkspaceTranscript({
           scroller={scroll}
           threadId={selected?.id ?? null}
           entries={shownEntries}
-          showLatest={awayFromBottom && selected?.id === displayedThreadId && !loading}
+          onBottom={selected?.id === displayedThreadId && !loading ? () => {
+            announceScrollIntent();
+            followingBottom.current = true;
+            stickToBottom.current = true;
+            scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: "smooth" });
+          } : undefined}
           shownOnly={!!selected?.motherAgent}
           onLoadEarlier={older}
           onNavigate={() => {
@@ -327,22 +325,6 @@ export function WorkspaceTranscript({
             announceScrollIntent();
           }}
         />
-        {awayFromBottom && (
-          <Button
-            variant="outline"
-            size="icon-lg"
-            className="scroll-to-bottom"
-            aria-label="Scroll to bottom"
-            title="Scroll to bottom"
-            onClick={() => {
-              followingBottom.current = true;
-              stickToBottom.current = true;
-              scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: "smooth" });
-            }}
-          >
-            <ArrowDown size={16} />
-          </Button>
-        )}
       </div>
       {awaitingTeam && (
         <p role="status" className="chat-loading chat-team-loading text-muted-foreground">
