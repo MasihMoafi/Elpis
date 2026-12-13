@@ -261,6 +261,7 @@ async function stopAppServer() {
   if (historyTrial) {
     tmux('resize-window', '-t', 'test', '-x', '120', '-y', '42');
     let pane = Number(tmux('display-message', '-p', '-t', 'test', '#{pane_pid}').trim());
+    const {runtimeDir,startToken}=await import('../tools/elpis-claude/shared-runtime.mts');
     function measure(label: string) {
       const byPid = (pid: number) => {
         const data = fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
@@ -275,8 +276,20 @@ async function stopAppServer() {
         const children = fs.readFileSync(`/proc/${pid}/task/${pid}/children`,'utf8').trim();
         if(children)queue.push(...children.split(/\s+/).map(Number));
       }
-      assert(client && appServer?.pid);
-      console.log(JSON.stringify({footprint:label,twoArenas:trialArenas,clientPrivateMiB:byPid(client),enginePrivateMiB:byPid(appServer.pid),clientThreads:fs.readdirSync(`/proc/${client}/task`).length}));
+      assert(client);
+      const state=JSON.parse(fs.readFileSync(runtimeDir(home).state,'utf8'));
+      assert.equal(startToken(state.pid),state.token);
+      const tree=[Number(state.pid)]; const live:number[]=[];
+      for(const pid of tree) {
+        try {
+          const kids=fs.readFileSync(`/proc/${pid}/task/${pid}/children`,'utf8').trim();
+          if(kids)tree.push(...kids.split(/\s+/).map(Number));
+          live.push(pid);
+        } catch { /* transient children can exit */ }
+      }
+      const engine=live.find(pid=>{ try{return fs.realpathSync(`/proc/${pid}/exe`)===fs.realpathSync(binary);} catch {return false;}});
+      assert(engine);
+      console.log(JSON.stringify({footprint:label,twoArenas:trialArenas,clientPrivateMiB:byPid(client),enginePrivateMiB:byPid(engine),bridgePrivateMiB:byPid(state.pid)}));
     }
     await pause(500); measure('blank');
     if (toolHistory) {

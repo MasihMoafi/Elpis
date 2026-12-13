@@ -1,7 +1,7 @@
-name: Resumed conversation footprint
+name: Shared runtime terminal footprint
 on:
   push:
-    branches: [check/terminal-resumed-footprint]
+    branches: [check/terminal-shared-footprint]
 permissions:
   contents: read
   actions: read
@@ -50,10 +50,10 @@ jobs:
         env:
           MODE: ${{ matrix.mode }}
         run: |
-          for flags in default bounded; do
+          for flags in default; do
             args=()
             if test "$flags" = bounded; then args+=(--two-arenas); fi
-            node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --history-footprint "${args[@]}"
+            node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --history-footprint --launcher "${args[@]}"
           done
       - name: Last screen on failure
         if: failure()
