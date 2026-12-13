@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        renderer: ['49116619387']
+        renderer: ['49117422457']
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:

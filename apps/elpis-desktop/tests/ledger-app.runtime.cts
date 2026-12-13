@@ -139,6 +139,19 @@ async function main() {
         await checked('pstack', true);
         await ledger('Skills');
         await checked('pstack:setup-pstack', true);
+        const configFile = path.join(home, 'config.toml');
+        const installedConfig = await fs.readFile(configFile, 'utf8');
+        assert.ok(installedConfig.includes('[skills]'));
+        await fs.writeFile(configFile, installedConfig.replace(/^(config = .*SKILL.*)$/m, 'config = []'));
+        await page.reload(); await ledger('Plugins');
+        const enable = page.getByRole('button', { name: 'Enable skills', exact: true });
+        await enable.waitFor({ timeout: 8000 });
+        await shot('existing');
+        await enable.click();
+        await enable.waitFor({ state: 'hidden', timeout: 8000 });
+        await ledger('Skills');
+        await checked('pstack:setup-pstack', true);
+        await shot('recovered');
         assert.deepEqual(errors, []);
       } catch (error) {
         await shot('failure');
