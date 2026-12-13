@@ -209,6 +209,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
   const canSendFollowUp = !!selected && !!activeTurn && !continues;
   const mutationBusy = busy || previous.rewindState.rewindBusy;
   const sendBlocked =
+    projectState.projectChanging ||
     readOnlyRun ||
     (!text.trim() && !attachments.length) ||
     (mutationBusy && (!canSendFollowUp || shellMode)) ||

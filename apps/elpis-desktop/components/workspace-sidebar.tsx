@@ -15,7 +15,6 @@ import type { useAppPreferences } from "@/lib/preferences";
 import { shortcutHint, shortcutTitle } from "@/lib/shortcuts";
 import { SIDEBAR, type useAppearance } from "@/lib/use-appearance";
 import type { useLoveActivity } from "@/lib/use-love-activity";
-import type { useProjectState } from "@/lib/use-project-state";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useSidebarSearch } from "@/lib/use-sidebar-search";
 import type { useSidebarKeys } from "@/lib/use-workspace-navigation";
@@ -29,7 +28,6 @@ type Props = {
   appearance: ReturnType<typeof useAppearance>;
   pages: ReturnType<typeof useWorkspacePagesState>;
   preferences: ReturnType<typeof useAppPreferences>;
-  projectState: ReturnType<typeof useProjectState>;
   runtime: ReturnType<typeof useRuntimeState>;
   loveActivity: ReturnType<typeof useLoveActivity>;
   search: ReturnType<typeof useSidebarSearch>;
@@ -51,7 +49,6 @@ export function WorkspaceSidebar({
   appearance,
   pages,
   preferences,
-  projectState,
   runtime,
   loveActivity,
   search,
@@ -68,7 +65,6 @@ export function WorkspaceSidebar({
 }: Props) {
   const { dark, setTheme, sidebarWidth, resizeSidebar } = appearance;
   const { view } = pages;
-  const { projectChanging } = projectState;
   const { accountRefresh, connected } = runtime;
   return (
     <aside className={`sidebar${sidebar ? " open" : ""}`} aria-label="Workspace navigation" onKeyDown={sidebarKeys}>
@@ -102,7 +98,6 @@ export function WorkspaceSidebar({
           aria-label="New chat"
           data-shortcut={shortcutHint("new-chat", preferences)}
           aria-current={view === "chat" && !selected ? "page" : undefined}
-          disabled={projectChanging}
           onClick={newChat}
         >
           <NewChatIcon size={16} />

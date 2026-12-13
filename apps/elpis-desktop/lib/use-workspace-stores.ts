@@ -13,7 +13,7 @@ export function useWorkspaceStores(onError: (message: string) => void) {
   const chatTabs = useChatTabs(onError);
   const models = useWorkspaceModels();
   const options = useConversationOptions(chatTabs.tabs);
-  const projectState = useProjectState();
+  const projectState = useProjectState(session.selected);
   const pages = useWorkspacePagesState();
   return { preferences, session, chatTabs, models, options, projectState, pages };
 }

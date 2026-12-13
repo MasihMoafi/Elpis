@@ -141,10 +141,27 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
 
     await row('alpha').locator('.thread-link').click();
     await page.getByRole('heading', { name: 'This conversation has no messages yet.', exact: true }).waitFor();
+    // Hold the desktop folder check across a paint. Typing is safe, sending is not.
+    await page.evaluate(() => {
+      window.elpisDesktop!.resolveFolder = folder => new Promise(resolve => {
+        Object.assign(window, { finishFolder: () => resolve(folder) });
+      });
+    });
     await page.getByRole('button', { name: 'Start new chat in Second project', exact: true }).click();
     assert.match(await page.getByRole('button', { name: 'Choose project', exact: true }).innerText(), /Second project/);
     assert.equal(await page.getByRole('heading', { name: 'This conversation has no messages yet.', exact: true }).count(), 0, 'switching projects must clear the previous conversation');
 
+    const message = page.getByLabel('Message Elpis', { exact: true });
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message Elpis');
+    await page.keyboard.type('Early text');
+    assert.equal(await message.inputValue(), 'Early text');
+    assert.ok(await page.getByRole('button', { name: 'Send message', exact: true }).isDisabled());
+    await page.evaluate(() => {
+      delete window.elpisDesktop!.resolveFolder;
+      (window as Window & { finishFolder(): void }).finishFolder();
+    });
+    await page.getByRole('button', { name: 'Send message', exact: true, disabled: false }).waitFor();
+    assert.equal(await message.inputValue(), 'Early text');
     await page.getByRole('button', { name: 'Start new chat in First project', exact: true }).click();
     assert.match(await page.getByRole('button', { name: 'Choose project', exact: true }).innerText(), /First project/);
     await page.getByRole('button', { name: 'New chat tab', exact: true }).click();

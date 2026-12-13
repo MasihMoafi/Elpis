@@ -73,7 +73,9 @@ export function createProjectActions({
     setProjectChats,
     newProjectFor,
     setNewProjectFor,
-    setProjectChanging,
+    projectRequest,
+    setProjectCheck,
+    setWorkflowChanging,
     setWorkflowSelection,
     setProjectEdit,
   } = projectState;
@@ -178,17 +180,29 @@ export function createProjectActions({
       );
   }
   async function selectProject(next: Project | null) {
-    setProjectChanging(true);
-    try {
-      if (next && window.elpisDesktop?.resolveFolder) await window.elpisDesktop.resolveFolder(next.cwd);
-      await saveProjects(projects, next?.id ?? null);
-      setWorkflowSelection(next?.id ?? null);
-      if (viewRef.current === "canvas") return;
+    const workflow = viewRef.current === "canvas";
+    const revision = ++projectRequest.current;
+    setWorkflowChanging(workflow);
+    if (!workflow) {
       setProjectId(next?.id ?? null);
       setCwd(next?.cwd ?? "");
+      setProjectCheck(next ? { id: next.id } : null);
       openNewChat(next ? `new-${next.id}` : "new");
+    }
+    try {
+      if (next && window.elpisDesktop?.resolveFolder) await window.elpisDesktop.resolveFolder(next.cwd);
+      if (revision !== projectRequest.current) return;
+      await saveProjects(projects, next?.id ?? null);
+      if (revision !== projectRequest.current) return;
+      setWorkflowSelection(next?.id ?? null);
+      if (!workflow) setProjectCheck(null);
+    } catch (cause) {
+      if (revision !== projectRequest.current) return;
+      if (workflow) throw cause;
+      if (next) setProjectCheck({ id: next.id, error: `${errorText(cause)} Choose the project again to retry.` });
+      else setError(errorText(cause));
     } finally {
-      setProjectChanging(false);
+      if (revision === projectRequest.current) setWorkflowChanging(false);
     }
   }
   async function saveProject(next: Project) {

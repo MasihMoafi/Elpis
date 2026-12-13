@@ -162,7 +162,7 @@ export function ComposerForm({
         placeholder={composerPlaceholder}
         onChange={onComposerChange}
         onPaste={onComposerPaste}
-        disabled={projectChanging}
+        aria-busy={projectChanging}
         readOnly={!started}
         onKeyDown={onComposerKeyDown}
       />

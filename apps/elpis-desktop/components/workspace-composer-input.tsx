@@ -140,7 +140,7 @@ export function WorkspaceComposerInput({
           : selected
             ? "Ask for a follow-up"
             : "Ask Elpis to build, fix or explain something";
-  const composerNotice = [fileNotice, imageBlocked ? TEXT_ONLY_NOTICE : "", !shellMode ? missingChoiceNotice : ""]
+  const composerNotice = [projectState.projectError, fileNotice, imageBlocked ? TEXT_ONLY_NOTICE : "", !shellMode ? missingChoiceNotice : ""]
     .filter(Boolean)
     .join("\n");
   const { onComposerChange, onComposerPaste, onComposerKeyDown } = createComposerHandlers({

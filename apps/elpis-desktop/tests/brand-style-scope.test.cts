@@ -31,6 +31,12 @@ test('the light on the new-chat and sidebar wordmarks keeps moving after its fir
       const isDark = await page.locator('html').evaluate((element: Element) => element.classList.contains('dark'));
       if (isDark !== (theme === 'dark')) await page.getByRole('button', { name: `Use ${theme} theme` }).click();
       await page.locator(`.empty-mark [id$="-word-${theme}-title"]`).waitFor({ state: 'attached' });
+      const visible = await page.locator('.empty-mark :is(.ribbon, .letter)').evaluateAll((parts: Element[]) =>
+        parts.every(part => {
+          for (const animation of part.getAnimations()) animation.currentTime = 0;
+          return getComputedStyle(part).opacity === '1';
+        }));
+      assert.ok(visible, `${theme}: the complete name is visible on the first frame`);
       const frames = await sweep.evaluate(async (element: Element) => {
         const animation = element.getAnimations().find((item: Animation) => (item as CSSAnimation).animationName.endsWith('-sweep'));
         if (!animation) return null;
