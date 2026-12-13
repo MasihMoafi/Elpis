@@ -160,7 +160,7 @@ export function createMatildaCompanion({
       );
     }
   }
-  async function state(page: string, track?: MusicTrack) {
+  async function state(_page: string, track?: MusicTrack) {
     const saved = (await store.companion()) as CompanionSettings,
       pinned = saved.pinned.length > 0;
     let reason = "";

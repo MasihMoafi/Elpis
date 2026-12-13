@@ -140,4 +140,3 @@ export function ticketDetail(host: ViewHost, id: string) {
       })),
   };
 }
-export type TicketDetailView = NonNullable<ReturnType<typeof ticketDetail>>;

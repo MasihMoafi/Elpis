@@ -72,4 +72,8 @@ They translate messages, tool declarations, calls and results, auth headers, str
 
 ## 5. Manual smoke test
 
-On the remote Rust workflow, not the workstation: set the vendor key, run `cargo run -p codex-tui --bin elpis -- --provider <anthropic|google-gemini|claude>`, check that `/model` lists the vendor's models, then run a text turn and a function-tool turn.
+On a remote worker, follow the [terminal build instructions](../CONTRIBUTING.md#building-the-terminal-app).
+Use an approved test credential for the [selected provider](#2-keys-and-launch).
+From `codex-rs/`, start the built executable with `target/release/codex --provider anthropic`
+or substitute another provider identifier. Check the provider and model list in
+`/model`. Get approval before paid requests, then check a text reply and a tool call.

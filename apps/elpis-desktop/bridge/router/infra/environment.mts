@@ -181,26 +181,6 @@ export async function runAsWorker(
   );
 }
 
-/** Verifies that worker git invocations resolve the deployment's GitHub credential helper. */
-export async function verifyEnvironment(
-  deployment: Pick<Deployment, "github" | "stateDir">,
-  subprocess: SubprocessRuntime,
-  signal: AbortSignal,
-): Promise<void> {
-  const { github, stateDir } = deployment;
-  // `-z` separates fields with NUL and never quotes paths.
-  const helpers = (
-    await runAsWorker(
-      subprocess,
-      ["git", "config", "-z", "--show-origin", "--get-all", "credential.https://github.com.helper"],
-      stateDir,
-      AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
-    ).catch(() => "")
-  ).split("\0");
-  if (helpers.join("\0") !== [`file:${workerGitConfig(stateDir)}`, credentialHelper(github.cli), ""].join("\0"))
-    throw new SetupError("gitTooOld");
-}
-
 /**
  * Verifies that a ticket directory's local or worktree git config defines no custom `credential.*` or `http.*extraheader`
  * keys, which the agent's git would read from the repository's own config and act on.

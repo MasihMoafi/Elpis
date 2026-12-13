@@ -6,13 +6,6 @@
 /** A chat worktree's folder: [parent of the repository, repository name, worktree name, the chat's sub-folder]. */
 export const CHAT_WORKTREE = /^(.+)\/([^/]+)-elpis\/chats\/(chat-[0-9a-f]{6})(?:\/(.*))?$/;
 
-/** The folder a chat belongs to among the projects: a chat worktree's folder stands for the same folder in the main
- * checkout, so the chat is listed under the project it was started in. */
-export function projectFolderOf(cwd: string) {
-  const match = cwd.replace(/\/+$/, "").match(CHAT_WORKTREE);
-  return match ? `${match[1]}/${match[2]}${match[4] ? `/${match[4]}` : ""}` : cwd;
-}
-
 /** What archiving, deleting or unarchiving a chat did to its worktree. */
 export type WorktreeOutcome = { path: string; branch: string } & (
   { kept: true; changes: number } | { removed: true } | { restored: true }

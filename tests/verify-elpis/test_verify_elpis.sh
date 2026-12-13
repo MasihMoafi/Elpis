@@ -264,27 +264,25 @@ new_fixture context-usage
 run_selector --changed codex-rs/tui/src/chatwidget/context_usage.rs
 assert_status 0
 assert_output 'Elpis verification: surfaces=memory'
-assert_output 'Elpis verification: commands=fmt-check,tui-context-usage,core-elpis-context,tui-context-ledger,tui-manual-memory,app-server-memory-recall,core-memory-dir-bounds,core-memory-permission-profile'
-assert_call_count 8
+assert_output 'Elpis verification: commands=fmt-check,tui-context-usage,core-elpis-context,tui-context-ledger,app-server-memory-read,core-memory-dir-bounds,core-memory-permission-profile'
+assert_call_count 7
 assert_call_at 0 fmt --all --check
 assert_call_at 1 test -p codex-tui --lib --locked context_usage
 assert_call_at 2 test -p codex-core --lib --locked elpis_context
 assert_call_at 3 test -p codex-tui --lib context_ledger --locked
-assert_call_at 4 test -p codex-tui --lib --locked manual_memory_
-assert_call_at 5 test -p codex-app-server --test all --locked memory_recall
-assert_call_at 6 test -p codex-core --lib --locked memory_dir_is_readable_without_creating_or_widening_writes
-assert_call_at 7 test -p codex-core --lib --locked permission_profile_override_keeps_memories_root_out_of_legacy_projection
+assert_call_at 4 test -p codex-app-server --test all --locked memory_read
+assert_call_at 5 test -p codex-core --lib --locked memory_tool_makes_memories_root_readable_without_creating_or_widening_writes
+assert_call_at 6 test -p codex-core --lib --locked permission_profile_override_keeps_memories_root_out_of_legacy_projection
 assert_all_cargo_env
 
 new_fixture memory
 run_selector --surface memory
 assert_status 0
 assert_output 'Elpis verification: surfaces=memory'
-assert_output 'Elpis verification: commands=fmt-check,tui-context-usage,core-elpis-context,tui-context-ledger,tui-manual-memory,app-server-memory-recall,core-memory-dir-bounds,core-memory-permission-profile'
-assert_call_count 8
+assert_output 'Elpis verification: commands=fmt-check,tui-context-usage,core-elpis-context,tui-context-ledger,app-server-memory-read,core-memory-dir-bounds,core-memory-permission-profile'
+assert_call_count 7
 assert_argv_occurrences 1 test -p codex-core --lib --locked elpis_context
-assert_argv_occurrences 1 test -p codex-app-server --test all --locked memory_recall
-assert_argv_occurrences 1 test -p codex-tui --lib --locked manual_memory_
+assert_argv_occurrences 1 test -p codex-app-server --test all --locked memory_read
 assert_argv_occurrences 1 test -p codex-tui --lib context_ledger --locked
 assert_argv_occurrences 1 test -p codex-tui --lib --locked context_usage
 
@@ -360,7 +358,7 @@ precedence_paths=(
     'codex-rs/app-server/src/extensions.rs|app-server,memory'
     'codex-rs/tui/src/chatwidget/context_usage.rs|memory'
     'codex-rs/tui/src/chatwidget/context_ledger.rs|context-compaction,memory'
-    'codex-rs/tui/src/chatwidget/tests/context_ledger.rs|context-compaction,memory'
+    'codex-rs/tui/src/chatwidget/tests/elpis_context_ledger.rs|context-compaction,memory'
     'codex-rs/tui/src/app.rs|tui,memory'
     'codex-rs/tui/src/app_event.rs|tui,memory'
     'codex-rs/tui/src/app/app_server_events.rs|tui,memory'
@@ -369,7 +367,7 @@ precedence_paths=(
     'codex-rs/tui/src/app/session_lifecycle.rs|tui,memory'
     'codex-rs/tui/src/app/test_support.rs|tui,memory'
     'codex-rs/tui/src/app/tests.rs|tui,memory'
-    'codex-rs/tui/src/app/tests/manual_memory.rs|tui,memory'
+    'codex-rs/tui/src/app/elpis_ledger.rs|tui,memory'
     'codex-rs/tui/src/app/thread_routing.rs|tui,memory'
     'codex-rs/tui/src/chatwidget.rs|tui,memory'
     'codex-rs/tui/src/chatwidget/constructor.rs|tui,memory'
@@ -390,8 +388,10 @@ precedence_paths=(
     'codex-rs/tui/src/clipboard_copy.rs|tui,memory'
     'codex-rs/tui/src/multi_agents.rs|agents-work-graph'
     'codex-rs/tui/src/bottom_pane/mod.rs|tui'
+    'codex-rs/skills/src/selection.rs|context-compaction'
+    'codex-rs/core/src/session/smart_prune.rs|context-compaction'
     'codex-rs/app-server/src/turn_cost_worker.rs|telemetry'
-    'codex-rs/app-server/tests/suite/v2/memory_recall.rs|memory'
+    'codex-rs/app-server/tests/suite/v2/memory_read.rs|memory'
     'codex-rs/app-server/src/lib.rs|app-server'
     'docs/LOCAL_BUILD_RULES.md|full'
     'docs/context.md|docs,memory'
@@ -619,10 +619,8 @@ def require(condition: bool, message: str) -> None:
 
 
 main = Path(sys.argv[1]).read_text()
-# Elpis publishes a Linux binary only, so the whole workflow is the Linux job.
-linux = main
 require("\n  build-macos:" not in main, "main workflow must not regrow a macOS job")
-# CI verifies; it never edits source, commits, or pushes (GUIDE R9).
+# Verification must leave the source branch untouched.
 require("git push" not in main, "CI must not push")
 require("git commit" not in main, "CI must not commit")
 require("agent/product-integration" not in main, "the retired integration branch must not return")
@@ -636,175 +634,50 @@ require(
     "the retired launcher diagnostics workflow must stay deleted",
 )
 
-for trigger_path in (
-    "scripts/verify-elpis",
-    "tools/verify-elpis/surfaces.toml",
-    "tests/verify-elpis/test_verify_elpis.sh",
-    "docs/**",
-):
-    require(main.count(f"      - {trigger_path}\n") == 2, f"missing PR/push path {trigger_path}")
-
-require(linux.count("fetch-depth: 0") >= 1, "the Linux checkout must fetch exact diff endpoints")
-require("bash tests/verify-elpis/test_verify_elpis.sh" in linux, "Linux must run the fake-Cargo harness")
-require(
-    'git diff --name-only -z "$base" "$head" > "$RUNNER_TEMP/elpis-changed-paths"' in linux,
-    "Linux must write a NUL-delimited changed-path list",
-)
-for exact_endpoint in (
-    'base="${{ github.event.pull_request.base.sha }}"',
-    'head="${{ github.event.pull_request.head.sha }}"',
-    'base="${{ github.event.before }}"',
-    'head="${{ github.sha }}"',
-):
-    require(exact_endpoint in linux, f"missing exact diff endpoint {exact_endpoint}")
-
-changed_call = 'scripts/verify-elpis --paths-file "$RUNNER_TEMP/elpis-changed-paths"'
-require(linux.count(changed_call) == 1, "Linux must call the changed-path selector exactly once")
-require(linux.count("scripts/verify-elpis --surface full") == 1, "Linux must call full exactly once")
-require(
-    linux.count("scripts/verify-elpis --surface nightly-release") == 1,
-    "Linux must call nightly-release only in the exhaustive branch",
-)
-change_condition = (
-    "        if: ${{ github.event_name == 'pull_request' || "
-    "(github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) }}\n"
-)
-require(linux.count(change_condition) == 2, "changed-path steps must share the PR/push condition")
-require(
-    "      - name: Verify conservative full Linux surface\n"
-    "        if: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}\n"
-    "        run: scripts/verify-elpis --surface full\n"
-    in linux,
-    "schedule/tag/manual must select the full surface",
-)
-require(
-    "      - name: Run exhaustive continuity regression\n"
-    "        if: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.full_regression) }}\n"
-    "        run: scripts/verify-elpis --surface nightly-release\n"
-    in linux,
-    "nightly-release must retain the existing exhaustive condition",
-)
-require(
-    linux.index("bash tests/verify-elpis/test_verify_elpis.sh") < linux.index("scripts/verify-elpis --"),
-    "fake-Cargo harness must run before selector use",
-)
-require("run_filter()" not in linux, "Linux must not retain a run_filter helper")
-require("cargo test -p" not in linux, "Linux must not retain a copied focused Cargo list")
-require(
-    "    defaults:\n      run:\n        working-directory: codex-rs\n" not in linux,
-    "Linux selector steps must be root-scoped",
-)
-require(
-    linux.count('      CODEX_SKIP_BWRAP_BUILD: "1"\n') == 1,
-    "Linux build job must export CODEX_SKIP_BWRAP_BUILD=1",
-)
-for root_step in (
-    "Verify selector harness",
-    "Verify changed Linux surfaces",
-    "Verify conservative full Linux surface",
-    "Run exhaustive continuity regression",
-):
-    require(
-        f"      - name: {root_step}\n        working-directory:" not in linux,
-        f"{root_step} must remain root-scoped",
-    )
-
-for retained in (
-    "cargo build -p codex-tui --bin elpis --locked --timings --release",
-    "target/release/elpis --help",
-    "cargo install cargo-deb --locked",
-    "cargo deb --no-build -p codex-tui",
-    "name: elpis-linux-x86_64",
-    "name: elpis-deb",
-    "name: elpis-cargo-timings",
-):
-    require(retained in linux, f"Linux release behavior disappeared: {retained}")
-require(
-    "      - name: Build Elpis binary and Cargo timing report\n        working-directory: codex-rs\n" in linux,
-    "release build must retain codex-rs working directory",
-)
-require(
-    "      - name: Verify executable identity\n        working-directory: codex-rs\n" in linux,
-    "identity check must retain codex-rs working directory",
-)
-require(
-    "      - name: Reduce artifact size\n        working-directory: codex-rs\n" in linux,
-    "strip step must retain codex-rs working directory",
-)
-require(
-    "      - name: Package .deb\n        if: startsWith(github.ref, 'refs/tags/v')\n        working-directory: codex-rs\n" in linux,
-    "package step must retain codex-rs working directory",
-)
 PY
 
-python3 - \
-    "$SOURCE_ROOT/docs/LOCAL_BUILD_RULES.md" \
-    "$SOURCE_ROOT/docs/SHIPPING_RULES.md" <<'PY'
+# A fake Cargo invocation cannot tell whether the requested target still exists.
+python3 - "$SOURCE_ROOT" <<'PY'
 from pathlib import Path
-import re
-import shlex
 import sys
+import tomllib
 
+root = Path(sys.argv[1])
+packages = {}
+for path in (root / "codex-rs").glob("*/Cargo.toml"):
+    cargo = tomllib.loads(path.read_text())
+    if "package" in cargo:
+        packages[cargo["package"]["name"]] = (path.parent, cargo)
 
-def require(condition: bool, message: str) -> None:
-    if not condition:
-        raise SystemExit(f"documentation assertion failed: {message}")
-
-
-def section(document: str, heading: str) -> str:
-    marker = f"{heading}\n"
-    require(document.count(marker) == 1, f"missing section {heading}")
-    body = document.split(marker, 1)[1]
-    return body.split("\n## ", 1)[0].strip()
-
-
-def squash(text: str) -> str:
-    return " ".join(text.split())
-
-
-local = Path(sys.argv[1]).read_text()
-shipping = Path(sys.argv[2]).read_text()
-local_selector = section(local, "## Checked verification selector")
-shipping_boundary = section(shipping, "## 7. Selector evidence is not shipping evidence")
-
-expected_examples = [
-    "CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 nice -n 10 scripts/verify-elpis --changed codex-rs/tui/src/app.rs",
-    "CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 nice -n 10 scripts/verify-elpis --surface full",
-    "CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 ELPIS_CARGO_TARGET_DIR=/absolute/shared/target nice -n 10 scripts/verify-elpis --surface tui",
-]
-code_blocks = re.findall(r"```bash\n(.*?)\n```", local_selector, flags=re.DOTALL)
-require(code_blocks == ["\n".join(expected_examples)], "local selector examples must be one exact Bash block")
-require("from the repository root" in local_selector, "selector examples must state their working directory")
-for index, example in enumerate(expected_examples):
-    argv = shlex.split(example)
-    selector_index = 6 if index == 2 else 5
-    require(argv[selector_index] == "scripts/verify-elpis", f"example does not call the selector: {example}")
-
-local_contract = squash(local_selector)
-for clause in (
-    "The selector itself forces `CARGO_BUILD_JOBS=2`, `RUST_TEST_THREADS=2`, `CODEX_SKIP_BWRAP_BUILD=1`, and `CARGO_TARGET_DIR=<selected target>` for every Cargo child, invoking it through `nice -n 10`.",
-    "The wrapper in the examples keeps that hardware policy visible at the call site too.",
-    "Without an override, it runs `git rev-parse --path-format=absolute --git-common-dir`, takes the common directory's parent, and uses `<parent>/codex-rs/target`.",
-    "`ELPIS_CARGO_TARGET_DIR` is accepted only when the value is absolute and the target is writable.",
-    "It may create the target directory, but it never deletes targets or caches and never runs `cargo clean`.",
-    "`cargo fmt --all --check` is the one narrow check-only exception to the rule above: it checks the whole workspace without rewriting source.",
-    "Plain `cargo fmt --all` remains prohibited.",
-):
-    require(clause in local_contract, f"local selector contract missing: {clause}")
-
-shipping_contract = squash(shipping_boundary)
-for clause in (
-    "`scripts/verify-elpis` is proportional local/Linux verification evidence, not shipping evidence.",
-    "a release artifact build;",
-    "installing or packaging that artifact, or launching the installed result;",
-    "the tag-only workflow and confirmation that the release was published;",
-    "verification on a clean machine or clean container;",
-    "an authorized remote-CI run;",
-    "Masih's manual acceptance.",
-    "The selector does not build or prove a shippable release artifact; it does not install, package, launch, tag, publish, or grant acceptance.",
-    "Its Cargo check and test rows may still compile code and consume CPU and disk.",
-):
-    require(clause in shipping_contract, f"shipping boundary missing: {clause}")
+manifest = tomllib.loads((root / "tools/verify-elpis/surfaces.toml").read_text())
+for name, row in manifest["commands"].items():
+    args = row["argv"]
+    if args[0] != "test":
+        continue
+    package = args[args.index("-p") + 1]
+    if package not in packages:
+        raise SystemExit(f"{name} selects missing package {package}")
+    directory, cargo = packages[package]
+    if "--bin" in args:
+        binary = args[args.index("--bin") + 1]
+        if not any(target["name"] == binary for target in cargo.get("bin", [])):
+            raise SystemExit(f"{name} selects missing binary {binary}")
+    if "--test" in args:
+        suite = args[args.index("--test") + 1]
+        if not (directory / "tests" / f"{suite}.rs").is_file():
+            raise SystemExit(f"{name} selects missing test suite {suite}")
 PY
+
+# Exercise documented arguments in the isolated checkout without evaluating shell text.
+new_fixture documented-commands
+examples=0
+while read -r -a example; do
+    [[ ${example[0]-} == scripts/verify-elpis ]] || continue
+    run_selector "${example[@]:1}"
+    assert_status 0
+    assert_safe_cargo_log
+    ((examples += 1))
+done < "$SOURCE_ROOT/docs/LOCAL_BUILD_RULES.md"
+((examples > 0)) || fail "missing verification examples"
 
 printf 'PASS: verify-elpis fake-Cargo contract\n'

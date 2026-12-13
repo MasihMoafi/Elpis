@@ -240,5 +240,3 @@ export function useCompanionPlacement(previous: CompanionState) {
   };
   return { ...previous, shown, hidden, drag, put, grab, pull, release, keys, track, size, chrome, side, chatPlace };
 }
-
-export type CompanionPlacement = ReturnType<typeof useCompanionPlacement>;

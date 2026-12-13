@@ -205,5 +205,3 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
   useComposerPanelScope(panels, composer, selected?.id, view);
   return { ...previous, chatFolder, personal, conversationCommands, startReview, sessionRows, slash, mention };
 }
-
-export type WorkspaceCommands = ReturnType<typeof useWorkspaceCommands>;

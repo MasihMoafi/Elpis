@@ -1023,13 +1023,6 @@ fn estimate_tokens(path: &Path, bytes: u64, max_chars: usize) -> u64 {
     )
 }
 
-/// The same token estimate the context ledger uses for instruction/rule sources,
-/// exposed so `/status` can report a number that means the same thing for the same
-/// files instead of a raw byte count the ledger doesn't show.
-pub fn estimate_rule_tokens(path: &Path, bytes: u64) -> u64 {
-    estimate_tokens(path, bytes, MAX_RULE_CHARS)
-}
-
 pub fn set_continuity_source_admitted(
     memories_root: Option<&Path>,
     cwd: &Path,

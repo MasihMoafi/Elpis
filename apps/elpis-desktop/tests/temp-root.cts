@@ -10,7 +10,9 @@ const refuse = (root: string): never => { throw new Error(`Refusing to remove an
 
 function createTestTempDirImpl(prefix: string) {
   if (typeof prefix !== 'string' || !path.isAbsolute(prefix) || prefix !== path.resolve(prefix) || !bases.includes(path.dirname(prefix))) refuse(prefix);
-  const parent = fs.realpathSync(path.dirname(prefix));
+  const base = path.dirname(prefix);
+  if (base === bases[1]) fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+  const parent = fs.realpathSync(base);
   const root = fs.mkdtempSync(prefix);
   const stat = fs.lstatSync(root);
   owned.set(root, { parent, dev: stat.dev, ino: stat.ino });

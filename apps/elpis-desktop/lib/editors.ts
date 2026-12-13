@@ -1,5 +1,4 @@
-// The editors "Open in" offers (desktop/editors.cts lists the ones installed; VS Code is never among them) and the one the
-// person chose last, kept on this computer. With none chosen a file opens in the system's default app.
+// The desktop supplies installed editors for "Open in". The saved choice is part of the persisted desktop state.
 import { useEffect, useSyncExternalStore } from "react";
 import { appStorage } from "./projects";
 
@@ -16,29 +15,14 @@ const changed = () => {
   for (const listener of listeners) listener();
 };
 
-let choice: string | null | undefined;
-/** The editor id chosen last, or null for the default app. */
-export function editorChoice(): string | null {
-  if (choice === undefined) {
-    try {
-      choice = appStorage().getItem(KEY) || null;
-    } catch {
-      choice = null;
-    }
-  }
-  return choice;
-}
 export function chooseEditor(id: string | null) {
-  choice = id;
   try {
     if (id) appStorage().setItem(KEY, id);
     else appStorage().removeItem(KEY);
   } catch {
-    /* The choice holds until the app closes. */
+    /* Opening a file still works when storage is unavailable. */
   }
-  changed();
 }
-export const useEditorChoice = () => useSyncExternalStore(subscribe, editorChoice, () => null);
 
 let installed: EditorInfo[] | undefined,
   asked = false;

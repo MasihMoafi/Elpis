@@ -319,7 +319,6 @@ export const productionFiles = [
   "bridge/router/executor/dsh.mts",
   "bridge/router/executor/effects.mts",
   "bridge/router/executor/execution-environment.mts",
-  "bridge/router/executor/index.mts",
   "bridge/router/executor/messages.mts",
   "bridge/router/executor/role-models.mts",
   "bridge/router/executor/runtime-background.mts",

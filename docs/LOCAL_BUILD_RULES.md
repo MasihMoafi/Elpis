@@ -1,57 +1,69 @@
-# Local build rules
+# Building and checking Elpis
 
-No local builds of the desktop app (Masih: "Please don't do builds locally"): never `npm run build` or `next build` on his laptop. GitHub builds it: push the commit to a `build/*` branch and wait for the "Elpis desktop" run. `node scripts/actions-build.mts` (in `apps/elpis-desktop`) puts that build of exactly HEAD in `out/` for browser tests and private copies, and `install-desktop.mts` installs from it. The commit and push hooks run nothing heavy either: before a commit only a whitespace check, before a push only the changed fast-tier unit tests. Type checks, the strict baseline (oxlint, duplication) and the bridge, desktop and browser tests run on GitHub: Lint on every push, "Elpis desktop" on `build/*`.
+The [workstation limits](../AGENTS.md#working-in-this-repository) also cover
+benchmarks, model inference and other sustained work. If remote capacity
+is unavailable, report which checks are blocked.
 
-Desktop verification and installation: [TESTING.md](../apps/elpis-desktop/TESTING.md).
+The [pre-push hook](../.githooks/pre-push)
+can run changed tests. Set `ELPIS_SKIP_CHANGED_TESTS=1` for workstation
+pushes and run the relevant checks remotely.
+
+## Desktop renderer
+
+The [desktop workflow](../.github/workflows/elpis-desktop.yml) builds and tests
+the renderer. For a work branch, push to `build/**` or dispatch the workflow
+for that branch. Wait for the run on the intended commit to succeed.
+
+From `apps/elpis-desktop/`, run `node scripts/actions-build.mts` in a dedicated
+checkout to fetch the renderer and bridge resources for `HEAD`. This replaces
+`out/`. See [desktop verification](../apps/elpis-desktop/TESTING.md)
+for test selection, artifact checks and installation.
 
 ## Desktop packages (AppImage and desktop .deb)
 
-GitHub builds them, never his laptop: the "Elpis desktop packages" workflow (`.github/workflows/desktop-packages.yml`) builds both on Ubuntu 22.04 from the commit it runs on, so every shipped binary needs glibc 2.35 or older (`scripts/check-glibc.sh`), starts each on Ubuntu 22.04 and 24.04 until its window is connected to its engine, and keeps a screenshot. It runs on every version tag, and attaches the packages to that tag's release, and by hand: `gh workflow run desktop-packages.yml --ref <branch>`. `scripts/build-snap.sh`, `scripts/build-appimage.sh` and `apps/elpis-desktop/scripts/build-deb.sh` are its steps; do not run them locally. Case: v0.5.3's packages were built on his laptop (glibc 2.42); its engine needed glibc 2.39, so on Ubuntu 22.04 and 24.04, Debian 12 and 13 and Fedora 42 the window said "Elpis is disconnected" (AppImage catalog test).
+The [package workflow](../.github/workflows/desktop-packages.yml) builds on
+Ubuntu 22.04 and checks startup and engine connection on 22.04 and 24.04.
+The [compatibility check](../scripts/check-glibc.sh) enforces the glibc 2.35
+ceiling. Run `gh workflow run desktop-packages.yml --ref <branch>` for a
+branch check. Release tags follow the [shipping rules](SHIPPING_RULES.md#3-release-mechanics).
 
 ## Installing the engine
 
-`scripts/install-engine.sh <name>` installs the engine from the cargo build folder and the bridge scripts
-(`tools/elpis-claude/`) from the checkout into `~/.local/lib/elpis-next/versions/<name>-<sha8>`, and writes
-`source.json` and `rollback.sh` there. When no Rust build is allowed and only scripts changed,
-`--binaries-from <installed version> --reason <text>` takes the binaries and prompts from that version (only read,
-never pruned by this install) instead; `source.json` then keeps the binaries' own `source_head`, adds
-`binaries_from`, `scripts_head`, `checkout_codex_rs`, `skipped` and `reason`. It refuses a missing version, one
-without a binary or whose record does not match it, the version being written, and `--with-frontend`. Tests:
-`node --test tests/install/install-engine.test.mts` (throwaway homes under `~/.cache/elpis-tests/`).
+[The engine installer](../scripts/install-engine.sh) takes the built binaries
+and this checkout’s provider bridge. It writes `source.json` and `rollback.sh`
+in the version directory.
+
+For a scripts-only change, `--binaries-from <installed version> --reason <text>`
+reuses the selected version’s binaries and prompts. The manifest records
+the binary and script revisions separately. The source version stays intact.
+The installer rejects missing or mismatched binaries, reuse of the destination
+as the source, and combining this option with `--with-frontend`. See the
+[installer checks](../tests/install/install-engine.test.mts).
 
 ## Never format the whole repo
 
-`cargo fmt --all` rewrites every file in the workspace, including in-flight work from
-another session or another agent. Masih often has a second session open. Format only the
-files you edited:
-
-```bash
-CODEX_SKIP_BWRAP_BUILD=1 cargo fmt -p <crate>     # or rustfmt the specific paths
-```
+Format only the files you edited. Use `rustfmt` on those paths. Formatting
+a whole crate can rewrite another contributor’s work.
 
 ## Checked verification selector
 
-Run the checked selector from the repository root:
+Run the [selector](../scripts/verify-elpis) from the repository root on a remote
+Linux worker. Pick the smallest applicable scope. These examples select checks
+for a changed file, the terminal interface or the full regular set.
 
 ```bash
-CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 nice -n 10 scripts/verify-elpis --changed codex-rs/tui/src/app.rs
-CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 nice -n 10 scripts/verify-elpis --surface full
-CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 ELPIS_CARGO_TARGET_DIR=/absolute/shared/target nice -n 10 scripts/verify-elpis --surface tui
+scripts/verify-elpis --changed codex-rs/tui/src/app.rs
+scripts/verify-elpis --surface tui
+scripts/verify-elpis --surface full
 ```
 
-The selector itself forces `CARGO_BUILD_JOBS=2`, `RUST_TEST_THREADS=2`,
-`CODEX_SKIP_BWRAP_BUILD=1`, and `CARGO_TARGET_DIR=<selected target>` for every Cargo
-child, invoking it through `nice -n 10`. The wrapper in the examples keeps that
-hardware policy visible at the call site too. Without an
-override, it runs `git rev-parse --path-format=absolute --git-common-dir`, takes the
-common directory's parent, and uses `<parent>/codex-rs/target`. This keeps linked
-worktrees on the repository's shared target.
+The [manifest](../tools/verify-elpis/surfaces.toml) maps paths to commands.
+The selector limits each Cargo invocation to two build jobs and two test
+threads at reduced priority. It sets `CODEX_SKIP_BWRAP_BUILD=1` and shares
+`codex-rs/target` across linked worktrees by default. To use another cache,
+set `ELPIS_CARGO_TARGET_DIR` to an absolute, writable directory. The selector
+can create the directory and never clears it.
 
-`ELPIS_CARGO_TARGET_DIR` is accepted only when the value is absolute and the target is
-writable. Replace `/absolute/shared/target` with a real writable path; the selector
-prints the chosen target before it runs commands. It may create the target directory,
-but it never deletes targets or caches and never runs `cargo clean`.
-
-`cargo fmt --all --check` is the one narrow check-only exception to the rule above: it
-checks the whole workspace without rewriting source. Plain `cargo fmt --all` remains
-prohibited.
+The workspace formatting check uses `cargo fmt --all --check` and leaves
+source files untouched. See [release checks](SHIPPING_RULES.md#3-release-mechanics)
+for what remains before shipping.

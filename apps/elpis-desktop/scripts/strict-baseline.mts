@@ -3,7 +3,7 @@
 // its findings per file and compares them with strict-baseline.json: a file may only go down, and a file the baseline
 // does not list must be clean. Lower counts must be recorded (--update), so a fixed finding cannot come back.
 //   node scripts/strict-baseline.mts [types|tsx|lint|dup ...] [--update] [--files a.mjs b.tsx]
-// types: tsc -p tsconfig.node.json (bridge, desktop, lib, scripts as JS with checkJs);
+// types: tsc -p tsconfig.node.json (bridge, desktop, shared library, scripts and tests);
 // tsx: tsc -p tsconfig.json (renderer, with DeepSeek Harness's strict flags); lint: oxlint (.oxlintrc.json);
 // dup: jscpd (.jscpd.json), counted as clones per file pair. --files limits lint to those files.
 // --update refuses to raise a count; ELPIS_BASELINE_RAISE=1 allows it, for a reviewed exception only.

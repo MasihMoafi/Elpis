@@ -447,5 +447,3 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
     capturedLog,
   };
 }
-
-export type CanvasRunPanel = ReturnType<typeof useCanvasRunPanel>;

@@ -418,5 +418,3 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     commandActions,
   };
 }
-
-export type WorkspaceSidebarModel = ReturnType<typeof useWorkspaceSidebarModel>;

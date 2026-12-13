@@ -284,8 +284,6 @@ export function title(thread: Thread) {
 
 const subAgentSource = (thread: Thread) =>
   typeof thread.source === "object" && thread.source !== null && "subAgent" in thread.source;
-export const isUnlinkedAgent = (thread: Thread, threads: Thread[]) =>
-  agentParentId(thread) ? !threads.some(parent => parent.id === agentParentId(thread)) : subAgentSource(thread);
 export const isAgent = (thread: Thread) => !!agentParentId(thread) || subAgentSource(thread);
 
 const providerNames: Record<string, string> = {
@@ -326,7 +324,6 @@ export function agentModelLabel(thread: Thread, models: Model[]) {
   return thread.model ? [modelLabel(thread.model, models), thread.reasoningEffort].filter(Boolean).join(" · ") : "";
 }
 
-export type Activity = { label: string; at: number };
 const firstLine = (value: unknown) =>
   typeof value === "string"
     ? (value.replace(/[`*]+/g, "").trim().split("\n")[0] ?? "").replace(/^[#>\s-]+/, "").slice(0, 120)

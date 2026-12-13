@@ -55,7 +55,7 @@ function createBrowserImpl({
     background = color;
     for (const tab of tabs.values()) tint(tab);
   };
-  const commentView = (tab: Tab, item: Comment) => ({
+  const commentView = (item: Comment) => ({
     id: item.id,
     number: item.number,
     kind: item.kind,
@@ -73,8 +73,8 @@ function createBrowserImpl({
       annotating: comments.annotating(),
       markersVisible: comments.markersVisible(),
       agent: agent.state(),
-      annotations: tab ? tab.comments.map(item => commentView(tab, item)) : [],
-      draft: tab?.draft ? { ...commentView(tab, tab.draft), editing: !!tab.draft.editing } : null,
+      annotations: tab ? tab.comments.map(commentView) : [],
+      draft: tab?.draft ? { ...commentView(tab.draft), editing: !!tab.draft.editing } : null,
       find: tab
         ? {
             open: tab.find.open,

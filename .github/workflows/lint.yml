@@ -39,6 +39,8 @@ jobs:
           node-version: '26.1.0'
       - name: Shell scripts (shellcheck, errors)
         run: shellcheck -S error scripts/*.sh apps/elpis-desktop/scripts/*.sh
+      - name: Check verification targets and documented examples with fake Cargo
+        run: bash tests/verify-elpis/test_verify_elpis.sh
       - name: Node scripts parse
         run: |
           for f in scripts/*.{mjs,mts,cjs,cts} apps/elpis-desktop/scripts/*.{mjs,mts,cjs,cts}; do
@@ -67,7 +69,7 @@ jobs:
   strict:
     name: desktop strict checks (types, oxlint, jscpd)
     # The ratchet in apps/elpis-desktop/strict-baseline.json: counts may only go down and new files must be clean
-    # (scripts/strict-baseline.mts; docs/specs/typescript-migration.md).
+    # (apps/elpis-desktop/TESTING.md#static-checks).
     runs-on: ubuntu-latest
     defaults:
       run:

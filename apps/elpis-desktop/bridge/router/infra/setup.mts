@@ -5,10 +5,6 @@ import { fill } from "./text.mts";
 export type SetupPlace = "deployment" | "github" | "feishu";
 export const SETUP_PROBLEMS = {
   foreignFile: ["deployment", "{file} was not written by dsh-superagent; move it, or choose another state directory."],
-  gitTooOld: [
-    "deployment",
-    "git does not read the github.com credential configuration dsh-superagent writes; dsh-superagent needs git 2.32 or later.",
-  ],
   environmentFailed: ["deployment", "Preparing the agent environment failed."],
   repositoryUnset: ["github", "The GitHub Source names no repository."],
   agentCliUnset: ["github", "The agent GitHub CLI is not set."],
