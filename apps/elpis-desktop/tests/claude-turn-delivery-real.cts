@@ -96,7 +96,8 @@ function start(command: string, args: string[], extra: NodeJS.ProcessEnv, log: s
     if (values['tool-race']) {
       await until(() => records().some(row => row.toolStarted === 't2'), 'the next slow tool did not start');
       // A history read traverses the real desktop client while the next tool runs.
-      await page.getByRole('button', { name: 'Refresh conversation', exact: true }).click();
+      await page.reload();
+      await page.locator('.message.user').filter({ hasText: initial }).waitFor();
       fs.writeFileSync(env.FAKE_ACP_NEXT_TOOL_RELEASE, '');
     }
     await until(() => records().some(row => row.interruptedTool) || records().filter(row => row.method === '_session/steering').length === 2, 'both messages must reach Claude');
@@ -122,12 +123,10 @@ function start(command: string, args: string[], extra: NodeJS.ProcessEnv, log: s
         const next = fs.statSync(socket);
         return (next.ino !== previous.ino || next.ctimeMs !== previous.ctimeMs) && (next.mode & 0o777) === 0o600;
       }, 'the new bridge did not replace the old socket');
-      // The open desktop reconnects through its real client; Ctrl+R then catches up history.
-      await page.reload(); await composer.waitFor();
-      await page.locator('.message.user').filter({ hasText: initial }).waitFor();
     }
-    // This click is the required catch-up read, and also checks persisted message order.
-    await page.getByRole('button', { name: 'Refresh conversation', exact: true }).click();
+    // Reconnect and check persisted message order.
+    await page.reload();
+    await page.locator('.message.user').filter({ hasText: initial }).waitFor();
     await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor({ state: 'hidden' });
     await page.locator('.message.agent').filter({ hasText: 'answered:' }).waitFor();
     if (values.queued) {

@@ -234,4 +234,12 @@ async function untilTrue(read: () => Promise<unknown>, message: string) {
     if (Date.now() > deadline) throw new Error(message);
 }
 
-module.exports = { untilTrue, scrollToLoadEarlier, openPatterns, rowAction, threadMenuItem, LOGO_ACCENT, assertDialogActionsExplained, captureReview, chooseOption, chooseTheme, controlValue, guardDesktopStore, leaveSettings, openSettings, optionsCut, oranges, unapprovedOranges, sidebar, widenSidePanel };
+/** Leave and reopen the same saved conversation to read its history again. */
+async function reopenChat(page: Page) {
+  const id = await page.locator('.thread-row.active').first().getAttribute('data-thread-id');
+  if (!id) throw new Error('No active chat to reopen');
+  await page.locator('aside.sidebar .new-chat').click();
+  await page.locator(`.thread-row[data-thread-id="${id}"] .thread-link`).first().click();
+}
+
+module.exports = { reopenChat, untilTrue, scrollToLoadEarlier, openPatterns, rowAction, threadMenuItem, LOGO_ACCENT, assertDialogActionsExplained, captureReview, chooseOption, chooseTheme, controlValue, guardDesktopStore, leaveSettings, openSettings, optionsCut, oranges, unapprovedOranges, sidebar, widenSidePanel };

@@ -1,3 +1,4 @@
+const { reopenChat } = require('./controls.cts');
 // Sent-message pencil against the exported UI. Only the earlier page is missing;
 // a visible previous-turn boundary proves that the selected later turn is complete.
 import type { TestContext } from 'node:test';
@@ -85,7 +86,7 @@ test('the potentially incomplete first turn and a complete turn with delivered f
   await first.getByRole('status').filter({ hasText: /Load .*earlier messages/ }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'Edited message', exact: true }).count(), 0);
   history.push(user('latest', 'delivered-user', 'Delivered instruction must stay'));
-  await page.getByRole('button', { name: 'Refresh conversation', exact: true }).click();
+  await reopenChat(page);
   const delivered = page.locator('.user-turn').filter({ hasText: 'Delivered instruction must stay' });
   await delivered.getByRole('button', { name: 'Why editing is unavailable', exact: true }).click();
   await delivered.getByRole('status').filter({ hasText: /\S/ }).waitFor();

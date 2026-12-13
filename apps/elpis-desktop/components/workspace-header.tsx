@@ -1,6 +1,6 @@
 import type { AgentPanelState } from "@/lib/use-chat-team";
 import type React from "react";
-import { PanelLeft, PanelRightClose, PanelRightOpen, RefreshCw, X } from "lucide-react";
+import { PanelLeft, PanelRightClose, PanelRightOpen, X } from "lucide-react";
 import { BrandWordmark } from "@/components/brand-wordmark";
 import { AgentsIcon, LoveSpotIcon, PlusIcon } from "@/components/elpis-icons";
 import { ImproveElpis } from "@/components/improve-elpis";
@@ -20,7 +20,6 @@ import { shortcutTitle } from "@/lib/shortcuts";
 import type { useChatTabs } from "@/lib/use-chat-tabs";
 import type { useComposerState } from "@/lib/use-composer-state";
 import type { useLoveActivity } from "@/lib/use-love-activity";
-import type { useOpenConversation } from "@/lib/use-open-conversation";
 import type { useWorkspacePagesState } from "@/lib/use-workspace-pages-state";
 import type { View } from "@/lib/workspace-types";
 
@@ -43,7 +42,6 @@ type Props = {
   meta: string;
   dark: boolean;
   desktop: boolean;
-  loading: boolean;
   panelShown: boolean;
   team: Thread[];
   awaitingTeam: boolean;
@@ -54,7 +52,6 @@ type Props = {
   show: (view: View) => void;
   showSidebar: (open: boolean) => void;
   openById: (id: string) => Promise<void>;
-  loadThread: ReturnType<typeof useOpenConversation>["loadThread"];
   newChatTab: ReturnType<typeof createChatNavigation>["newChatTab"];
   openAgentsPanel: () => void;
   chatTab: (tab: ChatTab) => React.ReactNode;
@@ -80,7 +77,6 @@ export function WorkspaceHeader({
   meta,
   dark,
   desktop,
-  loading,
   panelShown,
   team,
   awaitingTeam,
@@ -91,7 +87,6 @@ export function WorkspaceHeader({
   show,
   showSidebar,
   openById,
-  loadThread,
   newChatTab,
   openAgentsPanel,
   chatTab,
@@ -258,20 +253,6 @@ export function WorkspaceHeader({
           onClick={split.close}
         >
           <X size={16} />
-        </Button>
-      )}
-      {selected && view === "chat" && (
-        <Button
-          className="header-action"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Refresh conversation"
-          disabled={loading}
-          onClick={() => {
-            void loadThread(selected);
-          }}
-        >
-          <RefreshCw size={16} />
         </Button>
       )}
     </header>

@@ -280,7 +280,6 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                 meta={meta}
                 dark={workspace.dark}
                 desktop={workspace.desktop}
-                loading={workspace.loading}
                 panelShown={workspace.panelShown}
                 team={workspace.team}
                 awaitingTeam={workspace.awaitingTeam}
@@ -291,7 +290,6 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                 show={workspace.show}
                 showSidebar={workspace.showSidebar}
                 openById={workspace.openById}
-                loadThread={workspace.loadThread}
                 newChatTab={workspace.newChatTab}
                 openAgentsPanel={workspace.openAgentsPanel}
                 chatTab={workspace.chatTab}
