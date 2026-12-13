@@ -64,6 +64,9 @@ use attempt::run_remote_compact_v2_attempt;
 #[path = "compact_remote_v2_images.rs"]
 mod images;
 
+#[path = "elpis_retention.rs"]
+mod retention;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RetainedImageBudget {
     Disabled,
@@ -515,12 +518,14 @@ fn build_v2_compacted_history(
         .collect::<Vec<_>>();
     let retained = v2_history_item_groups(prompt_input)
         .filter(|group| {
-            is_retained_for_remote_compaction_v2(&group.source, retain_client_developer_messages)
+            retention::is_gap(&group.source)
+                || is_retained_for_remote_compaction_v2(
+                    &group.source,
+                    retain_client_developer_messages,
+                )
         })
-        .flat_map(HistoryItemGroup::into_items)
-        .collect::<Vec<_>>();
-    let mut retained =
-        truncate_retained_messages(retained, RETAINED_MESSAGE_TOKEN_BUDGET, image_budget);
+        .collect();
+    let mut retained = retention::select(retained, RETAINED_MESSAGE_TOKEN_BUDGET, image_budget);
     let retained_image_count = retained
         .iter()
         .map(|envelope| retained_input_image_count(&envelope.item))
@@ -587,10 +592,17 @@ fn is_retained_for_remote_compaction_v2(
     };
 
     match role.as_str() {
-        "user" => matches!(
-            crate::event_mapping::parse_turn_item(item),
-            Some(TurnItem::UserMessage(_) | TurnItem::HookPrompt(_))
-        ),
+        "assistant" => !envelope
+            .metadata
+            .as_ref()
+            .is_some_and(|meta| meta.compaction_output),
+        "user" => match crate::event_mapping::parse_turn_item(item) {
+            Some(TurnItem::UserMessage(user)) => {
+                !crate::compact::is_summary_message(&user.message())
+            }
+            Some(TurnItem::HookPrompt(_)) => true,
+            _ => false,
+        },
         "developer" => {
             retain_client_developer_messages && is_client_authored_developer_message(envelope)
         }
@@ -616,6 +628,43 @@ pub(crate) fn truncate_retained_messages_for_remote_compaction(
     truncate_retained_messages(items, max_tokens, RetainedImageBudget::Disabled)
 }
 
+struct GroupCost {
+    total: usize,
+    notice_tokens: usize,
+    source_tokens: usize,
+    content_tokens: usize,
+}
+
+fn group_cost(
+    group: &HistoryItemGroup<ResponseItemEnvelope>,
+    image_budget: RetainedImageBudget,
+) -> GroupCost {
+    let client_developer = is_client_authored_developer_message(&group.source);
+    let charge_images = image_budget == RetainedImageBudget::Enabled && !client_developer;
+    let notice_tokens = group
+        .attached_notice
+        .as_ref()
+        .map_or(0, |notice| message_text_token_count(&notice.item).max(1));
+    // Client-authored developer messages already charge non-text content via
+    // the serialized estimate. Preserve their text-only boundary correction.
+    let content_tokens = if charge_images {
+        message_content_token_count(&group.source.item)
+    } else {
+        message_text_token_count(&group.source.item)
+    };
+    let source_tokens = if client_developer {
+        usize::try_from(estimate_item_token_count(&group.source.item)).unwrap_or(usize::MAX)
+    } else {
+        content_tokens.max(1)
+    };
+    GroupCost {
+        total: source_tokens.saturating_add(notice_tokens),
+        notice_tokens,
+        source_tokens,
+        content_tokens,
+    }
+}
+
 fn truncate_retained_messages(
     items: Vec<ResponseItemEnvelope>,
     max_tokens: usize,
@@ -634,23 +683,12 @@ fn truncate_retained_messages(
 
         let client_developer = is_client_authored_developer_message(&group.source);
         let charge_images = image_budget == RetainedImageBudget::Enabled && !client_developer;
-        let notice_tokens = group
-            .attached_notice
-            .as_ref()
-            .map_or(0, |notice| message_text_token_count(&notice.item).max(1));
-        // Client-authored developer messages already charge non-text content via
-        // the serialized estimate. Preserve their text-only boundary correction.
-        let content_tokens = if charge_images {
-            message_content_token_count(&group.source.item)
-        } else {
-            message_text_token_count(&group.source.item)
-        };
-        let source_tokens = if client_developer {
-            usize::try_from(estimate_item_token_count(&group.source.item)).unwrap_or(usize::MAX)
-        } else {
-            content_tokens.max(1)
-        };
-        let token_count = source_tokens.saturating_add(notice_tokens);
+        let GroupCost {
+            total: token_count,
+            notice_tokens,
+            source_tokens,
+            content_tokens,
+        } = group_cost(&group, image_budget);
         if token_count <= remaining {
             if let Some(notice) = group.attached_notice {
                 truncated_reversed.push(notice);

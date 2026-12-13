@@ -1152,6 +1152,9 @@ async fn remote_compact_v2_reuses_compaction_trigger_for_followups() -> Result<(
         "expected follow-up request to include the compaction payload"
     );
     assert!(!follow_up_body.contains("IGNORED_COMPACT_REPLY"));
+    assert!(follow_up_body.contains("FIRST_REMOTE_REPLY"));
+    assert!(follow_up_body.contains("DELEGATED_TASK_REPLY"));
+    assert!(follow_up_body.contains("DESCENDANT_FOLLOWUP_REPLY"));
     assert!(
         follow_up_body.contains("hello remote compact"),
         "expected v2 follow-up request to preserve retained original user messages"
@@ -1694,5 +1697,112 @@ async fn remote_mid_turn_compact_v2_sends_turn_state_over_websocket() -> Result<
     );
 
     server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_compact_preserves_a_scoped_decision_across_two_windows() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let harness = TestCodexHarness::with_builder(
+        test_codex().with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing()),
+    )
+    .await?;
+    let message = |role: &str, text: &str| {
+        let part = if role == "assistant" {
+            ContentItem::OutputText { text: text.into() }
+        } else {
+            ContentItem::InputText { text: text.into() }
+        };
+        RolloutItem::ResponseItem(
+            ResponseItem::Message {
+                id: None,
+                role: role.into(),
+                content: vec![part],
+                phase: None,
+                internal_chat_message_metadata_passthrough: None,
+            }
+            .into(),
+        )
+    };
+    let mut history = vec![
+        message("user", "What did you find?"),
+        message(
+            "assistant",
+            "Verified the bug. I propose changing both clients.",
+        ),
+        message("user", "Approved."),
+        message("user", "Terminal only."),
+    ];
+    // Each newer exchange fits alone. Together they would push out the decision
+    // under recency-only selection. Use multiple ordinary inputs, not one huge item.
+    for index in 0..70 {
+        history.push(message(
+            "user",
+            &format!("chatter {index}: {}", "a".repeat(4_000)),
+        ));
+    }
+    history.push(message("user", "What remains?"));
+    history.push(message("assistant", "Check the keyboard shortcut."));
+    let thread = harness
+        .test()
+        .thread_manager
+        .start_thread(StartThreadOptions {
+            initial_history: InitialHistory::Forked(history),
+            ..StartThreadOptions::new(harness.test().config.clone())
+        })
+        .await?
+        .thread;
+    for cycle in 0..2 {
+        let mock = mount_sse_once(
+            harness.server(),
+            sse(vec![
+                json!({"type": "response.output_item.done", "item": {
+                    "type": "compaction", "encrypted_content": format!("checkpoint-{cycle}")
+                }}),
+                responses::ev_completed(&format!("compact-{cycle}")),
+            ]),
+        )
+        .await;
+        thread.submit(Op::Compact).await?;
+        wait_for_turn_complete(&thread).await;
+        let request = mock.single_request();
+        if cycle == 0 {
+            assert!(request.body_contains_text("chatter 0:"));
+        }
+        let follow = mount_sse_once(
+            harness.server(),
+            sse(vec![
+                responses::ev_assistant_message("reply", "Ready."),
+                responses::ev_completed(&format!("after-{cycle}")),
+            ]),
+        )
+        .await;
+        thread
+            .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "Continue.".into(),
+                text_elements: Vec::new(),
+            }]))
+            .await?;
+        wait_for_turn_complete(&thread).await;
+        let body = follow.single_request().body_json().to_string();
+        let mut rest = body.as_str();
+        for excerpt in [
+            "I propose changing both clients.",
+            "Approved.",
+            "Terminal only.",
+            "omitted during compaction",
+            "What remains?",
+            "Check the keyboard shortcut.",
+            "Continue.",
+        ] {
+            rest = rest
+                .split_once(excerpt)
+                .with_context(|| format!("missing {excerpt} in cycle {cycle}"))?
+                .1;
+        }
+        assert!(!body.contains("chatter 0:"));
+        assert_eq!(body.matches("omitted during compaction").count(), 1);
+    }
+    thread.shutdown_and_wait().await?;
     Ok(())
 }
