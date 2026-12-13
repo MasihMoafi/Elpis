@@ -186,7 +186,7 @@ struct ScenarioSkills {
 fn write_scenario_capabilities(home: &TempDir) -> Result<ScenarioSkills> {
     fs::write(
         home.path().join("config.toml"),
-        "[features]\nplugins = true\n\n[skills.bundled]\nenabled = false\n\n[plugins.\"calendar@test\"]\nenabled = true\n\n[plugins.\"notes@test\"]\nenabled = true\n",
+        "[features]\nplugins = true\n\n[skills]\ndefault_enabled = true\n\n[skills.bundled]\nenabled = false\n\n[plugins.\"calendar@test\"]\nenabled = true\n\n[plugins.\"notes@test\"]\nenabled = true\n",
     )?;
     let plugin_cache = home.path().join("plugins/cache/test");
     for (name, description) in [
