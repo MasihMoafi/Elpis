@@ -93,19 +93,24 @@ for (const colorScheme of ['dark', 'light']) test(`chat frames a wide illustrati
     const result = await image.evaluate((img: HTMLImageElement) => {
       const photo = img.getBoundingClientRect(), frame = img.parentElement!, box = frame.getBoundingClientRect();
       const style = getComputedStyle(frame);
+      const mark = frame.querySelector('svg')?.getBoundingClientRect();
       return {
         framed: parseFloat(style.borderTopWidth) > 0 && parseFloat(style.borderTopLeftRadius) > 0 &&
           photo.left > box.left && photo.right < box.right && photo.top > box.top && photo.bottom < box.bottom,
+        clear: mark && mark.width > 0 && mark.bottom <= photo.top && Math.abs(mark.left + mark.width / 2 - (box.left + box.width / 2)) < 1,
         ratio: photo.width / photo.height,
         fits: box.left >= 0 && box.right <= innerWidth && frame.scrollWidth <= frame.clientWidth + 1,
       };
     });
     assert.ok(result.framed, 'the app draws an angled frame outside the picture');
+    assert.ok(result.clear, 'the centered emblem leaves every image pixel visible');
     assert.ok(result.fits && Math.abs(result.ratio - 2) < 0.01, 'the entire landscape fits');
     await page.getByRole('button', { name: 'Reply to image: Landscape' }).click();
     const preview = page.locator('.composer [data-slot="reply-preview"] img');
     await preview.waitFor();
+    await preview.evaluate((img: HTMLImageElement) => img.decode());
     assert.equal(await preview.evaluate((img: HTMLImageElement) => img.naturalWidth), 1200);
+    assert.ok(await preview.evaluate((img: HTMLImageElement) => img.height <= 64), 'the reply stays a small thumbnail');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
