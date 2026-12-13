@@ -69,7 +69,7 @@ While reading history, clicking the pinned prompt jumps to that prompt. Dragging
 
 ## Models, providers and permissions
 
-40. `/model` shows providers, then the provider's models, from one live catalogue shared with the desktop app and refreshed each time the picker opens; the selection is kept and fetch failures are shown. (model-menu; [providers.md](providers.md))
+40. `/model` searches connected models directly by name or identifier, offers key management by typing `key`, and keeps provider browsing available, from one live catalogue shared with the desktop app and refreshed each time the picker opens; the selection is kept and fetch failures are shown. (model-menu; [providers.md](providers.md))
 41. `/effort` lists the model's levels or takes one inline, saves it as the default, and `s` applies one for this session only; an unknown level changes nothing. Claude promotional credits offer every level, including xhigh and max. (effort-menu, effort-inline, effort-invalid, effort-persist, effort-session)
 42. Native Anthropic and Claude subscription paths stay explicit, and a native provider is never silently routed through another. (R11; [providers.md](providers.md))
 43. Full Access is the default and means no approval prompts; Shift+Tab changes permissions with visible feedback, and the change governs the next tool calls. ([desktop SPEC](../apps/elpis-desktop/SPEC.md#permissions) item 70 covers both apps; [permission baseline](GUIDE.md#permission-baseline))

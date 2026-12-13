@@ -55,6 +55,7 @@ impl ChatWidget {
             return;
         }
         self.open_elpis_provider_popup();
+        self.refresh_model_search();
     }
 
     pub(super) fn model_menu_header(&self, title: &str, subtitle: &str) -> Box<dyn Renderable> {

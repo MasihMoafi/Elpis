@@ -32,7 +32,16 @@ impl App {
         match event {
             ElpisProviderEvent::OpenProviders => self.chat_widget.open_elpis_provider_popup(),
             ElpisProviderEvent::Browse { provider_id } => {
-                self.elpis_browse_provider(app_server, provider_id);
+                let request_id = self.chat_widget.begin_elpis_models_loading(&provider_id);
+                self.elpis_browse_provider(app_server, provider_id, request_id);
+            }
+            ElpisProviderEvent::SearchCatalog {
+                provider_id,
+                request_id,
+            } => {
+                if self.chat_widget.model_popup_request_is_current(request_id) {
+                    self.elpis_browse_provider(app_server, provider_id, request_id);
+                }
             }
             ElpisProviderEvent::ModelsLoaded {
                 provider_id,
@@ -105,7 +114,12 @@ impl App {
     /// Lists a provider's models live, off the event loop, behind a loading picker. A gateway
     /// provider is asked directly, so a key saved a moment ago counts; every other provider,
     /// including ChatGPT while another provider is the default, is listed by the app server.
-    fn elpis_browse_provider(&mut self, app_server: &AppServerSession, provider_id: String) {
+    fn elpis_browse_provider(
+        &mut self,
+        app_server: &AppServerSession,
+        provider_id: String,
+        request_id: uuid::Uuid,
+    ) {
         let gateway = match crate::chatwidget::bridged_provider(&provider_id) {
             Some(_) => None,
             None => {
@@ -119,7 +133,6 @@ impl App {
                     .then_some(provider)
             }
         };
-        let request_id = self.chat_widget.begin_elpis_models_loading(&provider_id);
         let tx = self.app_event_tx.clone();
         let Some(provider) = gateway else {
             let model_provider =
