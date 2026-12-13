@@ -80,7 +80,7 @@ jobs:
             }finally{await captureReview(page,'real-last');await f.close()}
           })().catch(e=>{console.error(e);process.exitCode=1});
           JS
-          node --test --test-name-pattern="live project roadmap|recorded exchange between|map dialogue follows|scheduling puts timing|assigned board links|projects: explicit membership" tests/project-membership.test.cts tests/codebase-page.test.cts tests/sessions-map.test.cts tests/automations.test.cts tests/canvas-editing.test.cts
+          node --test --test-concurrency=2 --test-name-pattern="live project roadmap|recorded exchange between|map dialogue follows|scheduling puts timing|assigned board links|projects: explicit membership" tests/project-membership.test.cts tests/codebase-page.test.cts tests/sessions-map.test.cts tests/automations.test.cts tests/canvas-editing.test.cts
           node --test --test-concurrency=2 --test-name-pattern="recorded spawned agents|reopening after switching|chat frames a wide|clicking the displayed newest|one prompt needs|a fresh chat stays" tests/sidebar-groups.test.cts tests/send-feedback-ui.test.cts tests/chat-local-images.test.cts tests/prompt-rail.test.cts tests/chat-load-layout.test.cts
           node --test --test-concurrency=1 tests/matilda-badge.test.cts tests/matilda-pin-pet.test.cts tests/matilda-live-voice.test.cts
           node node_modules/electron/install.js
