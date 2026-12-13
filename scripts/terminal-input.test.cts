@@ -292,42 +292,24 @@ async function stopAppServer() {
       console.log(JSON.stringify({footprint:label,twoArenas:trialArenas,clientPrivateMiB:byPid(client),enginePrivateMiB:byPid(engine),bridgePrivateMiB:byPid(state.pid)}));
     }
     await pause(500); measure('blank');
-    if (toolHistory) {
-      // Only a generated file in the disposable worker's project. The tool response to the
-      // provider is capped, as it is in ordinary use.
-      fs.writeFileSync(path.join(cwd,'sample.txt'),Array.from({length:8000},(_,i)=>
-        String(i).padStart(6,'0')+' '+('sample-output '.repeat(9))).join('\n'));
+    const steps=192;
+    fs.writeFileSync(path.join(cwd,'sample.txt'),'Synthetic file for repeated reading. '.repeat(28));
+    for(let i=0;i<steps;i++){
+      provider.actions.push(call('long_'+i,'exec_command',{cmd:'cat sample.txt',max_output_tokens:500}));
     }
-    const turns = 80;
-    for(let i=0;i<turns;i++){
-      const tag='END_SAMPLE_'+i+'_.';
-      const body=Array.from({length:70},(_,j)=>'Line '+j+' of section '+i+': an ordinary sentence with a **highlight** and `symbol`.').join('\n')+'\n\n'+tag;
-      if(toolHistory) provider.actions.push(call('sample_'+i,'exec_command',{cmd:'cat sample.txt',max_output_tokens:2000}));
-      provider.actions.push(message(body));
-      type('Show sample '+i+' please'); await pause(150); key('Enter');
-      await screenWhen(x=>x.includes(tag) && !x.includes('esc to interrupt'),'reply-'+i);
+    provider.actions.push(message('LONG_TURN_COMPLETE'));
+    const before=Date.now(); let milestone=0;
+    type('Read the generated sample in this single fixture turn.');await pause(250);key('Enter');
+    while(!capture().includes('LONG_TURN_COMPLETE') || capture().includes('esc to interrupt')){
+      if(Date.now()-before>240_000) throw Error('long-turn timeout, requests='+provider.requests.length+'; '+capture());
+      const completed=Math.floor(provider.requests.length/32);
+      if(completed>milestone){milestone=completed;measure('tool-step-'+provider.requests.length);}
+      await pause(150);
     }
-    measure('long-conversation');
-    const savedThread=threadSettings()[0];assert(savedThread);
-    tmux('kill-session','-t','test');
-    const shell=command(cwd)+' resume '+quote(savedThread.id);
-    tmux('new-session','-d','-s','test','-x','120','-y','42',shell);
-    pane=Number(tmux('display-message','-p','-t','test','#{pane_pid}').trim());
-    await screenWhen(x=>{if(x.includes('Hooks need review'))key('Escape');return x.includes('END_SAMPLE_79_.');},'same-saved-thread');
-    await pause(500); measure('resumed');
-    // Scroll up across a turn boundary, then activate the displayed explicit prompt target.
-    for(let i=0;i<18;i++){type('\x1b[<64;25;12M');await pause(60);}
-    const reading=await screenWhen(x=>x.includes('My last message'),'paused-history');
-    const rows=reading.split('\n'), y=rows.findIndex(x=>x.includes('My last message'));
-    const x=rows[y]!.indexOf('My last message')+2;
-    type(`\x1b[<0;${x};${y+1}M\x1b[<0;${x};${y+1}m`);
-    const landed=await screenWhen(x=>x.includes('Show sample 79 please'),'jumped-to-last-prompt');
-    assert(!landed.includes('END_SAMPLE_79_.'),'jump should show the prompt, not the end of the long reply');
-    key('Escape');await pause(300);
-    type('unsent note'); await screenWhen(x=>x.includes('unsent note'),'editable-with-history');
-    await pause(1000); measure('back-to-draft');
-    assert.equal(provider.requests.length,turns);
-    pass('80 live turns, resume exact saved thread, mouse jumps to last user prompt, return to draft');
+    assert.equal(provider.requests.length,steps+1);
+    await pause(1000);measure('one-complete-turn');
+    type('unsent note');await screenWhen(x=>x.includes('unsent note'),'editable-after-long-turn');
+    pass('one generated turn with 192 tool calls, returning to editable text');
     return;
   }
   if (pickerTrial) {

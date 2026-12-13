@@ -1,7 +1,7 @@
-name: Shared runtime terminal footprint
+name: Long turn terminal footprint
 on:
   push:
-    branches: [check/terminal-shared-footprint]
+    branches: [check/terminal-long-turn-footprint]
 permissions:
   contents: read
   actions: read
@@ -50,6 +50,7 @@ jobs:
         env:
           MODE: ${{ matrix.mode }}
         run: |
+          export ELPIS_TEST_COUNT_ONLY=1
           for flags in default; do
             args=()
             if test "$flags" = bounded; then args+=(--two-arenas); fi

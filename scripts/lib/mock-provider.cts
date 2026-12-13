@@ -42,7 +42,7 @@ class Provider {
           res.end(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
           return;
         }
-        this.requests.push({ path: req.url, body: request });
+        this.requests.push({ path: req.url, body: process.env.ELPIS_TEST_COUNT_ONLY ? {} : request });
         const action = this.actions.shift();
         if (!action) throw new Error('Unexpected provider request');
         // A scripted function may itself answer `{ hang: true }`.
