@@ -838,3 +838,29 @@ async fn first_subscription_browse_can_select_a_known_model_before_the_network_r
     assert!(!shown.contains("Known subscription model"), "{shown}");
     assert!(shown.contains("Loading models"), "{shown}");
 }
+
+#[tokio::test]
+async fn model_search_switches_directly_and_offers_replacement_without_revealing_keys() {
+    let (mut chat, mut rx, _ops) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.thread_id = Some(ThreadId::new());
+    let home = tempfile::tempdir().unwrap();
+    add_keyless_vendor(&mut chat, home.path());
+    codex_elpis_gateway::save_provider_key(home.path(), VENDOR, "fixture-secret").unwrap();
+    chat.provider_picker_cache
+        .insert(VENDOR.into(), vec![fixture_preset()]);
+    chat.open_model_command_popup();
+    for c in "fixture-model".chars() {
+        chat.handle_key_event(KeyCode::Char(c).into());
+    }
+    let popup = render_bottom_popup(&chat, 120);
+    assert!(popup.contains("Fixture Model") && popup.contains("Fixture Vendor"), "{popup}");
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert!(provider_events(&mut rx).iter().any(|e| matches!(e,
+        ElpisProviderEvent::Switch { provider_id, model }
+        if provider_id == VENDOR && model == "fixture-model"
+    )));
+    chat.open_elpis_provider_models(VENDOR.into(), Ok(vec![fixture_preset()]));
+    let popup = render_bottom_popup(&chat, 120);
+    assert!(popup.contains("Change API key…"), "{popup}");
+    assert!(!popup.contains("fixture-secret"));
+}
