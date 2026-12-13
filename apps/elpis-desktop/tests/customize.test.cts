@@ -44,3 +44,38 @@ test('a skill switch flips as it is pressed while the engine still answers, and 
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('pstack is available directly and through search, with a retry after failure and no duplicate after install', async () => {
+  const s = state();
+  let attempts = 0;
+  const f = await fixture({ routes: {
+    '/api/customize': () => s.reply(),
+    '/api/customize/plugins': () => ({ plugins: [], marketplaces: [], errors: [], nextCursor: null }),
+    '/api/customize/plugin': (body: { id: string; action: string }) => {
+      assert.equal(body.id, 'pstack@cursor-plugins');
+      assert.equal(body.action, 'install');
+      if (++attempts === 1) return { __http: 400, error: 'Could not download Cursor plugins' };
+      s.plugins.push({ id: body.id, name: 'pstack', description: '', marketplace: 'cursor-plugins', enabled: true });
+      return { ...s.reply(), appsNeedingAuth: [] };
+    },
+  } });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Customize', exact: true }).click();
+    await page.getByRole('radio', { name: 'Plugins', exact: true }).click();
+    const install = page.getByRole('button', { name: 'Install pstack', exact: true });
+    await install.click();
+    await page.getByText(/Could not download Cursor plugins/).waitFor();
+    await page.getByRole('button', { name: 'Add plugins' }).click();
+    const search = page.getByRole('textbox', { name: 'Search plugins' });
+    await search.fill('unrelated'); await search.press('Enter');
+    await page.getByText('No plugins match this search').waitFor();
+    assert.equal(await install.count(), 0);
+    await search.fill('PSTACK'); await search.press('Enter');
+    await install.press('Enter');
+    await page.getByRole('switch', { name: 'Use pstack' }).waitFor();
+    assert.equal(await install.count(), 0);
+    assert.equal(attempts, 2);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

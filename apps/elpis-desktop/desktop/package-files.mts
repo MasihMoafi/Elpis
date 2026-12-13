@@ -121,6 +121,7 @@ export const productionFiles = [
   "bridge/app-catalogs.mts",
   "bridge/app-directory.mts",
   "bridge/customize-page.mts",
+  "lib/pstack.mts",
   "bridge/validate.mts",
   "bridge/server.mts",
   "bridge/server-http.mts",
