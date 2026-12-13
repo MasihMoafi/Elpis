@@ -28,8 +28,11 @@
 .settings-nav-group { display:grid; gap:2px; }
 .settings-nav-empty { padding:8px; font-size:var(--text-xs); color:var(--muted-foreground); }
 .settings-nav { display:grid; align-content:start; gap:2px; position:sticky; top:0; }
-/* Keep all settings destinations visible at desktop heights; very short windows retain scrolling. Tabs keep the
- * sidebar's row height (--row-h; Masih, 1 Nov: one role, one look), so short windows fit by spacing alone (27 Oct fit rule). */
+/* Keep headings and tabs on the same whole-row grid when the full sidebar is too tall. */
+@media (min-width:761px) and (max-height:880px) {
+ .settings-mode .settings-nav > [role="tablist"] { --row-h:30px; }
+ .settings-mode .settings-nav .settings-section-link { padding-bottom:2px; }
+}
 @media (max-height:1200px) {
  .settings-mode .settings-nav { padding:8px; gap:4px; }
 }

@@ -102,7 +102,7 @@ export function ShortcutSettings() {
                         title="Turn this shortcut off"
                         onClick={() => save(item.id, "")}
                       >
-                        Off
+                        Turn off
                       </Button>
                     )}
                     {Object.hasOwn(bindings, item.id) && (

@@ -17,6 +17,14 @@ for (const colorScheme of ['light']) test(`Settings navigation never shows a par
   try {
     await f.open('chat-a');
     await openSettings(page);
+    // A 1440 × 900 desktop at the default 110% zoom.
+    await page.setViewportSize({ width: 1309, height: 818 });
+    const sections = page.getByRole('tablist', { name: 'Settings sections' });
+    await sections.getByRole('tab', { name: 'Archived chats' }).waitFor();
+    await page.waitForFunction(() => {
+      const list = document.querySelector('.settings-nav [role="tablist"]');
+      return list && list.scrollHeight <= list.clientHeight;
+    }, undefined, { timeout: 3000 });
     for (const height of [660, 620, 700, 590]) {
       await page.setViewportSize({ width: 1130, height });
       await page.waitForTimeout(350);
