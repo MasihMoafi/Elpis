@@ -39,7 +39,22 @@ class Provider {
           const id = `title_response_${this.titleRequests.length}`;
           const events = [{ type: 'response.created', response: { id } }, { type: 'response.output_item.done', output_index: 0, item }, { type: 'response.completed', response: { id, usage: { input_tokens: 50, output_tokens: 5, total_tokens: 55 } } }];
           res.writeHead(200, { 'content-type': 'text/event-stream' });
-          res.end(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
+          if(process.env.ELPIS_TEST_STREAM === '1' && item.type === 'message') {
+      const emit=(event:Record<string,unknown>)=>res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      const [created,added,delta,...tail]=events; assertEvents();
+      function assertEvents(){if(!created || !added || typeof delta?.delta!=='string')throw new Error('incomplete stream fixture');}
+      emit(created!); emit(added!);
+      const text=String(delta!.delta);
+      let offset=0;
+      const sendChunk=()=>{
+        if(res.destroyed) return;
+        if(offset>=text.length){for(const e of tail)emit(e);res.end();return;}
+        emit({...delta,delta:text.slice(offset,offset+48)});offset+=48;
+        setTimeout(sendChunk,4);
+      };
+      sendChunk();return;
+    }
+    res.end(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
           return;
         }
         this.requests.push({ path: req.url, body: request });

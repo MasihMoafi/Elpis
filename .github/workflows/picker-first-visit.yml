@@ -1,7 +1,7 @@
-name: High concurrency terminal footprint
+name: Streaming terminal footprint
 on:
   push:
-    branches: [check/terminal-thread-footprint]
+    branches: [check/terminal-stream-footprint]
 permissions:
   contents: read
   actions: read
@@ -50,6 +50,7 @@ jobs:
         env:
           MODE: ${{ matrix.mode }}
         run: |
+          export ELPIS_TEST_STREAM=1
           for flags in default bounded bounded default; do
             args=()
             if test "$flags" = bounded; then args+=(--two-arenas); fi
