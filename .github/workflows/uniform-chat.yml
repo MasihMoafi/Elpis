@@ -1,0 +1,93 @@
+name: Chat outline proof
+on:
+  push:
+    branches: [check/uniform-chat]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    env:
+      ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+      ELPIS_CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 2dad0327ccdc9f9d9bababae9ddc0eff70487a0f
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          node bridge/build-resources.mts
+          mkdir -p ~/.cache
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer-unverified
+          path: apps/elpis-desktop/out
+          run-id: 49121452149
+          github-token: ${{ github.token }}
+      - name: Confirm the old corners differ
+        run: |
+          set -o pipefail
+          if node --test --test-name-pattern='running chats' tests/sidebar-working-mark.test.cts | tee "$RUNNER_TEMP/old"; then exit 1; fi
+          grep -F 'all four chat outlines' "$RUNNER_TEMP/old"
+      - name: Build and verify chat outlines
+        run: |
+          npm run -s build
+          mkdir -p "$RUNNER_TEMP/screens"
+          ELPIS_REVIEW_SHOTS="$RUNNER_TEMP/screens" node --test tests/sidebar-working-mark.test.cts
+      - name: Inspect the desktop window
+        if: always()
+        run: |
+          node node_modules/electron/install.js
+          xvfb-run -a node <<'JS'
+          const { fixture } = require('./tests/parity-fixture.cts');
+          const { _electron } = require('playwright-core');
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const fs = require('node:fs');
+          (async () => {
+            const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'outline-'));
+            const f = await fixture({ desktop: false, chat: [['first','A short message','Ready.']] });
+            let app;
+            try {
+              app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox','--ozone-platform=x11',path.resolve('tests/session-windows-electron.cts')], env: {...process.env, XDG_SESSION_TYPE:'x11',WAYLAND_DISPLAY:'',HOME:root,ELPIS_HOME:root,SESSION_WINDOW_PROFILE:path.join(root,'profile'),SESSION_WINDOW_URL:f.page.url()} });
+              const page = await app.firstWindow(); page.setDefaultTimeout(10000);
+              await page.locator('.thread-row[data-thread-id="chat-a"] .thread-link').click();
+              await page.locator('.message.user').first().waitFor();
+              const shots = process.env.RUNNER_TEMP+'/screens/';
+              for (const action of ['hover','focus','switch']) {
+                if(action==='hover') await page.locator('.chat-tab.active').hover();
+                if(action==='focus') await page.locator('.composer [contenteditable=true], .composer textarea').first().click();
+                if(action==='switch'){
+                  await page.locator('.thread-row[data-thread-id="chat-b"] .thread-link').click();
+                  await page.locator('.thread-row[data-thread-id="chat-b"].active').waitFor();
+                  await page.locator('.thread-row[data-thread-id="chat-a"] .thread-link').click();
+                  await page.locator('.thread-row[data-thread-id="chat-a"].active').waitFor();
+                  await page.locator('.message.user').first().waitFor();
+                }
+                await page.screenshot({path:shots+action+'.png'});
+                const lines=await page.locator('.chat-tab.active,.thread-row.active,.message.user,.composer').evaluateAll(nodes=>nodes.map(node=>{
+                  const edge=getComputedStyle(node,'::before');
+                  return [edge.borderRadius,edge.cornerShape,edge.border,edge.boxShadow];
+                }));
+                console.log(action,lines);
+                assert.ok(lines.length>=4);
+                for(const line of lines)assert.deepEqual(line,lines[0]);
+              }
+            } finally {await app?.close(); await f.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: chat-frame
+          path: ${{ runner.temp }}/screens
+          retention-days: 3
