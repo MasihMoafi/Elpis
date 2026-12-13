@@ -361,7 +361,7 @@ Literal: ` + '`\\mid`';
       await frame('reservation');
       assert.equal(provider.requests.length, 1);
       type('Try again'); await pause(250); key('Enter');
-      await screenWhen(s => s.includes('Insufficient credits'), 'insufficient');
+      await screenWhen(s => s.split('\n').map(line => line.split('┃')[0]!.trim()).join(' ').includes('Insufficient credits'), 'insufficient');
       assert.equal(provider.requests.length, 2);
       type('Manual retry'); await pause(250); key('Enter');
       await screenWhen(s => s.includes('MANUAL_RETRY_OK'), 'retry');
