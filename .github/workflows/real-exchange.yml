@@ -11,6 +11,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - run: cp exchange.mjs "$RUNNER_TEMP/exchange.mjs"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: db9365cd69c31d89a2daa91b8035fa9c6d230241
+          persist-credentials: false
+      - run: cp "$RUNNER_TEMP/exchange.mjs" exchange.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: {node-version: '26.1.0'}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -26,3 +32,57 @@ jobs:
           npm ci --prefix apps/elpis-desktop --ignore-scripts --no-audit --no-fund
           (cd apps/elpis-desktop && node bridge/build-resources.mts)
           timeout 110 node ./exchange.mjs
+      - name: Check durable sources, failed sends and delegation
+        working-directory: apps/elpis-desktop
+        run: node --test --test-name-pattern="message history survives" bridge/sessions-map-route.test.mts
+      - name: Wait for the matching renderer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in {1..35}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49126921584/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer-unverified
+          path: apps/elpis-desktop/out
+          run-id: 49126921584
+          github-token: ${{ github.token }}
+      - name: Verify project milestones and inspect the actual message on the graph
+        working-directory: apps/elpis-desktop
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          ELPIS_REVIEW_SHOTS: ${{ runner.temp }}/screens
+        run: |
+          test "$(cat out/.commit)" = "$(git rev-parse HEAD)"
+          node <<'JS'
+          const {fixture,THREADS}=require('./tests/parity-fixture.cts');
+          const {captureReview}=require('./tests/controls.cts');
+          const saved=JSON.parse(require('node:fs').readFileSync(process.env.RUNNER_TEMP+'/proof.json'));
+          const {from,to,text}=saved.messages[0];
+          (async()=>{
+            const f=await fixture({width:1420,height:840,storage:{'elpis-workflows-view-v1':'map'},
+              threads:[THREADS[0],{...THREADS[1],id:from,name:'Release lead'},{...THREADS[2],id:to,name:'Verification agent'}],
+              routes:{'/api/workflows/messages':()=>saved,'/api/workflows/workspace':()=>({cwd:'/tmp/parity-fixture'})}});
+            const {page}=f;
+            try {
+              await page.locator('.nav-list').getByRole('button',{name:'Workflows',exact:true}).click();
+              const edge=page.locator('.react-flow__edge').first();
+              await edge.waitFor({state:'attached'});
+              await captureReview(page,'real-edge');
+              await edge.locator('.react-flow__edge-interaction').click();
+              await page.getByText(text,{exact:true}).waitFor();
+              await captureReview(page,'real-inspected');
+            }finally{await captureReview(page,'real-last');await f.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+          node --test --test-name-pattern="live project roadmap|recorded exchange between" tests/codebase-page.test.cts tests/sessions-map.test.cts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: roadmap
+          path: ${{ runner.temp }}/screens
+          retention-days: 3
