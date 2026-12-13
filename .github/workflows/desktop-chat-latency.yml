@@ -1,0 +1,101 @@
+name: Chat selection under delayed saves
+on:
+  push:
+    branches: [check/desktop-chat-latency]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 000ff1b836fb4080823ded993cab2c2311e01e2c
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - name: Install the browser driver
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm install --prefix "$RUNNER_TEMP/ui" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          mkdir -p "$RUNNER_TEMP/evidence"
+      - name: Wait for the exact exported UI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in {1..30}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49120442267/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer-unverified
+          path: apps/elpis-desktop/out
+          run-id: 49120442267
+          github-token: ${{ github.token }}
+      - name: Measure a click to editable draft with 500 provider models
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/ui/node_modules/playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          ELPIS_REVIEW_SHOTS: ${{ runner.temp }}/evidence
+        run: |
+          set -o pipefail
+          test "$(cat out/.commit)" = "$(git rev-parse HEAD)"
+          node <<'NODE' | tee "$RUNNER_TEMP/evidence/latency.log"
+          const {fixture, THREADS} = require('./tests/parity-fixture.cts');
+          const assert = require('node:assert/strict');
+          const {captureReview} = require('./tests/controls.cts');
+          const efforts = ['none','minimal','low','medium','high','xhigh','max'].map(reasoningEffort => ({reasoningEffort}));
+          const data = Array.from({length:500},(_,index) => ({
+            id:'vendor/model-'+index,model:'vendor/model-'+index,displayName:'Fixture model '+index,supportedReasoningEfforts:efforts,
+          }));
+          (async () => {
+            const f = await fixture({width:1400,height:940, running:true,
+              threads:[{...THREADS[0],modelProvider:'openrouter',model:data[0].model,status:{type:'active'}}],
+              routes:{
+                '/api/settings':()=>({version:'test',main:{provider:'openai',model:'gpt-6.3-astra'},background:{},memory:{},smartPrune:{explicitOverride:{}},write:{available:false},providers:[{id:'openrouter',displayName:'OpenRouter'},{id:'openai',displayName:'OpenAI'}]}),
+                '/api/models':(_,url)=>({data:url.searchParams.get('provider')==='openrouter'?data:[{id:'gpt-6.3-astra',model:'gpt-6.3-astra'}]}),
+                '/api/threads/chat-a/effort':async()=>{await new Promise(r=>setTimeout(r,2000));return {reasoningEffort:'high'}},
+              }});
+            const {page,composer}=f;
+            try {
+              await f.open('chat-a');
+              await page.evaluate(()=>{
+                document.documentElement.setAttribute('data-accent','teal');
+                document.addEventListener('pointerdown',e=>{if(e.target.closest('[role=option]'))window.picked=performance.now()},true);
+                document.addEventListener('focusin',e=>{if(e.target.getAttribute('aria-label')==='Message Elpis')window.focused=performance.now()},true);
+                document.addEventListener('input',e=>{if(e.target.getAttribute('aria-label')==='Message Elpis')requestAnimationFrame(()=>window.typed=performance.now())},true);
+              });
+              for (const [label,value,key] of [['Model','vendor/model-499','A'],['Reasoning effort','high','B']]) {
+                await page.getByLabel(label,{exact:true}).click();
+                if (label==='Model') await page.getByLabel('Search models',{exact:true}).fill('model-499');
+                await page.locator('[role="option"][data-value="'+value+'"]').click();
+                await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Message Elpis' && window.focused>=window.picked);
+                await page.keyboard.type(key);
+                await page.waitForFunction(()=>window.typed>=window.picked);
+                const timing=await page.evaluate(()=>({focus:Math.round(window.focused-window.picked),draft:Math.round(window.typed-window.picked)}));
+                console.log(label, timing);
+                assert.ok(timing.draft<1500);
+              }
+              assert.equal(await composer.inputValue(),'AB');
+              await page.keyboard.press('Alt+n');
+              await page.getByRole('list',{name:'Queued follow-ups'}).getByText('AB',{exact:true}).waitFor();
+              assert.ok(!f.posts.some(p=>/\/(turns|steer|interrupt|settings)$/.test(p.path)));
+              await captureReview(page,'delayed-provider');
+              assert.deepEqual(f.errors,[]);
+            } finally {await captureReview(page,'last-frame');await f.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          NODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: chat-latency-evidence
+          path: ${{ runner.temp }}/evidence
+          retention-days: 3
