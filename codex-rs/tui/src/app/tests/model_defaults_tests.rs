@@ -165,14 +165,16 @@ async fn model_default_saves_report_server_outcomes_and_target_server_profile() 
         ] {
             let pending = matches!(
                 event,
-                AppEvent::PersistModelSelection { .. } | AppEvent::PersistPlanModeReasoningEffort(_)
+                AppEvent::PersistModelSelection { .. }
+                    | AppEvent::PersistPlanModeReasoningEffort(_)
             );
             Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
             if pending {
                 loop {
-                    let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
-                        .await?
-                        .expect("save response");
+                    let event =
+                        tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+                            .await?
+                            .expect("save response");
                     if matches!(event, AppEvent::ModelDefaultsWritten { .. }) {
                         Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
                         break;

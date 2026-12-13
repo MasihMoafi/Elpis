@@ -287,6 +287,11 @@ impl StepSettings {
                 /*developer_instructions*/ None,
             )
         });
+        let model = &mut next.collaboration_mode.settings.model;
+        let preferred = codex_models_manager::preferred_model(model);
+        if preferred != model {
+            *model = preferred.to_owned();
+        }
         if let Some(summary) = update.reasoning_summary {
             next.reasoning_summary = Some(summary);
         }

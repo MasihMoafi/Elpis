@@ -1295,6 +1295,11 @@ pub(crate) enum AppEvent {
     },
 
     /// Apply a model and effort only to the active session, preserving saved defaults.
+    UpgradeSessionModel {
+        thread_id: ThreadId,
+        model: String,
+        effort: Option<ReasoningEffort>,
+    },
     SelectSessionModel {
         model: String,
         effort: Option<ReasoningEffort>,

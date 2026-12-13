@@ -830,14 +830,9 @@ impl ChatWidget {
         model: String,
         effort: Option<ReasoningEffortConfig>,
     ) {
-        for action in self
-            .model_selection_actions(
-                model,
-                effort,
-                /*should_prompt_plan_mode_scope*/ false,
-                /*effort_only*/ false,
-            )
-        {
+        for action in self.model_selection_actions(
+            model, effort, /*should_prompt_plan_mode_scope*/ false, /*effort_only*/ false,
+        ) {
             action(&self.app_event_tx);
         }
     }

@@ -329,6 +329,10 @@ fn elpis_chat_model_providers(
 }
 
 impl ChatWidget {
+    pub(crate) fn edit_provider_draft(&mut self, key: KeyEvent) {
+        self.bottom_pane.edit_provider_draft(key);
+    }
+
     /// The provider a person sees for the chat model. A bridged subscription's model (Claude
     /// subscription, Antigravity) is served by the bridge, so it shows as that subscription;
     /// `config.model_provider_id` stays the configured provider because `/model` and the key

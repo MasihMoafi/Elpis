@@ -2597,6 +2597,13 @@ impl App {
             AppEvent::PersistDaybreakSelection { thread_id, enabled } => {
                 self.persist_daybreak_selection(app_server, thread_id, enabled).await;
             }
+            AppEvent::UpgradeSessionModel { thread_id, model, effort } => {
+                if self.active_thread_id == Some(thread_id)
+                    && codex_models_manager::preferred_model(self.chat_widget.current_model()) == model
+                {
+                    self.select_session_model(app_server, model, effort).await;
+                }
+            }
             AppEvent::SelectSessionModel { model, effort } => {
                 self.app_event_tx.send(AppEvent::FollowTranscript);
                 self.select_session_model(app_server, model, effort).await;

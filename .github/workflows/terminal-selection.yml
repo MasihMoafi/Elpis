@@ -37,6 +37,10 @@ jobs:
           rustup toolchain install 1.95.0 --profile minimal --no-self-update
           cd codex-rs
           cargo build --release --locked -p codex-cli --bin codex
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate
+          path: codex-rs/target/release/codex
       - name: Test against the installed engine
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,6 +58,9 @@ jobs:
           for action in menu session inline shortcut; do
             node scripts/terminal-input.test.cts "$terminal" --fullscreen --effort-case="$action"
           done
+          node scripts/terminal-input.test.cts "$terminal" --fullscreen --effort-case=menu --upgrade-astra
+          unset PROBE_ENGINE
+          EFFORT_FRAMES="$RUNNER_TEMP/screens" xvfb-run -a node scripts/terminal-input.test.cts "$terminal" --fullscreen --effort-case=menu --upgrade-astra
           mkdir -p "$RUNNER_TEMP/verified"
           cp "$terminal" "$RUNNER_TEMP/verified/"
           cd "$RUNNER_TEMP/verified"
@@ -63,6 +70,11 @@ jobs:
         with:
           name: verified-terminal
           path: ${{ runner.temp }}/verified
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: screens
+          path: ${{ runner.temp }}/screens
       - if: failure()
         run: |
           for f in /tmp/elpis-terminal-input-*/*.txt; do
