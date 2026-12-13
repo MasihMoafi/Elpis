@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 000ff1b836fb4080823ded993cab2c2311e01e2c
+          ref: ed0b14448a914faf5f94a36f8837f677761b0d4a
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -30,7 +30,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in {1..30}; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49120442267/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49121452149/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
             sleep 5
           done
           exit 1
@@ -38,7 +38,7 @@ jobs:
         with:
           name: renderer-unverified
           path: apps/elpis-desktop/out
-          run-id: 49120442267
+          run-id: 49121452149
           github-token: ${{ github.token }}
       - name: Measure a click to editable draft with 500 provider models
         env:
@@ -93,6 +93,7 @@ jobs:
             } finally {await captureReview(page,'last-frame');await f.close()}
           })().catch(e=>{console.error(e);process.exitCode=1});
           NODE
+          node --test --test-name-pattern="accented corners|running chats animate|model picker searches|a queued turn uses|model and effort stay" tests/sidebar-working-mark.test.cts tests/menus.test.cts tests/ux-everyday.test.cts tests/tabs.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
