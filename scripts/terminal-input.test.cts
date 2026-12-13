@@ -27,6 +27,11 @@ const queueCodeModeDelivery = process.argv.includes('--queue-code-mode-delivery'
 const queueEmptyEnter = process.argv.includes('--queue-empty-enter');
 const nativeCodeMode = queueCodeModeDelivery || queueEmptyEnter;
 const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaudeDelivery;
+const effortProbe = process.argv.includes('--effort-roundtrip');
+const ledgerProbe = process.argv.includes('--ledger-roundtrip');
+const slowEffortExpected = process.argv.includes('--expect-blocked');
+let takeEffortReply = false;
+const effortsSent: string[] = [];
 const delayedRecall = process.argv.includes('--queue-delayed-recall');
 const useBridge = process.argv.includes('--bridge') || queueClaude;
 const useLauncher = process.argv.includes('--launcher');
@@ -192,8 +197,9 @@ async function stopAppServer() {
   }
   const isolatedEnv = { ...process.env, HOME: userHome, CODEX_HOME: home, ELPIS_HOME: home, CODEX_AUTH_HOME: home,
     ELPIS_SHARED_BRIDGE: '', ELPIS_BRIDGE_SOCKET: '', TERM: 'xterm-256color' };
+  if (ledgerProbe) fs.writeFileSync(path.join(cwd,'AGENTS.md'), 'SYNTHETIC_LEDGER_NOTE_80782');
   let remote = useLauncher ? null : await startAppServer(isolatedEnv);
-  if (delayedRecall) {
+  if (delayedRecall || effortProbe) {
     assert.ok(typeof remote === 'string' && remote.startsWith('ws://'), 'Delayed recall requires the private websocket fixture');
     const WebSocket: SocketApi = require('../tools/elpis-claude/node_modules/ws');
     const upstreamAddress = remote;
@@ -211,6 +217,11 @@ async function stopAppServer() {
         const data = raw.toString();
         const message: RecallReply = JSON.parse(data);
         if (message.method === 'turn/steer' || message.method === 'turn/start') proxiedSubmissions++;
+        if (effortProbe && message.method === 'thread/settings/update') {
+          const value = JSON.parse(data).params.effort;
+          if (value) effortsSent.push(value);
+          if (takeEffortReply) { takeEffortReply = false; recallIds.add(message.id); }
+        }
         if (message.method === 'turn/steer/cancel') recallIds.add(message.id);
         if (upstream.readyState === WebSocket.OPEN) upstream.send(data); else queued.push(data);
       });
@@ -233,6 +244,51 @@ async function stopAppServer() {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
+  if (effortProbe) {
+    takeEffortReply = true;
+    key('S-Up');
+    await screenWhen(() => Boolean(releaseRecallReply), 'effort-ack-held');
+    key('S-Down'); type('draft while saving');
+    await pause(650);
+    const responsive = capture().includes('draft while saving');
+    console.log(JSON.stringify({editableBeforeReply:responsive,effortsWhileHeld:effortsSent.slice()}));
+    assert.equal(responsive,!slowEffortExpected);
+    releaseRecallReply!();
+    await screenWhen(s=>s.includes('draft while saving') && effortsSent.at(-1)==='medium','last-effort-wins');
+    provider.actions.push(message('EFFORT_RECEIVED'));
+    key('Enter'); await screenWhen(s=>s.includes('EFFORT_RECEIVED'),'effort-reply');
+    const chosen = (provider.requests.at(-1)?.body.reasoning as {effort?:string})?.effort;
+    assert.equal(chosen,'medium'); assert.deepEqual(effortsSent.slice(-2),['high','medium']);
+    pass('up then down is ordered; next turn uses medium exactly once'); return;
+  }
+  if (ledgerProbe) {
+    tmux('resize-window','-t','test','-x','160','-y','65');
+    const toggleCount = async (count:number) => {
+      // Toggle the actual source row with its mouse hit target.
+      if (!capture().includes('Space/Enter')) key('M-c');
+      const screen=await screenWhen(s=>s.includes('Project AGENTS.md'),'source-visible');
+      const rows=screen.split('\n');const y=rows.findIndex(s=>s.includes('Project AGENTS.md'));
+      const x=rows[y]!.indexOf('Project AGENTS.md')+2;
+      for(let i=0;i<count;i++){ type(`\x1b[<0;${x};${y+1}M\x1b[<0;${x};${y+1}m`);await pause(170); }
+      key('M-c');await pause(150);
+    };
+    const turn=async (i:number) => {
+      const answer='RESULT_LEDGER_'+i;
+      provider.actions.push(message(answer));
+      type('ordinary note '+i);await pause(200);key('Enter');
+      await screenWhen(s=>s.includes(answer),'ledger-answer-'+i);await pause(250);
+    };
+    await turn(1); await toggleCount(2); await turn(2);
+    await toggleCount(1); await turn(3); await toggleCount(1); await turn(4);
+    const bodies=provider.requests.map(r=>r.body);
+    const counts=bodies.map(b=>JSON.stringify(b).split('SYNTHETIC_LEDGER_NOTE_80782').length-1);
+    const inputs=bodies.map(b=>b.input as unknown[]);
+    const prefix=inputs[0]!.every((v,i)=>JSON.stringify(v)===JSON.stringify(inputs[1]![i]));
+    const sharedKey=bodies.every(b=>b.prompt_cache_key===bodies[0]!.prompt_cache_key);
+    console.log(JSON.stringify({sourceCopies:counts,roundTripUnchangedInputPrefix:prefix,sharedKey,firstInputItems:inputs[0]!.length,unchangedSettings:['instructions','tools','model'].every(k=>JSON.stringify(bodies[0]![k])===JSON.stringify(bodies[1]![k]))}));
+    assert.deepEqual(counts,[1,1,0,1]);assert.equal(prefix,true);assert.equal(sharedKey,true);
+    pass('toggling twice keeps the request prefix; withdrawal removes the source and readmission restores one copy');return;
+  }
   if (checkQueue) {
     const remap = process.argv.includes('--remap-queue');
     const unbound = process.argv.includes('--disable-queue');
