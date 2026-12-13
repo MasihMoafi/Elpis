@@ -56,7 +56,7 @@ jobs:
           export PROBE_ENGINE="$RUNNER_TEMP/engine/elpis"
           terminal="$PWD/codex-rs/target/release/codex"
           failed=0
-          for action in menu session inline shortcut; do
+          for action in menu session inline shortcut default; do
             node scripts/terminal-input.test.cts "$terminal" --fullscreen --effort-case="$action" || failed=1
           done
           node scripts/terminal-input.test.cts "$terminal" --fullscreen --effort-case=menu --upgrade-astra || failed=1
