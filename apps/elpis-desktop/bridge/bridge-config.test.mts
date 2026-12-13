@@ -195,6 +195,28 @@ test("conversation pages keep a full page of chats when recent agent runs outnum
   }
 });
 
+test("follow-ups refresh Subagents in both directions without restarting the active turn", async () => {
+  const { client, socket, configRead } = fixture();
+  try {
+    await client.initialize();
+    await client.resume(ROOT, {});
+    await client.send(ROOT, { text: "Keep going" });
+    for (const enabled of [false, true, false]) {
+      configRead.config.features.multi_agent = enabled;
+      await client.steer(ROOT, { expectedTurnId: "new-turn", text: "Follow-up" });
+      const params = required(required(socket.sent.findLast(row => row.method === "turn/steer")).params);
+      const policy = required(params.additionalContext?.["elpis.subagents"]);
+      assert.equal(policy.kind, "application");
+      assert.match(policy.value, enabled ? /Subagents are enabled/ : /Subagents are disabled/);
+      assert.equal(required(required(params.input)[0]).text, "Follow-up");
+    }
+    assert.equal(socket.sent.filter(row => row.method === "turn/start").length, 1);
+    assert.equal(socket.sent.filter(row => row.method === "thread/resume").length, 1);
+  } finally {
+    client.close();
+  }
+});
+
 test("Subagents permits optional delegation and refreshes its policy on the next turn of a loaded chat", async () => {
   const { client, socket, threads, configRead } = fixture();
   try {

@@ -12,7 +12,7 @@ import { collaborationMode, modeOf, permissionMode, permissionSetting, reviewTar
 import { internal_attach, internal_decorate } from "./client-thread-list.mts";
 import { internal_browserOptions, internal_rpc, internal_forkOwned } from "./client-rpc.mts";
 import { internal_chatModel } from "./client-context.mts";
-import { internal_current, internal_effort, internal_startTurn } from "./client-rewind.mts";
+import { delegationContext, internal_current, internal_effort, internal_startTurn } from "./client-rewind.mts";
 import { internal_mutate } from "./client-mutation.mts";
 import type { DesktopClient } from "./client.mts";
 import type { ClientState } from "./client-state.mts";
@@ -346,8 +346,9 @@ export async function impl_steer(
     if (thread.desktopAccess.mode === "continue")
       throw new BridgeError("Wait for this agent to finish; a message then continues it in a new conversation.", 409);
     await clientState.workflowRuns.noteManualSteer(id as string);
+    const additionalContext = await delegationContext(this, clientState);
     try {
-      return await internal_rpc(this, clientState, "turn/steer", params);
+      return await internal_rpc(this, clientState, "turn/steer", { ...params, additionalContext });
     } catch (error) {
       const failure = error as { code?: unknown; engineMessage: string };
       // A compaction cannot take a message (codex-rs turn_processor.rs): the app queues it for the compaction's end.
@@ -370,7 +371,7 @@ export async function impl_steer(
         })
       ).data?.find((turn: { status?: string }) => turn.status === "inProgress")?.id;
       if (running && running !== params.expectedTurnId)
-        return internal_rpc(this, clientState, "turn/steer", { ...params, expectedTurnId: running });
+        return internal_rpc(this, clientState, "turn/steer", { ...params, additionalContext, expectedTurnId: running });
       if (running) throw error;
       return internal_startTurn.call(this, clientState, thread, { threadId: id, input });
     }

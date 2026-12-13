@@ -274,22 +274,24 @@ export async function impl_rewind(this: DesktopClient, clientState: ClientState,
   });
 }
 
+/** Both new turns and follow-ups need the setting that was saved at send time. */
+export async function delegationContext(client: DesktopClient, state: ClientState) {
+  const { config } = await internal_rpc(client, state, "config/read", { includeLayers: false });
+  const policy = config?.features?.multi_agent === false ? SUBAGENT_POLICY.disabled : SUBAGENT_POLICY.enabled;
+  return {
+    "elpis.subagents": { kind: "application", value: `${policy}\nApplies to turn request ${randomUUID()}.` },
+  };
+}
+
 export async function internal_startTurn(
   this: DesktopClient,
   clientState: ClientState,
   thread: { id: string; cwd?: string | undefined; model?: unknown },
   params: Record<string, unknown> & { model?: unknown; additionalContext?: Record<string, unknown> | undefined },
 ) {
-  // Application context reaches already-loaded chats; resume config overrides do not.
-  const { config } = await internal_rpc(this, clientState, "config/read", { includeLayers: false });
-  const policy = config?.features?.multi_agent === false ? SUBAGENT_POLICY.disabled : SUBAGENT_POLICY.enabled;
-  // Refresh even when unchanged: a model/effort change may add a new native mode hint.
   params = {
     ...params,
-    additionalContext: {
-      ...params.additionalContext,
-      "elpis.subagents": { kind: "application", value: `${policy}\nApplies to turn request ${randomUUID()}.` },
-    },
+    additionalContext: { ...params.additionalContext, ...(await delegationContext(this, clientState)) },
   };
   // Snapshot before turn/start can execute tools. Non-Git or oversized folders still support conversation rewind.
   const pending = `pending-${randomUUID()}`;
