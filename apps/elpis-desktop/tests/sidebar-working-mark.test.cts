@@ -19,8 +19,13 @@ test('accented corners end at the diagonal without a tail on tabs or messages', 
       await element.scrollIntoViewIfNeeded();
       const cut = await element.evaluate(node => parseFloat(getComputedStyle(node).borderBottomRightRadius));
       assert.ok(cut > 0, `${name}: expected a beveled corner`);
-      const png = await element.screenshot({ animations: 'disabled', ...(process.env.ELPIS_REVIEW_SHOTS
-        ? { path: path.join(process.env.ELPIS_REVIEW_SHOTS, `corner-end-${name}.png`) } : {}) });
+      if (process.env.ELPIS_REVIEW_SHOTS) await element.screenshot({
+        animations: 'disabled', path: path.join(process.env.ELPIS_REVIEW_SHOTS, `corner-end-${name}.png`),
+      });
+      // Sample the solid stroke in isolation. The shared glow intentionally fades over the corner.
+      const png = await element.screenshot({
+        animations: 'disabled', style: '.task-tab.chat-tab.active::before, .message.user::before { box-shadow:none!important; }',
+      });
       const { data, info: { width, height, channels } } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
       const pixel = (x: number, y: number) => [0, 1, 2].map(channel => data[(y * width + x) * channels + channel] ?? 0);
       const at = side === 'bottom'

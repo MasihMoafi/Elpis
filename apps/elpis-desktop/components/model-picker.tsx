@@ -295,7 +295,10 @@ export function ModelPicker({
   const rows = useMemo(() => tab === "all" ? available : available.filter(item => item.choiceId === tab), [available, tab]);
   const groups = connectionOrder(choices);
   const configured = choices.filter(choice => !!choice.provider);
+  // Only a committed pick returns to typing. Escape restores the trigger for keyboard navigation.
+  const picked = useRef(false);
   const choose = (choice: { model: string; choiceId: string }) => {
+    picked.current = true;
     onChange(choice);
     setOpen(false);
     setQuery("");
@@ -310,6 +313,7 @@ export function ModelPicker({
       onOpenChange={next => {
         setOpen(next);
         if (next) {
+          picked.current = false;
           setQuery("");
           setTab(choices.length === 1 ? (choices[0]?.id ?? "all") : "all");
           setCatalogs(previous =>
@@ -337,7 +341,10 @@ export function ModelPicker({
         {currentProvider && <span className="model-trigger-provider">{currentProvider}</span>}
         <ChevronDown size={16} />
       </ComboboxTrigger>
-      <ComboboxContent finalFocus={returnFocus} className="model-picker-content">
+      <ComboboxContent
+        finalFocus={() => (picked.current && returnFocus?.current) || true}
+        className="model-picker-content"
+      >
         <SearchField variant="bare">
           <ComboboxInput aria-label="Search models" placeholder="Search models…" autoFocus />
         </SearchField>

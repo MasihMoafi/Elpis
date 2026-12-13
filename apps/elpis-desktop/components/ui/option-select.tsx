@@ -5,7 +5,7 @@ type Change = { target: { value: string }; currentTarget: { value: string } };
 type Props = Omit<React.ComponentProps<"select">, "onChange" | "value" | "defaultValue" | "multiple" | "size"> & {
   /** The trigger's size, as the shared select has them. */
   size?: "sm" | "default";
-  finalFocus?: React.ComponentProps<typeof SelectContent>["finalFocus"];
+  finalFocus?: React.RefObject<HTMLElement | null> | undefined;
   value?: string | number;
   defaultValue?: string | number;
   onChange?: (event: Change) => void;
@@ -57,6 +57,7 @@ export function OptionSelect({
   id,
   ...props
 }: Props) {
+  const picked = useRef(false);
   const [internal, setInternal] = useState(String(defaultValue));
   const keyboardDispatch = useRef<KeyboardEvent | null>(null),
     triggerProps = props as React.ComponentProps<typeof SelectTrigger>;
@@ -70,6 +71,7 @@ export function OptionSelect({
       required={required}
       name={name}
       items={items.map(item => ({ value: item.value, label: item.label }))}
+      onOpenChange={open => { if (open) picked.current = false; }}
       onValueChange={(next, details) => {
         // Collection registration can briefly lose a replaced option. That is not a field edit.
         // Base UI's closed-list typeahead also uses this synthetic reason, synchronously inside keydown.
@@ -78,6 +80,7 @@ export function OptionSelect({
           return;
         }
         if (next == null) return;
+        picked.current = true;
         const value = String(next);
         setInternal(value);
         onChange?.({ target: { value }, currentTarget: { value } });
@@ -99,7 +102,11 @@ export function OptionSelect({
       >
         <SelectValue placeholder={label}>{label}</SelectValue>
       </SelectTrigger>
-      <SelectContent finalFocus={finalFocus} alignItemWithTrigger={false} className="elpis-select-content">
+      <SelectContent
+        finalFocus={finalFocus ? () => (picked.current && finalFocus.current) || true : undefined}
+        alignItemWithTrigger={false}
+        className="elpis-select-content"
+      >
         {items.map(item => (
           <SelectItem key={item.value} value={item.value} disabled={item.disabled} data-value={item.value}>
             {item.hint ? (
