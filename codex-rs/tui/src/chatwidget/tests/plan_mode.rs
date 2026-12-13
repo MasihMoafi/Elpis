@@ -478,10 +478,12 @@ async fn reasoning_selection_in_plan_mode_model_switch_does_not_open_scope_promp
         rx.try_recv(),
         Ok(AppEvent::SelectSessionModel { model, effort: Some(_) }) if model == "gpt-5.6-terra"
     );
-    assert!(std::iter::from_fn(|| rx.try_recv().ok()).all(|event| !matches!(
-        event,
-        AppEvent::OpenPlanReasoningScopePrompt { .. } | AppEvent::PersistModelSelection { .. }
-    )));
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok()).all(|event| !matches!(
+            event,
+            AppEvent::OpenPlanReasoningScopePrompt { .. } | AppEvent::PersistModelSelection { .. }
+        ))
+    );
 }
 
 #[tokio::test]
