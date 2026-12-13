@@ -16,7 +16,7 @@ async function main() {
   await fs.mkdir(shots, { recursive: true });
   const root = await fs.mkdtemp('/tmp/ledger-app-'), home = path.join(root, 'elpis');
   await fs.mkdir(home); await fs.mkdir(path.join(root, 'run'), { mode: 0o700 });
-  await fs.writeFile(path.join(home, 'config.toml'), '[features]\nplugins = true\n[mcp_servers.ledger]\ncommand = "node"\nargs = ["--version"]\nenabled = true\n');
+  await fs.writeFile(path.join(home, 'config.toml'), '[features]\nplugins = false\n[mcp_servers.ledger]\ncommand = "node"\nargs = ["--version"]\nenabled = true\n');
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, LANG: 'C.UTF-8', ELPIS_NODE_BIN: process.execPath, HOME: root, ELPIS_HOME: home, CODEX_HOME: home, CODEX_AUTH_HOME: home, ELPIS_CONFIG_DIR: home,
     XDG_RUNTIME_DIR: `${root}/run`, XDG_CONFIG_HOME: `${root}/config`, XDG_CACHE_HOME: `${root}/cache`, XDG_DATA_HOME: `${root}/data`,
     XDG_STATE_HOME: `${root}/state`, TMPDIR: root, EXCALIDRAW_LOCAL_DIR: `${root}/love-spot`, EXCALIDRAW_SCREENSHOTS_DIR: shots, ELECTRON_OZONE_PLATFORM_HINT: 'x11' };
@@ -91,6 +91,9 @@ async function main() {
       await page.getByRole('button', { name: 'Not now', exact: true }).click();
       await ledger('Plugins');
       const install = page.getByRole('button', { name: 'Install pstack', exact: true });
+      await page.setViewportSize({ width: 900, height: 740 });
+      await shot('narrow');
+      await page.setViewportSize({ width: 1440, height: 900 });
       await shot('before');
       if (process.argv.includes('--before')) {
         assert.equal(await install.count(), 0);
@@ -102,18 +105,27 @@ async function main() {
         return;
       }
       try {
+        await page.getByRole('button', { name: 'Add plugins' }).click();
+        const search = page.getByRole('textbox', { name: 'Search plugins' });
+        await search.fill('pstack'); await search.press('Enter');
+        await install.waitFor();
+        await shot('search');
+        await page.getByRole('button', { name: 'Add plugins' }).click();
         await install.click();
         page.setDefaultTimeout(90000);
         await checked('pstack', true);
         await shot('installed');
         await ledger('Skills');
-        await page.getByText('setup-pstack', { exact: true }).first().waitFor({ timeout: 5000 });
+        const setup = page.getByText('pstack:setup-pstack', { exact: true }).first();
+        await setup.waitFor({ timeout: 5000 });
+        await setup.scrollIntoViewIfNeeded();
         await shot('skills');
         await page.reload(); await ledger('Plugins'); await checked('pstack', true);
         assert.equal(await install.count(), 0);
         await page.getByRole('switch', { name: 'Use pstack' }).click();
         await checked('pstack', false);
         await page.reload(); await ledger('Plugins'); await checked('pstack', false);
+        await theme('dark');
         await shot('disabled');
         assert.equal(await install.count(), 0);
         assert.deepEqual(errors, []);
