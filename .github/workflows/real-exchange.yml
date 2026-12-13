@@ -14,19 +14,20 @@ jobs:
       - run: cp exchange.mjs "$RUNNER_TEMP/exchange.mjs"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 2e4f7b17a45c2c31ade0e4b282606f66292b2f3a
+          ref: e5ec7319a0d9eed19a478925de46e78d8dab2cc8
           persist-credentials: false
       - run: cp "$RUNNER_TEMP/exchange.mjs" exchange.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: {node-version: '26.1.0'}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: candidate
+          name: verified-terminal
           path: ${{ runner.temp }}/engine
-          run-id: 49114295847
+          run-id: 49133510065
           github-token: ${{ github.token }}
       - name: Send a message between two independent sessions on the real shared engine
         run: |
+          (cd "$RUNNER_TEMP/engine" && test "$(cat source)" = "f30fb3f22c1a987ea59ed385dc056aaa588f9ca9" && sha256sum --check SHA256SUMS)
           chmod +x "$RUNNER_TEMP/engine/codex"
           npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
           npm ci --prefix apps/elpis-desktop --ignore-scripts --no-audit --no-fund
@@ -40,7 +41,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in {1..35}; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49135365222/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49136421482/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
             sleep 5
           done
           exit 1
@@ -48,7 +49,7 @@ jobs:
         with:
           name: renderer-unverified
           path: apps/elpis-desktop/out
-          run-id: 49135365222
+          run-id: 49136421482
           github-token: ${{ github.token }}
       - name: Verify project milestones and inspect the actual message on the graph
         working-directory: apps/elpis-desktop
@@ -81,6 +82,7 @@ jobs:
           })().catch(e=>{console.error(e);process.exitCode=1});
           JS
           node --test --test-concurrency=2 --test-name-pattern="live project roadmap|recorded exchange between|map dialogue follows|scheduling puts timing|assigned board links|projects: explicit membership" tests/project-membership.test.cts tests/codebase-page.test.cts tests/sessions-map.test.cts tests/automations.test.cts tests/canvas-editing.test.cts
+          node --test --test-concurrency=2 --test-name-pattern="pending sidebar navigation|sidebar pages reorder|hidden pages leave|with hiddenPages|a saved order" tests/arrow-keys.test.cts tests/hidden-pages.test.cts tests/sidebar-pages.test.cts tests/desktop-small-fixes.test.cts
           node --test --test-concurrency=2 --test-name-pattern="recorded spawned agents|reopening after switching|chat frames a wide|clicking the displayed newest|one prompt needs|a fresh chat stays" tests/sidebar-groups.test.cts tests/send-feedback-ui.test.cts tests/chat-local-images.test.cts tests/prompt-rail.test.cts tests/chat-load-layout.test.cts
           node --test --test-concurrency=1 tests/matilda-badge.test.cts tests/matilda-pin-pet.test.cts tests/matilda-live-voice.test.cts
           node node_modules/electron/install.js
