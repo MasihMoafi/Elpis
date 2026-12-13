@@ -191,10 +191,9 @@ export function createChatSend({
         errorThreadId = thread.id;
         noteStartedMode(result.thread.id, result.permissions ?? newMode);
         updateSubmission({ scope: thread.id });
-        saveDraft(thread.id, originalRequest === request.current ? textRef.current : sentText,
-          originalRequest === request.current ? [...pickedMentions.current.values()] : sentMentions);
-        saveAttachments(thread.id, originalRequest === request.current ? attachmentsRef.current : sentAttachments);
         if (originalRequest === request.current) {
+          saveDraft(thread.id, textRef.current, [...pickedMentions.current.values()]);
+          saveAttachments(thread.id, attachmentsRef.current);
           saveDraft(originalId, "");
           saveAttachments(originalId, []);
           select(thread);

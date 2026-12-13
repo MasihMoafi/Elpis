@@ -10,6 +10,7 @@ type Setter<T> = Dispatch<SetStateAction<T>>;
 type Inputs = {
   conversations: ReturnType<typeof useConversationList>;
   preferences: ReturnType<typeof useAppPreferences>;
+  request: RefObject<number>;
   selectedRef: RefObject<Thread | null>;
   shownWhenDeleted: RefObject<Set<string>>;
   withNested: (ids: string[]) => string[];
@@ -30,6 +31,7 @@ type Inputs = {
 export function createChatDeletion({
   conversations,
   preferences,
+  request,
   selectedRef,
   shownWhenDeleted,
   withNested,
@@ -101,6 +103,7 @@ export function createChatDeletion({
     if (selected) shownWhenDeleted.current.add(selected.id);
     const ids = new Set(requestIds);
     removeThreads(ids, false);
+    const afterRemoval = request.current;
     const removed = threadsRef.current.filter(item => ids.has(item.id));
     try {
       const { trashed, worktrees } = await api<{
@@ -120,7 +123,7 @@ export function createChatDeletion({
       await refreshThreads().catch(() => {});
       if (selected) {
         shownWhenDeleted.current.delete(selected.id);
-        await loadThread(selected).catch(() => {});
+        if (request.current === afterRemoval) await loadThread(selected).catch(() => {});
       }
       throw error;
     }

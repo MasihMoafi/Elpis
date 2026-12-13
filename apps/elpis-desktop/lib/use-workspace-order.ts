@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useRef, type Dispatch, type SetStateAction } from "react";
 import { useReorder } from "@/components/reorder";
 import { arrange, move } from "@/lib/nav-order";
 import { savePreferences, type useAppPreferences } from "@/lib/preferences";
@@ -13,7 +13,8 @@ export function useWorkspaceOrder(
   projectState: ReturnType<typeof useProjectState>,
   setError: Dispatch<SetStateAction<string>>,
 ) {
-  const { projects, projectId, setProjects } = projectState;
+  const { projects, workflowProjectId, setProjects } = projectState;
+  const orderSave = useRef<Promise<typeof projects> | null>(null);
   // The sidebar's pages in the person's order (drag and drop, or Alt+Up/Down), saved with the preferences.
   const arrangedPages = arrange(
     NAV_PAGES.filter(page => !hiddenPages.includes(page.id)),
@@ -54,9 +55,23 @@ export function useWorkspaceOrder(
           place,
         ),
       );
-      return saveProjects(next, projectId)
-        .then(() => setProjects(next))
-        .catch(cause => setError(String(cause)));
+      setProjects(next);
+      // A quick series of moves can fail partway through. Roll back only the latest
+      // visible move, to the last order that actually reached storage.
+      const saved = (orderSave.current ?? Promise.resolve(projects)).then(async confirmed => {
+        try {
+          await saveProjects(next, workflowProjectId);
+          return next;
+        } catch (cause) {
+          setProjects(current => current === next ? confirmed : current);
+          setError(errorText(cause));
+          return confirmed;
+        }
+      });
+      orderSave.current = saved;
+      void saved.then(() => {
+        if (orderSave.current === saved) orderSave.current = null;
+      });
     },
   });
   return { arrangedPages, pageReorder, projectReorder };
