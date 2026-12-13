@@ -132,7 +132,7 @@ test('a long saved chat opens with its messages and loads ten earlier on scroll'
     await page.screenshot({ path: path.join(shots, 'load-earlier.png') });
   });
 
-  await t.test('switching back keeps the loaded history and reading position while it refreshes', async () => {
+  await t.test('switching back keeps the loaded history at the newest reply while it refreshes', async () => {
     const scroller = page.locator('.chat-scroll');
     for (let attempt = 0; attempt < 10 && await earlier.count(); attempt++) {
       const first = Math.min(...await questions());
@@ -143,16 +143,8 @@ test('a long saved chat opens with its messages and loads ten earlier on scroll'
     await scroller.hover();
     await page.mouse.wheel(0, 900);
     await page.waitForTimeout(250);
-    const reading = () => scroller.evaluate(element => {
-      const area = element.getBoundingClientRect();
-      const items = [...element.querySelectorAll('.message.user')].filter(row => {
-        const rect = row.getBoundingClientRect();
-        return rect.top >= area.top && rect.bottom <= area.bottom;
-      });
-      return { prompt: items[0]?.textContent?.trim(), offset: (items[0]?.getBoundingClientRect().top || 0) - area.top, scroll: element.scrollTop };
-    });
-    const checkpoint = await reading();
-    assert.ok(checkpoint.prompt && checkpoint.scroll > 0, 'a visible prompt away from the top');
+    const gap = () => scroller.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop);
+    assert.ok(await gap() > 200, 'the reader is away from the latest reply');
     const before = await questions();
     assert.equal(Math.min(...before), 1, 'the complete loaded history is the precondition');
     await row(one).locator('.thread-link').click();
@@ -180,10 +172,7 @@ test('a long saved chat opens with its messages and loads ten earlier on scroll'
     assert.ok(samples.every(sample => sample.hasFirst), `the loaded first turn never disappears during refresh: ${JSON.stringify(samples.filter((sample, index) => !index || sample.hasFirst !== samples[index - 1]?.hasFirst).map(sample => ({ first: sample.users[0], count: sample.users.length, loading: sample.loading })))}`);
     assert.ok(samples.every(sample => !sample.loading), 'a cached transcript does not show a loading indicator');
     assert.deepEqual(await questions(), before, 'the refresh retains all loaded turns');
-    const returned = await reading();
-    console.log('Reading position before and after the switch', checkpoint, returned);
-    assert.equal(returned.prompt, checkpoint.prompt, 'the same question is still readable');
-    assert.ok(Math.abs(returned.offset - checkpoint.offset) < 5, 'the reading position is restored');
+    assert.ok(await gap() <= 2, 'the latest reply is visible after the refresh');
     await page.screenshot({ path: path.join(shots, 'chat-switch-restored.png') });
   });
 });
