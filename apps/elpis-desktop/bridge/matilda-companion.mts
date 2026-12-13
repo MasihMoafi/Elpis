@@ -28,17 +28,24 @@ type CompanionSettings = { pinned: unknown[]; favorite: Favorite | null; musicVo
 const exec = promisify(execFile);
 /** The system Python, which has dbus; a python3 earlier on PATH (conda) may not. */
 export const PYTHON = existsSync("/usr/bin/python3") ? "/usr/bin/python3" : "python3";
-// MPRIS stays on the user's session bus. Python/dbus is optional: no dependency is installed,
-// only an existing player is controlled, and a missing local service is returned as an ordinary explanation.
+// Only an explicit local file click can start the default Audacious player.
 const MPRIS = `
 import sys, json, re, dbus, subprocess, time
 bus = dbus.SessionBus()
 action, wanted, uri, volume = sys.argv[1:]
+audacious = 'org.mpris.MediaPlayer2.audacious'
+def properties(obj, interface='org.mpris.MediaPlayer2.Player'):
+    return dbus.Interface(obj, 'org.freedesktop.DBus.Properties').GetAll(interface, timeout=2)
+
 players = []
 for name in sorted(str(n) for n in bus.list_names() if n.startswith('org.mpris.MediaPlayer2.')):
     try:
         obj = bus.get_object(name, '/org/mpris/MediaPlayer2')
-        props = dbus.Interface(obj, 'org.freedesktop.DBus.Properties').GetAll('org.mpris.MediaPlayer2.Player', timeout=2)
+        props = properties(obj)
+        if action == 'open-file' and name != audacious:
+            # CanPlay refers to the current track. Blanket can play ambience but advertises no file support.
+            schemes = properties(obj, 'org.mpris.MediaPlayer2').get('SupportedUriSchemes')
+            if not props.get('CanControl') or not isinstance(schemes, list) or 'file' not in schemes: continue
         players.append((name, obj, props))
     except dbus.DBusException: pass
 # A browser playing a video is not music: its tab is never Matilda's player (29 Oct, Masih, with YouTube playing in Brave:
@@ -49,6 +56,27 @@ if wanted:
 else:
     playing = [p for p in players if str(p[2].get('PlaybackStatus')) == 'Playing']
     players = playing or players
+started = False
+if not players and action == 'open-file':
+    handler = None
+    try:
+        from gi.repository import Gio, GLib
+        try: handler = Gio.File.new_for_uri(uri).query_default_handler()
+        except GLib.Error: pass
+    except ImportError: pass
+    if handler and handler.get_id() == 'audacious.desktop':
+        subprocess.Popen(['audacious', '--play', uri], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        started = True
+        deadline = time.monotonic() + 3
+        while True:
+            try:
+                obj = bus.get_object(audacious, '/org/mpris/MediaPlayer2')
+                players.append((audacious, obj, properties(obj)))
+                break
+            except dbus.DBusException:
+                if time.monotonic() >= deadline: raise Exception('The player has not confirmed this request. Check playback before trying again.')
+                time.sleep(0.05)
 if not players: raise Exception('Open your music player first; no compatible player is available.')
 if len(players) != 1: raise Exception('Several music players are available. Leave one playing so Matilda can use the right one.')
 name, obj, props = players[0]
@@ -61,32 +89,33 @@ if action == 'volume':
     # Players apply volume a moment later and round it to their own steps (VLC: 1/256), so wait up to 1 s and accept 1% (2 Nov).
     deadline = time.monotonic() + 1
     while True:
-        props = dbus.Interface(obj, 'org.freedesktop.DBus.Properties').GetAll('org.mpris.MediaPlayer2.Player', timeout=2)
+        props = properties(obj)
         if abs(float(props.get('Volume', -1)) - target) <= 0.01: break
         if time.monotonic() > deadline: raise Exception('The player has not confirmed this volume change.')
         time.sleep(0.1)
 elif action != 'read':
-    if not props.get('CanControl', False): raise Exception('This player does not support music controls.')
-    capability = {'play': 'CanPlay', 'pause': 'CanPause', 'next': 'CanGoNext', 'open': 'CanPlay', 'open-file': 'CanPlay'}[action]
-    if not props.get(capability, False): raise Exception('This player does not support that action.')
+    if not started and not props.get('CanControl', False): raise Exception('This player does not support music controls.')
+    capability = {'play': 'CanPlay', 'pause': 'CanPause', 'next': 'CanGoNext', 'open': 'CanPlay'}.get(action)
+    if capability and not props.get(capability, False): raise Exception('This player does not support that action.')
     if action in ('open', 'open-file'):
         if action == 'open' and str(props.get('Metadata', {}).get('xesam:url', '')) == uri:
             player.Play(timeout=2)
-        else:
+        elif not started:
             try: player.OpenUri(uri, timeout=2)
             except dbus.DBusException as error:
-                if name != 'org.mpris.MediaPlayer2.audacious' or error.get_dbus_name() != 'org.freedesktop.DBus.Error.UnknownMethod': raise
+                if name != audacious or error.get_dbus_name() != 'org.freedesktop.DBus.Error.UnknownMethod': raise
                 subprocess.run(['audacious', '--headless', '--play', uri], check=True, timeout=2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 2
         while True:
-            props = dbus.Interface(obj, 'org.freedesktop.DBus.Properties').GetAll('org.mpris.MediaPlayer2.Player', timeout=2)
+            props = properties(obj)
             if str(props.get('Metadata', {}).get('xesam:url', '')) == uri and str(props.get('PlaybackStatus')) == 'Playing': break
             if time.monotonic() >= deadline: raise Exception('The player has not confirmed this request. Check playback before trying again.')
             time.sleep(0.05)
     elif action == 'play': player.Play(timeout=2)
     elif action == 'pause': player.Pause(timeout=2)
     elif action == 'next': player.Next(timeout=2)
-    props = dbus.Interface(obj, 'org.freedesktop.DBus.Properties').GetAll('org.mpris.MediaPlayer2.Player', timeout=2)
+    else: raise Exception('This player does not support that action.')
+    if action not in ('open', 'open-file'): props = properties(obj)
 meta = props.get('Metadata', {})
 print(json.dumps({'player': name, 'title': str(meta.get('xesam:title', '')), 'artist': ', '.join(str(a) for a in meta.get('xesam:artist', [])), 'uri': str(meta.get('xesam:url', '')), 'status': str(props.get('PlaybackStatus', 'Stopped')), 'canPlay': bool(props.get('CanPlay')), 'canPause': bool(props.get('CanPause')), 'canNext': bool(props.get('CanGoNext')), 'volume': float(props['Volume']) if 'Volume' in props else None, 'canMute': bool(props.get('CanControl')) and 'Volume' in props}))
 `;
@@ -201,6 +230,7 @@ export function createMatildaCompanion({
       } catch {
         throw new BridgeError("This audio file is unavailable.");
       }
+      if (!isAudioPath(resolved) || /[\x00-\x1f\x7f]/.test(resolved)) throw new BridgeError("Choose an audio file.");
       return state(page, await music("open-file", { uri: pathToFileURL(resolved).href }));
     }
     if (action === "toggle-mute") {

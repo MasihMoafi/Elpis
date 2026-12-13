@@ -20,7 +20,13 @@ async function fixture(t: TestContext) {
     stdio: ["ignore", "pipe", "pipe"],
   });
   const [address] = await once(bus.stdout, "data");
-  const env: NodeJS.ProcessEnv = { ...process.env, DBUS_SESSION_BUS_ADDRESS: String(address).trim() };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    DBUS_SESSION_BUS_ADDRESS: String(address).trim(),
+    XDG_CONFIG_HOME: directory,
+    XDG_DATA_HOME: directory,
+    XDG_DATA_DIRS: directory,
+  };
   const store = createLoveSpot({ directory, screenshots: path.join(directory, "shots") });
   const companion = createMatildaCompanion({ store, env });
   t.after(async () => {
@@ -62,6 +68,8 @@ class Player(dbus.service.Object):
     url = 'file:///music/linkin%20park.m4a'
     @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
     def GetAll(self, interface):
+        if interface == 'org.mpris.MediaPlayer2':
+            return {} if sys.argv[1] == 'Blanket' else {'SupportedUriSchemes': dbus.Array(['file'], signature='s')}
         return {'PlaybackStatus': self.status, 'CanControl': True, 'CanPlay': True, 'CanPause': True, 'CanGoNext': False, **({'Volume': dbus.Double(self.volume)} if self.volume is not None else {}), 'Metadata': dbus.Dictionary({'xesam:title': 'linkin park masterpiece', 'xesam:artist': dbus.Array(['Linkin Park'], signature='s'), 'xesam:url': self.url}, signature='sv')}
     @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ssv', out_signature='')
     def Set(self, interface, prop, value):
@@ -161,10 +169,71 @@ test("a local audio link plays on the existing Matilda player without a preview 
   await assert.rejects(f.companion.act({ action: "play-file", page: "chat", path: "relative.mp3" }), /absolute|path/i);
 });
 
+test("playing ambience cannot intercept a file click intended for a paused music player", async t => {
+  const f = await fixture(t),
+    blanket = await startPlayer(t, f, { name: "Blanket", playing: true, openUri: false }),
+    player = await startPlayer(t, f),
+    audio = path.join(f.directory, "OpenAI-Alloy-demo.wav");
+  await fs.writeFile(audio, "audio");
+  const result = await f.companion.act({ action: "play-file", page: "chat", path: audio });
+  assert.equal(required(result.music).uri, pathToFileURL(audio).href);
+  assert.equal(await fs.readFile(player.calls, "utf8"), "OpenUri\n");
+  await assert.rejects(fs.access(blanket.calls), { code: "ENOENT" });
+});
+
+test("a click with only Blanket starts default Audacious once and confirms the requested track", async t => {
+  const f = await fixture(t),
+    blanket = await startPlayer(t, f, { name: "Blanket", playing: true, openUri: false }),
+    audio = path.join(f.directory, "recording #1.wav"),
+    apps = path.join(f.directory, "applications"),
+    log = path.join(f.directory, "started");
+  await fs.mkdir(apps);
+  await fs.writeFile(
+    path.join(apps, "audacious.desktop"),
+    "[Desktop Entry]\nType=Application\nName=Audacious\nExec=audacious %U\nMimeType=audio/vnd.wave;audio/x-wav;\n",
+  );
+  await fs.writeFile(
+    path.join(f.directory, "mimeapps.list"),
+    "[Default Applications]\naudio/vnd.wave=audacious.desktop;\naudio/x-wav=audacious.desktop;\n",
+  );
+  await fs.writeFile(
+    path.join(f.directory, "audacious"),
+    `#!/usr/bin/python3
+import sys, json, dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+with open(${JSON.stringify(log)}, 'a') as output: print(json.dumps(sys.argv[1:]), file=output)
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+name = dbus.service.BusName('org.mpris.MediaPlayer2.audacious', bus)
+class Player(dbus.service.Object):
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='s', out_signature='a{sv}')
+    def GetAll(self, interface):
+        return {'PlaybackStatus': 'Playing', 'Metadata': dbus.Dictionary({'xesam:url': sys.argv[-1]}, signature='sv')}
+p = Player(bus, '/org/mpris/MediaPlayer2')
+loop = GLib.MainLoop()
+GLib.timeout_add_seconds(5, loop.quit)
+loop.run()
+`,
+    { mode: 0o755 },
+  );
+  const env = { ...f.env, PATH: `${f.directory}:${f.env.PATH}`, XDG_DATA_DIRS: "/usr/share" };
+  const companion = createMatildaCompanion({ store: f.store, env });
+  await fs.writeFile(audio, Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt "));
+  const result = await companion.act({ action: "play-file", page: "chat", path: audio });
+  assert.equal(required(result.music).uri, pathToFileURL(audio).href);
+  assert.equal(required(result.music).status, "Playing");
+  assert.deepEqual(JSON.parse(await fs.readFile(log, "utf8")), ["--play", pathToFileURL(audio).href]);
+  await assert.rejects(fs.access(blanket.calls), { code: "ENOENT" });
+});
+
 test("opening audio without a music player reports what is needed", async t => {
   const f = await fixture(t),
     audio = path.join(f.directory, "recording.mp3");
   await fs.writeFile(audio, "audio");
+  const link = path.join(f.directory, "alias.wav");
+  await fs.writeFile(path.join(f.directory, "other.txt"), "not audio");
+  await fs.symlink("other.txt", link);
+  await assert.rejects(f.companion.act({ action: "play-file", page: "chat", path: link }), /choose an audio/i);
   await assert.rejects(
     f.companion.act({ action: "play-file", page: "chat", path: audio }),
     /open your music player first/i,
