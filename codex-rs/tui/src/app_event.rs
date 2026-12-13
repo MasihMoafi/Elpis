@@ -1231,6 +1231,12 @@ pub(crate) enum AppEvent {
 
     /// Update the current reasoning effort in the running app and widget.
     UpdateReasoningEffort(Option<ReasoningEffort>),
+    /// A failed effort-only write belongs to the thread that requested it.
+    EffortSyncNotSaved {
+        thread_id: ThreadId,
+        serial: u64,
+        error: Option<String>,
+    },
 
     /// Change Reserve effort only on the task that opened the picker, without saving defaults.
     UpdateLunaReserveReasoning {

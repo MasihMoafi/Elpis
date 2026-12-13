@@ -113,7 +113,7 @@ impl App {
         let Some(params) = self.active_thread_reasoning_setting_update_params(effort) else {
             return;
         };
-        self.send_thread_settings_update(app_server, params).await;
+        self.enqueue_effort_write(app_server, params).await;
     }
 
     pub(super) fn active_thread_reasoning_setting_update_params(
@@ -141,7 +141,34 @@ impl App {
             collaboration_mode: Some(self.chat_widget.effective_collaboration_mode()),
             ..ThreadSettingsUpdateParams::default()
         };
-        self.send_thread_settings_update(app_server, params).await;
+        self.enqueue_effort_write(app_server, params).await;
+    }
+
+    async fn enqueue_effort_write(
+        &mut self,
+        app_server: &mut AppServerSession,
+        params: ThreadSettingsUpdateParams,
+    ) {
+        let (Some(thread_id), Some(mode)) =
+            (self.active_thread_id, params.collaboration_mode.as_ref())
+        else {
+            return;
+        };
+        let serial = self.chat_widget.track_effort_write(thread_id, mode);
+        let reply = app_server.enqueue_thread_settings_update(params).await;
+        let tx = self.app_event_tx.clone();
+        tokio::spawn(async move {
+            let error = match reply.await {
+                Ok(true) => return,
+                Ok(false) => None,
+                Err(err) => Some(err.to_string()),
+            };
+            tx.send(AppEvent::EffortSyncNotSaved {
+                thread_id,
+                serial,
+                error,
+            });
+        });
     }
 
     pub(super) async fn sync_override_turn_context_settings(

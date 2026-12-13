@@ -2163,6 +2163,9 @@ impl App {
                 self.sync_active_thread_reasoning_setting(app_server, effort)
                     .await;
             }
+            AppEvent::EffortSyncNotSaved { thread_id, serial, error } => {
+                self.chat_widget.effort_write_not_saved(thread_id, serial, error);
+            }
             AppEvent::UpdateLunaReserveReasoning { thread_id, effort } => {
                 self.update_luna_reserve_reasoning(app_server, thread_id, effort)
                     .await;

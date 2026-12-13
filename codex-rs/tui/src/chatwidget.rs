@@ -574,6 +574,7 @@ pub(crate) struct ChatWidget {
     provider_picker_cache: HashMap<String, Vec<ModelPreset>>,
     picker_can_use_startup_catalog: bool,
     provider_presets: HashMap<String, Vec<ModelPreset>>,
+    effort_sync: settings::EffortSync,
     claude_accounts: Option<codex_app_server_protocol::ClaudeAccountsReadResponse>,
     claude_accounts_request_id: Option<uuid::Uuid>,
     permission_popup_request_id: Option<uuid::Uuid>,

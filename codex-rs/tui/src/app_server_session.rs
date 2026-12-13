@@ -161,6 +161,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 use std::time::Instant;
@@ -336,7 +337,7 @@ pub(crate) struct AppServerSession {
     /// Explicit CLI provider selection, distinct from resolved configuration defaults.
     pub(crate) model_provider_override: Option<String>,
     history_support: ThreadHistorySupport,
-    thread_settings_update_supported: bool,
+    thread_settings_update_supported: Arc<AtomicBool>,
     default_model: Option<String>,
     available_models: Vec<ModelPreset>,
     managed_new_thread_defaults: Option<NewThreadModelDefaults>,
@@ -442,7 +443,7 @@ impl AppServerSession {
             thread_params_mode,
             model_provider_override: None,
             history_support: ThreadHistorySupport::Paginated,
-            thread_settings_update_supported: true,
+            thread_settings_update_supported: Arc::new(AtomicBool::new(true)),
             default_model: None,
             available_models: Vec::new(),
             managed_new_thread_defaults: None,
@@ -1370,31 +1371,41 @@ impl AppServerSession {
         &mut self,
         params: ThreadSettingsUpdateParams,
     ) -> Result<bool> {
-        if !self.thread_settings_update_supported {
-            return Ok(false);
-        }
-        let request_id = self.next_request_id();
-        match self
-            .client
-            .request_typed::<ThreadSettingsUpdateResponse>(ClientRequest::ThreadSettingsUpdate {
-                request_id,
-                params,
-            })
-            .await
-        {
-            Ok(_) => Ok(true),
-            Err(TypedRequestError::Server { source, .. })
-                if is_thread_settings_update_unsupported(&source) =>
-            {
-                // Older remote app servers can reject this experimental method as
-                // method-not-found, experimental-capability-gated, or an unknown
-                // request variant. Treat those as a session-level capability
-                // downgrade so local TUI setting changes stay best-effort instead
-                // of showing an error every time the user changes model, effort, or mode.
-                self.thread_settings_update_supported = false;
-                Ok(false)
+        self.enqueue_thread_settings_update(params).await.await
+    }
+
+    /// The send is ordered with later turn and settings requests; only the reply may be
+    /// awaited off the input loop. The reply acknowledges enqueueing, not a settings snapshot.
+    pub(crate) async fn enqueue_thread_settings_update(
+        &mut self,
+        params: ThreadSettingsUpdateParams,
+    ) -> impl Future<Output = Result<bool>> + Send + use<> {
+        use std::sync::atomic::Ordering;
+        let supported = Arc::clone(&self.thread_settings_update_supported);
+        let pending = if supported.load(Ordering::Relaxed) {
+            let request_id = self.next_request_id();
+            Some(
+                self.request_handle()
+                    .enqueue_request(ClientRequest::ThreadSettingsUpdate { request_id, params })
+                    .await,
+            )
+        } else {
+            None
+        };
+        async move {
+            let Some(pending) = pending else {
+                return Ok(false);
+            };
+            match pending.response::<ThreadSettingsUpdateResponse>().await {
+                Ok(_) => Ok(true),
+                Err(TypedRequestError::Server { source, .. })
+                    if is_thread_settings_update_unsupported(&source) =>
+                {
+                    supported.store(false, Ordering::Relaxed);
+                    Ok(false)
+                }
+                Err(err) => Err(err).wrap_err("thread/settings/update failed in TUI"),
             }
-            Err(err) => Err(err).wrap_err("thread/settings/update failed in TUI"),
         }
     }
 
