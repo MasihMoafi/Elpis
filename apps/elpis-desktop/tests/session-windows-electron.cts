@@ -21,7 +21,7 @@ app.whenReady().then(async () => {
     closeToTray: { hides: () => false, closed: () => {} }, mayClose: () => true, onDark: () => {} });
   Object.assign(global, { sessionWindows });
   const appMenu = require('../desktop/app-menu.cts').createAppMenu({ ipcMain: electron.ipcMain, windows: () => sessionWindows.windows,
-    origin: () => new URL(process.env.SESSION_WINDOW_URL).origin, newWindow: () => sessionWindows.open({ newSession: true }), quit: () => app.quit() });
+    origin: () => new URL(process.env.SESSION_WINDOW_URL!).origin, newWindow: () => sessionWindows.open({ newSession: true }), quit: () => app.quit() });
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu.template()));
   if (process.argv.includes('--love-spot')) await sessionWindows.openLoveSpot();
   else await sessionWindows.open();

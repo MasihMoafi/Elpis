@@ -55,23 +55,29 @@ function createAppMenuImpl({
     template: () =>
       APP_MENUS.map(group => ({
         label: group.label,
-        submenu: [...group.items.map(item => {
-          if ("separator" in item) return { type: "separator" };
-          if ("role" in item) return { label: item.label, role: item.role };
-          return {
-            label: item.label,
-            ...("accelerator" in item ? { accelerator: item.accelerator } : {}),
-            click: (_item: MenuItem, focusedWindow: BrowserWindow | undefined) => {
-              const host =
-                focusedWindow && [...windows()].includes(focusedWindow)
-                  ? focusedWindow
-                  : [...windows()].find(host => !host.isDestroyed());
-              if (!host || host.isDestroyed()) return;
-              if (item.target === "renderer") host.webContents.send("elpis:menu:requested", item.id);
-              else void execute(item.id, host).catch(report);
-            },
-          };
-        }), ...("View" === group.label ? [{ role: "zoomIn", accelerator: "CommandOrControl+numadd", visible: false, acceleratorWorksWhenHidden: true }] : [])],
+        submenu: [
+          ...group.items.map(item => {
+            if ("separator" in item) return { type: "separator" };
+            if ("role" in item) return { label: item.label, role: item.role };
+            return {
+              label: item.label,
+              ...("accelerator" in item ? { accelerator: item.accelerator } : {}),
+              click: (_item: MenuItem, focusedWindow: BrowserWindow | undefined) => {
+                const host =
+                  focusedWindow && [...windows()].includes(focusedWindow)
+                    ? focusedWindow
+                    : [...windows()].find(host => !host.isDestroyed());
+                if (!host || host.isDestroyed()) return;
+                if (item.target === "renderer") host.webContents.send("elpis:menu:requested", item.id);
+                else void execute(item.id, host).catch(report);
+              },
+            };
+          }),
+          // Both accelerators invoke Electron's own zoom role in the focused window.
+          ...(group.label === "View"
+            ? [{ role: "zoomIn", accelerator: "CommandOrControl+numadd", visible: false, acceleratorWorksWhenHidden: true }]
+            : []),
+        ],
       })),
     dispose: () => ipcMain.removeHandler("elpis:menu:command"),
   };

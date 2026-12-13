@@ -55,12 +55,12 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     await page.evaluate(() => document.documentElement.classList.remove('dark'));
     const marks = sidebar.locator('.project-add-mark');
     assert.ok(await marks.count() >= 3, 'header and project rows expose separate buttons');
-    const ink = () => marks.first().locator('svg').evaluate(node => Number(getComputedStyle(node).opacity));
+    const ink = () => marks.first().locator('svg').evaluate((node: SVGElement) => Number(getComputedStyle(node).opacity));
     await page.mouse.move(0, 0); const quiet = await ink();
     await marks.first().hover(); assert.ok(quiet < await ink(), 'hover restores the light mark');
     await page.mouse.move(0, 0); await marks.first().focus();
     await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab');
-    assert.equal(await marks.first().evaluate(node => node.matches(':focus-visible')), true);
+    assert.equal(await marks.first().evaluate((node: HTMLElement) => node.matches(':focus-visible')), true);
     assert.ok(quiet < await ink(), 'keyboard focus restores the light mark');
 
     assert.equal(await first.locator('.thread-row').count(), 0, 'matching cwd must not assign unrelated chats to a project');
