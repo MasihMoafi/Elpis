@@ -201,7 +201,13 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     focusComposer: () => focusComposer(),
     restoreComposerFocus: origin => restoreComposerFocus(origin),
   });
-  const { rememberModes, setPlan, answerPlan, noteStartedMode, saveEffort } = conversationSettings;
+  const { rememberModes, setPlan, answerPlan, saveEffort } = conversationSettings;
+  const noteStartedMode: typeof conversationSettings.noteStartedMode = (id, mode) => {
+    // A brand-new root has no existing team. Keep the prompt and composer painted
+    // while the normal child refresh runs, including for shell and Love Spot chats.
+    previous.checkedChildren.current.add(id);
+    conversationSettings.noteStartedMode(id, mode);
+  };
   const latestSend = useRef<ReturnType<typeof createChatSend> | null>(null);
   /** Sends the composer's message, or `own`: a command's message (such as /init's prompt), sent without the composer's files.
    * While a turn runs, `followUp` steers or queues this one message instead of following Settings (Ctrl+Enter). */
