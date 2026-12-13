@@ -197,6 +197,10 @@ async function stopAppServer() {
       + JSON.stringify(provider.url + '/unavailable-background')
       + '\nwire_api="responses"\nrequires_openai_auth=false\n');
   }
+  if (historyTrial) {
+    const file=path.join(home,'config.toml');
+    fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('[tui]','[tui]\nfullscreen_transcript=true\nalternate_screen="always"'));
+  }
   const isolatedEnv = { ...process.env, HOME: userHome, CODEX_HOME: home, ELPIS_HOME: home, CODEX_AUTH_HOME: home,
     ELPIS_SHARED_BRIDGE: '', ELPIS_BRIDGE_SOCKET: '', TERM: 'xterm-256color' };
   let remote = useLauncher ? null : await startAppServer(isolatedEnv);
@@ -299,7 +303,7 @@ async function stopAppServer() {
     await screenWhen(x=>{if(x.includes('Hooks need review'))key('Escape');return x.includes('END_SAMPLE_79_.');},'same-saved-thread');
     await pause(500); measure('resumed');
     // Scroll up across a turn boundary, then activate the displayed explicit prompt target.
-    for(let i=0;i<7;i++){key('PageUp');await pause(70);}
+    for(let i=0;i<18;i++){type('\x1b[<64;25;12M');await pause(60);}
     const reading=await screenWhen(x=>x.includes('My last message'),'paused-history');
     const rows=reading.split('\n'), y=rows.findIndex(x=>x.includes('My last message'));
     const x=rows[y]!.indexOf('My last message')+2;
