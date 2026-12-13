@@ -1,4 +1,4 @@
-name: Reopen chat during submission
+name: Inspect project roadmap
 on:
   push:
     branches: [check/chat-draft-reopen]
@@ -15,6 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: db9365cd69c31d89a2daa91b8035fa9c6d230241
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -26,19 +27,20 @@ jobs:
         with:
           name: renderer-unverified
           path: apps/elpis-desktop/out
-          run-id: 49125061074
+          run-id: 49126921584
           github-token: ${{ github.token }}
-      - name: Rapid switching in the exported app
+      - name: Check milestones and project routing
         env:
           ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
           ELPIS_REVIEW_SHOTS: ${{ runner.temp }}/screens
         run: |
           cat out/.commit
-          node --test --test-timeout=40000 tests/send-feedback-ui.test.cts
+          sed -i '/const view = page.getByRole.*Project roadmap/a\    await page.waitForTimeout(500); await captureReview(page, "initial-" + colorScheme);' tests/codebase-page.test.cts
+          node --test --test-name-pattern="live project roadmap" tests/codebase-page.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: draft-clicks
+          name: roadmap-quick
           path: ${{ runner.temp }}/screens
           retention-days: 3
