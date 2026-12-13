@@ -11,7 +11,14 @@ const { chooseOption, controlValue, guardDesktopStore } = require('./controls.ct
 const { fakeDesktop } = require('./fake-desktop.cts');
 const root = path.resolve(__dirname, '../out');
 const shots = process.env.ELPIS_TABS_SHOTS;
-type Locator = { nth(index: number): Locator; getByRole(role: string, options?: object): Locator; waitFor(): Promise<void>; click(options?: object): Promise<void>; count(): Promise<number>; fill(value: string): Promise<void> };
+type Locator = {
+  nth(index: number): Locator;
+  getByRole(role: string, options?: object): Locator;
+  waitFor(): Promise<void>;
+  click(options?: object): Promise<void>;
+  count(): Promise<number>;
+  fill(value: string): Promise<void>;
+};
 type Page = { getByRole(role: string, options?: object): Locator; reload(): Promise<void> };
 type FixtureArgs = { page: Page; link(id: string): Locator; strip: Locator; names(): Promise<string[]>; shown(): Promise<string>; composer: Locator; posts: string[]; reads: string[]; shoot(name: string): Promise<void>; terminal(): Promise<unknown>; commands(): Promise<string[]>; port: number };
 type TestWindow = Window & { __terminal?: unknown; __commands?: { action: string }[] };
@@ -34,7 +41,10 @@ async function fixture(run: (args: FixtureArgs) => Promise<void>, { width = 1320
     if (req.method === 'POST') posts.push(url.pathname);
     if (url.pathname === '/api/events') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('event: connection\ndata: {"connected":true}\n\n'); return; }
     if (url.pathname === '/api/health') return json({ connected: true });
-    if (url.pathname === '/api/models') return json({ data: [{ id: 'luna', model: 'gpt-6-luna', displayName: 'Luna 6', supportedReasoningEfforts: [{reasoningEffort:'high'}] }], nextCursor: null });
+    if (url.pathname === '/api/models') return json({
+      data: [{ id: 'luna', model: 'gpt-6-luna', displayName: 'Luna 6', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }],
+      nextCursor: null,
+    });
     if (url.pathname === '/api/threads') return json({ data: url.searchParams.get('ancestorThreadId') ? [] : threads, nextCursor: null });
     if (url.pathname.endsWith('/resume')) return json({ thread, activeTurnId: null });
     if (thread && req.method === 'GET') reads.push(thread.id);
