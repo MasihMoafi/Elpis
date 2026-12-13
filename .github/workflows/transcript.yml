@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: ddc16e1d9964ec356fad9121ee7d7a233b172ff4
+          ref: d148dddaf4a0fd42fe0e52ce4106d6831b5946bc
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
@@ -38,6 +38,7 @@ jobs:
           ELPIS_CHROMIUM: /usr/bin/google-chrome
         run: |
           node node_modules/electron/install.js
+          node --test --test-name-pattern='a cached chat opens' tests/chat-switch-rendering.test.cts
           xvfb-run -a node - desktop <<'JS'
           const { fixture } = require('./tests/parity-fixture.cts');
           const { _electron } = require('playwright-core');
