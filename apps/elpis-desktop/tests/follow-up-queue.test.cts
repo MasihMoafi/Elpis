@@ -56,6 +56,15 @@ test('Enter sends into the running turn, Ctrl+Enter queues that one message, and
   assert.equal(await sendButton(page).getAttribute('title'), 'Queue for later (Enter)\nSend now (Ctrl+Enter)');
 }));
 
+test('Alt+Enter queues without steering under either follow-up preference', () => using({}, async f => {
+  await type(f, 'later one', 'Alt+Enter');
+  await queueList(f.page).getByText('later one', { exact: true }).waitFor();
+  await choose(f, 'Queue');
+  await type(f, 'later two', 'Alt+Enter');
+  assert.deepEqual(steered(f), []);
+  await f.page.getByText('2 messages queued', { exact: true }).waitFor();
+}));
+
 test('one queued message: Send now, Edit in composer and Remove from queue', () => using({}, async f => {
   const { page, composer } = f;
   await queueMany(f, 'first draft of it');

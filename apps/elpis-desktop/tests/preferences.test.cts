@@ -281,6 +281,7 @@ test('send shortcut, hint and new-chat folder follow the saved preferences', () 
   const key = (extra = {}) => ({ key: 'Enter', shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, nativeEvent: { isComposing: false }, ...extra });
   const enter = { sendShortcut: 'enter' }, mod = { sendShortcut: 'modEnter' };
   assert.equal(isSendKey(key(), enter), true);
+  assert.equal(isSendKey(key({ altKey: true }), enter), false, 'a queue shortcut cannot submit an idle draft');
   assert.equal(isSendKey(key({ shiftKey: true }), enter), false);
   assert.equal(isSendKey(key({ nativeEvent: { isComposing: true } }), enter), false);
   assert.equal(isSendKey(key(), mod), false, 'Enter inserts a new line when Ctrl+Enter sends');
@@ -301,10 +302,11 @@ test('the follow-up hint, tooltip and summary name the keys that followUpKey rea
   for (const sendShortcut of ['enter', 'modEnter'] as const) for (const followUp of ['steer', 'queue'] as const) {
     const settings = { sendShortcut, followUp };
     const altN = { key: 'n', altKey: true };
-    assert.equal(followUpKey(key(altN), settings), 'queue');
-    assert.equal(followUpKey(key({ ...altN, code: 'KeyN', key: 'د' }), settings), 'queue');
-    for (const extra of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }, { repeat: true }, { nativeEvent: { isComposing: true } }])
-      assert.equal(followUpKey(key({ ...altN, ...extra }), settings), null);
+    for (const shortcut of [altN, { ...altN, code: 'KeyN', key: 'د' }, { altKey: true }]) {
+      assert.equal(followUpKey(key(shortcut), settings), 'queue');
+      for (const extra of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }, { repeat: true }, { nativeEvent: { isComposing: true } }])
+        assert.equal(followUpKey(key({ ...shortcut, ...extra }), settings), null);
+    }
     for (const choice of followUpChoices(settings)) assert.equal(followUpKey(key(press[choice.keys as keyof typeof press]), settings), choice.follow, `${sendShortcut}/${followUp}: ${choice.keys} is ${choice.label}`);
     texts[`${sendShortcut}/${followUp}`] = [followUpHint(settings), followUpTooltip(settings), followUpSummary(settings)];
   }

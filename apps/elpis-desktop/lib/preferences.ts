@@ -221,7 +221,7 @@ type Key = {
 };
 /** Whether this composer key press sends, under Settings → General → Send shortcut. */
 export function isSendKey(event: Key, preferences = readPreferences()) {
-  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent?.isComposing) return false;
+  if (event.key !== "Enter" || event.altKey || event.shiftKey || event.nativeEvent?.isComposing) return false;
   return preferences.sendShortcut === "enter" || event.ctrlKey || event.metaKey;
 }
 /** While a turn runs, as in Claude's desktop app: the send key follows Settings → General → Follow-up behavior, and
@@ -229,8 +229,10 @@ export function isSendKey(event: Key, preferences = readPreferences()) {
  * Returns what this key press does, or null when it does not send. */
 export function followUpKey(event: Key, preferences = readPreferences()): Preferences["followUp"] | null {
   if (event.nativeEvent?.isComposing) return null;
-  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat &&
-      (event.code === "KeyN" || event.key.toLowerCase() === "n")) return "queue";
+  if (event.altKey) {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return null;
+    return event.key === "Enter" || event.code === "KeyN" || event.key.toLowerCase() === "n" ? "queue" : null;
+  }
   if (event.key !== "Enter") return null;
   const mod = event.ctrlKey || event.metaKey;
   const other = preferences.sendShortcut === "enter" ? mod && !event.shiftKey : mod && event.shiftKey;
