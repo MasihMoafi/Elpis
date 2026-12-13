@@ -15,7 +15,6 @@ jobs:
     env:
       ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
       ELPIS_CHROMIUM: /usr/bin/google-chrome
-      ELPIS_REVIEW_SHOTS: ${{ runner.temp }}/screens
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -34,9 +33,14 @@ jobs:
           run-id: 49121452149
           github-token: ${{ github.token }}
       - name: Check earlier renderer
+        continue-on-error: true
         run: |
           cat out/.commit
-          ELPIS_REVIEW_SHOTS="$ELPIS_REVIEW_SHOTS/before" node --test --test-name-pattern='chat frames' tests/chat-local-images.test.cts
+          ELPIS_REVIEW_SHOTS="$RUNNER_TEMP/screens/before" node --test --test-name-pattern='chat frames' tests/chat-local-images.test.cts
+      - name: Build and verify chat pictures
+        run: |
+          npm run -s build
+          ELPIS_REVIEW_SHOTS="$RUNNER_TEMP/screens/after" node --test --test-concurrency=1 tests/chat-local-images.test.cts tests/message-replies.test.cts tests/activity-image-reply.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
