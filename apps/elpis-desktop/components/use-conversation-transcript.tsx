@@ -1,3 +1,4 @@
+import { isReplyDelta } from "@/lib/live-events";
 import { useMemo, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { ChatMessage } from "@/components/chat-message";
 import { ImageReplyProvider, type ReplyImage } from "@/components/image-reply";
@@ -183,7 +184,7 @@ export function useConversationTranscript({
                 key={e.clientKey ?? editKey}
                 item={e.item}
                 {...(model !== undefined ? { model } : {})}
-                streaming={e.turnId === activeTurn && e.completedAtMs === undefined && e.item.status !== "completed"}
+                streaming={e.turnId === activeTurn && isReplyDelta(e.item)}
                 readAloud={
                   !e.clientPending &&
                   (e.turnId !== activeTurn || e.completedAtMs !== undefined) &&

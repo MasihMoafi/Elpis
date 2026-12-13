@@ -6,6 +6,10 @@ const nonEmptyString = (value: unknown): value is string => typeof value === "st
 const itemKey = (turnId: string, itemId: string) => `${turnId}:${itemId}`;
 // A delta received before its full item cannot safely replace a fetched baseline.
 const unbasedItems = new WeakSet<Item>();
+// Only transport deltas should be paced. A fresh history page can extend an active
+// reply too, but reopening it must immediately display the complete saved text.
+const replyDeltas = new WeakSet<Item>();
+export const isReplyDelta = (item: Item) => replyDeltas.has(item);
 const deltaItemTypes: Record<string, "agentMessage" | "commandExecution" | "fileChange" | "reasoning"> = {
   "item/agentMessage/delta": "agentMessage",
   "item/commandExecution/outputDelta": "commandExecution",
@@ -117,6 +121,7 @@ export function mergeLiveItem(
   } else {
     const previous = entries.find(entry => entry.turnId === event.turnId && entry.item.id === event.itemId)?.item;
     item = { ...previous, id: event.itemId, type: event.type };
+    if (event.type === "agentMessage") replyDeltas.add(item);
     if (!previous || unbasedItems.has(previous)) unbasedItems.add(item);
     if (event.type === "reasoning") {
       const index = event.summaryIndex;
