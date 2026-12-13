@@ -340,7 +340,7 @@ glob = "codex-rs/.cargo/**"
 surfaces = ["full"]
 
 [[path_rules]]
-glob = "scripts/install-engine.sh"
+glob = "scripts/install*.sh"
 surfaces = ["full"]
 
 [[path_rules]]

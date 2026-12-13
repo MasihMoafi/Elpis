@@ -620,7 +620,7 @@ def require(condition: bool, message: str) -> None:
 
 main = Path(sys.argv[1]).read_text()
 require("\n  build-macos:" not in main, "main workflow must not regrow a macOS job")
-# CI verifies; it never edits source, commits, or pushes (GUIDE R9).
+# Verification must leave the source branch untouched.
 require("git push" not in main, "CI must not push")
 require("git commit" not in main, "CI must not commit")
 require("agent/product-integration" not in main, "the retired integration branch must not return")

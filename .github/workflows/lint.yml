@@ -39,6 +39,8 @@ jobs:
           node-version: '26.1.0'
       - name: Shell scripts (shellcheck, errors)
         run: shellcheck -S error scripts/*.sh apps/elpis-desktop/scripts/*.sh
+      - name: Check verification targets and documented examples with fake Cargo
+        run: bash tests/verify-elpis/test_verify_elpis.sh
       - name: Node scripts parse
         run: |
           for f in scripts/*.{mjs,mts,cjs,cts} apps/elpis-desktop/scripts/*.{mjs,mts,cjs,cts}; do

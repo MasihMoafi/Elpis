@@ -1,5 +1,4 @@
-// The editors "Open in" offers (desktop/editors.cts lists the ones installed; VS Code is never among them) and the one the
-// person chose last, kept on this computer. With none chosen a file opens in the system's default app.
+// The desktop supplies installed editors for "Open in". The saved choice is part of the persisted desktop state.
 import { useEffect, useSyncExternalStore } from "react";
 import { appStorage } from "./projects";
 
