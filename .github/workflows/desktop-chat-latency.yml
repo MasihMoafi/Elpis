@@ -29,7 +29,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for i in {1..30}; do
+          for _ in {1..30}; do
             if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49121452149/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
             sleep 5
           done
@@ -93,7 +93,7 @@ jobs:
             } finally {await captureReview(page,'last-frame');await f.close()}
           })().catch(e=>{console.error(e);process.exitCode=1});
           NODE
-          node --test --test-name-pattern="accented corners|running chats animate|model picker searches|a queued turn uses|model and effort stay" tests/sidebar-working-mark.test.cts tests/menus.test.cts tests/ux-everyday.test.cts tests/tabs.test.cts
+          node --test --test-name-pattern="accented corners|running chats animate|model picker searches|a queued turn uses|model and effort stay|projects: explicit membership" tests/sidebar-working-mark.test.cts tests/menus.test.cts tests/ux-everyday.test.cts tests/tabs.test.cts tests/project-membership.test.cts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
