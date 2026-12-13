@@ -1,7 +1,7 @@
 name: Shared runtime terminal footprint
 on:
   push:
-    branches: [check/terminal-shared-footprint]
+    branches: [check/terminal-history-volume]
 permissions:
   contents: read
   actions: read
@@ -12,10 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - run: '49074212773'
+          - run: '49082978479'
             mode: ''
-            sha: 'a7fb2fa4acd01d31e3b71acddd2534a88c76b293'
-    timeout-minutes: 100
+            sha: '56d27527dace23066106dfd714aa95a52e6ee3d1'
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: '24'
       - run: |
-          sudo apt-get update -qq
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
           sudo apt-get install -y --no-install-recommends tmux
           npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit --no-fund
       - name: Fetch and verify the exact remote runtime
@@ -46,14 +46,10 @@ jobs:
           chmod +x elpis bwrap codex-code-mode-host
           mkdir -p codex-resources
           cp bwrap codex-resources/
-      - name: Compare default and bounded allocator arenas on the same worker
-        env:
-          MODE: ${{ matrix.mode }}
+      - name: Measure real typing and resume with the same turn count and different answer lengths
         run: |
-          for flags in default; do
-            args=()
-            if test "$flags" = bounded; then args+=(--two-arenas); fi
-            node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --history-footprint --launcher "${args[@]}"
+          for lines in 70 700 4000; do
+            SAMPLE_LINES="$lines" node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --history-footprint --launcher
           done
       - name: Last screen on failure
         if: failure()

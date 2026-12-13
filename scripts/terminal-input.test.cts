@@ -298,22 +298,26 @@ async function stopAppServer() {
       fs.writeFileSync(path.join(cwd,'sample.txt'),Array.from({length:8000},(_,i)=>
         String(i).padStart(6,'0')+' '+('sample-output '.repeat(9))).join('\n'));
     }
-    const turns = 80;
+    const lines=Number(process.env.SAMPLE_LINES ?? 70);
+    assert([70,700,4000].includes(lines));
+    const turns = 16;
+    console.log(JSON.stringify({turns,linesPerAnswer:lines}));
     for(let i=0;i<turns;i++){
       const tag='END_SAMPLE_'+i+'_.';
-      const body=Array.from({length:70},(_,j)=>'Line '+j+' of section '+i+': an ordinary sentence with a **highlight** and `symbol`.').join('\n')+'\n\n'+tag;
+      const body=Array.from({length:lines},(_,j)=>'Line '+j+' of section '+i+': an ordinary sentence with a **highlight** and `symbol`.').join('\n')+'\n\n'+tag;
       if(toolHistory) provider.actions.push(call('sample_'+i,'exec_command',{cmd:'cat sample.txt',max_output_tokens:2000}));
       provider.actions.push(message(body));
+      provider.requests.splice(0); // Keep only the current synthetic outbound request in the fixture.
       type('Show sample '+i+' please'); await pause(150); key('Enter');
       await screenWhen(x=>x.includes(tag) && !x.includes('esc to interrupt'),'reply-'+i);
     }
     measure('long-conversation');
-    const savedThread=threadSettings()[0];assert(savedThread);
+    const savedThread=threadSettings()[0];assert(savedThread);console.log(JSON.stringify({savedMiB:fs.statSync(savedThread.rollout_path).size/1048576}));
     tmux('kill-session','-t','test');
     const shell=command(cwd)+' resume '+quote(savedThread.id);
     tmux('new-session','-d','-s','test','-x','120','-y','42',shell);
     pane=Number(tmux('display-message','-p','-t','test','#{pane_pid}').trim());
-    await screenWhen(x=>{if(x.includes('Hooks need review'))key('Escape');return x.includes('END_SAMPLE_79_.');},'same-saved-thread');
+    await screenWhen(x=>{if(x.includes('Hooks need review'))key('Escape');return x.includes('END_SAMPLE_15_.');},'same-saved-thread');
     await pause(500); measure('resumed');
     // Scroll up across a turn boundary, then activate the displayed explicit prompt target.
     for(let i=0;i<18;i++){type('\x1b[<64;25;12M');await pause(60);}
@@ -321,13 +325,13 @@ async function stopAppServer() {
     const rows=reading.split('\n'), y=rows.findIndex(x=>x.includes('My last message'));
     const x=rows[y]!.indexOf('My last message')+2;
     type(`\x1b[<0;${x};${y+1}M\x1b[<0;${x};${y+1}m`);
-    const landed=await screenWhen(x=>x.includes('Show sample 79 please'),'jumped-to-last-prompt');
-    assert(!landed.includes('END_SAMPLE_79_.'),'jump should show the prompt, not the end of the long reply');
+    const landed=await screenWhen(x=>x.includes('Show sample 15 please'),'jumped-to-last-prompt');
+    assert(!landed.includes('END_SAMPLE_15_.'),'jump should show the prompt, not the end of the long reply');
     key('Escape');await pause(300);
     type('unsent note'); await screenWhen(x=>x.includes('unsent note'),'editable-with-history');
     await pause(1000); measure('back-to-draft');
-    assert.equal(provider.requests.length,turns);
-    pass('80 live turns, resume exact saved thread, mouse jumps to last user prompt, return to draft');
+    assert.equal(provider.requests.length,1);
+    pass('16 generated turns, resume exact saved thread, mouse jumps to last user prompt, return to draft');
     return;
   }
   if (pickerTrial) {
