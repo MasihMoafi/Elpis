@@ -1,3 +1,4 @@
+import { pstack } from "../lib/pstack.mts";
 import { BridgeError, object, projectFolder, text } from "./validate.mts";
 import { appDirectory, callableApps } from "./app-directory.mts";
 import { appCatalogs, linkBundledCatalog } from "./app-catalogs.mts";
@@ -234,10 +235,17 @@ export class CustomizePage {
     if (!["install", "uninstall", "enable"].includes(input.action)) throw new BridgeError("Choose a plugin action");
     let install = null;
     if (input.action === "install") {
-      const plugin = (await this.pluginCatalog(input.cwd ? { cwd: input.cwd } : {})).plugins.find(
-        plugin => plugin.id === input.id,
-      );
+      const scope = input.cwd ? { cwd: input.cwd } : {};
+      const isPstack = input.id === pstack.id;
+      if (isPstack) await this.#enablePlugins();
+      let catalog = await this.pluginCatalog(scope);
+      if (isPstack && !catalog.marketplaces.some(market => market.name === pstack.marketplace)) {
+        await this.#rpc("marketplace/add", { source: pstack.source });
+        catalog = await this.pluginCatalog(scope);
+      }
+      const plugin = catalog.plugins.find(item => item.id === input.id);
       if (!plugin) throw new BridgeError("That plugin is not listed. Refresh the catalog.", 404);
+      if (isPstack && plugin.installed) return { ...(await this.customize(input.cwd)), appsNeedingAuth: [] };
       if (!plugin.installable) throw new BridgeError(plugin.reason);
       install = (await this.#rpc("plugin/install", {
         pluginName: plugin.pluginName,

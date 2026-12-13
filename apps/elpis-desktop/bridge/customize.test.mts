@@ -163,7 +163,7 @@ type Fixture = {
   searchError: Error | null;
   page: InstanceType<typeof CustomizePage>;
 };
-function catalogPage(t: TestContext) {
+function catalogPage(t: TestContext, added?: FixtureMarket) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "customize-catalog-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const plugin: FixturePlugin = {
@@ -199,7 +199,13 @@ function catalogPage(t: TestContext) {
     home: () => home,
     mcp: async () => ({ servers: [], version: "v1", write: { available: true } }),
     githubConnector: { snapshot: async () => ({ name: "GitHub" }) },
+    settings: async () => ({ version: "v1", features: { data: [{ key: "plugins", enabled: true }] } }),
     rpc: async (method: string, params: unknown) => {
+      if (method === "marketplace/add" && added) {
+        f.calls.push({ method, params });
+        f.catalog.marketplaces.push(added);
+        return {};
+      }
       f.calls.push({ method, params });
       if (method === "plugin/list") {
         if (f.listError) throw f.listError;
@@ -210,7 +216,10 @@ function catalogPage(t: TestContext) {
         return f.search;
       }
       if (method === "plugin/install") {
-        plugin.installed = true;
+        const name = (params as { pluginName: string }).pluginName;
+        const selected = f.catalog.marketplaces.flatMap(item => item.plugins).find(item => item.name === name);
+        assert.ok(selected);
+        selected.installed = true;
         return {};
       }
       if (method === "plugin/installed") return f.catalog;
@@ -373,4 +382,24 @@ test("hosted apps distinguish sign-in, invalid status, repeated pages and metada
   assert.deepEqual(await callableApps(rpc, "e4f07a20-21fa-4f13-a041-693c3fbfd287"), [{ id: "live", name: "Runtime name" }]);
   await assert.rejects(callableApps(async () => ({ apps: [{ id: "bad", enabled: true }] }), "e4f07a20-21fa-4f13-a041-693c3fbfd287"), /invalid app status/);
   await assert.rejects(callableApps(rpc, "not-a-thread"), /Invalid thread ID/);
+});
+
+test("pstack adds Cursor only on install and respects existing catalogs and installation policy", async t => {
+  const id = "pstack@cursor-plugins";
+  const plugin = { id, name: "pstack", installPolicy: "AVAILABLE", installed: false };
+  const market = { name: "cursor-plugins", path: "/cursor/.claude-plugin/marketplace.json", plugins: [plugin] };
+  const f = catalogPage(t, market);
+  await f.page.pluginCatalog({ search: "pstack" });
+  assert.ok(!f.calls.some(call => call.method === "marketplace/add"));
+  const result = await f.page.changePlugin({ action: "install", id });
+  assert.equal(result.plugins.data?.[0]?.id, id);
+  assert.deepEqual(f.calls.filter(call => call.method === "marketplace/add" || call.method === "plugin/install"), [
+    { method: "marketplace/add", params: { source: "https://github.com/cursor/plugins.git" } },
+    { method: "plugin/install", params: { pluginName: "pstack", marketplacePath: market.path } },
+  ]);
+  plugin.installed = false;
+  plugin.installPolicy = "NOT_AVAILABLE";
+  await assert.rejects(f.page.changePlugin({ action: "install", id }), /Installation unavailable/);
+  assert.equal(f.calls.filter(call => call.method === "marketplace/add").length, 1);
+  assert.equal(f.calls.filter(call => call.method === "plugin/install").length, 1);
 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { pstack } from "@/lib/pstack.mts";
 import { RefreshCw } from "lucide-react";
 import { PlusIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,20 @@ type Catalog = {
 };
 const message = (error: unknown) => errorText(error);
 const official = (name: string) => ["openai-curated", "openai-api-curated", "openai-curated-remote"].includes(name);
+
+function PstackOffer({ busy, error, install }: {
+  busy: boolean;
+  error: string | undefined;
+  install: () => void;
+}) {
+  return (
+    <CustomizeRow name="pstack" description={pstack.description} badge="Cursor" error={error}>
+      <Button size="sm" variant="outline" disabled={busy} onClick={install}>
+        Install pstack
+      </Button>
+    </CustomizeRow>
+  );
+}
 
 export function CustomizePlugins({
   cwd,
@@ -79,6 +94,7 @@ export function CustomizePlugins({
       setPending(null);
     }
   };
+  const offer = loaded && !plugins.some(plugin => plugin.id === pstack.id);
   const writable = !!config.version && config.write?.available === true;
   return (
     <>
@@ -90,17 +106,24 @@ export function CustomizePlugins({
         </Button>
       </div>
       <p className="customize-note">
-        Plugins bundle skills, tools and connectors. Add a Codex or Claude Code marketplace to find more.
+        Plugins bundle skills, tools and connectors. Browse catalogs to find more plugins.
       </p>
       {notice && <SettingsNotice>{notice}</SettingsNotice>}
       {pending && <SettingsNotice>Saving plugin changes…</SettingsNotice>}
       {loaded && !plugins.length && <SettingsEmpty title="No plugins installed" />}
       <ul className="customize-list">
+        {offer && !browse && (
+          <PstackOffer
+            busy={pending !== null}
+            error={errors[pstack.id]}
+            install={() => void run(pstack.id, { action: "install", id: pstack.id })}
+          />
+        )}
         {plugins.map(plugin => (
           <CustomizeRow
             key={plugin.id}
             name={plugin.name}
-            description={plugin.description}
+            description={plugin.id === pstack.id ? "Planning, coding and review skills. Type $setup-pstack in a new chat to configure models." : plugin.description}
             badge={plugin.marketplace || "Local"}
             error={errors[plugin.id]}
             notice={!writable ? "Reload Customize to read writable plugin settings." : undefined}
@@ -130,7 +153,8 @@ export function CustomizePlugins({
           cwd={cwd}
           version={config.version}
           pending={pending !== null}
-          install={plugin => run(plugin.id, { action: "install", id: plugin.id })}
+          offerPstack={offer}
+          install={id => run(id, { action: "install", id })}
           errors={errors}
           onReload={onReload}
         />
@@ -143,6 +167,7 @@ function PluginCatalog({
   cwd,
   version,
   pending,
+  offerPstack,
   install,
   errors,
   onReload,
@@ -150,7 +175,8 @@ function PluginCatalog({
   cwd: string | null;
   version?: string | null | undefined;
   pending: boolean;
-  install: (plugin: CatalogPlugin) => Promise<boolean>;
+  offerPstack: boolean;
+  install: (id: string) => Promise<boolean>;
   errors: Record<string, string>;
   onReload: () => Promise<void>;
 }) {
@@ -229,6 +255,11 @@ function PluginCatalog({
       setChanging(null);
     }
   };
+  const installAndRefresh = async (id: string) => {
+    if (await install(id)) await load();
+  };
+  const suggest = offerPstack && "pstack".includes(search.toLowerCase()) &&
+    !catalog?.plugins.some(plugin => plugin.id === pstack.id);
   const busy = pending || changing !== null || loading;
   return (
     <section className="mt-5 grid gap-3" aria-label="Plugin catalog">
@@ -302,10 +333,17 @@ function PluginCatalog({
           {error}
         </SettingsNotice>
       ))}
-      {catalog && !loading && !catalog.plugins.length && (
+      {catalog && !loading && !suggest && !catalog.plugins.length && (
         <SettingsEmpty title={search ? "No plugins match this search" : "No plugins available"} />
       )}
       <ul className="customize-list">
+        {suggest && (
+          <PstackOffer
+            busy={busy}
+            error={errors[pstack.id]}
+            install={() => void installAndRefresh(pstack.id)}
+          />
+        )}
         {catalog?.plugins.slice(0, visibleCount).map(plugin => (
           <CustomizeRow
             key={plugin.id}
@@ -323,11 +361,7 @@ function PluginCatalog({
                 variant="outline"
                 aria-label={`Install ${plugin.name}`}
                 disabled={busy || !plugin.installable}
-                onClick={() =>
-                  void install(plugin).then(ok => {
-                    if (ok) void load();
-                  })
-                }
+                onClick={() => void installAndRefresh(plugin.id)}
               >
                 Install
               </Button>
@@ -355,7 +389,7 @@ function PluginCatalog({
           <div className="mt-3">
             <div className="grid gap-3">
               <p className="customize-note">
-                A Git URL (or owner/repo) or a folder on this computer that holds a Codex or Claude Code marketplace.
+                Enter a Git URL, owner/repo or local folder for a Codex, Claude Code or Cursor marketplace.
               </p>
               <form
                 className="flex flex-wrap items-center gap-2"
