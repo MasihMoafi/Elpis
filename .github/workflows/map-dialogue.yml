@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 3d4105e8025c2e6598a58d11030e7cd212695f75
+          ref: 99d7ea3a7fc5092580c7cef00f15754f76476e76
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
@@ -27,6 +27,7 @@ jobs:
           npm ci --no-audit --no-fund --ignore-scripts
           node bridge/build-resources.mts
           mkdir -p ~/.cache
+
 
 
 
