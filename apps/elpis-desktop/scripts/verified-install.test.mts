@@ -3,7 +3,8 @@ import test from 'node:test';
 import { approvedDigest, checkPackage } from './verified-install.mts';
 
 const digest='sha256:'+ 'a'.repeat(64), source='1'.repeat(40), tool='2'.repeat(40), engine='3'.repeat(64);
-const run={status:'completed', conclusion:'success', event:'push', head_repository:{full_name:'MasihMoafi/Elpis'}, path:'.github/workflows/verified-desktop-install.yml', head_sha:tool};
+const run={status:'completed', conclusion:'success', event:'push',
+  head_repository:{full_name:'MasihMoafi/Elpis'}, path:'.github/workflows/verified-desktop-install.yml', head_sha:tool};
 const artifact={name:'launched-desktop-linux-x64',expired:false,digest};
 const proof={source,engine,node:process.version};
 

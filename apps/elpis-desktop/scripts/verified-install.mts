@@ -9,8 +9,16 @@ const repository = 'MasihMoafi/Elpis';
 const workflow = '.github/workflows/verified-desktop-install.yml';
 const artifactName = 'launched-desktop-linux-x64';
 
-export function approvedDigest(run: { status?: string; conclusion?: string; path?: string; head_sha?: string; event?: string; head_repository?: {full_name?: string} }, artifacts: { name: string; expired: boolean; digest: string }[], toolCommit: string) {
-  assert(run.status === 'completed' && run.conclusion === 'success' && run.path === workflow && run.head_sha === toolCommit && run.head_repository?.full_name === repository && ['push','workflow_dispatch'].includes(run.event ?? ''), 'No successful package launch from this installer revision');
+type Run = {
+  status?: string; conclusion?: string; path?: string; head_sha?: string;
+  event?: string; head_repository?: { full_name?: string };
+};
+type Artifact = { name: string; expired: boolean; digest: string };
+export function approvedDigest(run: Run, artifacts: Artifact[], toolCommit: string) {
+  assert(run.status === 'completed' && run.conclusion === 'success', 'Remote package launch did not pass');
+  assert(run.path === workflow && run.head_sha === toolCommit && run.head_repository?.full_name === repository,
+    'No successful package launch from this installer revision');
+  assert(run.event === 'push' || run.event === 'workflow_dispatch', 'Unexpected workflow event');
   const matches = artifacts.filter(a => a.name === artifactName && !a.expired);
   assert(matches.length === 1 && /^sha256:[0-9a-f]{64}$/.test(matches[0]!.digest), 'Missing unique launched package digest');
   return matches[0]!.digest;
@@ -25,7 +33,8 @@ async function sha256(file: string) {
   const hash = createHash('sha256'); for await (const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest('hex');
 }
-export async function unpackRemoteInstall({runId, archive, toolCommit, commit, engine, destination}: {runId:string;archive:string;toolCommit:string;commit:string;engine:string;destination:string}) {
+type Selection = { runId: string; archive: string; toolCommit: string; commit: string; engine: string; destination: string };
+export async function unpackRemoteInstall({runId, archive, toolCommit, commit, engine, destination}: Selection) {
   assert(process.platform === 'linux' && process.arch === 'x64', 'This package is for Linux x86-64');
   assert(/^[1-9][0-9]*$/.test(runId), 'Expected a GitHub Actions run number');
   const api = (suffix: string) => JSON.parse(execFileSync('gh', ['api', `repos/${repository}/actions/runs/${runId}${suffix}`], {encoding:'utf8'}));
