@@ -94,7 +94,7 @@ export function RecordedAttachment({
               src={source}
               alt={label}
               loading="lazy"
-              className="max-h-80 max-w-full rounded-md object-contain"
+              className="max-h-80 max-w-full object-contain"
               onError={() => setFailed(true)}
             />
           </ReplyableImage>
