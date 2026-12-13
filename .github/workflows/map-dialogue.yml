@@ -19,6 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: 3c2ae88d0737f85c5d94570a38ba58c1d08c4e61
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
@@ -26,16 +27,52 @@ jobs:
           npm ci --no-audit --no-fund --ignore-scripts
           node bridge/build-resources.mts
           mkdir -p ~/.cache
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: renderer-unverified
-          path: apps/elpis-desktop/out
-          run-id: 49133249940
-          github-token: ${{ github.token }}
-      - name: Check earlier renderer
+
+      - name: Build and verify the desktop renderer
         run: |
-          cat out/.commit
-          ELPIS_REVIEW_SHOTS="$RUNNER_TEMP/screens" node --test --test-name-pattern='map dialogue|scheduling puts' tests/sessions-map.test.cts tests/automations.test.cts
+          npm run -s build
+          ELPIS_REVIEW_SHOTS="$RUNNER_TEMP/screens" node --test --test-concurrency=2 --test-name-pattern='map dialogue|recorded exchange between|sessions map navigation|scheduling puts|live project roadmap|Love Spot is beside' tests/sessions-map.test.cts tests/automations.test.cts tests/love-spot.test.cts tests/codebase-page.test.cts
+      - name: Click a real desktop link and Schedule with a disposable profile
+        if: always()
+        run: |
+          node node_modules/electron/install.js
+          xvfb-run -a node <<'JS'
+          const { fixture } = require('./tests/parity-fixture.cts');
+          const { _electron } = require('playwright-core');
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const fs = require('node:fs');
+          (async () => {
+            const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'map-'));
+            const note = {from:'chat-a',to:'chat-b',at:1797174004910,text:'The parser is ready. Could you document the new syntax?',item:'1',turn:'a',source:'sendInput'};
+            const f = await fixture({ desktop: false, routes:{
+              '/api/workflows/messages':()=>({messages:[note],before:null}),
+              '/api/workflows/workspace':()=>({cwd:'/tmp/parity-fixture'}),
+              '/api/sessions-map':()=>({nodes:[],edges:[]}),
+              '/api/automations':()=>({data:[]})
+            } });
+            let app;
+            try {
+              app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox','--ozone-platform=x11',path.resolve('tests/session-windows-electron.cts')], env: {...process.env, XDG_SESSION_TYPE:'x11',WAYLAND_DISPLAY:'',HOME:root,ELPIS_HOME:root,SESSION_WINDOW_PROFILE:path.join(root,'profile'),SESSION_WINDOW_URL:f.page.url()} });
+              const page = await app.firstWindow(); page.setDefaultTimeout(10000);
+              const shots = process.env.RUNNER_TEMP+'/screens/';
+              fs.mkdirSync(shots,{recursive:true});
+              const native = await app.browserWindow(page);
+              const capture = async name=>fs.writeFileSync(shots+name,Buffer.from(await native.evaluate(async w=>(await w.webContents.capturePage()).toPNG().toString('base64')),'base64'));
+              const button = name=>page.getByRole('button',{name,exact:true});
+              await button('Workflows').first().click();
+              await page.getByRole('radio',{name:'Map',exact:true}).click();
+              await page.getByRole('button',{name:/Inspect messages from/}).click();
+              await page.getByText(note.text,{exact:true}).waitFor();
+              await capture('native.png');
+              await page.keyboard.press('Escape');
+              await page.getByText(note.text,{exact:true}).waitFor({state:'detached'});
+              await page.locator('.nav-list').getByRole('button',{name:'Schedule',exact:true}).click();
+              await button('New automation').waitFor();
+              await capture('native-schedule.png');
+            } finally { await app?.close(); await f.close() }
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
