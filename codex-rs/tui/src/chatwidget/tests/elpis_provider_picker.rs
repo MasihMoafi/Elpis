@@ -805,3 +805,36 @@ async fn provider_picker_keeps_known_options_through_delay_failure_and_cancel() 
     chat.begin_elpis_models_loading(VENDOR);
     assert!(!render_bottom_popup(&chat, 120).contains("Fixture Model"));
 }
+
+#[tokio::test]
+async fn first_subscription_browse_can_select_a_known_model_before_the_network_replies() {
+    let (mut chat, mut rx, _ops) = make_chatwidget_manual(Some("native")).await;
+    let mut known = fixture_preset();
+    known.model = "claude/fixture".into();
+    known.display_name = "Known subscription model".into();
+    let mut other = known.clone();
+    other.model = "agy/other".into();
+    other.display_name = "Other subscription model".into();
+    chat.replace_model_catalog(vec![known, other]);
+
+    let provider = crate::chatwidget::elpis_providers::CLAUDE_SUBSCRIPTION_PROVIDER_ID;
+    let pending = chat.begin_elpis_models_loading(provider);
+    let shown = render_bottom_popup(&chat, 120);
+    assert!(shown.contains("Known subscription model"), "{shown}");
+    assert!(!shown.contains("Other subscription model"), "{shown}");
+    for ch in "Known subscription".chars() {
+        chat.handle_key_event(KeyCode::Char(ch).into());
+    }
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|ev| matches!(
+        ev, AppEvent::OpenReasoningPopup { model } if model.model == "claude/fixture"
+    )));
+    chat.finish_elpis_models_loading(pending, provider.to_string(), Err("offline".into()));
+    assert!(!render_bottom_popup(&chat, 120).contains("Choose a mind"));
+
+    chat.invalidate_provider_picker_cache();
+    chat.begin_elpis_models_loading(provider);
+    let shown = render_bottom_popup(&chat, 120);
+    assert!(!shown.contains("Known subscription model"), "{shown}");
+    assert!(shown.contains("Loading models"), "{shown}");
+}
