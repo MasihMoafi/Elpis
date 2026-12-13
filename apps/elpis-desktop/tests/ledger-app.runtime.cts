@@ -87,6 +87,33 @@ async function main() {
       assert.deepEqual(missing, [], 'Unchanged CI renderer lacks the requested Customize controls');
       return;
     }
+    if (process.argv.includes('--pstack')) {
+      await ledger('Plugins');
+      const install = page.getByRole('button', { name: 'Install pstack', exact: true });
+      await shot('before');
+      try {
+        await install.click();
+        page.setDefaultTimeout(90000);
+        await checked('pstack', true);
+        await shot('installed');
+        await ledger('Skills');
+        await page.getByText('setup-pstack', { exact: true }).first().waitFor({ timeout: 5000 });
+        await shot('skills');
+        await page.reload(); await ledger('Plugins'); await checked('pstack', true);
+        assert.equal(await install.count(), 0);
+        await page.getByRole('switch', { name: 'Use pstack' }).click();
+        await checked('pstack', false);
+        await page.reload(); await ledger('Plugins'); await checked('pstack', false);
+        await shot('disabled');
+        assert.equal(await install.count(), 0);
+        assert.deepEqual(errors, []);
+      } catch (error) {
+        await shot('failure');
+        console.log((await page.locator('.customize').innerText()).slice(0, 1200));
+        throw error;
+      }
+      return;
+    }
     await ledger('Connectors');
     const mcp = page.getByRole('switch', { name: 'Use ledger', exact: true });
     for (const enabled of [false, true]) {

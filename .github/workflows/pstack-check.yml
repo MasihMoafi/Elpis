@@ -1,0 +1,52 @@
+name: Check pstack installation
+on:
+  push:
+    branches: [verify/pstack-install]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.1.0'
+      - name: Get the verified engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 49074212773 -n elpis-linux-x86_64 -D "$RUNNER_TEMP/engine"
+          cd "$RUNNER_TEMP/engine"
+          sha256sum -c elpis-*.sha256
+          install -m755 elpis-linux-x86_64 codex
+          install -m755 elpis-code-mode-host-linux-x86_64 codex-code-mode-host
+          install -Dm755 elpis-bwrap-linux-x86_64 codex-resources/bwrap
+      - name: Package the desktop
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/electron/install.js
+          node bridge/build-resources.mts
+          npm run -s build
+          node desktop/package.mts --source . --destination "$RUNNER_TEMP/app" --link-runtime --electron-dist node_modules/electron/dist --ws-directory node_modules/ws
+          npm install --prefix "$RUNNER_TEMP/pw" --ignore-scripts --no-save playwright-core@1.62.1
+      - name: Exercise Customize
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/pw/node_modules/playwright-core
+          ELPIS_SHOTS: ${{ runner.temp }}/shots
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+        run: |
+          node tests/ledger-app.runtime.cts "$RUNNER_TEMP/app" "$RUNNER_TEMP/engine/codex" 9486 --no-sandbox --pstack
+          node --test bridge/customize.test.mts tests/customize.test.cts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: ${{ runner.temp }}/shots/*.png
