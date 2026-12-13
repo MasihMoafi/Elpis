@@ -170,6 +170,8 @@ test('map dialogue follows the clicked wire, pages through replies and returns f
     const panel = map.getByRole('region', { name: 'Message exchange' });
     const wire = map.locator('.react-flow__edge[aria-label="Messages from chat-a to chat-b"]');
     await wire.waitFor({ state: 'attached' });
+    const workflow = page.locator('[data-nav-page="canvas"]');
+    assert.ok(await workflow.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1), 'the shortcut must not clip');
     await captureReview(page, 'before-open');
     const line = wire.locator('.react-flow__edge-interaction');
     const point = await line.evaluate((el: SVGPathElement) => {

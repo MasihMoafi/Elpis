@@ -105,6 +105,7 @@ export function WorkspaceSidebar({
         </Button>
         {arrangedPages.map(page => {
           const scheduleTab = page.id === "canvas" && pages.workflowTab === "scheduled";
+          const shortcut = shownPageShortcut(page.id) ?? "";
           const row = <ReorderItem
             key={page.id}
             reorder={pageReorder}
@@ -116,7 +117,7 @@ export function WorkspaceSidebar({
                 data-nav-page={page.id}
                 className={page.id === "loveSpot" ? "accent-scope" : undefined}
                 aria-label={page.name}
-                data-shortcut={shortcutHint(shownPageShortcut(page.id) ?? "", preferences)}
+                data-shortcut={page.id === "canvas" && sidebarWidth < 304 ? undefined : shortcutHint(shortcut, preferences)}
                 aria-current={
                   (view === page.id && !scheduleTab) || (page.id === "mother" && view === "chat" && selected?.motherAgent)
                     ? "page"
@@ -126,7 +127,7 @@ export function WorkspaceSidebar({
                   if (scheduleTab) pages.setWorkflowTab("roadmap");
                   show(page.id);
                 }}
-                title={`${page.name} (drag, or Alt+Up/Down, to reorder)`}
+                title={`${shortcutTitle(page.name, shortcut, preferences)} (drag, or Alt+Up/Down, to reorder)`}
               >
                 <page.Icon size={16} />
                 {page.name}

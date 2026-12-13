@@ -102,9 +102,11 @@ export function ExchangeDialogue({ messages, from, to, name, open, close, pendin
       <MessageSquare className="text-primary" size={16} />
       <strong className="mr-auto text-sm">{current ? "Messages" : "Connection"}</strong>
       {items.length > 1 && <>
-        <Button size="icon-sm" variant="ghost" focusableWhenDisabled aria-label="Older message" title="Older message" disabled={!items[index + 1]} onClick={() => step(1)}><ChevronLeft /></Button>
+        <Button size="icon-sm" variant="ghost" focusableWhenDisabled aria-label="Older message" title="Older message"
+          disabled={!items[index + 1]} onClick={() => step(1)}><ChevronLeft /></Button>
         <span className="text-xs tabular-nums">{items.length - index} / {items.length}</span>
-        <Button size="icon-sm" variant="ghost" focusableWhenDisabled aria-label="Newer message" title="Newer message" disabled={!index} onClick={() => step(-1)}><ChevronRight /></Button>
+        <Button size="icon-sm" variant="ghost" focusableWhenDisabled aria-label="Newer message" title="Newer message"
+          disabled={!index} onClick={() => step(-1)}><ChevronRight /></Button>
       </>}
       <Button size="icon-sm" variant="ghost" aria-label="Close exchange" title="Close exchange" onClick={close}><X /></Button>
     </div>
