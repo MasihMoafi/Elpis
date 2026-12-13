@@ -89,7 +89,7 @@ export function Voice({
                 ? "Voice: talk with Matilda. The call goes on when you open the board."
                 : "Voice: talk with Elpis"
             }
-            onClick={() => live.start(threadId, persistentRef.current)}
+            onClick={() => live.start(threadId, persistentRef.current ? "board" : "chat")}
           >
             <AudioLines size={16} />
           </Button>

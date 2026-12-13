@@ -18,6 +18,14 @@ export function text(value: unknown, label: string, max = 32000) {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new BridgeError(`Invalid ${label}`);
   return value;
 }
+/** Only a missing record for this exact chat justifies replacing its saved link. */
+export function missingThread(error: unknown, id: string) {
+  return error instanceof Error && [
+    `thread not loaded: ${id}`,
+    `thread not found: ${id}`,
+    `no rollout found for thread id ${id}`,
+  ].includes(error.message);
+}
 export function threadId(value: unknown) {
   if (typeof value !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value))
     throw new BridgeError("Invalid thread ID");
