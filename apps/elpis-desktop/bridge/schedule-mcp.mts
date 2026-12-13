@@ -3,9 +3,8 @@
 // MCP server, attached per chat like bridge/browser-mcp.mts; it reaches only /api/automations, with the key the app gives
 // it (bridge/server.mts automationAccess).
 import path from "node:path";
-import { callDesktop } from "./browser-mcp.mts";
+import { callDesktop, serveDesktop } from "./browser-mcp.mts";
 import { fileURLToPath } from "node:url";
-import { createInterface } from "node:readline";
 
 type Task = {
   id: string;
@@ -218,24 +217,10 @@ export function scheduleHandler({ url, key }: { url: string; key: string }) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  lines.on("line", line => {
-    void (async () => {
-      let message;
-      try {
-        if (Buffer.byteLength(line) > 65536) throw Error("Request too large");
-        message = JSON.parse(line);
-      } catch {
-        process.stdout.write(
-          JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Invalid JSON request" } }) + "\n",
-        );
-        return;
-      }
-      const response = await handleMcp(message, (name, args, meta) => {
-        if (typeof name !== "string" || !tools.some(tool => tool.name === name)) throw Error("Unknown automation tool.");
-        return callDesktop(name, args, meta);
-      });
-      if (response) process.stdout.write(JSON.stringify(response) + "\n");
-    })();
-  });
+  serveDesktop(message =>
+    handleMcp(message, (name, args, meta) => {
+      if (typeof name !== "string" || !tools.some(tool => tool.name === name)) throw Error("Unknown automation tool.");
+      return callDesktop(name, args, meta);
+    }),
+  );
 }

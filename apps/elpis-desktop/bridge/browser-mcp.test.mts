@@ -53,8 +53,12 @@ test("private reconnect record retains capabilities and host metadata isolates i
   let endpoint = await startBrowserAgentSocket({ connectionFile });
   const capability = endpoint.scope("parent");
   endpoint.rebind("parent", "actual-parent");
+  const deleted = endpoint.scope("deleted");
   await endpoint.close();
+  // Trash purging can finish after the socket closes. It must not revoke unrelated chats.
+  endpoint.revoke("deleted");
   endpoint = await startBrowserAgentSocket({ connectionFile });
+  await assert.rejects(callBrowser(endpoint.path, "browser_tabs", {}, deleted), /capability/i);
   try {
     assert.equal((await fs.stat(connectionFile)).mode & 0o777, 0o600);
     assert.equal(JSON.parse(await fs.readFile(connectionFile, "utf8")).socketPath, endpoint.path);

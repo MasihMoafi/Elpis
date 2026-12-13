@@ -99,6 +99,8 @@ jobs:
           ../../tools/elpis-claude/test/workflow-bridge.test.mts
           ../../tools/elpis-claude/test/delegate-start.test.mts
           ../../tools/elpis-claude/test/helper-desktop.test.mts
+      - name: Verify that existing chats reconnect across desktop restarts
+        run: node --test bridge/browser-mcp.test.mts
       - name: Renderer typecheck (clean)
         run: npm run -s typecheck -- --incremental false
       - name: Strict type checks, lint and duplication against the baseline

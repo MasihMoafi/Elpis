@@ -122,7 +122,7 @@ export async function callDesktop(name: string, args: unknown, meta?: { threadId
   return callBrowser(socketPath, name, args, process.env.ELPIS_BROWSER_CAPABILITY, threadId);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+export function serveDesktop(dispatch: (input: unknown) => Promise<McpReply | null>) {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   lines.on("line", line => {
     void (async () => {
@@ -136,8 +136,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         );
         return;
       }
-      const response = await handleMcp(request, callDesktop);
+      const response = await dispatch(request);
       if (response) process.stdout.write(JSON.stringify(response) + "\n");
     })();
   });
 }
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  serveDesktop(request => handleMcp(request as McpRequest, callDesktop));
