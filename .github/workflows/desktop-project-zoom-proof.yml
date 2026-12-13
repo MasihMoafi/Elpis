@@ -15,17 +15,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 5c14b31226c314585233c7976e3d6db605319c4f
+          ref: 91001563d7d5f2b58bb84582f39a5843821f3bd5
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: renderer-unverified
-          path: apps/elpis-desktop/out
-          run-id: 49074255019
-          github-token: ${{ github.token }}
       - name: Install native input and window prerequisites
         run: |
           npm ci --no-audit --no-fund --ignore-scripts
@@ -33,6 +27,21 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/ui" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           sudo apt-get install -y --no-install-recommends xdotool
           mkdir -p "$RUNNER_TEMP/evidence"
+      - name: Wait for the exact exported UI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in {1..30}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49074957528/artifacts" --jq '.artifacts[].name' | grep -Fxq renderer-unverified; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: renderer-unverified
+          path: apps/elpis-desktop/out
+          run-id: 49074957528
+          github-token: ${{ github.token }}
       - name: Capture the verified sidebar and test native keypad input
         env:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/ui/node_modules/playwright-core
@@ -42,27 +51,7 @@ jobs:
           set -o pipefail
           test "$(cat out/.commit)" = "$(git rev-parse HEAD)"
           node --test tests/project-membership.test.cts | tee "$RUNNER_TEMP/evidence/sidebar.log"
-          python3 - <<'PYPROBE'
-          from pathlib import Path
-          p=Path('tests/session-windows-electron.cts');s=p.read_text()
-          s=s.replace('app.whenReady().then(async () => {', """app.on('browser-window-created', (_e, w) => w.webContents.on('before-input-event', (ev, i) => {
-            if (i.type !== 'keyDown') return;
-            if (process.env.KEY_MODE === 'single' && i.code === 'NumpadAdd' && i.control && !i.alt) { ev.preventDefault(); w.webContents.zoomLevel += 0.5; }
-          }));
-          app.whenReady().then(async () => {""")
-          s=s.replace('Menu.buildFromTemplate(appMenu.template())', "Menu.buildFromTemplate(appMenu.template().map(g => ({...g, submenu:g.submenu.filter(i => process.env.KEY_MODE === 'alias' || i.visible !== false)})))")
-          p.write_text(s)
-          p=Path('tests/browser-sessions-electron.test.cts');s=p.read_text();a=s.index("    realKey('ctrl+plus')");b=s.index('    const initial',a)
-          s=s[:a]+"""    for (const key of ['ctrl+plus','ctrl+equal','ctrl+KP_Add','KP_Add']) {
-                await resetZoom(); await new Promise(resolve => setTimeout(resolve, 200));
-                console.log('before', process.env.KEY_MODE, key, await windowZoom());
-                realKey(key); await new Promise(resolve => setTimeout(resolve, 250));
-                console.log('after', process.env.KEY_MODE, key, await windowZoom());
-              }
-              return;
-          """+s[b:];p.write_text(s)
-          PYPROBE
-          for mode in baseline alias single; do KEY_MODE="$mode" dbus-run-session -- node --test tests/browser-sessions-electron.test.cts | tee "$RUNNER_TEMP/evidence/zoom-$mode.log"; done
+          dbus-run-session -- node --test tests/browser-sessions-electron.test.cts | tee "$RUNNER_TEMP/evidence/zoom.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
