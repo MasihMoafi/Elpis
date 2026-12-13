@@ -1,11 +1,15 @@
 "use client";
 
-import { Background, BackgroundVariant, Controls, ReactFlow, useNodesState, type Edge, type Node, type Viewport } from "@xyflow/react";
+import { Background, BackgroundVariant, Controls, MarkerType, ReactFlow, useNodesState, type Edge, type Node, type Viewport } from "@xyflow/react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Switch } from "@/components/ui/switch";
 import { EDGE_TYPES } from "@/components/agents-canvas/edges";
 import { api, type Thread } from "@/lib/api";
 import { keepMeasured, layoutSessions, type MapNode, type SessionsGraph } from "@/lib/sessions-map";
+import { Button } from "@/components/ui/button";
+import { ExchangeDetails, useExchanges } from "@/components/roadmap-connections";
+import { connections } from "@/lib/roadmap";
+import type { WorkflowRun } from "@/lib/workflow-identity";
 import { SessionNode } from "./session-node";
 
 const NODE_TYPES = { session: SessionNode };
@@ -16,8 +20,9 @@ const MIN_ZOOM = 0.15;
 /** A change in his chats refreshes the map at once; this beat catches what sends no event, such as a workflow run. */
 const REFRESH_MS = 5000;
 
-export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpenChat, runNames }: {
+export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpenChat, runNames, runs }: {
   threads: Thread[];
+  runs?: WorkflowRun[];
   dark: boolean;
   viewport: RefObject<Viewport | null>;
   showAll: boolean;
@@ -32,6 +37,10 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
   const [loading, setLoading] = useState(true);
   const refresh = useRef<() => void>(() => {});
   const named = useRef(runNames);
+  const { messages, earlier, error: historyError } = useExchanges();
+  const [pair, setPair] = useState<[string, string]>();
+  const sources = useRef({ messages, runs, threads });
+  useEffect(() => { sources.current = { messages, runs, threads }; refresh.current(); }, [messages, runs, threads]);
   // A run he renames shows its new name at once, without restarting a reading that is under way.
   useEffect(() => { named.current = runNames; refresh.current(); }, [runNames]);
   useEffect(() => {
@@ -42,12 +51,41 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
         const own = node.kind === "workflow" ? named.current?.[node.id.slice("workflow:".length)]?.name : undefined;
         return own ? { ...node, title: own } : node;
       }) };
+      const { messages, runs, threads } = sources.current;
+      const people = new Map(threads.map(thread => [thread.id, thread]));
+      const lookup = new Map(value.nodes.map(n => [n.threadId, n.id]));
+      const endpoint = (id: string) => {
+        if (!lookup.has(id)) {
+          const chat = people.get(id);
+          const key = "thread:" + id;
+          value.nodes.push({ id: key, threadId: id, title: chat?.name || chat?.preview?.slice(0, 60) || "Chat " + id.slice(-8),
+            state: chat?.status?.type === "active" ? "working" : "idle", kind: "chat" });
+          lookup.set(id, key);
+        }
+        return lookup.get(id)!;
+      };
+      const extra: Edge[] = [];
+      for (const link of connections(runs ?? [], messages)) {
+        const first = link.messages[0];
+        if (!first && (link.kind !== "Depends on" || !lookup.has(link.from) || !lookup.has(link.to))) continue;
+        const source = endpoint(link.from), target = endpoint(link.to);
+        const label = first
+          ? link.messages.length + " · " + new Date(first.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : "Depends on";
+        const color = first ? "var(--primary)" : "var(--muted-foreground)";
+        extra.push({ id: link.kind + source + target, source, target, type: "smoothstep", label,
+          ariaLabel: first ? "Messages from " + link.from + " to " + link.to : "Task dependency",
+          style: { stroke: color, strokeDasharray: first ? undefined : "5 4" },
+          markerEnd: { type: MarkerType.ArrowClosed, color }, data: first ? { from: link.from, to: link.to } : {} });
+      }
+      const layout = { nodes: value.nodes, edges: [...value.edges, ...extra] };
       // A reading that says the same as the one on screen changes nothing.
-      const reading = JSON.stringify(value);
+      const reading = JSON.stringify(layout);
       if (reading === shown) return;
       shown = reading;
-      setNodes(current => keepMeasured<Node<MapNode>>(layoutSessions(value), current));
-      setEdges(value.edges.map(edge => ({ ...edge, id: `${edge.source}:${edge.target}` })));
+      setNodes(current => keepMeasured<Node<MapNode>>(layoutSessions(layout).map(node => extra.length
+        ? { ...node, position: { ...node.position, x: node.position.x * 1.4 } } : node), current));
+      setEdges([...value.edges.map(edge => ({ ...edge, id: `${edge.source}:${edge.target}` })), ...extra]);
     };
     const read = () => {
       // A change that comes while a reading runs is read once more after it, not dropped and not run beside it.
@@ -67,25 +105,36 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
     const timer = setInterval(read, REFRESH_MS);
     return () => { disposed = true; clearInterval(timer); };
   }, [showAll, setNodes]);
-  // A change in his chats refreshes the map without restarting a reading that is under way.
-  useEffect(() => { refresh.current(); }, [threads]);
+  const name = (id: string) => nodes.find(n => n.data.threadId === id)?.data.title ?? id;
+  const exchange = pair ? messages.filter(m => (m.from === pair[0] && m.to === pair[1]) || (m.from === pair[1] && m.to === pair[0])) : [];
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Sessions map">
       <div className="flex items-center gap-2 border-b border-border px-4 py-2">
         <Switch aria-label="Show all chats" checked={showAll} onCheckedChange={onShowAll} />
         <span>Show all chats</span>
+        {messages.length > 0 && <span className="text-sm text-muted-foreground">Message count · time · Dashed lines show dependencies</span>}
+        {earlier}
+        {historyError && <span role="alert">{historyError}</span>}
       </div>
       {error ? <p role="alert" className="p-4">Could not load the map: {error}</p> :
         loading ? <p className="p-4">Loading map…</p> : !nodes.length ? (
           <p className="p-4">No chats with agents yet. Start a workflow on the Board, or ask Elpis to run something.</p>
         ) : (
-          <div className="canvas-board flex-1 min-h-0">
+          <div className="canvas-board relative flex-1 min-h-0">
+            {pair && <section aria-label="Message exchange"
+              className="absolute inset-y-0 right-0 z-10 w-full max-w-sm overflow-auto border-l border-border bg-background p-4">
+              <Button variant="outline" size="sm" onClick={() => setPair(undefined)}>Close exchange</Button>
+              <ExchangeDetails messages={exchange} name={name} open={onOpenChat} />
+            </section>}
             <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES}
               // The map keeps what it measures of its cards, and nothing else: a card is not moved or selected.
               onNodesChange={changes => onNodesChange(changes.filter(change => change.type === "dimensions"))}
               defaultViewport={viewport.current ?? { x: 48, y: 48, zoom: OPEN_ZOOM }}
               onMoveEnd={(_, next) => { viewport.current = next; }}
               minZoom={MIN_ZOOM} maxZoom={2} nodesDraggable={false} nodesConnectable={false}
+              onEdgeClick={(_, edge) => {
+                if (typeof edge.data?.from === "string" && typeof edge.data.to === "string") setPair([edge.data.from, edge.data.to]);
+              }}
               onNodeClick={(_, node) => { if (node.data.threadId) onOpenChat(node.data.threadId); }}
               colorMode={dark ? "dark" : "light"} proOptions={{ hideAttribution: true }}>
               <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />

@@ -127,3 +127,29 @@ test('a workflow run is on the Map under the name he gave it', async () => {
     assert.equal(await map.getByText('Ticket worker', { exact: true }).count(), 1);
   } finally { await f.close(); }
 });
+
+test('a recorded exchange between two independent chats opens from its directed edge', async () => {
+  const { captureReview } = require('./controls.cts');
+  const f = await fixture({ storage: { 'elpis-workflows-view-v1': 'map' }, routes: {
+    '/api/sessions-map': () => ({ nodes: [], edges: [] }),
+    '/api/workflows/workspace': () => ({ cwd: '/tmp/parity-fixture' }),
+    '/api/workflows/messages': () => ({ messages: [{ from: 'chat-b', to: 'chat-a', at: 1797174004910,
+      text: 'Check the release gate.', item: 'command-1', turn: 'thread-turn', source: 'steer', receipt: { turn: 'recipient-turn', item: 'prompt-3' } }], before: null }),
+  } });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    const edge = page.locator('.react-flow__edge[aria-label="Messages from chat-b to chat-a"]');
+    await edge.waitFor({ state: 'attached' });
+    assert.equal(await page.locator('.react-flow__node').count(), 2);
+    await captureReview(page, 'message-graph');
+    await edge.locator('.react-flow__edge-interaction').click();
+    const panel = page.getByRole('region', { name: 'Message exchange' });
+    await panel.getByText('Check the release gate.').waitFor();
+    await panel.getByText('Recorded in recipient chat').waitFor();
+    await captureReview(page, 'message-source');
+    await panel.getByRole('button', { name: 'Open source chat' }).click();
+    await page.locator('.thread-row.active[data-thread-id="chat-b"]').waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

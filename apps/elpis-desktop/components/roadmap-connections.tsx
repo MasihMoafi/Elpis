@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { connections, type Connection } from "@/lib/roadmap";
+import type { Connection } from "@/lib/roadmap";
 import type { Exchange, MessagePage } from "@/bridge/roadmap-messages.mts";
 
 export function useExchanges() {
@@ -29,7 +29,7 @@ export function useExchanges() {
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       if (!document.hidden) await read(controller.signal);
-      if (!controller.signal.aborted) timer = setTimeout(refresh, 5000);
+      if (!controller.signal.aborted) timer = setTimeout(() => { void refresh(); }, 5000);
     }
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
@@ -64,7 +64,7 @@ export function ExchangeDetails({ messages, name, open }: People & { messages: E
   </ol>;
 }
 
-export function RoadmapConnections({ links, name, open }: People & { links: ReturnType<typeof connections> }) {
+export function RoadmapConnections({ links, name, open }: People & { links: Connection[] }) {
   const [chosen, choose] = useState("");
   const key = (edge: Connection) => JSON.stringify([edge.kind, edge.from, edge.to]);
   if (!links.length) return <p className="text-muted-foreground">No connections recorded in this history.</p>;

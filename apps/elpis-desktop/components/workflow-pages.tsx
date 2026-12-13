@@ -104,6 +104,7 @@ export function WorkflowPages({
               onShowAll={setShowAllChats}
               onOpenChat={id => { show("chat"); openById(id); }}
               runNames={workflowCatalog?.identities}
+              runs={workflowCatalog?.runs ?? []}
             />
           )}
           {boardOpened && <div className="contents" hidden={workflowTab !== "board"}>

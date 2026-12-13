@@ -29,9 +29,10 @@ function recordedSend(db: DatabaseSync, row: Row, command: string, output: strin
   const ack = output.match(/"turnId"\s*:\s*"([\da-f-]{36})"/i)?.[1];
   if (!ack && !/\bsent\s+\[\s*['"]turnId['"]\s*\]/.test(output)) return;
   const sent = script.slice(call.index! + call[0].length);
+  // The engine can acknowledge a specific turn before the receiver flushes its user item.
   const receipts = db.prepare(
     "SELECT turn_id, item_id, item_json, created_at_ms FROM thread_items WHERE thread_id=? AND item_type='userMessage' AND created_at_ms BETWEEN ? AND ?",
-  ).all(to, row.at, row.end);
+  ).all(to, row.at, row.end + (ack ? 5000 : 0));
   const matches = receipts.flatMap(receipt => {
     if (ack && ack !== receipt.turn_id) return [];
     const text = JSON.parse(String(receipt.item_json)).content?.[0]?.text;
