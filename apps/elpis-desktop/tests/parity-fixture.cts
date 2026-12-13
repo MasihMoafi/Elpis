@@ -163,4 +163,4 @@ async function fixtureImpl({ staticDir = out, cwd = CWD, width = 1130, height = 
   }
 }
 export declare const fixture: typeof fixtureImpl;
-module.exports = { fixture: fixtureImpl, CWD, FILES, TURNS, THREADS, MOTHER_SETTINGS };
+module.exports = { fixture: fixtureImpl, PNG, CWD, FILES, TURNS, THREADS, MOTHER_SETTINGS };
