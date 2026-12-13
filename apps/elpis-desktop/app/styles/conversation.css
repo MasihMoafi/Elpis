@@ -166,9 +166,9 @@
 @media(max-width:1100px) { .team-panel { display:none; } }
 
 /* Customize (components/customize-view.tsx), as Claude's: the three sections, then each one's list of rows. */
-.customize { display:grid; gap:0; max-width:var(--page-content-width); margin:0 auto; }
+.customize { display:grid; grid-template-columns:minmax(0,1fr); gap:0; max-width:var(--page-content-width); margin:0 auto; }
 .section-toolbar + .page-scroll { padding-top:var(--page-head-gap); }
-.customize > section { display:grid; gap:8px; margin-bottom:var(--page-section-gap); }
+.customize > section { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin-bottom:var(--page-section-gap); }
 .customize-title { display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; min-height:32px; }
 .customize-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .customize-note { margin:0; font-size:var(--text-sm); color:var(--muted-foreground); }
