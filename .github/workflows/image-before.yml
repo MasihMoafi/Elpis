@@ -1,4 +1,4 @@
-name: Reproduce image draft on earlier desktop
+name: Verify image draft on corrected desktop
 on:
   push:
     branches: [check/image-draft-before]
@@ -26,7 +26,7 @@ jobs:
         with:
           name: renderer-unverified
           path: apps/elpis-desktop/out
-          run-id: 49121452149
+          run-id: 49129700217
           github-token: ${{ github.token }}
       - name: Rapid switching in the exported app
         env:
@@ -39,6 +39,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: image-before
+          name: image-after
           path: ${{ runner.temp }}/screens
           retention-days: 3
