@@ -31,6 +31,7 @@ jobs:
           install -Dm755 elpis-bwrap-linux-x86_64 codex-resources/bwrap
       - name: Package the desktop
         run: |
+          npm ci --prefix ../../tools/elpis-claude --omit=dev --ignore-scripts --no-audit --no-fund
           npm ci --ignore-scripts --no-audit --no-fund
           node node_modules/electron/install.js
           node bridge/build-resources.mts
