@@ -273,7 +273,8 @@ function PluginCatalog({
   const installAndRefresh = async (id: string) => {
     if (await install(id)) await load();
   };
-  const suggest = offerPstack && (search ? "pstack".includes(search.toLowerCase()) : !catalog?.plugins.length) &&
+  // Wait for this search before offering a fallback. A transient disabled button drops keyboard activation.
+  const suggest = !loading && offerPstack && (search ? "pstack".includes(search.toLowerCase()) : !catalog?.plugins.length) &&
     !catalog?.plugins.some(plugin => plugin.id === pstack.id);
   const busy = pending || changing !== null || loading;
   return (
@@ -326,7 +327,10 @@ function PluginCatalog({
         onSubmit={event => {
           event.preventDefault();
           if (query.trim() === search) void load();
-          else setSearch(query.trim());
+          else {
+            setLoading(true);
+            setSearch(query.trim());
+          }
         }}
       >
         <Input
