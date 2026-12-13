@@ -1,0 +1,81 @@
+name: Reachability review
+on:
+  push:
+    branches: [check/elpis-reachability-1213]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check references and duplicate files
+        run: |
+          python3 - <<'PY'
+          import collections,hashlib,subprocess,re,pathlib
+          paths=subprocess.check_output(['git','ls-files'],text=True).splitlines()
+          texts={}
+          dup=collections.defaultdict(list)
+          words=collections.Counter()
+          for f in paths:
+              p=pathlib.Path(f)
+              if not p.is_file():continue
+              data=p.read_bytes()
+              if len(data)>250:dup[hashlib.sha256(data).digest()].append(f)
+              if len(data)>2200000 or b'\x00' in data:continue
+              s=data.decode(errors='ignore')
+              texts[f]=s
+              words.update(re.findall(r'\b\w+\b',s))
+          for names in dup.values():
+              if len(names)>1 and any(not n.startswith(('codex-rs/','docs/evals/','apps/elpis-desktop/tests/fixtures')) for n in names):
+                  print('COPY',*names[:5])
+          corpus="\n".join(s for f,s in texts.items() if not f.startswith(("codex-rs/","docs/evals/")) and len(s)<450000)
+          for f,s in texts.items():
+              p=pathlib.Path(f)
+              if p.suffix=='.md' and not f.startswith(('codex-rs/vendor/','.agents/','docs/evals/tasks/')):
+                  for ref in re.findall(r'\]\(([^ )\n]+)',re.sub(r'~~~.*?~~~|~~~','',s,flags=re.S)):
+                      if ':' not in ref and not ref.startswith(('#','<')) and not (p.parent/ref.split('#')[0]).exists(): print('LINK',f,ref)
+              if p.suffix=='.rs' and 'elpis' in f:
+                  for m in re.finditer(r'\bfn (\w+)\(',s):
+                      if words[m[1]]==1 and 'test' not in f and 'test' not in s[max(0,m.start()-110):m.start()]:print('RUST',f,m[1])
+              if f.startswith(('codex-rs/','docs/evals/','.agents/','apps/elpis-desktop/tests/fixtures/')):continue
+              if p.suffix in ('.md','.py','.sh','.mts','.cts','.tsx','.ts','.mjs','.cjs','.css') and '.test.' not in f and len(p.stem)>5 and corpus.count(p.stem)==s.count(p.stem):
+                  print('ORPHAN',f)
+          PY
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.1.0'
+      - name: Install locked analysis tools
+        run: npm ci --prefix apps/elpis-desktop --ignore-scripts --no-audit --no-fund
+      - name: Check names and imports
+        run: |
+          node --input-type=module <<'JS'
+          import ts from './apps/elpis-desktop/node_modules/typescript/lib/typescript.js'
+          import {execSync} from 'node:child_process'
+          import {readFileSync} from 'node:fs'
+          import {join,dirname} from 'node:path'
+          const files=execSync('git ls-files',{encoding:'utf8'}).split('\n').filter(f=>!f.startsWith('codex-rs/')&&/\.[mc]?[jt]sx?$/.test(f))
+          const tokens=new Map, exports=[], imported=new Set
+          for(const f of files){
+            const s=readFileSync(f,'utf8')
+            for(const word of s.match(/[a-zA-Z_$][\w$]*/g)||[]) tokens.set(word,1+(tokens.get(word)||0))
+            const src=ts.createSourceFile(f,s,ts.ScriptTarget.Latest,true)
+            for(const m of ts.preProcessFile(s,true,true).importedFiles){
+              const dep=m.fileName
+              if (dep.startsWith('.')||dep.startsWith('@/'))imported.add((dep.startsWith('@/')?'apps/elpis-desktop/'+dep.slice(2):join(dirname(f),dep)).replace(/\.[mc]?[jt]sx?$/,''))
+            }
+            for(const st of src.statements) if(st.modifiers?.some(t=>t.kind===ts.SyntaxKind.ExportKeyword)){
+              for(const d of st.declarationList?.declarations||[st]) if(d.name?.text)exports.push([f,d.name.text])
+            }
+          }
+          for(const [f,w] of exports)if(tokens.get(w)===1)console.log('UNUSED',f,w)
+          for(const f of files)if(!imported.has(f.replace(/\.[mc]?[jt]sx?$/,''))&&!/\.test\.|\/tests?\/|\/scripts\/|\.d\.[cm]?ts$/.test(f))console.log('ENTRY',f)
+          JS
+      - name: Unused identifiers
+        working-directory: apps/elpis-desktop
+        run: |
+          npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
+          node_modules/.bin/tsc -p tsconfig.node.json --noUnusedLocals --noUnusedParameters --pretty false > "$RUNNER_TEMP/diagnostics" || true
+          grep -E 'TS(6133|6192|6196|6198|7027)' "$RUNNER_TEMP/diagnostics" || head "$RUNNER_TEMP/diagnostics"
