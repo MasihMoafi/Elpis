@@ -28,6 +28,8 @@ const queueEmptyEnter = process.argv.includes('--queue-empty-enter');
 const nativeCodeMode = queueCodeModeDelivery || queueEmptyEnter;
 const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaudeDelivery;
 const pickerTrial = process.argv.includes('--known-picker');
+const pruneTrial = process.argv.includes('--known-prune');
+let fixtureThread: string | undefined;
 const baselinePicker = process.argv.includes('--expect-loading');
 let holdCatalog = false;
 let releaseCatalog: (() => void) | undefined;
@@ -197,7 +199,7 @@ async function stopAppServer() {
   const isolatedEnv = { ...process.env, HOME: userHome, CODEX_HOME: home, ELPIS_HOME: home, CODEX_AUTH_HOME: home,
     ELPIS_SHARED_BRIDGE: '', ELPIS_BRIDGE_SOCKET: '', TERM: 'xterm-256color' };
   let remote = useLauncher ? null : await startAppServer(isolatedEnv);
-  if (delayedRecall || pickerTrial) {
+  if (delayedRecall || pickerTrial || pruneTrial) {
     assert.ok(typeof remote === 'string' && remote.startsWith('ws://'), 'Delayed recall requires the private websocket fixture');
     const WebSocket: SocketApi = require('../tools/elpis-claude/node_modules/ws');
     const upstreamAddress = remote;
@@ -211,11 +213,13 @@ async function stopAppServer() {
       const queued: string[] = [];
       const recallIds = new Set<number | string>();
       const modelIds = new Set<number | string>();
+      const starts = new Set<number | string>();
       upstream.on('open', () => { for (const data of queued) upstream.send(data); });
       downstream.on('message', (raw: { toString(): string }) => {
         const data = raw.toString();
         const message: RecallReply = JSON.parse(data);
         if (message.method === 'turn/steer' || message.method === 'turn/start') proxiedSubmissions++;
+        if (pruneTrial && message.method === 'thread/start') starts.add(message.id);
         if (pickerTrial && message.method === 'model/list') modelIds.add(message.id);
         if (message.method === 'turn/steer/cancel') recallIds.add(message.id);
         if (upstream.readyState === WebSocket.OPEN) upstream.send(data); else queued.push(data);
@@ -223,6 +227,7 @@ async function stopAppServer() {
       upstream.on('message', (raw: { toString(): string }) => {
         const data = raw.toString();
         const message: RecallReply = JSON.parse(data);
+        if (starts.delete(message.id)) fixtureThread = JSON.parse(data).result?.thread?.id;
         if (modelIds.delete(message.id)) {
           const wire = JSON.parse(data);
           const native = wire.result?.data?.[0];
@@ -245,13 +250,13 @@ async function stopAppServer() {
     });
   }
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(pickerTrial ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
+  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(pickerTrial || pruneTrial ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
   tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, queueClaude ? 'claude/haiku' : undefined));
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
-  if (pickerTrial) {
+  if (pickerTrial || pruneTrial) {
     tmux('resize-window', '-t', 'test', '-x', '120', '-y', '42');
     const clickText = (screen: string, label: string) => {
       const rows = screen.split('\n');
@@ -259,6 +264,32 @@ async function stopAppServer() {
       const x = rows[y]!.indexOf(label) + 2;
       type(`\x1b[<0;${x};${y+1}M\x1b[<0;${x};${y+1}m`);
     };
+    if (pruneTrial) {
+      assert(fixtureThread, 'real engine started a fixture thread');
+      const dir = path.join(home, 'logs/smart-prune/attempts');
+      fs.mkdirSync(dir, {recursive:true});
+      const candidate = {call_id:'call-1',source_tokens_estimate:9,source_output:{
+        type:'function_call_output',call_id:'call-1',output:'Synthetic report output'
+      }};
+      fs.writeFileSync(path.join(dir,'sample.json'), JSON.stringify({attempt_id:'sample',session_id:fixtureThread,
+        thread_id:fixtureThread,chat_title:'Pointer sample',timestamp:'2026-01-02T03:04:05Z',turn_id:'t1',turn_number:1,
+        model:'fixture',reasoning_effort:'low',status:'unchanged',input:JSON.stringify({items:[candidate]})}));
+      type('/smart-prune log'); await pause(250); key('Enter');
+      const list = await screenWhen(s=>s.includes('Pointer sample'), 'prune-list');
+      clickText(list, 'Pointer sample');
+      const report = await screenWhen(s=>s.includes('Close [esc]') && s.includes('Open HTML'), 'prune-open');
+      clickText(report, 'Close [esc]');
+      const back = await screenWhen(s=>s.includes('Pointer sample') && !s.includes('Close [esc]'), 'prune-click-close');
+      clickText(back, 'Pointer sample');
+      await screenWhen(s=>s.includes('Close [esc]'), 'prune-reopen'); key('Escape');
+      await screenWhen(s=>s.includes('Pointer sample') && !s.includes('Close [esc]'), 'prune-escape');
+      key('Escape');
+      type('draft after report');
+      await screenWhen(s=>s.includes('draft after report') && !s.includes('Smart Prune log'), 'prune-composer');
+      assert.equal(provider.requests.length, 0);
+      pass('report opens on click, Close and Escape return to the list, composer accepts unsent text');
+      return;
+    }
     type('/model'); await pause(250); key('Enter');
     const providers = await screenWhen(s => s.includes('Choose a provider') && s.includes('Claude subscription'), 'providers');
     holdCatalog = true;

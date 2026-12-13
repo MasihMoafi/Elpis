@@ -1,7 +1,7 @@
-name: Model picker interaction
+name: Smart Prune report interaction
 on:
   push:
-    branches: [check/picker-first-visit]
+    branches: [check/prune-pointer-return]
 permissions:
   contents: read
   actions: read
@@ -15,9 +15,6 @@ jobs:
           - run: '49074212773'
             mode: '--expect-loading'
             sha: 'a7fb2fa4acd01d31e3b71acddd2534a88c76b293'
-          - run: '49082521111'
-            mode: ''
-            sha: '13ebaa6673613bd3eb03f07e9185a9560b921596'
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -49,10 +46,10 @@ jobs:
           chmod +x elpis bwrap codex-code-mode-host
           mkdir -p codex-resources
           cp bwrap codex-resources/
-      - name: Click the visible rows with the catalog reply held back
+      - name: Open and close the visible report twice
         env:
           MODE: ${{ matrix.mode }}
-        run: node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --known-picker $MODE
+        run: node scripts/terminal-input.test.cts "$RUNNER_TEMP/package/elpis" --known-prune
       - name: Rendered terminal screens
         if: always()
         run: |
