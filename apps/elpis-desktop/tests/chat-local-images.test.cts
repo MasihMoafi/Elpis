@@ -51,3 +51,61 @@ test('chat displays local images inside and outside its folder and explains unre
   } finally { await f.close(); await execFile('gio', ['trash', root]); }
 });
 
+
+for (const colorScheme of ['dark', 'light']) test(`chat frames a wide illustration without cropping it or framing the reply preview (${colorScheme})`, async () => {
+  const f = await fixture({
+    colorScheme, width: colorScheme === 'dark' ? 1280 : 780, height: 860,
+    ...(renderer ? { staticDir: renderer } : {}),
+    chat: [['cover', 'Show the landscape.', '![Landscape](landscape.png)'], ['tail', 'Done?', 'Ready.']],
+  });
+  const { page } = f;
+  try {
+    await page.route('**/api/file/asset?**', async (route: import('playwright-core').Route) => {
+      const png = await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1200;
+        canvas.height = 600;
+        const pen = canvas.getContext('2d')!;
+        const sky = pen.createLinearGradient(0, 0, 0, 460);
+        sky.addColorStop(0, '#142540');
+        sky.addColorStop(1, '#ff9556');
+        pen.fillStyle = sky;
+        pen.fillRect(0, 0, 1200, 600);
+        pen.fillStyle = '#ffdb91';
+        pen.beginPath();
+        pen.arc(836, 320, 100, 0, 2 * Math.PI);
+        pen.fill();
+        pen.fillStyle = '#18202c';
+        pen.fill(new Path2D('M0 300L250 420 450 330 800 440 1200 290V600H0Z'));
+        return canvas.toDataURL().split(',')[1]!;
+      });
+      await route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') });
+    });
+    await f.open('chat-a');
+    const image = page.getByRole('img', { name: 'Landscape', exact: true });
+    await image.scrollIntoViewIfNeeded();
+    await image.evaluate((img: HTMLImageElement) => img.decode());
+    await image.evaluate((img: HTMLImageElement) => img.scrollIntoView({ block: 'center' }));
+    if (process.env.ELPIS_REVIEW_SHOTS) {
+      await fs.mkdir(process.env.ELPIS_REVIEW_SHOTS, { recursive: true });
+      await page.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, `frame-${colorScheme}.png`) });
+    }
+    const result = await image.evaluate((img: HTMLImageElement) => {
+      const photo = img.getBoundingClientRect(), frame = img.parentElement!, box = frame.getBoundingClientRect();
+      const style = getComputedStyle(frame);
+      return {
+        framed: parseFloat(style.borderTopWidth) > 0 && parseFloat(style.borderTopLeftRadius) > 0 &&
+          photo.left > box.left && photo.right < box.right && photo.top > box.top && photo.bottom < box.bottom,
+        ratio: photo.width / photo.height,
+        fits: box.left >= 0 && box.right <= innerWidth && frame.scrollWidth <= frame.clientWidth + 1,
+      };
+    });
+    assert.ok(result.framed, 'the app draws an angled frame outside the picture');
+    assert.ok(result.fits && Math.abs(result.ratio - 2) < 0.01, 'the entire landscape fits');
+    await page.getByRole('button', { name: 'Reply to image: Landscape' }).click();
+    const preview = page.locator('.composer [data-slot="reply-preview"] img');
+    await preview.waitFor();
+    assert.equal(await preview.evaluate((img: HTMLImageElement) => img.naturalWidth), 1200);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
