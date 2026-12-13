@@ -37,7 +37,7 @@ jobs:
           for action in menu session inline shortcut; do
             args=()
             if [[ "$action" != shortcut ]]; then args+=(--expect-blocked); fi
-            node scripts/terminal-input.test.cts "$RUNNER_TEMP/terminal/elpis" --effort-case="$action" "${args[@]}" || result=1
+            node scripts/terminal-input.test.cts "$RUNNER_TEMP/terminal/elpis" --fullscreen --effort-case="$action" "${args[@]}" || result=1
           done
           exit "$result"
       - if: failure()

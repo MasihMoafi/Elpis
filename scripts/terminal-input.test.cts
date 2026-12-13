@@ -28,6 +28,7 @@ const queueEmptyEnter = process.argv.includes('--queue-empty-enter');
 const nativeCodeMode = queueCodeModeDelivery || queueEmptyEnter;
 const queueClaude = process.argv.includes('--queue-claude-recall') || queueClaudeDelivery;
 const effortCase = process.argv.find(arg => arg.startsWith('--effort-case='))?.split('=')[1];
+const effortFullscreen = effortCase && process.argv.includes('--fullscreen');
 const delayedRecall = process.argv.includes('--queue-delayed-recall');
 const useBridge = process.argv.includes('--bridge') || queueClaude;
 const useLauncher = process.argv.includes('--launcher');
@@ -191,6 +192,15 @@ async function stopAppServer() {
       + JSON.stringify(provider.url + '/unavailable-background')
       + '\nwire_api="responses"\nrequires_openai_auth=false\n');
   }
+  if (effortFullscreen) {
+    const file = path.join(home, 'config.toml');
+    const config = fs.readFileSync(file, 'utf8')
+      .replace('[tui]', '[tui]\nfullscreen_transcript=true\nalternate_screen="always"')
+      .replace('model="gpt-5.5"', 'model="gpt-6.3-astra"');
+    fs.writeFileSync(file, config);
+    const models = ['gpt-6.2-astra', 'gpt-6.3-astra'].map(slug => ({ ...model, slug, display_name: slug }));
+    fs.writeFileSync(catalogPath, JSON.stringify({ models }));
+  }
   const isolatedEnv = { ...process.env, HOME: userHome, CODEX_HOME: home, ELPIS_HOME: home, CODEX_AUTH_HOME: home,
     ELPIS_SHARED_BRIDGE: '', ELPIS_BRIDGE_SOCKET: '', TERM: 'xterm-256color' };
   let remote = useLauncher ? null : await startAppServer(isolatedEnv);
@@ -232,10 +242,11 @@ async function stopAppServer() {
     });
   }
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), '--no-alt-screen', '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
-  tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, queueClaude ? 'claude/haiku' : undefined));
+  const command = (directory: string, selectedModel?: string) => ['env', `HOME=${userHome}`, `CODEX_HOME=${home}`, `ELPIS_HOME=${home}`, `CODEX_AUTH_HOME=${home}`, 'ELPIS_SHARED_BRIDGE=', 'ELPIS_BRIDGE_SOCKET=', 'TERM=xterm-256color', ...(useLauncher ? [`ELPIS_ENGINE_BIN=${binary}`, 'ELPIS_NO_AGY=1', 'PERMISSION_FIXTURE_ADAPTER=1', `ACP_ADAPTER=${path.resolve(__dirname, 'permissions-bridge.test.cts')}`, process.env.ELPIS_LAUNCHER ?? path.resolve(__dirname, '../tools/elpis-claude/elpis-claude')] : [binary]), ...(reference || useLauncher ? [] : ['--remote', remote as string]), ...(effortFullscreen ? [] : ['--no-alt-screen']), '-C', directory, ...(selectedModel ? ['--model', selectedModel] : [])].map(quote).join(' ');
+  tmux('new-session', '-d', '-s', 'test', '-x', '80', '-y', '32', command(cwd, effortFullscreen ? 'gpt-6.2-astra' : queueClaude ? 'claude/haiku' : undefined));
   await screenWhen(s => {
     if (s.includes('Hooks need review')) { key('Escape'); return false; }
+    if (effortFullscreen) return /6[.]2[- ]astra/i.test(s);
     return s.includes(reference ? 'Codex' : 'Elpis') && (queueClaude ? /haiku/i.test(s) : nativeCodeMode ? /gpt-6-astra/i.test(s) : /gpt-5[.]5/i.test(s));
   }, 'startup');
   if (effortCase) {
@@ -274,12 +285,17 @@ async function stopAppServer() {
     await screenWhen(s => s.includes('EFFORT_RECEIVED'), 'effort-applied');
     assert.equal(provider.requests.length, 1);
     const request = provider.requests[0].body;
-    assert.equal(request.model, 'gpt-5.5');
+    assert.equal(request.model, effortFullscreen ? 'gpt-6.2-astra' : 'gpt-5.5');
     assert.equal((request.reasoning as { effort?: string })?.effort, 'high');
     const config = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
+    if (effortFullscreen) {
+      const defaultModel = config.match(/^model\s*=\s*"([^"]+)"/m)?.[1];
+      console.log(JSON.stringify({ effortCase, activeModel: request.model, originalDefault: 'gpt-6.3-astra', defaultModel }));
+      assert.equal(defaultModel, saved && process.argv.includes('--expect-blocked') ? 'gpt-6.2-astra' : 'gpt-6.3-astra');
+    }
     assert.equal(config.match(/model_reasoning_effort\s*=\s*"([^"]+)"/)?.[1], saved ? 'high' : 'medium');
     assert.equal(responsive, !process.argv.includes('--expect-blocked'));
-    pass('An effort-only choice preserves the model, draft and save scope');
+    pass('Verified the active model, draft and saved settings for ' + effortCase);
     return;
   }
   if (checkQueue) {
