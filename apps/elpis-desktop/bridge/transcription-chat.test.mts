@@ -6,6 +6,19 @@ import { transcriptionStatus, createTranscription, normalizeAudio, transcribeMcp
 import { server, MODEL, call, status, fakeMcp, fakeHome } from "./transcription.fixtures.mts";
 import type { MockRequest } from "./transcription.fixtures.mts";
 
+test("dictation reports a missing app sign-in without blocking a separately configured WhisperType sign-in", () => {
+  const config = server({ WHISPERTYPE_BACKEND: "codex", WHISPERTYPE_EVERY_CHAT: "1", ELPIS_DICTATION_EXPLICIT: "1" });
+  const signedOut = { home: "/fixture/elpis", chatgpt: false };
+  for (const provider of ["openai", "openrouter", "anthropic"]) {
+    const status = transcriptionStatus(config, provider, signedOut);
+    assert.equal(status.available, false);
+    assert.match(status.reason!, /Sign in to ChatGPT/);
+    assert.equal(transcriptionStatus(config, provider, { ...signedOut, chatgpt: true }).backend, "codex");
+  }
+  const separate = server({ ...config.env, CODEX_HOME: "/fixture/whispertype" });
+  assert.equal(transcriptionStatus(separate, "openai", signedOut).backend, "codex");
+});
+
 test("the chat provider picks the transcriber: ChatGPT sign-in for ChatGPT, the Voice model for OpenRouter", () => {
   const config = server({ WHISPERTYPE_BACKEND: "local", WHISPERTYPE_CLOUD_MODEL: MODEL });
   assert.deepEqual(transcriptionStatus(config, "openai"), {

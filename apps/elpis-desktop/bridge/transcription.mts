@@ -79,6 +79,8 @@ export function transcriptionStatus(config: Config | null, provider?: string, en
   const route = own ? OWN[provider!]! : fallback(config, env);
   if (!LABELS[route]) return { available: false, reason: "Choose a transcription engine in Settings → Voice." };
   const source = own ? "provider" : "fallback";
+  if (route === "codex" && env.home && env.chatgpt === false && !config.env?.CODEX_HOME)
+    return { available: false, reason: "Sign in to ChatGPT under Settings → Models & accounts to dictate." };
   if (route !== "openrouter") return { available: true, backend: route, label: LABELS[route], source };
   if (explicit && !env.openrouterKey)
     return { available: false, reason: "Add one OpenRouter API key under Models & accounts." };

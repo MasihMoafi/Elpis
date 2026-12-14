@@ -64,7 +64,7 @@ export function Dictation({
       window.removeEventListener("focus", refresh);
       setRoute(null);
       setError("");
-      fetch(`/api/tools/transcription${providerQuery}`, { signal: controller.signal })
+      void fetch(`/api/tools/transcription${providerQuery}`, { signal: controller.signal })
         .then(async response => {
           if (!response.ok) throw new Error();
           return (await response.json()) as Route;
