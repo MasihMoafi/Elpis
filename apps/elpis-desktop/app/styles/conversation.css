@@ -108,6 +108,14 @@
 .markdown .contains-task-list { list-style:none; padding-inline-start:0; }
 .markdown input[type="checkbox"] { margin-inline-end:6px; accent-color:var(--primary); }
 .markdown pre { direction:ltr; text-align:left; }
+.markdown pre, .markdown pre code { white-space:pre; tab-size:4; font-variant-ligatures:none; letter-spacing:normal; }
+.markdown pre[data-text-art], .markdown pre[data-text-art] code {
+  font:var(--code-size, 13px)/1.16 "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-variant-ligatures:none; overflow-wrap:normal; word-break:normal;
+}
+.mermaid-preview { display:grid; justify-items:center; grid-template-columns:minmax(0,1fr); min-height:40px; }
+.mermaid-preview pre { width:100%; }
+.mermaid-preview img { max-height:72vh; object-fit:contain; }
 .markdown :not(pre) > code { unicode-bidi:isolate; }
 .usage-reset { font-size:var(--text-xs); color:var(--muted-foreground); margin:2px 0 0; }
 .usage-value.high { color:var(--warning, #b45309); } .usage-value.critical { color:var(--destructive); }

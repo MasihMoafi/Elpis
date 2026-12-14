@@ -63,7 +63,8 @@ function schedule(row: HTMLElement) {
 
 /** Text fills its own box; an item with a glyph is measured once per kind (its classes and markup). */
 function insetsOf(item: HTMLElement): Insets {
-  if (!item.querySelector("svg")) return { left: 0, right: 0 };
+  // A select has a visible frame. Its chevron and label sit inside the painted edge.
+  if (item.dataset.slot === "select-trigger" || !item.querySelector("svg")) return { left: 0, right: 0 };
   const key = `${item.className}|${item.innerHTML}`;
   let found = insets.get(key);
   if (!found) {

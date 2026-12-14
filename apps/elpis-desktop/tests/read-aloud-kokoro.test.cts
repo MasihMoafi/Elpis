@@ -107,6 +107,9 @@ for (const recordedModel of [true, false]) test(`Read aloud pauses and resumes w
     assert.deepEqual(await bounds(), before);
     await reply.getByRole('button', { name: 'Pause', exact: true }).click();
     await reply.getByRole('button', { name: 'Resume', exact: true }).waitFor();
+    const more = await reply.getByLabel('More message actions').boundingBox();
+    const speed = await reply.getByLabel('Read aloud speed').boundingBox();
+    assert.ok(speed.x - (more.x + more.width) >= 6, 'leave space between the speed frame and More actions');
     const paused = await f.page.evaluate(() => (window as Window & { __readingAudio?: HTMLAudioElement }).__readingAudio!.currentTime);
     await f.page.waitForTimeout(250);
     const stillPaused = await f.page.evaluate(() => (window as Window & { __readingAudio?: HTMLAudioElement }).__readingAudio!.currentTime);

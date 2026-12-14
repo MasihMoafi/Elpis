@@ -15,6 +15,7 @@ import { linkFilePaths, parseHref, resolveRef } from "@/lib/file-refs";
 import { fileAssetUrl, fileScope, useHost } from "@/lib/files-pane";
 import { ReplyableImage } from "@/components/image-reply";
 import { ExcalidrawDiagram } from "@/components/excalidraw-diagram";
+import { MermaidDiagram } from "@/components/mermaid-diagram";
 import { markdownPage, type MarkdownPosition } from "@/lib/markdown-page";
 
 /** Copies text and reports the result next to the button. */
@@ -70,7 +71,11 @@ function CodeBlock({
   copyText?: (() => string | undefined) | undefined;
 }) {
   const ref = useRef<HTMLPreElement>(null);
-  const diagram = language === "excalidraw";
+  const [showSource, setShowSource] = useState(false);
+  const mermaid = /^(mermaid|mmd)$/i.test(language ?? "");
+  const diagram = mermaid || language === "excalidraw";
+  const art = /^(ascii|ansi|ascii-art)$/i.test(language ?? "") ||
+    (/^(text|txt|plaintext|plain)?$/i.test(language ?? "") && /[┌┐└┘╔╗╚╝├┤┬┴┼│─]{2,}|[+][-=]{2,}[+]|\s[-=]{2,}>/.test(source ?? ""));
   return (
     <div className="code-block">
       <div
@@ -78,13 +83,20 @@ function CodeBlock({
         role={diagram ? "group" : undefined}
         aria-label={diagram ? "Diagram actions" : undefined}
       >
-        {language && <span className="code-block-language">{diagram ? "Diagram" : language}</span>}
+        {language && <span className="code-block-language">{mermaid ? "Mermaid" : diagram ? "Diagram" : language}</span>}
+        {mermaid && (
+          <Button type="button" size="sm" variant="ghost" onClick={() => setShowSource(value => !value)}>
+            {showSource ? "Show diagram" : "Show source"}
+          </Button>
+        )}
         <CopyButton
           label={diagram ? "Copy diagram code" : "Copy code"}
-          text={() => copyText?.() ?? source ?? (ref.current?.innerText ?? "").replace(/\n$/, "")}
+          text={() => copyText?.() ?? (source ?? ref.current?.innerText ?? "").replace(/\n$/, "")}
         />
       </div>
-      {diagram ? <ExcalidrawDiagram source={source ?? ""} /> : <pre ref={ref} {...props} />}
+      {mermaid && !showSource ? <MermaidDiagram source={source ?? ""} /> :
+        language === "excalidraw" ? <ExcalidrawDiagram source={source ?? ""} /> :
+        <pre ref={ref} data-text-art={art || undefined} {...props} />}
     </div>
   );
 }
@@ -135,7 +147,7 @@ const components: Components = {
   pre: ({ node, ...props }) => (
     <CodeBlock
       language={languageOf(node)}
-      source={languageOf(node) === "excalidraw" ? codeText(node) : undefined}
+      source={codeText(node)}
       {...props}
     />
   ),
@@ -176,7 +188,7 @@ function MarkdownBody({
         pre: ({ node, ...props }) => (
           <CodeBlock
             language={languageOf(node)}
-            source={languageOf(node) === "excalidraw" ? codeText(node) : undefined}
+            source={codeText(node)}
             copyText={() => copyCode(source, node?.position?.start.offset ?? -1)}
             {...props}
           />

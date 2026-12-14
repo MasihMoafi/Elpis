@@ -10,6 +10,38 @@ const reply = 'The diagram is below.\n\n```excalidraw\n' + source + '\n```';
 type Shape = { id: string; type: string; x: number; y: number; points: number[][] };
 const evidence = process.env.ELPIS_DIAGRAM_EVIDENCE;
 
+test('a Mermaid flowchart opens as an image, retains copyable source and keeps text boxes aligned', async () => {
+  const graph = 'flowchart TD\n A["Documents<br/>Bills · Invoices"] --> B[("History")]\n B <-->|Read| C{Ready?}\n C -->|Yes| D[Done]';
+  const art = '┌──────┐    ┌──────┐\n│ Text │ -> │ Data │\n└──────┘    └──────┘';
+  const fence = '\x60\x60\x60';
+  const text = [fence + 'mermaid', graph, fence, '', fence + 'text', art, fence].join('\n');
+  const f = await fixture({ chat: [['chart', 'Show both diagrams', text]] });
+  try {
+    await f.open('chat-a');
+    const body = f.page.locator('.message.agent').last();
+    const image = body.getByRole('img', { name: 'Mermaid diagram' });
+    await image.waitFor();
+    await image.evaluate((img: HTMLImageElement) => img.decode());
+    await image.click();
+    await f.page.getByRole('dialog', { name: 'Mermaid diagram' }).waitFor();
+    await f.page.keyboard.press('Escape');
+    await body.getByRole('button', { name: 'Copy diagram code' }).click();
+    assert.equal(await f.copied(), graph);
+    await body.getByRole('button', { name: 'Show source' }).click();
+    assert.equal((await body.locator('pre').first().textContent()).trim(), graph);
+    await body.getByRole('button', { name: 'Show diagram' }).click();
+    await image.waitFor();
+    await f.page.setViewportSize({ width: 390, height: 844 });
+    const block = body.locator('pre code');
+    assert.equal((await block.textContent()).trim(), art);
+    assert.deepEqual(await block.evaluate((el: Element) => {
+      const style = getComputedStyle(el);
+      return [style.whiteSpace, style.fontVariantLigatures, el.getBoundingClientRect().right <= innerWidth];
+    }), ['pre', 'none', true]);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 for (const colorScheme of ['light']) {
   test(`chat embeds the reported diagram, keeps copying and ordinary code, and handles broken drawings (${colorScheme})`, { timeout: 45000 }, async (t: import('node:test').TestContext) => {
     const f = await fixture({ colorScheme, width: 1200, height: 1000, chat: [['drawing', 'Draw the flow', reply + '\n\n```js\nconst ok = true;\n```\n\n```excalidraw\n[broken]\n```']] });
