@@ -4,6 +4,7 @@ import { api, retryableSessionError, unreadable, type Thread } from "@/lib/api";
 import { activate, tabFor } from "@/lib/chat-tabs";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
 import { errorText } from "@/lib/error-text.mts";
+import { announceScrollIntent } from "@/lib/scroll-intent";
 import { mergeHistoryWithLive } from "@/lib/live-events";
 import type { useComposerState } from "@/lib/use-composer-state";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
@@ -39,6 +40,7 @@ export function useOpenConversation({
   const {
     selectedRef,
     request,
+    scroll,
     stickToBottom,
     followingBottom,
     restoreScroll,
@@ -216,12 +218,17 @@ export function useOpenConversation({
     ],
   );
 
-  // Navigation to the visible chat preserves its live transcript, draft and scroll. Explicit reloads still use loadThread.
+  // Reselecting a chat is a jump to its latest reply. Keep the live transcript and draft.
   const openThread = useCallback(
     async (thread: Thread) => {
       if (document.visibilityState === "visible" && document.hasFocus())
         setReadIntent({ id: thread.id, request: request.current + (selectedRef.current?.id === thread.id ? 0 : 1) });
       if (selectedRef.current?.id === thread.id) {
+        announceScrollIntent();
+        restoreScroll.current = null;
+        followingBottom.current = false;
+        stickToBottom.current = true;
+        if (scroll.current?.dataset.thread === thread.id) scroll.current.scrollTop = scroll.current.scrollHeight;
         setView("chat");
         setSidebar(false);
         return;

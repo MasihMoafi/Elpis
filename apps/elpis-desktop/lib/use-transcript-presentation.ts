@@ -43,7 +43,13 @@ export function useTranscriptPresentation({
     const drift = target.getBoundingClientRect().top - element.getBoundingClientRect().top - pin.offset;
     if (Math.abs(drift) >= 1) element.scrollTop += drift;
   };
-  useLayoutEffect(() => { pinned.current = null; }, [selected?.id]);
+  // Only the incoming chat can decide its first position. A late scroll from
+  // the outgoing history must not carry a reading offset into the new view.
+  useLayoutEffect(() => {
+    pinned.current = null;
+    if (view === "chat" && displayedThreadId && displayedThreadId === selected?.id)
+      stickToBottom.current = true;
+  }, [displayedThreadId, selected?.id, view]);
   const shownScope = selected?.id ?? newDraftKey.current;
   const shownEntries = useMemo(
     () => noteRouterNotices(expandImportedTools(withSubmittedMessages(entries, submissions, shownScope).filter(entry => !isVoiceHandoff(entry.item)))),
@@ -73,7 +79,7 @@ export function useTranscriptPresentation({
         keep(element);
       } else element.scrollTop = previous.top + element.scrollHeight - previous.height;
     } else if (stickToBottom.current) element.scrollTo({ top: element.scrollHeight });
-  }, [entries, submissions, selected?.id, displayedThreadId, loading]);
+  }, [entries, submissions, selected?.id, displayedThreadId, loading, view]);
 
   // A chat that was at its end stays there when its box changes size (full view turns the column into a card).
   useEffect(() => {

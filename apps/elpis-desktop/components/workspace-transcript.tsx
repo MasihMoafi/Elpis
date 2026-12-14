@@ -153,9 +153,12 @@ export function WorkspaceTranscript({
         aria-busy={awaitingTeam || undefined}
         ref={scroll}
         onClickCapture={event => {
-          if (event.target instanceof Element && event.target.closest("[data-preserve-scroll]")) {
+          // A person opening work wants to read from its heading. Release auto-follow
+          // before the native disclosure and its lazily drawn children resize the chat.
+          if (event.target instanceof Element && event.target.closest("details:not([open]) > summary, [data-preserve-scroll]")) {
             followingBottom.current = false;
             stickToBottom.current = false;
+            announceScrollIntent();
           }
         }}
         onWheel={() => {
@@ -176,6 +179,7 @@ export function WorkspaceTranscript({
         }}
         onScroll={event => {
           const element = event.currentTarget;
+          if (element.hasAttribute("data-switching")) return;
           // At the bottom means at it: a reader who scrolls up even a little is not pulled back by streaming text
           // (specs/chat-scrolling.md C2; 10 Nov: 40px up was yanked 635px down). The button shows a third of a screen away (C4).
           const gap = element.scrollHeight - element.scrollTop - element.clientHeight;

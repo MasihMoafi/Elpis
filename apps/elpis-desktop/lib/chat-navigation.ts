@@ -118,7 +118,8 @@ export function createChatNavigation({
   }
   function showTab(tab: ChatTab) {
     if (tab.id === tabsRef.current.activeId) {
-      showChat();
+      if (tab.threadId && selectedRef.current?.id === tab.threadId) void openThread(selectedRef.current);
+      else showChat();
       return;
     }
     updateTabs(activate(tabsRef.current, tab.id));

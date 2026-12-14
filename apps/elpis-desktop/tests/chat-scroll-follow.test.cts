@@ -23,6 +23,37 @@ const view = (page: Page) => page.evaluate(() => {
   return { top: s.scrollTop, gap: s.scrollHeight - s.scrollTop - s.clientHeight, height: s.clientHeight };
 });
 
+test('opening live command output keeps its heading under the pointer and reselecting the chat goes to the end', async () => {
+  const commands = ['a', 'b'].map(id => ({
+    id, type: 'commandExecution', command: 'list ' + id, status: 'completed', exitCode: 0,
+    commandActions: [{ type: 'unknown', command: 'list ' + id }], aggregatedOutput: 'A line of output\n'.repeat(30),
+  }));
+  const f = await fixture({ running: true, height: 680, chat: [
+    ['first', 'Background', 'An earlier answer. '.repeat(350)],
+    ['t4', 'Check the logs', 'Looking at both logs.', commands],
+  ] });
+  const page: Page = f.page;
+  try {
+    await f.open('chat-a');
+    const header = page.locator('.activity-group > summary');
+    await header.waitFor();
+    const rowY = () => page.evaluate(() => document.querySelector('.activity-group > summary')!.getBoundingClientRect().top);
+    await page.waitForTimeout(140);
+    const y = await rowY();
+    await header.click();
+    await page.locator('.activity-group-body').waitFor();
+    await page.waitForTimeout(160);
+    assert.ok(Math.abs((await rowY()) - y) <= 2, 'opening tool output must not scroll past the first command');
+    assert.ok((await view(page)).gap > 150);
+    await f.composer.fill('Unsent words');
+    await page.locator('.thread-row[data-thread-id="chat-a"] > .thread-link').click();
+    await page.waitForTimeout(240);
+    assert.ok((await view(page)).gap <= 2, 'a repeated click should show the newest content');
+    assert.equal(await f.composer.inputValue(), 'Unsent words');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('a streaming reply follows only a reader at the bottom', async () => {
   const f = await fixture({ width: 1100, height: 750 });
   try {
