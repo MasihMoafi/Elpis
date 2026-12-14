@@ -17,6 +17,7 @@ export function StartupSplash({ onLeaving }: { onLeaving?: () => void }) {
     onLeavingRef.current = onLeaving;
   }, [onLeaving]);
   useEffect(() => {
+    if (gone) return;
     // The saved theme wins over the system's (lib/use-appearance.ts); System keeps the media query in charge.
     try {
       const saved = appStorage().getItem("elpis-theme");
@@ -25,16 +26,31 @@ export function StartupSplash({ onLeaving }: { onLeaving?: () => void }) {
       /* System */
     }
     // The introduction is visual only. Bridge health, lists and restored history load in the app.
-    const intro = setTimeout(() => {
+    let left = false;
+    const leave = () => {
+      if (left) return;
+      left = true;
       onLeavingRef.current?.();
       setLeaving(true);
-    }, INTRO_MS);
+    };
+    // Keep the normal introduction for idle launches. Never mask the first keystroke,
+    // and don't let a click on the logo activate an unseen control underneath it.
+    const dismiss = () => {
+      if (left) return;
+      leave();
+      setGone(true);
+    };
+    window.addEventListener("keydown", dismiss, true);
+    window.addEventListener("pointerdown", dismiss, true);
+    const intro = setTimeout(leave, INTRO_MS);
     const timer = setTimeout(() => setGone(true), INTRO_MS + FADE_MS);
     return () => {
+      window.removeEventListener("keydown", dismiss, true);
+      window.removeEventListener("pointerdown", dismiss, true);
       clearTimeout(intro);
       clearTimeout(timer);
     };
-  }, []);
+  }, [gone]);
   if (gone) return null;
   return (
     <div

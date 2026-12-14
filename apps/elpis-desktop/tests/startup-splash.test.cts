@@ -25,13 +25,26 @@ async function starting(t: import('node:test').TestContext, { colorScheme = 'lig
 
 /** Seek the actual CSS motion rather than waiting for approximate wall-clock frames. */
 
-test('the brief introduction fades and real mouse clicks pass through it', async (t: import('node:test').TestContext) => {
+test('typing during the introduction reveals the draft without consuming the first key', async (t: import('node:test').TestContext) => {
+  const { page, composer } = await starting(t);
+  await composer.focus();
+  await page.keyboard.type('/resume');
+  assert.equal(await composer.inputValue(), '/resume');
+  assert.equal(await page.locator('.startup-splash').count(), 0);
+});
+
+test('a pointer dismisses the introduction without pressing an unseen control', async (t: import('node:test').TestContext) => {
   const { page, composer } = await starting(t, { failModels: true });
   await composer.evaluate((el: HTMLElement) => el.blur());
   const box = await composer.boundingBox(), x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.mouse.click(x, y);
-  assert.equal(await composer.evaluate((el: Element) => el === document.activeElement), false, 'The pending splash covers the app');
-  assert.equal(await page.locator('.startup-splash.leaving').count(), 0);
+  assert.equal(await composer.evaluate((el: Element) => el === document.activeElement), false);
+  assert.equal(await page.locator('.startup-splash').count(), 0);
+});
+
+test('the idle introduction fades and real mouse clicks pass through it', async (t: import('node:test').TestContext) => {
+  const { page, composer } = await starting(t, { failModels: true });
+  const box = await composer.boundingBox(), x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.clock.runFor(450);
   const leaving = page.locator('.startup-splash.leaving');
   await leaving.waitFor({ state: 'attached' });
@@ -40,6 +53,7 @@ test('the brief introduction fades and real mouse clicks pass through it', async
   await page.mouse.click(x, y); await page.keyboard.type('Draft during startup fade');
   assert.equal(await composer.inputValue(), 'Draft during startup fade');
   assert.equal(await leaving.count(), 1, 'The real click arrived while the fading splash was still mounted');
+  assert.equal(await composer.evaluate((el: Element) => el === document.activeElement), true);
   await page.clock.runFor(300);
   assert.equal(await page.locator('.startup-splash').count(), 0, 'The brief splash is removed after its fade');
 });

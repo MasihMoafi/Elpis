@@ -184,10 +184,27 @@ for (const [selection, selected] of [
 ] as const) test(`Read aloud preserves long ${selection ? 'selected text' : 'whole replies'} (${selected.length} UTF-16 units)`, async () => {
   const f = await fixture({ chat: [['t1', 'Explain.', selected]] }), voiced: string[] = [];
   try {
+    // Repeated phrases may reuse a recording. Check what played, including cache hits,
+    // by putting the request number into the first sample of each silent clip.
+    await f.page.addInitScript(() => {
+      const played: Promise<number>[] = [];
+      Object.assign(window, { played });
+      const Original = window.Audio;
+      window.Audio = function () {
+        const audio = new Original();
+        audio.muted = true;
+        audio.addEventListener('playing', () => {
+          played.push(fetch(audio.currentSrc).then(r => r.arrayBuffer()).then(b => new DataView(b).getUint16(44, true)));
+        });
+        return audio;
+      } as unknown as typeof Audio;
+    });
     await f.page.route('**/api/read-aloud', async (route: { request(): { method(): string; postData(): string }; fulfill(options: { contentType: string; body: string | Buffer }): Promise<unknown> }) => {
       if (route.request().method() === 'GET') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ available: true }) });
       voiced.push(JSON.parse(route.request().postData()).text);
-      return route.fulfill({ contentType: 'audio/wav', body: silentWav(0.05) });
+      const wav = silentWav(0.05);
+      wav.writeUInt16LE(voiced.length - 1, 44);
+      return route.fulfill({ contentType: 'audio/wav', body: wav });
     });
     await f.page.reload(); await f.page.locator('.startup-splash').waitFor({ state: 'detached' }); await f.open('chat-a');
     const reply = f.page.locator('.message.agent').first();
@@ -198,7 +215,8 @@ for (const [selection, selected] of [
     await reply.getByRole('button', { name: 'Read aloud', exact: true }).click();
     await reply.getByRole('button', { name: 'Pause', exact: true }).waitFor(); await reply.getByRole('button', { name: 'Read aloud', exact: true }).waitFor({ timeout: 15000 });
     const normalized = (text: string) => selection ? text : text.replace(/\s+/gu, '');
-    assert.ok(normalized(voiced.join('')) === normalized(selected), 'every character is retained in order');
+    const played: number[] = await f.page.evaluate(() => Promise.all((window as typeof window & { played: Promise<number>[] }).played));
+    assert.ok(normalized(played.map(i => voiced[i]).join('')) === normalized(selected), 'every character plays in order');
     assert.ok(voiced.every(piece => piece.isWellFormed() && piece.length <= 280));
     if (selected.startsWith('hello')) { assert.ok(voiced.length > 1); const first = voiced[0]; assert.ok(first !== undefined && first.length <= 300); assert.ok(voiced.slice(0, -1).every(piece => /\s$/.test(piece))); }
   } finally { await f.close(); }

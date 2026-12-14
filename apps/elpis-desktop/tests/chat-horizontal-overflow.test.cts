@@ -116,11 +116,11 @@ test('long unspaced tokens inside plan, reasoning, and context-event wrap withou
   await using({ chat }, async ({ page }) => {
     await page.locator('.plan-card').waitFor();
     const workedFor = page.locator('.worked-for > summary');
-    if (await workedFor.count()) await workedFor.click();
-    const groups = page.locator('.activity-group > summary');
-    await groups.first().waitFor();
-    const groupCount = await groups.count();
-    for (let i = 0; i < groupCount; i++) await groups.nth(i).click();
+    // Reasoning mounts lazily inside Worked for, while the note after the plan is already there.
+    // Counting groups during that transition can click the first group and miss the other.
+    await workedFor.click();
+    await page.locator('.worked-for .activity-group > summary').click();
+    await page.locator('.activity-group:not(.worked-for *) > summary').click();
     await page.locator('.step-card').first().waitFor();
     await page.locator('.context-event').first().waitFor();
     const metrics = await page.evaluate(() => {

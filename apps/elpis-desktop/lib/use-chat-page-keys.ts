@@ -17,6 +17,7 @@ function lineHeightOf(element: Element) {
  * message box keeps PageUp/PageDown only once its own text scrolls. Menus, dialogs and lists handle their own keys. */
 function keptByFocus(target: EventTarget | null, key: string) {
   if (!(target instanceof HTMLElement)) return false;
+  if (target.closest(".message-body[data-clamped]")) return true;
   if (target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tree"], [role="grid"]'))
     return true;
   const editable =
