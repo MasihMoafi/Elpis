@@ -77,3 +77,42 @@
   .codebase nav > div { gap:2px; padding-block:4px; }
   .codebase nav button { padding-inline:8px; }
 }
+
+.source-activity {
+  background:var(--card); border:1px solid var(--border); border-radius:var(--radius-md);
+  padding:16px; display:grid; gap:14px; min-width:0; font-variant-numeric:tabular-nums;
+}
+.source-head, .source-readout { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:6px; }
+.source-head h2 { font-size:var(--text-base); font-weight:650; }
+.source-head button { font-size:var(--text-sm); color:var(--primary); background:var(--selected); padding:6px 9px; }
+.source-activity p { font-size:var(--text-xs); color:var(--muted-foreground); margin-top:4px; }
+.source-weeks { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:4px; }
+.source-weeks button {
+  display:grid; min-width:0; padding:6px; gap:7px; color:var(--muted-foreground);
+  font-size:var(--text-xs); text-align:left; border-radius:var(--radius-sm);
+}
+.source-weeks button[aria-pressed=true], .source-weeks button:hover, .source-head button:hover { color:var(--foreground); background:var(--selected); }
+.source-days {
+  height:82px; display:flex; gap:2px; align-items:flex-end;
+  background:repeating-linear-gradient(to top, var(--border) 0 1px, transparent 1px 33%);
+}
+.source-days i { flex:1; background:color-mix(in srgb,var(--primary) 55%,var(--muted-foreground)); border-radius:2px 2px 0 0; }
+.source-weeks button[aria-pressed=true] i { background:var(--primary); }
+.source-days i[data-empty] { opacity:.22; }
+.source-readout { font-size:var(--text-sm); margin-bottom:8px; }
+.source-leader {
+  display:grid; gap:12px; grid-template-columns:minmax(0,1fr) 22% 7ch 5ch; align-items:center; padding:4px 0;
+  font:var(--text-sm)/1.45 var(--mono-font,monospace);
+}
+.source-leader > :first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.source-leader > :is(strong,:last-child) { text-align:right; }
+.source-share { height:6px; background:var(--border); border-radius:4px; overflow:hidden; }
+.source-share i { background:var(--primary); height:100%; display:block; }
+@container (max-width:560px) {
+  .source-activity { padding:10px; }
+  .source-weeks { gap:2px; }
+  .source-weeks button { padding:4px 1px; }
+  .source-days { gap:1px; }
+  .source-leader { grid-template-columns:minmax(0,1fr) 7ch 5ch; gap:6px; }
+  .source-share { display:none; }
+}

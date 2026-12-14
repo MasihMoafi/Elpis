@@ -4,6 +4,7 @@ import { SettingsEmpty, SettingsGroup } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Input } from "@/components/ui/input";
+import { ChangeTimeline } from "./change-timeline";
 
 type ProjectReport = { report: CodebaseReport };
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -42,6 +43,7 @@ export function Code({ report }: ProjectReport) {
     <Heading title={`${report.name} holds ${count(total, "line")} of code and data${share}`}>
       Tracked files in the working copy. Markdown, lock files, media and build output are excluded.
     </Heading>
+    {top && <ChangeTimeline report={report} />}
     {top ? <ReportTable label="Code by folder" headers={["Folder", "Files", "Lines"]}
       rows={report.code.map(item => [item.k, item.d.replace(/^1 files$/, "1 file"), <Bar key={item.k} value={item.v} max={top.v} />])} />
       : <SettingsEmpty title="No tracked code">Track a source file to see its size here.</SettingsEmpty>}

@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project ledger</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#10131c;--panel:#171c28;--hilite:#212b40;--line:#293043;--fg:#edf1fb;--sub:#adb8cf;--tint:#95acff;--good:#68d7b4;--red:#ff717c;--orange:#ffb558;--blue:#85aeff;--gray:#a8aaca}
+:root.light{color-scheme:light;--bg:#fafbff;--panel:#fff;--hilite:#eef2ff;--line:#dae0ef;--fg:#1a253b;--sub:#536180;--tint:#4454b0;--good:#037357;--red:#c32b40;--orange:#a04a00;--blue:#245ca2;--gray:#696684}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.48 Inter,system-ui,sans-serif}
+button,input,select{color:inherit;font:inherit}button,select{cursor:pointer;background:none;border:0;border-radius:6px;padding:7px 10px}
+button:hover,select:hover,.card:hover{background:var(--hilite)}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--tint);outline-offset:2px}
+button[aria-pressed=true]{color:var(--tint);background:var(--hilite)}
+label{cursor:pointer}select,option{background:var(--panel)}[hidden]{display:none!important}
+.app{max-width:1530px;margin:auto;padding:26px clamp(14px,3vw,48px) 36px}
+header,.flex,.topline,.nav,.toolbar,.meta,.status,.tags{display:flex;align-items:center;gap:12px}
+header{margin-bottom:20px;flex-wrap:wrap}
+.mark{width:37px;flex:none;color:var(--tint)}
+h1{font-size:clamp(23px,2.4vw,32px);font-weight:640;letter-spacing:-.045em;line-height:1.15;margin:0}
+small,.dim,footer{color:var(--sub);font-size:12px}.push{margin-left:auto}
+.label{font:600 11px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.11em;color:var(--sub)}
+button.edge,.nav,.toolbar select,.search{border:1px solid var(--line);background:var(--panel);border-radius:8px}
+.nav{padding:3px;gap:1px}.nav button{font-weight:590;font-size:13px}
+.totals{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);padding:16px;text-align:left;border-radius:12px;min-width:0}
+.card[aria-pressed=true]{border-color:var(--tint)}
+.card strong{font:600 30px/1.3 system-ui;letter-spacing:-.045em;display:block;margin:4px 0}
+.card small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ruler{display:flex;gap:2px;height:7px;margin:12px 0 0}.ruler span{background:var(--line);flex:1;border-radius:2px}.ruler .lit{background:var(--accent)}
+.toolbar{gap:7px;flex-wrap:wrap;margin:20px 0 10px}
+.search{display:flex;align-items:center;gap:6px;flex:1;padding:0 10px;min-width:145px;color:var(--sub)}
+.search input{background:none;border:0;min-width:45px;padding:9px 3px;flex:1;color:var(--fg)}
+.search input::placeholder{color:var(--sub)}
+kbd{font:12px/1 monospace;padding:3px 6px;border:1px solid var(--line);border-radius:4px}
+.toolbar select{padding:8px 7px;font-size:13px;max-width:200px}
+.legend{font-size:12px;color:var(--sub);flex-wrap:wrap;gap:14px;padding:3px 0 12px}
+.dot{display:inline-block;width:8px;height:8px;background:var(--accent);border-radius:50%;margin-right:5px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(274px,25vw,354px);align-items:start;gap:14px}
+.board,aside{border:1px solid var(--line);border-radius:12px;background:var(--panel);min-width:0}
+.board{overflow:hidden}.group{display:flex;align-items:center;gap:10px;padding:11px 16px;background:color-mix(in srgb,var(--bg) 67%,var(--panel));border-bottom:1px solid var(--line);font-size:13px;font-weight:650}
+.meter{height:4px;background:var(--line);width:80px;border-radius:5px;overflow:hidden}.meter i{height:100%;display:block;background:var(--good)}
+.line{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;border-bottom:1px solid var(--line)}
+.line:last-child{border-bottom:0}.line input{margin:0 0 0 13px;width:15px;height:15px;accent-color:var(--good);cursor:pointer}
+.line button,.track button{display:flex;align-items:center;gap:10px;text-align:left;padding:11px 14px 11px 6px;min-height:51px;overflow:hidden;border-radius:0}
+.line:hover,.track:hover,.chosen{background:var(--hilite)}.chosen{box-shadow:inset 3px 0 var(--tint)}
+.pr{color:var(--accent);font:650 11px/1.2 ui-monospace,monospace;white-space:nowrap;letter-spacing:.01em}
+.title{font-size:14px;font-weight:490;flex:1;min-width:0;overflow-wrap:anywhere}
+.flag{font-size:11px;line-height:1.65;font-weight:630;letter-spacing:.01em;white-space:nowrap;display:inline-block;padding:1px 7px;border-radius:5px;background:color-mix(in srgb,currentColor 8%,transparent);color:var(--sub)}
+.done{color:var(--good)}.hold{color:var(--orange)}.verify{color:var(--blue)}.stop{color:var(--red)}
+aside{padding:18px;position:sticky;top:14px;max-height:calc(100vh - 26px);overflow:auto}
+h2{font-size:21px;font-weight:610;line-height:1.28;margin:14px 0;letter-spacing:-.025em}
+aside p{color:var(--sub);margin:12px 0 16px;font-size:14px;line-height:1.6}
+aside .label{display:block;margin:17px 0 6px}
+aside .meta{gap:7px;flex-wrap:wrap}.wide{width:100%;text-align:left}
+.rel{font-size:13px;display:flex;gap:6px;align-items:baseline;color:var(--fg);margin:2px 0;text-align:left;padding:5px 0;width:100%}
+.rel b{min-width:12px;color:var(--tint)}
+.rule{border-top:1px solid var(--line);margin:16px 0 10px}
+.primary{display:block;width:100%;background:var(--tint);color:var(--bg);font-weight:650;margin-top:12px;padding:10px}
+.primary:hover{background:var(--tint);opacity:.85}
+.source{display:inline-block;font-size:12px;color:var(--sub);padding:4px 0}
+footer{padding:18px 0}details{margin-top:12px}summary{cursor:pointer}
+#graph{overflow:auto}#graph .canvas{position:relative;min-width:540px}
+.track{height:50px;display:grid;grid-template-columns:var(--lanes) minmax(0,1fr);align-items:center;border-bottom:1px solid var(--line)}
+.track button{min-height:49px;grid-column:2;padding:6px 12px 6px 0;width:100%}
+.track .title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#graph svg{position:absolute;inset:0 auto auto 0;pointer-events:none}
+#graph .area{width:95px;flex:none;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#empty{padding:25px}#notice{color:var(--orange);margin-top:8px}
+#overview{max-width:900px;margin:8vh auto;padding:24px}
+@media(max-width:1040px){.app{padding:16px}.card{padding:12px}.card strong{font-size:25px}.line button{gap:7px}.layout{grid-template-columns:minmax(0,1fr) 265px}.flag{font-size:10px}.track .area{display:none}.card small{font-size:11px}}
+@media(max-width:820px){.layout{display:flex;flex-direction:column}.board,aside{width:100%}aside{position:static;max-height:none}.totals{gap:7px;grid-template-columns:repeat(2,1fr)}.ruler{height:4px}.card strong{font-size:22px}.toolbar{margin-top:12px}.line button{padding-right:7px}.line .title{font-size:13px}.nav{margin-left:0}header{gap:10px}.search{flex-basis:100%}.app{padding:12px}.app>header>.dim{display:none}}
+@media print{body{--panel:white;--bg:white;--fg:#111;--sub:#444;--line:#ddd}.toolbar,.nav,aside,.edge,footer{display:none}.layout{display:block}.line{break-inside:avoid}.ruler{display:none}}
+</style></head>
+<body><main id="overview">Opening the project ledger…</main>
+<main class="app" id="app" hidden>
+<header><svg aria-hidden="true" class="mark" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M8 6v27M8 15c0 8 22 3 22 13V9"/><g fill="var(--bg)"><circle cx="8" cy="7" r="4"/><circle cx="8" cy="33" r="4"/><circle cx="30" cy="8" r="4"/><circle cx="30" cy="30" r="4"/></g></svg>
+<div><div class="label" id="project"></div><h1>Project ledger</h1></div>
+<span id="stamp" class="dim"></span>
+<div class="nav push"><button id="list">Checklist</button><button id="map">Dependencies</button></div><button id="save" class="edge">Export</button></header>
+<div id="totals" class="totals"></div>
+<div class="toolbar">
+<label class="search"><svg aria-hidden="true" width="17" height="17" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="find" placeholder="Find tasks or evidence" aria-label="Find tasks or evidence"><kbd>/</kbd></label>
+<select id="cat" aria-label="Category"><option value="">All categories</option></select>
+<select id="rank" aria-label="Priority"><option value="">All priorities</option></select>
+<select id="phase" aria-label="State"><option value="">All states</option></select>
+<button id="reset">Reset</button></div>
+<div class="flex legend" id="legend"></div>
+<div class="layout"><section class="board"><div id="rows"></div><div id="graph" hidden></div><div id="empty" hidden>No matches. Reset the filters to see every task.</div></section>
+<aside id="detail" aria-live="polite"></aside></div>
+<div id="notice" role="status"></div>
+<footer>Priority is a proposed order. Red is highest. Checks record your review on this device. Evidence stays visible.
+<details><summary>How to read this ledger</summary>
+<p>Live means checked in the running desktop. Installed means shipped with a recorded check. Tested means checked separately. Verify still needs confirmation. Blocked needs a missing resource. Decision needs your input.</p>
+<p>The graph runs from prerequisite to dependent. Pick a task to trace its path. Faint rows keep the rest of the graph in context. A review check is personal and never changes the recorded test result.</p></details></footer>
+</main><script type="application/json" id="seed">null</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const esc=v=>String(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const colors=['var(--red)','var(--orange)','var(--blue)','var(--gray)'], levels=['Critical','High','Normal','Later'];
+const inApp=location.protocol!=='file:';
+const root=new URLSearchParams(location.search).get('root')||'';
+function followTheme(){
+  if(!inApp||window.parent===window)return;
+  const host=parent.document.documentElement;
+  const sync=()=>document.documentElement.classList.toggle('light',!host.classList.contains('dark'));
+  sync();
+  new MutationObserver(sync).observe(host,{attributes:true,attributeFilter:['class']});
+}
+async function load(){
+  const local=JSON.parse($('seed').textContent);
+  if(!inApp)return local;
+  if(!root)throw Error('Choose a project to open its ledger.');
+  const result=await fetch('/api/codebase/ledger?root='+encodeURIComponent(root));
+  if(!result.ok)throw Error('Cannot read this ledger. Choose a listed project with a valid ledger file.');
+  return result.json();
+}
+function show(data){
+ if(!data?.tasks?.length){
+  $('overview').textContent='This project has no ledger yet. Add .elpis-ledger.json at its root, then reopen Ledger.';
+  return;
+ }
+ const tasks=data.tasks,index=new Map(),areas=new Map();
+ if(!Array.isArray(tasks)||tasks.length>1500)throw Error('Choose a list of up to 1,500 tasks.');
+ for(const t of tasks){
+   if(typeof t?.id!=='string'||!Array.isArray(t.needs)||t.needs.some(id=>typeof id!=='string')||new Set(t.needs).size!==t.needs.length)
+     throw Error('Use text identifiers and list each prerequisite once.');
+   if(!/^[A-Za-z0-9_-]{1,60}$/.test(t.id)||index.has(t.id)||typeof t.title!=='string'||typeof t.area!=='string'||typeof t.note!=='string'||typeof t.status!=='string'||!Number.isInteger(t.priority)||!colors[t.priority]||!Array.isArray(t.needs))throw Error('Each task needs a unique identifier, title, area, priority, status, note and prerequisites.');
+   index.set(t.id,t);
+   if(!areas.has(t.area))areas.set(t.area,[]);
+   areas.get(t.area).push(t);
+ }
+ const downstream=new Map(tasks.map(t=>[t.id,[]])),visiting=new Set(),sorted=[],parents=new Map();
+ function visit(t){
+   if(!t)throw Error('A prerequisite is missing from this ledger.');
+   if(parents.has(t.id))return;
+   if(visiting.has(t.id))throw Error('Circular prerequisites at '+t.id);
+   visiting.add(t.id);
+   const chain=new Set();
+   for(const id of t.needs){
+     const before=index.get(id);visit(before);
+     chain.add(id);for(const a of parents.get(id))chain.add(a);
+     downstream.get(id).push(t.id);
+   }
+   parents.set(t.id,chain);visiting.delete(t.id);sorted.push(t);
+ }
+ const order=(a,b)=>a.priority-b.priority;
+ [...tasks].sort(order).forEach(visit);
+ let storage;
+ try{storage=inApp?(window.parent.elpisDesktop?.storage||window.parent.parent.elpisDesktop?.storage||localStorage):localStorage}catch{}
+ const key='elpis-project-review-v1:'+(root||location.pathname);
+ const marks=Object.create(null);
+ try{Object.assign(marks,JSON.parse(storage.getItem(key)||'{}'))}catch{}
+ const shipped=t=>['Live','Installed'].includes(t.status);
+ const checked=t=>typeof marks[t.id]==='boolean'?marks[t.id]:shipped(t);
+ const save=()=>{try{storage.setItem(key,JSON.stringify(marks))}catch{$('notice').textContent='Changes are temporary in this window. Export before closing.'}};
+ const blockers=t=>t.needs.filter(id=>!checked(index.get(id)));
+ const linked=t=>t.needs.length||downstream.get(t.id).length;
+ const pr=t=>'<span class="pr" style="--accent:'+colors[t.priority]+'"><i class="dot"></i>'+levels[t.priority]+'</span>';
+ const flag=t=>'<span class="flag '+(shipped(t)?'done':t.status==='Blocked'?'stop':['Verify','Tested'].includes(t.status)?'verify':t.status==='Decision'?'hold':'')+'">'+esc(t.status)+'</span>';
+ const press=(el,on)=>el.setAttribute('aria-pressed',String(on));
+ let selected=tasks.find(t=>t.priority===0&&!shipped(t))||tasks[0],mode=location.hash==='#dependencies'?'map':'list',slice='',family='';
+ const opt=(id,v,title)=>$(id).add(new Option(title,v));
+ [...areas.keys()].forEach(a=>opt('cat',a,a));levels.forEach((v,i)=>opt('rank',i,v));
+ [...new Set(tasks.map(t=>t.status))].sort().forEach(s=>opt('phase',s,s));
+ $('project').textContent=data.name||'Workspace';$('stamp').textContent=data.asOf||'';
+ document.title=(data.name||'Workspace')+' · Ledger';
+ function stats(){
+  const total=tasks.length,left=tasks.filter(t=>!checked(t)),verify=tasks.filter(t=>['Verify','Tested'].includes(t.status));
+  const options=[['remaining','Remaining',left.length,'var(--tint)',total+' tracked tasks'],['critical','Critical',left.filter(t=>t.priority===0).length,'var(--red)','Highest priority · open'],['verify','Needs proof',verify.length,'var(--orange)','Separate test or live check'],['shipped','Shipped',tasks.filter(shipped).length,'var(--good)',tasks.filter(t=>t.status==='Live').length+' checked live']];
+  $('totals').innerHTML=options.map(([id,name,count,color,hint])=>'<button class="card" data-slice="'+id+'" aria-pressed="'+(slice===id)+'" style="--accent:'+color+'"><div class="label">'+name+'</div><strong style="color:var(--accent)">'+count+'</strong><small>'+hint+'</small><div class="ruler" aria-hidden="true">'+Array.from({length:24},(_,i)=>'<span class="'+(i<Math.round(24*count/total)?'lit':'')+'"></span>').join('')+'</div></button>').join('');
+ }
+ function related(t,id){return t.id===id||parents.get(t.id).has(id)||parents.get(id).has(t.id)}
+ function matches(t){
+  if(family)return related(t,family);
+  const q=$('find').value.trim().toLowerCase();
+  if(q&&![t.id,t.title,t.area,t.note,t.status].some(s=>s.toLowerCase().includes(q)))return false;
+  if($('cat').value&&t.area!==$('cat').value||$('phase').value&&t.status!==$('phase').value||$('rank').value!==''&&t.priority!==Number($('rank').value))return false;
+  if(slice==='remaining')return !checked(t);
+  if(slice==='critical')return !checked(t)&&t.priority===0;
+  if(slice==='verify')return ['Verify','Tested'].includes(t.status);
+  if(slice==='shipped')return shipped(t);
+  return true;
+ }
+ function relations(ids){
+  return ids.map(id=>'<button class="rel" data-go="'+id+'"><b>'+(checked(index.get(id))?'✓':'↗')+'</b>'+esc(index.get(id).title)+'</button>').join('');
+ }
+ function detail(){
+   const t=selected,after=downstream.get(t.id);
+   $('detail').innerHTML='<div class="meta">'+pr(t)+flag(t)+'</div><h2>'+esc(t.title)+'</h2><span class="source">'+esc(t.area)+' &nbsp; / &nbsp; '+esc(t.id)+'</span><p>'+esc(t.note)+'</p>'+
+   '<label class="flex"><input type="checkbox" data-mark="'+t.id+'" '+(checked(t)?'checked':'')+'> Checked off</label><div class="rule"></div>'+
+   '<span class="label">Needs first · '+t.needs.length+'</span>'+(relations(t.needs)||'<small>No prerequisite recorded</small>')+
+   '<span class="label">Unlocks · '+after.length+'</span>'+(relations(after)||'<small>No dependent task recorded</small>')+
+   (linked(t)?'<button class="primary" data-trace="'+t.id+'">Trace this path</button>':'')+
+   (innerWidth<=820?'<button class="wide" data-back="1">Back to row ↑</button>':'');
+ }
+ function draw(view){
+   const keep=new Set(view.map(t=>t.id)),expanded=new Set(keep);
+   for(const t of view)for(const id of parents.get(t.id))expanded.add(id);
+   const nodes=sorted.filter(t=>expanded.has(t.id));
+   const row=new Map(nodes.map((t,i)=>[t.id,i]));
+   const lane=new Map(),until=[],edges=[];
+   for(let i=0;i<nodes.length;i++){
+    const t=nodes[i],children=downstream.get(t.id).filter(k=>expanded.has(k));
+    let slot=until.findIndex(last=>last<=i);
+    if(slot<0)slot=until.length;
+    lane.set(t.id,slot);until[slot]=Math.max(i,...children.map(k=>row.get(k)));
+   }
+   const x=id=>19+lane.get(id)*14,y=id=>25+row.get(id)*50;
+   const width=28+14*until.length,graph=$('graph');
+   graph.style.setProperty('--lanes',width+'px');
+   const circles=[];
+   for(const t of nodes){
+    const id=t.id,c=colors[t.priority],hot=related(t,selected.id);
+    for(const a of t.needs){
+      const on=hot&&related(index.get(a),selected.id);
+      const ax=x(a),bx=x(id),by=y(id),ay=y(a);
+      edges.push('<path fill="none" stroke="'+(on?'var(--tint)':colors[index.get(a).priority])+'" stroke-width="'+(on?2.3:1.55)+'" opacity="'+(on?1:.48)+'" d="M'+ax+' '+ay+'V'+(by-24)+'C'+ax+' '+(by-11)+' '+bx+' '+(by-21)+' '+bx+' '+by+'"/>');
+    }
+    circles.push('<circle cx="'+x(id)+'" cy="'+y(id)+'" r="'+(t===selected?7:4.7)+'" fill="'+(checked(t)?c:'var(--panel)')+'" stroke="'+c+'" stroke-width="2.4"/>');
+   }
+   graph.innerHTML='<div class="canvas"><svg aria-hidden="true" width="'+width+'" height="'+nodes.length*50+'">'+edges.join('')+circles.join('')+'</svg>'+nodes.map(t=>'<div data-id="'+t.id+'" class="track '+(t===selected?'chosen':'')+'" style="opacity:'+(keep.has(t.id)?1:.68)+'"><button data-pick="'+t.id+'"><span class="title">'+esc(t.title)+'</span><small class="area">'+esc(t.area)+'</small>'+flag(t)+'</button></div>').join('')+'</div>';
+ }
+ function render(){
+  const view=tasks.filter(matches),map=mode==='map';
+  if(view.length&&!view.includes(selected))selected=view[0];
+  stats();press($('list'),!map);press($('map'),map);
+  $('legend').innerHTML=levels.map((n,i)=>'<span style="--accent:'+colors[i]+'"><i class="dot"></i>'+n+'</span>').join('')+'<span class="push">'+view.length+' of '+tasks.length+(family?' · path through '+esc(family):map?' · prerequisites included':' · checkmarks saved here')+'</span>';
+  $('rows').hidden=map;$('graph').hidden=!map;$('empty').hidden=!!view.length;
+  $('rows').innerHTML='';$('graph').innerHTML='';
+  if(map)draw(view);
+  else for(const [area,rows] of areas){
+    const shown=rows.filter(matches).sort(order);if(!shown.length)continue;
+    const n=shown.filter(checked).length;
+    $('rows').insertAdjacentHTML('beforeend','<div class="group">'+esc(area)+'<small class="push">'+n+' / '+shown.length+' checked</small><span class="meter"><i style="width:'+100*n/shown.length+'%"></i></span></div>'+shown.map(t=>'<div data-id="'+t.id+'" class="line '+(t===selected?'chosen':'')+'"><input type="checkbox" data-mark="'+t.id+'" aria-label="Check off '+esc(t.title)+'" '+(checked(t)?'checked':'')+'><button data-pick="'+t.id+'"><span class="title">'+esc(t.title)+'</span>'+(blockers(t).length?'<small title="Open prerequisites">↳ '+blockers(t).length+'</small>':'')+pr(t)+flag(t)+'</button></div>').join(''));
+  }
+  $('detail').hidden=!view.length;if(view.length)detail();
+ }
+ function reset(){family='';slice='';for(const id of ['cat','rank','phase','find'])$(id).value=''}
+ function focusRow(){document.querySelector('[data-id="'+selected.id+'"]')?.scrollIntoView({block:'nearest',inline:'nearest'})}
+ $('list').onclick=()=>{mode='list';family='';render()};
+ $('map').onclick=()=>{mode='map';family='';render()};
+ $('reset').onclick=()=>{reset();render()};
+ for(const id of ['cat','phase','rank','find'])$(id).oninput=()=>{family='';render()};
+ document.addEventListener('keydown',e=>{if(e.key==='/'&&!['INPUT','SELECT'].includes(document.activeElement.tagName)){e.preventDefault();$('find').focus()}});
+ document.addEventListener('click',e=>{
+   const b=e.target.closest('button');if(!b)return;
+   const {pick,go,trace,back,slice:s}=b.dataset;
+   if(s){slice=s===slice?'':s;family='';render();return}
+   if(back){focusRow();return}
+   if(pick||go||trace){
+     selected=index.get(pick||go||trace);
+     if(trace){reset();family=selected.id;mode='map'}
+     if(!matches(selected))reset();
+     render();
+     if(go||trace)focusRow();
+     else if(innerWidth<=820)$('detail').scrollIntoView({block:'nearest'});
+   }
+ });
+ document.addEventListener('change',e=>{
+   const id=e.target.dataset.mark;if(!id)return;
+   marks[id]=e.target.checked;selected=index.get(id);save();render();
+   document.querySelector('[data-mark="'+id+'"]')?.focus({preventScroll:true});
+ });
+ $('save').onclick=()=>{
+   const title=s=>String(s).replace(/[\r\n]/g,' ');
+   const text=['# '+title(data.name)+' · Ledger','',...tasks.filter(matches).map(t=>'- ['+(checked(t)?'x':' ')+'] '+levels[t.priority]+' · '+title(t.area)+' · '+title(t.title)+' ('+t.id+', '+title(t.status)+')'+(t.needs.length?' — needs '+t.needs.join(', '):'')+'\n  '+title(t.note))].join('\n');
+   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/markdown'}));a.download='Project ledger.md';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+ };
+ $('app').hidden=false;$('overview').hidden=true;render();
+}
+followTheme();
+load().then(show).catch(error=>{$('app').hidden=true;$('overview').hidden=false;$('overview').textContent=error.message});
+</script></body></html>

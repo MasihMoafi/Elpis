@@ -4,11 +4,27 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codebaseReport } from "./codebase.mts";
 import { codebaseProjects, repositoryOf } from "./codebase-projects.mts";
+
+test("the ledger accepts a project data file and refuses links and damaged data", async t => {
+  const { readProjectLedger } = await import("./server-threads.mts");
+  const root = mkdtempSync(join(tmpdir(), "project-ledger-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, ".elpis-ledger.json");
+  assert.deepEqual((await readProjectLedger(root)).tasks, []);
+  writeFileSync(file, "{");
+  await assert.rejects(readProjectLedger(root), /Invalid project ledger/);
+  writeFileSync(file, JSON.stringify({ tasks: [{ id: "edit" }] }));
+  assert.deepEqual((await readProjectLedger(root)).tasks, [{ id: "edit" }]);
+  const child = join(root, "other");
+  mkdirSync(child);
+  symlinkSync(file, join(child, ".elpis-ledger.json"));
+  await assert.rejects(readProjectLedger(child), /Cannot open/);
+});
 
 const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.test", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.test" };
 function repo(root: string, committedAt = 1_700_000_000) {

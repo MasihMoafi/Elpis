@@ -3,7 +3,9 @@ import { codebaseProjects, repositoryOf, type CodebaseProject } from "./codebase
 import { elpisHome } from "./client-paths.mts";
 import { elpisChatRefusal } from "./router/mother-agent.mts";
 import { createHash } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { BridgeError, object } from "./validate.mts";
 import { ATTACHMENT_BODY_LIMIT } from "./attachments.mts";
 import { smartPruneDetail } from "./smart-prune.mts";
@@ -97,6 +99,25 @@ async function knownCodebaseProjects(client: Client) {
   const projects = await codebaseProjects(chats);
   codebaseProjectsSeen.set(client, projects);
   return projects;
+}
+
+/** Only this plain data file in the selected repository. Never serve project HTML. */
+export async function readProjectLedger(root: string) {
+  const file = await open(join(root, ".elpis-ledger.json"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    .catch((cause: NodeJS.ErrnoException) => {
+      if (cause.code === "ENOENT") return null;
+      throw new BridgeError("Cannot open this project's ledger.", 400);
+    });
+  if (!file) return { tasks: [] };
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size > 1_000_000) throw new BridgeError("Choose a regular ledger under one megabyte.");
+    const value = JSON.parse(await file.readFile("utf8"));
+    if (!Array.isArray(value?.tasks)) throw new BridgeError("The ledger needs a task list.");
+    return { name: value.name, asOf: value.asOf, tasks: value.tasks };
+  } catch {
+    throw new BridgeError("Invalid project ledger.", 400);
+  } finally { await file.close(); }
 }
 
 async function readCodebase(folder: string, home: string, subject: string) {
@@ -218,12 +239,14 @@ export async function handleThreadRoutes(
     return true;
   }
   // The Codebase page for a project from that list; any other folder is refused, so the page reads only his projects.
-  if (url.pathname === "/api/codebase/report" && method === "GET") {
+  if ((url.pathname === "/api/codebase/report" || url.pathname === "/api/codebase/ledger") && method === "GET") {
     const root = url.searchParams.get("root") ?? "";
     const listed = (projects: { root: string }[]) => projects.some(project => project.root === root);
     if (!listed(codebaseProjectsSeen.get(client) ?? []) && !listed(await knownCodebaseProjects(client)))
       throw new BridgeError("None of your chats works in this project.", 404);
-    json(response, 200, await readCodebase(root, options.elpisHome ?? elpisHome(), "This folder"));
+    json(response, 200, url.pathname === "/api/codebase/ledger"
+      ? await readProjectLedger(root)
+      : await readCodebase(root, options.elpisHome ?? elpisHome(), "This folder"));
     return true;
   }
   // The Codebase page of Observability: the project of the chat he picked (docs/specs/codebase-dashboard.md).

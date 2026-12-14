@@ -135,11 +135,17 @@ function ChatPicker({
 export function ObservabilityView({ threadId, chats }: { threadId?: string; chats: Thread[] }) {
   const [picked, setPicked] = useState(threadId);
   // Trajectory shows what the chat did; Codebase shows the project it works in (11 Nov, Masih: "see that to the end").
-  const [page, setPage] = useState<"trajectory" | "codebase" | "prune">("trajectory");
+  const [page, setPage] = useState<"trajectory" | "codebase" | "ledger" | "prune">("trajectory");
   useEffect(() => {
     if (threadId) setPicked(threadId);
   }, [threadId]);
-  const codebase = useCodebaseProject(picked, page === "codebase");
+  const projectPage = page === "codebase" || page === "ledger";
+  const codebase = useCodebaseProject(picked, projectPage);
+  useEffect(() => {
+    const show = () => setPage("ledger");
+    window.addEventListener("elpis:project-ledger", show);
+    return () => window.removeEventListener("elpis:project-ledger", show);
+  }, []);
   return (
     <div className="observability" data-view="observability" aria-label="Observability">
       <div className="section-toolbar observability-bar">
@@ -150,19 +156,21 @@ export function ObservabilityView({ threadId, chats }: { threadId?: string; chat
           options={[
             { value: "trajectory", label: "Trajectory" },
             { value: "codebase", label: "Codebase" },
+            { value: "ledger", label: "Ledger" },
             { value: "prune", label: "Smart Prune" },
           ]}
         />
         {page === "trajectory" && <ChatPicker chats={chats} picked={picked} setPicked={setPicked} />}
         {page === "trajectory" && picked && <ProjectHealth threadId={picked} />}
-        {page === "codebase" && (
+        {projectPage && (
           <CodebaseProjectPicker projects={codebase.projects} root={codebase.root} onChoose={codebase.choose} />
         )}
       </div>
       {page === "prune" && <SmartPruneLog />}
-      {page === "codebase" && (
+      {projectPage && (
         codebase.root ? (
-          <iframe key={codebase.root} title="Codebase" src={`/codebase/report.html?root=${encodeURIComponent(codebase.root)}`} />
+          <iframe key={page + codebase.root} title={page === "ledger" ? "Project ledger" : "Codebase"}
+            src={`/codebase/${page === "ledger" ? "ledger" : "report"}.html?root=${encodeURIComponent(codebase.root)}`} />
         ) : codebase.loading ? null : (
           <SettingsNotice>
             {picked

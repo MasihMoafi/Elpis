@@ -55,6 +55,36 @@ const boxes = (row: Locator, selector: string): Promise<Box[]> =>
 const heading = (page: Page, text: string | RegExp) =>
   page.frameLocator('iframe[title="Codebase"]').getByRole('heading', { level: 1 }).filter({ hasText: text });
 
+test('a week reveals its files and Ledger keeps the project, checks and prerequisite path', async () => {
+  const f = await fixture({ width: 1320, height: 840, routes: {
+    ...routes(PROJECTS, '/work/demo'),
+    '/api/codebase/ledger': (_: unknown, url: URL) => ({
+      name: url.searchParams.get('root'), tasks: [
+        { id: 'one', title: 'Restore drafts', area: 'Editing', priority: 0, status: 'Verify', note: 'Reload', needs: [] },
+        { id: 'two', title: 'Retry sending', area: 'Editing', priority: 1, status: 'Open', note: 'Reconnect', needs: ['one'] },
+      ],
+    }),
+  } });
+  try {
+    const p = f.page;
+    await openCodebase(p);
+    const frame = p.frameLocator('iframe[title="Codebase"]');
+    const changes = frame.getByRole('region', { name: 'Source changes by week' });
+    await changes.getByText('620', { exact: true }).waitFor();
+    await changes.locator('.source-weeks button').first().click();
+    await changes.getByText('No recorded edits in this week.').waitFor();
+    await frame.getByRole('button', { name: 'Ledger', exact: true }).click();
+    const ledger = p.frameLocator('iframe[title="Project ledger"]');
+    await ledger.locator('#project').filter({ hasText: '/work/demo' }).waitFor();
+    await ledger.locator('#rows [data-mark=one]').check();
+    await ledger.getByRole('button', { name: 'Trace this path' }).click();
+    await ledger.locator('#graph [data-pick=two]').waitFor();
+    await ledger.getByRole('button', { name: 'Checklist' }).click();
+    assert.equal(await ledger.locator('#rows [data-mark=one]').isChecked(), true);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Observability shows the project of the chosen chat: code, churn for chosen dates and readiness with its evidence', async () => {
   const f = await fixture({ width: 1300, height: 850, routes: routes(PROJECTS, '/work/demo') });
   try {

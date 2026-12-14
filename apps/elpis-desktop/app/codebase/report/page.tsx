@@ -43,6 +43,10 @@ function Project({ report }: { report: CodebaseReport }) {
             {page.title}
           </Button>
         ))}
+        <Button variant="ghost" size="sm" onClick={() => {
+          if (window.parent === window) location.assign("/codebase/ledger.html?root=" + encodeURIComponent(report.root));
+          else window.parent.dispatchEvent(new Event("elpis:project-ledger"));
+        }}>Ledger</Button>
         <Button variant="ghost" size="sm" onClick={() =>
           window.parent.dispatchEvent(new CustomEvent("elpis:roadmap", { detail: report.root }))
         }>Roadmap</Button>

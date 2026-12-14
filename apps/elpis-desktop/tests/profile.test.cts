@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
 const asking = { 'elpis-preferences-v1': JSON.stringify({ profileAsked: false }) };
 type ProfileLocator = {
+  boundingBox: () => Promise<{width:number;height:number}|null>;
   locator: (selector: string) => ProfileLocator;
   getByRole: (role: string, options: { name: string; exact: boolean }) => ProfileLocator;
   waitFor: (options?: { state: 'detached' }) => Promise<void>;
@@ -29,6 +30,8 @@ test('the first launch asks for a name, shows it in the sidebar and never asks a
     await dialog(f.page).waitFor({ state: 'detached' });
     assert.equal(await row(f.page).locator('.account-name').innerText(), 'Masih');
     assert.equal(await row(f.page).locator('.account-avatar').innerText(), 'M', 'the first letter shows in the circle');
+    const avatar = await row(f.page).locator('.account-avatar').boundingBox();
+    assert.ok(avatar && avatar.width === avatar.height && avatar.height <= 24, 'compact initial in the account row');
     await f.page.reload(); await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
     assert.equal(await dialog(f.page).count(), 0, 'it asks once');
     assert.equal(await row(f.page).locator('.account-name').innerText(), 'Masih');
