@@ -104,3 +104,51 @@ for (const first of ['stream', 'send']) test(`a reply stays visible when ${first
   await mini.getByText('An old question', { exact: true }).waitFor();
   assert.deepEqual(f.errors, []);
 });
+
+test('Matilda shows a queued local notice on first opening, then keeps it in history', { timeout: 60000 }, async (t: import('node:test').TestContext) => {
+  const fs: typeof import('node:fs/promises') = require('node:fs/promises');
+  const f = await loveSpotFixture({
+    configureClient(client: import('./love-spot-test-types.mts').LoveSpotClient) {
+      Object.assign(client, {
+        async appendAssistant(threadId: string, item: { id: string; text: string }) {
+          client.emit('event', { type: 'message', data: { method: 'item/completed',
+            params: { threadId, turnId: item.id, item: { ...item, type: 'agentMessage' } } } });
+        },
+      });
+    },
+  });
+  t.after(() => f.close());
+  const page = f.page;
+  await page.locator('.app-menus').waitFor();
+  await page.getByRole('button', { name: 'Pin Matilda', exact: true }).click();
+  const open = page.getByRole('region', { name: 'Pinned Matilda' }).getByRole('button', { name: 'Chat with Matilda' });
+  await open.click();
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+  await mini.getByRole('textbox', { name: 'Message Matilda' }).fill('Hello');
+  await mini.getByRole('button', { name: 'Send to Matilda' }).click();
+  await mini.getByText('I am here with you.').waitFor();
+  await page.keyboard.press('Escape');
+  await mini.waitFor({ state: 'hidden' });
+  const send = async (id: string, text: string) => {
+    const file = path.join(f.directory, 'inbox', 'notice-' + id.repeat(32) + '.txt');
+    await fs.writeFile(file + '.tmp', text);
+    await fs.rename(file + '.tmp', file);
+  };
+  await send('a', 'Your meeting moved to Friday.');
+  await page.locator('.love-unread').first().waitFor();
+  await open.click();
+  const first = mini.getByText('Your meeting moved to Friday.');
+  await first.waitFor();
+  await send('b', 'Please confirm the new time.');
+  await mini.getByText('Please confirm the new time.').waitFor();
+  if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, 'matilda-notices.png') });
+  await page.keyboard.press('Escape');
+  await mini.waitFor({ state: 'hidden' });
+  await open.click();
+  await mini.waitFor();
+  await mini.getByRole('button', { name: 'Show earlier messages' }).waitFor();
+  assert.equal(await first.count(), 0);
+  await mini.getByRole('button', { name: 'Show earlier messages' }).click();
+  await first.waitFor();
+  assert.equal(f.turns.length, 1);
+});
