@@ -4,6 +4,7 @@ export type Scene = Awaited<ReturnType<Store["read"]>>["scene"];
 export type Page = Scene["page"];
 export type Client = Pick<
   import("./client.mts").DesktopClient,
+  | "appendAssistant"
   | "on"
   | "off"
   | "readThread"

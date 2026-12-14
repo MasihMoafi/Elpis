@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createLoveSpotTalk } from "./love-spot-talk.mts";
@@ -467,4 +470,34 @@ test("a failed lookup or an old window cannot replace a working chat", async t =
   }
   assert.equal(await f.store.chat(), "chat");
   assert.equal(f.created.length, 0);
+});
+
+test("local notices reach the existing small chat and board once, without a model turn", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "chat");
+  const inbox = path.join(f.directory, "inbox");
+  await fs.mkdir(inbox, { recursive: true });
+  const id = "notice-" + "a".repeat(32);
+  const file = path.join(inbox, id + ".txt");
+  let attempts = 0;
+  Object.assign(f.client, {
+    async appendAssistant(threadId: string, item: { id: string; text: string }) {
+      if (++attempts === 1) throw Error("offline");
+      f.client.emit("event", {
+        type: "message",
+        data: { method: "item/completed", params: { threadId, turnId: id, item: { ...item, type: "agentMessage" } } },
+      });
+    },
+  });
+  await fs.writeFile(path.join(inbox, "notice-invalid.txt"), "Ignore this");
+  await f.store.start();
+  for (let send = 0; send < 2; send++) {
+    await fs.writeFile(file, "Schedule update");
+    for (let wait = 0; wait < 300 && (await fs.readdir(inbox)).includes(id + ".txt"); wait++) await delay(25);
+    assert.ok(!(await fs.readdir(inbox)).includes(id + ".txt"));
+  }
+  assert.equal(attempts, 3);
+  assert.deepEqual((await f.talk.read()).entries.map(e => e.item.text), ["Schedule update"]);
+  assert.equal((await f.store.read()).scene.elements.filter(e => e.id === "love-reply-" + id).length, 1);
+  assert.equal(f.sent.length, 0);
 });
