@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { chatOrigin, loveActivity, newLoveReplies } from "./love-activity";
 import { subscribeLoveSpotEvents } from "./love-spot-events";
-import { MATILDA_CHAT_SHOWN } from "./matilda";
+import { MATILDA_CHAT_SHOWN, readNoticeIds, watchNoticeReads } from "./matilda";
 
 export function useLoveActivity(
   active: boolean,
@@ -11,6 +11,7 @@ export function useLoveActivity(
   activeThread?: { id: string; name?: string | null } | null,
 ) {
   const [unread, setUnread] = useState<string[]>([]);
+  const [noticeCount, setNoticeCount] = useState(0);
   const [origins, setOrigins] = useState<{ threads: Record<string, string>; resolved: boolean }>({
     threads: {},
     resolved: false,
@@ -33,7 +34,13 @@ export function useLoveActivity(
     unresolved();
     if (!ready) return;
     let previous: Map<string, string> | null = null;
-    return subscribeLoveSpotEvents(event => {
+    let notices: string[] = [];
+    const countNotices = () => {
+      const seen = readNoticeIds();
+      setNoticeCount(notices.filter(id => !seen.has(id)).length);
+    };
+    const stopReads = watchNoticeReads(countNotices);
+    const stopEvents = subscribeLoveSpotEvents(event => {
       let data: { type?: string; scene?: { elements?: unknown } } | null;
       try {
         data = JSON.parse(event.data);
@@ -48,6 +55,11 @@ export function useLoveActivity(
         return;
       }
       const agents = loveActivity(elements);
+      const next = agents.find(agent => agent.notices)?.notices ?? [];
+      if (next.length !== notices.length || next.some((id, i) => id !== notices[i])) {
+        notices = next;
+        countNotices();
+      }
       const replies = newLoveReplies(previous, agents);
       previous ??= new Map();
       agents.forEach(agent => previous!.set(agent.id, agent.reply));
@@ -60,8 +72,9 @@ export function useLoveActivity(
         return current.resolved && threads === current.threads ? current : { threads, resolved: true };
       });
     }, unresolved);
+    return () => { stopReads(); stopEvents(); };
   }, [ready]);
   /** Whether a chat is one of Love Spot's (its board names it, or its title says so). */
   const isLoveChat = (thread: { id: string; name?: string | null }) => chatOrigin(thread, threads) === "Love Spot";
-  return { unread: unread.length, threads, originsResolved: ready && origins.resolved, chatShown, isLoveChat };
+  return { unread: unread.length, noticeCount, threads, originsResolved: ready && origins.resolved, chatShown, isLoveChat };
 }

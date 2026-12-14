@@ -56,7 +56,6 @@ export function useCompanionState() {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   // Pinning leaves her board on/off alone; the pinned chat works either way (1 Nov).
-  const pin = () => void act("pin");
   const generation = useRef(0),
     working = useRef(false);
   const refresh = useCallback(async () => {
@@ -94,7 +93,7 @@ export function useCompanionState() {
       window.removeEventListener(MATILDA_CHANGED, visible);
     };
   }, [refresh]);
-  async function act(action: string) {
+  async function act(action: string, openNotice = false) {
     if (working.current && action !== "unpin") return;
     const request = ++generation.current;
     working.current = true;
@@ -102,7 +101,10 @@ export function useCompanionState() {
     setError("");
     try {
       const value = await api<Companion>("/love-spot/companion", { action, page: "global" });
-      if (request === generation.current) setState(value);
+      if (request === generation.current) {
+        setState(value);
+        if (value.pinned && openNotice) setChatOpen(true);
+      }
     } catch (cause) {
       if (request === generation.current) setError(errorText(cause, "The action could not finish."));
     } finally {
@@ -126,7 +128,6 @@ export function useCompanionState() {
     busy,
     error,
     setError,
-    pin,
     act,
   };
 }

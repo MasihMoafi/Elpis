@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 
 import { MATILDA_SHOTS, MATILDA_SHOTS_LIGHT } from "@/bridge/matilda-face.cts";
-export function MatildaCompanion() {
+export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
   const {
     error,
     state,
@@ -50,7 +50,6 @@ export function MatildaCompanion() {
     mini,
     track,
     busy,
-    pin,
   } = useCompanionPlacement(useCompanionState());
   // Her errors stay in her own place, never over the composer and its Send button (1 Nov): beside her when pinned,
   // under her title-bar button otherwise (where a failed load leaves her).
@@ -62,8 +61,14 @@ export function MatildaCompanion() {
   // What she has to say about the sidebar (11 Nov, Masih: "via the pinned agent, say matilda, it should ping me
   // whenever it feels the side-bar is full"): a note beside her with what to do, and no model call for it.
   const nudge = useSidebarNudge();
+  const important = noticeCount > 0 && !chatOpen;
+  const badge = important && (
+    <span className="matilda-pin-count" role="status" aria-label={noticeCount === 1 ? "1 important notice" : `${noticeCount} important notices`}>
+      {noticeCount > 9 ? "9+" : noticeCount}
+    </span>
+  );
   const [nudgeError, setNudgeError] = useState("");
-  const note = nudge && !chatOpen && (
+  const note = nudge && !chatOpen && !important && (
     <div
       className="hud-popover matilda-note-popup"
       role="status"
@@ -128,7 +133,7 @@ export function MatildaCompanion() {
       <ContextMenu>
         <ContextMenuPrimitive.Trigger className="contents">
           {/* A glass label rather than the system's dark tooltip (5 Nov, Masih: "this should be liquid blur glass"). */}
-          <Tooltip content="Chat with Matilda" detail="Drag to move" suppressed={chatOpen} glass>
+          <Tooltip content={important ? "Read important notices" : "Chat with Matilda"} detail="Drag to move" suppressed={chatOpen} glass>
             <button
               ref={faceRef}
               type="button"
@@ -214,6 +219,7 @@ export function MatildaCompanion() {
                 </>
               )}
               {voice.speaking && <span className="matilda-speaking-ring" aria-hidden="true" />}
+              {badge}
             </button>
           </Tooltip>
         </ContextMenuPrimitive.Trigger>
@@ -288,9 +294,9 @@ export function MatildaCompanion() {
           className="matilda-pin"
           data-speaking={voice.speaking || undefined}
           aria-label="Pin Matilda"
-          title={nudge ? "Matilda has a message for you. Pin her to read it." : "Pin Matilda"}
+          title={important ? "Read important notices" : nudge ? "Matilda has a message for you. Pin her to read it." : "Pin Matilda"}
           disabled={busy}
-          onClick={pin}
+          onClick={() => void act("pin", important)}
         >
           <>
             {character ? (
@@ -309,11 +315,11 @@ export function MatildaCompanion() {
             {voice.speaking && <span className="matilda-speaking-ring" aria-hidden="true" />}
             {/* A message of hers shows on her button by itself (11 Nov, Masih: "the pin should show like 1 message
               for me, proactively not when I click on it"); pinning her opens it. */}
-            {nudge && (
+            {badge || (nudge && (
               <span className="matilda-pin-count" role="status" aria-label="1 message from Matilda">
                 1
               </span>
-            )}
+            ))}
           </>
         </Button>
       )}

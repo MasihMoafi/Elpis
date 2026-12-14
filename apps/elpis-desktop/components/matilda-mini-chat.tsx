@@ -17,8 +17,7 @@ import { herReplies, miniVoice, shownReply, speakReplies } from "@/components/ma
 import { SendIcon } from "@/components/elpis-icons";
 import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry } from "@/lib/api";
-import { appStorage } from "@/lib/projects";
-import { MATILDA_CHANGED, savedPersona } from "@/lib/matilda";
+import { acknowledgeNotices, MATILDA_CHANGED, readNoticeIds, savedPersona } from "@/lib/matilda";
 import { subscribeLoveSpotTalk } from "@/lib/love-spot-talk-events";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
 import { attachedFile } from "@/lib/prompt-history";
@@ -31,7 +30,6 @@ import { selectedBoardPortrait } from "@/lib/theme-characters";
 /** Earlier messages shown when the history icon opens them, and how many more each scroll to the top reveals (31 Oct: "when I
  * hover up load them"; 1 Nov: none until the icon is pressed). */
 const EARLIER_STEP = 6;
-const READ_NOTICES = "elpis-matilda-read-notices";
 const notice = (entry: Entry) => entry.item.type === "agentMessage" && entry.item.id.startsWith("notice-");
 
 type Conversation = {
@@ -90,7 +88,7 @@ export function useMatildaMiniChat(open: boolean) {
   const submissions = useRef(Promise.resolve());
   const rememberEarlier = useCallback((result: Conversation, sentTurn?: string) => {
     const pending = sentTurn ?? (result.busy ? result.entries.at(-1)?.turnId : undefined);
-    const seen = new Set((appStorage().getItem(READ_NOTICES) ?? "").split(","));
+    const seen = readNoticeIds();
     setEarlier(current => current ?? new Set(result.entries
       .filter(entry => entry.turnId !== pending && (!notice(entry) || seen.has(entry.item.id)))
       .map(entry => entry.turnId)));
@@ -297,7 +295,7 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
   useEffect(() => {
     if (!chat.earlier) return;
     const ids = chat.conversation.entries.filter(notice).map(entry => entry.item.id);
-    if (ids.length) appStorage().setItem(READ_NOTICES, ids.slice(-100).join(","));
+    acknowledgeNotices(ids);
   }, [chat.conversation.entries, chat.earlier]);
   const field = useRef<HTMLTextAreaElement>(null),
     draft = useRef(chat.draft);

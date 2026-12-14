@@ -5,6 +5,30 @@ import { readPreferences } from "@/lib/preferences";
 import { readCustomCharacters, updateCharacterPersonality } from "@/lib/custom-characters";
 
 export const MATILDA_CHANGED = "elpis:matilda-changed";
+const NOTICES_READ = "elpis:matilda-notices-read";
+const READ_NOTICES = "elpis-matilda-read-notices";
+export function readNoticeIds() {
+  return new Set((appStorage().getItem(READ_NOTICES) ?? "").split(",").filter(Boolean));
+}
+export function acknowledgeNotices(ids: string[]) {
+  if (!ids.length) return;
+  const seen = readNoticeIds();
+  if (ids.every(id => seen.has(id))) return;
+  appStorage().setItem(READ_NOTICES, [...new Set([...seen, ...ids])].slice(-100).join(","));
+  window.dispatchEvent(new CustomEvent(NOTICES_READ));
+}
+export function watchNoticeReads(update: () => void) {
+  const changed = (key: string) => { if (key === READ_NOTICES) update(); };
+  const other = (event: StorageEvent) => { if (event.key) changed(event.key); };
+  const off = window.elpisDesktop?.storage?.onChange?.(changed);
+  window.addEventListener("storage", other);
+  window.addEventListener(NOTICES_READ, update);
+  return () => {
+    off?.();
+    window.removeEventListener("storage", other);
+    window.removeEventListener(NOTICES_READ, update);
+  };
+}
 /** Sent with `detail: true` while her small chat is open on screen and `false` when it closes: her answers there are read. */
 export const MATILDA_CHAT_SHOWN = "elpis:matilda-chat-shown";
 

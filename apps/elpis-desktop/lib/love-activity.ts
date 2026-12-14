@@ -1,5 +1,5 @@
 /** The board owns agent identity, including older chats without a Love Spot name. */
-export type AgentActivity = { id: string; name: string; threadId?: string; reply: string };
+export type AgentActivity = { id: string; name: string; threadId?: string; reply: string; notices?: string[] };
 const EMPTY_REPLY = '["","",""]';
 export function loveActivity(elements: unknown): AgentActivity[] {
   if (!Array.isArray(elements)) return [];
@@ -47,6 +47,7 @@ export function loveActivity(elements: unknown): AgentActivity[] {
     {
       id: "love-board-replies",
       name: "Elpis",
+      notices: replies.flatMap(({ id }) => /^love-reply-notice-[a-f0-9]{32}$/.test(id) ? [id.slice("love-reply-".length)] : []).slice(-100),
       reply: replies.length ? JSON.stringify(replies.map(e => e.id).sort()) : EMPTY_REPLY,
     },
   ];

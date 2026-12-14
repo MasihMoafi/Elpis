@@ -16,6 +16,7 @@ import { shortcutTitle } from "@/lib/shortcuts";
 import type { View } from "@/lib/workspace-types";
 
 type Props = {
+  noticeCount: number;
   setReadingHost: (host: HTMLSpanElement | null) => void;
   desktop: boolean;
   preferences: ReturnType<typeof useAppPreferences>;
@@ -52,6 +53,7 @@ export function ReadingControls() {
 }
 
 export function WorkspaceTitleBar({
+  noticeCount,
   setReadingHost,
   desktop,
   preferences,
@@ -107,7 +109,7 @@ export function WorkspaceTitleBar({
           />
           <div className="title-bar-actions">
             <span className="contents" ref={setReadingHost} />
-            <MatildaCompanion />
+            <MatildaCompanion noticeCount={noticeCount} />
             <AppUpdate inTitleBar />
             <WindowControls />
           </div>
@@ -117,7 +119,7 @@ export function WorkspaceTitleBar({
         <div className="title-bar">
           <div className="title-bar-actions">
             <span className="contents" ref={setReadingHost} />
-            <MatildaCompanion />
+            <MatildaCompanion noticeCount={noticeCount} />
           </div>
         </div>
       )}

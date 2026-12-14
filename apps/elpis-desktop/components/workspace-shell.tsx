@@ -95,6 +95,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                     : "Elpis"}
             </title>
             <WorkspaceTitleBar
+              noticeCount={workspace.loveActivity.noticeCount}
               setReadingHost={setReadingHost}
               desktop={workspace.desktop}
               preferences={workspace.preferences}
