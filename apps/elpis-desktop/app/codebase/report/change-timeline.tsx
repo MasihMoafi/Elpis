@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { CodebaseReport } from "@/bridge/codebase.mts";
+import { Button } from "@/components/ui/button";
 
 const DAY = 86_400_000;
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -40,12 +41,12 @@ export function ChangeTimeline({ report }: { report: CodebaseReport }) {
   const range = (from: number) => label(from) + " – " + label(from + 6 * DAY);
   return <section className="source-activity" aria-label="Source changes by week">
     <div className="source-head">
-      <div><h2>Where changes concentrate</h2><p>Eight weeks of additions and removals · one bar per day</p></div>
-      <button type="button" onClick={() => pick(busiest)}>Peak week · {range(weeks[busiest]!.from)}</button>
+      <div><h2>Where changes concentrate</h2><p>Lines added and removed in current source files · one bar per day</p></div>
+      <Button variant="ghost" size="content" onClick={() => pick(busiest)}>Peak week · {range(weeks[busiest]!.from)}</Button>
     </div>
     <div className="source-weeks">
       {weeks.map(({ from, total, days }, i) => (
-        <button key={from} type="button" aria-pressed={i === selected} onClick={() => pick(i)}
+        <Button key={from} variant="ghost" size="content" aria-pressed={i === selected} onClick={() => pick(i)}
           title={range(from) + " · " + fmt(total) + " lines changed"}
           aria-label={range(from) + " · " + fmt(total) + " lines changed"}>
           <span className="source-days" aria-hidden="true">
@@ -53,7 +54,7 @@ export function ChangeTimeline({ report }: { report: CodebaseReport }) {
               data-empty={n === 0 || undefined} style={{ height: Math.max(n ? 3 : 1, n / peak * 100) + "%" }} />)}
           </span>
           <span>{label(from)}</span>
-        </button>
+        </Button>
       ))}
     </div>
     <div aria-live="polite">

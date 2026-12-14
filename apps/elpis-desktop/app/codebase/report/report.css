@@ -88,7 +88,8 @@
 .source-activity p { font-size:var(--text-xs); color:var(--muted-foreground); margin-top:4px; }
 .source-weeks { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:4px; }
 .source-weeks button {
-  display:grid; min-width:0; padding:6px; gap:7px; color:var(--muted-foreground);
+  display:grid; grid-template-columns:minmax(0,1fr); align-content:start;
+  min-width:0; padding:6px; gap:7px; color:var(--muted-foreground);
   font-size:var(--text-xs); text-align:left; border-radius:var(--radius-sm);
 }
 .source-weeks button[aria-pressed=true], .source-weeks button:hover, .source-head button:hover { color:var(--foreground); background:var(--selected); }
