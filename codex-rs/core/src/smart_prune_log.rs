@@ -84,14 +84,24 @@ impl PruneLogRecord {
     }
 
     pub fn source_tokens(&self) -> usize {
-        self.items.iter().map(|item| item.source_tokens).sum()
+        self.items
+            .iter()
+            .fold(0usize, |sum, item| sum.saturating_add(item.source_tokens))
+    }
+
+    fn admitted_tokens(&self) -> usize {
+        self.items
+            .iter()
+            .fold(0usize, |sum, item| sum.saturating_add(item.admitted_tokens))
     }
 
     pub fn saved_tokens(&self) -> usize {
-        self.items
-            .iter()
-            .map(|item| item.source_tokens.saturating_sub(item.admitted_tokens))
-            .sum()
+        self.source_tokens().saturating_sub(self.admitted_tokens())
+    }
+
+    /// History lists show net reductions. Keep the underlying audit and scoped reads complete.
+    pub fn reduced_tokens(&self) -> bool {
+        !self.admission_evidence_missing && self.saved_tokens() > 0
     }
 
     pub fn total_line(&self) -> String {
@@ -792,18 +802,9 @@ impl From<PruneLogRecord> for PruneLogSummary {
 impl From<&PruneLogRecord> for PruneLogSummary {
     fn from(record: &PruneLogRecord) -> Self {
         let counts = (!record.items.is_empty() && !record.admission_evidence_missing).then(|| {
-            let source = record
-                .items
-                .iter()
-                .fold(0usize, |sum, item| sum.saturating_add(item.source_tokens));
-            let admitted = record
-                .items
-                .iter()
-                .fold(0usize, |sum, item| sum.saturating_add(item.admitted_tokens));
-            let saved = record.items.iter().fold(0usize, |sum, item| {
-                sum.saturating_add(item.source_tokens.saturating_sub(item.admitted_tokens))
-            });
-            (source, admitted, saved)
+            let source = record.source_tokens();
+            let admitted = record.admitted_tokens();
+            (source, admitted, source.saturating_sub(admitted))
         });
         Self {
             attempt_id: record.attempt_id.clone(),
@@ -905,6 +906,9 @@ pub fn load_page(log_dir: &Path, cursor: Option<&str>, limit: usize) -> Result<P
             unreadable += 1;
             continue;
         };
+        if !record.reduced_tokens() {
+            continue;
+        }
         let summary: PruneLogSummary = record.into();
         let Ok(key) = order_key(&summary) else {
             unreadable += 1;
@@ -1056,8 +1060,9 @@ mod tests {
         attempt["status"] = json!("model_error");
         std::fs::write(path, attempt.to_string()).unwrap();
         let page = load_page(root.path(), None, 10).unwrap();
-        assert_eq!(page.data[0].estimated_saved_tokens, Some(0));
+        assert!(page.data.is_empty());
         let record = read_scoped(root.path(), "a", "chat-a").unwrap();
+        assert_eq!(PruneLogSummary::from(&record).estimated_saved_tokens, Some(0));
         assert!(record.items.iter().all(|item| item.compact.is_none()));
     }
 
@@ -1070,19 +1075,11 @@ mod tests {
         attempt["admission_id"] = Value::Null;
         std::fs::write(path, attempt.to_string()).unwrap();
         let page = load_page(root.path(), None, 10).unwrap();
-        assert_eq!(page.data[0].estimated_saved_tokens, None);
-        assert!(
-            read_scoped(root.path(), "a", "chat-a")
-                .unwrap()
-                .admission_evidence_missing
-        );
-        assert!(
-            page.data[0]
-                .note
-                .as_ref()
-                .unwrap()
-                .contains(MISSING_ADMISSION_NOTE)
-        );
+        assert!(page.data.is_empty());
+        let record = read_scoped(root.path(), "a", "chat-a").unwrap();
+        assert!(record.admission_evidence_missing);
+        assert_eq!(PruneLogSummary::from(&record).estimated_saved_tokens, None);
+        assert!(record.note.unwrap().contains(MISSING_ADMISSION_NOTE));
     }
 
     #[test]

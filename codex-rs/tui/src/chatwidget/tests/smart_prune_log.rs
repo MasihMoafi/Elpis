@@ -280,12 +280,32 @@ async fn smart_prune_log_scrolls_to_older_attempts_with_real_keys() {
 }
 
 #[tokio::test]
+async fn smart_prune_log_selects_only_confirmed_net_savings() {
+    let (mut chat, _rx, _ops) = make_chatwidget_manual(None).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.dispatch_command_with_args(SlashCommand::SmartPrune, "log".to_string(), Vec::new());
+    let mut unchanged = record("unchanged", "2");
+    unchanged.items[0].admitted_tokens = 1200;
+    let mut missing = record("missing", "3");
+    missing.admission_evidence_missing = true;
+    let mut larger = record("larger", "4");
+    larger.items[1].admitted_tokens = 1900;
+    let rows = vec![record("saved", "1"), unchanged, missing, larger];
+    finish_current(&mut chat, Ok((rows, 0)));
+    let screen = render_bottom_popup(&chat, 100);
+    assert!(screen.contains("Turn 1"), "{screen}");
+    for turn in ["Turn 2", "Turn 3", "Turn 4"] {
+        assert!(!screen.contains(turn), "{screen}");
+    }
+}
+
+#[tokio::test]
 async fn smart_prune_log_empty_failed_and_late_reads() {
     let (mut chat, _rx, _ops) = make_chatwidget_manual(None).await;
     chat.thread_id = Some(ThreadId::new());
     chat.dispatch_command_with_args(SlashCommand::SmartPrune, "log".to_string(), Vec::new());
     finish_current(&mut chat, Ok((Vec::new(), 0)));
-    assert!(render_bottom_popup(&chat, 80).contains("No pruning attempts in this chat yet."));
+    assert!(render_bottom_popup(&chat, 80).contains("No token savings recorded in this chat yet."));
     chat.handle_key_event(KeyEvent::from(KeyCode::Esc));
     finish_current(&mut chat, Ok((vec![record("late", "8")], 0)));
     assert!(!render_bottom_popup(&chat, 80).contains("Smart Prune log"));
