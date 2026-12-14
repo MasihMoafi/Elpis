@@ -49,7 +49,7 @@ export function useOpenConversation({
     setDisplayedThreadId,
     setReadIntent,
   } = session;
-  const { textRef, setText, pickedMentions } = composer;
+  const { textRef, setText, pickedMentions, composerRef } = composer;
   const {
     setHistoryOnly,
     turnRevisions,
@@ -221,6 +221,17 @@ export function useOpenConversation({
   // Reselecting a chat is a jump to its latest reply. Keep the live transcript and draft.
   const openThread = useCallback(
     async (thread: Thread) => {
+      // The keyed draft carries focus across replacement. Do this before history loads so the
+      // first keystroke lands in the new chat and a late reply never steals focus back.
+      if (composerRef.current) composerRef.current.focus({ preventScroll: true });
+      else {
+        const origin = document.activeElement;
+        requestAnimationFrame(() => {
+          if (selectedRef.current?.id !== thread.id) return;
+          if (document.activeElement === origin || document.activeElement === document.body)
+            composerRef.current?.focus({ preventScroll: true });
+        });
+      }
       if (document.visibilityState === "visible" && document.hasFocus())
         setReadIntent({ id: thread.id, request: request.current + (selectedRef.current?.id === thread.id ? 0 : 1) });
       if (selectedRef.current?.id === thread.id) {
@@ -235,7 +246,7 @@ export function useOpenConversation({
       }
       await loadThread(thread);
     },
-    [loadThread],
+    [loadThread, composerRef],
   );
 
   return { rememberFollowing, reconcileLiveThread, loadThread, openThread };

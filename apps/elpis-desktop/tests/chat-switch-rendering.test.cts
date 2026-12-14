@@ -2,6 +2,38 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
 
+test('typing after a sidebar click belongs to that draft even before history arrives', async () => {
+  let release!: () => void;
+  const history = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ routes: {
+    '/api/threads/chat-b': async () => {
+      await history;
+      return { thread: { id: 'chat-b', name: 'Write the docs', cwd: '/tmp/parity-fixture' },
+        data: [{ turnId: 'old', item: { id: 'old-reply', type: 'agentMessage', text: 'Late history' } }], nextCursor: null };
+    },
+  } });
+  try {
+    const click = (id: string) => f.page.locator(`.thread-row[data-thread-id="${id}"] .thread-link`).first().click();
+    await f.open('chat-a');
+    await f.composer.fill('First draft');
+    await click('chat-b');
+    await f.page.keyboard.type('Second draft');
+    assert.equal(await f.composer.inputValue(), 'Second draft');
+    release();
+    await f.page.getByText('Late history', { exact: true }).waitFor();
+    assert.equal(await f.composer.inputValue(), 'Second draft');
+    await click('chat-a');
+    await f.page.keyboard.type('!');
+    assert.equal(await f.composer.inputValue(), 'First draft!');
+    await click('chat-b');
+    await f.page.keyboard.type(' again');
+    assert.equal(await f.composer.inputValue(), 'Second draft again');
+    await click('chat-b');
+    await f.page.keyboard.type('!');
+    assert.equal(await f.composer.inputValue(), 'Second draft again!');
+  } finally { release(); await f.close(); }
+});
+
 test('a cached chat opens at the latest reply on the first painted frame', async () => {
   const chat = Array.from({ length: 25 }, (_, i) => [`turn-${i}`, `Question ${i}`, `Answer ${i}`]);
   const f = await fixture({ chat });
