@@ -139,12 +139,15 @@ export function internal_modelList(
       })
     : request(params);
   if (params.cursor || params.limit !== 100 || params.includeHidden !== false) return read();
-  if (refresh || !clientState.catalog) {
-    const pending = read();
-    clientState.catalog = pending;
-    pending.catch(() => {
-      if (clientState.catalog === pending) clientState.catalog = null;
-    });
-  }
-  return clientState.catalog;
+  // Startup and the first connection can both request a fresh list. Only join an
+  // actual refresh for the same account. Sign-in and connection changes drop the entry.
+  const cached = clientState.catalog;
+  if (cached && (!refresh || cached.refreshing)) return cached.result;
+  const entry = { result: read(), refreshing: refresh };
+  clientState.catalog = entry;
+  void entry.result.then(
+    () => { entry.refreshing = false; },
+    () => { if (clientState.catalog === entry) clientState.catalog = null; },
+  );
+  return entry.result;
 }

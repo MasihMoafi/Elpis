@@ -110,7 +110,10 @@ export class ClientState {
   known = new Set<unknown>();
   models = new Set<unknown>();
   historyOnly = new Set<unknown>();
-  catalog: Promise<{ data: { model: string; serviceTiers?: { id: string }[] }[] }> | null = null;
+  catalog: {
+    result: Promise<{ data: { model: string; serviceTiers?: { id: string }[] }[] }>;
+    refreshing: boolean;
+  } | null = null;
   claudeAccountsKey: string | undefined;
   approvals = new Map<unknown, Approval>();
   mutating = new Set<unknown>();

@@ -11,7 +11,7 @@ import {
   type Thread,
 } from "@/lib/api";
 import type { Op } from "./attention-state.cts";
-import { changesModelCatalog } from "@/lib/account-events";
+import { accountUpdates } from "@/lib/account-events";
 import { activeTab, type ChatTabs } from "@/lib/chat-tabs";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
 import { errorText } from "@/lib/error-text.mts";
@@ -115,10 +115,12 @@ export function useRuntimeEvents({
     let events: EventSource | undefined;
     let wasConnected = false;
     let receivedConnection = false;
+    const accounts = accountUpdates(() => setAccountRefresh(n => n + 1), () => void refreshModels());
     let recovery = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined,
       retryDelay = 500;
     function disconnected() {
+      accounts.cancel();
       wasConnected = false;
       recovery++;
       setConnected(false);
@@ -443,10 +445,7 @@ export function useRuntimeEvents({
           const { method } = JSON.parse(event.data);
           setError(`Elpis requested an unsupported approval (${method}). Update the app to answer this request.`);
         });
-        events.addEventListener("account", event => {
-          setAccountRefresh(n => n + 1);
-          if (changesModelCatalog(JSON.parse(event.data).method)) void refreshModels();
-        });
+        events.addEventListener("account", event => accounts.changed(JSON.parse(event.data).method));
       } catch (e) {
         if (disposed) return;
         disconnected();
@@ -462,6 +461,7 @@ export function useRuntimeEvents({
     void initialize();
     return () => {
       disposed = true;
+      accounts.cancel();
       clearTimeout(retryTimer);
       events?.close();
     };

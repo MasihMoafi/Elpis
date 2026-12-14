@@ -336,6 +336,35 @@ test("idle account usage and concurrent desktop readers share one model list; ac
   }
 });
 
+test("overlapping refreshes share work until the account changes or the menu reopens", async () => {
+  const { client, socket } = fixture();
+  const send = socket.send;
+  const waiting: string[] = [];
+  socket.send = raw => JSON.parse(raw).method === "model/list" ? void waiting.push(raw) : send.call(socket, raw);
+  const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+  try {
+    const first = client.models({ refresh: true });
+    const connected = client.models({ refresh: true });
+    await settle();
+    assert.equal(waiting.length, 1);
+    const old = required(waiting.shift());
+    socket.emit("message", JSON.stringify({ method: "account/updated", params: {} }));
+    const changed = client.models({ refresh: true });
+    await settle();
+    assert.equal(waiting.length, 1);
+    send.call(socket, old);
+    await Promise.all([first, connected]);
+    const joined = client.models({ refresh: true });
+    await settle();
+    assert.equal(waiting.length, 1, "an older response must not finish the new account's refresh");
+    send.call(socket, required(waiting.shift()));
+    await Promise.all([changed, joined]);
+    socket.send = send;
+    await client.models({ refresh: true });
+    assert.equal(socket.sent.filter(row => row.method === "model/list").length, 3);
+  } finally { client.close(); }
+});
+
 test("a failed model list is retried and non-default pages are read separately", async () => {
   const { client, socket } = fixture();
   const send = socket.send;

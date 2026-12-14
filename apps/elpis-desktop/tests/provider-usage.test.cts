@@ -52,6 +52,48 @@ test('usage stays available in the sidebar without a duplicate in the chat box',
   } finally { await f.close(); }
 });
 
+test('a burst of quota changes updates the sidebar while account switches still refresh immediately', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  let used = 10, reads = 0;
+  const f = await fixture({ routes: {
+    '/api/providers': () => {
+      reads++;
+      return {
+        openai: { auth: { state: 'signedIn', method: 'ChatGPT' }, usage: [limit('codex', 'Codex', used)] },
+        claude: { state: 'notConnected', models: [], usage: [] },
+        gemini: { state: 'notConnected', models: [], usage: [] }, openrouter: [],
+      };
+    },
+  } });
+  try {
+    const panel = f.page.getByRole('button', { name: 'Usage and limits', exact: true });
+    const shown = (left: number) => panel.getByText(left + '% left', { exact: true }).waitFor();
+    const changed = (percent: number, method = 'account/rateLimits/updated') => {
+      used = percent;
+      f.emit('account', { method });
+    };
+    await shown(90);
+    await f.page.clock.install();
+    changed(20);
+    await shown(80);
+    const afterFirst = reads;
+    changed(30);
+    await f.page.waitForTimeout(100);
+    changed(40);
+    await f.page.waitForTimeout(100);
+    assert.equal(reads, afterFirst);
+    await f.page.clock.fastForward(15_000);
+    await shown(60);
+    assert.equal(reads, afterFirst + 1);
+    changed(50);
+    changed(70, 'account/updated');
+    await shown(30);
+    await f.page.clock.fastForward(16_000);
+    await f.page.waitForTimeout(100);
+    assert.equal(reads, afterFirst + 2);
+  } finally { await f.close(); }
+});
+
 test('a usage refresh cannot show the previous ChatGPT account’s quota after a failed account switch', async () => {
   const { fixture } = require('./parity-fixture.cts');
   let account = 'first', available = true;
