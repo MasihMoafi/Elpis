@@ -52,6 +52,40 @@ test('usage stays available in the sidebar without a duplicate in the chat box',
   } finally { await f.close(); }
 });
 
+test('startup shares an outstanding model request but a reconnect and an account switch still refresh', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0;
+  const f = await fixture({ routes: {
+    '/api/models': async (_: unknown, url: URL) => {
+      if (!url.searchParams.get('provider')) {
+        reads++;
+        await held;
+      }
+      return { data: [{ id: 'sol', model: 'sol', displayName: 'Sol' }], nextCursor: null };
+    },
+  } });
+  try {
+    await f.open('chat-a');
+    await f.composer.fill('Keep this draft');
+    // Reading the selected chat confirms the initial connection has reached the page.
+    assert.ok(f.listening());
+    assert.equal(reads, 1, 'one outstanding model request at first connection');
+    const waitForRead = async (count: number) => {
+      for (let i = 0; i < 100 && reads < count; i++) await f.page.waitForTimeout(20);
+      assert.equal(reads, count);
+    };
+    f.emit('connection', { connected: false });
+    f.emit('connection', { connected: true });
+    await waitForRead(2);
+    f.emit('account', { method: 'account/updated' });
+    await waitForRead(3);
+    release();
+    assert.equal(await f.composer.inputValue(), 'Keep this draft');
+  } finally { release(); await f.close(); }
+});
+
 test('a burst of quota changes updates the sidebar while account switches still refresh immediately', async () => {
   const { fixture } = require('./parity-fixture.cts');
   let used = 10, reads = 0;

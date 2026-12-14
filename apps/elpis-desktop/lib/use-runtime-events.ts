@@ -116,6 +116,7 @@ export function useRuntimeEvents({
     let events: EventSource | undefined;
     let wasConnected = false;
     let receivedConnection = false;
+    let readingInitialModels = false;
     const accounts = accountUpdates(() => setAccountRefresh(n => n + 1), () => void refreshModels());
     const discovery = discoverConversations(
       id => hidden.current.has(id) || threadsRef.current.some(thread => thread.id === id),
@@ -125,6 +126,7 @@ export function useRuntimeEvents({
     let retryTimer: ReturnType<typeof setTimeout> | undefined,
       retryDelay = 500;
     function disconnected() {
+      readingInitialModels = false;
       accounts.cancel();
       discovery.cancel();
       wasConnected = false;
@@ -142,7 +144,9 @@ export function useRuntimeEvents({
       const current = () => !disposed && attempt === recovery;
       // Reconcile the gap between the initial reads and subscribing, without holding up navigation.
       setAccountRefresh(value => value + 1);
-      void refreshModels();
+      // The first connection often arrives while the startup read still occupies a browser connection.
+      // A genuine disconnect invalidates that read. Account changes refresh independently.
+      if (!readingInitialModels) void refreshModels();
       void refreshThreads().catch(error => {
         if (current()) setError(String(error));
       });
@@ -234,7 +238,8 @@ export function useRuntimeEvents({
           .catch(() => {
             if (!disposed && !receivedConnection) disconnected();
           });
-        void refreshModels();
+        readingInitialModels = true;
+        void refreshModels().finally(() => { readingInitialModels = false; });
         void refreshThreads().catch(error => {
           if (!disposed) setError(String(error));
         });
