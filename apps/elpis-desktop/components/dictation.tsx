@@ -6,6 +6,7 @@ import { MicIcon, StopIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import type { DictationSelection } from "@/lib/dictation";
 import { errorText } from "@/lib/error-text.mts";
+import { DICTATION_CHANGED } from "@/lib/api";
 
 type Route = { available: boolean; backend?: string; label?: string; reason?: string };
 /** `provider` is the chat's provider (see chatProvider): the bridge picks the transcriber that provider uses, or the Settings → Voice fallback. */
@@ -52,22 +53,36 @@ export function Dictation({
     recorder.current = null;
     setPhase("idle");
   };
-  // The transcriber belongs to the chat's provider, so it is asked for again whenever the chat or its model's provider changes.
+  // Voice and provider settings can both change the route while this composer stays mounted.
   const providerQuery = `?provider=${encodeURIComponent(provider)}`;
   useEffect(() => {
-    const controller = new AbortController();
-    setRoute(null);
-    fetch(`/api/tools/transcription${providerQuery}`, { signal: controller.signal })
-      .then(async response => {
-        if (!response.ok) throw new Error();
-        return (await response.json()) as Route;
-      })
-      .then(setRoute)
-      .catch(() => {
-        if (!controller.signal.aborted)
-          setRoute({ available: false, reason: "Dictation is unavailable. Check Settings → MCP." });
-      });
-    return () => controller.abort();
+    let pending: AbortController | undefined;
+    function refresh() {
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      window.removeEventListener("focus", refresh);
+      setRoute(null);
+      setError("");
+      fetch(`/api/tools/transcription${providerQuery}`, { signal: controller.signal })
+        .then(async response => {
+          if (!response.ok) throw new Error();
+          return (await response.json()) as Route;
+        })
+        .catch(() => ({ available: false, reason: "Dictation is unavailable. Check Settings → Voice." }))
+        .then(next => {
+          if (controller.signal.aborted) return;
+          setRoute(next);
+          if (!next.available) window.addEventListener("focus", refresh);
+        });
+    }
+    refresh();
+    window.addEventListener(DICTATION_CHANGED, refresh);
+    return () => {
+      pending?.abort();
+      window.removeEventListener(DICTATION_CHANGED, refresh);
+      window.removeEventListener("focus", refresh);
+    };
   }, [providerQuery]);
   useEffect(
     () => () => {

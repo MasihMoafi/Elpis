@@ -71,7 +71,7 @@ export function transcriptionStatus(config: Config | null, provider?: string, en
   // The MCP switch only decides whether agents get WhisperType as a tool; dictation starts its own process (2 Nov: the switch
   // was off, so dictation said unavailable although WhisperType worked).
   if (!config || typeof config.command !== "string" || !config.command || config.url) {
-    return { available: false, reason: "Enable a supported WhisperType stdio server in Settings → MCP." };
+    return { available: false, reason: "Set up WhisperType in Settings → Voice to use dictation." };
   }
   // WHISPERTYPE_EVERY_CHAT=1: the Settings → Voice engine for every chat, so voice is the same model everywhere.
   const own =
@@ -249,7 +249,7 @@ export function transcribeMcp(
         }
         if (message.error)
           return finish(
-            new BridgeError("WhisperType rejected transcription. Check its backend and model in Settings → MCP.", 502),
+            new BridgeError("WhisperType rejected transcription. Check the engine and model in Settings → Voice.", 502),
           );
         if (message.id === 1) {
           send({ method: "notifications/initialized" });

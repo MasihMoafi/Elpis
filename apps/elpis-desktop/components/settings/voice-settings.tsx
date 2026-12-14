@@ -6,12 +6,20 @@ import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { api, unreadable, type Model } from "@/lib/api";
-import { SettingRow, SettingsActions, SettingsGroup, SettingsHeader, SettingsNotice } from "@/components/settings/rows";
+import {
+  Segmented,
+  SettingRow,
+  SettingsActions,
+  SettingsGroup,
+  SettingsHeader,
+  SettingsNotice,
+} from "@/components/settings/rows";
 import { errorText } from "@/lib/error-text.mts";
 
 type Backend = "openrouter" | "codex" | "local";
 /** "auto" saves no explicit engine: the bridge then uses the ChatGPT sign-in while Elpis is signed in to ChatGPT, else Local. */
 type Fallback = Backend | "auto";
+type Mode = Backend | "provider";
 type Route = { available: boolean; backend?: string; label?: string; reason?: string };
 type VoiceServer = {
   name: string;
@@ -28,11 +36,10 @@ const FALLBACK_NOTE: Record<Fallback, string> = {
   auto: "Uses the ChatGPT sign-in while Elpis is signed in to ChatGPT, otherwise Local WhisperType.",
   local: "Audio stays on this computer. Uses your installed WhisperType model.",
   codex: "Audio goes to ChatGPT, using Elpis's ChatGPT sign-in.",
-  openrouter: "Audio goes to OpenRouter, using the model above. OpenRouter charges per use.",
+  openrouter: "Audio goes to OpenRouter. Charges apply per use.",
 };
 
-/** The two settings behind the microphone, saved in WhisperType's MCP env through the config writer: the OpenRouter model
- * (used by OpenRouter chats) and the fallback engine for chats on providers with no transcription Elpis can reach. */
+/** One engine for every chat, or let each chat choose and keep its existing fallback. */
 function WhisperTypeSettings({
   server,
   save,
@@ -46,19 +53,26 @@ function WhisperTypeSettings({
   refreshKey: number;
   disabled?: boolean;
 }) {
+  const [modeDraft, setModeDraft] = useState<Mode | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const [backendDraft, setBackendDraft] = useState<Fallback | null>(null),
     [modelDraft, setModelDraft] = useState<string | null>(null);
   const savedBackend = server.whispertype?.backend ?? "auto",
     savedModel = server.whispertype?.model ?? "";
-  const backend = backendDraft ?? savedBackend,
+  const savedMode: Mode = server.whispertype?.everyChat && savedBackend !== "auto" ? savedBackend : "provider";
+  const mode = modeDraft ?? savedMode;
+  const backend = backendDraft ?? (savedMode === "provider" ? savedBackend : "auto"),
     model = modelDraft ?? savedModel;
+  const showModels = mode === "openrouter" || (mode === "provider" && expanded);
+  const selected = mode === "provider" ? backend : mode;
+  const needsModel = selected === "openrouter" && !model.trim();
   const [models, setModels] = useState<Model[]>([]);
   const [catalogStatus, setCatalogStatus] = useState("Loading OpenRouter audio models…");
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [saved, setSaved] = useState(false);
   useEffect(() => {
-    if (!active) return;
+    if (!active || !showModels) return;
     let disposed = false;
     setCatalogStatus("Loading OpenRouter audio models…");
     api<{ data: Model[] }>("/models?provider=openrouter&inputModality=audio")
@@ -75,19 +89,25 @@ function WhisperTypeSettings({
     return () => {
       disposed = true;
     };
-  }, [active, refreshKey]);
+  }, [active, refreshKey, showModels]);
   const customModels = [...new Set([server.whispertype?.model, model])].filter(
     (value): value is string => !!value && !models.some(item => item.model === value),
   );
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     event.stopPropagation();
-    if (busy || disabled) return;
+    if (busy || disabled || needsModel) return;
     setBusy(true);
     setError("");
     setSaved(false);
     try {
-      await save({ action: "whispertype", backend: backend === "auto" ? null : backend, model: model.trim() || null });
+      await save({
+        action: "whispertype",
+        backend: selected === "auto" ? null : selected,
+        model: model.trim() || null,
+        ...(mode !== savedMode ? { everyChat: mode !== "provider" } : {}),
+      });
+      setModeDraft(null);
       setBackendDraft(null);
       setModelDraft(null);
       setSaved(true);
@@ -97,6 +117,58 @@ function WhisperTypeSettings({
       setBusy(false);
     }
   }
+  const modelRow = (
+    <SettingRow
+      title="OpenRouter transcription model"
+      description={
+        mode === "openrouter"
+          ? "Used for dictation in every chat."
+          : "OpenRouter needs a model that accepts audio input."
+      }
+    >
+      <div className="settings-field-stack text-sm">
+        <OptionSelect
+          aria-label="OpenRouter transcription model"
+          aria-describedby="openrouter-transcription-status"
+          className="settings-choice"
+          value={model}
+          disabled={disabled || busy || (!models.length && !model)}
+          onChange={e => {
+            setSaved(false);
+            setModelDraft(e.target.value === savedModel ? null : e.target.value);
+          }}
+        >
+          <option value="">Not set</option>
+          {customModels.map(value => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+          {models.map(item => (
+            <option key={item.model} value={item.model}>
+              {item.displayName || item.model}
+            </option>
+          ))}
+        </OptionSelect>
+        <span id="openrouter-transcription-status" role="status" className="text-xs text-muted-foreground">
+          {catalogStatus}
+        </span>
+        <Disclosure>
+          <DisclosureSummary className="cursor-pointer">Advanced: custom model</DisclosureSummary>
+          <Input
+            aria-label="Custom OpenRouter transcription model"
+            value={model}
+            onChange={e => {
+              setSaved(false);
+              setModelDraft(e.target.value === savedModel ? null : e.target.value);
+            }}
+            maxLength={200}
+            disabled={disabled || busy}
+          />
+        </Disclosure>
+      </div>
+    </SettingRow>
+  );
   return (
     <form
       onSubmit={event => {
@@ -105,75 +177,51 @@ function WhisperTypeSettings({
       aria-label="Transcription settings"
     >
       <SettingRow
-        title="OpenRouter transcription model"
-        description={
-          server.whispertype?.explicit && backend === "openrouter"
-            ? "Used for dictation in every chat."
-            : "For chats that run on OpenRouter. Choose a model that accepts audio input; it is required there."
-        }
+        title="Dictate with"
+        description={mode === "provider" ? "Use each chat’s provider when available." : FALLBACK_NOTE[mode]}
       >
-        <div className="settings-field-stack text-sm">
-          <OptionSelect
-            aria-label="OpenRouter transcription model"
-            aria-describedby="openrouter-transcription-status"
-            className="settings-choice"
-            value={model}
-            disabled={disabled || busy || (!models.length && !model)}
-            onChange={e => {
-              setSaved(false);
-              setModelDraft(e.target.value === savedModel ? null : e.target.value);
-            }}
-          >
-            <option value="">Not set</option>
-            {customModels.map(value => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-            {models.map(item => (
-              <option key={item.model} value={item.model}>
-                {item.displayName || item.model}
-              </option>
-            ))}
-          </OptionSelect>
-          <span id="openrouter-transcription-status" role="status" className="text-xs text-muted-foreground">
-            {catalogStatus}
-          </span>
-          <Disclosure>
-            <DisclosureSummary className="cursor-pointer">Advanced: custom model</DisclosureSummary>
-            <Input
-              aria-label="Custom OpenRouter transcription model"
-              value={model}
+        <Segmented<Mode>
+          label="Dictate with"
+          value={mode}
+          disabled={disabled || busy}
+          options={[
+            { value: "codex", label: "ChatGPT" },
+            { value: "openrouter", label: "OpenRouter" },
+            ...(savedBackend === "local" ? [{ value: "local" as const, label: "Local" }] : []),
+            { value: "provider", label: "Per chat" },
+          ]}
+          onChange={next => {
+            setSaved(false);
+            setModeDraft(next === savedMode ? null : next);
+          }}
+        />
+      </SettingRow>
+      {mode === "openrouter" && modelRow}
+      {mode === "provider" && (
+        <Disclosure onToggle={event => setExpanded(event.currentTarget.open)}>
+          <DisclosureSummary className="cursor-pointer px-4 py-3 text-sm text-muted-foreground">
+            Advanced: transcription
+          </DisclosureSummary>
+          {modelRow}
+          <SettingRow title="Fallback transcription" description={FALLBACK_NOTE[backend]}>
+            <OptionSelect
+              aria-label="Fallback transcription engine"
+              className="settings-choice"
+              value={backend}
+              disabled={disabled || busy}
               onChange={e => {
                 setSaved(false);
-                setModelDraft(e.target.value === savedModel ? null : e.target.value);
+                setBackendDraft(e.target.value as Fallback);
               }}
-              maxLength={200}
-              disabled={disabled || busy}
-            />
-          </Disclosure>
-        </div>
-      </SettingRow>
-      <SettingRow
-        title="Fallback transcription"
-        description={`${server.whispertype?.explicit ? "This selection applies to every chat. " : "For chats on Anthropic, Claude and Antigravity, which offer Elpis no transcription. "}${FALLBACK_NOTE[backend]}`}
-      >
-        <OptionSelect
-          aria-label="Fallback transcription engine"
-          className="settings-choice"
-          value={backend}
-          disabled={disabled || busy}
-          onChange={e => {
-            setSaved(false);
-            setBackendDraft(e.target.value === savedBackend ? null : (e.target.value as Fallback));
-          }}
-        >
-          <option value="auto">Automatic</option>
-          <option value="local">Local WhisperType</option>
-          <option value="codex">ChatGPT sign-in</option>
-          <option value="openrouter">OpenRouter</option>
-        </OptionSelect>
-      </SettingRow>
+            >
+              <option value="auto">Automatic</option>
+              <option value="local">Local WhisperType</option>
+              <option value="codex">ChatGPT sign-in</option>
+              <option value="openrouter">OpenRouter</option>
+            </OptionSelect>
+          </SettingRow>
+        </Disclosure>
+      )}
       <SettingsActions
         feedback={
           error ? (
@@ -183,7 +231,12 @@ function WhisperTypeSettings({
           ) : null
         }
       >
-        <Button type="submit" variant="outline" aria-label="Save transcription settings" disabled={disabled || busy}>
+        <Button
+          type="submit"
+          variant="outline"
+          aria-label="Save transcription settings"
+          disabled={disabled || busy || needsModel}
+        >
           {busy ? "Saving…" : "Save"}
         </Button>
       </SettingsActions>
@@ -354,7 +407,7 @@ export function VoiceSettings({
             title="Status"
             description={
               route?.available
-                ? "WhisperType is enabled. The first dictation checks that it runs."
+                ? route.label || "Dictation is configured."
                 : (route?.reason ?? "Status not reported.")
             }
           >
@@ -363,18 +416,13 @@ export function VoiceSettings({
             </span>
           </SettingRow>
           {server ? (
-            <Disclosure>
-              <DisclosureSummary className="cursor-pointer px-4 py-3 text-sm text-muted-foreground">
-                Advanced: transcription
-              </DisclosureSummary>
-              <WhisperTypeSettings
-                server={server}
-                active={active}
-                refreshKey={refreshKey}
-                disabled={!config.write?.available || loading}
-                save={save}
-              />
-            </Disclosure>
+            <WhisperTypeSettings
+              server={server}
+              active={active}
+              refreshKey={refreshKey}
+              disabled={!config.write?.available || loading}
+              save={save}
+            />
           ) : (
             <p className="text-xs text-muted-foreground">
               Dictation uses the whispertype server. Add it under{" "}

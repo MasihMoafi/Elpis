@@ -221,11 +221,15 @@ export async function signedIn(live: () => boolean) {
 const BUSY = /Another operation on this conversation is pending/,
   BUSY_RETRIES = 5,
   BUSY_WAIT_MS = 150;
+export const DICTATION_CHANGED = "elpis:dictation-changed";
 export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   await sessionReady();
   for (let attempt = 0; ; attempt++) {
     try {
-      return await call<T>(path, body, signal);
+      const result = await call<T>(path, body, signal);
+      if (path === "/mcp" && body && typeof body === "object" && "name" in body && body.name === "whispertype")
+        window.dispatchEvent(new Event(DICTATION_CHANGED));
+      return result;
     } catch (error) {
       if (attempt >= BUSY_RETRIES || signal?.aborted || !(error instanceof Error) || !BUSY.test(error.message))
         throw error;

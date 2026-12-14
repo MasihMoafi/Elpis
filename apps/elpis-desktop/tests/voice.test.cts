@@ -1,14 +1,14 @@
 const { test } = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 import type { Locator, Page } from './playwright-types.mts';
-type VoiceBody = { voice: string; version: string; action: string; enabled: boolean; backend: string; model: string | null; text: string; listened: boolean; events: Record<string, number> };
+type VoiceBody = { voice: string; version: string; action: string; enabled: boolean; backend: string | null; everyChat?: boolean; model: string | null; text: string; listened: boolean; events: Record<string, number> };
 type VoiceFixture = { page: Page; composer: Locator; posts: { path: string; body: VoiceBody }[]; errors: string[]; open(id: string): Promise<void>; emit(type: string, data: unknown): void; emitLove(data: unknown): void; loveListening(): number; close(): Promise<void> };
 type VoiceOptions = { colorScheme?: string; chat?: [string, string, string][]; threads?: object[]; loveScene?: unknown; routes?: Record<string, (body: VoiceBody, url: URL, response: import('node:http').ServerResponse) => unknown> };
 const { fixture }: { fixture(options: VoiceOptions): Promise<VoiceFixture> } = require('./parity-fixture.cts');
 type FakeVoicePeer = { connectionState: string };
 type VoiceTest = { mode: string; tracks: MediaStreamTrack[]; peers: FakeVoicePeer[]; resolve: (() => void) | null; channel?: { onmessage(event: { data: string }): void } };
 declare global { interface Window { voiceTest: VoiceTest; voiceLaunches: { microphone: number; peers: number } } }
-const { controlValue, openSettings } = require('./controls.cts');
+const { chooseOption, controlValue, leaveSettings, openSettings } = require('./controls.cts');
 const { assertCollectionIcon } = require('./collection-icon-assertions.cts');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -49,11 +49,62 @@ for (const colorScheme of ['light']) test(`Settings → Voice saves a catalog ch
   } finally { await f.close(); }
 });
 
+test('Dictate with changes the open composer without recording, sending or switching chats', async () => {
+  let version = 0, catalogs = 0;
+  let voice: { backend: string | null; model: string | null; everyChat: boolean } = { backend: null, model: null, everyChat: false };
+  const f = await fixture({ routes: {
+    '/api/voice': () => ({ available: false }),
+    '/api/mcp': body => {
+      if (body) {
+        assert.equal(body.version, String(version++));
+        assert.equal(body.action, 'whispertype');
+        assert.equal(typeof body.everyChat, 'boolean');
+        voice = { backend: body.backend, model: body.model, everyChat: !!body.everyChat };
+      }
+      return { version: String(version), write: { available: true }, servers: [{ name: 'whispertype', enabled: false, whispertype: voice }] };
+    },
+    '/api/tools/transcription': () => voice.everyChat
+      ? { available: true, backend: voice.backend, label: voice.backend === 'codex' ? 'ChatGPT sign-in' : 'OpenRouter' }
+      : { available: false, reason: 'Missing provider transcription' },
+    '/api/models': (_body, url) => {
+      if (url.searchParams.get('inputModality') !== 'audio') return { data: [] };
+      catalogs++;
+      return { data: [{ id: 'models/audio', model: 'models/audio', displayName: 'Audio model' }] };
+    },
+  } });
+  try {
+    const { page } = f;
+    await f.open('chat-a');
+    await f.composer.fill('Preserve this draft');
+    const mic = page.getByRole('button', { name: 'Dictate message', exact: true });
+    const save = page.getByRole('button', { name: 'Save transcription settings' });
+    const routes = page.getByRole('radiogroup', { name: 'Dictate with' });
+    await eventually(async () => assert.equal(await mic.getAttribute('title'), 'Missing provider transcription'));
+    for (const [choice, title] of [['ChatGPT', 'ChatGPT sign-in'], ['OpenRouter', 'OpenRouter'], ['Per chat', 'Missing provider transcription']] as const) {
+      await openSettings(page, 'Voice');
+      await routes.getByRole('radio', { name: choice, exact: true }).click();
+      if (choice === 'ChatGPT') assert.equal(catalogs, 0);
+      if (choice === 'OpenRouter') {
+        assert.equal(await save.isDisabled(), true);
+        await chooseOption(page.getByRole('combobox', { name: 'OpenRouter transcription model', exact: true }), 'models/audio');
+      }
+      await save.click();
+      await page.getByText('Transcription settings saved.', { exact: true }).waitFor();
+      await leaveSettings(page);
+      await eventually(async () => assert.ok((await mic.getAttribute('title'))?.includes(title)));
+      assert.equal(await f.composer.inputValue(), 'Preserve this draft');
+    }
+    assert.deepEqual(voice, { backend: null, model: 'models/audio', everyChat: false });
+    assert.equal(f.posts.some(post => post.path === '/api/tools/transcription'), false);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Voice refreshes account and MCP setup while preserving unsaved transcription fields', async () => {
   let version = 1, enabled = false, signedIn = false, catalogFailed = true, selectedVoice = 'cove';
   let releaseVoice: (() => void) | undefined, releaseStatus: (() => void) | undefined; let voiceStarted: () => void = () => { throw Error('Voice start is unavailable'); };
   const voiceHeld = new Promise<void>(resolve => { voiceStarted = resolve; }), voiceGate = new Promise<void>(resolve => { releaseVoice = resolve; });
-  let transcription: { backend: string; model: string | null } = { backend: 'local', model: null };
+  let transcription: { backend: string | null; model: string | null } = { backend: 'local', model: null };
   const config = () => ({ version: `m${version}`, write: { available: true }, servers: [{ name: 'whispertype', enabled, transport: 'stdio', command: 'whispertype-mcp', url: null, credentials: [], whispertype: transcription }] });
   const f = await fixture({ routes: {
     '/api/voice': () => ({ available: signedIn, voices: signedIn ? ['cove', 'arbor'] : [], voice: selectedVoice }),
