@@ -8,7 +8,6 @@ import type { Readable } from "node:stream";
 const DEFAULT = Object.freeze({ source: "local", model: null, voice: null });
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
 const MAX_AUDIO = 16 * 1024 * 1024;
-const revision = (choice: unknown) => createHash("sha256").update(JSON.stringify(choice)).digest("hex").slice(0, 24);
 
 async function audioBytes(response: Response) {
   const declared = Number(response.headers.get("content-length"));
@@ -61,6 +60,7 @@ export function createReadAloudProvider({
 }: {
   home: string;
   kokoro: {
+    defaultVoice?: string;
     voices?: () => Promise<string[]>;
     available: () => boolean;
     speak: (text: string, voice: string | null, signal?: AbortSignal) => Promise<Buffer>;
@@ -74,6 +74,11 @@ export function createReadAloudProvider({
   fetchImpl?: typeof fetch;
 }) {
   const file = path.join(home, "read-aloud.json");
+  function revision(choice: Awaited<ReturnType<typeof read>>) {
+    // The shared reader can change its voice independently while the app follows its default.
+    const effective = choice.source === "local" && !choice.voice ? { ...choice, voice: kokoro.defaultVoice ?? null } : choice;
+    return createHash("sha256").update(JSON.stringify(effective)).digest("hex").slice(0, 24);
+  }
   let writing: Promise<unknown> = Promise.resolve();
   const prepared = new Map<string, { text: string; revision: string; at: number; speed: number }>();
   function validate(input: unknown) {

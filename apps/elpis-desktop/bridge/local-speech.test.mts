@@ -7,6 +7,26 @@ import { createReadAloudProvider } from "./read-aloud-provider.mts";
 import { createReaderWorker } from "./qwen.mts";
 import { Readable } from "node:stream";
 
+test("the shared reader changing voices invalidates both replay keys and unplayed tickets", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-selection-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  let selected = "first";
+  const reader = createReadAloudProvider({ home, kokoro: {
+    get defaultVoice() { return selected; },
+    available: () => true, voices: async () => ["first", "second"], canStream: () => true,
+    stream: async () => { throw Error("No synthesis expected"); },
+    speak: async () => { throw Error("No synthesis expected"); },
+  }, provider: async () => { throw Error("No provider expected"); } });
+  const { revision } = await reader.status();
+  const { url } = await reader.prepare({ text: "Hello.", revision });
+  selected = "second";
+  assert.notEqual((await reader.status()).revision, revision);
+  await assert.rejects(reader.prepare({ text: "Hello.", revision }), /source changed/);
+  await assert.rejects(reader.stream(url.split("/").at(-1)!, new AbortController().signal), /source changed/);
+  await reader.save({ source: "local", model: null, voice: "first" });
+  assert.equal((await reader.status()).revision, revision, "explicitly returning to the same voice can reuse its audio");
+});
+
 test("streaming reads are single-use and a changed source cannot play prepared audio", async t => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-stream-"));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
