@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { MoreMenu, RightClickMenu, type MenuAction } from "@/components/action-menu";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { displayHearts, MessageInput } from "@/components/message-input";
 import { CopyButton } from "@/components/markdown-text";
 import { plainText } from "@/lib/message-copy";
 import { InkRow } from "@/components/ink-row";
@@ -237,7 +237,7 @@ export function UserMessage({
           void save();
         }}
       >
-        <Textarea
+        <MessageInput
           aria-label="Edited message"
           value={draft}
           rows={3}
@@ -245,7 +245,6 @@ export function UserMessage({
           disabled={busy}
           onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === "Escape" && !busy) cancel();
             if (isSendKey(e)) {
               e.preventDefault();
@@ -322,7 +321,7 @@ export function UserMessage({
           tabIndex={folded ? 0 : undefined}
           onScroll={event => markOverflow(event.currentTarget)}
         >
-          {bodyContent ?? body}
+          {bodyContent ?? displayHearts(body)}
         </div>
         {long && (
           <Button

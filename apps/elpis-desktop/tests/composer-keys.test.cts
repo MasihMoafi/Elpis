@@ -52,6 +52,29 @@ async function using(options: Options, run: (fixture: Fixture) => Promise<void>)
 }
 const interrupts = (f: Fixture) => f.posts.filter(post => post.path === '/api/threads/chat-a/interrupt');
 const turnsSent = (f: Fixture) => f.posts.filter(post => post.path === '/api/threads/chat-a/turns');
+
+test('emoji suggestions respect the caret and preserve literal punctuation', () => using({
+  chat: [['t1', 'Thanks <3', 'Welcome.']],
+}, async f => {
+  const { page, composer } = f;
+  await page.getByText('Thanks ❤️', { exact: true }).waitFor();
+  const menu = page.getByRole('listbox', { name: 'Emoji' });
+  await composer.fill('Meet 12:30 https://example.org');
+  assert.equal(await menu.count(), 0);
+  await composer.fill('Hello :');
+  assert.equal(await menu.getByRole('option').count(), 3);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  assert.equal(await composer.inputValue(), 'Hello 🤔');
+  await page.keyboard.type(' :la');
+  await menu.getByRole('option', { name: /Laughing/ }).click();
+  assert.equal(await composer.inputValue(), 'Hello 🤔 😂');
+  await page.keyboard.type(' :');
+  await page.keyboard.press('Escape');
+  assert.equal(await menu.count(), 0);
+  assert.equal(await composer.inputValue(), 'Hello 🤔 😂 :');
+  assert.equal(turnsSent(f).length, 0);
+}));
 const editForm = (page: Page) => page.getByRole('form', { name: 'Edit message', exact: true });
 const status = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text });
 const value = (f: Fixture) => f.composer.inputValue();

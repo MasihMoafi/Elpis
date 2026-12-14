@@ -124,6 +124,11 @@
 .header-action[aria-pressed="true"], .side-action[aria-pressed="true"] { color:var(--primary); background:var(--selected); }
 /* Slash commands: the menu a leading "/" opens above the composer, as in the ChatGPT app's Codex composer. */
 .slash-menu { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:20; max-height:min(320px, 50vh); overflow-y:auto; }
+.slash-menu:has([aria-label="Emoji"]) { right:auto; width:max-content; max-width:100%; }
+.slash-menu [aria-label="Emoji"] { display:flex; gap:4px; }
+.slash-menu [aria-label="Emoji"] .slash-option { padding:4px 8px; align-items:center; }
+.slash-menu [aria-label="Emoji"] .slash-name { min-width:0; font:22px/1.35 "Noto Color Emoji", emoji; }
+.slash-menu [aria-label="Emoji"] .slash-description { position:absolute; width:1px; height:1px; clip-path:inset(50%); }
 .slash-option { align-items:baseline; gap:12px; min-width:0; cursor:pointer; font-size:var(--text-sm); }
 .slash-name { flex-shrink:0; min-width:110px; font:500 var(--text-sm)/1.4 var(--mono); color:var(--foreground); }
 .slash-description { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted-foreground); }

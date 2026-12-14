@@ -114,7 +114,13 @@ export function OptionList({
           role="option"
           aria-selected={index === active}
           className="slash-option hud-menu-item"
-          ref={index === active ? element => element?.scrollIntoView({ block: "nearest" }) : undefined}
+          ref={index === active ? element => {
+            const menu = element?.closest<HTMLElement>(".slash-menu");
+            if (!element || !menu || menu.scrollHeight <= menu.clientHeight) return;
+            if (element.offsetTop < menu.scrollTop) menu.scrollTop = element.offsetTop;
+            else if (element.offsetTop + element.offsetHeight > menu.scrollTop + menu.clientHeight)
+              menu.scrollTop = element.offsetTop + element.offsetHeight - menu.clientHeight;
+          } : undefined}
           onMouseDown={event => event.preventDefault()}
           onMouseMove={() => {
             if (index !== active) onHover(index);

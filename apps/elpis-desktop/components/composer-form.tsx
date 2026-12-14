@@ -7,7 +7,7 @@ import { PromptStatusLine } from "@/components/prompt-status";
 import { SlashMenu, type useSlashMenu } from "@/components/slash-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { MessageInput } from "@/components/message-input";
 import type { Thread } from "@/lib/api";
 import { ATTACHMENT_ACCEPT, transferFiles } from "@/lib/attachments";
 import { DRAWING_NOTE } from "@/lib/browser-notes";
@@ -149,7 +149,8 @@ export function ComposerForm({
         </p>
       )}
       {!shellMode && promptKeys.status && <PromptStatusLine status={promptKeys.status} />}
-      <Textarea
+      <MessageInput
+        emoji={!shellMode && !slash.open && !mention.open}
         key={draftOwner}
         ref={bindComposer}
         aria-label="Message Elpis"
