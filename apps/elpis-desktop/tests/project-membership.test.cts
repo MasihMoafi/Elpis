@@ -58,6 +58,9 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     const marks = sidebar.locator('.project-add-mark');
     assert.ok(await marks.count() >= 3, 'header and project rows expose separate buttons');
     const checkMarks = async () => {
+      // Wait for the controls to finish enabling before comparing resting colours.
+      await page.waitForFunction(() => [...document.querySelectorAll<HTMLButtonElement>('.project-add-mark, .task-tab-new, .composer-plus')]
+        .every(button => !button.disabled && !button.getAnimations().some(animation => animation.playState === 'running')));
       const strokes = await page.locator('.project-add-mark svg, .task-tab-new svg, .composer-plus svg').evaluateAll((nodes: Element[]) =>
         nodes.map(node => {
           const style = getComputedStyle(node.querySelector('path')!);

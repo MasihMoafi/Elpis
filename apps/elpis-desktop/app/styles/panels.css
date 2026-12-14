@@ -49,7 +49,7 @@
 .section-label-row > button:only-child { width:auto; padding-inline:8px; gap:6px; }
 .sidebar-group-row.active .sidebar-group-toggle svg:not(.sidebar-group-chevron) { color:var(--primary); }
 .sidebar-group-items { padding-left:0; }
-.sidebar-group-empty { margin:0; padding:3px 8px 6px 26px; font-size:var(--text-xs); color:var(--subtle-foreground); }
+.sidebar-group-empty { display:flex; align-items:center; height:var(--row-h); margin:0; padding-inline:26px 8px; font-size:var(--text-xs); color:var(--subtle-foreground); }
 /* A closed group holding a chat that needs you: the chat's waiting dot, after the group's name. */
 .sidebar-group-toggle .thread-dot { margin:0 0 0 2px; }
 /* The "Group and sort" button is marked while the list is grouped or sorted away from the defaults. */

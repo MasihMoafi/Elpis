@@ -189,7 +189,7 @@ button:disabled { cursor:not-allowed; }
 .thread-list { overflow-x:hidden; overflow-y:auto; flex:1; min-height:0; margin:0 -4px 0 -8px; padding:0 4px 0 8px; scroll-snap-type:y mandatory; }
 /* Rows, the "More …" buttons and every section heading (Agent runs too) are snap points, so scrolling to the end can
    always reach the last of them, even when its section is folded. */
-.thread-list :is(.thread-row, .project-row, .thread-more, .section-label-row, section > :first-child) { scroll-snap-align:start; scroll-snap-stop:always; }
+.thread-list :is(.thread-row, .sidebar-group-row, .sidebar-group-empty, .thread-more, .section-label-row, section > :first-child) { scroll-snap-align:start; scroll-snap-stop:always; }
 /* Every row is a whole number of --row-h, so a scroll stop never cuts one and neither list edge moves (useSteadyRowList). */
 .thread-list .section-label-row { height:var(--row-h); padding:0 8px; }
 .thread-list .thread-link { display:flex; align-items:center; gap:8px; }

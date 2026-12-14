@@ -44,7 +44,10 @@ test('long sidebar lists keep every visible chat row and heading whole at rest, 
   const f = await fixture({ width: 820, height: 1185, staticDir: process.env.ELPIS_RENDERER_OUT, threads: roots, readyThreadId: parent.id, routes: routesWithChildren, storage: {
     'elpis-sidebar-width': '376',
     'elpis-preferences-v1': JSON.stringify({ interfaceSize: 'l' }),
-    'elpis-projects-v1': JSON.stringify({ projects: [{ id: 'p1', name: 'Long running project name', cwd: CWD }], selectedId: null }),
+    'elpis-projects-v1': JSON.stringify({ projects: [
+      { id: 'p1', name: 'Long running project name', cwd: CWD },
+      { id: 'p2', name: 'Empty project', cwd: CWD + '/empty' },
+    ], selectedId: null }),
     'elpis-project-chats-v1': JSON.stringify({ [projectChat.id]: 'p1' }),
   } });
   try {
@@ -53,7 +56,7 @@ test('long sidebar lists keep every visible chat row and heading whole at rest, 
     const checkRows = async (label: string) => {
       const geometry = await list.evaluate((element: HTMLElement) => {
         const viewport = element.getBoundingClientRect();
-        const rows = [...element.querySelectorAll<HTMLElement>('.thread-row, .section-label-row, .sidebar-group-row, .thread-more')].map(row => ({
+        const rows = [...element.querySelectorAll<HTMLElement>('.thread-row, .section-label-row, .sidebar-group-row, .sidebar-group-empty, .thread-more')].map(row => ({
           id: row.dataset.threadId || (row.textContent?.trim() ?? ''),
           chat: row.matches('.thread-row'),
           top: row.getBoundingClientRect().top,

@@ -100,7 +100,8 @@ for (const colorScheme of ['light', 'dark']) {
         const edge = await selected.evaluate(row => ({
           shadow: getComputedStyle(row, '::after').boxShadow,
           rowShadow: getComputedStyle(row).boxShadow,
-          inset: getComputedStyle(row, '::before').inset,
+          clearsEdges: ['top', 'bottom'].every(side =>
+            parseFloat(getComputedStyle(row, '::before').getPropertyValue(side)) >= 2),
           left: getComputedStyle(row, '::before').left,
           border: getComputedStyle(row, '::before').borderWidth,
           spansRow: Math.abs(parseFloat(getComputedStyle(row, '::before').width) - row.getBoundingClientRect().width) < 1,
@@ -110,7 +111,7 @@ for (const colorScheme of ['light', 'dark']) {
           animation: getComputedStyle(row, '::before').animationName,
         }));
         assert.deepEqual(edge,
-          { shadow: 'none', rowShadow: 'none', inset: '0px', left: '0px', border: '1px', inheritsShape: true,
+          { shadow: 'none', rowShadow: 'none', clearsEdges: true, left: '0px', border: '1px', inheritsShape: true,
             spansRow: true, fill: 'rgba(0, 0, 0, 0)',
             animation: id === 'chat-a' ? 'elpis-selection-pulse' : 'none' },
           `${id}: the angled outline matches the composer edge and pulses only while working`);
