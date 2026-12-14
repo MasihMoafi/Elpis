@@ -67,7 +67,12 @@ export function Dictation({
       void fetch(`/api/tools/transcription${providerQuery}`, { signal: controller.signal })
         .then(async response => {
           if (!response.ok) throw new Error();
-          return (await response.json()) as Route;
+          const next = (await response.json()) as Route | null;
+          if (typeof next?.available !== "boolean" ||
+            (next.reason != null && typeof next.reason !== "string") ||
+            (next.label != null && typeof next.label !== "string") ||
+            (next.backend != null && typeof next.backend !== "string")) throw new Error("Unreadable dictation settings");
+          return next;
         })
         .catch(() => ({ available: false, reason: "Dictation is unavailable. Check Settings → Voice." }))
         .then(next => {
