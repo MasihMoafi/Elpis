@@ -255,7 +255,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 }
 .activity-image { display:block; max-width:min(100%, 420px); max-height:260px; object-fit:contain; cursor:zoom-in; }
 .image-view { max-width:min(92vw, 1400px); max-height:92vh; padding:0; border:0; border-radius:10px; background:transparent; cursor:zoom-out; }
-.image-view::backdrop { background:color-mix(in oklch, #000 72%, transparent); }
+.image-backdrop { background:color-mix(in oklch, #000 72%, transparent); }
 .image-view img { display:block; max-width:min(92vw, 1400px); max-height:92vh; object-fit:contain; border-radius:10px; }
 .file-cards { display:grid; gap:8px; margin:4px 0 14px; padding:0; list-style:none; max-width:520px; }
 .file-card { display:flex; align-items:center; gap:12px; min-width:0; padding:10px 10px 10px 14px; border:1px solid var(--border); background:var(--card); }

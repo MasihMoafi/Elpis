@@ -303,19 +303,19 @@ export function useSidebarThreads({
       )
     : ordinaryThreads.filter(thread => rootIds.has(thread.id));
   // A search shows one ranked list: a pinned hit takes its rank among the others.
-  const pinnedChats = searchTerm ? [] : listedRoots.filter(t => pins.includes(t.id)),
+  const pinnedChats = searchTerm || !preferences.sidebarPinned ? [] : listedRoots.filter(t => pins.includes(t.id)),
     unpinnedChats = searchTerm ? listedRoots : listedRoots.filter(t => !pins.includes(t.id));
   const grouped =
     !searchTerm && chatGroups.groupBy === "custom" ? groupSections(unpinnedChats.filter(ownChat), chatGroups) : null;
   const ungroupedChats = grouped
     ? [...grouped.ungrouped, ...unpinnedChats.filter(thread => !ownChat(thread))]
     : unpinnedChats;
-  const loveChats = searchTerm ? [] : ungroupedChats.filter(thread => originOf(thread) === "Love Spot");
+  const loveChats = searchTerm || !preferences.sidebarLove ? [] : ungroupedChats.filter(thread => originOf(thread) === "Love Spot");
   const workflowChats =
     searchTerm || hiddenPages.includes("canvas") || !preferences.sidebarWorkflows
       ? []
       : ungroupedChats.filter(thread => originOf(thread) === "Workflows");
-  const recentChats = searchTerm ? ungroupedChats : ungroupedChats.filter(thread => !originOf(thread));
+  const recentChats = searchTerm ? ungroupedChats : preferences.sidebarRecents ? ungroupedChats.filter(thread => !originOf(thread)) : [];
   const ordered = [
     ...(collapsedSections.pinned && !searchTerm ? [] : pinnedChats),
     ...(collapsedSections.groups
@@ -333,7 +333,7 @@ export function useSidebarThreads({
     ...ordinaryThreads.filter(
       thread =>
         !isAgent(thread) &&
-        projectChats[thread.id] &&
+        !searchTerm && preferences.sidebarProjects && projectChats[thread.id] &&
         !collapsedProjects[projectChats[thread.id]!] &&
         !collapsedSections.projects &&
         !pins.includes(thread.id),

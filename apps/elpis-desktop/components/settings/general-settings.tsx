@@ -233,28 +233,29 @@ export function GeneralSettings() {
         <Speed />
       </SettingsGroup>
       <SettingsGroup title="Sidebar">
-        {/* One row for the sidebar's optional sections (10 Nov, Masih). Hiding a section keeps its chats and runs. */}
         <SettingRow
           title="Sidebar sections"
-          description="Workflows lists each workflow's chats; Agent runs lists background agents. Hidden sections keep their history."
+          description="Choose which sections appear. You can still search hidden chats."
         >
-          <div className="flex items-center gap-4">
-            <label className="flex items-center gap-2 text-sm">
-              Workflows
-              <Switch
-                aria-label="Show workflows in the sidebar"
-                checked={preferences.sidebarWorkflows}
-                onCheckedChange={sidebarWorkflows => save({ sidebarWorkflows })}
-              />
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              Agent runs
-              <Switch
-                aria-label="Show Agent runs in sidebar"
-                checked={preferences.showAgentRuns}
-                onCheckedChange={showAgentRuns => save({ showAgentRuns })}
-              />
-            </label>
+          <div className="grid gap-2 py-1">
+            {([
+              ["sidebarPinned", "Pinned"],
+              ["sidebarProjects", "Projects"],
+              ["sidebarBrowser", "Browser"],
+              ["sidebarLove", "Love Spot"],
+              ["sidebarWorkflows", "Workflows", "Show workflows in the sidebar"],
+              ["sidebarRecents", "Recents"],
+              ["showAgentRuns", "Agent runs", "Show Agent runs in sidebar"],
+            ] as const).map(([key, title, label]) => (
+              <label key={key} className="flex items-center justify-between gap-4 text-sm">
+                {title}
+                <Switch
+                  aria-label={label ?? `Show ${title} in the sidebar`}
+                  checked={preferences[key]}
+                  onCheckedChange={value => save({ [key]: value })}
+                />
+              </label>
+            ))}
           </div>
         </SettingRow>
       </SettingsGroup>

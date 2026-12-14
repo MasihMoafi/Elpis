@@ -4,6 +4,40 @@ const assert = require('node:assert/strict');
 const { fixture, CWD } = require('./parity-fixture.cts');
 const { chooseTheme, leaveSettings, openSettings } = require('./controls.cts');
 
+test('sidebar visibility survives reload and leaves project membership, pins and search intact', async () => {
+  const f = await fixture({ storage: {
+    'elpis-projects-v1': JSON.stringify({ projects: [{ id: 'notes', name: 'Notes', cwd: CWD }], selectedId: null }),
+    'elpis-project-chats-v1': JSON.stringify({ 'chat-a': 'notes' }),
+    'elpis-pinned-chats-v1': JSON.stringify(['chat-b']),
+  } });
+  try {
+    const { page } = f;
+    const section = (name: string) => page.locator(`aside.sidebar section[aria-label="${name}"]`);
+    const toggle = (name: string) => page.getByRole('switch', { name: `Show ${name} in the sidebar`, exact: true }).click();
+    await section('Projects').waitFor();
+    await openSettings(page, 'General');
+    await toggle('Projects');
+    await toggle('Pinned');
+    await leaveSettings(page);
+    await page.reload();
+    await section('Recents').waitFor();
+    assert.equal(await section('Pinned').count(), 0);
+    assert.equal(await section('Projects').count(), 0);
+    assert.equal(await section('Recents').locator('[data-thread-id="chat-a"]').count(), 0);
+    const search = page.getByRole('textbox', { name: 'Search conversations' });
+    await search.fill('parser');
+    await section('Results').locator('[data-thread-id="chat-a"]').waitFor();
+    await search.fill('');
+    await openSettings(page, 'General');
+    await toggle('Projects');
+    await toggle('Pinned');
+    await leaveSettings(page);
+    await section('Projects').getByText('Notes', { exact: true }).waitFor();
+    await section('Pinned').locator('[data-thread-id="chat-b"]').waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 async function settledSidebar(page: import('playwright-core').Page) {
   await page.waitForFunction(() => {
     const element = document.querySelector<HTMLElement>('.thread-list');

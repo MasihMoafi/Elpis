@@ -136,7 +136,7 @@ export function SidebarChatList({
           {(searchTerm || !collapsedSections.pinned) && pinnedChats.map(chatRows)}
         </section>
       )}
-      {!searchTerm && (
+      {!searchTerm && preferences.sidebarProjects && (
         <SidebarProjects
           projectState={projectState}
           collapsedSections={collapsedSections}
@@ -157,7 +157,7 @@ export function SidebarChatList({
           chatRows={chatRows}
         />
       )}
-      {!searchTerm && browserPins.pins.length > 0 && (
+      {!searchTerm && preferences.sidebarBrowser && browserPins.pins.length > 0 && (
         <section aria-label="Pinned browser pages">
           <div className="section-label-row">{foldable("browser", "Browser", browserPins.pins.length)}</div>
           {!collapsedSections.browser &&

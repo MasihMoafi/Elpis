@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { Dialog } from "@base-ui/react/dialog";
 import { Box, Reply } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -136,21 +136,23 @@ export function ReplyableImage({
           </span>
         )}
       </Button>
-      {viewing && createPortal(
-        <dialog
-          ref={node => { if (node && !node.open) node.showModal(); }}
-          className="image-view"
-          aria-label={name}
-          onClose={() => setViewing(false)}
-          onClick={event => {
-            event.preventDefault();
-            event.stopPropagation();
-            event.currentTarget.close();
-          }}
-        >
-          <img src={src} alt={name} />
-        </dialog>,
-        document.body,
+      {viewing && (
+        <Dialog.Root open onOpenChange={setViewing}>
+          <Dialog.Portal>
+            <Dialog.Backdrop className="image-backdrop fixed inset-0 z-50" />
+            <Dialog.Popup
+              className="image-view fixed top-1/2 left-1/2 z-50 -translate-x-1/2 -translate-y-1/2 outline-none"
+              onClick={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                setViewing(false);
+              }}
+            >
+              <Dialog.Title className="sr-only">{name}</Dialog.Title>
+              <img src={src} alt={name} />
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
       )}
     </>
   );

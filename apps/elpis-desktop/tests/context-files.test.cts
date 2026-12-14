@@ -5,7 +5,10 @@ const fs: typeof import('node:fs/promises') = require('node:fs/promises');
 type ContextFile = { name: string; path: string; group: string; estimatedTokens: number; included: boolean; reason: string; selectable: boolean };
 type ContextUpdate = { path: string; included: boolean };
 type ContextRoutes = Record<string, (body?: ContextUpdate) => unknown> & { '/api/threads/chat-a/context'(): unknown };
-type Fixture = { page: Page; errors: string[]; posts: { path: string; body: unknown }[]; open(id: string): Promise<void>; close(): Promise<void>; emit(name: string, value: object): void };
+type Fixture = {
+  page: Page; errors: string[]; posts: { path: string; body: unknown }[];
+  open(id: string): Promise<void>; close(): Promise<void>; emit(name: string, value: object): void;
+};
 const { fixture }: { fixture(options?: { staticDir?: string | undefined; width?: number; height?: number; colorScheme?: 'light' | 'dark'; routes?: ContextRoutes }): Promise<Fixture> } = require('./parity-fixture.cts');
 const { files, contextRoutes }: { files(): [ContextFile, ContextFile, ContextFile, ...ContextFile[]]; contextRoutes(): ContextRoutes } = require('./context-files-fixture.cts');
 const { assertUiFit }: { assertUiFit(container: Locator, label: string): Promise<void> } = require('./ui-fit.cts');

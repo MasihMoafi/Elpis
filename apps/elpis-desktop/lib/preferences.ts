@@ -20,6 +20,11 @@ export type Preferences = {
   followUp: "steer" | "queue";
   showContextUsage: boolean;
   showAgentRuns: boolean;
+  sidebarProjects: boolean;
+  sidebarPinned: boolean;
+  sidebarRecents: boolean;
+  sidebarBrowser: boolean;
+  sidebarLove: boolean;
   /** The Workflows section of the chat sidebar (28 Oct, Masih: the workflows in the chat sidebar "should be able to hide"). */
   sidebarWorkflows: boolean;
   confirmClose: boolean;
@@ -80,6 +85,11 @@ export const DEFAULT_PREFERENCES: Preferences = {
   followUp: "steer",
   showContextUsage: true,
   showAgentRuns: false,
+  sidebarProjects: true,
+  sidebarPinned: true,
+  sidebarRecents: true,
+  sidebarBrowser: true,
+  sidebarLove: true,
   sidebarWorkflows: true,
   confirmClose: false,
   closeToTray: false,

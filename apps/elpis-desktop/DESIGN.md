@@ -98,7 +98,6 @@ What `ui-check.known.json` still allows, one row per key (rule, then file or pag
 | R5 | `components/edit-rows.tsx` | The Changes row with its counts; Button's centring and clip would change it |
 | R5 | `components/elpis-features.tsx` | The feature chips under the composer (dot and label); Button adds height and weight |
 | R5 | `components/experiment-lab.tsx` | Saved-experiment rows with two lines; Button is one centred line |
-| R5 | `components/file-cards.tsx` | A native dialog for a full-size image; the app has no shared dialog other than the alert dialog |
 | R5 | `components/file-editor.tsx` | The editor's find field and code area keep the editor's mono look; Input and Textarea add the bevel and border |
 | R5 | `components/file-ref.tsx` | An inline file link inside message text; Button would break the line |
 | R5 | `components/file-tree.tsx` | The tree's filter field in the panel's own style; Input adds the bevel and height |

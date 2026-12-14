@@ -15,7 +15,6 @@
   "R5|components/edit-rows.tsx|hand-written control; use the shadcn/ui component from components/ui": 1,
   "R5|components/elpis-features.tsx|hand-written control; use the shadcn/ui component from components/ui": 1,
   "R5|components/experiment-lab.tsx|hand-written control; use the shadcn/ui component from components/ui": 1,
-  "R5|components/file-cards.tsx|hand-written control; use the shadcn/ui component from components/ui": 1,
   "R5|components/file-editor.tsx|hand-written control; use the shadcn/ui component from components/ui": 2,
   "R5|components/file-ref.tsx|hand-written control; use the shadcn/ui component from components/ui": 1,
   "R5|components/file-tree.tsx|hand-written control; use the shadcn/ui component from components/ui": 1,
