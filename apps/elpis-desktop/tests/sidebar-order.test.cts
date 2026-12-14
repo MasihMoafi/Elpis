@@ -40,7 +40,7 @@ test('new chats share a list refresh and retry when status changes precede stora
       f.emit('message', { method: 'thread/status/changed', params: { threadId, status: { type: 'idle' } } });
     tracking = true;
     for (const id of ['late-a', 'late-b', 'late-a', 'late-b']) announce(id);
-    await eventually(() => assert.ok(lists > 0));
+    await eventually(async () => assert.ok(lists > 0));
     assert.equal(lists, 1);
     chats.push(chat('late-a', 20), chat('late-b', 30));
     await row(f.page, 'late-a').waitFor();

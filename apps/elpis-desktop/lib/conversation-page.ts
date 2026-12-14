@@ -18,13 +18,13 @@ export function discoverConversations(listed: (id: string) => boolean, refresh: 
     }
     const current = timer;
     await refresh().catch(() => {});
-    if (current === timer) timer = setTimeout(check, 1000);
+    if (current === timer) timer = setTimeout(() => void check(), 1000);
   };
   return {
     track(id: string) {
       if (listed(id) || missing.has(id)) return;
       missing.set(id, 5);
-      timer ??= setTimeout(check, 50);
+      timer ??= setTimeout(() => void check(), 50);
     },
     cancel() {
       clearTimeout(timer);
