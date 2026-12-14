@@ -172,6 +172,8 @@ async function internal_keepVersion(this: DesktopClient, clientState: ClientStat
     await internal_rpc(this, clientState, "thread/archive", { threadId: copy });
     internal_forgetSubscription.call(this, clientState, copy);
   } catch (error) {
+    if (error instanceof Error && /already has an active writer/i.test(error.message))
+      throw new BridgeError("Another session is using the backup. Your edit is still here. Try again after it finishes.", 409);
     await internal_rpc(this, clientState, "thread/delete", { threadId: copy }).catch(() => {});
     throw new BridgeError(
       `Could not keep the earlier version of this chat. Nothing was replaced. ${(error as Error).message ?? ""}`.trim(),

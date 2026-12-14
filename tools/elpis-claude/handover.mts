@@ -12,8 +12,8 @@ import { wireEnvelope,wireObject } from "./bridge-wire.mts";
 type Id = string | number;
 type HandoverMessage = { id?: Id; method?: string; params?: { threadId?: string; [key: string]: unknown } | null; error?: { code?: number; message?: string } | null; result?: { thread?: { id?: string } | null; [key: string]: unknown } | null; [key: string]: unknown };
 type ClientSocket = WebSocket & { pending: Set<Id>; sendWire: (line: string) => void };
-type Drain = { pid: number; token: string; sock: string; threads: Set<string> };
-type Route = { id: Id; threadId: string; subscribe?: boolean; legacyRead?: boolean };
+type Drain = { pid: number; token: string; sock: string; threads: Set<string>; forks: Set<string> };
+type Route = { id: Id; threadId: string; subscribe?: boolean; legacyRead?: boolean; forkOwner?: Set<string> };
 
 export function handoverMessage(value: unknown): value is HandoverMessage {
   return wireEnvelope(value)
@@ -60,7 +60,11 @@ export function currentDrain() {
       const value: unknown = JSON.parse(fs.readFileSync(drainFile(), "utf8"));
       if (!wireObject(value) || typeof value.pid !== "number" || typeof value.token !== "string" || typeof value.sock !== "string"
         || (value.threads !== undefined && (!Array.isArray(value.threads) || !value.threads.every(thread => typeof thread === "string")))) throw new Error("Invalid drain state");
-      drain = value.pid !== process.pid ? { pid: value.pid, token: value.token, sock: value.sock, threads: new Set(value.threads ?? []) } : null;
+      // Earlier bridges write only the chats loaded at handover. Keep later forks
+      // across updates to that list, but never carry them into a different handover.
+      const forks = drain?.pid === value.pid && drain.token === value.token && drain.sock === value.sock
+        ? drain.forks : new Set<string>();
+      drain = value.pid !== process.pid ? { pid: value.pid, token: value.token, sock: value.sock, threads: new Set(value.threads ?? []), forks } : null;
     } catch { drain = null; }
   }
   if (drain && startToken(drain.pid) !== drain.token) drain = null;
@@ -101,6 +105,10 @@ export function drainProxy(ws: ClientSocket, log: (message: string) => void = ()
           send({ id, method: "thread/read", params: { threadId: route.threadId, includeTurns: false } });
           return;
         }
+        // Editing keeps an archived fork before replacing a turn. Its writer is
+        // the engine that returned the fork, including for the next desktop connection.
+        const copy = msg.result?.thread?.id;
+        if (route.forkOwner && !msg.error && copy && copy !== route.threadId) route.forkOwner.add(copy);
         const result = route.legacyRead && msg.result?.thread?.id === route.threadId
           ? { ...msg.result, followingLive: false } : msg.result;
         ws.sendWire(JSON.stringify({ ...msg, ...(result === undefined ? {} : { result }), id: route.id }));
@@ -126,11 +134,13 @@ export function drainProxy(ws: ClientSocket, log: (message: string) => void = ()
       const threadId = msg?.params?.threadId;
       if (!msg?.method || typeof threadId !== "string") return false;
       const old = currentDrain();
-      if (!old?.threads.has(threadId) && !(shadow && touched.has(threadId))) return false;
+      if (!old?.threads.has(threadId) && !old?.forks.has(threadId) && !(shadow && touched.has(threadId))) return false;
       touched.add(threadId);
       if (!shadow) open((old as Drain).sock);
       if (msg.id === undefined) { send(msg); return true; }
-      const id = `drain-${++seq}`; waiting.set(id, { id: msg.id, threadId, subscribe: msg.method === "thread/subscribe" });
+      const id = `drain-${++seq}`;
+      waiting.set(id, { id: msg.id, threadId, subscribe: msg.method === "thread/subscribe",
+        ...(msg.method === "thread/fork" && old ? { forkOwner: old.forks } : {}) });
       send({ ...msg, id });
       return true;
     },

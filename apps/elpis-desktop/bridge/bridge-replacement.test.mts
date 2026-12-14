@@ -23,6 +23,28 @@ test("editing while working interrupts before replacing the selected turn", asyn
   }
 });
 
+test("a conflicting backup writer prevents replacement without deleting either history", async () => {
+  for (const blocked of ["thread/name/set", "thread/archive"]) {
+    const { client, socket, threads } = fixture();
+    const send = socket.send;
+    socket.send = raw => {
+      const request = JSON.parse(raw) as { id: number; method: string; params?: { threadId?: string } };
+      if (request.method !== blocked || request.params?.threadId !== FORK) return send(raw);
+      queueMicrotask(() => socket.emit("message", JSON.stringify({
+        id: request.id, error: { code: -32600, message: `thread ${FORK} already has an active writer` },
+      })));
+    };
+    try {
+      await client.initialize();
+      await assert.rejects(client.revert(ROOT, { beforeTurnId: "turn-1", text: "Edited" }), {
+        status: 409, message: /Your edit is still here/,
+      });
+      assert.ok(threads.has(ROOT) && threads.has(FORK));
+      assert.equal(socket.sent.some(row => ["thread/delete", "thread/revert", "turn/start"].includes(row.method ?? "")), false);
+    } finally { client.close(); }
+  }
+});
+
 test("a failed interrupt leaves the original conversation untouched", async () => {
   const { client, socket, threads } = fixture();
   const send = socket.send;

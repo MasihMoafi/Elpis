@@ -32,6 +32,12 @@ test("old-drain subscription falls back to one read, while other results stay ex
     seen.push(request);
     if (request.method === "initialize") return socket.send(JSON.stringify({ id: request.id, result: {} }));
     const id = request.params?.threadId;
+    if (request.method === "thread/fork") {
+      if (id === "broken") return socket.send(JSON.stringify({ id: request.id, error: { code: -32603, message: "no copy" } }));
+      return socket.send(JSON.stringify({ id: request.id, result: { thread: { id: `copy-${id}` } } }));
+    }
+    if (request.method === "thread/name/set" || request.method === "thread/archive" || request.method === "thread/revert")
+      return socket.send(JSON.stringify({ id: request.id, result: {} }));
     if (request.method === "thread/subscribe") {
       if (id === "legacy" || id === "read-fails") return socket.send(JSON.stringify({ id: request.id, error: { code: -32600, message: "Invalid request: unknown variant `thread/subscribe`, expected another method" } }));
       if (id === "broken") return socket.send(JSON.stringify({ id: request.id, error: { code: -32603, message: "engine failed" } }));
@@ -80,6 +86,31 @@ test("old-drain subscription falls back to one read, while other results stay ex
   assert.deepEqual(seen.filter(request => request.method === "thread/read").map(request => request.params?.threadId).sort(), ["legacy", "read-fails"]);
   assert.equal(seen.some(request => request.method.startsWith("smartPrune/log/")), false);
   assert.equal(seen.some(request => ["thread/resume", "thread/settings/update", "turn/start"].includes(request.method)), false);
+  await t.test("the backup for either edit stays with its writer across connections and changes to the drain list", async () => {
+    const other = drainProxy({ ...viewer, close: () => {} });
+    try {
+      for (const [index, original] of ["legacy", "modern"].entries()) {
+        const id = 200 + index * 10, copy = `copy-${original}`;
+        assert.equal(proxy.take({ id, method: "thread/fork", params: { threadId: original } }), true);
+        await until(() => received.some(r => r.id === id), "backup is returned");
+        assert.equal(response(id).result?.thread.id, copy);
+        assert.equal(proxy.take({ id: id + 1, method: "thread/name/set", params: { threadId: copy } }), true);
+        await until(() => received.some(r => r.id === id + 1), "backup is named by its writer");
+        fs.writeFileSync(path.join(root, "drain.json"), JSON.stringify({ pid: process.ppid, token, sock: drainSocket, threads: [...threads, `held-${index}`] }));
+        await new Promise(resolve => setTimeout(resolve, 270));
+        assert.equal(other.take({ id: id + 2, method: "thread/archive", params: { threadId: copy } }), true);
+        await until(() => received.some(r => r.id === id + 2), "another connection can archive the backup");
+        assert.equal(proxy.take({ id: id + 3, method: "thread/revert", params: { threadId: original } }), true);
+        await until(() => received.some(r => r.id === id + 3), "revert reaches the original writer");
+        assert.deepEqual(seen.filter(r => r.params?.threadId === copy).map(r => r.method), ["thread/name/set", "thread/archive"]);
+      }
+      assert.equal(proxy.take({ id: 220, method: "thread/fork", params: { threadId: "broken" } }), true);
+      await until(() => received.some(r => r.id === 220), "the failed fork is reported");
+      assert.equal(response(220).error?.message, "no copy");
+      assert.equal(other.take({ id: 221, method: "thread/archive", params: { threadId: "copy-broken" } }), false);
+      assert.equal(other.take({ id: 222, method: "thread/archive", params: { threadId: "unrelated" } }), false);
+    } finally { other.close(); }
+  });
   for (const socket of upstream.clients) socket.send(JSON.stringify({ method: "bridge/released", params: { threadId: "legacy" } }));
   await until(() => closed.length === 1, "the viewer reconnects when the old child finishes");
   assert.equal(closed[0]?.[0], 1012);
