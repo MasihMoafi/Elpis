@@ -1062,7 +1062,10 @@ mod tests {
         let page = load_page(root.path(), None, 10).unwrap();
         assert!(page.data.is_empty());
         let record = read_scoped(root.path(), "a", "chat-a").unwrap();
-        assert_eq!(PruneLogSummary::from(&record).estimated_saved_tokens, Some(0));
+        assert_eq!(
+            PruneLogSummary::from(&record).estimated_saved_tokens,
+            Some(0)
+        );
         assert!(record.items.iter().all(|item| item.compact.is_none()));
     }
 

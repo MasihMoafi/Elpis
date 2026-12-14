@@ -35,8 +35,8 @@ test("other failures to read a chat are still reported", async () => {
   }
 });
 
-test("dictation reads the ChatGPT sign-in, the Elpis home and the Gemini key privately, and only trusts Google for the key", async () => {
-  const { client, configRead } = fixture();
+test("dictation reads the local sign-in even without workspace discovery and only trusts Google for the Gemini key", async () => {
+  const { client, configRead } = fixture({ accountRoutingUnavailable: true });
   await client.initialize();
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-dictation-"));
   const variable = process.env.GEMINI_API_KEY;

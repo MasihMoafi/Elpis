@@ -105,6 +105,7 @@ export class ClientState {
     this.appHome = options.appHome;
   }
   pending = new Map<string | number, PendingRpc>();
+  localAccount: Promise<RpcResponse<"account/read">> | null = null;
   owned = new Set<unknown>();
   known = new Set<unknown>();
   models = new Set<unknown>();

@@ -223,10 +223,16 @@ test("providers keep the local ChatGPT sign-in when workspace routing is unavail
 });
 
 test("providers still report signed out when no local account exists and workspace routing is unavailable", async () => {
-  const { client } = fixture({ accountRoutingUnavailable: true, account: null });
+  const { client, socket } = fixture({ accountRoutingUnavailable: true, account: null });
   await client.initialize();
-  const providers = await client.providers();
+  const [providers, voice, dictation] = await Promise.all([client.providers(), client.voiceStatus(), client.transcriptionEnvironment()]);
   assert.deepEqual(providers.openai.auth, { state: "signedOut" });
+  assert.equal(voice.available, false);
+  assert.equal(dictation.chatgpt, false);
+  const reads = () => socket.sent.filter(message => message.method === "account/read").length;
+  assert.equal(reads(), 1);
+  await client.voiceStatus();
+  assert.equal(reads(), 2, "a subsequent sign-in change must be visible");
   client.close();
 });
 

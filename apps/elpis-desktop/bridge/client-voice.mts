@@ -6,7 +6,7 @@ import path from "node:path";
 import { savedProviderKey } from "./provider-keys.mts";
 import { internal_attach } from "./client-thread-list.mts";
 import { internal_modelList } from "./client-models.mts";
-import { internal_rpc } from "./client-rpc.mts";
+import { internal_rpc, localAccount } from "./client-rpc.mts";
 import type { DesktopClient } from "./client.mts";
 import type { ClientState } from "./client-state.mts";
 
@@ -18,7 +18,7 @@ export async function impl_voiceStatus(
   clientState: ClientState,
   { strict = false }: { strict?: unknown } = {},
 ) {
-  const account = await internal_rpc(this, clientState, "account/read", { refreshToken: false });
+  const account = await localAccount(this, clientState);
   if (account?.account?.type !== "chatgpt") return { available: false as const };
   const [{ voices }, read] = await Promise.all([
     internal_rpc(this, clientState, "thread/realtime/listVoices", {}),
@@ -267,7 +267,7 @@ export async function impl_transcriptionDefinition(this: DesktopClient, clientSt
 export async function impl_transcriptionEnvironment(this: DesktopClient, clientState: ClientState) {
   const [read, account] = await Promise.all([
     internal_rpc(this, clientState, "config/read", { includeLayers: true }),
-    internal_rpc(this, clientState, "account/read", { refreshToken: false }).catch(() => null),
+    localAccount(this, clientState).catch(() => null),
   ]);
   const home = configHome(read),
     gemini = providerDefinition(read, "google-gemini");

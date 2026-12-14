@@ -119,7 +119,9 @@ test('Smart Prune empty, failed and recovered reads stay distinct; late detail c
   const f = await parityFixture({ routes: {
     '/api/smart-prune': () => fail ? { __http: 503, error: 'History temporarily unavailable' } : { data: empty ? [unknown] : [a, b], nextCursor: null, unreadable: 0 },
     '/api/smart-prune/chat-a/a': async () => { await delayed; return { record: { ...a, note: 'STALE RECORD', items: [] } }; },
-    '/api/smart-prune/chat-b/b': () => ({ record: { ...b, estimatedSourceTokens: null, estimatedAdmittedTokens: null, estimatedSavedTokens: null, note: 'CURRENT RECORD', items: [{ callId: 'unknown', description: 'Missing admission',
+    '/api/smart-prune/chat-b/b': () => ({ record: { ...b,
+      estimatedSourceTokens: null, estimatedAdmittedTokens: null, estimatedSavedTokens: null,
+      note: 'CURRENT RECORD', items: [{ callId: 'unknown', description: 'Missing admission',
       estimatedSourceTokens: 100, estimatedAdmittedTokens: 100, decision: 'Evidence missing', kept: null,
       original: 'Original still readable', compact: null, diff: null }] } }),
   } });

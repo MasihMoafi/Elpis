@@ -11,6 +11,15 @@ export function internal_browserOptions(this: unknown, clientState: Pick<ClientS
     : {};
   return Object.keys(config).length ? { config } : {};
 }
+/** Startup needs sign-in state, not remote workspace discovery. Share only concurrent reads. */
+export function localAccount(client: { readonly timeoutMs: number }, state: ClientState) {
+  if (state.localAccount) return state.localAccount;
+  const pending = internal_rpc(client, state, "account/read", { refreshToken: false, skipWorkspaceRouting: true })
+    .finally(() => { state.localAccount = null; });
+  state.localAccount = pending;
+  return pending;
+}
+
 export function internal_rpc<M extends string>(
   client: { readonly timeoutMs: number },
   clientState: Pick<ClientState, "closed" | "pending" | "socket">,

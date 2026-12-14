@@ -9,7 +9,7 @@ import { saveProviderKey, savedProviderKey, savedProviderKeyIds } from "./provid
 
 import { internal_effort } from "./client-rewind.mts";
 import { internal_modelList } from "./client-models.mts";
-import { internal_rpc, internal_readConfigAndPolicy } from "./client-rpc.mts";
+import { internal_rpc, internal_readConfigAndPolicy, localAccount } from "./client-rpc.mts";
 import type { DesktopClient } from "./client.mts";
 import type { ClientState } from "./client-state.mts";
 
@@ -194,7 +194,7 @@ export async function impl_savePruner(this: DesktopClient, clientState: ClientSt
 
 export async function impl_providers(this: DesktopClient, clientState: ClientState) {
   const [account, limits, read, models] = await Promise.all([
-    internal_rpc(this, clientState, "account/read", { refreshToken: false, skipWorkspaceRouting: true }).catch(error => ({ error: error.message })),
+    localAccount(this, clientState).catch(error => ({ error: error.message })),
     internal_rpc(this, clientState, "account/rateLimits/read", {}).catch(error => ({ error: error.message })),
     internal_rpc(this, clientState, "config/read", { includeLayers: true }),
     internal_modelList.call(this, clientState, { limit: 100, includeHidden: false }).catch(() => null),
