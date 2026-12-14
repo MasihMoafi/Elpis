@@ -26,6 +26,7 @@ use codex_models_manager::bundled_models_response;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
+use codex_protocol::openai_models::ReasoningEffortPreset;
 use core_test_support::responses;
 use core_test_support::skip_if_wine_exec;
 use pretty_assertions::assert_eq;
@@ -45,6 +46,7 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 enum UpdateScenario {
     Future,
     Current,
+    Persistent,
     Rejected,
     FastOn,
     FastOff,
@@ -52,6 +54,7 @@ enum UpdateScenario {
 
 #[test_case(UpdateScenario::Future; "future-only A A B")]
 #[test_case(UpdateScenario::Current; "turn-only A B A")]
+#[test_case(UpdateScenario::Persistent; "persistent takes effect on the next step without switching models")]
 #[test_case(UpdateScenario::Rejected; "rejected turn update changes neither owner")]
 #[test_case(UpdateScenario::FastOn; "Fast on changes the next request without model switching")]
 #[test_case(UpdateScenario::FastOff; "Fast off changes the next request without model switching")]
@@ -101,7 +104,10 @@ async fn settings_updates_report_results_and_preserve_the_target_on_saved_thread
     .await;
     let codex_home = TempDir::new()?;
     let config = mock_config(codex_home.path(), &server.uri())?;
-    let config = if matches!(scenario, UpdateScenario::FastOn | UpdateScenario::FastOff) {
+    let config = if matches!(
+        scenario,
+        UpdateScenario::FastOn | UpdateScenario::FastOff | UpdateScenario::Persistent
+    ) {
         config
     } else {
         config.enable_feature(Feature::StepModelSwitching)
@@ -139,7 +145,7 @@ async fn settings_updates_report_results_and_preserve_the_target_on_saved_thread
     assert_eq!(params.thread_id, thread.id);
 
     let fast_only = matches!(scenario, UpdateScenario::FastOn | UpdateScenario::FastOff);
-    let patch = TurnSettingsUpdateParams {
+    let mut patch = TurnSettingsUpdateParams {
         thread_id: thread.id.clone(),
         turn_id: turn_id.clone(),
         model: (!fast_only).then(|| MODEL_B.to_string()),
@@ -152,6 +158,12 @@ async fn settings_updates_report_results_and_preserve_the_target_on_saved_thread
         })),
         ..Default::default()
     };
+    if matches!(scenario, UpdateScenario::Persistent) {
+        patch.model = None;
+        patch.effort = Some(ReasoningEffort::Persistent);
+        patch.summary = None;
+        patch.service_tier = None;
+    }
     match scenario {
         UpdateScenario::Future => {
             let id = app
@@ -173,7 +185,10 @@ async fn settings_updates_report_results_and_preserve_the_target_on_saved_thread
             .await??;
             assert_eq!(updated.thread_settings.model, MODEL_B);
         }
-        UpdateScenario::Current | UpdateScenario::FastOn | UpdateScenario::FastOff => {
+        UpdateScenario::Current
+        | UpdateScenario::Persistent
+        | UpdateScenario::FastOn
+        | UpdateScenario::FastOff => {
             let outcome: TurnSettingsUpdateResponse = app
                 .request(|request_id| ClientRequest::TurnSettingsUpdate {
                     request_id,
@@ -290,6 +305,24 @@ async fn settings_updates_report_results_and_preserve_the_target_on_saved_thread
             vec![initial.clone(), continued, initial]
         }
         UpdateScenario::Rejected => vec![initial.clone(), initial.clone(), initial],
+        UpdateScenario::Persistent => {
+            let calls = requests.requests();
+            assert_eq!(calls.len(), 3);
+            assert!(
+                !calls[0].body_json()["input"]
+                    .to_string()
+                    .contains("Persistent test instruction")
+            );
+            assert!(
+                calls[1].body_json()["input"]
+                    .to_string()
+                    .contains("Persistent test instruction")
+            );
+            let mut continued = initial.clone();
+            // The Responses wire name for Persistent is "disabled".
+            continued["reasoning"]["effort"] = json!("disabled");
+            vec![initial.clone(), continued, initial]
+        }
         UpdateScenario::FastOn => {
             let mut fast = initial.clone();
             fast["service_tier"] = json!("priority");
@@ -413,7 +446,8 @@ async fn disabled_turn_settings_update_reports_rejection_without_changing_future
 
     for patch in [
         json!({ "model": MODEL_B }),
-        json!({ "effort": "high" }),
+        json!({ "effort": "high", "summary": "detailed" }),
+        json!({ "effort": "high", "serviceTier": "priority" }),
         json!({ "summary": "detailed" }),
         json!({ "model": MODEL_B, "serviceTier": "priority" }),
         json!({ "serviceTier": "flex" }),
@@ -598,6 +632,17 @@ fn mock_config(codex_home: &Path, server_uri: &str) -> Result<MockResponsesConfi
         .map(|slug| {
             let mut model = model.clone();
             model.slug = slug.to_string();
+            model
+                .supported_reasoning_levels
+                .push(ReasoningEffortPreset {
+                    effort: ReasoningEffort::Persistent,
+                    description: "Persistent".to_string(),
+                });
+            model
+                .model_messages
+                .as_mut()
+                .expect("model messages")
+                .persistent_instructions = Some("Persistent test instruction".to_string());
             model
         })
         .collect();

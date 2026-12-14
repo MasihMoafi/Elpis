@@ -237,12 +237,15 @@ impl Session {
             || update.service_tier.is_some();
         let requires_model_switching = updates_model_settings
             || (update.approvals_reviewer.is_none() && update.environments.is_none());
-        // Fast/default routing changes preserve the admitted model and execution authority.
-        let fast_tier_only = update.model.is_none()
-            && update.effort.is_none()
+        // Changing only effort or speed preserves the admitted model and permissions.
+        // Combined changes still require model switching.
+        let same_model = update.model.is_none()
             && update.summary.is_none()
             && update.approvals_reviewer.is_none()
-            && update.environments.is_none()
+            && update.environments.is_none();
+        let effort_only = same_model && update.effort.is_some() && update.service_tier.is_none();
+        let fast_tier_only = same_model
+            && update.effort.is_none()
             && update.service_tier.as_ref().is_some_and(|tier| {
                 matches!(
                     tier.as_deref(),
@@ -255,6 +258,7 @@ impl Session {
             };
         }
         if requires_model_switching
+            && !effort_only
             && !fast_tier_only
             && !self.features.enabled(Feature::StepModelSwitching)
         {
