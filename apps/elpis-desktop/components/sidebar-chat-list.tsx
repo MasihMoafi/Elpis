@@ -130,6 +130,12 @@ export function SidebarChatList({
           {workflowCatalog.error}
         </p>
       )}
+      {pinnedChats.length > 0 && (
+        <section aria-label="Pinned">
+          <div className="section-label-row">{foldable("pinned", "Pinned", pinnedChats.length)}</div>
+          {(searchTerm || !collapsedSections.pinned) && pinnedChats.map(chatRows)}
+        </section>
+      )}
       {!searchTerm && (
         <SidebarProjects
           projectState={projectState}
@@ -180,12 +186,6 @@ export function SidebarChatList({
                 </Button>
               </div>
             ))}
-        </section>
-      )}
-      {pinnedChats.length > 0 && (
-        <section aria-label="Pinned">
-          <div className="section-label-row">{foldable("pinned", "Pinned", pinnedChats.length)}</div>
-          {(searchTerm || !collapsedSections.pinned) && pinnedChats.map(chatRows)}
         </section>
       )}
       {loveChats.length > 0 && (

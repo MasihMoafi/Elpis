@@ -129,10 +129,7 @@ html { font-size:var(--interface-size, 16px); }
 *::-webkit-scrollbar { width:var(--scrollbar-size); height:var(--scrollbar-size); }
 *::-webkit-scrollbar-track { background:transparent; }
 :root, .dark { --scroll-thumb:color-mix(in oklch, var(--foreground) 22%, transparent); }
-:is(svg[data-elpis-add], svg.lucide-plus) { stroke:var(--scroll-thumb); stroke-width:2.5; }
-@media (forced-colors:active), (prefers-contrast:more) {
-  :is(svg[data-elpis-add], svg.lucide-plus) { stroke:currentColor; }
-}
+:is(svg[data-elpis-add], svg.lucide-plus) { stroke:currentColor; stroke-width:2.5; }
 *::-webkit-scrollbar-thumb { border:2px solid transparent; border-radius:999px; background:var(--scroll-thumb); background-clip:content-box; }
 *::-webkit-scrollbar-button { display:none; width:0; height:0; }
 *::-webkit-scrollbar-corner { background:transparent; }

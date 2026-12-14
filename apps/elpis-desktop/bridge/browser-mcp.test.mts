@@ -257,8 +257,7 @@ test("existing chats exchange attributed mail through the desktop without starti
   const post = (body: object, id = a) => callBrowser(endpoint.path, "session_message", body, cap, id);
   const read = (id: string) => callBrowser(endpoint.path, "session_inbox", {}, endpoint.scope(id), id);
   const note = { to: b, text: "Which checkpoint is next?" };
-  await assert.rejects(post(note), /off/);
-  subagents = true;
+  await assert.rejects(post({ ...note, delivery: "request_reply" }), /off/);
   await assert.rejects(post(note, b), /own mailbox/);
   await assert.rejects(post({ ...note, from: b }), /fields/);
   await assert.rejects(post({ ...note, to: a }), /another chat/);
@@ -278,6 +277,7 @@ test("existing chats exchange attributed mail through the desktop without starti
   assert.deepEqual(wake, []);
   await assert.rejects(post({ ...note, delivery: "force" }), /delivery/);
   const request = async () => await post({ ...note, delivery: "request_reply" }) as { id: string; startedTurn: boolean | null; turnId?: string };
+  subagents = true;
   const sent = await request();
   assert.deepEqual(wake, [[b, a, sent.id]]);
   assert.equal(sent.turnId, "reply-turn");
@@ -287,5 +287,9 @@ test("existing chats exchange attributed mail through the desktop without starti
   assert.equal((await messagePage(home)).messages.length, 4, "a lost start receipt never duplicates the note");
   subagents = false;
   await assert.rejects(request(), /off/);
-  await assert.rejects(read(b), /off/);
+  const reply = await callBrowser(endpoint.path, "session_message", { to: a, text: "Review first.", delivery: "inbox" }, endpoint.scope(b), b);
+  assert.equal((reply as { startedTurn: boolean }).startedTurn, false);
+  assert.equal((await read(a) as { messages: { text: string }[] }).messages[0]?.text, "Review first.");
+  assert.equal((await messagePage(home)).messages.length, 5, "blocked requests leave no hidden note");
+  assert.equal(wake.length, 3, "the same connection stops starting replies as soon as the switch is off");
 });

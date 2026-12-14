@@ -279,8 +279,10 @@ export async function impl_rewind(this: DesktopClient, clientState: ClientState,
 export async function delegationContext(client: DesktopClient, state: ClientState, recipient: string, source?: "inbox") {
   const { config } = await internal_rpc(client, state, "config/read", { includeLayers: false });
   if (source === "inbox" && config?.features?.multi_agent === false) throw new BridgeError("Subagents are off.", 409);
-  const policy = config?.features?.multi_agent === false ? SUBAGENT_POLICY.disabled :
-    [SUBAGENT_POLICY.enabled, inboxNotice(state.profileHome, recipient)].filter(Boolean).join(" ");
+  const policy = [
+    config?.features?.multi_agent === false ? SUBAGENT_POLICY.disabled : SUBAGENT_POLICY.enabled,
+    inboxNotice(state.profileHome, recipient),
+  ].filter(Boolean).join(" ");
   return {
     "elpis.subagents": { kind: "application", value: `${policy}\nApplies to turn request ${randomUUID()}.` },
   };

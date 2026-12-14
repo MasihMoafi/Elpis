@@ -194,7 +194,6 @@ export function Dictation({
           variant={active ? "secondary" : "ghost"}
           disabled={active ? phase !== "recording" : disabled}
           aria-disabled={unavailable || undefined}
-          className={unavailable ? "opacity-50" : undefined}
           aria-label={phase === "recording" ? "Stop recording and transcribe" : "Dictate message"}
           title={active ? label : route?.available ? `Dictate with ${route.label}. ${purpose}` : reason}
           onClick={() =>

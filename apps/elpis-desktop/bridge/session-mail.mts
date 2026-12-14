@@ -47,7 +47,6 @@ export function inboxNotice(home: string, recipient: string) {
 export function sessionMail(client: Directory, home: string) {
   return async (owner: string, name: string, raw: unknown) => {
     const from = threadId(owner);
-    if (!(await client.contextSwitches()).subagents) throw Error("Subagents are off.");
     if (name === "session_inbox") {
       object(raw, []);
       if (!existsSync(file(home))) return { messages: [] };
@@ -68,7 +67,10 @@ export function sessionMail(client: Directory, home: string) {
     if (from === to) throw Error("Choose another chat.");
     const recipient = await client.readThreadMetadata(to);
     if (recipient.id !== to || recipient.archived) throw Error("Recipient unavailable.");
-    if (!(await client.contextSwitches()).subagents) throw Error("Subagents are off.");
+    // Only requesting a reply may start work. Reject it before storing anything so
+    // a caller can safely choose plain inbox delivery after a refused request.
+    if (delivery === "request_reply" && !(await client.contextSwitches()).subagents)
+      throw Error("Subagents are off. Send an inbox note without starting a reply.");
     const id = randomUUID();
     access(home, db => db.prepare("INSERT INTO mail VALUES(?,?,?,?,?,NULL)").run(id, from, to, Date.now(), message));
     const receipt = { id, from, to, status: "inbox" };

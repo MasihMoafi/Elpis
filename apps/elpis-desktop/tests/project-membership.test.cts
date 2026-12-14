@@ -23,6 +23,8 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     const thread = threads.find(item => item.id === url.pathname.split('/')[3]);
     if (url.pathname === '/api/events') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write('event: connection\ndata: {"connected":true}\n\n'); return; }
     if (url.pathname === '/api/health') return json({ connected: true });
+    if (url.pathname === '/api/voice') return json({ available: true });
+    if (url.pathname === '/api/tools/transcription') return json({ available: false, reason: 'Choose a transcriber.' });
     if (url.pathname === '/api/models') return json({ data: [{ id: 'luna', model: 'gpt-6-luna', displayName: 'Luna 6' }], nextCursor: null });
     if (url.pathname === '/api/threads') {
       if (req.method === 'POST') { const body = JSON.parse(raw) as { cwd?: string }; creates.push(body); const created = { ...alpha, id: `created-${creates.length}`, name: `Created ${creates.length}`, cwd: body.cwd ?? '/tmp/project-one' }; threads.push(created); return json({ thread: created }); }
@@ -59,11 +61,11 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
       const strokes = await page.locator('.project-add-mark svg, .task-tab-new svg, .composer-plus svg').evaluateAll((nodes: Element[]) =>
         nodes.map(node => {
           const style = getComputedStyle(node);
-          return [style.stroke, getComputedStyle(node, '::-webkit-scrollbar-thumb').backgroundColor, style.strokeWidth, style.opacity];
+          return [style.stroke, style.color, style.strokeWidth, style.opacity];
         }));
       assert.ok(strokes.length > await marks.count(), 'check add buttons beyond the sidebar too');
-      for (const [ink, thumb, width, opacity] of strokes) {
-        assert.equal(ink, thumb);
+      for (const [ink, control, width, opacity] of strokes) {
+        assert.equal(ink, control);
         assert.equal(width, '2.5px');
         assert.equal(opacity, '1');
       }
@@ -162,6 +164,17 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
 
     await row('alpha').locator('.thread-link').click();
     await page.getByRole('heading', { name: 'This conversation has no messages yet.', exact: true }).waitFor();
+    const mic = page.getByRole('button', { name: 'Dictate message', exact: true });
+    await page.getByRole('button', { name: 'Start voice chat', exact: true }).waitFor();
+    await page.locator('button[title="Choose a transcriber."]').waitFor();
+    assert.equal(await mic.getAttribute('aria-disabled'), 'true');
+    const inks = await page.locator('.composer-plus svg, .composer-actions .dictation-buttons svg').evaluateAll((icons: Element[]) =>
+      icons.map(icon => {
+        const style = getComputedStyle(icon);
+        return [style.stroke === 'none' ? style.fill : style.stroke, getComputedStyle(icon.closest('button')!).opacity];
+      }));
+    assert.equal(inks.length, 3);
+    assert.deepEqual(inks, Array(3).fill([inks[0]![0], '1']), 'add, voice and dictation share the same resting ink');
     const delayFolder = () => page.evaluate(() => {
       window.elpisDesktop!.resolveFolder = folder => new Promise((resolve, reject) => {
         Object.assign(window, { finishFolder: (ok: boolean) => ok ? resolve(folder) : reject(Error("Folder unavailable")) });

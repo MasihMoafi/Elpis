@@ -361,7 +361,7 @@ export function switchRows(state: Switches) {
       field: "subagents",
       label: "Subagents",
       on: state.subagents,
-      detail: state.subagents ? "May delegate to other agents" : "All work stays in this thread",
+      detail: state.subagents ? "May delegate to other agents" : "Existing chats can exchange notes. No helpers or automatic replies.",
       saving: "Saving… · applies next turn",
     },
     {

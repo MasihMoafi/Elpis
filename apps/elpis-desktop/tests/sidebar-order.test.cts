@@ -139,6 +139,10 @@ test('A102: Pinned stays separate; project and custom groups use the same priori
     try {
       await eventually(async () => assert.deepEqual(await ids(f.page.getByRole('group', { name: 'Work', exact: true })), ['wait', 'done', 'recent']));
       assert.deepEqual(await ids(section(f.page, 'Pinned')), ['pin']);
+      assert.equal(await section(f.page, 'Pinned').evaluate((pinned: HTMLElement) => {
+        const projects = pinned.parentElement?.querySelector('section[aria-label="Projects"]');
+        return !!projects && pinned.getBoundingClientRect().bottom <= projects.getBoundingClientRect().top;
+      }), true, 'pinned chats stay above the expanded project list');
       assert.deepEqual(await ids(section(f.page, 'Recents')), ['chat-a']);
       assert.deepEqual(f.errors, []);
     } finally { await f.close(); }
