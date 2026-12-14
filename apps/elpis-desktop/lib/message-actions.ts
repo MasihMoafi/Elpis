@@ -126,12 +126,13 @@ export function createMessageActions({
     const thread = selectedRef.current;
     if (!thread) return;
     const prompt = replacementOptions.get(turnId);
-    await switchRewind(
+    const restored = await switchRewind(
       { action: "restore", beforeTurnId: turnId, mode, ...(version ? { version } : {}) },
       mode === "code",
     );
-    if (mode !== "code" && prompt?.allowed && !textRef.current.trim()) editDraft(prompt.prompt);
-    if (mode !== "code") focusComposer();
+    if (!restored) return;
+    if (prompt?.allowed && !textRef.current.trim()) editDraft(prompt.prompt);
+    focusComposer();
   }
   // 3 Nov, Masih: "delete should be available too - to delete messages". The conversation goes back to before this
   // message (the engine can only cut a conversation at a point); files stay; Undo brings it back until the next send.
@@ -171,9 +172,13 @@ export function createMessageActions({
   ) {
     const thread = selectedRef.current;
     if (!thread) return;
-    const draft = textRef.current;
     rewindSwitch.current = thread.id;
     setRewindBusy(true);
+    const finish = () => {
+      rewindSwitch.current = null;
+      setRewindBusy(false);
+    };
+    let refreshing = false;
     try {
       const result = await api<{ thread?: Thread; undo?: "undo" | "redo" }>(
         `/threads/${encodeURIComponent(thread.id)}/rewind`,
@@ -181,12 +186,20 @@ export function createMessageActions({
       );
       if (filesOnly || selectedRef.current?.id !== thread.id) return;
       const next = result.thread ?? thread;
-      await replaceShownChat(thread, next);
-      if (draft.trim()) editDraft(draft);
+      // loadThread binds the destination and its draft synchronously. Release the dialog
+      // after confirmation, keeping sends and Undo locked through the live reconnect.
+      const draft = textRef.current;
+      const refresh = replaceShownChat(thread, next);
+      if (selectedRef.current?.id !== next.id) return await refresh;
+      if (draft.trim() && !textRef.current.trim()) editDraft(draft);
       setRewindActions(prev => ({ ...prev, [thread.id]: undefined, [next.id]: result.undo }));
+      refreshing = true;
+      void refresh.catch(error => {
+        setRuntimeNotices(prev => ({ ...prev, [next.id]: String(error) }));
+      }).finally(finish);
+      return true;
     } finally {
-      rewindSwitch.current = null;
-      setRewindBusy(false);
+      if (!refreshing) finish();
     }
   }
   function loadVersions(id: string, stale = () => false) {

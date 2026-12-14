@@ -123,6 +123,43 @@ test('Delete message removes the newest exchange (conversation only), leaves the
   } finally { await f?.close(); }
 });
 
+test('confirmed rewind accepts typing before resume completes, keeping send locked and the edited draft intact', async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let restored = false;
+  const f: Fixture = await fixture({ routes: {
+    '/api/threads/chat-a/rewind': (body: Body) => {
+      if (body.action === 'preview') return { available: false };
+      if (body.action === 'restore') {
+        restored = true;
+        f.turns.length = 2;
+        return { rewound: true, undo: 'undo' };
+      }
+      return {};
+    },
+    '/api/threads/chat-a/resume': async () => {
+      if (restored) await held;
+      return { thread: { id: 'chat-a', name: 'Fix the parser' }, activeTurnId: null };
+    },
+  } });
+  try {
+    await f.open('chat-a');
+    const dialog = await openRewind(f);
+    await dialog.getByRole('button', { name: 'Rewind', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await f.page.locator('textarea[aria-label="Message Elpis"]:focus').waitFor();
+    assert.equal(await f.composer.inputValue(), 'Add tests.');
+    await f.page.keyboard.press('End');
+    await f.page.keyboard.press('x');
+    assert.equal(await f.composer.inputValue(), 'Add tests.x');
+    assert.equal(await f.page.locator('button[aria-label="Send message"]:disabled').count(), 1);
+    release();
+    await f.page.locator('button[aria-label="Send message"]:enabled').waitFor();
+    assert.equal(await f.composer.inputValue(), 'Add tests.x');
+    assert.deepEqual(f.errors, []);
+  } finally { release(); await f.close(); }
+});
+
 test('Delete message is optimistic while its undoable conversation rewind is confirmed', async () => {
   let releaseRestore!: () => void; const held = new Promise<void>(resolve => { releaseRestore = resolve });
   const f: Fixture = await fixture({ routes: { '/api/threads/chat-a/rewind': async (body: Body) => {
