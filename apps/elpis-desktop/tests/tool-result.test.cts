@@ -19,7 +19,9 @@ test('expanded tools put findings and failures first and keep the original resul
     await f.open('chat-a');
     await page.locator('.worked-for > summary').click();
     await page.locator('.activity-group > summary').click();
-    for (const header of await page.locator('.step > summary').all()) {
+    const steps = page.locator('.step > summary');
+    await steps.nth(2).waitFor();
+    for (const header of await steps.all()) {
       if (!await header.evaluate(el => el.parentElement!.hasAttribute('open'))) await header.click();
     }
     const cards = page.locator('.step-card');
