@@ -16,7 +16,7 @@ summary.step-head:focus-visible { outline:2px solid var(--ring); outline-offset:
 .step-exit, .step-output { margin:0; padding:0 12px; white-space:pre-wrap; overflow-wrap:anywhere; font:var(--text-sm)/1.6 var(--mono); }
 .step-output { padding:10px 12px; max-height:320px; overflow:auto; color:var(--foreground); }
 .step-script + .step-output, .step-exit + .step-output { padding-top:0; }
-.step-exit:last-child { padding-bottom:10px; }
+.step-exit { padding-top:10px; }
 .step-exit, .step.failed .step-output { color:var(--destructive); }
 .step-input > summary { padding:8px 12px; cursor:pointer; font-size:var(--text-sm); color:var(--muted-foreground); }
 .step-input[open] > summary { border-bottom:1px solid var(--hairline); }
@@ -24,7 +24,7 @@ summary.step-head:focus-visible { outline:2px solid var(--ring); outline-offset:
 .step-note { margin:0; padding:10px 12px; font-size:var(--text-sm); color:var(--muted-foreground); overflow-wrap:anywhere; }
 .step-error { color:var(--destructive); }
 .step-results { display:grid; gap:6px; padding:10px 12px; font-size:var(--text-sm); }
-.step-results p { margin:0; }
+.step-results p { margin:0; overflow-wrap:anywhere; }
 .step-results a { color:var(--foreground); text-decoration:underline; text-underline-offset:2px; }
 .step-results span { color:var(--muted-foreground); }
 .step-agents { display:flex; flex-wrap:wrap; gap:8px; padding:10px 12px; }

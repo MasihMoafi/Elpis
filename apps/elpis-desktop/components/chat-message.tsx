@@ -22,13 +22,13 @@ import {
   attachmentLabel,
   fileAttachment,
   RecordedAttachment,
-  TextOutput,
   Activity,
   WorkflowNoticeStep,
   promptEvidence,
   CommandStep,
 } from "./chat-message-parts";
 export { CommandStep } from "./chat-message-parts";
+import { TextOutput, ToolResult } from "@/components/tool-result";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { SmartPruneLine } from "@/components/smart-prune";
 import { useRef } from "react";
@@ -392,23 +392,21 @@ export function ChatMessage({
         status={item.status}
         time={typeof item.durationMs === "number" ? item.durationMs : undefined}
       >
+        {text(error.message) && (
+          <p role="alert" className="step-note step-error">
+            <FilePathText text={text(error.message)} />
+          </p>
+        )}
+        {output || result.structuredContent != null ? (
+          <ToolResult value={output || result.structuredContent} />
+        ) : contents.length ? (
+          <p className="step-note">Non-text output is recorded for this tool.</p>
+        ) : null}
         {item.arguments !== undefined && (
           <Disclosure className="step-input">
             <DisclosureSummary>Input</DisclosureSummary>
             <TextOutput value={item.arguments} />
           </Disclosure>
-        )}
-        {output ? (
-          <TextOutput value={output} />
-        ) : result.structuredContent ? (
-          <TextOutput value={result.structuredContent} />
-        ) : contents.length ? (
-          <p className="step-note">Non-text output is recorded for this tool.</p>
-        ) : null}
-        {text(error.message) && (
-          <p role="alert" className="step-note step-error">
-            <FilePathText text={text(error.message)} />
-          </p>
         )}
       </Activity>
     );
@@ -454,16 +452,7 @@ export function ChatMessage({
   if (item.type === "functionCallOutput")
     return (
       <Activity label={text(item.name) || "Tool output"}>
-        <TextOutput
-          value={
-            typeof item.output === "string"
-              ? item.output
-              : list(item.output)
-                  .map(value => text(object(value).text))
-                  .filter(Boolean)
-                  .join("\n")
-          }
-        />
+        <ToolResult value={list(item.output).map(value => text(object(value).text)).filter(Boolean).join("\n") || item.output} />
       </Activity>
     );
   if (item.type === "plan")

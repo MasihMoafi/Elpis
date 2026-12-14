@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ReplyableImage } from "@/components/image-reply";
 import { FilePathText } from "@/components/file-ref";
 import { Step } from "@/components/step";
+import { TextOutput, ToolResult } from "@/components/tool-result";
 import { type Item } from "@/lib/api";
 import { inlineMediaUrl } from "@/lib/attachments";
 import { type WorkflowNotice } from "@/lib/workflow-notice";
@@ -134,17 +135,6 @@ export function RecordedAttachment({
   );
 }
 
-export function TextOutput({ value }: { value: unknown }) {
-  if (value === null || value === undefined || value === "") return null;
-  return (
-    <pre className="step-output">
-      <code>
-        <FilePathText text={typeof value === "string" ? value : JSON.stringify(value, null, 2)} />
-      </code>
-    </pre>
-  );
-}
-
 /** A tool's step: a sentence, its time (or what went wrong) at the right, and its details in the card that opens under it. */
 export function Activity({
   label,
@@ -224,7 +214,7 @@ export function promptEvidence(value: string) {
 
 export function CommandStep({ item, open = true }: { item: Item; open?: boolean }) {
   const failed = stepFailed(item),
-    output = text(item.aggregatedOutput).replace(/\n+$/, ""),
+    output = text(item.aggregatedOutput),
     duration = stepDuration(item.durationMs);
   const outcome = failed
     ? typeof item.exitCode === "number"
@@ -250,6 +240,8 @@ export function CommandStep({ item, open = true }: { item: Item; open?: boolean 
       }
       body={
         <>
+          {failed && typeof item.exitCode === "number" && <p className="step-exit">Exit code {item.exitCode}</p>}
+          {output && <ToolResult value={output} />}
           <pre className="step-script" title={text(item.cwd) || undefined}>
             <code>
               {shellTokens(unwrapShell(text(item.command))).map((token, index) =>
@@ -263,14 +255,6 @@ export function CommandStep({ item, open = true }: { item: Item; open?: boolean 
               )}
             </code>
           </pre>
-          {failed && typeof item.exitCode === "number" && <p className="step-exit">Exit code {item.exitCode}</p>}
-          {output && (
-            <pre className="step-output">
-              <code>
-                <FilePathText text={output} />
-              </code>
-            </pre>
-          )}
         </>
       }
     />
