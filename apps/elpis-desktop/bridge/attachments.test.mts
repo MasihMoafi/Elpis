@@ -128,6 +128,37 @@ test("owned recorded media preview validates exact thread/turn/item/input and re
   await fs.symlink(file, link);
   await assert.rejects(recordedMedia({ type: "localImage", path: link }));
 });
+test("a group of previews shares a recent page and older images keep their original range", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-media-test-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "page.png");
+  await fs.writeFile(file, PNG);
+  const { client, socket } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  const calls: string[] = [];
+  const send = socket.send;
+  socket.send = raw => {
+    const req = JSON.parse(raw) as { method: string; id: number; params: { turnId: string; cursor?: string; sortDirection: string } };
+    if (req.method !== "thread/items/list") return send(raw);
+    const { turnId, cursor, sortDirection } = req.params;
+    calls.push([turnId, sortDirection, cursor].join("/"));
+    const recent = sortDirection === "desc";
+    const data = (recent ? ["a", "b"] : cursor ? ["old"] : ["start"]).map(id => ({
+      turnId, item: { id, type: "imageView", path: file },
+    }));
+    const nextCursor = recent ? "descending" : cursor ? null : "older";
+    queueMicrotask(() => socket.emit("message", JSON.stringify({ id: req.id, result: { data, nextCursor } })));
+  };
+  const pictures = await Promise.all(["a", "b", "old"].map(id => client.media(ID, "turn", id, 0)));
+  assert.deepEqual(pictures.map(picture => picture.bytes), [PNG, PNG, PNG]);
+  assert.deepEqual(calls, ["turn/desc/", "turn/asc/", "turn/asc/older"]);
+  await Promise.all([client.media(ID, "turn", "b", 0), client.media(ID, "other", "a", 0)]);
+  assert.deepEqual(calls.slice(3), ["turn/desc/", "other/desc/"], "later requests and other turns are revalidated");
+  await fs.unlink(file);
+  await assert.rejects(client.media(ID, "turn", "b", 0), { status: 404 });
+});
+
 test("an image the agent viewed is served as its item's one picture, and only that", async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-media-test-"));
   const file = path.join(dir, "seen.png");

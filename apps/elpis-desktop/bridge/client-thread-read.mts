@@ -301,6 +301,21 @@ export async function internal_itemsPage(
   };
 }
 
+// Several thumbnails can appear together. Share only the pending native page
+// within this client and revision. Never retain a path or file after the read.
+async function mediaPage(client: DesktopClient, state: ClientState, id: unknown, turn: unknown,
+  order: "asc" | "desc", cursor?: string) {
+  const key = JSON.stringify([id, turn, state.turnRevisions.get(id), order, cursor]);
+  const pending = state.mediaPages.get(key);
+  if (pending) return pending;
+  const read = internal_itemsPage.call(client, state, {
+    threadId: id, turnId: turn, limit: 100, sortDirection: order, ...(cursor ? { cursor } : {}),
+  });
+  state.mediaPages.set(key, read);
+  try { return await read; }
+  finally { state.mediaPages.delete(key); }
+}
+
 export async function impl_media(
   this: DesktopClient,
   clientState: ClientState,
@@ -315,15 +330,11 @@ export async function impl_media(
   if (typeof inputIndex !== "number" || !Number.isInteger(inputIndex) || inputIndex < 0 || inputIndex > 100)
     throw new BridgeError("Invalid media index");
   const cursors = new Set();
-  let cursor: string | null | undefined;
-  for (let pageIndex = 0; pageIndex < 20; pageIndex++) {
-    const page = await internal_itemsPage.call(this, clientState, {
-      threadId: id,
-      turnId: turn,
-      limit: 100,
-      sortDirection: "asc",
-      ...(cursor ? { cursor } : {}),
-    });
+  let cursor: string | undefined;
+  // The transcript opens at the newest end. Check that page first, even
+  // for very long turns, then retain the original 20-page range from the start.
+  for (let pageIndex = 0; pageIndex <= 20; pageIndex++) {
+    const page = await mediaPage(this, clientState, id, turn, pageIndex === 0 ? "desc" : "asc", cursor);
     if (!Array.isArray(page?.data) || page.data.some((entry: { turnId?: unknown } | null) => entry?.turnId !== turn))
       throw new BridgeError("Could not verify recorded media", 502);
     const entry = page.data.find((entry: { item?: { id?: unknown } }) => entry.item?.id === itemId);
@@ -339,6 +350,7 @@ export async function impl_media(
     if (page.nextCursor === null) break;
     if (typeof page.nextCursor !== "string" || !page.nextCursor || cursors.has(page.nextCursor))
       throw new BridgeError("Could not verify recorded media", 502);
+    if (pageIndex === 0) continue; // An opaque descending cursor cannot be used with ascending order.
     cursor = page.nextCursor;
     cursors.add(cursor);
   }

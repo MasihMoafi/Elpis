@@ -140,6 +140,7 @@ export class ClientState {
   mcpOauth = new Map<string, { started: number; loginId?: string; url?: string;
     state: "starting" | "pending" | "completed" | "failed"; early: { loginId: string; success: boolean }[] }>();
   turnRevisions = new Map<unknown, number>();
+  mediaPages = new Map<string, ReturnType<typeof import("./client-thread-read.mts").internal_itemsPage>>();
   disposed = false;
   reconnecting = false;
   retryTimer: ReturnType<typeof setTimeout> | undefined;
