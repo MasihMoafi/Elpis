@@ -35,7 +35,10 @@ export function LoadOnScroll({
       { rootMargin: "160px 0px" },
     );
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.takeRecords();
+      observer.disconnect();
+    };
   }, [loading, paused]);
   return (
     <div

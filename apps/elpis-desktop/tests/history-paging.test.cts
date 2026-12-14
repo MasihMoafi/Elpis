@@ -23,7 +23,9 @@ for (const colorScheme of ['light']) {
     ].map((entry, position) => ({ ...entry, startedAtMs: 1700000000000 + index * 10000 + position, completedAtMs: 1700000000000 + index * 10000 + position + 1 })));
     let rejectNext = true;
     const reads: number[] = [];
-    const f = await fixture({ desktop: true, width: 1440, height: 900, colorScheme, chat, routes: {
+    // Keep the first four exchanges scrollable so this case exercises a reader
+    // deliberately moving up. A first page that fits is covered separately below.
+    const f = await fixture({ desktop: true, width: 1440, height: 800, colorScheme, chat, routes: {
       '/api/threads/chat-a': (_body: unknown, url: URL) => {
         const cursor = Number(url.searchParams.get('cursor') ?? 0);
         reads.push(cursor);
@@ -46,6 +48,7 @@ for (const colorScheme of ['light']) {
       }
       assert.equal(await f.page.getByText('History prompt 0', { exact: true }).count(), 0, 'opening shows only the latest page');
       const latest = await f.page.locator('.message.user').allTextContents();
+      assert.equal(reads.includes(8), false, 'before scrolling there is no request for an older page');
       await scrollToLoadEarlier(f.page);
       await f.page.getByText('Earlier page temporarily unavailable', { exact: true }).waitFor();
       assert.deepEqual(await f.page.locator('.message.user').allTextContents(), latest, 'a refused page preserves loaded messages');
@@ -90,6 +93,41 @@ for (const colorScheme of ['light']) {
       await markers.first().scrollIntoViewIfNeeded();
       await f.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await f.page.screenshot({ path: path.join(shots, `history-compact-${colorScheme}.png`) });
+      assert.deepEqual(f.errors, []);
+    } finally { await f.close(); }
+  });
+
+  test('a short first page fills upward once and holds a refused page until dismissal', async () => {
+    const chat: ChatTurn[] = Array.from({ length: 14 }, (_, i) => [`t${i}`, `Question ${i}`, `Reply ${i}`]);
+    const entries = chat.flatMap(([turnId, prompt, reply]) => [
+      { turnId, item: { id: 'u-' + turnId, type: 'userMessage', content: [{ type: 'text', text: prompt }] } },
+      { turnId, item: { id: 'a-' + turnId, type: 'agentMessage', text: reply } },
+    ]).reverse();
+    const thread = { id: 'chat-a', name: 'History', cwd: '/history', model: 'claude/opus' };
+    let older = 0;
+    const f = await fixture({ width: 1440, height: 900, chat, routes: {
+      '/api/threads/chat-a': async (_: unknown, url: URL) => {
+        if (!url.searchParams.has('cursor')) return { thread, data: entries.slice(0, 6), nextCursor: '6' };
+        if (++older === 1) {
+          await new Promise(resolve => setTimeout(resolve, 200));
+          return { __http: 503, error: 'First page refused' };
+        }
+        return { thread, data: entries.slice(6), nextCursor: null };
+      },
+    } });
+    try {
+      await f.open('chat-a');
+      await f.page.getByText('First page refused', { exact: true }).waitFor();
+      await f.page.waitForTimeout(300);
+      assert.equal(older, 1);
+      assert.equal(await f.page.locator('.message.user').count(), 3);
+      await f.page.getByRole('button', { name: 'Dismiss error', exact: true }).click();
+      await f.page.getByText('Question 2', { exact: true }).waitFor({ state: 'attached' });
+      assert.equal(older, 2);
+      await f.page.waitForFunction(() => {
+        const s = document.querySelector('.chat-scroll');
+        return s && s.scrollHeight - s.scrollTop - s.clientHeight <= 2;
+      });
       assert.deepEqual(f.errors, []);
     } finally { await f.close(); }
   });

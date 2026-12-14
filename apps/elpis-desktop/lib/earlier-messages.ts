@@ -80,8 +80,9 @@ export function createEarlierMessages({
       }
       heldEarlier.current.set(id, pages.slice(0, split));
       setError("");
-      stickToBottom.current = false;
-      if (scroll.current) {
+      // Short first pages bring the marker into view without a scroll. Fill
+      // upwards without moving the latest reply out of view.
+      if (scroll.current && !stickToBottom.current) {
         const box = scroll.current.getBoundingClientRect();
         // A message, not its turn: the first turn loses its date line when earlier turns arrive (10 Nov: 56px).
         const anchor = [...scroll.current.querySelectorAll(".message")].find(item => item.getBoundingClientRect().bottom > box.top);

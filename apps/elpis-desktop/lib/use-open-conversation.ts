@@ -181,7 +181,9 @@ export function useOpenConversation({
         }
         // Something is on screen: still follow the chat live below, which re-reads it if that fails.
       } finally {
-        if (request.current === id) setLoading(false);
+        // A cached page can already be paging backwards while this refresh is in
+        // flight. Only the read that set the loading flag should clear it.
+        if (!shown && request.current === id) setLoading(false);
       }
       // Follow it live in this app: subscribe, and learn the turn it is running now.
       try {
