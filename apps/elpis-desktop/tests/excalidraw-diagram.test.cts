@@ -17,7 +17,8 @@ test('a Mermaid flowchart opens as an image, retains copyable source and keeps t
   const text = [fence + 'mermaid', graph, fence, '', fence + 'text', art, fence].join('\n');
   const f = await fixture({ chat: [['chart', 'Show both diagrams', text]] });
   try {
-    await f.open('chat-a');
+    // The shared open helper waits for a literal, unformatted assistant reply.
+    await f.page.locator('.thread-row[data-thread-id="chat-a"] .thread-link').first().click();
     const body = f.page.locator('.message.agent').last();
     const image = body.getByRole('img', { name: 'Mermaid diagram' });
     await image.waitFor();
