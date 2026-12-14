@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createLoveSpotTalk } from "./love-spot-talk.mts";
+import { agentColor } from "../lib/love-spot.ts";
 import { LOVE_SPOT_AUDIO, READ_ALOUD_AUDIO } from "../lib/love-spot-audio.mts";
 import { splitPainting } from "./love-spot-painting.cts";
 import { enabledAudio, PNG, note, fixture, flower } from "./love-spot-talk.fixtures.mts";
@@ -471,6 +472,28 @@ test("a failed lookup or an old window cannot replace a working chat", async t =
   assert.equal(await f.store.chat(), "chat");
   assert.equal(f.created.length, 0);
 });
+
+for (const link of [null, "removed"]) {
+  test(`the pin shows saved and incoming local notices with a ${link ?? "missing"} chat link`, async t => {
+    const f = await fixture(t);
+    if (link) await f.store.chat(async () => link);
+    f.client.readThread = async () => { throw new Error("thread not found: removed"); };
+    await f.store.reply("notice-" + "c".repeat(32), "Earlier notice", agentColor);
+    await f.store.reply("ordinary", "Other board text", agentColor);
+    const inbox = path.join(f.directory, "inbox");
+    const name = "notice-" + "b".repeat(32) + ".txt";
+    await fs.mkdir(inbox, { recursive: true });
+    await f.store.start();
+    assert.deepEqual((await f.talk.read()).entries.map(e => e.item.text), ["Earlier notice"]);
+    await fs.writeFile(path.join(inbox, name), "Changed deadline");
+    for (let wait = 0; wait < 300 && (await fs.readdir(inbox)).includes(name); wait++) await delay(25);
+    assert.ok(!(await fs.readdir(inbox)).includes(name));
+    assert.deepEqual((await f.talk.read()).entries.map(e => e.item.text), ["Earlier notice", "Changed deadline"]);
+    assert.equal(await f.store.chat(), link);
+    assert.equal(f.created.length, 0);
+    assert.equal(f.sent.length, 0);
+  });
+}
 
 test("local notices reach the existing small chat and board once, without a model turn", async t => {
   const f = await fixture(t);

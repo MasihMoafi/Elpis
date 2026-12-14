@@ -245,6 +245,7 @@ export const productionFiles = [
   "bridge/workflow-acp/validation.mts",
   "bridge/workflow-models.mts",
   "bridge/workflow-worktrees.mts",
+  "lib/love-activity.ts",
   "lib/love-spot.ts",
   "bridge/memory-budget.mts",
   "scripts/mem-meter.py",

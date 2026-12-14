@@ -1,6 +1,11 @@
 /** The board owns agent identity, including older chats without a Love Spot name. */
 export type AgentActivity = { id: string; name: string; threadId?: string; reply: string; notices?: string[] };
 const EMPTY_REPLY = '["","",""]';
+export function boardNoticeId(element: { id: string; type?: string; isDeleted?: boolean }) {
+  return !element.isDeleted && element.type === "text" && /^love-reply-notice-[a-f0-9]{32}$/.test(element.id)
+    ? element.id.slice("love-reply-".length)
+    : null;
+}
 export function loveActivity(elements: unknown): AgentActivity[] {
   if (!Array.isArray(elements)) return [];
   const agents = elements.flatMap((element: unknown) => {
@@ -41,13 +46,13 @@ export function loveActivity(elements: unknown): AgentActivity[] {
     if (!element || typeof element !== "object") return false;
     const e = element as { id?: unknown; type?: string; isDeleted?: boolean };
     return !e.isDeleted && e.type === "text" && typeof e.id === "string" && e.id.startsWith("love-reply-");
-  }) as { id: string; text?: string }[];
+  }) as { id: string; type: string }[];
   return [
     ...agents,
     {
       id: "love-board-replies",
       name: "Elpis",
-      notices: replies.flatMap(({ id }) => /^love-reply-notice-[a-f0-9]{32}$/.test(id) ? [id.slice("love-reply-".length)] : []).slice(-100),
+      notices: replies.map(boardNoticeId).filter((id): id is string => !!id).slice(-100),
       reply: replies.length ? JSON.stringify(replies.map(e => e.id).sort()) : EMPTY_REPLY,
     },
   ];

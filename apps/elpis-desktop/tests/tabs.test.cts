@@ -13,6 +13,7 @@ const root = path.resolve(__dirname, '../out');
 const shots = process.env.ELPIS_TABS_SHOTS;
 type Locator = {
   nth(index: number): Locator;
+  evaluateAll<T>(read: (elements: Element[]) => T): Promise<T>;
   getByRole(role: string, options?: object): Locator;
   waitFor(): Promise<void>;
   click(options?: object): Promise<void>;
@@ -130,6 +131,9 @@ test('chat tabs toggle, extend and add ranges; close others keeps the group with
   await page.getByRole('button', { name: 'New chat tab', exact: true }).click();
   const [first, second, third, fourth] = await names();
   const tab = (name: string) => strip.getByRole('tab', { name, exact: true });
+  const widths = await strip.getByRole('tab').evaluateAll(tabs => tabs.map(t => t.parentElement!.getBoundingClientRect().width));
+  assert.equal(widths.length, 4);
+  assert.ok(Math.max(...widths) - Math.min(...widths) <= 1, 'short, active, background and draft tabs share the row evenly');
   await tab(first!).click();
   await tab(third!).click({ modifiers: ['Control'] });
   assert.equal(await strip.getByRole('tab', { selected: true }).count(), 2);

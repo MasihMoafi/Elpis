@@ -18,6 +18,7 @@ export { SUBSCRIPTION_BLOCKED } from "./love-spot-talk-prompt.mts";
 import type { Store, Page, Client, Item, Entry, Thread, HeartReaction, EngineEvent } from "./love-spot-talk-types.mts";
 import { BridgeError, missingThread, object, text } from "./validate.mts";
 import { agentColor } from "../lib/love-spot.ts";
+import { boardNoticeId } from "../lib/love-activity.ts";
 import { splitPainting, withoutPainting } from "./love-spot-painting.cts";
 import { LOVE_SPOT_AUDIO } from "../lib/love-spot-audio.mts";
 import { replyPortrait } from "./matilda-face.cts";
@@ -151,6 +152,14 @@ export function createLoveSpotTalk({
         );
         const resumed = await client.resume(threadId, {});
         activeTurnId = resumed.activeTurnId ?? null;
+      } else {
+        // The portrait reads local notices even before a chat exists or after its removal.
+        const { scene } = await store.read();
+        entries = scene.elements.flatMap((note): Entry[] => {
+          const id = boardNoticeId(note);
+          const text = note.originalText ?? note.text;
+          return id && text ? [{ turnId: id, item: { type: "agentMessage", id, text } }] : [];
+        }).slice(-100);
       }
       loaded = true;
     })().finally(() => {
@@ -261,11 +270,25 @@ export function createLoveSpotTalk({
   // A local notice is a display-only reply. Never submit its text as a prompt.
   store.onNotice(async (id, body) => {
     await load();
-    if (closed || !threadId || activeTurnId || sending || (await store.chat()) !== threadId) return false;
+    if (closed || activeTurnId || sending || (await store.chat()) !== (threadId ?? stale ?? null)) return false;
     const text = body.replace(/[<>`]/g, "").slice(0, 2000);
     if (!text.trim()) return false;
-    await client.appendAssistant(threadId, { id, text });
+    if (threadId) {
+      try {
+        await client.appendAssistant(threadId, { id, text });
+      } catch (cause) {
+        if (!missingThread(cause, threadId)) throw cause;
+        // The folder watcher will retry after rechecking the board's saved chat.
+        loaded = false;
+        thread = null;
+        return false;
+      }
+    }
     await store.reply(id, text, agentColor);
+    if (!threadId) {
+      upsert(id, { type: "agentMessage", id, text });
+      publish();
+    }
     return true;
   });
   async function startFresh(input: Record<string, unknown>, missingId?: string) {
