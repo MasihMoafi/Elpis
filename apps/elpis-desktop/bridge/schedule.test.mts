@@ -173,6 +173,43 @@ function harness(
   };
 }
 
+test("Telegram uses the local check across pause, restart and retry without a chat or model", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-telegram-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const h = harness(at(2026, 11, 4, 8, 0));
+  const options = { client: h.client, file: path.join(dir, "tasks.json"), now: h.now, timers: h.timers };
+  let schedule = createSchedule(options);
+  t.after(() => schedule.close());
+  const task = await schedule.create({
+    title: "Telegram", prompt: "Old chat instruction", target: "reuse", status: "paused",
+    threadId: "12345678-4321-4321-8321-000000000001",
+    rule: rule("20261104T080000", "FREQ=MINUTELY;INTERVAL=15"),
+  });
+  const local = await schedule.update(task.id, { target: "telegram", prompt: "Review previews" });
+  assert.equal(local.threadId, null);
+  assert.match((await schedule.runNow(task.id)).runs[0]!.error ?? "", /unavailable/);
+  await schedule.close();
+  let checks = 0;
+  schedule = createSchedule({ ...options, reviewTelegram: async () => {
+    if (++checks === 1) throw Error("Telegram is unavailable");
+  } });
+  h.watch(schedule);
+  await schedule.update(task.id, { status: "active" });
+  await h.advance(at(2026, 11, 4, 8, 15));
+  const [failed] = await schedule.list();
+  assert.equal(failed!.runs[0]!.error, "Telegram is unavailable");
+  await h.advance(at(2026, 11, 4, 8, 30));
+  const [ok] = await schedule.list();
+  assert.equal(ok!.runs[0]!.error, null);
+  assert.equal(ok!.runs[0]!.threadId, null);
+  assert.equal(ok!.nextRunAt, at(2026, 11, 4, 8, 45));
+  await schedule.update(task.id, { status: "paused" });
+  await h.advance(at(2026, 11, 4, 8, 45));
+  assert.equal(checks, 2);
+  await assert.rejects(schedule.update(task.id, { model: "test" }), /Matilda/);
+  assert.deepEqual([h.reads, h.made, h.sent], [[], [], []]);
+});
+
 test("a due task sends its prompt into one kept chat, and a missed stretch is one run", async () => {
   const file = path.join(await fs.mkdtemp(path.join(os.tmpdir(), "elpis-schedule-")), "tasks.json");
   const h = harness(at(2026, 11, 4, 8, 0));

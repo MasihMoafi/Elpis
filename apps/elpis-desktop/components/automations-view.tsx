@@ -49,7 +49,7 @@ export type Automation = {
   prompt: string;
   cwd: string | null;
   rule: string;
-  target: "reuse" | "new";
+  target: "reuse" | "new" | "telegram";
   status: "active" | "paused" | "ended";
   workflow?: ScheduledWorkflow | null;
   /** The chat it keeps using, once there is one. */
@@ -68,7 +68,7 @@ type Draft = TimingDraft & {
   title: string;
   prompt: string;
   cwd: string;
-  target: "reuse" | "new";
+  target: Automation["target"];
   workflow: ScheduledWorkflow | null;
   /** "" for the app's default; `choiceId` is the model picker's connection. */
   model: string;
@@ -113,6 +113,7 @@ const draftOf = (task: Automation): Draft => ({
 });
 /** The model a task's next run uses, in words: its kept chat's own, its chosen one, or the app's default. */
 function modelOf(task: Automation, models: Model[], threads: Thread[]) {
+  if (task.target === "telegram") return { badge: "Matilda", line: "Important previews go to Matilda’s pin." };
   if (task.target === "reuse" && task.threadId) {
     const chat = threads.find(thread => thread.id === task.threadId);
     return { badge: chat ? agentModelLabel(chat, models) : "", line: `on its chat's own model${chat?.model ? `, ${agentModelLabel(chat, models)}` : ""}` };
@@ -193,7 +194,9 @@ function AutomationForm({
               placeholder="Morning build check"
             />
           </label>
-          <label className="automation-field">
+          {draft.target === "telegram" ? (
+            <p className="automation-meta">{draft.prompt}</p>
+          ) : <label className="automation-field">
             {draft.workflow ? "Request" : "Instruction"}
             <Textarea
               aria-label="Automation instruction"
@@ -202,10 +205,10 @@ function AutomationForm({
               onChange={event => set({ prompt: event.target.value })}
               placeholder="Check last night's CI runs and tell me what failed."
             />
-          </label>
+          </label>}
           <div className="automation-options">
             <ScheduleFields draft={draft} onChange={set} />
-            <section className="schedule-fields">
+            {draft.target !== "telegram" && <section className="schedule-fields">
               <h3>{draft.workflow ? "Workspace" : "Chat and model"}</h3>
               <div className="schedule-rows">
                 <Row label="Run in">
@@ -261,7 +264,7 @@ function AutomationForm({
                     : "No model chosen: each run uses the app's default model at the time it runs."}
                 </p>
               )}
-            </section>
+            </section>}
           </div>
         </div>
       </div>
@@ -478,8 +481,12 @@ export function AutomationsView({
                   <div className="automation-detail">
                     <p className="automation-prompt">{task.prompt}</p>
                     <p className="automation-meta">
-                      {task.target === "reuse" ? "Runs in one chat" : "A new chat each run"}
-                      {task.workflow ? "" : ` ${route.line}`}
+                      {task.target === "telegram" ? route.line : (
+                        <>
+                          {task.target === "reuse" ? "Runs in one chat" : "A new chat each run"}
+                          {task.workflow ? "" : ` ${route.line}`}
+                        </>
+                      )}
                       {task.cwd ? ` · ${projects.find(project => project.cwd === task.cwd)?.name ?? task.cwd}` : ""}
                     </p>
                     <div className="automation-actions">
@@ -536,13 +543,11 @@ export function AutomationsView({
                             </span>
                             {run.error ? (
                               <span className="automation-run-error">{run.error}</span>
-                            ) : (
-                              run.threadId && (
+                            ) : run.threadId ? (
                                 <Button size="xs" variant="ghost" onClick={() => onOpenChat(run.threadId!)}>
                                   Open chat
                                 </Button>
-                              )
-                            )}
+                            ) : task.target === "telegram" ? <span>Checked locally</span> : null}
                           </li>
                         ))}
                       </ul>

@@ -118,8 +118,8 @@ const brief = (task: Task) => ({
   when: task.description,
   status: task.status,
   next: task.nextRunAt ? new Date(task.nextRunAt).toString() : null,
-  runsIn: task.target === "reuse" ? "one chat" : "a new chat each run",
-  model: task.model ?? "the app's default at run time",
+  runsIn: task.target === "telegram" ? "Matilda’s pin" : task.target === "reuse" ? "one chat" : "a new chat each run",
+  model: task.target === "telegram" ? null : task.model ?? "the app's default at run time",
   provider: task.provider ?? null,
   effort: task.effort ?? null,
 });

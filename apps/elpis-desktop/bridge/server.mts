@@ -1,4 +1,6 @@
 import http from "node:http";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -149,6 +151,19 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     ? createSchedule({
         client,
         file: automationsFile,
+        // The local service respects Study Mode and writes important previews to Matilda's inbox.
+        // Never execute the task's prompt or use its fields as command arguments.
+        ...(options.automations && !options.automationsFile && process.platform === "linux" ? {
+          reviewTelegram: async () => {
+            try {
+              await promisify(execFile)("/usr/bin/systemctl", ["--user", "start", "telegram-attention.service"], {
+                timeout: 155_000,
+              });
+            } catch {
+              throw new Error("The local Telegram check failed. Check the Telegram attention service and retry.");
+            }
+          },
+        } : {}),
         dispatchWorkflow: (job: object) =>
           workflowDispatcher.dispatch(job as import("./server-workflows.mts").ScheduledWorkflowJob),
         cancelWorkflow: (taskId: string) => workflowDispatcher.cancel(taskId),
