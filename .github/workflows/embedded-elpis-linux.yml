@@ -304,10 +304,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/elpis-tls"
           bash scripts/check-engine-openssl.sh codex-rs/target/release 2>&1 | tee "$RUNNER_TEMP/elpis-tls/check.log"
-      - name: Live turn settings and reconnecting to read-only children
+      - name: Live turn settings, pruning history and reconnecting to read-only children
         if: inputs.verification == 'build'
         working-directory: codex-rs
-        run: cargo test --profile dev-small --locked -p codex-app-server --test all -- turn_settings_update websocket_read_only_follow_delivers_child_events_across_connections_and_reconnect
+        run: |
+          cargo test --profile dev-small --locked -p codex-app-server --test all -- turn_settings_update smart_prune_log websocket_read_only_follow_delivers_child_events_across_connections_and_reconnect
+          cargo test --profile dev-small --locked -p codex-core -p codex-tui --lib -- smart_prune_log
       - name: Claude account chat import regressions
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
         working-directory: codex-rs

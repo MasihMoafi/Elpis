@@ -82,6 +82,12 @@ async fn global_log_dispatches_paginated_metadata_and_scoped_detail() -> Result<
     let logs = codex_core::smart_prune_log::audit_log_dir(home.path());
     fixture(&logs, "a", "chat-a")?;
     fixture(&logs, "b", "chat-b")?;
+    // A newer failed attempt must not consume a page, hide older savings or create an extra cursor.
+    fixture(&logs, "z", "chat-z")?;
+    let failed = logs.join("smart-prune/attempts/z.json");
+    let mut skipped: Value = serde_json::from_slice(&std::fs::read(&failed)?)?;
+    skipped["status"] = json!("model_error");
+    std::fs::write(failed, skipped.to_string())?;
     let older = logs.join("smart-prune/attempts/b.json");
     let mut attempt: Value = serde_json::from_slice(&std::fs::read(&older)?)?;
     attempt["timestamp"] = json!("2026-10-16T12:00:00Z");

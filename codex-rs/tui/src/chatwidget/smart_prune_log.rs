@@ -261,9 +261,10 @@ impl ChatWidget {
 
     pub(crate) fn smart_prune_log_params(
         request_id: uuid::Uuid,
-        records: Vec<PruneLogRecord>,
+        mut records: Vec<PruneLogRecord>,
         unreadable: usize,
     ) -> SelectionViewParams {
+        records.retain(PruneLogRecord::reduced_tokens);
         let initial_selected_idx = records.len().checked_sub(1).map(|index| index + 1);
         let empty = records.is_empty();
         let mut items: Vec<SelectionItem> = records
@@ -327,7 +328,7 @@ impl ChatWidget {
             title: Some("Smart Prune log".to_string()),
             subtitle: Some(
                 if empty {
-                    "No pruning attempts in this chat yet."
+                    "No token savings recorded in this chat yet."
                 } else {
                     "This chat · oldest first · Enter shows what was snipped"
                 }
@@ -515,7 +516,7 @@ impl ChatWidget {
                     title: Some("Smart Prune log · All chats".to_string()),
                     subtitle: Some(
                         if empty {
-                            "No pruning attempts found."
+                            "No token savings recorded yet."
                         } else {
                             "All chats · newest first · Enter opens the evidence"
                         }
