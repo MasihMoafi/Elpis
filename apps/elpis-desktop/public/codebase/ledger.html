@@ -102,9 +102,17 @@ const root=new URLSearchParams(location.search).get('root')||'';
 function followTheme(){
   if(!inApp||window.parent===window)return;
   const host=parent.document.documentElement;
-  const sync=()=>document.documentElement.classList.toggle('light',!host.classList.contains('dark'));
+  const sync=()=>{
+    const page=document.documentElement;
+    page.classList.toggle('light',!host.classList.contains('dark'));
+    const palette=parent.getComputedStyle(host);
+    for(const [name,source] of Object.entries({bg:'background',panel:'card',line:'border',fg:'foreground',sub:'muted-foreground'}))
+      page.style.setProperty('--'+name,palette.getPropertyValue('--'+source));
+    page.style.setProperty('--tint','color-mix(in srgb,'+palette.getPropertyValue('--primary')+' '+(page.classList.contains('light')?52:85)+'%,var(--fg))');
+    page.style.setProperty('--hilite','color-mix(in srgb,var(--tint) 14%,var(--panel))');
+  };
   sync();
-  new MutationObserver(sync).observe(host,{attributes:true,attributeFilter:['class']});
+  new MutationObserver(sync).observe(host,{attributes:true,attributeFilter:['class','style','data-accent','data-custom-palette']});
 }
 async function load(){
   const local=JSON.parse($('seed').textContent);
@@ -114,7 +122,7 @@ async function load(){
   if(!result.ok)throw Error('Cannot read this ledger. Choose a listed project with a valid ledger file.');
   return result.json();
 }
-function show(data){
+async function show(data){
  if(!data?.tasks?.length){
   $('overview').textContent='This project has no ledger yet. Add .elpis-ledger.json at its root, then reopen Ledger.';
   return;
@@ -147,7 +155,12 @@ function show(data){
  [...tasks].sort(order).forEach(visit);
  let storage;
  try{storage=inApp?(window.parent.elpisDesktop?.storage||window.parent.parent.elpisDesktop?.storage||localStorage):localStorage}catch{}
- const key='elpis-project-review-v1:'+(root||location.pathname);
+ // Keep project paths out of desktop store keys. A standalone file retains its own review.
+ const fingerprint=async path=>{
+   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(path));
+   return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+ };
+ const key='elpis-project-review-v1:'+(inApp?await fingerprint(root):location.pathname);
  const marks=Object.create(null);
  try{Object.assign(marks,JSON.parse(storage.getItem(key)||'{}'))}catch{}
  const shipped=t=>['Live','Installed'].includes(t.status);
@@ -205,8 +218,9 @@ function show(data){
     if(slot<0)slot=until.length;
     lane.set(t.id,slot);until[slot]=Math.max(i,...children.map(k=>row.get(k)));
    }
-   const x=id=>19+lane.get(id)*14,y=id=>25+row.get(id)*50;
-   const width=28+14*until.length,graph=$('graph');
+   const step=until.length>12?11:14;
+   const x=id=>19+lane.get(id)*step,y=id=>25+row.get(id)*50;
+   const width=28+step*until.length,graph=$('graph');
    graph.style.setProperty('--lanes',width+'px');
    const circles=[];
    for(const t of nodes){

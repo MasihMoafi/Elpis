@@ -80,6 +80,14 @@ test('a week reveals its files and Ledger keeps the project, checks and prerequi
     await ledger.getByRole('button', { name: 'Trace this path' }).click();
     await ledger.locator('#graph [data-pick=two]').waitFor();
     await ledger.getByRole('button', { name: 'Checklist' }).click();
+    const selectProject = async (name: string) => {
+      await p.getByRole('combobox', { name: 'Project' }).click();
+      await p.locator(`[data-project-root="/work/${name}"]`).click();
+      await ledger.locator('#project').filter({ hasText: '/work/' + name }).waitFor();
+    };
+    await selectProject('other');
+    assert.equal(await ledger.locator('#rows [data-mark=one]').isChecked(), false);
+    await selectProject('demo');
     assert.equal(await ledger.locator('#rows [data-mark=one]').isChecked(), true);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
