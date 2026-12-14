@@ -104,19 +104,18 @@ fn exchanges(groups: Vec<Group>, budget: RetainedImageBudget) -> Vec<Exchange> {
         let tokens = group_cost(&group, budget).total;
         let starts_turn = !matches!(&group.source.item,
             ResponseItem::Message { role, .. } if role == "assistant");
-        if gap_before || starts_turn || result.is_empty() {
-            result.push(Exchange {
-                groups: Vec::new(),
-                tokens: 0,
+        match result.last_mut() {
+            Some(exchange) if !gap_before && !starts_turn => {
+                exchange.tokens = exchange.tokens.saturating_add(tokens);
+                exchange.groups.push(group);
+            }
+            _ => result.push(Exchange {
+                groups: vec![group],
+                tokens,
                 gap_before,
-            });
+            }),
         }
         gap_before = false;
-        let exchange = result
-            .last_mut()
-            .expect("exchange created for this message");
-        exchange.tokens = exchange.tokens.saturating_add(tokens);
-        exchange.groups.push(group);
     }
     result
 }
