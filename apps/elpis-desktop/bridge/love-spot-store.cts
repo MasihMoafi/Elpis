@@ -448,6 +448,11 @@ function createLoveSpotImpl({
   const { start, watch, close, screenshotsList, chooseScreenshot } = watcher;
   return {
     onNotice: watcher.onNotice,
+    // The watcher retries delivery while Matilda is busy, including after a restart.
+    async queueNotice(message: string) {
+      const name = "notice-" + randomUUID().replaceAll("-", "") + ".txt";
+      await atomic(path.join(inbox, name), message);
+    },
     matildaSettings,
     read,
     save,

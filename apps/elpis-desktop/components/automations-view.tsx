@@ -49,7 +49,7 @@ export type Automation = {
   prompt: string;
   cwd: string | null;
   rule: string;
-  target: "reuse" | "new" | "telegram";
+  target: "reuse" | "new" | "telegram" | "matilda";
   status: "active" | "paused" | "ended";
   workflow?: ScheduledWorkflow | null;
   /** The chat it keeps using, once there is one. */
@@ -114,6 +114,7 @@ const draftOf = (task: Automation): Draft => ({
 /** The model a task's next run uses, in words: its kept chat's own, its chosen one, or the app's default. */
 function modelOf(task: Automation, models: Model[], threads: Thread[]) {
   if (task.target === "telegram") return { badge: "Matilda", line: "Important previews go to Matilda’s pin." };
+  if (task.target === "matilda") return { badge: "Matilda", line: "Appears on Matilda’s pin." };
   if (task.target === "reuse" && task.threadId) {
     const chat = threads.find(thread => thread.id === task.threadId);
     return { badge: chat ? agentModelLabel(chat, models) : "", line: `on its chat's own model${chat?.model ? `, ${agentModelLabel(chat, models)}` : ""}` };
@@ -168,6 +169,7 @@ function AutomationForm({
     }
   }
   const hint = useId();
+  const notice = draft.target === "matilda";
   const issue = !draft.title.trim()
     ? "Enter a name."
     : !draft.prompt.trim()
@@ -197,24 +199,29 @@ function AutomationForm({
           {draft.target === "telegram" ? (
             <p className="automation-meta">{draft.prompt}</p>
           ) : <label className="automation-field">
-            {draft.workflow ? "Request" : "Instruction"}
+            {notice ? "Reminder" : draft.workflow ? "Request" : "Instruction"}
             <Textarea
-              aria-label="Automation instruction"
+              aria-label={notice ? "Reminder" : "Automation instruction"}
               rows={3}
               value={draft.prompt}
               onChange={event => set({ prompt: event.target.value })}
-              placeholder="Check last night's CI runs and tell me what failed."
+              placeholder={notice ? "What should Matilda show you?" : "Check last night's CI runs and tell me what failed."}
             />
           </label>}
           <div className="automation-options">
             <ScheduleFields draft={draft} onChange={set} />
             {draft.target !== "telegram" && <section className="schedule-fields">
-              <h3>{draft.workflow ? "Workspace" : "Chat and model"}</h3>
+              <h3>{draft.workflow ? "Workspace" : notice ? "Delivery" : "Chat and model"}</h3>
               <div className="schedule-rows">
                 <Row label="Run in">
-                  <Choice label="Run in" value={draft.target} options={[...TARGETS]} onChange={target => set({ target })} />
+                  <Choice<Automation["target"]>
+                    label="Run in"
+                    value={draft.target}
+                    options={draft.workflow ? [...TARGETS] : [...TARGETS, { value: "matilda", label: "Matilda’s pin" }]}
+                    onChange={target => set({ target })}
+                  />
                 </Row>
-                <Row label="Project">
+                {!notice && <Row label="Project">
                   <Choice
                     label="Project"
                     value={draft.cwd}
@@ -224,9 +231,9 @@ function AutomationForm({
                       ...projects.map(project => ({ value: project.cwd, label: project.name })),
                     ]}
                   />
-                </Row>
+                </Row>}
                 {/* A workflow's agents carry their own models on its board. */}
-                {!draft.workflow && (
+                {!draft.workflow && !notice && (
                   <Row label="Model">
                     <span className="automation-route">
                       <ModelPicker
@@ -254,7 +261,7 @@ function AutomationForm({
                   </Row>
                 )}
               </div>
-              {!draft.workflow && (
+              {notice ? <p className="automation-meta">The reminder appears on Matilda’s pin without starting a chat.</p> : !draft.workflow && (
                 <p className="automation-meta">
                   {draft.model
                     ? draft.target === "reuse"
@@ -365,10 +372,12 @@ export function AutomationsView({
     const fields = {
       title: draft.title,
       prompt: draft.prompt,
-      cwd: draft.cwd || null,
+      cwd: draft.target === "matilda" ? null : draft.cwd || null,
       target: draft.target,
       rule: rruleFromDraft(draft, editing === "new"),
-      ...(draft.workflow
+      ...(draft.target === "matilda"
+        ? { model: null, provider: null, effort: null }
+        : draft.workflow
         ? { workflow: draft.workflow }
         : {
             model: draft.model || null,
@@ -481,7 +490,7 @@ export function AutomationsView({
                   <div className="automation-detail">
                     <p className="automation-prompt">{task.prompt}</p>
                     <p className="automation-meta">
-                      {task.target === "telegram" ? route.line : (
+                      {task.target === "telegram" || task.target === "matilda" ? route.line : (
                         <>
                           {task.target === "reuse" ? "Runs in one chat" : "A new chat each run"}
                           {task.workflow ? "" : ` ${route.line}`}
@@ -547,7 +556,8 @@ export function AutomationsView({
                                 <Button size="xs" variant="ghost" onClick={() => onOpenChat(run.threadId!)}>
                                   Open chat
                                 </Button>
-                            ) : task.target === "telegram" ? <span>Checked locally</span> : null}
+                            ) : task.target === "telegram" ? <span>Checked locally</span>
+                              : task.target === "matilda" ? <span>Queued for Matilda</span> : null}
                           </li>
                         ))}
                       </ul>

@@ -151,6 +151,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     ? createSchedule({
         client,
         file: automationsFile,
+        queueNotice: loveSpot.queueNotice,
         // The local service respects Study Mode and writes important previews to Matilda's inbox.
         // Never execute the task's prompt or use its fields as command arguments.
         ...(options.automations && !options.automationsFile && process.platform === "linux" ? {

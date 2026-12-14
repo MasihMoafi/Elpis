@@ -101,6 +101,30 @@ test('delete is available from the row for active and paused automations, and ca
   } finally { await f.close(); }
 });
 
+test('a scheduled pin reminder appears on Matilda without creating a conversation', async () => {
+  const f = await loveSpotFixture({ automations: true });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Schedule', exact: true }).click();
+    await page.getByRole('button', { name: 'New automation', exact: true }).click();
+    await page.getByLabel('Automation name', { exact: true }).fill('Evening reflection');
+    await require('./controls.cts').chooseOption(page.getByRole('combobox', { name: 'Run in' }), 'matilda');
+    await page.getByLabel('Reminder', { exact: true }).fill('Choose a stem for tonight.');
+    assert.equal(await page.getByRole('combobox', { name: 'Model', exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    const row = page.locator('.automation').filter({ hasText: 'Evening reflection' });
+    await row.getByRole('button', { name: 'Run now', exact: true }).click();
+    await row.getByText('Queued for Matilda').waitFor();
+    await page.locator('.matilda-pin-count[aria-label="1 important notice"]').first().waitFor();
+    await page.getByRole('button', { name: 'Pin Matilda', exact: true }).click();
+    const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+    await mini.getByText('Choose a stem for tonight.').waitFor();
+    assert.equal(f.chats.length, 0);
+    assert.equal(f.turns.length, 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('a new automation is listed with its schedule; Run now sends it and its run opens the chat', async () => {
   const f = await loveSpotFixture({ automations: true, reply: 'All builds are green.' });
   try {

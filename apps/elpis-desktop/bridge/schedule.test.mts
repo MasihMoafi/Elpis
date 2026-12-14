@@ -173,6 +173,35 @@ function harness(
   };
 }
 
+test("a pin reminder fires once after reopening, without a model, chat or Telegram check", async t => {
+  const { callTool } = await import("./schedule-mcp.mts");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-notice-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const h = harness(at(2026, 11, 4, 8, 0));
+  const file = path.join(dir, "tasks.json"), messages: string[] = [];
+  const options = { client: h.client, file, now: h.now, timers: h.timers,
+    queueNotice: async (message: string) => { messages.push(message); } };
+  let schedule = createSchedule(options);
+  t.after(() => schedule.close());
+  const request = (async (_path: string, body: unknown) => schedule.create(body)) as unknown as Parameters<typeof callTool>[3];
+  const prompt = "Choose a topic for your evening stems.";
+  await callTool("automation_create", {
+    title: "Reflection", prompt, target: "matilda", rule: rule("20261104T200000", "FREQ=DAILY"),
+  }, undefined, request);
+  const [task] = await schedule.list();
+  await assert.rejects(schedule.update(task!.id, { model: "test" }), /Matilda/);
+  assert.deepEqual(messages, []);
+  await schedule.close();
+  await h.advance(at(2026, 11, 6, 21));
+  schedule = createSchedule(options);
+  h.watch(schedule);
+  await schedule.list();
+  await h.advance(h.now());
+  assert.deepEqual(messages, [prompt]);
+  assert.equal((await schedule.list())[0]!.nextRunAt, at(2026, 11, 7, 20));
+  assert.deepEqual([h.reads, h.made, h.sent], [[], [], []]);
+});
+
 test("Telegram uses the local check across pause, restart and retry without a chat or model", async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-telegram-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

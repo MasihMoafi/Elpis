@@ -51,12 +51,14 @@ const ROUTE = {
   },
   effort: { type: "string", description: "Reasoning effort the model offers (e.g. low, medium, high, xhigh); omit for its default." },
 };
+const TARGETS = ["this_chat", "one_chat", "new_chat", "matilda"];
 export const tools = [
   {
     name: "automation_create",
     description:
       "Schedule a prompt that Elpis sends later or repeatedly. Only when the user explicitly asks for a reminder, a recurring check or a scheduled task. " +
-      'target "this_chat" sends it into the current chat (reminders, follow-ups); "one_chat" makes one new chat on the first run and reuses it; "new_chat" starts a new chat every run (independent reports).',
+      'Use "matilda" for a quiet reminder on Matilda’s pin. Supply the reminder text and omit project and model fields. ' +
+      'Use "this_chat" for a follow-up here, "one_chat" to reuse a new conversation and "new_chat" for independent reports.',
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -65,7 +67,7 @@ export const tools = [
         title: { type: "string", description: "A short name, at most 120 characters." },
         prompt: { type: "string", description: "The message sent each time, written as the user would write it." },
         rule: RULE,
-        target: { type: "string", enum: ["this_chat", "one_chat", "new_chat"] },
+        target: { type: "string", enum: TARGETS },
         cwd: {
           type: "string",
           description: "Absolute project folder for new chats; omit for the current chat's folder or none.",
@@ -118,8 +120,8 @@ const brief = (task: Task) => ({
   when: task.description,
   status: task.status,
   next: task.nextRunAt ? new Date(task.nextRunAt).toString() : null,
-  runsIn: task.target === "telegram" ? "Matilda’s pin" : task.target === "reuse" ? "one chat" : "a new chat each run",
-  model: task.target === "telegram" ? null : task.model ?? "the app's default at run time",
+  runsIn: task.target === "telegram" || task.target === "matilda" ? "Matilda’s pin" : task.target === "reuse" ? "one chat" : "a new chat each run",
+  model: task.target === "telegram" || task.target === "matilda" ? null : task.model ?? "the app's default at run time",
   provider: task.provider ?? null,
   effort: task.effort ?? null,
 });
@@ -129,13 +131,12 @@ export async function callTool(name: unknown, args: unknown, threadId: string | 
   if (name === "automation_list") return { automations: (await request("/api/automations")).data.map(brief) };
   if (name === "automation_create") {
     const { target, ...rest } = (args ?? {}) as Record<string, unknown>;
-    if (!["this_chat", "one_chat", "new_chat"].includes(target as string))
-      throw Error("target must be this_chat, one_chat or new_chat");
+    if (!TARGETS.includes(target as string)) throw Error("Choose a destination from " + TARGETS.join(", "));
     if (target === "this_chat" && typeof threadId !== "string")
       throw Error("This chat cannot be named; use one_chat instead.");
     const task = await request("/api/automations", {
       ...rest,
-      ...(target === "this_chat" ? { threadId } : { target: target === "new_chat" ? "new" : "reuse" }),
+      ...(target === "this_chat" ? { threadId } : { target: target === "matilda" ? "matilda" : target === "new_chat" ? "new" : "reuse" }),
     });
     return {
       created: brief(task),

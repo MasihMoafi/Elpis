@@ -58,7 +58,7 @@ type Client = {
   providers?: () => Promise<Parameters<typeof workflowModelRoutes>[1]>;
 };
 
-const TARGETS = ["reuse", "new", "telegram"],
+const TARGETS = ["reuse", "new", "telegram", "matilda"],
   RUN_LIMIT = 50,
   LONGEST_WAIT = 2 ** 31 - 1,
   /** How long a run waits for Elpis to connect to its runtime before it fails (14 Nov). */
@@ -86,6 +86,7 @@ export function createSchedule({
   dispatchWorkflow,
   cancelWorkflow,
   reviewTelegram,
+  queueNotice,
 }: {
   client: Client;
   file: string;
@@ -94,6 +95,7 @@ export function createSchedule({
   dispatchWorkflow?: (job: object) => Promise<{ threadId: string }>;
   cancelWorkflow?: (taskId: string) => void;
   reviewTelegram?: () => Promise<void>;
+  queueNotice?: (message: string) => Promise<void>;
 }) {
   let tasks: Task[] = [],
     timer: object | undefined,
@@ -217,6 +219,11 @@ export function createSchedule({
       if (!tasks.includes(task) || (revisions.get(task) ?? 0) !== revision) throw CANCELLED;
     };
     check();
+    if (task.target === "matilda") {
+      if (!queueNotice) throw new Error("Matilda’s pin is unavailable in this window.");
+      await queueNotice(task.prompt);
+      return null;
+    }
     if (task.target === "telegram") {
       if (!reviewTelegram) throw new Error("Telegram checks are unavailable in this window.");
       await reviewTelegram();
@@ -318,7 +325,7 @@ export function createSchedule({
     if (!partial || input.target !== undefined) {
       const target = input.target ?? "reuse";
       if (!TARGETS.includes(target as string))
-        throw new BridgeError("Choose a chat or the Telegram check.");
+        throw new BridgeError("Choose a chat, Matilda’s pin or the Telegram check.");
       value.target = target as string;
     }
     // A workflow scheduled from the Workflows board (6 Nov): which one, by its id and name; its request is the prompt.
@@ -347,7 +354,7 @@ export function createSchedule({
     }
     // Create only: the chat to keep using from the first run (an agent's "remind me here").
     if (input.threadId !== undefined) {
-      if (value.target === "telegram") throw new BridgeError("Telegram checks cannot target a chat.");
+      if (value.target === "telegram" || value.target === "matilda") throw new BridgeError("Local notices cannot target a chat.");
       value.threadId = chatId(input.threadId);
       value.target = "reuse";
     }
@@ -378,10 +385,12 @@ export function createSchedule({
 
   /** A route being saved: an effort needs its model, and a model must be in the current list. */
   async function saveable(task: Partial<Task>, input: Partial<Task>) {
-    if (task.target === "telegram") {
+    if (task.target === "telegram" || task.target === "matilda") {
       if (task.workflow || task.model || task.effort || task.provider || task.cwd || task.threadId)
-        throw new BridgeError("Telegram checks use Matilda only. Remove the chat, project, model or workflow.");
-      if (tasks.some(other => other.target === "telegram" && other.id !== task.id))
+        throw new BridgeError("Matilda’s pin cannot use a chat, project, model or workflow.");
+      if (task.target === "matilda" && (!task.prompt?.replace(/[<>`]/g, "").trim() || task.prompt.length > 2000))
+        throw new BridgeError("Enter a reminder of up to 2,000 characters.");
+      if (task.target === "telegram" && tasks.some(other => other.target === "telegram" && other.id !== task.id))
         throw new BridgeError("Edit the existing Telegram check instead of adding a second one.");
       return;
     }
