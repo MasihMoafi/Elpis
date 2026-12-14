@@ -170,16 +170,7 @@ export async function impl_readThread(
       nextCursor: end < entries.length ? `${WHOLE_TURNS}${end}` : null,
     };
   }
-  const items = await internal_itemsPage.call(this, clientState, {
-    threadId: id,
-    cursor: options.cursor,
-    limit: options.limit ?? 30,
-    sortDirection: "desc",
-  }).catch(error => {
-    if (thread.desktopAccess.mode !== "unavailable" || options.cursor) throw error;
-    thread.desktopAccess.reason = "This chat’s source file is missing, and its retained messages could not be recovered. Restore the source file to read or continue this chat.";
-    return { data: [], nextCursor: null, earliestHistoryMissing: true };
-  });
+  const items = await historyPage(this, clientState, thread, options);
   // A missed renderer event must not leave its Stop/Working state behind the saved
   // conversation. A newer live turn always takes precedence over this read.
   if (
@@ -192,18 +183,41 @@ export async function impl_readThread(
       data: { method: "thread/status/changed", params: { threadId: id, status: thread.status } },
     });
   }
-  const data = thread.desktopAccess.mode === "unavailable" ? items.data : clientState.chatHistory.merge(thread.id, items);
-  return { thread, ...items, data: await internal_withTurnModels(clientState, thread.path, data, !!options.cursor) };
+  return { thread, ...items, data: await internal_withTurnModels(clientState, thread.path, items.data, !!options.cursor) };
 }
 
-export async function impl_readPrompts(this: DesktopClient, _clientState: ClientState, id?: unknown) {
+// Prompt previews need the same history and access checks as the transcript,
+// without resolving model labels and metadata again on every page.
+async function historyPage(
+  client: DesktopClient,
+  clientState: ClientState,
+  thread: Awaited<ReturnType<DesktopClient["readThreadMetadata"]>>,
+  options: { cursor?: string | undefined; limit?: number | undefined },
+) {
+  const items = await internal_itemsPage.call(client, clientState, {
+    threadId: thread.id,
+    cursor: options.cursor,
+    limit: options.limit ?? 30,
+    sortDirection: "desc",
+  }).catch(error => {
+    if (thread.desktopAccess.mode !== "unavailable" || options.cursor) throw error;
+    thread.desktopAccess.reason = "This chat’s source file is missing, and its retained messages could not be recovered. Restore the source file to read or continue this chat.";
+    return { data: [], nextCursor: null, earliestHistoryMissing: true };
+  });
+  const data = thread.desktopAccess.mode === "unavailable" ? items.data : clientState.chatHistory.merge(thread.id, items);
+  return { ...items, data };
+}
+
+export async function impl_readPrompts(this: DesktopClient, clientState: ClientState, id?: unknown) {
   threadId(id);
+  const thread = clientState.interviewThreads.has(id) ? null : await this.readThreadMetadata(id);
   const prompts = new Map(),
     replies = new Map(),
     cursors = new Set();
-  let cursor;
+  let cursor: string | null | undefined;
   do {
-    const page = await this.readThread(id, cursor ? { cursor, limit: 100 } : { limit: 100 });
+    const options = { cursor: cursor ?? undefined, limit: 100 };
+    const page = thread ? await historyPage(this, clientState, thread, options) : await this.readThread(id, options);
     for (const { turnId, item } of page.data) {
       if (typeof turnId !== "string") continue;
       if (item?.type === "userMessage" && !isVoiceHandoff(item)) {

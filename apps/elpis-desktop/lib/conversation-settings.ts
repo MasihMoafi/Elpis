@@ -179,8 +179,9 @@ export function createConversationSettings({
       while (latest.value !== confirmed) {
         const effort = latest.value;
         try {
-          await api(`/threads/${encodeURIComponent(id)}/effort`, { effort });
+          const result = await api<{ warning?: string }>(`/threads/${encodeURIComponent(id)}/effort`, { effort });
           confirmed = effort;
+          if (result?.warning && latest.value === effort && selectedRef.current?.id === id) setError(result.warning);
         } catch (e) {
           if (latest.value !== effort) continue;
           apply(confirmed);

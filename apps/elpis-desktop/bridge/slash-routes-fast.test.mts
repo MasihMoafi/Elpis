@@ -280,6 +280,28 @@ test("/fast toggles the real OpenAI thread service tier and accepts explicit on/
   }
 });
 
+test("a saved effort cannot silently stand in for a live Persistent change", async () => {
+  for (const options of [{}, { liveTierError: "Live settings unavailable" }, { finishOnTierUpdate: true }]) {
+    const { client, calls } = fixture({ active: true, ...options });
+    await client.initialize();
+    try {
+      const saved = await client.setEffort(CHAT, { effort: "persistent" });
+      assert.equal(saved.reasoningEffort, "persistent");
+      assert.deepEqual(calls("turn/settings/update").map(call => call.params), [
+        { threadId: CHAT, turnId: "active-turn", effort: "persistent" },
+      ]);
+      assert.equal(calls("turn/start").length, 0);
+      if (options.liveTierError || options.finishOnTierUpdate) {
+        assert.match("warning" in saved ? String(saved.warning) : "", /future replies.*could not confirm/);
+      } else {
+        assert.equal("warning" in saved, false);
+      }
+    } finally {
+      client.close();
+    }
+  }
+});
+
 test("/fast changes the running turn and saved speed without starting another turn", async () => {
   const { client, calls, tiers } = fixture({ active: true });
   await client.initialize();

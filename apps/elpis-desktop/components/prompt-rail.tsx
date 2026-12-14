@@ -159,7 +159,9 @@ export function PromptRail({
     setHovered({ turnId, top: (rect.top + rect.bottom) / 2 - rail.current.getBoundingClientRect().top });
   };
 
-  const revision = (latestId ?? "") + ":" + (lastUser?.clientPending ? "pending" : "saved");
+  // The index has one mark per turn. Follow-ups still move "My last message"
+  // through latestId, but neither a draft nor its echo needs a history scan.
+  const indexedTurn = entries.findLast(entry => !entry.clientPending)?.turnId;
   useEffect(() => {
     elements.current.clear();
     loadedOrder.current = [];
@@ -180,7 +182,7 @@ export function PromptRail({
     }
   }, [threadId]);
   useEffect(() => {
-    if (!threadId) return;
+    if (!threadId || !indexedTurn) return;
     let cancelled = false;
     setIndexState({ threadId, status: "loading" });
     void api<{ data: unknown }>("/threads/" + encodeURIComponent(threadId) + "/prompts")
@@ -196,7 +198,7 @@ export function PromptRail({
     return () => {
       cancelled = true;
     };
-  }, [threadId, revision]);
+  }, [threadId, indexedTurn]);
   useEffect(read, [threadId, entries]);
   useEffect(() => {
     if (!target || target.threadId !== threadId) return;

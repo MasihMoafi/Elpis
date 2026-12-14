@@ -65,7 +65,34 @@ test('bookmarks restore from the desktop store when the loopback origin changes'
   } finally { await f.close(); }
 });
 
-// Masih, 29 Oct: "When there is only one message we don't want this bar." The rail shows from the second prompt.
+test('follow-ups in one reply move the latest message without reloading the full prompt index', async () => {
+  const chat: Prompt[] = Array.from({ length: 4 }, (_, i) => [`t${i + 1}`, `Prompt ${i + 1}.`, `Answer ${i + 1}.`]);
+  let requests = 0;
+  const f = await fixture({ chat, running: true, routes: {
+    '/api/threads/chat-a/prompts': () => { requests++; return indexOf(chat); },
+  } });
+  try {
+    await f.open('chat-a');
+    await f.page.locator('.prompt-rail[data-indexed="true"]').waitFor();
+    const follow = async (turnId: string, text: string) => {
+      f.emit('message', { method: 'item/completed', params: { threadId: 'chat-a', turnId,
+        item: { id: text, type: 'userMessage', content: [{ type: 'text', text }] } } });
+      await f.page.locator('.message.user').filter({ hasText: text }).waitFor();
+    };
+    await follow('t4', 'First correction');
+    await follow('t4', 'Second correction');
+    assert.equal(requests, 1);
+    assert.equal(await f.page.locator('[data-slot="prompt-mark"]').count(), 4);
+    f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'completed', items: [] } } });
+    f.emit('message', { method: 'turn/started', params: { threadId: 'chat-a', turn: { id: 't5', status: 'inProgress', items: [] } } });
+    await follow('t5', 'A different request');
+    await f.page.locator('[data-slot="prompt-mark"]').nth(4).waitFor();
+    await f.page.locator('.prompt-rail[data-indexed="true"]').waitFor();
+    assert.equal(requests, 2);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 // As in the ChatGPT app, the rail appears from four prompts (specs/chatgpt-chat-style.md; 29 Oct, Masih: "I explicitly told
 // you to create a parity of chatgpt app ... the spaces, distances, etc. should be exactly like that").
 // R24: a hover card never covers text; here, the live "Working" row at the foot of a running chat.

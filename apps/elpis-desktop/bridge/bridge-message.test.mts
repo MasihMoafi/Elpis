@@ -307,7 +307,7 @@ test("the prompt index keeps the original item ID when a turn spans pages of ste
     turnId: "long-turn",
     item: { id: itemId, type: "userMessage", content: [{ type: "text", text }] },
   });
-  const { client } = fixture({
+  const { client, socket } = fixture({
     promptPages: {
       start: { data: [prompt("last-steer", "Later steering")], nextCursor: "middle" },
       middle: { data: [prompt("earlier-steer", "Earlier steering")], nextCursor: "oldest" },
@@ -316,9 +316,15 @@ test("the prompt index keeps the original item ID when a turn spans pages of ste
   });
   try {
     await client.initialize();
-    assert.deepEqual((await client.readPrompts(ROOT)).data, [
+    const [first, second] = await Promise.all([client.readPrompts(ROOT), client.readPrompts(ROOT)]);
+    assert.deepEqual(first, second);
+    assert.deepEqual(first.data, [
       { turnId: "long-turn", itemId: "original", text: "The original prompt", reply: "" },
     ]);
+    assert.equal(socket.sent.filter(row => row.method === "thread/read").length, 1, "read chat metadata once across all index pages");
+    assert.equal(socket.sent.filter(row => row.method === "thread/items/list").length, 3, "concurrent readers share one scan");
+    await client.readPrompts(ROOT);
+    assert.equal(socket.sent.filter(row => row.method === "thread/items/list").length, 6, "a later reader gets fresh history");
   } finally {
     client.close();
   }

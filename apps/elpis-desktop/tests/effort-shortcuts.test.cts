@@ -76,6 +76,24 @@ test('Shift+Up/Down leaves models without reasoning levels alone', async () => {
 });
 
 
+test('a live effort refusal stays visible alongside the saved choice', async () => {
+  const warning = 'Saved persistent for future replies. Elpis could not confirm the change for this reply.';
+  const f = await fixture({ running: true, routes: { ...routes,
+    '/api/models': () => ({ data: [{ ...model, supportedReasoningEfforts: [
+      ...model.supportedReasoningEfforts, { reasoningEffort: 'persistent', description: 'Persistent' },
+    ] }], nextCursor: null }),
+    '/api/threads/chat-a/effort': () => ({ reasoningEffort: 'persistent', warning }),
+  } });
+  try {
+    await f.open('chat-a');
+    const effort = f.page.getByLabel('Reasoning effort', { exact: true });
+    await chooseOption(effort, 'persistent');
+    await f.page.getByText(warning).first().waitFor();
+    assert.equal(await controlValue(effort), 'persistent');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Shift+Up/Down in shell mode preserves the configured reasoning effort', async () => {
   const f = await fixture({ routes }), { page } = f;
   try {

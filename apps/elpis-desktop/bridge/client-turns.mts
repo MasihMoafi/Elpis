@@ -135,9 +135,13 @@ async function internal_send(this: DesktopClient, clientState: ClientState, id: 
   );
 }
 
-/** Changes a chat's permission mode now, as the terminal's /permissions does: the engine applies it to
- * the running turn and later ones, and a bridged (Claude, Antigravity) chat follows the engine's
- * thread/settings/updated. Returns the mode the engine reports, never the one asked for. */
+async function runningTurnId(client: DesktopClient, state: ClientState, threadId: unknown) {
+  const page = await internal_rpc(client, state, "thread/turns/list", {
+    threadId, limit: 1, sortDirection: "desc", itemsView: "notLoaded",
+  });
+  return page.data?.find(turn => turn.status === "inProgress")?.id;
+}
+
 /** Change the current chat's speed through the engine; this never starts a model turn. */
 export async function impl_setServiceTier(this: DesktopClient, clientState: ClientState, id: unknown, raw: unknown) {
   const body = object(raw, ["enabled"]) as { enabled?: unknown };
@@ -161,17 +165,7 @@ export async function impl_setServiceTier(this: DesktopClient, clientState: Clie
     }
     const serviceTier = enabled ? fastTier : "default";
     // Capture the running turn before saving: a turn that ends during this change is never retargeted.
-    const turnId =
-      thread.status?.type === "active"
-        ? (
-            await internal_rpc(this, clientState, "thread/turns/list", {
-              threadId: id,
-              limit: 1,
-              sortDirection: "desc",
-              itemsView: "notLoaded",
-            })
-          ).data?.find((turn: { status?: string }) => turn.status === "inProgress")?.id
-        : null;
+    const turnId = thread.status?.type === "active" ? await runningTurnId(this, clientState, id) : null;
     await internal_rpc(this, clientState, "thread/settings/update", { threadId: id, serviceTier });
     const applied = await internal_rpc(this, clientState, "thread/resume", {
       threadId: id,
@@ -218,21 +212,21 @@ export async function impl_setEffort(this: DesktopClient, clientState: ClientSta
   return internal_mutate(clientState, id, async () => {
     const thread = await internal_current.call(this, clientState, id);
     if (!thread.desktopAccess.writable) throw new BridgeError("Only this agent's parent can change its effort.", 409);
+    const active = thread.status?.type === "active" && !/^(?:claude|agy)\//.test(thread.model ?? "");
+    // Capture before the save. A turn that finishes during it must never be replaced as the target.
+    const turnId = active ? await runningTurnId(this, clientState, id) : null;
     await internal_rpc(this, clientState, "thread/settings/update", { threadId: id, effort });
-    if (thread.status?.type === "active" && !/^(?:claude|agy)\//.test(thread.model ?? "")) {
-      const turnId = (
-        await internal_rpc(this, clientState, "thread/turns/list", {
-          threadId: id,
-          limit: 1,
-          sortDirection: "desc",
-          itemsView: "notLoaded",
-        })
-      ).data?.find((turn: { status?: string }) => turn.status === "inProgress")?.id;
-      // A turn that ended meanwhile needs nothing: the next one starts with the saved effort.
-      if (turnId)
-        await internal_rpc(this, clientState, "turn/settings/update", { threadId: id, turnId, effort }).catch(() => {});
+    const saved = { reasoningEffort: effort };
+    if (!active) return saved;
+    if (turnId) {
+      try {
+        const live = await internal_rpc(this, clientState, "turn/settings/update", { threadId: id, turnId, effort });
+        if (live.status === "applied") return saved;
+      } catch {
+        // A failed live update does not undo the separately saved chat preference.
+      }
     }
-    return { reasoningEffort: effort };
+    return { ...saved, warning: `Saved ${effort} for future replies. Elpis could not confirm the change for this reply.` };
   });
 }
 
@@ -265,6 +259,9 @@ async function awaitSettingsUpdate(
   }
 }
 
+/** Changes a chat's permission mode now, as the terminal's /permissions does: the engine applies it to
+ * the running turn and later ones, and a bridged (Claude, Antigravity) chat follows the engine's
+ * thread/settings/updated. Returns the mode the engine reports, never the one asked for. */
 export async function impl_setPermissions(this: DesktopClient, clientState: ClientState, id: unknown, raw: unknown) {
   const body = object(raw, ["permissions"]) as { permissions?: unknown };
   const mode = permissionMode(body.permissions);
@@ -381,14 +378,7 @@ export async function impl_steer(
         !/^(no active turn to steer|expected active turn id)/.test(failure.engineMessage)
       )
         throw error;
-      const running = (
-        await internal_rpc(this, clientState, "thread/turns/list", {
-          threadId: id,
-          limit: 1,
-          sortDirection: "desc",
-          itemsView: "notLoaded",
-        })
-      ).data?.find((turn: { status?: string }) => turn.status === "inProgress")?.id;
+      const running = await runningTurnId(this, clientState, id);
       if (running && running !== params.expectedTurnId)
         return internal_rpc(this, clientState, "turn/steer", { ...params, additionalContext, expectedTurnId: running });
       if (running) throw error;
@@ -408,14 +398,7 @@ export async function impl_interrupt(this: DesktopClient, clientState: ClientSta
       if (!/read-only/.test((error as Error).message)) throw error;
     });
     let turnId: string | null | undefined = body.turnId === undefined ? null : text(body.turnId, "turn ID", 200);
-    turnId ??= (
-      await internal_rpc(this, clientState, "thread/turns/list", {
-        threadId: id,
-        limit: 1,
-        sortDirection: "desc",
-        itemsView: "notLoaded",
-      })
-    ).data?.find((turn: { status?: string }) => turn.status === "inProgress")?.id;
+    turnId ??= await runningTurnId(this, clientState, id);
     if (!turnId) throw new BridgeError("This agent is not running", 409);
     return internal_rpc(this, clientState, "turn/interrupt", { threadId: id, turnId });
   });

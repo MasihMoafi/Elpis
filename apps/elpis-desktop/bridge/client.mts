@@ -185,8 +185,20 @@ export class DesktopClient extends EventEmitter {
   async appendUser(id: string, message: import("./router/sources/elpis-chat-history.mts").ChatMessage) {
     return clientThreadActions.impl_appendUser.call(this, this.#state, id, message);
   }
+  #promptReads = new Map<unknown, { revision: number | undefined; result: ReturnType<typeof clientThreadList.impl_readPrompts> }>();
   async readPrompts(id?: unknown) {
-    return clientThreadList.impl_readPrompts.call(this, this.#state, id);
+    // Two windows opening the same history can share the work. Never retain the
+    // completed index, or reuse it after a new turn starts.
+    const revision = this.#state.turnRevisions.get(id);
+    const pending = this.#promptReads.get(id);
+    if (pending && pending.revision === revision) return pending.result;
+    const result = clientThreadList.impl_readPrompts.call(this, this.#state, id);
+    this.#promptReads.set(id, { revision, result });
+    try {
+      return await result;
+    } finally {
+      if (this.#promptReads.get(id)?.result === result) this.#promptReads.delete(id);
+    }
   }
   async media(id?: unknown, turn?: unknown, itemId?: unknown, inputIndex?: unknown) {
     return clientThreadList.impl_media.call(this, this.#state, id, turn, itemId, inputIndex);
