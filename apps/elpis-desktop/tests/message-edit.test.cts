@@ -62,7 +62,12 @@ test('a complete recent Claude turn edits with an older cursor; Cancel/Escape an
 
   await turn.getByRole('button', { name: 'Edit message', exact: true }).click();
   await edit.fill('Deliberate revised verdict 715');
-  await form.getByRole('button', { name: 'Send', exact: true }).click();
+  await edit.press('End');
+  await edit.press('Shift+Enter');
+  assert.equal(await edit.inputValue(), 'Deliberate revised verdict 715\n');
+  assert.equal(replacements().length, 0);
+  await edit.press('Backspace');
+  await edit.press('Enter');
   await form.getByRole('alert').filter({ hasText: 'Private replacement refused' }).waitFor();
   assert.equal(await edit.inputValue(), 'Deliberate revised verdict 715');
   assert.equal(await composer.inputValue(), 'Unrelated composer draft');

@@ -7,7 +7,7 @@ import { useSteadyRowList } from "@/lib/whole-rows";
 type Inputs = {
   selected: Thread | null;
   openSplit: (thread: Thread) => void;
-  openThread: (thread: Thread) => Promise<void>;
+  openThread: (thread: Thread, focusDraft: boolean) => Promise<void>;
 };
 
 export function useSidebarSelection({ selected, openSplit, openThread }: Inputs) {
@@ -44,7 +44,8 @@ export function useSidebarSelection({ selected, openSplit, openThread }: Inputs)
       setMarked([]);
       markAnchor.current = thread.id;
       onOpen?.();
-      void openThread(thread);
+      // Enter and arrow previews stay in the sidebar. A pointer click starts typing in the draft.
+      void openThread(thread, event.detail > 0);
     }
   }
   return { marked, setMarked, threadList, rowLinks, clickRow };

@@ -20,6 +20,7 @@ import { CopyButton } from "@/components/markdown-text";
 import { plainText } from "@/lib/message-copy";
 import { InkRow } from "@/components/ink-row";
 import { messageDomId } from "@/lib/message-reply";
+import { isSendKey } from "@/lib/preferences";
 import type { VersionControl } from "@/lib/turn-replacement";
 
 /** What a person can do with a message: the hover buttons, the "…" and the right-click menu all draw this one list.
@@ -210,15 +211,22 @@ export function UserMessage({
   const bodyRef = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);
+  const folded = long && !open;
+  const markOverflow = (node: HTMLDivElement) => {
+    node.toggleAttribute("data-more-below", node.hasAttribute("data-clamped") && node.scrollHeight - node.clientHeight - node.scrollTop > 1);
+  };
   useLayoutEffect(() => {
     const element = bodyRef.current;
     if (!element) return;
-    const check = () => setLong(element.scrollHeight > LONG_MESSAGE_PX + 8);
+    const check = () => {
+      setLong(element.scrollHeight > LONG_MESSAGE_PX + 8);
+      markOverflow(element);
+    };
     check();
     const observer = new ResizeObserver(check);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [body, editing]);
+  }, [body, editing, folded]);
   if (editing)
     return (
       <form
@@ -237,7 +245,12 @@ export function UserMessage({
           disabled={busy}
           onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === "Escape" && !busy) cancel();
+            if (isSendKey(e)) {
+              e.preventDefault();
+              if (!e.repeat) e.currentTarget.form?.requestSubmit();
+            }
           }}
         />
         <p className="text-xs text-muted-foreground">
@@ -301,7 +314,14 @@ export function UserMessage({
     >
       <div className="message user">
         {replyContent}
-        <div ref={bodyRef} className="message-body" dir="auto" data-clamped={long && !open ? "" : undefined}>
+        <div
+          ref={bodyRef}
+          className="message-body"
+          dir="auto"
+          data-clamped={folded ? "" : undefined}
+          tabIndex={folded ? 0 : undefined}
+          onScroll={event => markOverflow(event.currentTarget)}
+        >
           {bodyContent ?? body}
         </div>
         {long && (

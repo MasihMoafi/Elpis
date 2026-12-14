@@ -12,7 +12,7 @@ export function useWorkspaceSidebarState(
   session: ReturnType<typeof useConversationSession>,
   options: ReturnType<typeof useConversationOptions>,
   openSplit: (thread: Thread) => void,
-  openThread: (thread: Thread) => Promise<void>,
+  openThread: (thread: Thread, focusDraft: boolean) => Promise<void>,
 ) {
   const { pins, togglePinned } = usePins();
   const { bookmarks, toggleBookmarked } = useBookmarks();

@@ -119,9 +119,13 @@ test('sidebar: projects, toggle, D to delete, arrows, Ctrl/Shift selection, hove
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click(); await dialog.waitFor({ state: 'hidden' });
     }
 
-    // 4. D right after clicking a row asks to delete it, exactly like the menu's Delete; typing D in the composer does not.
+    // A clicked chat is ready to type. Only D on a keyboard-focused row asks to delete.
     await link('bravo').click(); await eventually(async () => assert.equal(await shown(), 'Bravo'));
-    assert.equal(await focusedRow(), 'bravo', 'clicking a row focuses it');
+    await page.keyboard.press('d');
+    assert.equal(await page.getByLabel('Message Elpis').inputValue(), 'd');
+    assert.equal(await dialog.count(), 0);
+    await link('bravo').focus();
+    assert.equal(await focusedRow(), 'bravo');
     await page.keyboard.press('d');
     await dialog.getByText('Delete “Bravo”?').waitFor();
     const skip = dialog.getByRole('checkbox', { name: 'Don’t show me this again' }); assert.equal(await skip.isChecked(), false);
@@ -158,6 +162,7 @@ test('sidebar: projects, toggle, D to delete, arrows, Ctrl/Shift selection, hove
 
     // 7. With confirmation off, D deletes at once; Settings → General turns it back on.
     await link('echo').click(); await eventually(async () => assert.equal(await shown(), 'Echo'));
+    await link('echo').focus();
     await page.keyboard.press('d');
     await eventually(async () => assert.ok(deleted.includes('echo'))); assert.equal(await dialog.count(), 0, 'no confirmation once turned off');
     await openSettings(page);
@@ -166,7 +171,7 @@ test('sidebar: projects, toggle, D to delete, arrows, Ctrl/Shift selection, hove
     await eventually(async () => assert.equal(await page.evaluate(() => { const value = localStorage.getItem('elpis-preferences-v1'); if (value === null) throw Error('Preferences are missing'); return JSON.parse(value).confirmDeleteChats; }), true));
     await leaveSettings(page);
     // The D key works in a Persian layout too, where it types ی.
-    await link('foxtrot').click(); await page.evaluate(() => { const active = document.activeElement; if (!active) throw Error('No focused element'); return active.dispatchEvent(new KeyboardEvent('keydown', { key: 'ی', code: 'KeyD', bubbles: true })); });
+    await link('foxtrot').focus(); await page.evaluate(() => { const active = document.activeElement; if (!active) throw Error('No focused element'); return active.dispatchEvent(new KeyboardEvent('keydown', { key: 'ی', code: 'KeyD', bubbles: true })); });
     await dialog.getByText('Delete “Foxtrot”?').waitFor();
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 

@@ -64,7 +64,7 @@ export function useWorkspaceState() {
     session,
     options,
     thread => forward.openSplit(thread),
-    thread => forward.openThread(thread),
+    (thread, focusDraft) => forward.openThread(thread, focusDraft),
   );
   const {
     pins,

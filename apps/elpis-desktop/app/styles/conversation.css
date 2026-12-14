@@ -77,8 +77,10 @@
 .user-turn .message.user { margin-bottom:0; }
 .user-turn .message-actions { left:auto; right:0; }
 .message-actions .copy-status { font-size:var(--text-xs); }
-/* A long message of his folds to about twelve lines (chat-message.tsx LONG_MESSAGE_PX), fading out above its chevron. */
-.message.user .message-body[data-clamped] { max-height:288px; overflow:hidden; mask-image:linear-gradient(to bottom, #000 75%, transparent); }
+/* The folded viewport scrolls independently. At either edge the transcript takes over. */
+.message.user .message-body[data-clamped] { max-height:288px; overflow-y:auto; scrollbar-width:thin; }
+.message.user .message-body[data-more-below] { mask-image:linear-gradient(to bottom, #000 calc(100% - 32px), transparent); }
+.message.user .message-body[data-clamped]:focus-visible { outline:1px solid var(--ring); outline-offset:2px; }
 .message.user .message-fold { display:flex; margin:2px -8px -6px auto; }
 .message.user.editing { width:min(100%, 680px); max-width:100%; display:flex; flex-direction:column; gap:8px; white-space:normal; }
 .code-block { position:relative; margin:0 0 14px; min-width:0; max-width:100%; }
@@ -230,6 +232,8 @@
  * picture in its step, the full view over the page, and a card per created file after the reply. */
 .activity-thumb { flex:none; width:var(--control-h); height:var(--control-h); object-fit:cover; border:1px solid var(--border); border-radius:var(--corner-radius-sm, var(--cut-sm) 0); corner-shape:var(--corner-shape, bevel); background:var(--card); cursor:zoom-in; transition:transform .15s ease, box-shadow .15s ease; }
 .activity-thumb:hover { transform:rotate(-2deg); box-shadow:var(--shadow); }
+button.image-open { max-width:100%; cursor:zoom-in; background:transparent; }
+button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 /* Keep the artwork intact. The chat owns the bevel and the mark, outside the image pixels. */
 .chat-image-frame {
   position:relative; display:inline-block; max-width:100%; margin-top:var(--cut-lg);

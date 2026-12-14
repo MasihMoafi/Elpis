@@ -75,12 +75,34 @@ export function useWorkspaceNavigation(
 export function useSidebarKeys() {
   const arrowSelect = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
+    // Keep the first vertical arrow after a row click available for browsing.
+    // Once typing or another pointer gesture begins, the editor owns every key.
+    let clicked: HTMLElement | null = null;
+    const pointer = (event: PointerEvent) => {
+      clicked = event.target instanceof Element ? event.target.closest("aside.sidebar .thread-link") : null;
+    };
+    const firstKey = (event: KeyboardEvent) => {
+      const link = clicked;
+      clicked = null;
+      if (!link?.isConnected || !link.closest(".thread-row.active") || event.isComposing ||
+          event.altKey || event.shiftKey || event.ctrlKey || event.metaKey ||
+          (event.key !== "ArrowDown" && event.key !== "ArrowUp") ||
+          !(event.target instanceof HTMLTextAreaElement) || event.target.value || !event.target.closest(".composer")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      link.focus({ preventScroll: true });
+      link.dispatchEvent(new KeyboardEvent("keydown", { key: event.key, bubbles: true, cancelable: true }));
+    };
     const cancel = () => {
       clearTimeout(arrowSelect.current);
       arrowSelect.current = undefined;
     };
     document.addEventListener("focusout", cancel);
+    document.addEventListener("pointerdown", pointer, true);
+    document.addEventListener("keydown", firstKey, true);
     return () => {
+      document.removeEventListener("pointerdown", pointer, true);
+      document.removeEventListener("keydown", firstKey, true);
       document.removeEventListener("focusout", cancel);
       cancel();
     };

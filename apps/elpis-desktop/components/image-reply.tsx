@@ -1,6 +1,7 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Box, Reply } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -111,15 +112,49 @@ export function ReplyableImage({
       restore?.();
     };
   }, [src, compact, framed, interactive]);
-  const picture = framed ? (
-    <span className="chat-image-frame">
-      {children}
-      <span className="chat-image-crest" aria-hidden="true">
-        <Box size={16} strokeWidth={1.5} />
-      </span>
-    </span>
-  ) : children;
-  if (!reply) return framed ? <span ref={root}>{picture}</span> : children;
+  const [viewing, setViewing] = useState(false);
+  const picture = (
+    <>
+      <Button
+        type="button"
+        size="content"
+        variant="ghost"
+        className={framed ? "image-open chat-image-frame" : "image-open"}
+        aria-label={`Open image: ${name}`}
+        aria-haspopup="dialog"
+        title="View full size"
+        onClick={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          setViewing(true);
+        }}
+      >
+        {children}
+        {framed && (
+          <span className="chat-image-crest" aria-hidden="true">
+            <Box size={16} strokeWidth={1.5} />
+          </span>
+        )}
+      </Button>
+      {viewing && createPortal(
+        <dialog
+          ref={node => { if (node && !node.open) node.showModal(); }}
+          className="image-view"
+          aria-label={name}
+          onClose={() => setViewing(false)}
+          onClick={event => {
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.close();
+          }}
+        >
+          <img src={src} alt={name} />
+        </dialog>,
+        document.body,
+      )}
+    </>
+  );
+  if (!reply) return <span ref={root}>{picture}</span>;
   return (
     <span
       ref={root}

@@ -220,11 +220,11 @@ export function useOpenConversation({
 
   // Reselecting a chat is a jump to its latest reply. Keep the live transcript and draft.
   const openThread = useCallback(
-    async (thread: Thread) => {
+    async (thread: Thread, focusDraft = true) => {
       // The keyed draft carries focus across replacement. Do this before history loads so the
       // first keystroke lands in the new chat and a late reply never steals focus back.
-      if (composerRef.current) composerRef.current.focus({ preventScroll: true });
-      else {
+      if (focusDraft && composerRef.current) composerRef.current.focus({ preventScroll: true });
+      else if (focusDraft) {
         const origin = document.activeElement;
         requestAnimationFrame(() => {
           if (selectedRef.current?.id !== thread.id) return;

@@ -105,6 +105,14 @@ for (const colorScheme of ['dark', 'light']) test(`chat frames a wide illustrati
     assert.ok(result.framed, 'the app draws an angled frame outside the picture');
     assert.ok(result.clear, 'the centered emblem leaves every image pixel visible');
     assert.ok(result.fits && Math.abs(result.ratio - 2) < 0.01, 'the entire landscape fits');
+    await image.click();
+    const full = page.getByRole('dialog', { name: 'Landscape' });
+    await full.getByRole('img').waitFor();
+    await page.keyboard.press('Escape');
+    await full.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Open image: Landscape' }).press('Enter');
+    await full.click();
+    await full.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Reply to image: Landscape' }).click();
     const preview = page.locator('.composer [data-slot="reply-preview"] img');
     await preview.waitFor();

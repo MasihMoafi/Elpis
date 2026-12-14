@@ -25,6 +25,18 @@ test('a long message folds and opens with its chevron; a short one does not fold
   const body = long.locator('.message-body');
   const folded = (await body.boundingBox()).height;
   assert.ok(folded <= 290, `folded to about twelve lines, was ${folded}px`);
+  const top = await page.locator('.chat-scroll').evaluate((node: HTMLElement) => node.scrollTop);
+  await body.hover();
+  await page.mouse.wheel(0, 130);
+  await page.waitForFunction(() => document.querySelector('.message-body[data-clamped]')!.scrollTop > 0);
+  assert.equal(await page.locator('.chat-scroll').evaluate((node: HTMLElement) => node.scrollTop), top);
+  await body.focus();
+  await page.keyboard.press('End');
+  await page.waitForFunction(() => {
+    const node = document.querySelector('.message-body[data-clamped]')!;
+    return node.scrollHeight - node.clientHeight - node.scrollTop <= 1 && getComputedStyle(node).maskImage === 'none';
+  });
+  assert.equal(await fold.getAttribute('aria-expanded'), 'false');
   await fold.click();
   const opened = (await body.boundingBox()).height;
   assert.ok(opened > folded + 200, `opens to the whole message: ${folded} → ${opened}`);

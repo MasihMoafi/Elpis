@@ -1,7 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -152,42 +151,18 @@ function CreatedFile({ path, onError }: { path: string; onError: (message: strin
  * click closes it. Nothing shows when the image can't be read. The full view lives on the page's body, since the
  * thumbnail may sit inside a row's summary. */
 export function ImageThumb({ src, name, large = false }: { src: string; name: string; large?: boolean }) {
-  const [failed, setFailed] = useState(false),
-    view = useRef<HTMLDialogElement>(null);
+  const [failed, setFailed] = useState(false);
   if (failed) return null;
   return (
-    <>
-      <ReplyableImage src={src} name={name} compact={!large}>
-        <img
-          className={large ? "activity-image" : "activity-thumb"}
-          src={src}
-          alt={name}
-          title="Click to view full size"
-          loading="lazy"
-          decoding="async"
-          onError={() => setFailed(true)}
-          onClick={event => {
-            event.preventDefault();
-            event.stopPropagation();
-            view.current?.showModal();
-          }}
-        />
-      </ReplyableImage>
-      {typeof document !== "undefined" &&
-        createPortal(
-          <dialog
-            ref={view}
-            className="image-view"
-            aria-label={name}
-            onClick={event => {
-              event.stopPropagation();
-              event.currentTarget.close();
-            }}
-          >
-            <img src={src} alt={name} />
-          </dialog>,
-          document.body,
-        )}
-    </>
+    <ReplyableImage src={src} name={name} compact={!large}>
+      <img
+        className={large ? "activity-image" : "activity-thumb"}
+        src={src}
+        alt={name}
+        loading="lazy"
+        decoding="async"
+        onError={() => setFailed(true)}
+      />
+    </ReplyableImage>
   );
 }
