@@ -5,6 +5,7 @@ function createMainQuitImpl({
   loveSpotApp,
   workflowsApp,
   executableLauncher,
+  prepareRestart,
   mayClose,
   state,
 }: {
@@ -12,6 +13,7 @@ function createMainQuitImpl({
   loveSpotApp: boolean;
   workflowsApp: boolean;
   executableLauncher: (file: string) => string;
+  prepareRestart?: () => Promise<void>;
   mayClose: (host?: import("electron").BrowserWindow) => boolean;
   state: import("./main-backend.cts").MainState;
 }) {
@@ -71,6 +73,10 @@ function createMainQuitImpl({
         await sessionWindows?.flushBrowsers();
         await state.getStore()?.flush();
         await checkRestart();
+        if (pendingRestartTarget && prepareRestart) {
+          await prepareRestart();
+          await checkRestart();
+        }
         if (pendingRestartTarget) executableLauncher(pendingRestartTarget);
         state.setClosing(true);
         state.getSleepBlocker()?.dispose();

@@ -123,6 +123,16 @@ function createAppUpdatesImpl({
   return {
     status: () => refresh(),
     restart: requestRestart,
+    async prepareRestart() {
+      if (!refresh().engine) return;
+      const selected = resolved(engineLauncher);
+      if (!selected) throw Error("The selected engine is missing. Check the installation.");
+      const target = selectEngine(selected);
+      const { activateInstalledEngine } = await import("./runtime.mts");
+      await activateInstalledEngine(target);
+      const latest = resolved(engineLauncher);
+      if (!latest || selectEngine(latest) !== target) throw Error("The engine selection changed. Retry the update.");
+    },
     subscribe(listener: (state: State) => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);

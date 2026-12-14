@@ -133,16 +133,15 @@ test("an engine update cannot restart through a missing desktop launcher", async
   }
 });
 
-test("quit can await fire-and-forget draft writes and a refused save stays blocked until retry", async () => {
+type Patch = { key: string; value: string };
+function desktopApi(invoke: (channel: string, patch: Patch) => Promise<unknown>) {
   const vm = require("node:vm"),
     ipc = new EventEmitter() as Emitter & {
       sendSync: () => unknown;
-      invoke: (channel: string, patch: { key: string; value: string }) => Promise<unknown>;
+      invoke: typeof invoke;
     };
-  const waiting: { patch: { key: string; value: string }; resolve: (result: unknown) => void }[] = [];
   ipc.sendSync = () => ({ values: {}, revision: 0 });
-  ipc.invoke = (_channel: string, patch: { key: string; value: string }) =>
-    new Promise(resolve => waiting.push({ patch, resolve }));
+  ipc.invoke = invoke;
   const context = vm.createContext({
     require: () => ({
       ipcRenderer: ipc,
@@ -159,7 +158,23 @@ test("quit can await fire-and-forget draft writes and a refused save stays block
       })
     : fs.readFileSync(preloadPath("preload"), "utf8");
   vm.runInContext(source, context);
-  const { storage } = context.api;
+  return context.api;
+}
+
+test("reopening settings during an update refusal preserves the retry action", async () => {
+  const status = { available: true, desktop: false, engine: true, restarting: false, error: "Wait for earlier chats." };
+  const { updates } = desktopApi(async channel =>
+    channel === "elpis:updates:status" ? status : { error: "Restart refused" },
+  );
+  assert.deepEqual(await updates.status(), status);
+  await assert.rejects(updates.restart(), /Restart refused/);
+  const denied = desktopApi(async () => ({ error: "Elpis application frame required" }));
+  await assert.rejects(denied.updates.status(), /application frame/);
+});
+
+test("quit can await fire-and-forget draft writes and a refused save stays blocked until retry", async () => {
+  const waiting: { patch: Patch; resolve: (result: unknown) => void }[] = [];
+  const { storage } = desktopApi((_channel, patch) => new Promise(resolve => waiting.push({ patch, resolve })));
   storage.setItem("elpis-draft-v1:chat", "Final words");
   let saved = false;
   const flush = storage.flush().then(() => {

@@ -1,6 +1,5 @@
 "use strict";
 
-const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const { pathToFileURL }: typeof import("node:url") = require("node:url");
 const { startBrowserAgentSocket }: typeof import("./browser-agent.cts") = require("./browser-agent.cts");
@@ -134,7 +133,9 @@ function createMainBackendImpl({
       const { DesktopClient, existingSocket, elpisHome } = await import(
         pathToFileURL(path.join(appDir, "../bridge/client.mts")).href
       );
-      const { ensureInstalledRuntime, selectedDesktopEngine } = await import(pathToFileURL(path.join(appDir, "runtime.mts")).href);
+      const { ensureInstalledRuntime, selectedDesktopEngine, engineAt } = await import(
+        pathToFileURL(path.join(appDir, "runtime.mts")).href
+      );
       const { browserMcpConfig } = await import(pathToFileURL(path.join(appDir, "../bridge/browser-mcp.mts")).href);
       const { scheduleMcpConfig, scheduleHandler } = await import(pathToFileURL(path.join(appDir, "../bridge/schedule-mcp.mts")).href);
       const browserAgentSocket = (await startBrowserAgentSocket({
@@ -170,10 +171,8 @@ function createMainBackendImpl({
         // A connected terminal may keep the previous bridge and engine alive after an install.
         const noteEngine = () => {
           try {
-            updates.setRunningEngine(
-              JSON.parse(fs.readFileSync(path.join(path.dirname(existingSocket()), "state.json"), "utf8")).engine,
-              selectedDesktopEngine,
-            );
+            const engine = engineAt(existingSocket());
+            if (engine) updates.setRunningEngine(engine, selectedDesktopEngine);
           } catch {}
         };
         client.on("event", (event: { type?: string; data?: { connected?: boolean } }) => {

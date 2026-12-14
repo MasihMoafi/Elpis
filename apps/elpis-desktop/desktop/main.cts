@@ -95,7 +95,9 @@ const { mayClose, prepareWindows, openWindow } = createMainBackend({
   updates,
   loveSpotApp,
 });
-const { quitApp, isQuitting } = createMainQuit({ app, loveSpotApp, workflowsApp, executableLauncher, mayClose, state });
+const { quitApp, isQuitting } = createMainQuit({
+  app, loveSpotApp, workflowsApp, executableLauncher, prepareRestart: updates.prepareRestart, mayClose, state,
+});
 
 if (!app.requestSingleInstanceLock(profile.lockData)) {
   app.quit();

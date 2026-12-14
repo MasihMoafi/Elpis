@@ -8,7 +8,7 @@ import path from "node:path";
 import http from "node:http";
 import net from "node:net";
 import { createHash } from "node:crypto";
-import { ensureInstalledRuntime, selectedDesktopEngine } from "./runtime.mts";
+import { activateInstalledEngine, ensureInstalledRuntime, selectedDesktopEngine } from "./runtime.mts";
 
 for (const packaged of [false, true])
   test(`desktop reuses ${packaged ? "packaged" : "legacy"} installation and keeps explicit sockets external`, async () => {
@@ -139,10 +139,24 @@ test("a running engine from another installation is asked to hand over to the se
     assert.equal(
       JSON.parse(fs.readFileSync(path.join(dir, "called.json"), "utf8")),
       selected,
-      "the selected installation takes over",
+      "startup asks the selected installation to take over",
     );
+    const helper = path.join(dir, "new/tools/elpis-claude/shared-runtime.mts");
+    const drain = path.join(socketDir, "drain.json");
+    fs.writeFileSync(drain, "{}");
+    fs.writeFileSync(helper, `console.log("engine " + ${JSON.stringify(old)});`);
+    await assert.rejects(activateInstalledEngine(selected, env), /earlier chats/);
+    fs.unlinkSync(drain);
+    fs.writeFileSync(helper, "process.exit(1);");
+    await assert.rejects(activateInstalledEngine(selected, env), /Engine update failed/);
+    fs.writeFileSync(helper, `import fs from 'node:fs';
+      fs.writeFileSync(${JSON.stringify(path.join(socketDir, "state.json"))}, JSON.stringify({ engine:process.env.ELPIS_ENGINE_BIN }));`);
+    await activateInstalledEngine(selected, env);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(socketDir, "state.json"), "utf8")).engine, selected);
+    await assert.rejects(activateInstalledEngine(selected, { ...env, ELPIS_BRIDGE_SOCKET: socketPath }), /external/);
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

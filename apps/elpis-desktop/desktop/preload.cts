@@ -129,7 +129,10 @@ contextBridge.exposeInMainWorld("elpisDesktop", {
     },
   },
   updates: {
-    status: () => ipcRenderer.invoke("elpis:updates:status").then(checked),
+    // A restart refusal is also the status of an available, retryable update.
+    status: () => ipcRenderer.invoke("elpis:updates:status").then(result =>
+      result && typeof result.available === "boolean" ? result : checked(result),
+    ),
     restart: () => ipcRenderer.invoke("elpis:updates:restart").then(checked),
     subscribe: callback => {
       const listener = (_event: IpcRendererEvent, state: AppUpdateState) => callback(state);

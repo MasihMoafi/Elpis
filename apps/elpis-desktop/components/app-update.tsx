@@ -42,6 +42,7 @@ export function AppUpdate({
         {state?.error ?? (state ? "No update ready." : "Update status is available in the desktop app.")}
       </span>
     ) : null;
+  const engineOnly = state.engine && !state.desktop;
   const restart = async () => {
     try {
       await window.elpisDesktop?.updates?.restart();
@@ -61,9 +62,9 @@ export function AppUpdate({
         size="sm"
         disabled={state.restarting}
         onClick={() => void restart()}
-        title="Save your drafts and restart to apply the installed update"
+        title={engineOnly ? "Save drafts and restart with the selected engine" : "Save drafts and restart with the installed desktop update"}
       >
-        {state.restarting ? "Restarting…" : "Update ready · Restart"}
+        {state.restarting ? "Restarting…" : engineOnly ? "Engine update · Restart" : "Update ready · Restart"}
       </Button>
     </div>
   );
