@@ -17,7 +17,7 @@ import { historyPath, type HistoryPage } from "@/lib/chat-history";
 import { errorText } from "@/lib/error-text.mts";
 import { sendQueuedFollowUp } from "@/lib/follow-ups";
 import { HEART_REACTION, nativeHeartReaction } from "@/lib/heart-reactions";
-import { liveEventItemKey, mergeLiveItem, RETRYING, retryRecovered, runtimeErrorNotice } from "@/lib/live-events";
+import { CONTEXT_CHANGED, liveEventItemKey, mergeLiveItem, RETRYING, retryRecovered, runtimeErrorNotice } from "@/lib/live-events";
 import { notifyApproval, notifyRuntimeEvent } from "@/lib/notifications";
 import { reloadSettings } from "@/lib/settings-store";
 import type { useLoveActivity } from "@/lib/use-love-activity";
@@ -267,6 +267,9 @@ export function useRuntimeEvents({
           notifyRuntimeEvent(method, params, threadsRef.current, id => void openThread({ id } as Thread));
           void sendQueuedFollowUp(method, params).catch(e => setError(String(e)));
           const threadId: string | undefined = params.threadId ?? params.thread?.id;
+          if (threadId && (method === "thread/tokenUsage/updated" ||
+            (method === "item/completed" && params.item?.type === "contextCompaction")))
+            window.dispatchEvent(new CustomEvent(CONTEXT_CHANGED, { detail: { threadId, usage: params.tokenUsage } }));
           if (viewRef.current === "chat" && selectedRef.current?.id === threadId) {
             const reaction = nativeHeartReaction(method, params);
             if (reaction) window.dispatchEvent(new CustomEvent(HEART_REACTION, { detail: reaction }));

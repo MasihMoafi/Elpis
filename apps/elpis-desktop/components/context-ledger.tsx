@@ -118,7 +118,7 @@ export function LedgerView({
         <div className="context-ledger-compact">
           <span title={compact.available ? undefined : compact.reason}>
             <Button type="button" size="sm" variant="secondary" disabled={!compact.available} onClick={compact.run}>
-              Compact session
+              {compact.starting ? "Starting compaction…" : "Compact session"}
             </Button>
           </span>
         </div>

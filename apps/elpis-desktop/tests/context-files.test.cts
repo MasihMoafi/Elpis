@@ -5,7 +5,7 @@ const fs: typeof import('node:fs/promises') = require('node:fs/promises');
 type ContextFile = { name: string; path: string; group: string; estimatedTokens: number; included: boolean; reason: string; selectable: boolean };
 type ContextUpdate = { path: string; included: boolean };
 type ContextRoutes = Record<string, (body?: ContextUpdate) => unknown> & { '/api/threads/chat-a/context'(): unknown };
-type Fixture = { page: Page; errors: string[]; posts: { path: string; body: unknown }[]; open(id: string): Promise<void>; close(): Promise<void> };
+type Fixture = { page: Page; errors: string[]; posts: { path: string; body: unknown }[]; open(id: string): Promise<void>; close(): Promise<void>; emit(name: string, value: object): void };
 const { fixture }: { fixture(options?: { staticDir?: string | undefined; width?: number; height?: number; colorScheme?: 'light' | 'dark'; routes?: ContextRoutes }): Promise<Fixture> } = require('./parity-fixture.cts');
 const { files, contextRoutes }: { files(): [ContextFile, ContextFile, ContextFile, ...ContextFile[]]; contextRoutes(): ContextRoutes } = require('./context-files-fixture.cts');
 const { assertUiFit }: { assertUiFit(container: Locator, label: string): Promise<void> } = require('./ui-fit.cts');
@@ -13,6 +13,56 @@ type Box = [number, number, number, number];
 type Frame = { popup: Box | null; app: Box | null; composer: Box | null };
 type TraceWindow = typeof window & { __contextOpeningFrames: Frame[]; __traceContextOpening: boolean };
 const popupOf = (page: Page) => page.getByRole('dialog', { name: 'Context window usage', exact: true });
+
+test('compact reports the request, updates the right ring immediately and ignores an older read', async t => {
+  let release!: () => void, finish!: () => void, sawRead!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const oldRead = new Promise<void>(resolve => { finish = resolve; });
+  const started = new Promise<void>(resolve => { sawRead = resolve; });
+  let block = false;
+  const f = await fixture({ routes: {
+    ...contextRoutes(),
+    '/api/threads/chat-a/context': async () => {
+      if (block) { sawRead(); await oldRead; }
+      return { threadId: 'chat-a', ledger: { used: 160000, window: 200000, categories: [] }, compact: { available: true } };
+    },
+    '/api/threads/chat-a/compact': async () => { await pending; return {}; },
+  } });
+  t.after(async () => { release(); finish(); await f.close(); });
+  const ring = f.page.locator('.composer .context-ring');
+  await open(f);
+  await popupOf(f.page).getByRole('button', { name: 'Compact session' }).click();
+  await popupOf(f.page).getByRole('button', { name: 'Starting compaction…', disabled: true }).waitFor();
+  release();
+  await popupOf(f.page).waitFor({ state: 'hidden' });
+  block = true;
+  f.emit('message', { method: 'item/completed', params: {
+    threadId: 'chat-a', turnId: 'compact', item: { id: 'compact-1', type: 'contextCompaction' },
+  } });
+  await started;
+  const report = (threadId: string, totalTokens: number) => f.emit('message', { method: 'thread/tokenUsage/updated',
+    params: { threadId, tokenUsage: { last: { totalTokens }, modelContextWindow: 200000 } } });
+  report('chat-a', 40000);
+  await f.page.getByRole('button', { name: 'Context window: 20% used' }).waitFor({ timeout: 2000 });
+  report('chat-b', 199000);
+  finish();
+  await animationFrames(f.page);
+  assert.equal(await ring.getAttribute('aria-label'), 'Context window: 20% used');
+});
+
+test('the compaction button shows a refusal and allows retry in place', async t => {
+  const f = await fixture({ routes: {
+    ...contextRoutes(),
+    '/api/threads/chat-a/context': () => ({ threadId: 'chat-a', ledger: { used: 130000, window: 200000, categories: [] }, compact: { available: true } }),
+    '/api/threads/chat-a/compact': () => ({ __http: 409, error: 'Finish the current turn first.' }),
+  } });
+  t.after(() => f.close());
+  await open(f);
+  const button = popupOf(f.page).getByRole('button', { name: 'Compact session' });
+  await button.click();
+  await popupOf(f.page).getByRole('alert').filter({ hasText: 'Finish the current turn first.' }).waitFor();
+  assert.equal(await button.isEnabled(), true);
+});
 async function open(f: Fixture) { await f.open('chat-a'); await f.page.locator('.composer .context-ring').click(); await popupOf(f.page).getByRole('switch', { name: 'Include ES.md', exact: true }).waitFor(); }
 for (const colorScheme of ['light', 'dark'] as const) test(`the ledger keeps bright distinct category colours with custom accents (${colorScheme})`, async () => {
   const categories = ['userMessages', 'agentMessages', 'reasoning', 'toolCalls', 'toolResults',

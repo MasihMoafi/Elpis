@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip } from "@/components/ui/tooltip";
 import { ContextFiles, readContext } from "@/components/context-files";
 import { api } from "@/lib/api";
+import { CONTEXT_CHANGED } from "@/lib/live-events";
 import { usePreferences } from "@/lib/preferences";
 import { errorText } from "@/lib/error-text.mts";
 
@@ -26,7 +27,7 @@ export type Ledger = {
 export type CacheShare = { prompt: number; cacheRead: number; cacheWrite: number; uncached: number; hitPercent: number };
 export type CacheUse = { last: CacheShare | null; total: CacheShare | null };
 /** Whether the chat can be compacted now (bridge/client.mjs `context`), and why not. */
-export type Compact = { available: boolean; reason?: string };
+export type Compact = { available: boolean; reason?: string; starting?: boolean };
 /** GET/POST /api/context/switches: the keys the TUI ledger's switches write (bridge/elpis-features.mjs). RAG is null
  * when no `rag` MCP server is configured. */
 type Switches = {
@@ -113,6 +114,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
     unavailable?: boolean;
   } | null>(null);
   const [opened, setOpened] = useState(false);
+  const [request, setRequest] = useState<{ threadId: string; error?: string } | null>(null);
   const [filesReady, setFilesReady] = useState(false),
     [revealed, setRevealed] = useState(false);
   const markFilesReady = useCallback(() => setFilesReady(true), []);
@@ -120,6 +122,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
   if (openedFor !== threadId) {
     setOpenedFor(threadId);
     setOpened(false);
+    setRequest(null);
   }
   const [expanded, setExpanded] = useState(true);
   useEffect(() => {
@@ -137,8 +140,12 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
     if (!threadId || !watching) return;
     let disposed = false,
       timer: ReturnType<typeof setTimeout>;
-    const controller = new AbortController();
+    let controller: AbortController | undefined;
     const poll = async () => {
+      clearTimeout(timer);
+      controller?.abort();
+      const read = new AbortController();
+      controller = read;
       if (document.visibilityState === "visible")
         try {
           const value = await readContext<{
@@ -146,9 +153,9 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
             ledger?: Ledger;
             compact?: Compact;
             cache?: CacheUse | null;
-          }>(`/threads/${encodeURIComponent(threadId)}/context`, controller.signal);
+          }>(`/threads/${encodeURIComponent(threadId)}/context`, read.signal);
           if (value.threadId !== threadId) throw new Error("Context reply belongs to another chat.");
-          if (!disposed && value.threadId === threadId) {
+          if (!disposed && !read.signal.aborted) {
             setRead({
               threadId,
               ledger: value.ledger ?? UNMEASURED,
@@ -157,22 +164,44 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
             });
           }
         } catch {
-          if (!disposed) {
+          if (!disposed && !read.signal.aborted) {
             setRead({ threadId, ledger: UNMEASURED, compact: null, unavailable: true });
           }
         }
-      if (!disposed)
+      if (!disposed && !read.signal.aborted)
         timer = setTimeout(() => {
           void poll();
         }, 5000);
     };
+    const changed = (event: Event) => {
+      const { threadId: owner, usage } = (event as CustomEvent).detail;
+      if (threadId !== owner) return;
+      const used = usage?.last?.totalTokens;
+      // Use the measurement immediately. A poll started before it must never restore the old ring.
+      if (!Number.isSafeInteger(used) || used < 0) {
+        void poll();
+        return;
+      }
+      controller?.abort();
+      clearTimeout(timer);
+      setRead(previous => {
+        const old = previous?.threadId === owner ? previous : null;
+        const capacity = Number.isSafeInteger(usage.modelContextWindow) && usage.modelContextWindow > 0
+          ? usage.modelContextWindow : old?.ledger.window ?? null;
+        return { threadId, ledger: { used, window: capacity, categories: [] }, compact: old?.compact ?? null };
+      });
+      // Category and cache shares belong to the previous measurement. Refresh them on demand.
+      timer = setTimeout(() => void poll(), opened ? 0 : 5000);
+    };
+    window.addEventListener(CONTEXT_CHANGED, changed);
     void poll();
     return () => {
       disposed = true;
-      controller.abort();
+      window.removeEventListener(CONTEXT_CHANGED, changed);
+      controller?.abort();
       clearTimeout(timer);
     };
-  }, [threadId, watching]);
+  }, [threadId, watching, opened]);
   const current = threadId && read?.threadId === threadId ? read : null,
     ledger = current?.ledger ?? null;
   const contentReady = !threadId || (filesReady && current !== null);
@@ -211,12 +240,15 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
     setOpened(next);
   };
   const compact = async () => {
-    if (!threadId) return;
-    setOpened(false);
+    if (!threadId || (request && !request.error)) return;
+    const pending = { threadId };
+    setRequest(pending);
     try {
       await api(`/threads/${encodeURIComponent(threadId)}/compact`, {});
-    } catch {
-      /* the chat reports a refusal in its own error line */
+      setRequest(previous => previous === pending ? null : previous);
+      if (ringRef.current?.dataset.owner === threadId) setOpened(false);
+    } catch (e) {
+      setRequest(previous => previous === pending ? { threadId, error: errorText(e) } : previous);
     }
   };
   // Above the message box, level with the ring's right edge: the offset reaches from the ring to the composer's top.
@@ -243,6 +275,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
         <PopoverTrigger
           ref={ringRef}
           id={triggerId}
+          data-owner={threadId}
           className="context-ring"
           aria-label={opened && !revealed ? "Loading context window…" : name}
           aria-busy={opened && !revealed}
@@ -273,6 +306,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
             ledger && used !== null && capacity && pct >= COMPACT_FROM_PERCENT && current?.compact
               ? {
                   ...current.compact,
+                  ...(request && !request.error ? { starting: true, available: false } : {}),
                   run: () => {
                     void compact();
                   },
@@ -280,6 +314,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
               : null
           }
         />
+        {request?.error && <p className="context-ledger-note" role="alert">{request.error}</p>}
         {opened && threadId && (
           <ContextFiles
             key={threadId}

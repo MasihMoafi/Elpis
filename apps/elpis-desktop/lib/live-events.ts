@@ -1,5 +1,7 @@
 import type { Entry, Item } from "./api";
 
+export const CONTEXT_CHANGED = "elpis:context-updated";
+
 const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 const nonEmptyString = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
