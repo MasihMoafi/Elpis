@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { replacementEligibility, editableMessage, editBlocked, versionControl } from '../lib/turn-replacement.ts';
 
@@ -98,7 +98,9 @@ function loadComponent(file: string): ReturnType<NodeJS.Require> {
   const { outputText } = transpileModule(readFileSync(file, 'utf8'), {
     compilerOptions: { module: ModuleKind.CommonJS, jsx: JsxEmit.ReactJSX, target: ScriptTarget.ESNext },
   });
-  compileFunction(outputText, ['require', 'module', 'exports'])(load, module, module.exports);
+  // The CommonJS compiler leaves the browser worker's module URL intact.
+  const code = outputText.replaceAll('import.meta.url', () => JSON.stringify(pathToFileURL(file).href));
+  compileFunction(code, ['require', 'module', 'exports'])(load, module, module.exports);
   return module.exports;
 }
 const { ChatMessage } = loadComponent(path.join(root, 'components/chat-message.tsx'));

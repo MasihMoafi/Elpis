@@ -1,5 +1,12 @@
 import { renderMermaidSVG } from "beautiful-mermaid";
 
+// ELK otherwise takes over this worker's message loop. Select its bundled
+// in-process layout here. The renderer also saves and reassigns self.
+Object.defineProperties(globalThis, {
+  document: { value: null, configurable: true },
+  self: { value: globalThis, configurable: true, writable: true },
+});
+
 export type DiagramRequest = { source: string; bg: string; fg: string; accent: string };
 
 onmessage = ({ data }: MessageEvent<DiagramRequest>) => {
