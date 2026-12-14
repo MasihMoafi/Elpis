@@ -60,13 +60,14 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     const checkMarks = async () => {
       const strokes = await page.locator('.project-add-mark svg, .task-tab-new svg, .composer-plus svg').evaluateAll((nodes: Element[]) =>
         nodes.map(node => {
-          const style = getComputedStyle(node);
-          return [style.stroke, style.color, style.strokeWidth, style.opacity];
+          const style = getComputedStyle(node.querySelector('path')!);
+          const scale = style.vectorEffect === 'non-scaling-stroke' ? 1 : node.getBoundingClientRect().width / (node as SVGSVGElement).viewBox.baseVal.width;
+          return { ink: style.stroke, weight: parseFloat(style.strokeWidth) * scale, opacity: getComputedStyle(node.closest('button')!).opacity };
         }));
       assert.ok(strokes.length > await marks.count(), 'check add buttons beyond the sidebar too');
-      for (const [ink, control, width, opacity] of strokes) {
-        assert.equal(ink, control);
-        assert.equal(width, '2.5px');
+      for (const { ink, weight, opacity } of strokes) {
+        assert.equal(ink, strokes[0]!.ink);
+        assert.equal(weight, 1.25);
         assert.equal(opacity, '1');
       }
     };
@@ -168,6 +169,7 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     await page.getByRole('button', { name: 'Start voice chat', exact: true }).waitFor();
     await page.locator('button[title="Choose a transcriber."]').waitFor();
     assert.equal(await mic.getAttribute('aria-disabled'), 'true');
+    await checkMarks();
     const inks = await page.locator('.composer-plus svg, .composer-actions .dictation-buttons svg').evaluateAll((icons: Element[]) =>
       icons.map(icon => {
         const style = getComputedStyle(icon);

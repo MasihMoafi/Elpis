@@ -129,7 +129,10 @@ html { font-size:var(--interface-size, 16px); }
 *::-webkit-scrollbar { width:var(--scrollbar-size); height:var(--scrollbar-size); }
 *::-webkit-scrollbar-track { background:transparent; }
 :root, .dark { --scroll-thumb:color-mix(in oklch, var(--foreground) 22%, transparent); }
-:is(svg[data-elpis-add], svg.lucide-plus) { stroke:currentColor; stroke-width:2.5; }
+:is(svg[data-elpis-add], svg.lucide-plus) { color:var(--muted-foreground); stroke:currentColor; stroke-width:1.25; }
+:is(svg[data-elpis-add], svg.lucide-plus) > path { vector-effect:non-scaling-stroke; }
+/* A filled action needs its contrasting label colour. */
+:where(button[data-variant="default"], button[data-variant="cutPrimary"]) :is(svg[data-elpis-add], svg.lucide-plus) { color:inherit; }
 *::-webkit-scrollbar-thumb { border:2px solid transparent; border-radius:999px; background:var(--scroll-thumb); background-clip:content-box; }
 *::-webkit-scrollbar-button { display:none; width:0; height:0; }
 *::-webkit-scrollbar-corner { background:transparent; }

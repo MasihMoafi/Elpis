@@ -80,6 +80,17 @@ test('long sidebar lists keep every visible chat row and heading whole at rest, 
     await checkRows('initial');
     await page.locator(`.thread-row[data-thread-id="${parent.id}"] .thread-link`).click();
     await page.locator(`.thread-row.active[data-thread-id="${parent.id}"]`).waitFor();
+    const active = list.locator('.thread-row.active').first();
+    for (const block of ['end', 'start'] as const) {
+      await active.evaluate((row: HTMLElement, block: ScrollLogicalPosition) => row.scrollIntoView({ block }), block);
+      await settledSidebar(page);
+      const clearance = await active.evaluate((row: HTMLElement) => {
+        const view = row.closest('.thread-list')!.getBoundingClientRect(), box = row.getBoundingClientRect();
+        const frame = getComputedStyle(row, '::before');
+        return Math.min(box.top - view.top + parseFloat(frame.top), view.bottom - box.bottom + parseFloat(frame.bottom));
+      });
+      assert.ok(clearance >= 2, `the whole selection outline clears the ${block} of the chat list`);
+    }
     await page.locator(`.thread-row[data-thread-id="${parent.id}"]`).getByRole('button', { name: /^Expand agents in/ }).click();
     await page.locator(`.thread-row[data-thread-id="${child.id}"]`).getByRole('button', { name: /^Expand agents in/ }).click();
     await page.locator(`.thread-row[data-thread-id="${grandchild.id}"]`).waitFor();

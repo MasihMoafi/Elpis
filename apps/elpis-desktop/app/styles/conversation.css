@@ -481,6 +481,8 @@
   box-shadow:var(--chat-box-glow);
 }
 :is(.task-tab.chat-tab.active, .composer, .message.user, .composer-tray, .follow-up-tray)::before { inset:-1px; }
+/* Leave the full row clickable and keep the bevel inside the scrollport at either end. */
+.thread-list .thread-row.active::before { inset-block:3px; }
 [data-conversation-colour] { --chat-box-glow:0 0 4px var(--workflow-colour, var(--primary)); }
 @media (prefers-reduced-motion:no-preference) {
   .thread-row.active:has(.thread-dot[data-state="working"])::before, .task-tab.chat-tab.active[data-working]::before,
