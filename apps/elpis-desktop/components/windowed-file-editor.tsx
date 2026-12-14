@@ -37,7 +37,7 @@ function highlight(language: string | undefined) {
   const languageName = language;
   return ViewPlugin.fromClass(
     class {
-      worker = new Worker(new URL("./file-highlight.worker.ts", import.meta.url));
+      worker?: Worker;
       frame = 0;
       busy = false;
       pending = false;
@@ -69,6 +69,7 @@ function highlight(language: string | undefined) {
           id = this.version;
         const end = Math.min(to, from + 16_384),
           text = this.view.state.sliceDoc(from, end);
+        this.worker ??= new Worker(new URL("./file-highlight.worker.ts", import.meta.url));
         this.worker.onmessage = ({ data }: MessageEvent<HighlightReply>) => {
           this.busy = false;
           if (data.id === this.version) {
@@ -83,7 +84,7 @@ function highlight(language: string | undefined) {
       }
       destroy() {
         cancelAnimationFrame(this.frame);
-        this.worker.terminate();
+        this.worker?.terminate();
       }
     },
   );
@@ -116,6 +117,7 @@ export function WindowedFileEditor({
     field = useRef<HTMLInputElement>(null);
   const [find, setFind] = useState<{ query: string; at: number; focus: number } | null>(null);
   const wrap = useRef(new Compartment());
+  const editorText = useRef(value);
   const found = useMemo(() => {
     const matches: number[] = [],
       needle = find?.query.toLowerCase();
@@ -137,6 +139,7 @@ export function WindowedFileEditor({
   latest.current = { onChange, onSave, onSelection, marks, query: find?.query ?? "", match: found[current], startLine };
   useLayoutEffect(() => {
     if (!host.current) return;
+    editorText.current = value;
     const state = EditorState.create({
       doc: value,
       extensions: [
@@ -156,7 +159,10 @@ export function WindowedFileEditor({
         lineNumbers({ formatNumber: number => String(number + startLine - 1) }),
         wrap.current.of(softWrap ? EditorView.lineWrapping : []),
         EditorView.updateListener.of(update => {
-          if (update.docChanged) latest.current.onChange?.(update.state.doc.toString());
+          if (update.docChanged) {
+            editorText.current = update.state.doc.toString();
+            latest.current.onChange?.(editorText.current);
+          }
           if (update.selectionSet) {
             const selection = update.state.selection.main;
             latest.current.onSelection?.(update.state.sliceDoc(selection.from, selection.to));
@@ -229,33 +235,36 @@ export function WindowedFileEditor({
   }, [label, readOnly, startLine]);
   useLayoutEffect(() => {
     const view = editor.current;
-    if (view && view.state.doc.toString() !== value)
+    if (view && editorText.current !== value)
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: value },
         annotations: Transaction.addToHistory.of(false),
       });
   }, [value]);
   useEffect(() => {
-    editor.current?.dispatch({ effects: wrap.current.reconfigure(softWrap ? EditorView.lineWrapping : []) });
+    const view = editor.current;
+    if (view && (wrap.current.get(view.state) === EditorView.lineWrapping) !== softWrap)
+      view.dispatch({ effects: wrap.current.reconfigure(softWrap ? EditorView.lineWrapping : []) });
   }, [softWrap]);
+  // The initial editor already drew the requested lines. Only dispatch for later changes.
+  const marked = useRef(marks);
   useEffect(() => {
     const view = editor.current;
-    if (!view) return;
-    view.dispatch({ effects: refreshMarks.of(null) });
-    if (marks?.line)
-      view.dispatch({
-        effects: EditorView.scrollIntoView(
-          view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, marks.line - startLine + 1))).from,
-          { y: "center" },
-        ),
-      });
+    if (!view || marked.current === marks) return;
+    marked.current = marks;
+    const refresh = refreshMarks.of(null);
+    if (!marks?.line) return view.dispatch({ effects: refresh });
+    const line = Math.min(view.state.doc.lines, Math.max(1, marks.line - startLine + 1));
+    view.dispatch({ effects: [refresh, EditorView.scrollIntoView(view.state.doc.line(line).from, { y: "center" })] });
   }, [marks?.focus, marks?.line, marks?.endLine, marks?.added, startLine]);
+  const searched = useRef(false);
   useEffect(() => {
     const view = editor.current,
       at = found[current];
-    if (!view) return;
-    view.dispatch({ effects: refreshMarks.of(null) });
-    if (at !== undefined) view.dispatch({ effects: EditorView.scrollIntoView(at, { y: "center" }) });
+    if (!view || (!find?.query && !searched.current)) return;
+    searched.current = !!find?.query;
+    const refresh = refreshMarks.of(null);
+    view.dispatch({ effects: at === undefined ? refresh : [refresh, EditorView.scrollIntoView(at, { y: "center" })] });
   }, [find?.query, current, found]);
   useEffect(() => {
     if (find?.focus) {
