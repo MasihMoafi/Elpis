@@ -36,18 +36,21 @@ test('Smart Prune history spans chats, pages attempts and opens the exact origin
   for (const colorScheme of ['light', 'dark']) {
     const first = { attemptId: 'p1', threadId: 'chat-a', chatTitle: 'Parser audit', timestamp: 'Saved first', turnId: 't1', turnNumber: 1,
       model: 'Local pruner', reasoningEffort: 'low', estimatedSourceTokens: 1200, estimatedAdmittedTokens: 200, estimatedSavedTokens: 1000, note: null };
-    const second = { ...first, attemptId: 'p2', threadId: 'chat-b', chatTitle: 'Docs audit', estimatedAdmittedTokens: 1200,
-      estimatedSavedTokens: 0, note: 'Model failed; original kept.' };
+    const second = { ...first, attemptId: 'p2', threadId: 'chat-b', chatTitle: 'Docs audit' };
+    const unchanged = { ...first, attemptId: 'p3', chatTitle: 'Unchanged', estimatedAdmittedTokens: 1200, estimatedSavedTokens: 0 };
+    const grew = { ...first, attemptId: 'p4', chatTitle: 'Longer', estimatedAdmittedTokens: 1300 };
     const original = 'Exact original output\nwith retained whitespace\n' + 'long_word_'.repeat(50);
     let detailReads = 0;
     const f = await parityFixture({ colorScheme, width: 1280, routes: {
       '/api/smart-prune': (_body: unknown, url: URL) => url.searchParams.has('cursor')
-        ? { data: [second], nextCursor: null, unreadable: 1 } : { data: [first], nextCursor: 'next', unreadable: 1 },
+        ? { data: [grew, second], nextCursor: null, unreadable: 1 } : { data: [first, unchanged], nextCursor: 'next', unreadable: 1 },
       '/api/smart-prune/chat-a/p1': () => { detailReads++; return { record: { ...first, items: [{ callId: 'c1', description: 'Build output',
         estimatedSourceTokens: 1200, estimatedAdmittedTokens: 200, decision: 'Replaced', kept: 'Compiler errors', original,
         compact: 'Error: missing name', diff: '--- Original\n+++ Compact\n@@ -1,3 +1,3 @@\n retained first\n-Removed source line\n+Error: missing name\n retained end' }] } }; },
       '/api/smart-prune/chat-b/p2': () => ({ record: { ...second, items: [{ callId: 'c2', description: 'Search output',
-        estimatedSourceTokens: 1200, estimatedAdmittedTokens: 1200, decision: 'Original kept', kept: null, original: 'All search results', compact: null, diff: null }] } }),
+        estimatedSourceTokens: 100, estimatedAdmittedTokens: 100, decision: 'Original kept', kept: null, original: 'All search results', compact: null, diff: null },
+        { callId: 'c3', description: 'Document', estimatedSourceTokens: 1100, estimatedAdmittedTokens: 100,
+          decision: 'Replaced', kept: null, original: 'All sections', compact: 'Outline', diff: null }] } }),
     } });
     try {
       const { page } = f;
@@ -58,8 +61,9 @@ test('Smart Prune history spans chats, pages attempts and opens the exact origin
       await history.getByRole('button', { name: /Parser audit/ }).waitFor();
       assert.equal(detailReads, 0, 'list does not fetch full evidence');
       await history.getByText('1 saved record could not be read. The list is incomplete.').waitFor();
-      await history.getByRole('button', { name: 'Load earlier attempts' }).click();
+      await history.getByRole('button', { name: 'Load earlier savings' }).click();
       await history.getByRole('button', { name: /Docs audit/ }).waitFor();
+      assert.equal(await history.getByRole('button', { name: /Unchanged|Longer/ }).count(), 0);
       assert.equal(await history.getByRole('button', { name: /Parser audit/ }).count(), 1);
       await history.getByRole('button', { name: /Parser audit/ }).click();
       await history.locator('.diff-line.add .diff-text').filter({ hasText: 'Error: missing name' }).waitFor();
@@ -109,12 +113,13 @@ test('Smart Prune empty, failed and recovered reads stay distinct; late detail c
   let release: (() => void) | undefined;
   const delayed = new Promise<void>(resolve => { release = resolve; });
   const a = { attemptId: 'a', threadId: 'chat-a', chatTitle: 'Slow evidence', timestamp: '', turnId: 't', turnNumber: null,
-    model: 'Local', reasoningEffort: 'low', estimatedSourceTokens: null, estimatedAdmittedTokens: null, estimatedSavedTokens: null, note: null };
+    model: 'Local', reasoningEffort: 'low', estimatedSourceTokens: 1000, estimatedAdmittedTokens: 900, estimatedSavedTokens: 100, note: null };
   const b = { ...a, attemptId: 'b', threadId: 'chat-b', chatTitle: 'Current evidence' };
+  const unknown = { ...a, estimatedSourceTokens: null, estimatedAdmittedTokens: null, estimatedSavedTokens: null };
   const f = await parityFixture({ routes: {
-    '/api/smart-prune': () => fail ? { __http: 503, error: 'History temporarily unavailable' } : { data: empty ? [] : [a, b], nextCursor: null, unreadable: 0 },
+    '/api/smart-prune': () => fail ? { __http: 503, error: 'History temporarily unavailable' } : { data: empty ? [unknown] : [a, b], nextCursor: null, unreadable: 0 },
     '/api/smart-prune/chat-a/a': async () => { await delayed; return { record: { ...a, note: 'STALE RECORD', items: [] } }; },
-    '/api/smart-prune/chat-b/b': () => ({ record: { ...b, note: 'CURRENT RECORD', items: [{ callId: 'unknown', description: 'Missing admission',
+    '/api/smart-prune/chat-b/b': () => ({ record: { ...b, estimatedSourceTokens: null, estimatedAdmittedTokens: null, estimatedSavedTokens: null, note: 'CURRENT RECORD', items: [{ callId: 'unknown', description: 'Missing admission',
       estimatedSourceTokens: 100, estimatedAdmittedTokens: 100, decision: 'Evidence missing', kept: null,
       original: 'Original still readable', compact: null, diff: null }] } }),
   } });
@@ -123,11 +128,11 @@ test('Smart Prune empty, failed and recovered reads stay distinct; late detail c
     await page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true }).click();
     await page.getByRole('radio', { name: 'Smart Prune', exact: true }).click();
     const history = page.getByRole('region', { name: 'Smart Prune history' });
-    await history.getByText('No Smart Prune attempts are recorded yet.').waitFor();
+    await history.getByText('No token savings recorded yet.').waitFor();
     fail = true;
     await history.getByRole('button', { name: 'Refresh prune history' }).click();
     await history.getByRole('alert').waitFor();
-    assert.equal(await history.getByText('No Smart Prune attempts are recorded yet.').count(), 0);
+    assert.equal(await history.getByText('No token savings recorded yet.').count(), 0);
     fail = false; empty = false;
     await history.getByRole('button', { name: 'Retry', exact: true }).click();
     await history.getByRole('button', { name: /Slow evidence/ }).click();

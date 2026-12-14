@@ -27,7 +27,12 @@ function Tokens({ record }: { record: SmartPruneLogSummary }) {
   );
 }
 
-/** Global audit, including attempts that kept the original output. No model calls are made here. */
+// During a handover the earlier engine can still return unsuccessful attempts.
+function savedTokens(row: SmartPruneLogSummary) {
+  const { estimatedSourceTokens: before, estimatedAdmittedTokens: after, estimatedSavedTokens: saved } = row;
+  return before !== null && after !== null && after >= 0 && after < before && saved !== null && saved > 0;
+}
+
 export function SmartPruneLog() {
   const [page, setPage] = useState<SmartPruneLogListResponse | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -47,7 +52,8 @@ export function SmartPruneLog() {
     void api<SmartPruneLogListResponse>(`/smart-prune${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, undefined, abort.signal)
       .then(value => {
         if (abort.signal.aborted) return;
-        setPage(previous => ({ ...value, data: cursor ? [...(previous?.data ?? []), ...value.data] : value.data }));
+        const data = value.data.filter(savedTokens);
+        setPage(previous => ({ ...value, data: cursor ? [...(previous?.data ?? []), ...data] : data }));
       })
       .catch(cause => { if (!abort.signal.aborted) setError(errorText(cause)); })
       .finally(() => { if (!abort.signal.aborted) setLoading(false); });
@@ -119,9 +125,9 @@ export function SmartPruneLog() {
           {!!page?.unreadable && <p className="mb-4 text-muted-foreground">
             {page.unreadable} saved {page.unreadable === 1 ? "record could" : "records could"} not be read. The list is incomplete.
           </p>}
-          {!loading && !error && !page?.data.length && (
-            <SettingsEmpty title="No Smart Prune attempts are recorded yet.">
-              When Smart Prune reviews a tool result, you can compare the original with what the model received here.
+          {!loading && !error && !page?.data.length && !page?.nextCursor && (
+            <SettingsEmpty title="No token savings recorded yet.">
+              When Smart Prune reduces a tool result, you can compare the original and shorter versions here.
             </SettingsEmpty>
           )}
           <div className="divide-y divide-border">
@@ -138,7 +144,7 @@ export function SmartPruneLog() {
             </Button>)}
           </div>
           {loading ? <p role="status">Loading prune history…</p> : page?.nextCursor && !error && (
-            <Button variant="ghost" onClick={() => setCursor(page.nextCursor)}>Load earlier attempts</Button>
+            <Button variant="ghost" onClick={() => setCursor(page.nextCursor)}>Load earlier savings</Button>
           )}
         </>
       )}
