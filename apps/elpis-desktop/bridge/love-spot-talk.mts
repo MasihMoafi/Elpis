@@ -175,7 +175,7 @@ export function createLoveSpotTalk({
       if (params.item.type === "userMessage")
         entries = entries.filter(e => e.turnId !== params.turnId || !e.item.id.startsWith("love-prompt-"));
       upsert(params.turnId, params.item);
-      if (params.item.type === "agentMessage") {
+      if (params.item.type === "agentMessage" && !params.item.id.startsWith("notice-")) {
         writer.streamed(params.turnId, params.item);
         if (writer.now()?.id === params.turnId) writer.now()!.items.get(params.item.id)?.buffer.finish();
         const turnParts = parts.get(params.turnId) ?? new Map();
@@ -258,6 +258,16 @@ export function createLoveSpotTalk({
     publish(heartReaction);
   };
   client.on("event", event);
+  // A local notice is a display-only reply. Never submit its text as a prompt.
+  store.onNotice(async (id, body) => {
+    await load();
+    if (closed || !threadId || activeTurnId || sending || (await store.chat()) !== threadId) return false;
+    const text = body.replace(/[<>`]/g, "").slice(0, 2000);
+    if (!text.trim()) return false;
+    await client.appendAssistant(threadId, { id, text });
+    await store.reply(id, text, agentColor);
+    return true;
+  });
   async function startFresh(input: Record<string, unknown>, missingId?: string) {
     const { sourceId, model, provider, persona } = freshChatInput(input);
     await load();
@@ -533,6 +543,7 @@ export function createLoveSpotTalk({
     idle: () => work,
     close() {
       closed = true;
+      store.onNotice(undefined);
       talkVoice.emit({ type: "stop" });
       writer.cancel();
       client.off("event", event);

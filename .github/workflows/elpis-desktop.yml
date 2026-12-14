@@ -215,7 +215,7 @@ jobs:
         run: node node_modules/electron/install.js
       - name: Install PDF text and audio tools the attachment and transcription tests use
         run: |
-          sudo apt-get update
+          sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get install -y --no-install-recommends poppler-utils ffmpeg pandoc
       - name: Run the gate (${{ matrix.tiers }})
         run: node scripts/test-gate.mts ${{ matrix.tiers }}

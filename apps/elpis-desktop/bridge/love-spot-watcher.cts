@@ -270,6 +270,7 @@ function createBoardWatcherImpl(
       }
     }
   }
+  let notice: ((id: string, text: string) => Promise<boolean>) | undefined;
   async function tick() {
     if (closed) return;
     if (running) {
@@ -280,7 +281,21 @@ function createBoardWatcherImpl(
     try {
       await fs.mkdir(inbox, { recursive: true });
       watchFolders();
-      for (const name of (await names(inbox)).filter(n => n.endsWith(".json")).sort()) {
+      for (const name of (await names(inbox)).sort()) {
+        if (notice && /^notice-[a-f0-9]{32}\.txt$/.test(name)) {
+          // Local producers rename complete, plain text notices into the inbox.
+          const file = path.join(inbox, name);
+          try {
+            const info = await fs.lstat(file);
+            if (!info.isFile() || info.size > 8192) continue;
+            const text = (await fs.readFile(file, "utf8")).trim();
+            if (text && await notice(name.slice(0, -4), text)) await fs.unlink(file);
+          } catch {
+            // Retry on the next pass without blocking drawings and screenshots.
+          }
+          continue;
+        }
+        if (!name.endsWith(".json")) continue;
         const file = path.join(inbox, name);
         let data;
         try {
@@ -478,6 +493,9 @@ function createBoardWatcherImpl(
     close,
     screenshotsList,
     chooseScreenshot,
+    onNotice(handler: typeof notice) {
+      notice = handler;
+    },
     publishMatilda(settings: Settings) {
       for (const listen of listeners) listen({ type: "matilda", matilda: settings });
     },

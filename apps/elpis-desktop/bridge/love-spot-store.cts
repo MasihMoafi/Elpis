@@ -447,6 +447,7 @@ function createLoveSpotImpl({
   });
   const { start, watch, close, screenshotsList, chooseScreenshot } = watcher;
   return {
+    onNotice: watcher.onNotice,
     matildaSettings,
     read,
     save,
