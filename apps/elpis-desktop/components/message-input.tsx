@@ -4,16 +4,27 @@ import { useId, useState, type ComponentProps } from "react";
 import { Textarea } from "@/components/ui/textarea";
 import { OptionList } from "@/components/slash-menu";
 
+const cheeky = { key: "butt", name: ":butt:", description: "Cheeky heart" };
+function CheekyHeart({ preview = false }: { preview?: boolean }) {
+  return <img className="inline-emoji" src="/cheeky-heart.svg" alt={preview ? "" : cheeky.description} title={cheeky.name} draggable={false} />;
+}
+
 const favorites = [
   { key: "heart", name: "❤️", description: "Heart" },
   { key: "thinking", name: "🤔", description: "Thinking" },
   { key: "laughing", name: "😂", description: "Laughing" },
+  { ...cheeky, icon: <CheekyHeart preview /> },
 ];
 
 /** Leave original messages intact for copying, editing and resending. */
-export function displayHearts(text: string) {
-  if (!text.includes("<3")) return text;
-  return text.replace(/(`+[^`]*`+)|(^|\s)<3(?=$|[\s!.,?؟])/gu, (match, code, gap) => code ? match : gap + "❤️");
+export function displayEmoji(text: string) {
+  if (!text.includes("<3") && !text.includes(cheeky.name)) return text;
+  return text.split(/(`+[^`]*`+)/u).map((part, index) => {
+    if (index % 2) return part;
+    const hearts = part.replace(/(^|\s)<3(?=$|[\s!.,?؟])/gu, "$1❤️");
+    if (!hearts.includes(cheeky.name)) return hearts;
+    return hearts.split(cheeky.name).flatMap((piece, i) => i ? [<CheekyHeart key={i} />, piece] : [piece]);
+  });
 }
 
 type Match = { field: HTMLTextAreaElement; start: number; end: number; query: string };
@@ -24,7 +35,9 @@ export function MessageInput({
   const id = useId();
   const [match, setMatch] = useState<Match | null>(null);
   const [active, setActive] = useState(0);
-  const options = emoji && match ? favorites.filter(item => item.key.startsWith(match.query)) : [];
+  const options = emoji && match ? favorites.filter(item =>
+    item.key.startsWith(match.query) || item.description.toLowerCase().startsWith(match.query)
+  ) : [];
   const open = options.length > 0;
   const pick = (index: number) => {
     const option = options[index];

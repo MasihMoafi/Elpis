@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Cheeky heart</title>
+  <defs>
+    <linearGradient id="red" x2="0.15" y2="1">
+      <stop stop-color="#ff7785"/>
+      <stop offset=".48" stop-color="#ff334e"/>
+      <stop offset="1" stop-color="#ba0733"/>
+    </linearGradient>
+    <radialGradient id="blush" cx=".4" cy=".35" r=".65">
+      <stop stop-color="#ff8f91"/>
+      <stop offset=".65" stop-color="#ff465a"/>
+      <stop offset="1" stop-color="#dc123e"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#red)" stroke="#ae0d37" stroke-width="2" d="M32 59C25 54 18 51 10 43C-9 24 11-7 32 13C53-7 73 24 54 43C46 51 39 54 32 59Z"/>
+  <path fill="url(#blush)" d="M32 34C32 55 6 50 5 31C4 18 18 11 27 19Q32 24 32 34Z"/>
+  <path fill="url(#blush)" d="M32 34C32 55 58 50 59 31C60 18 46 11 37 19Q32 24 32 34Z"/>
+  <path fill="#a40832" d="M12 43Q26 53 30 37C31 33 30 28 33 24C31 31 35 36 34 39Q39 52 52 43Q42 55 32 45Q22 55 12 43Z"/>
+  <path fill="none" stroke="#ffe0d8" stroke-linecap="round" stroke-width="4" d="M10 21Q12 15 18 14M42 14Q46 12 50 15"/>
+</svg>

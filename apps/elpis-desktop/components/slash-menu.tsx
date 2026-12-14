@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type KeyboardEvent } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { commandMatches, splitCommand } from "@/lib/slash";
 
 /** A terminal slash command the app performs (codex-rs/tui/src/slash_command.rs); unavailable ones are left out of the menu.
@@ -80,7 +80,7 @@ export function useSlashMenu(text: string, commands: SlashCommand[], clear: () =
 }
 
 /** One line of an option list above the message box: a name and what it is. */
-export type ListOption = { key: string; name: string; description: string };
+export type ListOption = { key: string; name: string; description: string; icon?: ReactNode };
 
 /** The list the slash commands and the @ picker both draw above the message box: one look, mouse and scroll behaviour.
  * The message box keeps the focus; the keys are the owner's (`aria-activedescendant` names `${id}-${key}`). */
@@ -127,7 +127,7 @@ export function OptionList({
           }}
           onClick={() => onPick(index)}
         >
-          <span className="slash-name">{option.name}</span>
+          <span className="slash-name">{option.icon ?? option.name}</span>
           <span className="slash-description">{option.description}</span>
         </div>
       ))}

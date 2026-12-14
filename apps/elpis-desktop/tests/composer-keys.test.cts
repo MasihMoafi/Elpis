@@ -62,7 +62,7 @@ test('emoji suggestions respect the caret and preserve literal punctuation', () 
   await composer.fill('Meet 12:30 https://example.org');
   assert.equal(await menu.count(), 0);
   await composer.fill('Hello :');
-  assert.equal(await menu.getByRole('option').count(), 3);
+  assert.equal(await menu.getByRole('option').count(), 4);
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
   assert.equal(await composer.inputValue(), 'Hello 🤔');
@@ -74,6 +74,20 @@ test('emoji suggestions respect the caret and preserve literal punctuation', () 
   assert.equal(await menu.count(), 0);
   assert.equal(await composer.inputValue(), 'Hello 🤔 😂 :');
   assert.equal(turnsSent(f).length, 0);
+}));
+test('the cheeky heart keeps its text shortcut in drafts and stays literal in code', () => using({
+  chat: [['t1', 'Hello :butt: <3 `:butt:`', 'Welcome.']],
+}, async ({ page, composer }) => {
+  const heart = page.getByRole('img', { name: 'Cheeky heart' });
+  await heart.waitFor();
+  assert.equal(await heart.count(), 1);
+  await heart.evaluate(async node => { await (node as unknown as HTMLImageElement).decode(); });
+  await composer.fill('Hey :cheek');
+  await page.getByRole('option', { name: 'Cheeky heart' }).click();
+  assert.equal(await composer.inputValue(), 'Hey :butt:');
+  await page.keyboard.type(' :bu');
+  await page.keyboard.press('Enter');
+  assert.equal(await composer.inputValue(), 'Hey :butt: :butt:');
 }));
 const editForm = (page: Page) => page.getByRole('form', { name: 'Edit message', exact: true });
 const status = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text });

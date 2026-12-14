@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { MoreMenu, RightClickMenu, type MenuAction } from "@/components/action-menu";
 import { Button } from "@/components/ui/button";
-import { displayHearts, MessageInput } from "@/components/message-input";
+import { displayEmoji, MessageInput } from "@/components/message-input";
 import { CopyButton } from "@/components/markdown-text";
 import { plainText } from "@/lib/message-copy";
 import { InkRow } from "@/components/ink-row";
@@ -321,7 +321,7 @@ export function UserMessage({
           tabIndex={folded ? 0 : undefined}
           onScroll={event => markOverflow(event.currentTarget)}
         >
-          {bodyContent ?? displayHearts(body)}
+          {bodyContent ?? displayEmoji(body)}
         </div>
         {long && (
           <Button

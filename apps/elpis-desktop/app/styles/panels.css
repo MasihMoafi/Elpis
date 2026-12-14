@@ -128,6 +128,8 @@
 .slash-menu [aria-label="Emoji"] { display:flex; gap:4px; }
 .slash-menu [aria-label="Emoji"] .slash-option { padding:4px 8px; align-items:center; }
 .slash-menu [aria-label="Emoji"] .slash-name { min-width:0; font:22px/1.35 "Noto Color Emoji", emoji; }
+.inline-emoji { display:inline-block; width:1.35em; height:1.35em; vertical-align:-.28em; }
+.slash-menu .inline-emoji { width:1.15em; height:1.15em; vertical-align:-.2em; }
 .slash-menu [aria-label="Emoji"] .slash-description { position:absolute; width:1px; height:1px; clip-path:inset(50%); }
 .slash-option { align-items:baseline; gap:12px; min-width:0; cursor:pointer; font-size:var(--text-sm); }
 .slash-name { flex-shrink:0; min-width:110px; font:500 var(--text-sm)/1.4 var(--mono); color:var(--foreground); }
