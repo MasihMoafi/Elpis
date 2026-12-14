@@ -58,6 +58,10 @@ const heading = (page: Page, text: string | RegExp) =>
 test('a week reveals its files and Ledger keeps the project, checks and prerequisite path', async () => {
   const f = await fixture({ width: 1320, height: 840, routes: {
     ...routes(PROJECTS, '/work/demo'),
+    '/api/codebase/report': () => {
+      const day = new Date().toISOString().slice(0, 10);
+      return { ...report('demo'), churnLog: [[day, [[0, 600]]], [day, [[0, 20]]]] };
+    },
     '/api/codebase/ledger': (_: unknown, url: URL) => ({
       name: url.searchParams.get('root'), tasks: [
         { id: 'one', title: 'Restore drafts', area: 'Editing', priority: 0, status: 'Verify', note: 'Reload', needs: [] },
@@ -71,6 +75,7 @@ test('a week reveals its files and Ledger keeps the project, checks and prerequi
     const frame = p.frameLocator('iframe[title="Codebase"]');
     const changes = frame.getByRole('region', { name: 'Source changes by week' });
     await changes.getByText('620', { exact: true }).waitFor();
+    await changes.getByText('2', { exact: true }).waitFor();
     await changes.locator('.source-weeks button').first().click();
     await changes.getByText('No recorded edits in this week.').waitFor();
     await frame.getByRole('button', { name: 'Ledger', exact: true }).click();

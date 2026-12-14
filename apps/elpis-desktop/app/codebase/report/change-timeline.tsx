@@ -12,7 +12,7 @@ function timeline(report: CodebaseReport, end: number) {
   const start = end - 55 * DAY;
   const weeks = Array.from({ length: 8 }, (_, i) => ({
     from: start + i * 7 * DAY, days: Array<number>(7).fill(0), total: 0,
-    files: new Map<number, number>(),
+    files: new Map<number, { lines: number; commits: number }>(),
   }));
   let peak = 0, busiest = 0;
   for (const [date, edits] of report.churnLog) {
@@ -22,7 +22,11 @@ function timeline(report: CodebaseReport, end: number) {
     for (const [file, lines] of edits) {
       if (!report.churnFiles[file] || lines <= 0) continue;
       week.total += lines;
-      week.files.set(file, (week.files.get(file) ?? 0) + lines);
+      // The analyzer produces one log entry per commit, even for the same author date.
+      const current = week.files.get(file) ?? { lines: 0, commits: 0 };
+      current.lines += lines;
+      current.commits++;
+      week.files.set(file, current);
       week.days[day] = week.days[day]! + lines;
     }
     peak = Math.max(peak, week.days[day]!);
@@ -37,7 +41,7 @@ export function ChangeTimeline({ report }: { report: CodebaseReport }) {
   const [picked, pick] = useState<number | null>(null);
   const selected = picked ?? busiest, week = weeks[selected]!;
   if (!peak) return <p>No recorded source edits in the past eight weeks.</p>;
-  const leaders = [...week.files].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const leaders = [...week.files].sort((a, b) => b[1].lines - a[1].lines).slice(0, 3);
   const range = (from: number) => label(from) + " – " + label(from + 6 * DAY);
   return <section className="source-activity" aria-label="Source changes by week">
     <div className="source-head">
@@ -61,7 +65,11 @@ export function ChangeTimeline({ report }: { report: CodebaseReport }) {
       <div className="source-readout"><strong>{range(week.from)}</strong>
         <span>{fmt(week.total)} lines changed · {fmt(week.files.size)} {week.files.size === 1 ? "file" : "files"}</span>
       </div>
-      {leaders.map(([index, lines]) => {
+      {!!leaders.length && <div className="source-leader source-labels">
+        <span>Top files</span><span className="source-bar-label">Week share</span>
+        <span>Lines</span><span>Commits</span><span>× size</span>
+      </div>}
+      {leaders.map(([index, { lines, commits }]) => {
         const [file, size] = report.churnFiles[index]!;
         return <div key={file} className="source-leader">
           <span dir="ltr" title={file}>{file}</span>
@@ -69,10 +77,11 @@ export function ChangeTimeline({ report }: { report: CodebaseReport }) {
             <i style={{ width: (100 * lines / week.total) + "%" }} />
           </span>
           <strong>{fmt(lines)}</strong>
+          <span>{fmt(commits)}</span>
           <span title={fmt(size) + " lines in the current file"}>{size ? (lines / size).toFixed(1) + "×" : "—"}</span>
         </div>;
       })}
-      <p>{leaders.length ? "Top files · share of the week · lines changed · multiple of current file size" : "No recorded edits in this week."}</p>
+      <p>{leaders.length ? "Size is measured today. Repeated edits count each time. A moved file can appear as new." : "No recorded edits in this week."}</p>
     </div>
   </section>;
 }
