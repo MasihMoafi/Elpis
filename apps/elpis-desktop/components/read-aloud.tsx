@@ -150,7 +150,8 @@ export function ReadAloud({
             URL.revokeObjectURL(url);
           }
           audio.removeAttribute("src");
-          voiced.shift();
+          // The head was already awaited above. Keep it queued until playback finishes for cleanup on abort.
+          void voiced.shift();
           played++;
         }
       } catch (cause) {

@@ -8,7 +8,7 @@ const { fixture } = require('./parity-fixture.cts');
 test('switch chats mid-reading, pause and resume away, and replay using the same voice only', async () => {
   const f = await fixture({ chat: [['t1', 'Listen.', 'Keep reading this reply.']] });
   let requests = 0, revision = 'first';
-  type AudioWindow = Window & { reading: HTMLAudioElement };
+  type AudioWindow = typeof window & { reading: HTMLAudioElement };
   try {
     await f.page.route('**/api/read-aloud', async (route: import('playwright-core').Route) => {
       if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, revision } });
