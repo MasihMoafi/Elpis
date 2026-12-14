@@ -126,16 +126,17 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
   const { chooseEffort, startReview, compactChat, exportChat, turnSmartPruneOn, chooseFast, chooseGoal } =
     conversationCommands;
   useEffect(() => {
-    if (!queuedCompact) return;
-    if (selected?.id !== queuedCompact.threadId) {
-      setQueuedCompact(null);
-      return;
+    if (!queuedCompact.length || !connected || !ready) return;
+    // A pending command belongs to its original chat even when another is on screen.
+    for (const command of queuedCompact) {
+      const visible = selected?.id === command.threadId;
+      const owner = visible ? selected : threads.find(thread => thread.id === command.threadId);
+      if (!owner || runtime.activeTurns[owner.id] || (visible ? !idle : owner.status?.type !== "idle")) continue;
+      setQueuedCompact(previous => previous.filter(item => item !== command));
+      if (visible) setSlashNotice("");
+      compactChat(owner, command.guidance);
     }
-    if (!idle) return;
-    setQueuedCompact(null);
-    setSlashNotice("");
-    compactChat(selected, queuedCompact.guidance);
-  }, [queuedCompact, selected, idle]);
+  }, [queuedCompact, selected, idle, runtime.activeTurns, threads, ready, connected]);
   const sessionRows = makeSessionRows(session, selectedModel, models, providerSettings, permissionMode, chatFolder);
   const slashCommands = createSlashCommands({
     selected,

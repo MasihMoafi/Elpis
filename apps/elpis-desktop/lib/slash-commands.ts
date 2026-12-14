@@ -1,4 +1,4 @@
-import type { ComposerPanel } from "@/lib/use-composer-panels";
+import type { ComposerPanel, PendingCompaction } from "@/lib/use-composer-panels";
 import type { Dispatch, SetStateAction } from "react";
 import type { SettingsDestination } from "@/components/settings-view";
 import type { ReviewTarget } from "@/components/slash-panels";
@@ -41,7 +41,7 @@ type CommandInputs = {
   continues: boolean;
   send: (own?: string) => Promise<void>;
   compactChat: (thread: Thread, guidance?: string) => void;
-  setQueuedCompact: Setter<{ threadId: string; guidance?: string } | null>;
+  setQueuedCompact: Setter<PendingCompaction[]>;
   setSlashNotice: Setter<string>;
   turnSmartPruneOn: () => Promise<void>;
   planMode: boolean;
@@ -233,7 +233,10 @@ export function createSlashCommands({
         if (!selected) return;
         if (idle) compactChat(selected, text);
         else {
-          setQueuedCompact({ threadId: selected.id, ...(text === undefined ? {} : { guidance: text }) });
+          setQueuedCompact(previous => [
+            ...previous.filter(item => item.threadId !== selected.id),
+            { threadId: selected.id, ...(text === undefined ? {} : { guidance: text }) },
+          ]);
           setSlashNotice("Compacts when Elpis finishes this turn.");
         }
       },

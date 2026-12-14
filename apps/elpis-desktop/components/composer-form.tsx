@@ -88,6 +88,7 @@ export function ComposerForm({
       className="composer"
       onSubmit={e => {
         e.preventDefault();
+        if (!shellMode && slash.submit()) return;
         void send();
       }}
       onDragOver={e => {

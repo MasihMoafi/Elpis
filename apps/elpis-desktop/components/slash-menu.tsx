@@ -33,17 +33,22 @@ export function useSlashMenu(text: string, commands: SlashCommand[], clear: () =
     setDismissed(null);
     command.run(args);
   };
-  // "/effort high": the menu is closed by then, but Enter still runs a command that takes arguments.
-  const typed = query === undefined ? splitCommand(text) : null;
-  const withArgs = typed
-    ? commands.find(command => command.args && command.available !== false && command.name === typed.name)
-    : undefined;
+  // Submitting an exact command is independent of the suggestion popup. A
+  // trailing space or a click on Send closes the popup before submission.
+  function submit() {
+    const typed = splitCommand(text);
+    const name = typed?.name ?? /^\/(\S+)\s*$/.exec(text)?.[1]?.toLowerCase();
+    if (!name) return false;
+    const match = commands.find(command => command.name === name && command.available !== false && (!typed || command.args));
+    if (!match) return false;
+    run(match, typed?.args);
+    return true;
+  }
   /** Handles the key while the menu is open (or a command with its arguments is typed); true when the composer should not handle it too. */
   function onKeyDown(event: KeyboardEvent) {
     if (event.nativeEvent.isComposing) return false;
     if (!open) {
-      if (!withArgs || !typed || event.key !== "Enter" || event.shiftKey) return false;
-      run(withArgs, typed.args);
+      if (event.key !== "Enter" || event.shiftKey || !submit()) return false;
       event.preventDefault();
       return true;
     }
@@ -63,6 +68,7 @@ export function useSlashMenu(text: string, commands: SlashCommand[], clear: () =
     active,
     select,
     run,
+    submit,
     onKeyDown,
     close: () => setDismissed(text),
     inputProps: {

@@ -205,6 +205,45 @@ test('/compact typed while a turn runs is not sent as a message; it compacts whe
   } finally { await context.close(); }
 });
 
+for (const [command, key, expected] of [
+  ['/compact ', 'Enter', {}],
+  ['/compact', 'Send', {}],
+  ['/compact   keep the last proof  ', 'Send', { instructions: 'keep the last proof' }],
+] as const) test(`compaction via ${key} on ${JSON.stringify(command)} bypasses ordinary chat delivery`, async () => {
+  const { page, context, errors, composer, openChat } = await open();
+  try {
+    await openChat();
+    await composer.fill(command);
+    if (key === 'Enter') await composer.press('Enter');
+    else await page.locator('.composer .send-button').click();
+    assert.deepEqual(await posted('/api/threads/chat/compact', 1), expected);
+    assert.equal(await composer.inputValue(), '');
+    assert.equal(turns().length + sentTo('/api/threads/chat/steer').length, 0);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test('switching away cannot drop or redirect a compaction queued with trailing whitespace', async () => {
+  const { page, context, errors, composer, openChat } = await open();
+  try {
+    await openChat();
+    emit('turn/started', { threadId: 'chat', turn: { id: 'ongoing' } });
+    await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+    await composer.fill('/compact ');
+    await composer.press('Enter');
+    await page.getByText('Compacts when Elpis finishes this turn.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    await composer.fill('Draft in a different chat');
+    assert.equal(sentTo('/api/threads/chat/compact').length, 0);
+    emit('turn/completed', { threadId: 'chat', turn: { id: 'ongoing', status: 'completed' } });
+    assert.deepEqual(await posted('/api/threads/chat/compact', 1), {});
+    assert.equal(sentTo('/api/threads/chat/compact').length, 1);
+    assert.equal(turns().length + sentTo('/api/threads/chat/steer').length, 0);
+    assert.equal(await composer.inputValue(), 'Draft in a different chat');
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
 test('/init sends the terminal\'s own prompt as a message, in a new chat or an open one, and leaves the composer clean', async () => {
   const { page, context, errors, openChat, run } = await open();
   const prompt = await fs.readFile(INIT_PROMPT_FILE, 'utf8');

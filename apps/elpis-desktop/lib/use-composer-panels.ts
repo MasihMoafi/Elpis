@@ -4,6 +4,7 @@ import type { useComposerState } from "@/lib/use-composer-state";
 import type { View } from "@/lib/workspace-types";
 
 export type ComposerPanel = "status" | "review" | "diff" | null;
+export type PendingCompaction = { threadId: string; guidance?: string };
 export type SideChatState = { parentId: string; open: boolean; question?: SideRequest } | null;
 
 export function useComposerPanels() {
@@ -11,7 +12,7 @@ export function useComposerPanels() {
   const [panel, setPanel] = useState<ComposerPanel>(null);
   const [slashNotice, setSlashNotice] = useState("");
   // /compact typed while the agent works runs when that turn finishes, as in the terminal.
-  const [queuedCompact, setQueuedCompact] = useState<{ threadId: string; guidance?: string } | null>(null);
+  const [queuedCompact, setQueuedCompact] = useState<PendingCompaction[]>([]);
   // A new chat in its own worktree (the Local/Worktree menu).
   const [newWorktree, setNewWorktree] = useState(false);
   const [sideChat, setSideChat] = useState<SideChatState>(null);
