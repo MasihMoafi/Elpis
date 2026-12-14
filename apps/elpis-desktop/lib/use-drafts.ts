@@ -1,13 +1,60 @@
 "use client";
 // What he has typed but not sent: message drafts and attachments per chat (kept across reloads), answers to an agent's
 // questions, and the requests on their way, so one cannot be sent twice.
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { QuestionAnswers } from "@/components/approval-card";
 import type { Approval } from "./api";
 import { readAttachmentDraft, writeAttachmentDraft, type Attachment } from "./attachments";
 import { readDraft, readDraftMentions, writeDraft } from "./drafts";
 import { usedMentions, type Mention } from "./mentions";
 import { without } from "./utils";
+
+// Inline edits and the composer can both be open. Never put one in the other's slot.
+const editSlot = "elpis-draft-v1:message-edits";
+type MessageEdits = Record<string, string>;
+function readEdits(): MessageEdits {
+  const store = window.elpisDesktop?.storage ?? window.sessionStorage;
+  const parsed: unknown = JSON.parse(store.getItem(editSlot) ?? "{}");
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Unreadable edits");
+  for (const [key, text] of Object.entries(parsed)) {
+    const identity: unknown = JSON.parse(key);
+    if (!Array.isArray(identity) || identity.length !== 3 || !identity.every(part => typeof part === "string")
+      || typeof text !== "string") throw new Error("Invalid edit");
+  }
+  return parsed as MessageEdits;
+}
+
+export function useMessageEdits(onError: (message: string) => void) {
+  const [edits, setEdits] = useState<MessageEdits>(() => {
+    if (typeof window === "undefined") return {};
+    try { return readEdits(); } catch { return {}; }
+  });
+  const previous = useRef(edits);
+  useLayoutEffect(() => {
+    if (previous.current === edits) return;
+    try {
+      const store = window.elpisDesktop?.storage ?? window.sessionStorage;
+      const saved = readEdits(), before = previous.current;
+      // Merge only this window's changes. Keep another window's newer text on conflict.
+      for (const key of new Set([...Object.keys(before), ...Object.keys(edits)])) {
+        const value = edits[key];
+        if (value === before[key] || value === saved[key]) continue;
+        if (saved[key] !== before[key]) {
+          onError("This message changed in another window. Copy your edit before reloading.");
+          continue;
+        }
+        if (value === undefined) delete saved[key];
+        else saved[key] = value;
+      }
+      if (Object.keys(saved).length) store.setItem(editSlot, JSON.stringify(saved));
+      else store.removeItem(editSlot);
+      previous.current = edits;
+    } catch {
+      onError("Could not save your message edit. Copy it before reloading.");
+    }
+  }, [edits, onError]);
+  return [edits, setEdits] as const;
+}
 
 /** Message text and attachments per chat (or new-chat key), read once from the store and written through. */
 export function useDraftStore(onError: (message: string) => void) {

@@ -23,7 +23,7 @@ const expect = (locator: Locator) => ({
 });
 expect.poll = <T,>(read: () => T | Promise<T>) => ({ toBe: (value: T) => eventually(async () => assert.equal(await read(), value)) });
 
-async function fixture(t: import('node:test').TestContext) {
+async function fixture(t: import('node:test').TestContext, keepAcrossReloads = false) {
   const clients = new Set<import('node:http').ServerResponse>(), posts: { path: string; body: unknown }[] = [];
   const threads = ['a', 'b'].map(id => ({ id, name: `Draft chat ${id.toUpperCase()}`, model: 'sol', modelProvider: 'openai', cwd: '/tmp/draft-fixture', status: { type: 'idle' }, desktopAccess: { mode: 'direct', writable: true } }));
   const settings = { version: 'fixture-v1', main: { model: 'sol', provider: 'openai' }, providers: [{ id: 'openai', displayName: 'OpenAI' }], write: { available: true }, background: { model: 'sol', provider: 'openai' }, memory: { generate: true, use: true, extractionModel: 'sol', consolidationModel: null }, smartPrune: { enabled: true, explicitOverride: { available: false } } };
@@ -76,24 +76,50 @@ async function fixture(t: import('node:test').TestContext) {
   page.on('pageerror', (error: Error) => t.diagnostic(error.stack || error.message));
   page.setDefaultTimeout(4000);
   await guardDesktopStore(page);
-  await page.addInitScript(() => {
+  await page.addInitScript((persist: boolean) => {
     const writes: StorageWrite[] = []; Reflect.set(window, '__draftStorageWrites', writes);
     const write = Storage.prototype.setItem;
     Storage.prototype.setItem = function(key, value) { writes.push({ kind: 'web', key, value }); return write.call(this, key, value); };
-    const saved = new Map<string, string>();
+    const saved = new Map<string, string>(persist ? JSON.parse(sessionStorage.getItem('mock-state') ?? '[]') : []);
+    const commit = () => { if (persist) write.call(sessionStorage, 'mock-state', JSON.stringify([...saved])); };
     Reflect.set(window, 'elpisDesktop', { storage: {
       getItem: (key: string) => saved.get(key) ?? null,
-      setItem(key: string, value: string) { writes.push({ kind: 'desktop', key, value }); saved.set(key, value); },
-      removeItem(key: string) { writes.push({ kind: 'desktop', key, value: null }); saved.delete(key); },
+      setItem(key: string, value: string) { writes.push({ kind: 'desktop', key, value }); saved.set(key, value); commit(); },
+      removeItem(key: string) { writes.push({ kind: 'desktop', key, value: null }); saved.delete(key); commit(); },
       onError: () => () => {},
     } });
-  });
+  }, keepAcrossReloads);
   await page.goto(`http://127.0.0.1:${address.port}/`);
   await expect(page.getByRole('textbox', { name: 'Message Elpis', exact: true })).toBeEnabled();
   const open = async (id: string) => { await leaveSettings(page); await page.locator('.thread-link').filter({ hasText: `Draft chat ${id.toUpperCase()}` }).click(); await expect(page.locator('.chat-view .message.user')).toHaveCount(1); };
   const settingsPage = () => openSettings(page);
   return { page, open, settingsPage, posts, emit, control };
 }
+
+test('reload keeps two inline edits and a separate composer draft without sending either edit again', async t => {
+  const { page, open, posts } = await fixture(t, true);
+  const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+  const composer = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
+  const form = page.getByRole('form', { name: 'Edit message', exact: true });
+  await open('a');
+  await composer.fill('Draft A');
+  await page.getByRole('button', { name: 'Edit message', exact: true }).click();
+  await edit.fill('Edited A · سلام');
+  await form.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(form.getByRole('alert')).toContainText('Fixture edit failed');
+  await open('b');
+  await page.getByRole('button', { name: 'Edit message', exact: true }).click();
+  await edit.fill('Edited B');
+  await page.reload();
+  await open('a'); await expect(edit).toHaveValue('Edited A · سلام'); await expect(composer).toHaveValue('Draft A');
+  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(edit).toHaveCount(0);
+  await page.reload();
+  await open('b'); await expect(edit).toHaveValue('Edited B');
+  await open('a'); await expect(edit).toHaveCount(0); await expect(composer).toHaveValue('Draft A');
+  assert.equal(posts.filter(post => post.path.endsWith('/revert')).length, 1);
+  assert.equal(posts.some(post => post.path.endsWith('/turns')), false);
+});
 
 test('unsent inline edits survive navigation, failures and chat switches; cancel and acknowledged success clear only their draft', async t => {
   const { page, open, settingsPage, posts, control } = await fixture(t);

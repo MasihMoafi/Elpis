@@ -17,7 +17,7 @@ import { useLoveWorkspace, useReadLoveNotifications } from "@/lib/use-love-works
 import { useWorkspacePanels } from "@/lib/use-workspace-panels";
 import { useComposerAttachments } from "@/lib/use-composer-attachments";
 import { useComposerState } from "@/lib/use-composer-state";
-import { useApprovalDrafts, useDraftStore, useSubmitOnce } from "@/lib/use-drafts";
+import { useApprovalDrafts, useDraftStore, useMessageEdits, useSubmitOnce } from "@/lib/use-drafts";
 import { useDesktopCapabilities } from "@/lib/use-desktop-capabilities";
 import { useSidebarSearch } from "@/lib/use-sidebar-search";
 import { useWorkspaceStores } from "@/lib/use-workspace-stores";
@@ -125,7 +125,7 @@ export function useWorkspaceState() {
   const { text, setText, shellMode, textRef, composerRef, caret, setCaret, pickedMentions, dictating, voiceBusy } =
     composer;
   const [agentRunsOpen, setAgentRunsOpen] = useState(false);
-  const [messageEdits, setMessageEdits] = useState<Record<string, string>>({});
+  const [messageEdits, setMessageEdits] = useMessageEdits(setError);
   const approvalSubmissions = useSubmitOnce(),
     { pending: pendingDrafts, submit: submitDraft } = approvalSubmissions;
   const approvalDrafts = useApprovalDrafts(),
