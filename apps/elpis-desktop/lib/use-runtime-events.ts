@@ -14,6 +14,7 @@ import type { Op } from "./attention-state.cts";
 import { accountUpdates } from "@/lib/account-events";
 import { activeTab, type ChatTabs } from "@/lib/chat-tabs";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
+import { discoverConversations } from "@/lib/conversation-page";
 import { errorText } from "@/lib/error-text.mts";
 import { sendQueuedFollowUp } from "@/lib/follow-ups";
 import { HEART_REACTION, nativeHeartReaction } from "@/lib/heart-reactions";
@@ -116,11 +117,16 @@ export function useRuntimeEvents({
     let wasConnected = false;
     let receivedConnection = false;
     const accounts = accountUpdates(() => setAccountRefresh(n => n + 1), () => void refreshModels());
+    const discovery = discoverConversations(
+      id => hidden.current.has(id) || threadsRef.current.some(thread => thread.id === id),
+      refreshThreads,
+    );
     let recovery = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined,
       retryDelay = 500;
     function disconnected() {
       accounts.cancel();
+      discovery.cancel();
       wasConnected = false;
       recovery++;
       setConnected(false);
@@ -392,18 +398,7 @@ export function useRuntimeEvents({
             settingsOf.current[params.threadId] = settings;
             patchThread(params.threadId, settings);
           }
-          // Another client started working in a chat this window has not listed yet; Elpis lists it once stored.
-          if (method === "thread/status/changed" && !threadsRef.current.some(thread => thread.id === params.threadId))
-            void (async () => {
-              for (
-                let attempt = 0;
-                attempt < 5 && !threadsRef.current.some(thread => thread.id === params.threadId);
-                attempt++
-              ) {
-                await refreshThreads().catch(() => {});
-                await new Promise(resolve => setTimeout(resolve, 1000));
-              }
-            })();
+          if (method === "thread/status/changed" && threadId) discovery.track(threadId);
           if (method === "thread/started" && params.thread?.parentThreadId) upsertThread(params.thread);
           if (method === "thread/name/updated" || method === "thread/started")
             refreshThreads().catch(e => setError(String(e)));
@@ -462,6 +457,7 @@ export function useRuntimeEvents({
     return () => {
       disposed = true;
       accounts.cancel();
+      discovery.cancel();
       clearTimeout(retryTimer);
       events?.close();
     };

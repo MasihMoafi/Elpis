@@ -2,6 +2,38 @@ import { isAgentRun, type Thread } from "./api";
 
 type ThreadPage = { data: Thread[]; nextCursor: string | null };
 
+// A list read covers every new chat. Share it, including the retries while
+// another window is still saving its first message.
+export function discoverConversations(listed: (id: string) => boolean, refresh: () => Promise<void>) {
+  const missing = new Map<string, number>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const check = async () => {
+    for (const [id, remaining] of missing) {
+      if (!remaining || listed(id)) missing.delete(id);
+      else missing.set(id, remaining - 1);
+    }
+    if (!missing.size) {
+      timer = undefined;
+      return;
+    }
+    const current = timer;
+    await refresh().catch(() => {});
+    if (current === timer) timer = setTimeout(check, 1000);
+  };
+  return {
+    track(id: string) {
+      if (listed(id) || missing.has(id)) return;
+      missing.set(id, 5);
+      timer ??= setTimeout(check, 50);
+    },
+    cancel() {
+      clearTimeout(timer);
+      timer = undefined;
+      missing.clear();
+    },
+  };
+}
+
 export async function loadConversationPage(
   request: (path: string) => Promise<ThreadPage>,
   cursor?: string | null,

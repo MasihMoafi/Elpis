@@ -23,6 +23,35 @@ function open(chats: Chat[], storage: Record<string, string> = {}, extra: Record
 }
 const attention = (unread: string[]) => ({ 'elpis-chat-attention-v1': JSON.stringify({ unread, plans: {} }) });
 
+test('new chats share a list refresh and retry when status changes precede storage', async () => {
+  const chats = [chat('chat-a', 10)];
+  let tracking = false;
+  let lists = 0;
+  const f = await fixture({ routes: {
+    '/api/threads': (_body: unknown, url: URL) => {
+      if (url.searchParams.has('ancestorThreadId') || url.searchParams.get('archived') === 'true') return { data: [], nextCursor: null };
+      if (tracking && !url.searchParams.has('includeAgentRuns')) lists++;
+      return { data: chats, nextCursor: null };
+    },
+  } });
+  try {
+    await f.open('chat-a');
+    const announce = (threadId: string) =>
+      f.emit('message', { method: 'thread/status/changed', params: { threadId, status: { type: 'idle' } } });
+    tracking = true;
+    for (const id of ['late-a', 'late-b', 'late-a', 'late-b']) announce(id);
+    await eventually(() => assert.ok(lists > 0));
+    assert.equal(lists, 1);
+    chats.push(chat('late-a', 20), chat('late-b', 30));
+    await row(f.page, 'late-a').waitFor();
+    await row(f.page, 'late-b').waitFor();
+    announce('chat-a');
+    await f.page.waitForTimeout(1200);
+    assert.equal(lists, 2, 'one shared retry should find both chats and stop polling');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 for (const sortBy of ['recency', 'manual']) test(`working ungrouped chats rise above idle chats while the pointer is over the sidebar (${sortBy})`, async () => {
   const chats = [chat('chat-a', 50, { type: 'active' }), chat('idle-a', 40), chat('idle-b', 30), chat('chat-d', 20), chat('idle-c', 10)];
   const groups = { groups: [], members: {}, groupBy: 'none', sortBy, collapsed: [], order: [...chats.map(item => item.id), ...Array.from({ length: 299 }, (_, index) => `old-${index}`)] };
