@@ -9,6 +9,7 @@ import { AppUpdate } from "@/components/app-update";
 import { WindowControls } from "@/components/window-controls";
 import { MatildaCompanion } from "@/components/matilda-companion";
 import { ReadAloud } from "@/components/read-aloud";
+import { useLoveActivity } from "@/lib/use-love-activity";
 
 const LoveSpot = dynamic(() => import("@/components/love-spot"), {
   ssr: false,
@@ -19,6 +20,7 @@ const LoveSpot = dynamic(() => import("@/components/love-spot"), {
 export default function LoveSpotWindow() {
   const [dark, setDark] = useState(false);
   const [desktop, setDesktop] = useState(false);
+  const { noticeCount } = useLoveActivity(true, desktop);
   useEffect(() => {
     setDesktop(!!window.elpisDesktop);
     const media = matchMedia("(prefers-color-scheme: dark)");
@@ -48,7 +50,7 @@ export default function LoveSpotWindow() {
         <title>Love Spot · Elpis</title>
         <div className="title-bar shrink-0">
           <div className="title-bar-actions">
-            <MatildaCompanion />
+            <MatildaCompanion noticeCount={noticeCount} />
             {desktop && <AppUpdate inTitleBar />}
             {desktop && <WindowControls />}
           </div>
