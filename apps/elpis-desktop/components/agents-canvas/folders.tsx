@@ -11,26 +11,22 @@ import { errorText } from "@/lib/error-text.mts";
 /** The project's folders (GET /api/folders), which agents may write: read once per project, shared by the pickers
  * and by Elpis when it fills in the team. */
 export function useProjectFolders(cwd?: string) {
-  const [folders, setFolders] = useState<string[] | null>(null),
-    [error, setError] = useState("");
+  const [listing, setListing] = useState<{ cwd: string; folders: string[] | null; error: string }>();
   useEffect(() => {
     if (!cwd) return;
-    let live = true;
-    api<{ data: string[] }>(`/folders?cwd=${encodeURIComponent(cwd)}`)
+    const request = new AbortController();
+    api<{ data: string[] }>(`/folders?cwd=${encodeURIComponent(cwd)}`, undefined, request.signal)
       .then(result => {
-        if (live) {
-          setFolders(result.data);
-          setError("");
-        }
+        if (!request.signal.aborted) setListing({ cwd, folders: result.data, error: "" });
       })
       .catch(cause => {
-        if (live) setError(errorText(cause));
+        if (!request.signal.aborted) setListing({ cwd, folders: null, error: errorText(cause) });
       });
-    return () => {
-      live = false;
-    };
+    return () => request.abort();
   }, [cwd]);
-  return { folders, error };
+  return listing && listing.cwd === cwd
+    ? { folders: listing.folders, error: listing.error }
+    : { folders: null, error: "" };
 }
 
 export const folderLabel = (folder: string) => (folder === WHOLE_PROJECT ? "Whole project" : folder);
@@ -53,7 +49,7 @@ export function FolderPicker({
   const left = (folders ? [WHOLE_PROJECT, ...folders] : []).filter(folder => !value.includes(folder));
   return (
     <div className="canvas-folders" role="group" aria-label="May write">
-      <span>May write</span>
+      <span title={cwd}>May write{cwd ? ` in ${cwd.split("/").filter(Boolean).at(-1) || cwd}` : ""}</span>
       <span className="canvas-folders-chosen">
         {own && (
           <span
@@ -93,7 +89,7 @@ export function FolderPicker({
             {folders === null
               ? "Loading the project's folders…"
               : !value.length && folders.length
-                ? "Elpis decides, or add a folder…"
+                ? "Auto or choose a project folder…"
                 : left.length
                   ? "Add a folder it may write…"
                   : "No more folders"}

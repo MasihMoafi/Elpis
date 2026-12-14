@@ -58,6 +58,43 @@ for (const colorScheme of ['light']) test(`workflows start in their sandbox with
   } finally { await f.close(); }
 });
 
+test('switching directly between Roadmap and Board keeps the project and never plans with the previous folders', async () => {
+  const projects = [
+    { id: 'one', name: 'Desktop', cwd: '/tmp/desktop' },
+    { id: 'two', name: 'Study', cwd: '/tmp/study' },
+  ];
+  const f = await fixture({ storage: {
+    'elpis-workflows-view-v1': 'roadmap',
+    'elpis-projects-v1': JSON.stringify({ projects, selectedId: 'one' }),
+  }, routes: {
+    '/api/workflows/history': () => ({ data: [] }),
+    '/api/folders': () => ({ data: [] }),
+    '/api/canvas/plan': reportPlan,
+  } });
+  try {
+    const { page } = f;
+    await page.getByRole('button', { name: 'Workflows', exact: true }).click();
+    const roadmap = page.getByRole('combobox', { name: 'Project', exact: true });
+    await roadmap.click();
+    await page.locator('[data-project-root="/tmp/study"]').click();
+    await page.getByRole('radio', { name: 'Board', exact: true }).click();
+    const canvas = page.getByRole('region', { name: 'Workflows', exact: true });
+    const project = canvas.getByRole('button', { name: 'Choose project', exact: true });
+    assert.equal(await project.getAttribute('title'), '/tmp/study');
+    await canvas.getByRole('textbox', { name: 'Workflow request', exact: true }).fill('Review the notes');
+    const planned = page.waitForResponse(response => response.url().endsWith('/api/canvas/plan'));
+    await canvas.getByRole('button', { name: 'New workflow', exact: true }).click();
+    await planned;
+    assert.equal(required(f.posts.filter(post => post.path === '/api/canvas/plan').at(-1)).body.cwd, '/tmp/study');
+    await project.click();
+    await page.getByRole('menuitem', { name: /Desktop/ }).click();
+    await project.filter({ hasText: 'Desktop' }).waitFor();
+    await page.getByRole('radio', { name: 'Roadmap', exact: true }).click();
+    assert.equal(await roadmap.getAttribute('title'), '/tmp/desktop');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('choosing a workflow project stays on the board, preserves its request and can return to the sandbox', async () => {
   const sandbox = '/tmp/elpis-workflow-sandbox', project = { id: 'harbor', name: 'Harbor', cwd: '/tmp/harbor' };
   const f = await fixture({ cwd: '', storage: {

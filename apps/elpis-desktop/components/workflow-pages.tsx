@@ -71,20 +71,26 @@ export function WorkflowPages({
     if (workflowTab === "board") setBoardOpened(true);
   }, [workflowTab]);
   const { workflowCatalog } = sidebarModel;
-  const { projects, workflowProject, workflowChanging } = projectState;
+  const { projects, workflowProject, workflowChanging, setPlanningFolder } = projectState;
   const { ready, connected, replays } = runtime;
-  const [roadmapRoot, setRoadmapRoot] = useState<string>();
+  // All projects is a roadmap filter. A concrete choice is also the Board's working folder.
+  const [allProjects, setAllProjects] = useState(false);
+  function chooseRoadmapProject(root: string) {
+    setAllProjects(!root);
+    if (root) setPlanningFolder(projectAt(projects, root));
+  }
   useEffect(() => {
     function openRoadmap(event: Event) {
       const root = (event as CustomEvent).detail;
       if (typeof root !== "string" || !root.startsWith("/")) return;
-      setRoadmapRoot(root);
+      setAllProjects(false);
+      setPlanningFolder(projectAt(projects, root));
       setWorkflowTab("roadmap");
       show("canvas");
     }
     window.addEventListener("elpis:roadmap", openRoadmap);
     return () => window.removeEventListener("elpis:roadmap", openRoadmap);
-  }, [setWorkflowTab, show]);
+  }, [projects, setPlanningFolder, setWorkflowTab, show]);
   return (
     <>
       {view === "canvas" && (
@@ -92,13 +98,9 @@ export function WorkflowPages({
           {workflowTab === "roadmap" && workflowCatalog && (
             <WorkflowRoadmap catalog={workflowCatalog} threads={threads} projects={projects} plans={runtime.plans}
               pending={new Set(runtime.approvals.map(a => a.params.threadId).filter((id): id is string => typeof id === "string"))}
-              membership={projectState.projectChats} project={roadmapRoot ?? workflowProject?.cwd ?? ""}
-              choose={setRoadmapRoot} open={id => { show("chat"); openById(id); }}
+              membership={projectState.projectChats} project={allProjects ? "" : workflowProject?.cwd ?? ""}
+              choose={chooseRoadmapProject} open={id => { show("chat"); openById(id); }}
               board={run => {
-                if (!run && roadmapRoot) {
-                  projectState.setPlanningFolder(projectAt(projects, roadmapRoot));
-                  setRoadmapRoot(undefined);
-                }
                 setRecordedWorkflow(run);
                 setWorkflowTab("board");
               }} />
@@ -123,7 +125,7 @@ export function WorkflowPages({
                 {...(recordedWorkflow ? { recordedRun: recordedWorkflow } : {})}
                 onLeaveRecordedRun={() => setRecordedWorkflow(undefined)}
                 onOpenRecordedRun={run => setRecordedWorkflow(run)}
-                ready={ready && connected}
+                ready={ready && connected && !workflowChanging}
                 workflowCatalog={workflowCatalog}
                 models={models}
                 {...(workflowFolder !== undefined ? { cwd: workflowFolder } : {})}
@@ -147,8 +149,8 @@ export function WorkflowPages({
                     allowNone={!!workflowProject}
                     noneLabel="Use sandbox"
                     disabled={!ready || workflowChanging}
-                    onSelect={selectProject}
-                    onAdd={() => void addProject()}
+                    onSelect={async project => { await selectProject(project); setAllProjects(false); }}
+                    onAdd={() => { setAllProjects(false); void addProject(); }}
                   />
                 }
                 onUseFolder={workIn}

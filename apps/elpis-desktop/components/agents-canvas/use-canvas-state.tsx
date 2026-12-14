@@ -64,8 +64,9 @@ export function useCanvasState({
         : initialGraph(),
   );
   const [iso, setIso] = useState(false);
-  const connection = useRef({ ready, generation: 0 });
-  if (connection.current.ready !== ready) connection.current = { ready, generation: connection.current.generation + 1 };
+  const connection = useRef({ ready, cwd, generation: 0 });
+  if (connection.current.ready !== ready || connection.current.cwd !== cwd)
+    connection.current = { ready, cwd, generation: connection.current.generation + 1 };
   const runtimeAttempt = () => {
     const generation = connection.current.generation;
     return () => connection.current.ready && connection.current.generation === generation;

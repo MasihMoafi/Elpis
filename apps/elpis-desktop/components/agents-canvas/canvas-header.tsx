@@ -257,7 +257,10 @@ export function CanvasHeader({ view }: { view: CanvasController }) {
       >
         <Copy size={14} />
       </Button>
-      {view.projectMenu}
+      {view.projectMenu && <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+        Project
+        {view.projectMenu}
+      </div>}
       <span className="canvas-spacer" />
       <ViewToggle iso={view.iso} onChange={view.setIso} />
       {run && (
