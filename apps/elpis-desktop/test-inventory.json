@@ -433,6 +433,7 @@
     "tests/tabs.test.cts",
     "tests/task-list.test.cts",
     "tests/terminal.test.cts",
+    "tests/tool-result.test.cts",
     "tests/undo-delete.test.cts",
     "tests/chat-undo.test.cts",
     "tests/usability.test.cts",

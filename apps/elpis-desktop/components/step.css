@@ -17,7 +17,7 @@ summary.step-head:focus-visible { outline:2px solid var(--ring); outline-offset:
 .step-output { padding:10px 12px; max-height:320px; overflow:auto; color:var(--foreground); }
 .step-script + .step-output, .step-exit + .step-output { padding-top:0; }
 .step-exit { padding-top:10px; }
-.step-exit, .step.failed .step-output { color:var(--destructive); }
+.step-exit { color:var(--destructive); }
 .step-input > summary { padding:8px 12px; cursor:pointer; font-size:var(--text-sm); color:var(--muted-foreground); }
 .step-input[open] > summary { border-bottom:1px solid var(--hairline); }
 .step-input + .step-output { border-top:1px solid var(--hairline); }
