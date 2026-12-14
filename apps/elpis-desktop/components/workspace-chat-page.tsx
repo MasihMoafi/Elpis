@@ -225,7 +225,7 @@ export function WorkspaceChatPage({
               activeTurn={activeTurn}
               readOnlyRun={readOnlyRun}
               continues={continues}
-              sendBlocked={sendBlocked}
+              sendBlocked={clearing || sendBlocked}
               imageBlocked={imageBlocked}
               selectedLoveChat={selectedLoveChat}
               loveSpotAudioReason={loveSpotAudioReason}

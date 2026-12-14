@@ -211,7 +211,8 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
   const latestSend = useRef<ReturnType<typeof createChatSend> | null>(null);
   /** Sends the composer's message, or `own`: a command's message (such as /init's prompt), sent without the composer's files.
    * While a turn runs, `followUp` steers or queues this one message instead of following Settings (Ctrl+Enter). */
-  const send = createChatSend({
+  const clearingRequest = useRef<string | null>(null);
+  const submitChat = createChatSend({
     projectState,
     composer,
     conversations,
@@ -244,6 +245,8 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     pending,
     loadThread,
   });
+  const send: typeof submitChat = (...args) =>
+    clearingRequest.current && clearingRequest.current === selectedRef.current?.id ? Promise.resolve() : submitChat(...args);
   latestSend.current = send;
   const sendShell = createShellSend({
     composer,
@@ -312,24 +315,36 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     restoreScroll,
   });
   const [clearingChatId, setClearingChatId] = useState<string | null>(null);
-  const clearingRequest = useRef(false);
   async function clearElpisChat() {
     const original = selectedRef.current;
     if (!original?.motherAgent || clearingRequest.current) return;
-    clearingRequest.current = true;
+    clearingRequest.current = original.id;
     setClearingChatId(original.id);
+    setError("");
+    composerRef.current?.focus({ preventScroll: true });
     try {
       const result = await api<{ thread: Thread }>("/mother-agent/clear", { threadId: original.id });
+      if (!result.thread?.id || result.thread.id === original.id) throw new Error("Could not start a fresh chat.");
       conversations.patchThread(original.id, { motherAgent: false });
       conversations.upsertThread(result.thread);
       if (selectedRef.current?.id === original.id && viewRef.current === "chat") {
-        setClearingChatId(result.thread.id);
-        await openThread(result.thread);
+        // The new chat is already created. Let it accept input while history and live updates connect.
+        history.transcripts.current.set(result.thread.id, { entries: [], cursor: null });
+        const draft = composer.textRef.current;
+        const files = attachmentState.attachmentsRef.current;
+        if (draft || files.length) {
+          draftStore.saveDraft(result.thread.id, draft, [...pickedMentions.current.values()]);
+          draftStore.saveAttachments(result.thread.id, files);
+          draftStore.saveAttachments(original.id, []);
+          composer.setText("");
+          pickedMentions.current.clear();
+        }
+        void openThread(result.thread, document.activeElement === composerRef.current);
       }
     } catch (error) {
-      setError(errorText(error));
+      if (selectedRef.current?.id === original.id) setError(errorText(error));
     } finally {
-      clearingRequest.current = false;
+      clearingRequest.current = null;
       setClearingChatId(null);
     }
   }

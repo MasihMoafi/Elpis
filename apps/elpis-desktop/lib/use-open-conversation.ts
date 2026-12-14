@@ -4,7 +4,7 @@ import { api, retryableSessionError, unreadable, type Thread } from "@/lib/api";
 import { activate, tabFor } from "@/lib/chat-tabs";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
 import { errorText } from "@/lib/error-text.mts";
-import { announceScrollIntent } from "@/lib/scroll-intent";
+import { announceScrollIntent, followEnd } from "@/lib/scroll-intent";
 import { mergeHistoryWithLive } from "@/lib/live-events";
 import type { useComposerState } from "@/lib/use-composer-state";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
@@ -239,7 +239,7 @@ export function useOpenConversation({
         restoreScroll.current = null;
         followingBottom.current = false;
         stickToBottom.current = true;
-        if (scroll.current?.dataset.thread === thread.id) scroll.current.scrollTop = scroll.current.scrollHeight;
+        if (scroll.current?.dataset.thread === thread.id) followEnd(scroll.current);
         setView("chat");
         setSidebar(false);
         return;

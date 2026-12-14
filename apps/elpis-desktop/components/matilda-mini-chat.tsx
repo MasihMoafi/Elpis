@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { AttachmentChips } from "@/components/attachment-chips";
 import { useMatildaImages } from "@/components/use-matilda-images";
 import { transferFiles, inlineMediaUrl } from "@/lib/attachments";
-import { entryKey, submittedContent, withSubmittedMessages, type SubmittedMessage } from "@/lib/submitted-messages";
+import { entryKey, rememberSubmittedMessages, submittedContent, withSubmittedMessages, type SubmittedMessage } from "@/lib/submitted-messages";
 import { History, Paperclip, Volume2, VolumeX } from "lucide-react";
 import { Dictation } from "@/components/dictation";
 import { insertTranscript } from "@/lib/dictation";
@@ -42,7 +42,16 @@ type Conversation = {
 };
 function received(value: Conversation) {
   if (!Array.isArray(value.entries) || typeof value.busy !== "boolean") throw unreadable("Matilda conversation");
-  return value;
+  // Board notes are added by the bridge. They must not prevent a recorded message
+  // from matching the text and images the person actually sent.
+  return {
+    ...value,
+    entries: value.entries.map(entry => {
+      const { item } = entry;
+      if (item.type !== "userMessage" || !Array.isArray(item.content)) return entry;
+      return { ...entry, item: { ...item, content: item.content.filter(part => !attachedFile(part)) } };
+    }),
+  };
 }
 
 /** Keep the conversation and unsent text in the companion, independent of popup mounting and the main chat. */
@@ -68,6 +77,16 @@ export function useMatildaMiniChat(open: boolean) {
   // the pinned chat for the first message it doesn't send the message right away"; the first send waits while Love Spot's
   // chat loads).
   const [outgoing, setOutgoing] = useState<SubmittedMessage[]>([]);
+  // A follow-up can be accepted before its item is visible. Keep the same
+  // bubble through that gap, including repeated messages in one turn.
+  useEffect(() => {
+    if (posting || !outgoing.length) return;
+    setOutgoing(current => {
+      const next = rememberSubmittedMessages(conversation.entries, current, "matilda");
+      if (next.every(entry => entry.recorded)) return [];
+      return next;
+    });
+  }, [conversation.entries, outgoing.length, posting]);
   const submissions = useRef(Promise.resolve());
   const rememberEarlier = useCallback((result: Conversation, sentTurn?: string) => {
     const pending = sentTurn ?? (result.busy ? result.entries.at(-1)?.turnId : undefined);
@@ -224,16 +243,14 @@ export function useMatildaMiniChat(open: boolean) {
     } catch (cause) {
       if (mounted.current) {
         setError(errorText(cause, "Message not sent. Try again."));
+        setOutgoing(current => current.filter(entry => entry.key !== id));
         pictures.setImages(current => [...attachments, ...current]);
         // Not sent: his words go back in the box, unless he has started another message.
         setDraft(current => (current.trim() ? current : sent));
       }
     } finally {
       sending.current = false;
-      if (mounted.current) {
-        setPosting(false);
-        setOutgoing(current => current.filter(entry => entry.key !== id));
-      }
+      if (mounted.current) setPosting(false);
     }
   }
   return {
@@ -258,7 +275,7 @@ function message(entry: Entry) {
   if (entry.item.type === "agentMessage") return typeof entry.item.text === "string" ? entry.item.text : "";
   if (entry.item.type !== "userMessage" || !Array.isArray(entry.item.content)) return "";
   return entry.item.content
-    .filter(part => part && typeof part === "object" && part.type === "text" && !attachedFile(part))
+    .filter(part => part && typeof part === "object" && part.type === "text")
     .map(part => part.text)
     .join("\n");
 }

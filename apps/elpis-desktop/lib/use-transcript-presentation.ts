@@ -1,4 +1,4 @@
-import { SCROLL_INTENT } from "@/lib/scroll-intent";
+import { followEnd, SCROLL_INTENT } from "@/lib/scroll-intent";
 import { expandImportedTools } from "@/lib/imported-tools";
 import { noteRouterNotices } from "@/lib/router-worker-input";
 import { useEffect, useLayoutEffect, useMemo, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
@@ -78,7 +78,7 @@ export function useTranscriptPresentation({
         pinned.current = { target: anchor, offset: previous.offset, until: performance.now() + 1000 };
         keep(element);
       } else element.scrollTop = previous.top + element.scrollHeight - previous.height;
-    } else if (stickToBottom.current) element.scrollTo({ top: element.scrollHeight });
+    } else if (stickToBottom.current) followEnd(element);
   }, [entries, submissions, selected?.id, displayedThreadId, loading, view]);
 
   // A chat that was at its end stays there when its box changes size (full view turns the column into a card).
@@ -91,7 +91,7 @@ export function useTranscriptPresentation({
       if (pinned.current) {
         keep(element);
         stickToBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 2;
-      } else if (stickToBottom.current) element.scrollTo({ top: element.scrollHeight });
+      } else if (stickToBottom.current) followEnd(element);
     });
     observer.observe(element);
     observer.observe(content);
@@ -105,7 +105,7 @@ export function useTranscriptPresentation({
       observer.disconnect();
       for (const name of intents) element.removeEventListener(name, release);
     };
-  }, [view]);
+  }, [view, displayedThreadId]);
 
   return { shownEntries, newestPrompt };
 }

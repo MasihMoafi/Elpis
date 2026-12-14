@@ -1,5 +1,5 @@
 import { FollowReply } from "@/components/streaming-reply";
-import { announceScrollIntent } from "@/lib/scroll-intent";
+import { announceScrollIntent, followEnd, stillAtEnd } from "@/lib/scroll-intent";
 import { useCallback } from "react";
 import type React from "react";
 import { useChatPageKeys } from "@/lib/use-chat-page-keys";
@@ -137,7 +137,7 @@ export function WorkspaceTranscript({
   );
   const followReply = useCallback(() => {
     const element = scroll.current;
-    if (element && stickToBottom.current) element.scrollTop = element.scrollHeight;
+    if (element && stickToBottom.current) followEnd(element);
   }, [scroll, stickToBottom]);
   if (clearing) return (
     <div className="chat-scroll-wrap">
@@ -174,7 +174,7 @@ export function WorkspaceTranscript({
         onScrollEnd={event => {
           if (followingBottom.current) {
             followingBottom.current = false;
-            event.currentTarget.scrollTo({ top: event.currentTarget.scrollHeight });
+            followEnd(event.currentTarget);
           }
         }}
         onScroll={event => {
@@ -182,8 +182,7 @@ export function WorkspaceTranscript({
           if (element.hasAttribute("data-switching")) return;
           // At the bottom means at it: a reader who scrolls up even a little is not pulled back by streaming text
           // (specs/chat-scrolling.md C2; 10 Nov: 40px up was yanked 635px down). The button shows a third of a screen away (C4).
-          const gap = element.scrollHeight - element.scrollTop - element.clientHeight;
-          stickToBottom.current = followingBottom.current || gap <= 2;
+          stickToBottom.current = followingBottom.current || stillAtEnd(element, stickToBottom.current);
         }}
       >
         <div className="chat-content">

@@ -145,16 +145,21 @@ test('Clear shows the empty chat before the bridge responds and restores the ori
       await empty.waitFor();
       assert.equal(await old.isVisible(), false);
       assert.equal(await page.getByRole('button', { name: 'Clearing…' }).locator('.elpis-working-mark').isVisible(), true);
-      assert.equal(await page.locator('.composer-wrap').evaluate((node: HTMLElement) => node.inert), true);
+      assert.equal(await f.composer.evaluate((node: HTMLElement) => document.activeElement === node), true);
+      await page.keyboard.type('error' in result ? 'Next draft' : ' continues');
+      await page.keyboard.press('Enter');
+      assert.equal(f.posts.some((post: { path: string }) => post.path.endsWith('/turns')), false);
       if (!release) throw new Error("Missing held clear request");
       release(result);
       if ('error' in result) {
         await old.waitFor();
-        assert.equal(await page.locator('.composer-wrap').evaluate((node: HTMLElement) => node.inert), false);
+        assert.equal(await f.composer.inputValue(), 'Next draft');
       }
     }
     await page.getByRole('button', { name: 'Previous chat', exact: true }).waitFor();
     await empty.waitFor();
+    assert.equal(await f.composer.inputValue(), 'Next draft continues');
+    assert.equal(f.posts.some((post: { path: string }) => post.path.endsWith('/turns')), false);
     assert.equal(await old.isVisible(), false);
     assert.deepEqual(f.errors, []);
   } finally { release?.({ __http: 409, error: 'Closing fixture' }); await f.close(); }

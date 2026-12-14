@@ -46,6 +46,14 @@ test('opening live command output keeps its heading under the pointer and resele
     assert.ok(Math.abs((await rowY()) - y) <= 2, 'opening tool output must not scroll past the first command');
     assert.ok((await view(page)).gap > 150);
     await f.composer.fill('Unsent words');
+    // A picture finishes layout after the jump, before its scroll event reaches React.
+    await page.locator('.chat-scroll').evaluate(element => {
+      element.addEventListener('scroll', () => {
+        const late = document.createElement('div');
+        late.style.height = '365px';
+        element.querySelector('.chat-content')?.append(late);
+      }, { capture: true, once: true });
+    });
     await page.locator('.thread-row[data-thread-id="chat-a"] > .thread-link').click();
     await page.waitForTimeout(240);
     assert.ok((await view(page)).gap <= 2, 'a repeated click should show the newest content');

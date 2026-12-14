@@ -102,7 +102,21 @@ export function WorkspaceComposer({
   const selectedPlan = selected ? plans[selected.id] : undefined;
   const folder = (path?: string | null) => (path ? path.split("/").filter(Boolean).at(-1) || path : "");
   return (
-    <div className="composer-wrap" inert={clearing}>
+    <div
+      className="composer-wrap"
+      onSubmitCapture={event => {
+        if (clearing) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+      onKeyDownCapture={event => {
+        if (clearing && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
       {sideChat && selected?.id === sideChat.parentId && (
         <SideChat
           key={`${sideChat.parentId}:${sideChat.question?.kind === "recap" ? sideChat.question.id : "side"}`}
@@ -226,7 +240,7 @@ export function WorkspaceComposer({
           <BranchChip key={selected.id} threadId={selected.id} running={!!activeTurn} onNotice={setSlashNotice} />
         )}
         <span className="composer-hint">
-          {selectedLiveError
+          {clearing ? "You can type now. Send will be ready when the new chat opens." : selectedLiveError
             ? `Not following live (${selectedLiveError}); the chat refreshes every few seconds.`
             : selected && historyOnly[selected.id]
               ? "This agent is running in an earlier Elpis runtime. Its completed history will appear when it finishes."

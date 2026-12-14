@@ -290,6 +290,42 @@ for (const colorScheme of ['light'] as const) test(`Matilda mini chat, mute and 
   assert.deepEqual(f.errors, []);
 });
 
+test('a pinned follow-up remains visible between acceptance and the recorded item', async t => {
+  const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
+  const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
+  const message = (id: string): Entry => ({
+    turnId: 'live', item: { id, type: 'userMessage', content: [{ type: 'text', text: 'Again' }] },
+  });
+  let sends = 0, recorded = false;
+  const f = await fixture({ width: 1000, height: 800, routes: {
+    '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', reason: '' }),
+    '/api/love-spot/talk': body => {
+      if (body) sends++;
+      const entries = sends ? [message('first')] : [];
+      if (recorded) entries.push(message('second'));
+      return { busy: sends > 0 && !recorded, entries };
+    },
+  } });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  await f.page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+  const field = f.page.getByRole('textbox', { name: 'Message Matilda' });
+  const bubbles = f.page.locator('.matilda-mini-message[data-speaker="you"]');
+  for (const n of [1, 2]) {
+    await field.fill('Again');
+    await field.press('Enter');
+    await bubbles.nth(n - 1).waitFor();
+    await f.page.waitForTimeout(180);
+    assert.equal(sends, n);
+    assert.equal(await bubbles.count(), n);
+  }
+  await field.fill('Next draft');
+  recorded = true;
+  await f.page.locator('.matilda-mini-status').waitFor({ state: 'hidden' });
+  assert.equal(await bubbles.count(), 2);
+  assert.equal(await field.inputValue(), 'Next draft');
+});
+
 // 28 Oct: "that small chatbox shouldn't show previous messages; it's for quick new chats", like Dot's "Start new chat".
 // And her reply had arrived while the small chat still said "Matilda is replying…": one failed read ended the asking.
 for (const colorScheme of ['light'] as const) test(`the small chat shows its last messages from its history icon, loads older ones as he scrolls up, and asks until her reply arrives (${colorScheme})`, { timeout: 60000 }, async t => {

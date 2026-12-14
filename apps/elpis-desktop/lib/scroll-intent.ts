@@ -2,6 +2,28 @@
  * the view (lib/use-transcript-presentation.ts). */
 export const SCROLL_INTENT = "elpis-scroll-intent";
 
+// Layout can grow between a programmatic jump and its delayed scroll event.
+// The gap then changes even though the reader has not moved at all.
+const followed = new WeakMap<HTMLElement, number>();
+
+export function followEnd(element: HTMLElement) {
+  element.scrollTop = element.scrollHeight;
+  followed.set(element, element.scrollTop);
+}
+
+export function stillAtEnd(element: HTMLElement, following: boolean) {
+  if (element.scrollHeight - element.scrollTop - element.clientHeight <= 2) {
+    followed.set(element, element.scrollTop);
+    return true;
+  }
+  if (following && followed.get(element) === element.scrollTop) {
+    followEnd(element);
+    return true;
+  }
+  followed.delete(element);
+  return false;
+}
+
 export function announceScrollIntent() {
   for (const scroller of document.querySelectorAll(".chat-scroll")) scroller.dispatchEvent(new Event(SCROLL_INTENT));
 }
