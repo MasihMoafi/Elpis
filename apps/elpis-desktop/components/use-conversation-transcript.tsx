@@ -4,13 +4,11 @@ import { ChatMessage } from "@/components/chat-message";
 import { ImageReplyProvider, type ReplyImage } from "@/components/image-reply";
 import { MatildaAutoVoice } from "@/components/matilda-auto-voice";
 import { SelectionReply } from "@/components/message-reply";
-import { ReadAloud } from "@/components/read-aloud";
 import { Transcript } from "@/components/transcript";
 import { ViewBoundary } from "@/components/view-boundary";
 import { agentName, mediaUrl, type Entry, type Thread } from "@/lib/api";
 import type { createConversationActions } from "@/lib/conversation-actions";
 import { errorText } from "@/lib/error-text.mts";
-import { LOVE_SPOT_AUDIO } from "@/lib/love-spot-audio";
 import type { createMessageActions } from "@/lib/message-actions";
 import { entryKey } from "@/lib/submitted-messages";
 import {
@@ -240,16 +238,9 @@ export function useConversationTranscript({
       regenerate?.prompt,
     ],
   );
-  const available = selected && agentName(selected) === "Matilda" ? LOVE_SPOT_AUDIO.readAloudAvailable : undefined;
-  // Keep the conversation's context providers outside composer-only renders.
   return useMemo(
     () => (
-      <ReadAloud
-        {...(selected ? { threadId: selected.id } : {})}
-        enabled={connected && !!selected}
-        {...(available !== undefined ? { available } : {})}
-        {...(loveSpotAudioReason !== undefined ? { unavailableReason: loveSpotAudioReason } : {})}
-      >
+      <>
         {selected && !loveSpotAudioReason && agentName(selected) === "Matilda" && (
           <MatildaAutoVoice
             key={selected.id}
@@ -260,7 +251,7 @@ export function useConversationTranscript({
           />
         )}
         {conversation}
-      </ReadAloud>
+      </>
     ),
     [selected, connected, activeTurn, shownEntries, voiceBusy, conversation, loveSpotAudioReason],
   );

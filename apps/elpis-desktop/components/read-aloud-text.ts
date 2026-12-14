@@ -25,6 +25,7 @@ export type LiveSpeech = { feed: (text: string) => void; end: () => void; done: 
 
 export type Speech = {
   active: string | null;
+  background?: boolean;
   paused: boolean;
   canPause: boolean;
   error: { id: string; message: string } | null;
@@ -47,6 +48,7 @@ export const VOICED_AHEAD = 3;
 
 export const MIN_CLAUSE = 32;
 const MAX_PIECE = 280;
+const FIRST_PIECE = 112;
 
 /** How much of a reply still being written can be spoken now: through its last finished sentence, or its last clause once
  * there is enough to sound natural. Unclosed code, comments and links wait. */
@@ -82,22 +84,24 @@ export const speakable = (text: string) =>
 export function spokenPieces(text: string): string[] {
   const plain = speakable(text).trim();
   const pieces: string[] = [];
-  for (const sentence of plain.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) ?? []) {
+  for (const sentence of plain.match(/[^.!?؟。！]+[.!?؟。！]+["')\]”’]*\s*|[^.!?؟。！]+$/gu) ?? []) {
     const last = pieces.at(-1);
-    if (last && last.length + sentence.length <= MAX_PIECE) pieces[pieces.length - 1] = last + sentence;
+    const limit = pieces.length === 1 ? FIRST_PIECE : MAX_PIECE;
+    if (last && last.length + sentence.length <= limit) pieces[pieces.length - 1] = last + sentence;
     else pieces.push(sentence);
   }
   return pieces
     .map(piece => piece.trim())
     .filter(Boolean)
-    .flatMap(selectedPieces);
+    .flatMap((piece, index) => selectedPieces(piece, index === 0));
 }
 
-export function selectedPieces(text: string): string[] {
+export function selectedPieces(text: string, first = true): string[] {
   const pieces: string[] = [];
   let current = "";
   for (const token of text.match(/\S+\s*|\s+/gu) ?? []) {
-    if (current && current.length + token.length > MAX_PIECE) {
+    const limit = first && text.length > MAX_PIECE && !pieces.length ? FIRST_PIECE : MAX_PIECE;
+    if (current && current.length + token.length > limit) {
       pieces.push(current);
       current = "";
     }
@@ -118,6 +122,33 @@ export function selectedPieces(text: string): string[] {
   }
   if (current) pieces.push(current);
   return pieces;
+}
+
+/** Audio belongs to one open player. Never put speech or its text in persistent storage. */
+export function replayBuffer() {
+  const clips = new Map<string, Blob>();
+  const limit = 24 * 1024 * 1024;
+  let bytes = 0;
+  return {
+    get(key: string) {
+      const clip = clips.get(key);
+      if (clip) {
+        clips.delete(key);
+        clips.set(key, clip);
+      }
+      return clip;
+    },
+    remember(key: string, clip: Blob) {
+      if (!clip.size || clip.size > limit || clips.has(key)) return;
+      clips.set(key, clip);
+      bytes += clip.size;
+      for (const [old, entry] of clips) {
+        if (bytes <= limit && clips.size <= 128) break;
+        clips.delete(old);
+        bytes -= entry.size;
+      }
+    },
+  };
 }
 
 /** The chosen read-aloud source; refresh after Settings changes it. */

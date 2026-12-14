@@ -5,6 +5,63 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
 
+test('switch chats mid-reading, pause and resume away, and replay using the same voice only', async () => {
+  const f = await fixture({ chat: [['t1', 'Listen.', 'Keep reading this reply.']] });
+  let requests = 0, revision = 'first';
+  type AudioWindow = Window & { reading: HTMLAudioElement };
+  try {
+    await f.page.route('**/api/read-aloud', async (route: import('playwright-core').Route) => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, revision } });
+      requests++;
+      return route.fulfill({ contentType: 'audio/wav', body: silentWav(15) });
+    });
+    await f.page.addInitScript(() => {
+      const Original = window.Audio;
+      window.Audio = function () {
+        const audio = new Original();
+        audio.muted = true;
+        (window as AudioWindow).reading = audio;
+        return audio;
+      } as unknown as typeof Audio;
+    });
+    await f.page.reload();
+    await f.open('chat-a');
+    const read = f.page.locator('.message.agent').last().getByRole('button', { name: 'Read aloud', exact: true });
+    await read.click();
+    await f.page.waitForFunction(() => (window as AudioWindow).reading?.currentTime > 0.08);
+    await f.open('chat-b');
+    const controls = f.page.locator('.title-bar-actions');
+    await controls.getByRole('button', { name: 'Pause reading aloud' }).click();
+    const paused = await f.page.evaluate(() => (window as AudioWindow).reading.currentTime);
+    assert.ok(paused > 0);
+    assert.ok(await f.page.evaluate(() => (window as AudioWindow).reading.paused));
+    await controls.getByRole('button', { name: 'Resume reading aloud' }).click();
+    await f.page.waitForFunction((at: number) => (window as AudioWindow).reading.currentTime > at + 0.1, paused);
+    await f.open('chat-a');
+    await f.page.evaluate(() => {
+      const audio = (window as AudioWindow).reading;
+      audio.currentTime = audio.duration - 0.08;
+    });
+    await read.click();
+    await f.page.waitForFunction(() => (window as AudioWindow).reading.currentTime > 0.08);
+    assert.equal(requests, 1);
+    await f.page.getByRole('button', { name: 'Stop reading aloud', exact: true }).click();
+    revision = 'second';
+    const refresh = f.page.waitForResponse('**/api/read-aloud');
+    await f.page.evaluate(() => window.dispatchEvent(new Event('elpis-read-aloud-settings')));
+    await (await refresh).finished();
+    await f.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await read.click();
+    await f.page.waitForFunction(() => (window as AudioWindow).reading.currentTime > 0.08);
+    assert.equal(requests, 2);
+    await f.open('chat-b');
+    const stop = controls.getByRole('button', { name: 'Stop reading aloud', exact: true });
+    await stop.click();
+    await stop.waitFor({ state: 'detached' });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 /** A short silent WAV, as the bridge returns. */
 function silentWav(seconds = 0.3, rate = 24000) {
   const samples = Math.round(seconds * rate), data = Buffer.alloc(samples * 2), header = Buffer.alloc(44);

@@ -1,5 +1,7 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { PanelLeft } from "lucide-react";
+import { PanelLeft, Pause, Play } from "lucide-react";
+import { StopIcon } from "@/components/elpis-icons";
+import { useReadAloud } from "@/components/read-aloud";
 import { AppMenus } from "@/components/app-menus";
 import { AppUpdate } from "@/components/app-update";
 import { WindowControls } from "@/components/window-controls";
@@ -14,6 +16,7 @@ import { shortcutTitle } from "@/lib/shortcuts";
 import type { View } from "@/lib/workspace-types";
 
 type Props = {
+  setReadingHost: (host: HTMLSpanElement | null) => void;
   desktop: boolean;
   preferences: ReturnType<typeof useAppPreferences>;
   navHistory: ReturnType<typeof useNavHistory>;
@@ -31,7 +34,25 @@ type Props = {
   shortcutAction: RefObject<(id: string, index?: number) => void>;
 };
 
+/** Keep playback reachable while the message that started it is off screen. */
+export function ReadingControls() {
+  const speech = useReadAloud();
+  if (!speech?.background) return null;
+  const label = speech.paused ? "Resume reading aloud" : "Pause reading aloud";
+  return (
+    <>
+      <Button variant="ghost" size="icon-xs" aria-label={label} title={label} onClick={speech.paused ? speech.resume : speech.pause}>
+        {speech.paused ? <Play /> : <Pause />}
+      </Button>
+      <Button variant="ghost" size="icon-xs" aria-label="Stop reading aloud" title="Stop reading aloud" onClick={speech.stop}>
+        <StopIcon />
+      </Button>
+    </>
+  );
+}
+
 export function WorkspaceTitleBar({
+  setReadingHost,
   desktop,
   preferences,
   navHistory,
@@ -85,6 +106,7 @@ export function WorkspaceTitleBar({
             onShortcuts={() => shortcutAction.current("shortcuts")}
           />
           <div className="title-bar-actions">
+            <span className="contents" ref={setReadingHost} />
             <MatildaCompanion />
             <AppUpdate inTitleBar />
             <WindowControls />
@@ -94,6 +116,7 @@ export function WorkspaceTitleBar({
       {!desktop && (
         <div className="title-bar">
           <div className="title-bar-actions">
+            <span className="contents" ref={setReadingHost} />
             <MatildaCompanion />
           </div>
         </div>

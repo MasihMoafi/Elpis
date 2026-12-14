@@ -35,6 +35,10 @@ export async function playStreamingAudio(audio: HTMLAudioElement, url: string, s
       const response = await (prefetched ?? fetch(url, { signal: combined }));
       if (!response.ok || !response.body) throw new Error("The local voice could not start. Read the reply again.");
       const reader = response.body.getReader();
+      // Reuse the bytes already delivered to the player. A replay must not
+      // hold up the first frame or retain an unbounded or interrupted stream.
+      let replay: ArrayBuffer[] | null = [];
+      let bytes = 0;
       const cancelRead = () => { void reader.cancel().catch(() => {}); };
       combined.addEventListener("abort", cancelRead, { once: true });
       if (combined.aborted) cancelRead();
@@ -44,12 +48,17 @@ export async function playStreamingAudio(audio: HTMLAudioElement, url: string, s
           if (done) break;
           const updated = event(buffer, "updateend");
           updated.catch(() => {});
-          buffer.appendBuffer(new Uint8Array(value).buffer);
+          const part = new Uint8Array(value).buffer;
+          buffer.appendBuffer(part);
           await updated;
+          bytes += part.byteLength;
+          if (bytes > 4 * 1024 * 1024) replay = null;
+          else replay?.push(part);
         }
       } finally { combined.removeEventListener("abort", cancelRead); await reader.cancel().catch(() => {}); }
       if (media.readyState === "open") media.endOfStream();
       await ended;
+      if (!combined.aborted && replay && bytes) return new Blob(replay, { type: "audio/mpeg" });
     } finally { buffer.removeEventListener("error", failed); }
   } finally {
     transfer.abort();

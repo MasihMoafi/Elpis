@@ -1,6 +1,6 @@
 "use client";
 
-import { KEEP_OPEN_MS, VOICED_AHEAD, spokenPieces, selectedPieces, useReadAloudSource } from "./read-aloud-text.ts";
+import { KEEP_OPEN_MS, VOICED_AHEAD, replayBuffer, spokenPieces, selectedPieces, useReadAloudSource } from "./read-aloud-text.ts";
 import type { Playback, LiveSpeech, Speech } from "./read-aloud-text.ts";
 export { speakableLength, spokenPieces, selectedPieces } from "./read-aloud-text.ts";
 export type { LiveSpeech } from "./read-aloud-text.ts";
@@ -52,34 +52,38 @@ export function ReadAloud({
     try { appStorage().setItem(speedKey, String(value)); } catch { /* Applies for this session. */ }
   }
   const call = useRef<Playback | null>(null);
-  const local = useRef<{ controller: AbortController; audio: HTMLAudioElement; generatedSpeed: number } | null>(null);
+  const [replay] = useState(replayBuffer);
+  const local = useRef<{
+    controller: AbortController;
+    audio: HTMLAudioElement;
+    generatedSpeed: number;
+    threadId: string | undefined;
+  } | null>(null);
   /** One live reading: text may keep arriving while earlier pieces play; the next pieces are voiced ahead of playback. */
   function openLive(id: string, literal = false): LiveSpeech {
     stop();
     setError(null);
     const controller = new AbortController(),
       audio = new Audio(),
-      mine = { controller, audio, generatedSpeed: 1 };
+      mine = { controller, audio, generatedSpeed: 1, threadId };
     local.current = mine;
     setActive(id);
     audio.preservesPitch = true;
     audio.playbackRate = speedRef.current;
-    const streams = new Map<string, Promise<Response>>();
-    const generatedSpeeds = new Map<string, number>();
-    const voice = async (piece: string) => {
+    type Clip = { key: string; url: string; speed: number; stream?: Promise<Response>; file?: Blob };
+    const voice = async (piece: string): Promise<Clip> => {
+      const generatedSpeed = source.streaming && source.nativeTempo ? speedRef.current : 1;
+      const key = JSON.stringify([threadId, source.revision, generatedSpeed, piece]);
+      const cached = replay.get(key);
+      if (cached) return { key, url: URL.createObjectURL(cached), speed: generatedSpeed };
       if (source.streaming) {
-        const generatedSpeed = source.nativeTempo ? speedRef.current : 1;
         const result = await api<{ url: string }>("/read-aloud/prepare", {
           text: piece, ...(source.revision ? { revision: source.revision } : {}), ...(source.nativeTempo ? { speed: generatedSpeed } : {}),
         });
         if (!/^\/api\/read-aloud\/audio\/[a-f0-9-]{36}$/.test(result.url)) throw new Error("The local reader returned an invalid audio address.");
-        if (!controller.signal.aborted) {
-          const stream = fetch(result.url, { signal: controller.signal });
-          stream.catch(() => {});
-          streams.set(result.url, stream);
-          generatedSpeeds.set(result.url, generatedSpeed);
-        }
-        return result.url;
+        const stream = fetch(result.url, { signal: controller.signal });
+        stream.catch(() => {});
+        return { key, url: result.url, speed: generatedSpeed, stream };
       }
       return fetch("/api/read-aloud", {
         method: "POST",
@@ -91,19 +95,18 @@ export function ReadAloud({
           const result = await response.json().catch(() => ({}));
           throw new Error(typeof result?.error === "string" ? result.error : "Read aloud could not voice this reply.");
         }
-        const url = URL.createObjectURL(await response.blob());
-        if (controller.signal.aborted) URL.revokeObjectURL(url);
-        return url;
+        const file = await response.blob();
+        return { key, url: URL.createObjectURL(file), speed: 1, file };
       });
     };
     const pieces: string[] = [],
-      voiced: Promise<string>[] = [];
+      voiced: Promise<Clip>[] = [];
     let played = 0,
       ended = false,
       wake = () => {};
     const prepare = () => {
-      while (voiced.length < pieces.length && voiced.length < played + VOICED_AHEAD) {
-        const next = voice(pieces[voiced.length]!);
+      while (played + voiced.length < pieces.length && voiced.length < VOICED_AHEAD) {
+        const next = voice(pieces[played + voiced.length]!);
         next.catch(() => {});
         voiced.push(next);
       }
@@ -120,29 +123,34 @@ export function ReadAloud({
             continue;
           }
           prepare();
-          const url = await voiced[played]!;
-          if (controller.signal.aborted || local.current !== mine) { if (url.startsWith("blob:")) URL.revokeObjectURL(url); break; }
-          mine.generatedSpeed = generatedSpeeds.get(url) ?? 1;
+          const clip = await voiced[0]!;
+          if (controller.signal.aborted || local.current !== mine) break;
+          const { key, url, stream, file } = clip;
+          mine.generatedSpeed = clip.speed;
           audio.playbackRate = speedRef.current / mine.generatedSpeed;
-          if (source.streaming) {
-            await playStreamingAudio(audio, url, controller.signal, streams.get(url), () => !pausedRef.current);
-            streams.delete(url);
-            generatedSpeeds.delete(url);
-          }
-          else {
+          if (stream) {
+            const complete = await playStreamingAudio(audio, url, controller.signal, stream, () => !pausedRef.current);
+            if (complete && !controller.signal.aborted) replay.remember(key, complete);
+          } else {
             audio.src = url;
-            audio.playbackRate = speedRef.current;
+            audio.playbackRate = speedRef.current / mine.generatedSpeed;
             await new Promise<void>((resolve, reject) => {
-              audio.onended = () => resolve();
+              const finish = () => {
+                controller.signal.removeEventListener("abort", finish);
+                resolve();
+              };
+              audio.onended = finish;
               audio.onerror = () => reject(new Error("This reply could not be played."));
-              controller.signal.addEventListener("abort", () => resolve(), { once: true });
+              controller.signal.addEventListener("abort", finish, { once: true });
               if (!pausedRef.current) void audio.play().catch(error => {
                 if (error?.name !== "AbortError") reject(error instanceof Error ? error : new Error("This reply could not be played."));
               });
             });
+            if (file && !controller.signal.aborted) replay.remember(key, file);
+            URL.revokeObjectURL(url);
           }
           audio.removeAttribute("src");
-          if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+          voiced.shift();
           played++;
         }
       } catch (cause) {
@@ -150,11 +158,12 @@ export function ReadAloud({
           setError({ id, message: errorText(cause, "Read aloud could not voice this reply.") });
       } finally {
         controller.abort();
-        for (const stream of streams.values()) void stream.then(response => response.body?.cancel().catch(() => {}), () => {});
-        streams.clear();
-        for (const unused of voiced.slice(played)) void unused.then(url => {
-          if (url.startsWith("blob:")) URL.revokeObjectURL(url);
-          else if (source.streaming) void fetch(url, { method: "DELETE" }).catch(() => {});
+        for (const unused of voiced) void unused.then(({ url, stream }) => {
+          if (!stream) URL.revokeObjectURL(url);
+          else {
+            void stream.then(response => response.body?.cancel().catch(() => {}), () => {});
+            void fetch(url, { method: "DELETE" }).catch(() => {});
+          }
         }, () => {});
         if (local.current === mine) {
           local.current = null;
@@ -233,16 +242,20 @@ export function ReadAloud({
     });
   }
   useEffect(() => {
-    setError(null);
     const close = () => stop();
     window.addEventListener("pagehide", close);
     return () => {
       window.removeEventListener("pagehide", close);
       stop();
     };
+  }, []);
+  useEffect(() => {
+    setError(null);
+    // Live calls belong to their chat. User-started playback belongs to the window.
+    if (call.current) stop();
   }, [threadId]);
   useEffect(() => {
-    if (!enabled || unavailableReason) stop();
+    if ((!enabled || unavailableReason) && call.current) stop();
   }, [enabled, unavailableReason]);
 
   async function play(id: string, text?: string, literal = false) {
@@ -501,13 +514,15 @@ export function ReadAloud({
       fail(errorText(cause, "Read aloud could not start."));
     }
   }
+  const background = !!local.current && local.current.threadId !== threadId;
   return (
     <SpeechContext.Provider
       value={
-        unavailableReason || !(available || source.available)
+        !background && (unavailableReason || !(available || source.available || local.current))
           ? null
           : {
-              active,
+              active: background ? null : active,
+              background,
               paused,
               canPause: !!local.current,
               error,

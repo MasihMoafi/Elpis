@@ -1,13 +1,14 @@
 "use client";
 
-import { type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { DeleteChatsDialog } from "@/components/thread-actions";
 import { SidebarChatList } from "@/components/sidebar-chat-list";
 import { WorkflowPages } from "@/components/workflow-pages";
 import { PendingInputPanel } from "@/components/pending-input";
 import { WorkspaceSettings } from "@/components/workspace-settings";
 import { WorkspaceGuideAndLab, OtherWorkspacePages } from "@/components/other-workspace-pages";
-import { WorkspaceTitleBar } from "@/components/workspace-title-bar";
+import { ReadingControls, WorkspaceTitleBar } from "@/components/workspace-title-bar";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { RewindDialog } from "@/components/rewind-dialog";
@@ -31,6 +32,8 @@ import { ImprovementActivityProvider } from "@/components/improvement-activity";
 
 /** The workspace page's layout. */
 export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }) {
+  const [readingHost, setReadingHost] = useState<HTMLSpanElement | null>(null);
+  const readingChat = workspace.view === "chat" ? workspace.selected : null;
   const heading =
     workspace.view === "chat" ? (workspace.selected ? title(workspace.selected) : "") : PAGE_NAMES[workspace.view];
   const chatName = workspace.selected ? title(workspace.selected) : "New chat";
@@ -92,6 +95,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                     : "Elpis"}
             </title>
             <WorkspaceTitleBar
+              setReadingHost={setReadingHost}
               desktop={workspace.desktop}
               preferences={workspace.preferences}
               navHistory={workspace.navHistory}
@@ -371,9 +375,17 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                     newChat={workspace.newChat}
                     editDraft={workspace.editDraft}
                   />
-                  {workspace.view === "chat" && (
-                    <WorkspaceChatPage workspace={workspace} transcriptAlerts={!chatCovered && alerts} />
-                  )}
+                  <ReadAloud
+                    {...(readingChat ? { threadId: readingChat.id } : {})}
+                    enabled={workspace.runtime.connected && !!readingChat}
+                    {...(readingChat && agentName(readingChat) === "Matilda" ? { available: LOVE_SPOT_AUDIO.readAloudAvailable } : {})}
+                    unavailableReason={workspace.loveSpotAudioReason}
+                  >
+                    {readingHost && createPortal(<ReadingControls />, readingHost)}
+                    {workspace.view === "chat" && (
+                      <WorkspaceChatPage workspace={workspace} transcriptAlerts={!chatCovered && alerts} />
+                    )}
+                  </ReadAloud>
                 </div>
                 {workspace.fullView && workspace.side.chatCollapsed && (
                   <FloatChatPill
