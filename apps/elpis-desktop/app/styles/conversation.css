@@ -81,8 +81,8 @@
 .message.user .message-body[data-clamped] { max-height:288px; overflow-y:auto; scrollbar-width:thin; }
 .message.user .message-body[data-more-below] { mask-image:linear-gradient(to bottom, #000 calc(100% - 32px), transparent); }
 .message.user .message-body[data-clamped]:focus-visible { outline:1px solid var(--ring); outline-offset:2px; }
-.message.user .message-fold { display:flex; margin:2px -8px -6px auto; }
-.message.user.editing { width:min(100%, 680px); max-width:100%; display:flex; flex-direction:column; gap:8px; white-space:normal; }
+.message.user .message-fold { display:flex; margin:2px -3px 0 auto; }
+.message.user.editing { width:min(100%, 680px); max-width:100%; padding:10px 16px; display:flex; flex-direction:column; gap:8px; white-space:normal; }
 .code-block { position:relative; margin:0 0 14px; min-width:0; max-width:100%; }
 .code-block > pre { margin:0; }
 .code-block-bar { display:flex; align-items:center; justify-content:flex-end; gap:4px; min-height:28px; margin-bottom:4px; color:var(--muted-foreground); }

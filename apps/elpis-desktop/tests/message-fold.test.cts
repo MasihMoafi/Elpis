@@ -20,6 +20,12 @@ test('a long message folds and opens with its chevron; a short one does not fold
   const { page } = f;
   const long = page.locator('.message.user').filter({ hasText: 'Line 1 of a long' }), short = page.locator('.message.user').filter({ hasText: 'A short question' });
   const fold = long.getByRole('button', { name: 'Show the whole message', exact: true });
+  const frame = await short.boundingBox(), text = await short.locator('.message-body').boundingBox();
+  assert.ok(frame && text && frame.height - text.height <= 12, 'a one-line reply stays compact');
+  assert.ok(text.x - frame.x >= 10 && frame.width - text.width <= 26, 'the text clears the cut corners');
+  const edge = await long.boundingBox(), control = await fold.boundingBox();
+  assert.ok(control.x + control.width <= edge.x + edge.width && control.y + control.height <= edge.y + edge.height,
+    'the complete expand control fits inside the message');
   await fold.waitFor();
   assert.equal(await short.getByRole('button', { name: /whole message|Collapse message/ }).count(), 0, 'a short message has no chevron');
   const body = long.locator('.message-body');
