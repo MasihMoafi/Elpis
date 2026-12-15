@@ -13,6 +13,7 @@ import { Dictation } from "@/components/dictation";
 import { insertTranscript } from "@/lib/dictation";
 import { isSendKey, savePreferences, usePreferences } from "@/lib/preferences";
 import { useReadAloud } from "@/components/read-aloud";
+import { ZenDigest, ZenToggle } from "@/components/matilda-zen";
 import { herReplies, miniVoice, shownReply, speakReplies } from "@/components/matilda-mini-voice";
 import { SendIcon } from "@/components/elpis-icons";
 import { MarkdownText } from "@/components/markdown-text";
@@ -286,7 +287,7 @@ function messageImages(entry: Entry) {
   });
 }
 
-export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMiniChat> }) {
+export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof useMatildaMiniChat>; onNavigate?: () => void }) {
   // Her on/off is the board's; the pinned chat always works (Masih, 1 Nov: "disabling it shouldn't disrupt me from using the
   // pinned version").
   const log = useRef<HTMLDivElement>(null),
@@ -373,6 +374,7 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
   return (
     <div className="matilda-mini-chat" role="dialog" aria-label="Small chat with Matilda">
       <div className="matilda-mini-bar">
+        {onNavigate && <ZenToggle />}
         <Button
           type="button"
           variant="ghost"
@@ -401,6 +403,7 @@ export function MatildaMiniChat({ chat }: { chat: ReturnType<typeof useMatildaMi
           </Button>
         )}
       </div>
+      {onNavigate && <ZenDigest close={onNavigate} />}
       {!!entries.length && (
         <div
           ref={log}

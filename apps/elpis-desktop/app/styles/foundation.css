@@ -400,7 +400,8 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .prompt-preview { position:absolute; left:100%; transform:translateY(-50%); width:320px; max-width:calc(100vw - 80px); padding:8px; border-radius:12px; corner-shape:round; color:var(--foreground); background:var(--card); box-shadow:0 0 0 .5px var(--thread-hairline), var(--shadow-xl); }
 .prompt-preview-heading { display:flex; align-items:center; gap:8px; min-width:0; }
 .prompt-preview-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--text-sm); font-weight:500; line-height:20px; }
-.prompt-preview-reply { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; margin:4px 0 0; overflow:hidden; overflow-wrap:anywhere; white-space:pre-line; font-size:var(--text-sm); line-height:21px; color:var(--muted-foreground); }
+.prompt-preview-reply { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; max-height:3lh; margin:4px 0 0; overflow:hidden; overflow-wrap:anywhere; font-size:var(--text-sm); line-height:21px; color:var(--muted-foreground); }
+.prompt-preview-reply .markdown :is(p,h1,h2,h3,h4,h5,h6,ul,ol,li,blockquote) { margin-block:0; font-size:inherit; line-height:inherit; }
 .prompt-bookmark { display:inline-flex; flex:none; align-items:center; justify-content:center; width:24px; height:24px; min-height:0; padding:0; border:0; border-radius:var(--radius-sm); color:var(--muted-foreground); background:transparent; }
 .prompt-bookmark:hover { background:var(--hover); color:var(--foreground); }
 .prompt-bookmark:focus-visible { background:var(--muted); color:var(--foreground); }

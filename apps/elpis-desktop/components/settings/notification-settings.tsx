@@ -52,6 +52,12 @@ export function NotificationSettings() {
     <div aria-label="Notifications">
       <SettingsHeader title="Notifications" description="Alerts for chats in this app. Saved on this device." />
       <SettingsGroup title="Desktop notifications">
+        <SettingRow
+          title="Zen mode"
+          description="Matilda collects routine replies without alerts. Questions, approvals and errors keep their alerts. Open her pin to review chats."
+        >
+          <Switch aria-label="Zen mode" checked={preferences.zenMode} onCheckedChange={zenMode => save({ zenMode })} />
+        </SettingRow>
         <SettingRow title="Notification permission" description={state.description}>
           <span className={`settings-badge ${state.tone}`}>{state.label}</span>
           {permission === "default" && (

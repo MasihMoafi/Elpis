@@ -85,13 +85,14 @@ export function notifyRuntimeEvent(
     return;
   }
   if (method !== "turn/completed" || typeof params?.threadId !== "string") return;
-  const choice = readPreferences().turnNotifications,
+  const { turnNotifications: choice, zenMode } = readPreferences(),
     status = params.turn?.status,
     id = params.threadId,
     turnId = params.turn?.id;
   const thread = threads.find(item => item.id === id);
   if (turnId && started.has(turnId) && !personal.has(turnId)) return;
   if (
+    (zenMode && status !== "failed") ||
     choice === "never" ||
     status === "interrupted" ||
     !thread ||

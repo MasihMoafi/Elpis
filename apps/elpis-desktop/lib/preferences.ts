@@ -38,6 +38,7 @@ export type Preferences = {
   confirmDeleteChats: boolean;
   turnNotifications: "never" | "unfocused" | "always";
   inputNotifications: boolean;
+  zenMode: boolean;
   notificationSound: boolean;
   /** Settings → Appearance (lib/reading.ts): transcript text size and width, interface font, code font ("" default). */
   transcriptSize: ReadingStep;
@@ -99,6 +100,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   confirmDeleteChats: true,
   turnNotifications: "unfocused",
   inputNotifications: true,
+  zenMode: false,
   notificationSound: false,
   transcriptSize: "m",
   transcriptWidth: "s",

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
+import { MarkdownText } from "@/components/markdown-text";
 import { ArrowDown, ArrowUp, Bookmark } from "lucide-react";
 import { api, type Entry } from "@/lib/api";
 import { appStorage } from "@/lib/projects";
@@ -64,6 +65,12 @@ export function PromptRail({
   const loadingEarlier = useRef(false);
   const latestJump = useRef<string | null>(null);
   const frame = useRef(0);
+  const previewTimer = useRef<number | undefined>(undefined);
+  const cancelPreview = () => {
+    window.clearTimeout(previewTimer.current);
+    previewTimer.current = undefined;
+  };
+  useEffect(() => cancelPreview, [threadId]);
 
   const elementOf = ({ turnId, itemId }: Pick<Prompt, "turnId" | "itemId">) =>
     itemId ? document.getElementById(messageDomId(JSON.stringify([turnId, itemId]))) : elements.current.get(turnId);
@@ -154,9 +161,19 @@ export function PromptRail({
     place();
   };
   const show = (turnId: string, button: HTMLButtonElement) => {
+    cancelPreview();
     if (!rail.current) return;
     const rect = button.getBoundingClientRect();
     setHovered({ turnId, top: (rect.top + rect.bottom) / 2 - rail.current.getBoundingClientRect().top });
+  };
+  // Crossing the gutter on the way to the sidebar should not flash a card.
+  // Once open, follow adjacent ticks immediately while the pointer scrubs.
+  const hover = (turnId: string, button: HTMLButtonElement) => {
+    if (hovered) return show(turnId, button);
+    cancelPreview();
+    previewTimer.current = window.setTimeout(() => {
+      if (button.matches(":hover")) show(turnId, button);
+    }, 150);
   };
 
   // The index has one mark per turn. Follow-ups still move "My last message"
@@ -412,6 +429,7 @@ export function PromptRail({
       title="Jump to an earlier prompt"
       data-indexed={indexedPrompts.length > 0}
       onMouseLeave={() => {
+        cancelPreview();
         if (!rail.current?.contains(document.activeElement)) setHovered(null);
       }}
       onBlurCapture={event => {
@@ -419,6 +437,7 @@ export function PromptRail({
       }}
       onKeyDown={event => {
         if (event.key === "Escape") {
+          cancelPreview();
           event.preventDefault();
           event.stopPropagation();
           (event.target as HTMLElement).blur();
@@ -441,7 +460,7 @@ export function PromptRail({
               aria-label={"Jump to user message " + (index + 1) + (bookmarked ? ", bookmarked turn" : "")}
               aria-current={prompt.turnId === current ? "true" : undefined}
               aria-describedby={hovered?.turnId === prompt.turnId ? previewId : undefined}
-              onMouseEnter={event => show(prompt.turnId, event.currentTarget)}
+              onMouseEnter={event => hover(prompt.turnId, event.currentTarget)}
               onFocus={event => show(prompt.turnId, event.currentTarget)}
               onClick={() => select(prompt)}
             >
@@ -476,9 +495,9 @@ export function PromptRail({
             </button>
           </div>
           {typeof reply === "string" ? (
-            <p data-preview-text className="prompt-preview-reply text-muted-foreground">
-              {reply.trim() || "(No content)"}
-            </p>
+            <div data-preview-text className="prompt-preview-reply text-muted-foreground">
+              <MarkdownText text={reply.trim() || "(No content)"} allowImages={false} />
+            </div>
           ) : previewUnavailable ? (
             <p data-preview-text className="prompt-preview-reply text-muted-foreground">
               Preview unavailable

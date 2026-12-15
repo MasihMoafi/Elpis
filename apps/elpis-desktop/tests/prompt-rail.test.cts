@@ -52,6 +52,47 @@ test('a hidden rail releases its gutter in narrow windows and panes', async () =
   } finally { await f.close(); }
 });
 
+test('crossing the rail stays quiet, dwelling previews formatted replies and scrubbing follows immediately', async () => {
+  const chat: Prompt[] = [
+    ['t1', 'First prompt', '### Result\n\nUse **two passes**.\n\nMore text.\n\nLast line.'],
+    ['t2', 'Second prompt', 'Try `scan.ts`.'],
+    ['t3', 'Third prompt', 'Third reply.'],
+    ['t4', 'Fourth prompt', 'Fourth reply.'],
+  ];
+  const f = await fixture({ chat, routes: { '/api/threads/chat-a/prompts': () => indexOf(chat) } });
+  try {
+    const { page } = f;
+    await f.open('chat-a');
+    await page.locator('.prompt-rail[data-indexed="true"]').waitFor();
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1000);
+    const marks = marksOf(page), card = page.locator('.prompt-preview');
+    await marks.first().hover();
+    await page.clock.runFor(100);
+    assert.equal(await card.count(), 0, 'a brief crossing never opens a preview');
+    await page.mouse.move(0, 0);
+    await page.clock.runFor(500);
+    assert.equal(await card.count(), 0, 'leaving cancels the pending preview');
+    await marks.first().hover();
+    await page.clock.runFor(200);
+    await card.locator('strong').waitFor();
+    assert.equal(await card.locator('strong').textContent(), 'two passes');
+    assert.equal(await card.locator('h3').textContent(), 'Result');
+    assert.ok(await card.locator('.prompt-preview-reply').evaluate((node: HTMLElement) =>
+      node.getBoundingClientRect().height <= 3 * parseFloat(getComputedStyle(node).lineHeight) + 1));
+    await marks.nth(1).hover();
+    await card.locator('code').waitFor();
+    assert.equal(await card.locator('code').textContent(), 'scan.ts');
+    await page.mouse.move(0, 0);
+    await card.waitFor({ state: 'hidden' });
+    await page.locator('[data-slot="prompt-mark"]').nth(2).focus();
+    await card.getByText('Third reply.').waitFor();
+    await page.keyboard.press('Escape');
+    await card.waitFor({ state: 'hidden' });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('bookmarks restore from the desktop store when the loopback origin changes', async () => {
   const f = await fixture();
   try {

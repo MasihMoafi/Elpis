@@ -15,6 +15,7 @@ import { PinIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
 
 import { ContextMenu, ContextMenuContent } from "@/components/ui/context-menu";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { useZen } from "@/components/matilda-zen";
 import { MatildaMiniChat } from "@/components/matilda-mini-chat";
 import { MatildaHeartBurst } from "@/components/matilda-heart-burst";
 import { MatildaCharacterPicker } from "@/components/matilda-character-picker";
@@ -61,14 +62,16 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
   // What she has to say about the sidebar (11 Nov, Masih: "via the pinned agent, say matilda, it should ping me
   // whenever it feels the side-bar is full"): a note beside her with what to do, and no model call for it.
   const nudge = useSidebarNudge();
-  const important = noticeCount > 0 && !chatOpen;
+  const zen = useZen();
+  const importantCount = noticeCount + (zen?.decisions.length ?? 0);
+  const important = importantCount > 0 && !chatOpen;
   const badge = important && (
-    <span className="matilda-pin-count" role="status" aria-label={noticeCount === 1 ? "1 important notice" : `${noticeCount} important notices`}>
-      {noticeCount > 9 ? "9+" : noticeCount}
+    <span className="matilda-pin-count" role="status" aria-label={importantCount === 1 ? "1 important notice" : `${importantCount} important notices`}>
+      {importantCount > 9 ? "9+" : importantCount}
     </span>
   );
   const [nudgeError, setNudgeError] = useState("");
-  const note = nudge && !chatOpen && !important && (
+  const note = !zen && nudge && !chatOpen && !important && (
     <div
       className="hud-popover matilda-note-popup"
       role="status"
@@ -230,7 +233,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
       {chatOpen ? (
         <div className="hud-popover matilda-mini-popup accent-scope" data-side={side} style={chatPlace()}>
           {alert}
-          <MatildaMiniChat chat={mini} />
+          <MatildaMiniChat chat={mini} onNavigate={() => setChatOpen(false)} />
         </div>
       ) : (
         alert && (

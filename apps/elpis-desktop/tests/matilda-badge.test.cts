@@ -160,3 +160,29 @@ test('Matilda shows a queued local notice on first opening, then keeps it in his
   await first.waitFor();
   assert.equal(f.turns.length, 1);
 });
+
+test('Zen collects decisions at the pin, follows resolution and survives reopening', async (t: import('node:test').TestContext) => {
+  const f = await loveSpotFixture({ colorScheme: 'dark' });
+  t.after(() => f.close());
+  const page = f.page;
+  const waiting = { id: 'zen-review', name: 'Proof review', status: { type: 'active', activeFlags: ['waitingOnUserInput'] } };
+  f.chats.push(waiting);
+  await page.reload();
+  await page.getByRole('button', { name: 'Pin Matilda', exact: true }).click();
+  const face = page.getByRole('region', { name: 'Pinned Matilda' });
+  await face.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+  const toggle = mini.getByRole('switch', { name: 'Zen mode' });
+  await toggle.click();
+  const inbox = mini.getByRole('region', { name: 'Zen inbox' });
+  await inbox.getByText('Proof review').waitFor();
+  await inbox.getByText('Needs input').waitFor();
+  await page.reload();
+  await face.getByRole('button', { name: 'Chat with Matilda' }).click();
+  await inbox.getByText('Proof review').waitFor();
+  f.emitter.emit('event', { type: 'message', data: { method: 'thread/status/changed', params: { threadId: waiting.id, status: { type: 'idle' } } } });
+  await inbox.getByText('Nothing needs your attention').waitFor();
+  await toggle.click();
+  await inbox.waitFor({ state: 'hidden' });
+  assert.deepEqual(f.errors, []);
+});

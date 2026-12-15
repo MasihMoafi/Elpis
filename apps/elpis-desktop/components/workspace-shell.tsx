@@ -27,6 +27,7 @@ import { PAGE_NAMES } from "@/lib/workspace-navigation-pages";
 import { WorkspaceOrganizationDialogs } from "@/components/workspace-organization-dialogs";
 import { WorkspaceCommandDialogs } from "@/components/workspace-command-dialogs";
 import type { WorkspaceController } from "@/components/use-workspace-controller";
+import { MatildaZen } from "@/components/matilda-zen";
 import { WorkspaceChatPage } from "@/components/workspace-chat-page";
 import { ImprovementActivityProvider } from "@/components/improvement-activity";
 
@@ -94,25 +95,27 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                     ? "Customize — Elpis"
                     : "Elpis"}
             </title>
-            <WorkspaceTitleBar
-              noticeCount={workspace.loveActivity.noticeCount}
-              setReadingHost={setReadingHost}
-              desktop={workspace.desktop}
-              preferences={workspace.preferences}
-              navHistory={workspace.navHistory}
-              sidebar={workspace.sidebar}
-              sidebarCollapsed={workspace.sidebarCollapsed}
-              panelShown={workspace.panelShown}
-              panelDrawer={workspace.panelDrawer}
-              setError={workspace.setError}
-              newChat={workspace.newChat}
-              goHistory={workspace.goHistory}
-              addProject={workspace.addProject}
-              show={workspace.show}
-              showSidebar={workspace.showSidebar}
-              narrow={workspace.narrow}
-              shortcutAction={workspace.shortcutAction}
-            />
+            <MatildaZen workspace={workspace}>
+              <WorkspaceTitleBar
+                noticeCount={workspace.loveActivity.noticeCount}
+                setReadingHost={setReadingHost}
+                desktop={workspace.desktop}
+                preferences={workspace.preferences}
+                navHistory={workspace.navHistory}
+                sidebar={workspace.sidebar}
+                sidebarCollapsed={workspace.sidebarCollapsed}
+                panelShown={workspace.panelShown}
+                panelDrawer={workspace.panelDrawer}
+                setError={workspace.setError}
+                newChat={workspace.newChat}
+                goHistory={workspace.goHistory}
+                addProject={workspace.addProject}
+                show={workspace.show}
+                showSidebar={workspace.showSidebar}
+                narrow={workspace.narrow}
+                shortcutAction={workspace.shortcutAction}
+              />
+            </MatildaZen>
             <WorkspaceCommandDialogs
               session={workspace.session}
               runtime={workspace.runtime}
