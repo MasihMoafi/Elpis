@@ -226,9 +226,12 @@ export async function impl_readPrompts(this: DesktopClient, clientState: ClientS
     replies = new Map(),
     cursors = new Set();
   let cursor: string | null | undefined;
+  let page;
   do {
     const options = { cursor: cursor ?? undefined, limit: 100 };
-    const page = thread ? await historyPage(this, clientState, thread, options) : await this.readThread(id, options);
+    page = thread
+      ? { thread, ...(await historyPage(this, clientState, thread, options)) }
+      : await this.readThread(id, options);
     for (const { turnId, item } of page.data) {
       if (typeof turnId !== "string") continue;
       if (item?.type === "userMessage" && !isVoiceHandoff(item)) {
@@ -261,6 +264,7 @@ export async function impl_readPrompts(this: DesktopClient, clientState: ClientS
     if (cursor) cursors.add(cursor);
   } while (cursor);
   return {
+    thread: page.thread,
     data: [...prompts].reverse().map(([turnId, prompt]) => ({ turnId, ...prompt, reply: replies.get(turnId) ?? "" })),
   };
 }

@@ -197,8 +197,7 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
   const { client, threads } = fixture({ threadListPaging: true });
   await client.initialize();
   const reviewer = required(threads.get(ROOT));
-  reviewer.name = task.title;
-  reviewer.preview = "Private review instructions";
+  Object.assign(reviewer, { name: task.title, preview: "Private review instructions" });
   threads.set(ordinaryId, { ...reviewer, id: ordinaryId, preview: "Ordinary chat" });
   threads.set(scheduledId, { ...reviewer, id: scheduledId, preview: "Another schedule" });
   const app = await startDesktopServer({ client, elpisHome: home, automationsFile });
@@ -219,14 +218,14 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
     const page = await response.json();
     return { ids: page.data.map((row: { id: string }) => row.id), next: page.nextCursor };
   };
-  const history = (id: string) => fetch(url.origin + "/api/threads/" + id, { headers: { Cookie: cookie } });
-  // A saved tab can reopen before the first list page teaches the bridge about the reviewer's child.
-  for (const id of [ROOT, CHILD]) {
-    const restored = await history(id);
-    assert.equal(restored.status, 410);
-    assert.equal("data" in (await restored.json()), false);
-    const prompts = await fetch(url.origin + "/api/threads/" + id + "/prompts", { headers: { Cookie: cookie } });
-    assert.equal(prompts.status, 410);
+  const get = (route: string) => fetch(url.origin + "/api/threads/" + route, { headers: { Cookie: cookie } });
+  // A restored tab can request prompts before history or any list reveals the child's parent.
+  for (const id of [CHILD, ROOT]) {
+    for (const route of [id + "/prompts", id]) {
+      const restored = await get(route);
+      assert.equal(restored.status, 410);
+      assert.equal("data" in (await restored.json()), false);
+    }
     const resumed = await fetch(url.origin + "/api/threads/" + id + "/resume", {
       method: "POST",
       headers: { Cookie: cookie, Origin: url.origin, "Content-Type": "application/json" },
@@ -234,7 +233,8 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
     });
     assert.equal(resumed.status, 410);
   }
-  assert.equal((await (await history(ordinaryId)).json()).thread.id, ordinaryId);
+  assert.deepEqual(Object.keys(await (await get(ordinaryId + "/prompts")).json()), ["data"]);
+  assert.equal((await (await get(ordinaryId)).json()).thread.id, ordinaryId);
   const first = await list("limit=1");
   assert.deepEqual(first.ids, [ordinaryId]);
   assert.ok(first.next);

@@ -341,7 +341,9 @@ export async function handleThreadRoutes(
       return true;
     }
     if (thread[2] === "prompts" && method === "GET") {
-      json(response, 200, await client.readPrompts(id));
+      const { thread: metadata, data } = await client.readPrompts(id);
+      await checkChat(metadata);
+      json(response, 200, { data });
       return true;
     }
     if (thread[2] === "context" && method === "GET") {
