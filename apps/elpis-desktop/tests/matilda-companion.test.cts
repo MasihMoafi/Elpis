@@ -424,6 +424,7 @@ test('pinned Matilda says when the sidebar is full, and Tidy asks Elpis', async 
   const loose = Array.from({ length: 11 }, (_, n) => chat(`loose-${n}`, n === 0 ? 'mother' : `Loose chat ${n}`));
   const working = chat('busy', 'A chat at work', { status: { type: 'active', activeFlags: [] } });
   let attempts = 0;
+  const pending = Promise.withResolvers<object>();
   const more = { threads: [working, ...loose], readyThreadId: 'loose-0' };
   let pinned = true;
   const f = await fixture({ width: 1100, height: 800, ...more,
@@ -433,7 +434,7 @@ test('pinned Matilda says when the sidebar is full, and Tidy asks Elpis', async 
         if (body?.action === 'pin') pinned = true;
         return { pinned, face: FACE_DATA_URL, threadId: null, favorite: null, music: null, reason: '' };
       },
-      '/api/mother-agent/tidy': () => ++attempts === 1 ? { __http: 503, error: 'Router temporarily unavailable' } : { turn: { id: 'router-1' }, routed: true },
+      '/api/mother-agent/tidy': () => ++attempts === 1 ? { __http: 503, error: 'Router temporarily unavailable' } : pending.promise,
     } });
   try {
     const { page } = f;
@@ -444,6 +445,10 @@ test('pinned Matilda says when the sidebar is full, and Tidy asks Elpis', async 
     await note.getByRole('button', { name: 'Tidy', exact: true }).click();
     await note.getByRole('alert').filter({ hasText: 'Router temporarily unavailable' }).waitFor();
     await note.getByRole('button', { name: 'Tidy', exact: true }).click();
+    await page.locator('[aria-label="Matilda says"][aria-busy="true"]').waitFor();
+    assert.equal(await note.getByRole('button', { name: 'Tidy' }).isDisabled(), true);
+    assert.equal(await note.getByRole('button', { name: 'Later' }).isDisabled(), true);
+    pending.resolve({ turn: { id: 'router-1' }, routed: true });
     await note.waitFor({ state: 'detached' });
     assert.equal(attempts, 2);
     assert.equal(f.posts.some(post => post.path === '/api/threads/loose-0/turns'), false);

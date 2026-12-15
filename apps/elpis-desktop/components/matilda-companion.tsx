@@ -76,6 +76,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
       className="hud-popover matilda-note-popup"
       role="status"
       aria-label="Matilda says"
+      aria-busy={nudge.sending}
       data-side={side}
       style={chatPlace()}
     >
@@ -89,6 +90,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
         <Button
           variant="ghost"
           size="xs"
+          disabled={nudge.sending}
           onClick={() => {
             nudge.later();
             void act("unpin");
@@ -99,6 +101,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
         {nudge.tidy && (
           <Button
             size="xs"
+            disabled={nudge.sending}
             onClick={() => {
               setNudgeError("");
               nudge

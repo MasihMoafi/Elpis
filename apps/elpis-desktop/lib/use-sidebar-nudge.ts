@@ -39,7 +39,7 @@ export function reportSidebar(loose: number) {
   if (next !== told) remember(next);
   set({ loose, told: next, read: true });
 }
-export type SidebarNudge = { text: string; tidy?: () => Promise<void>; later: () => void };
+export type SidebarNudge = { text: string; sending: boolean; tidy?: () => Promise<void>; later: () => void };
 /** What his pinned agent has to say about the sidebar, if anything. */
 export function useSidebarNudge(): SidebarNudge | null {
   const current = useSyncExternalStore(
@@ -48,8 +48,9 @@ export function useSidebarNudge(): SidebarNudge | null {
     () => fill,
   );
   const { loose } = current;
-  if (current.sending || !sidebarFull(loose, current.told)) return null;
+  if (!sidebarFull(loose, current.told)) return null;
   return {
+    sending: current.sending,
     text: `Your sidebar is filling up: ${loose} chats outside a project. Shall I tidy it?`,
     tidy: async () => {
       if (fill.sending) return;
