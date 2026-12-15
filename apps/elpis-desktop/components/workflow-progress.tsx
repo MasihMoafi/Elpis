@@ -240,6 +240,7 @@ export function WorkflowProgress({
 }) {
   const { status: completion, remaining } = useMemo(() => workflowCompletion(run), [run]);
   const active = team.agents.filter(workflowThreadActive).length;
+  const teamCount = `${active} working · ${team.agents.length} total`;
   const agentColours = agentColourSlots(
     team.agents.map(thread => ({
       ...thread,
@@ -278,9 +279,7 @@ export function WorkflowProgress({
       aria-label="Live workflow progress"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p role="status">
-          Live: {active} working · {team.agents.length} agents observed.
-        </p>
+        <p role="status">Live: {teamCount}</p>
         <Button
           variant="ghost"
           size="sm"
@@ -367,7 +366,7 @@ export function WorkflowProgress({
       )}
       {!!team.agents.length && (
         <Disclosure open={!compact && active > 0}>
-          <DisclosureSummary>Live team · {team.agents.length}</DisclosureSummary>
+          <DisclosureSummary>Live team · {teamCount}</DisclosureSummary>
           <ol className="space-y-2 pt-2">
             {prioritizeChats(team.agents, thread => (workflowThreadActive(thread) ? "working" : "idle")).map(thread => (
               <li

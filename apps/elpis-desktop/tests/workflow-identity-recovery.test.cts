@@ -58,10 +58,10 @@ test('failed workflow follows a resumed agent and paginated descendants without 
   const saved = { id: 'observed-run', rootThreadId: 'chat-a', name: 'Observed team', status: 'failed', tasks: [
     { id: 'inspect', title: 'Inspect evidence', kind: 'research', assignedThreadId: 'observed-child', status: 'failed', failureReason: 'Previous attempt reached the weekly limit.', writeScopes: [], acceptanceCriteria: [], dependsOn: [] },
   ] };
-  let working = true, rootHistoryReads = 0;
+  let working = true, helperWorking = true, rootHistoryReads = 0;
   const mother = () => base('chat-a', saved.name, working);
   const child = () => ({ ...base('observed-child', 'Evidence agent', working), parentThreadId: 'chat-a' });
-  const helper = () => ({ ...base('observed-helper', 'Source checker', working), parentThreadId: 'observed-child' });
+  const helper = () => ({ ...base('observed-helper', 'Source checker', helperWorking), parentThreadId: 'observed-child' });
   const other = { ...base('other-run-child', 'Unrelated workflow worker', true), parentThreadId: 'other-root' };
   const f = await open('light', [saved], {}, {}, {
     '/api/workflows': () => ({ data: [saved] }),
@@ -76,6 +76,7 @@ test('failed workflow follows a resumed agent and paginated descendants without 
     const summary = page.getByRole('region', { name: 'Workflow run', exact: true });
     const progress = page.getByRole('region', { name: 'Live workflow progress', exact: true });
     await progress.getByText(/Live: 2 working/).waitFor();
+    await progress.getByText('Live team · 2 working · 2 total', { exact: true }).waitFor();
     await progress.getByText('Mother agent', { exact: true }).waitFor();
     await progress.getByText('Source checker', { exact: true }).waitFor();
     await progress.getByText(/Mother agent: The evidence agent is checking/).waitFor();
@@ -145,8 +146,13 @@ test('failed workflow follows a resumed agent and paginated descendants without 
     await shot(page, 'resumed-team-isometric-light');
     await chooseTheme(page, 'dark');
     await shot(page, 'resumed-team-isometric-dark');
+    const refresh = board.getByRole('button', { name: 'Refresh live progress', exact: true });
+    helperWorking = false;
+    await refresh.click();
+    await board.getByText('Live team · 1 working · 2 total', { exact: true }).waitFor();
     working = false;
-    await board.getByRole('button', { name: 'Refresh live progress', exact: true }).click();
+    await refresh.click();
+    await board.getByText('Live team · 0 working · 2 total', { exact: true }).waitFor();
     await board.getByRole('region', { name: 'Live workflow progress', exact: true }).getByText(/Live: 0 working/).waitFor();
     assert.match(await board.locator('details.canvas-log-panel > summary').innerText(), /Previous attempt.*failed/, 'a live idle transition does not invent workflow success');
     await page.getByRole('radio', { name: 'Flat', exact: true }).click();
