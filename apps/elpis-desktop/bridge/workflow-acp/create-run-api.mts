@@ -309,7 +309,7 @@ export function createRunApi({
     },
     async noteManualSteer(threadId: string) {
       for (const record of records.values()) {
-        if (record.status !== "running") continue;
+        if (record.status !== "running" || record.ownerPid !== process.pid || !active.has(record.rootThreadId)) continue;
         const tasks = record.tasks.filter(
           task => task.status === "running" && [task.assignedThreadId, task.sessionId].includes(threadId),
         );

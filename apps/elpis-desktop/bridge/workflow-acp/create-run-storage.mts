@@ -30,48 +30,61 @@ export function createRunStorage({
   stateDir: NonNullable<WorkflowOptions["stateDir"]>;
   records: Map<string, WorkflowRecord>;
 }) {
-  let loaded: Promise<void> | undefined;
+  let directory: Promise<string | undefined> | undefined;
+
+  const runFile = /^[0-9a-f-]{36}\.json$/;
+  const readRun = async (name: string) =>
+    JSON.parse(await fs.readFile(path.join(stateDir, name), "utf8")) as WorkflowRecord;
 
   async function* journal() {
     for (const name of await fs.readdir(stateDir)) {
-      if (!/^[0-9a-f-]{36}\.json$/.test(name)) continue;
-      yield JSON.parse(await fs.readFile(path.join(stateDir, name), "utf8")) as WorkflowRecord;
+      if (!runFile.test(name)) continue;
+      yield await readRun(name);
     }
   }
 
-  const load = () =>
-    (loaded ??= (async () => {
-      await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
-      for await (const record of journal()) {
-        if (record.status === "running" && !alive(record.ownerPid)) {
-          record.status = "cancelled";
-          record.error = "The desktop stopped before this ACP run finished.";
-          record.tasks.forEach(t => {
-            if (missingLedgerReceipt(t)) {
-              t.ledgerOutcomeUnknown = true;
-              t.status = "blocked";
-              t.failureReason = interruptedLedgerMessage(t);
-              record.status = "blocked";
-              record.error = t.failureReason;
-            } else if (!ended.has(t.status)) t.status = "cancelled";
-            if (["queued", "reviewing"].includes(t.activeReview?.status as string)) t.activeReview!.status = "expired";
-          });
-          for (const decision of record.mother?.decisions ?? [])
-            if (decision.kind === "checkpoint" && ["queued", "reviewing"].includes(decision.status as string)) {
-              decision.status = "not_delivered";
-              decision.reasons = "The desktop stopped before Mother agent’s guidance could be delivered.";
-            }
+  function recover(record: WorkflowRecord) {
+    if (record.status === "running" && !alive(record.ownerPid)) {
+      record.status = "cancelled";
+      record.error = "The desktop stopped before this ACP run finished.";
+      record.tasks.forEach(t => {
+        if (missingLedgerReceipt(t)) {
+          t.ledgerOutcomeUnknown = true;
+          t.status = "blocked";
+          t.failureReason = interruptedLedgerMessage(t);
+          record.status = "blocked";
+          record.error = t.failureReason;
+        } else if (!ended.has(t.status)) t.status = "cancelled";
+        if (["queued", "reviewing"].includes(t.activeReview?.status as string)) t.activeReview!.status = "expired";
+      });
+      for (const decision of record.mother?.decisions ?? [])
+        if (decision.kind === "checkpoint" && ["queued", "reviewing"].includes(decision.status as string)) {
+          decision.status = "not_delivered";
+          decision.reasons = "The desktop stopped before Mother agent’s guidance could be delivered.";
         }
-        if (
-          ended.has(record.status) &&
-          !alive(record.ownerPid) &&
-          ["running", "reviewing"].includes(record.mother?.status as string)
-        ) {
-          record.mother!.status = "cancelled";
-        }
-        records.set(record.id, record);
-      }
-    })());
+    }
+    if (
+      ended.has(record.status) &&
+      !alive(record.ownerPid) &&
+      ["running", "reviewing"].includes(record.mother?.status as string)
+    ) {
+      record.mother!.status = "cancelled";
+    }
+    records.set(record.id, record);
+  }
+
+  const load = async () => {
+    await (directory ??= fs.mkdir(stateDir, { recursive: true, mode: 0o700 }));
+    // A window can predate the writer or outlive it. Read its final receipt before inferring a crash.
+    for (const name of await fs.readdir(stateDir)) {
+      if (!runFile.test(name)) continue;
+      const id = name.slice(0, -5);
+      const cached = records.get(id);
+      if (cached && (cached.status !== "running" || cached.ownerPid === process.pid || !cached.ledgerScopes)) continue;
+      const latest = await readRun(name);
+      if (latest.id === id && records.get(id) === cached) recover(latest);
+    }
+  };
 
   let saving = Promise.resolve();
 
