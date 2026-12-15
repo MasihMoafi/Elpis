@@ -140,7 +140,8 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '4'
           CARGO_INCREMENTAL: '0'
-        run: cargo test --profile dev-small --locked -p codex-app-server --test all -- workspace_routing:: websocket_read_only_follow_delivers_child_events_across_connections_and_reconnect
+        run: |
+          cargo test --profile dev-small --locked -p codex-app-server --test all -- workspace_routing:: websocket_read_only_follow_delivers_child_events_across_connections_and_reconnect
       - name: Check session startup, queued input and compacted history
         if: inputs.verification == 'continuity'
         working-directory: codex-rs
