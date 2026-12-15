@@ -243,6 +243,7 @@ test("existing chats exchange attributed mail through the desktop without starti
   const a = "12345678-0000-7000-8000-0123456789ab", b = "12345678-0000-7000-8000-0123456789ac";
   let subagents = false, archived = false, active = false, writable = true;
   const notices: string[] = [];
+  let model = "native";
   const wake: string[][] = [];
   endpoint.setMail(sessionMail({
     requestInboxReply: async (to, from, id) => {
@@ -251,7 +252,7 @@ test("existing chats exchange attributed mail through the desktop without starti
       return wake.length === 1 ? "reply-turn" : null;
     },
     contextSwitches: async () => ({ subagents }),
-    readThreadMetadata: async id => ({ id, archived, status: { type: active ? "active" : "idle" }, desktopAccess: { writable } }),
+    readThreadMetadata: async id => ({ id, archived, model, status: { type: active ? "active" : "idle" }, desktopAccess: { writable } }),
     notifyActiveInbox: async id => {
       notices.push(id);
       if (notices.length === 2) throw Error("Notification outcome unknown");
@@ -320,7 +321,11 @@ test("existing chats exchange attributed mail through the desktop without starti
   }
   writable = false;
   assert.equal((await deliver()).notice, "inbox_only");
+  writable = true;
+  for (model of ["claude/sonnet", "agy/gemini"]) {
+    assert.equal((await deliver()).notice, "inbox_only");
+  }
   assert.deepEqual(notices, [b, b]);
   assert.equal(wake.length, 3);
-  assert.equal((await messagePage(home)).messages.length, 8, "a lost notice never duplicates a note");
+  assert.equal((await messagePage(home)).messages.length, 10, "a lost notice never duplicates a note");
 });

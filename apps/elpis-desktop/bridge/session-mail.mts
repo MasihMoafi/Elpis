@@ -14,6 +14,7 @@ type Directory = {
   readThreadMetadata(id: string): Promise<{
     id: string;
     archived?: boolean | undefined;
+    model?: string | null | undefined;
     status?: { type?: string } | undefined;
     desktopAccess?: { writable: boolean };
   }>;
@@ -98,7 +99,8 @@ export function sessionMail(client: Directory, home: string) {
     const receipt = { id, from, to, status: "inbox" };
     if (recipient.status?.type === "active") {
       // The note is already durable. A failed hint must never trigger a second send or a new turn.
-      if (recipient.desktopAccess?.writable) {
+      // Claude and Antigravity run outside the native turn. Injection there only updates history.
+      if (recipient.desktopAccess?.writable && !/^(?:claude|agy)\//.test(recipient.model ?? "")) {
         try {
           await client.notifyActiveInbox(to);
           return { ...receipt, startedTurn: false, notice: "queued" };
