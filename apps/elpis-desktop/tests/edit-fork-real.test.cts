@@ -45,9 +45,14 @@ let rewindFault: RewindFault | undefined;
 
 before(async () => {
   if (skip) return;
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'edit-fork-'));
+  const root = process.env.ELPIS_UPGRADE_FIXTURE ?? await fs.mkdtemp(path.join(os.tmpdir(), 'edit-fork-'));
+  if (process.env.ELPIS_UPGRADE_FIXTURE) {
+    assert.equal(path.dirname(root), os.tmpdir());
+    assert.match(path.basename(root), /^upgrade-rehearsal-[a-zA-Z0-9]+$/);
+    assert.equal(await fs.realpath(root), root);
+  }
   const home = path.join(root, 'home'), project = path.join(root, 'project');
-  await fs.mkdir(home); await fs.mkdir(project);
+  await fs.mkdir(home, { recursive: true }); await fs.mkdir(project, { recursive: true });
   const provider = new Provider(); await provider.start();
   const providerRequest = provider.server.listeners('request')[0] as ((req: IncomingMessage, res: ServerResponse) => void) | undefined; assert.ok(providerRequest);
   provider.server.removeListener('request', providerRequest);
@@ -61,7 +66,7 @@ before(async () => {
   const catalog: { models: { slug: string }[] } = require(path.join(repo, 'codex-rs/models-manager/models.json'));
   await fs.writeFile(path.join(home, 'models.json'), JSON.stringify({ models: catalog.models.filter(model => model.slug === 'gpt-5.5') }));
   await fs.writeFile(path.join(home, 'config.toml'), `model="gpt-5.5"\nmodel_provider="fixture"\nmodel_catalog_json=${JSON.stringify(path.join(home, 'models.json'))}\napproval_policy="never"\nsandbox_mode="workspace-write"\n[features]\ncode_mode=false\n[model_providers.fixture]\nname="Edit test"\nbase_url=${JSON.stringify(provider.url)}\nwire_api="responses"\nrequires_openai_auth=false\n[projects.${JSON.stringify(project)}]\ntrust_level="trusted"\n`);
-  const socketPath = path.join(root, 'b.sock'), acpLog = path.join(root, 'acp.jsonl'), agyLog = path.join(root, 'agy.jsonl');
+  const socketPath = path.join(root, process.env.ELPIS_UPGRADE_PHASE === 'resume' ? 'after.sock' : 'b.sock'), acpLog = path.join(root, 'acp.jsonl'), agyLog = path.join(root, 'agy.jsonl');
   const agy = path.join(root, 'fake-agy');
   await fs.copyFile(path.join(repo, 'tools/elpis-claude/test/fake-agy.cts'), agy); await fs.chmod(agy, 0o755);
   const log = await fs.open(path.join(root, 'bridge.log'), 'a');
@@ -340,7 +345,17 @@ test('the model picker switches an existing chat across subscriptions', { skip, 
 
 test('editing an earlier message continues from the edit, keeps its attachment, and the earlier version stays reachable', { skip, timeout: 180000 }, () => h.diagnose('edit', async () => {
   const { page } = h;
-  const id = await h.chat('gpt-5.5', [['first question', 'Answer one'], ['second question', 'Answer two', [NOTE]], ['third question', 'Answer three']]);
+  const key = path.join(h.root, 'seed-id');
+  const id = process.env.ELPIS_UPGRADE_PHASE === 'resume'
+    ? await fs.readFile(key, 'utf8')
+    : await h.chat('gpt-5.5', [['first question', 'Answer one'], ['second question', 'Answer two', [NOTE]], ['third question', 'Answer three']]);
+  if (process.env.ELPIS_UPGRADE_PHASE === 'seed') {
+    await h.open(id);
+    await page.getByText('Answer three', { exact: true }).waitFor();
+    await fs.writeFile(key, id, { flag: 'wx' });
+    console.log('Three original exchanges saved before upgrade.');
+    return;
+  }
   await h.open(id); await page.getByText('Answer three', { exact: true }).waitFor();
   const second = h.turn('second question');
   await second.getByRole('button', { name: 'Edit message', exact: true }).click();

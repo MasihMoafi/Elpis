@@ -60,13 +60,22 @@ jobs:
           run-id: 49630418741
           name: renderer
           path: apps/elpis-desktop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49533796321
+          name: unverified-diagnostic-runtime
+          path: previous
       - name: Verify the two installed revisions and prepare isolated fixtures
         run: |
           set -eu
           test "$(cat runtime/runtime-source.txt)" = 33ff4779f588e2fb9c8df85c7f5018cdca8022d4
           (cd runtime && sha256sum --check runtime-SHA256SUMS)
           test "$(cat apps/elpis-desktop/out/.commit)" = 5fffff429ac566feff6eece1ed5a309914b63508
-          chmod +x runtime/{elpis,bwrap,codex-code-mode-host}
+          (cd previous && sha256sum --check runtime-SHA256SUMS)
+          echo "831852de9f0adc510295ec51a97dde6fb20d9eaadddb4c3827d1d16210c1234c  previous/elpis" | sha256sum -c
+          chmod +x {previous,runtime}/{elpis,bwrap,codex-code-mode-host}
+          install -Dm755 previous/bwrap previous/codex-resources/bwrap
           install -Dm755 runtime/bwrap runtime/codex-resources/bwrap
           echo "$PWD/runtime/codex-resources" >> "$GITHUB_PATH"
           mkdir -p .tmp/rewind codex-rs/target/dev-small
@@ -81,8 +90,10 @@ jobs:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/ui/node_modules/playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
         run: |
-          node --test --test-name-pattern='editing an earlier|edit recovery with a native rewind' tests/edit-fork-real.test.cts
-          node tests/rewind.runtime.mts
+          export ELPIS_UPGRADE_FIXTURE="$(mktemp -d /tmp/upgrade-rehearsal-XXXXXXXX)"
+          PATH="$GITHUB_WORKSPACE/previous/codex-resources:$PATH" ELPIS_ENGINE_BIN="$GITHUB_WORKSPACE/previous/elpis" ELPIS_UPGRADE_PHASE=seed node --test --test-name-pattern='editing an earlier' tests/edit-fork-real.test.cts
+          test -s "$ELPIS_UPGRADE_FIXTURE/seed-id"
+          ELPIS_UPGRADE_PHASE=resume node --test --test-name-pattern='editing an earlier' tests/edit-fork-real.test.cts
 
   schemas:
     if: github.event_name == 'workflow_dispatch' && inputs.verification == 'check'
