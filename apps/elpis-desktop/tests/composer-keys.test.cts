@@ -144,7 +144,10 @@ test('personal emoji are selectable and render in both directions', () => using(
   chat: [['t1', 'Hello :sun_rise:', 'Hi :sun_rise:']],
   routes: {
     '/api/emoji': () => ({ keys: ['sun_rise'] }),
-    '/api/emoji/sun_rise': () => ({ __asset: { mimeType: 'image/svg+xml', bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle r="6" cx="6" cy="6"/></svg>') } }),
+    '/api/emoji/sun_rise': () => ({ __asset: {
+      mimeType: 'image/svg+xml',
+      bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle r="6" cx="6" cy="6"/></svg>'),
+    } }),
   },
 }, async ({ page, composer }) => {
   const icons = page.getByRole('img', { name: 'sun rise' });
