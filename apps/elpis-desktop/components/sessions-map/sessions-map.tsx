@@ -71,6 +71,7 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const refresh = useRef<() => void>(() => {});
+  const redraw = useRef<(() => void) | null>(null);
   const named = useRef(runNames);
   const { messages, earlier, loaded, error: historyError } = useExchanges();
   const [selected, select] = useState<string>();
@@ -84,13 +85,18 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
     trigger.current?.focus({ preventScroll: true });
   }
   const sources = useRef({ messages, runs, threads });
-  useEffect(() => { sources.current = { messages, runs, threads }; refresh.current(); }, [messages, runs, threads]);
+  useEffect(() => {
+    const previous = sources.current;
+    sources.current = { messages, runs, threads };
+    // History and chat names can arrive after the cards. Draw them before the next request completes.
+    redraw.current?.();
+    if (previous.runs !== runs || previous.threads !== threads) refresh.current();
+  }, [messages, runs, threads]);
   // A run he renames shows its new name at once, without restarting a reading that is under way.
   useEffect(() => { named.current = runNames; refresh.current(); }, [runNames]);
   useEffect(() => {
     let disposed = false, pending = false, again = false, shown = "";
     const show = (read: SessionsGraph) => {
-      setError(""); setLoading(false);
       const value = { ...read, nodes: read.nodes.map(node => {
         const own = node.kind === "workflow" ? named.current?.[node.id.slice("workflow:".length)]?.name : undefined;
         return own ? { ...node, title: own } : node;
@@ -139,7 +145,10 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
       if (pending) { again = true; return; }
       pending = true;
       void api<SessionsGraph>(`/sessions-map${showAll ? "?all=1" : ""}`).then(value => {
-        if (!disposed) show(value);
+        if (disposed) return;
+        setError(""); setLoading(false);
+        redraw.current = () => show(value);
+        show(value);
       }, reason => {
         if (!disposed) { setError(String(reason)); setLoading(false); }
       }).finally(() => {
@@ -150,7 +159,7 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
     refresh.current = read;
     read();
     const timer = setInterval(read, REFRESH_MS);
-    return () => { disposed = true; clearInterval(timer); };
+    return () => { disposed = true; redraw.current = null; clearInterval(timer); };
   }, [showAll, setNodes]);
   const name = (id: string) => nodes.find(n => n.data.threadId === id)?.data.title ?? id;
   const edge = edges.find(item => item.id === selected);

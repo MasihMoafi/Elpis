@@ -209,16 +209,26 @@ test('two chats can each send and receive without covering another exchange', as
     from: ids[from!], to: ids[to!], text: `Message ${i}`, description: `Inspect messages from ${names[from!]} to ${names[to!]}`,
     item: String(i), at: 1797174004910 + i, turn: '', source: 'inbox', opened: true,
   }));
+  // Let the cards arrive first. Their exchanges must work even if another graph read stalls.
+  let sendMessages = () => {}, finishRefresh = () => {}, reads = 0;
+  const history = new Promise<void>(resolve => { sendMessages = resolve; });
+  const refresh = new Promise<void>(resolve => { finishRefresh = resolve; });
   const f = await fixture({ width: 1100, height: 750, colorScheme: 'dark', storage: { 'elpis-workflows-view-v1': 'map' }, routes: {
-    '/api/sessions-map': () => ({ nodes: graph.nodes.slice(0, 3), edges: [] }),
+    '/api/sessions-map': async () => {
+      if (reads++ > 0) await refresh;
+      return { nodes: graph.nodes.slice(0, 3), edges: [] };
+    },
     '/api/workflows/workspace': () => ({ cwd: '/tmp/parity-fixture' }),
-    '/api/workflows/messages': () => ({ messages, before: null }),
+    '/api/workflows/messages': async () => { await history; return { messages, before: null }; },
   } });
   try {
     const { page } = f;
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
     const map = page.getByRole('region', { name: 'Sessions map' });
     const panel = map.getByRole('region', { name: 'Message exchange' });
+    await map.getByText('Research chat', { exact: true }).waitFor();
+    assert.equal(await map.getByRole('button', { name: /Inspect messages from/ }).count(), 0);
+    sendMessages();
     await map.getByRole('button', { name: messages[3]!.description }).waitFor();
     await captureReview(page, 'two-exchanges');
     for (const message of messages) {
@@ -228,5 +238,5 @@ test('two chats can each send and receive without covering another exchange', as
       await panel.waitFor({ state: 'detached' });
     }
     assert.deepEqual(f.errors, []);
-  } finally { await f.close(); }
+  } finally { sendMessages(); finishRefresh(); await f.close(); }
 });

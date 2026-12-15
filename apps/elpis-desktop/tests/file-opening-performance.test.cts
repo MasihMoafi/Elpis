@@ -12,8 +12,8 @@ type Sample = { name: string; paintMs: number; longestTaskMs: number; rows: numb
 type Probe = { start: number; paint: number; tasks: { start: number; duration: number }[]; observer: PerformanceObserver };
 type ProbeWindow = Window & { fileProbe?: Probe };
 
-async function arm(page: Page) {
-  await page.evaluate(() => {
+async function arm(page: Page, action: 'open' | 'click' | 'keydown' = 'open') {
+  await page.evaluate(action => {
     const target = window as ProbeWindow;
     target.fileProbe?.observer.disconnect();
     const observer = new PerformanceObserver(list => {
@@ -22,8 +22,9 @@ async function arm(page: Page) {
     const probe = { start: 0, paint: 0, tasks: [], observer };
     target.fileProbe = probe;
     observer.observe({ type: 'longtask' });
-    document.addEventListener('click', () => {
+    document.addEventListener(action === 'open' ? 'click' : action, () => {
       probe.start = performance.now();
+      if (action !== 'open') return;
       const frame = () => {
         const text = document.querySelector<HTMLTextAreaElement>('.fe-text');
         const preview = document.querySelector('.cm-content, [aria-label="Read-only file contents"]');
@@ -33,6 +34,24 @@ async function arm(page: Page) {
       };
       requestAnimationFrame(frame);
     }, { capture: true, once: true });
+  }, action);
+}
+
+async function finish(page: Page) {
+  return page.evaluate(async () => {
+    const probe = (window as ProbeWindow).fileProbe!;
+    if (!probe.start) throw new Error('File interaction did not dispatch');
+    // For interactions, allow a paint after the expected state before draining pending entries.
+    if (!probe.paint) await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const end = probe.paint || performance.now();
+    for (const entry of probe.observer.takeRecords()) probe.tasks.push({ start: entry.startTime, duration: entry.duration });
+    probe.observer.disconnect();
+    const tasks = probe.tasks.filter(task => task.start + task.duration >= probe.start);
+    return {
+      elapsedMs: end - probe.start,
+      longestTaskMs: Math.max(0, ...tasks.map(task => task.duration)),
+      rows: document.querySelectorAll('.fe-line,.fe-gutter-line,.cm-line').length,
+    };
   });
 }
 
@@ -78,6 +97,12 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
   });
   await progress('fixture ready');
   const samples: Sample[] = [];
+  const interactions: { name: string; elapsedMs: number; longestTaskMs: number; rows: number }[] = [];
+  async function measure(name: string, event: 'click' | 'keydown', run: () => Promise<void>) {
+    await arm(f.page, event);
+    await run();
+    interactions.push({ name, ...await finish(f.page) });
+  }
   try {
     await f.open('chat-a');
     await progress('chat ready');
@@ -107,36 +132,50 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
       await f.page.waitForFunction(() => (window as ProbeWindow).fileProbe?.paint);
       await f.page.waitForTimeout(500);
       await side.locator('.cm-content [class*="hljs-"]').first().waitFor();
-      const measured = await f.page.evaluate(() => {
-        const probe = (window as ProbeWindow).fileProbe!; probe.observer.disconnect();
-        return { paintMs: probe.paint - probe.start, longestTaskMs: Math.max(0, ...probe.tasks.filter(task => task.start + task.duration >= probe.start).map(task => task.duration)), rows: document.querySelectorAll('.fe-line,.fe-gutter-line,.cm-line').length };
-      });
-      samples.push({ name, ...measured, heapBytes: (await cdp.send('Runtime.getHeapUsage')).usedSize - initial });
+      const { elapsedMs: paintMs, ...measured } = await finish(f.page);
+      samples.push({ name, paintMs, ...measured, heapBytes: (await cdp.send('Runtime.getHeapUsage')).usedSize - initial });
       await progress(`painted ${name}: ${JSON.stringify(samples.at(-1))}`);
     }
-    await f.page.locator('.message.agent').getByRole('button', { name: 'src/paged.rs:39000', exact: true }).click();
-    await f.page.waitForFunction(() => document.querySelector('.cm-line.hit')?.textContent?.includes('Paged Rust line 39000'));
-    assert.equal(await side.getByRole('textbox', { name: 'Contents of src/paged.rs', exact: true }).count(), 0, 'partial source cannot accidentally overwrite the full file');
-    await side.getByRole('button', { name: 'Previous page', exact: true }).click();
-    await f.page.waitForFunction(() => {
-      const text = document.querySelector('.cm-content')?.textContent;
-      return text?.includes('Paged Rust line') && !text.includes('Paged Rust line 39000');
+    await measure('jump-paged', 'click', async () => {
+      await f.page.locator('.message.agent').getByRole('button', { name: 'src/paged.rs:39000', exact: true }).click();
+      await f.page.waitForFunction(() => document.querySelector('.cm-line.hit')?.textContent?.includes('Paged Rust line 39000'));
     });
-    await f.page.locator('.message.agent').getByRole('button', { name: 'src/generated.rs:19000', exact: true }).click();
-    await f.page.waitForFunction(() => {
-      const line = document.querySelector('.fe-line.hit,.cm-line.hit');
-      return line?.textContent?.includes('Rust line 19000');
+    assert.equal(await side.getByRole('textbox', { name: 'Contents of src/paged.rs', exact: true }).count(), 0, 'partial source cannot accidentally overwrite the full file');
+    await measure('previous-page', 'click', async () => {
+      await side.getByRole('button', { name: 'Previous page', exact: true }).click();
+      await f.page.waitForFunction(() => {
+        const text = document.querySelector('.cm-content')?.textContent;
+        return text?.includes('Paged Rust line') && !text.includes('Paged Rust line 39000');
+      });
+    });
+    await measure('jump-editable', 'click', async () => {
+      await f.page.locator('.message.agent').getByRole('button', { name: 'src/generated.rs:19000', exact: true }).click();
+      await f.page.waitForFunction(() => {
+        const line = document.querySelector('.fe-line.hit,.cm-line.hit');
+        return line?.textContent?.includes('Rust line 19000');
+      });
     });
     const visible = await f.page.locator('.fe-line.hit,.cm-line.hit').first().boundingBox();
     const viewer = await side.getByRole('region', { name: 'File viewer' }).boundingBox();
     assert(visible && viewer && visible.y >= viewer.y && visible.y < viewer.y + viewer.height, 'requested line is on screen');
     const code = side.getByRole('textbox', { name: 'Contents of src/generated.rs', exact: true });
-    await code.focus(); await f.page.keyboard.press('Control+End');
-    await f.page.keyboard.type('\n// saved edit'); await f.page.keyboard.press('Control+s');
-    await f.page.waitForFunction(() => window.__elpisHasUnsavedFiles === false);
+    await code.focus();
+    await measure('edit', 'keydown', async () => {
+      await f.page.keyboard.press('Control+End');
+      await f.page.keyboard.type('\n// saved edit');
+      await f.page.waitForFunction(() => window.__elpisHasUnsavedFiles === true);
+    });
+    const save = async () => {
+      await f.page.keyboard.press('Control+s');
+      await f.page.waitForFunction(() => window.__elpisHasUnsavedFiles === false);
+    };
+    await measure('save', 'keydown', save);
     assert.equal(await fs.readFile(path.join(root, 'src/generated.rs'), 'utf8'), `${generated}\n// saved edit`);
-    await f.page.keyboard.press('Control+z'); await f.page.keyboard.press('Control+s');
-    await f.page.waitForFunction(() => window.__elpisHasUnsavedFiles === false);
+    await measure('undo', 'keydown', async () => {
+      await f.page.keyboard.press('Control+z');
+      await f.page.waitForFunction(() => window.__elpisHasUnsavedFiles === true);
+    });
+    await measure('save-after-undo', 'keydown', save);
     assert.equal(await fs.readFile(path.join(root, 'src/generated.rs'), 'utf8'), generated, 'undo survives saving a virtualized document');
     assert.deepEqual(f.errors, []);
     if (process.env.ELPIS_PERF_TRACE) {
@@ -145,10 +184,13 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
       await fs.writeFile(process.env.ELPIS_PERF_TRACE, JSON.stringify({ traceEvents: trace }));
     }
     if (process.env.ELPIS_SHOTS) await f.page.screenshot({ path: path.join(process.env.ELPIS_SHOTS, 'rust-file-line-19000.png') });
-    console.log(JSON.stringify({ samples, maxResponseBytes: Math.max(...reads) }));
-    if (process.env.ELPIS_PERF_REPORT) await fs.writeFile(process.env.ELPIS_PERF_REPORT, JSON.stringify({ samples, maxResponseBytes: Math.max(...reads) }, null, 2));
+    const report = { samples, interactions, maxResponseBytes: Math.max(...reads) };
+    console.log(JSON.stringify(report));
+    if (process.env.ELPIS_PERF_REPORT) await fs.writeFile(process.env.ELPIS_PERF_REPORT, JSON.stringify(report, null, 2));
     for (const sample of samples) {
       assert.ok(sample.paintMs <= 200, `${sample.name}: first paint ${sample.paintMs.toFixed(1)} ms exceeds 200 ms`);
+    }
+    for (const sample of [...samples, ...interactions]) {
       assert.ok(sample.longestTaskMs < 50, `${sample.name}: main-thread task ${sample.longestTaskMs} ms exceeds 50 ms`);
       assert.ok(sample.rows <= 240, `${sample.name}: ${sample.rows} DOM rows must depend on the viewport`);
     }
