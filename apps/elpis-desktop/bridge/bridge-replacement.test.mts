@@ -247,30 +247,47 @@ test("a committed rewind keeps the archived original if its reply is lost or rel
   ])
     await t.test(error?.message ?? "lost reply", async () => {
       const { client, socket, threads } = fixture();
-      const original = ["Earlier prompt", "Original prompt", "Later follow-up"];
-      const root = Object.assign(required(threads.get(ROOT)), { turns: [...original] });
+      const original = ["Earlier prompt", "Original prompt", "Later follow-up"].map((text, index) => ({
+        id: `turn-${index}`,
+        status: "completed",
+        items: [{
+          id: index === 1 ? "prompt" : `prompt-${index}`,
+          type: "userMessage",
+          content: [{ type: "text", text, textElements: [] }],
+        }],
+      }));
+      const root = Object.assign(required(threads.get(ROOT)), { turns: structuredClone(original) });
       try {
         await client.initialize();
-        if (!error) client.timeoutMs = 20;
         const send = socket.send;
         socket.send = raw => {
           const request = JSON.parse(raw);
+          if (request.method === "thread/turns/list") {
+            socket.sent.push(request);
+            const data = root.turns.map(({ id, status }) => ({ id, status }));
+            const result = { data, nextCursor: null };
+            queueMicrotask(() => socket.emit("message", JSON.stringify({ id: request.id, result })));
+            return;
+          }
           if (request.method === "thread/revert") {
             socket.sent.push(request);
-            root.turns.splice(1);
+            const at = root.turns.findIndex(turn => turn.id === request.params.beforeTurnId);
+            if (at >= 0) root.turns.splice(at);
             if (error)
               queueMicrotask(() => socket.emit("message", JSON.stringify({ id: request.id, error })));
             return;
           }
           send(raw);
           if (request.method === "thread/fork")
-            Object.assign(required(threads.get(FORK)), { turns: [...root.turns] });
+            Object.assign(required(threads.get(FORK)), { turns: structuredClone(root.turns) });
+          // Each timer is set before send. Shorten only the next request, the rewind.
+          if (!error && request.method === "thread/archive") client.timeoutMs = 20;
         };
         await assert.rejects(
           client.revert(ROOT, { beforeTurnId: "turn-1", text: "Edited prompt" }),
           error ?? /outcome is unknown/,
         );
-        assert.deepEqual(root.turns, ["Earlier prompt"]);
+        assert.deepEqual(root.turns, original.slice(0, 1));
         assert.equal(socket.sent.filter(row => row.method === "thread/revert").length, 1);
         assert.equal(socket.sent.some(row => row.method === "turn/start" || row.method === "thread/delete"), false);
         const backup = required(threads.get(FORK));

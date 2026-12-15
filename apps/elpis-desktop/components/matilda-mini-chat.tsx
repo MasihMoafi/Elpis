@@ -388,7 +388,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     newest = last ? `${last.turnId}:${last.item.id}:${message(last).length}` : "";
   useLayoutEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [newest]);
+  }, [newest, chat.history]);
   return (
     <div className="matilda-mini-chat" role="dialog" aria-label="Small chat with Matilda">
       <div className="matilda-mini-bar">

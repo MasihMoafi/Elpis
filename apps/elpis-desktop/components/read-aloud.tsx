@@ -264,7 +264,7 @@ export function ReadAloud({
     // A reply's text uses the selected source; only Matilda's live board voice uses the call below.
     if (text !== undefined) {
       if (source.available) return speakFile(id, text, literal);
-      setError({ id, message: "The selected read aloud source is unavailable. Check Models & accounts." });
+      setError({ id, message: source.reason || "The selected read aloud source is unavailable. Check Models & accounts." });
       return;
     }
     if (!available) return;
@@ -531,7 +531,7 @@ export function ReadAloud({
               stream: id => void play(id),
               live: id => {
                 if (source.available) return openLive(id);
-                setError({ id, message: "The selected read aloud source is unavailable. Check Models & accounts." });
+                setError({ id, message: source.reason || "The selected read aloud source is unavailable. Check Models & accounts." });
                 return null;
               },
               stop,
