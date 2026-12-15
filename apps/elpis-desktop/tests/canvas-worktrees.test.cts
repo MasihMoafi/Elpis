@@ -27,6 +27,29 @@ const ended = (status: string, error: string, tasks: Record<string, { status: st
   tasks: item.tasks.map(task => ({ id: task.id, kind: task.kind, title: task.title, status: 'succeeded', assignedThreadId: null, failureReason: null, ...tasks[task.id] })) };
 const status = async (node: { locator: (selector: string) => { first: () => { getAttribute: (name: string) => Promise<string | null> } } }, selector = '.agent-node') => node.locator(selector).first().getAttribute('data-status');
 
+test('Board cards show the check verdict after a writer finishes and leave unchecked work done', async () => {
+  const solo = writer('solo', 'Solo', 240, 180, 'tests');
+  const graph = { name: 'Writers', edges: [], nodes: [
+    writer('draft', 'Draft', 240, -60, 'src'), writer('search', 'Search', 240, 60, 'docs'),
+    { ...solo, data: { ...solo.data, check: false } },
+  ] };
+  let report = ended('running', '', { 'draft-check': { status: 'running' }, 'search-check': { status: 'pending' } });
+  const f = await openCanvas({ graph, listed: (item: GraphItem, looks: number) => report(item, looks) });
+  try {
+    await run(f.canvas);
+    const draft = f.node('Draft'), search = f.node('Search');
+    await f.node('Solo').getByText(/· done$/).waitFor();
+    assert.equal(await draft.locator('.agent-node-meta').innerText(), 'Being checked');
+    assert.equal(await search.locator('.agent-node-meta').innerText(), 'Check pending');
+    report = ended('failed', '', { 'draft-check': { status: 'failed' } });
+    await draft.getByRole('img', { name: 'Check failed' }).waitFor();
+    assert.equal(await draft.locator('.agent-node-meta').innerText(), 'Check failed');
+    assert.equal(await status(draft), 'failed');
+    assert.match(await search.locator('.agent-node-meta').innerText(), /· done$/);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 // 28 Oct (arch-drawer, filming for Masih): "a running workflow has no cancel control anywhere". The run's status has
 // Stop beside it while the run goes on; Stop asks the engine to cancel the run (its root chat's interrupt), and the
 // status then says Cancelled. A board with no run has no Stop.

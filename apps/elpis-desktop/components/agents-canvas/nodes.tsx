@@ -16,12 +16,21 @@ import { AgentNodeData, MotherData } from "./types";
 export function AgentNode({ id, data }: NodeProps<Node<AgentNodeData>>) {
   const status = data.status ?? "idle",
     check = data.check ?? "idle";
+  const verdict =
+    status === "succeeded" && check !== "idle" && check !== "succeeded" && !data.muted && !data.clash
+      ? check
+      : undefined;
+  const checkLabel = verdict === "pending" ? "Check pending" : CHECK_LABEL[check];
   const summary = data.muted ? "muted · skipped in runs" : data.clash ? "clash" : STATUS_LABEL[status];
+  const detail =
+    status === "running"
+      ? `Now: ${data.activity || data.title}`
+      : `${data.modelLabel ?? "Default model"} · ${verdict ? checkLabel : summary}`;
   return (
     <div
       className="agent-node"
       data-kind="agent"
-      data-status={status}
+      data-status={verdict ?? status}
       data-muted={data.muted || undefined}
       style={{ "--agent-color": agentColor(id, data) } as CSSProperties}
     >
@@ -35,28 +44,15 @@ export function AgentNode({ id, data }: NodeProps<Node<AgentNodeData>>) {
       <strong className="agent-node-title" title={data.title || "Untitled"}>
         {data.title || "Untitled"}
       </strong>
-      <small
-        className="agent-node-meta"
-        title={
-          status === "running"
-            ? `Now: ${data.activity || data.title}`
-            : `${data.modelLabel ?? "Default model"} · ${summary}`
-        }
-      >
-        {status === "running" ? (
-          `Now: ${data.activity || data.title}`
-        ) : (
-          <>
-            {data.modelLabel ?? "Default model"} · {summary}
-          </>
-        )}
+      <small className="agent-node-meta" title={detail}>
+        {verdict ? checkLabel : detail}
       </small>
       <span
         className="agent-node-mark"
         role="img"
         data-check={check}
-        aria-label={CHECK_LABEL[check]}
-        title={CHECK_LABEL[check]}
+        aria-label={checkLabel}
+        title={checkLabel}
       >
         {check === "succeeded" ? (
           <Check size={12} />
