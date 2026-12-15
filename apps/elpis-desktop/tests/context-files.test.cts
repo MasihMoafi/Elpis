@@ -66,7 +66,11 @@ test('the compaction button shows a refusal and allows retry in place', async t 
   await popupOf(f.page).getByRole('alert').filter({ hasText: 'Finish the current turn first.' }).waitFor();
   assert.equal(await button.isEnabled(), true);
 });
-async function open(f: Fixture) { await f.open('chat-a'); await f.page.locator('.composer .context-ring').click(); await popupOf(f.page).getByRole('switch', { name: 'Include GOAL.md', exact: true }).waitFor(); }
+async function open(f: Fixture) {
+  await f.open('chat-a');
+  await f.page.locator('.composer .context-ring').click();
+  await popupOf(f.page).getByRole('switch', { name: 'Include GOAL.md', exact: true }).waitFor();
+}
 for (const colorScheme of ['light', 'dark'] as const) test(`the ledger keeps bright distinct category colours with custom accents (${colorScheme})`, async () => {
   const categories = ['userMessages', 'agentMessages', 'reasoning', 'toolCalls', 'toolResults',
     'systemInstructions', 'developerMessages', 'toolDefinitions', 'unrecognizedItems'].map(id => ({ id, label: id, tokens: 5000 }));

@@ -189,7 +189,7 @@ for (const connected of [0, 3]) for (const colorScheme of ['light']) test(`accou
   for (const width of [1440, 600]) {
    await page.setViewportSize({ width, height: 1000 });
    await panel.locator('[data-provider="openai"]').scrollIntoViewIfNeeded();
-   const edges = await panel.locator('.provider-card > header > .settings-badge').evaluateAll(nodes =>
+   const edges = await panel.locator('.provider-card > header > .settings-badge').evaluateAll((nodes: Element[]) =>
     nodes.map(node => node.getBoundingClientRect().right));
    assert.ok(edges.length >= 3 && Math.max(...edges) - Math.min(...edges) < 1, 'account badges share one right edge');
    await page.screenshot({ path: `/tmp/a96-shots/renderer-${connected}-${colorScheme}-${width}-collapsed.png` });

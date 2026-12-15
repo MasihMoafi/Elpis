@@ -8,7 +8,11 @@ const { assertUiFit } = require('./ui-fit.cts');
 for (const colorScheme of ['light']) test(`goal slash and right Context tab: set, read, clear, errors, file editing and missing intent (${colorScheme})`, async () => {
   let goal: { objective: string; status: string } | null = null;
   let reject = false, content = '# Session intent\n\nKeep this project focused.', mtimeMs = 1;
-  const rows = files(); rows[0] = { ...rows[0], name: 'ES.md', path: '/tmp/parity-fixture/ES.md', exists: false, included: false, selectable: false, reason: 'Project session intent' };
+  const rows = files();
+  rows[0] = {
+    ...rows[0], name: 'ES.md', path: '/tmp/parity-fixture/ES.md',
+    exists: false, included: false, selectable: false, reason: 'Project session intent',
+  };
   rows.push({ name: 'Selected skill', path: '/tmp/parity-fixture/skills/selected/SKILL.md', group: 'skills', estimatedTokens: 120, included: true, selectable: false, reason: 'Loaded in this chat' });
   const f = await fixture({ desktop: true, width: 1440, height: 900, colorScheme, routes: { ...contextRoutes(),
     '/api/threads/chat-a/goal': (body: { clear?: boolean; objective: string } | null) => {

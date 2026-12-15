@@ -64,8 +64,8 @@ test('Alt+Enter queues without steering under either follow-up preference', () =
   assert.deepEqual(steered(f), []);
   await f.page.getByText('2 messages queued', { exact: true }).waitFor();
   const tray = queueList(f.page);
-  const working = await f.page.locator('.composer-working').boundingBox();
-  const queued = await tray.boundingBox();
+  const working = await f.page.locator('.composer-working .turn-working').boundingBox();
+  const queued = await f.page.locator('.follow-up-tray').boundingBox();
   assert.ok(working && queued && queued.y >= working.y + working.height);
   await tray.getByRole('button', { name: 'Send now', exact: true }).nth(1).click();
   await tray.getByText('later one', { exact: true }).waitFor();
