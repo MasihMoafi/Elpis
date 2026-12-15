@@ -25,7 +25,7 @@ export async function readProjectLedger(root: string) {
   } finally { await file.close(); }
 }
 
-/** Hash only this assignment and the records that release it. Keep receipt fields outside the planner schema. */
+/** Hash raw ledger records so prerequisite receipts outside the planner schema still count. */
 function revision(value: unknown) {
   const json = JSON.stringify(value, (_key, item) =>
     item && typeof item === "object" && !Array.isArray(item)
@@ -33,6 +33,11 @@ function revision(value: unknown) {
       : item,
   );
   return createHash("sha256").update(json).digest("hex");
+}
+
+function approvedTask(task: WorkflowParams["tasks"][number]) {
+  const { id, title, instruction, writeScopes, acceptanceCriteria, model, provider, reasoningEffort, serviceTier } = task;
+  return { id, title, instruction, writeScopes, acceptanceCriteria, model, provider, reasoningEffort, serviceTier };
 }
 
 export async function checkLedgerRevisions(
@@ -92,8 +97,20 @@ export async function checkLedgerRevisions(
       project, id, acceptanceCriteria: writer.acceptanceCriteria,
       records: [...chain].sort().map(key => records.get(key)),
     });
-    if (mode === "start") writer.ledgerRevision = ledgerRevision;
-    else if (writer.ledgerRevision !== ledgerRevision) throw changed();
+    // The writer's revision also prevents duplicate work across launches. Keep team approval on its check.
+    const check = checks[0]!;
+    const approval = revision({ ledgerRevision, writer: approvedTask(writer), check: approvedTask(check) });
+    if (mode === "start") {
+      writer.ledgerRevision = ledgerRevision;
+      check.ledgerRevision = approval;
+    } else {
+      if (!check.ledgerRevision)
+        throw new BridgeError(
+          `This run lacks the approved team details for Ledger task ${id}. Review the saved work and prepare the team again.`,
+          409,
+        );
+      if (writer.ledgerRevision !== ledgerRevision || check.ledgerRevision !== approval) throw changed();
+    }
   }
   if (run.tasks.length !== writers.length * 2)
     throw new BridgeError("Remove extra steps from the Ledger team.", 409);
