@@ -67,11 +67,14 @@ test("Ledger starts require a ready, unchanged assignment and a checked writer",
 
 test("Ledger recovery rejects changed prerequisite evidence before retrying a failed check", async t => {
   // The fake runner uses session names that the conversation API cannot read as thread identifiers.
-  const options = { env: {}, observeThread: async () => ({ status: { type: "idle" } }) };
+  const options = {
+    env: { workflowFake: { check: { FAKE_ACP_ANSWER: JSON.stringify({ passed: false, summary: "Missing evidence" }) } } },
+    observeThread: async () => ({ status: { type: "idle" } }),
+  };
   const f = ledgerFixture(t, options);
   await f.client.initialize();
   writeLedger(f.dir, prerequisite, entry);
-  const failed = await f.finished((await f.run([ledgerWriter, { ...ledgerCheck, instruction: "[fail-check]" }])).graphId);
+  const failed = await f.finished((await f.run([ledgerWriter, ledgerCheck])).graphId);
   assert.equal(failed.status, "failed");
   const attempts = f.log("check").length;
   assert.ok(attempts > 0);
@@ -80,8 +83,10 @@ test("Ledger recovery rejects changed prerequisite evidence before retrying a fa
   assert.equal(f.log("check").length, attempts);
   assert.equal((await f.client.workflowRun(failed.id)).run.resumedAt, undefined);
   writeLedger(f.dir, prerequisite, entry, { ...entry, id: "unrelated" });
+  options.env.workflowFake.check.FAKE_ACP_ANSWER = JSON.stringify({ passed: true, summary: "Confirmed evidence" });
   await f.client.resumeWorkflow(failed.id, {});
-  await f.finished(failed.id);
+  const recovered = await f.finished(failed.id);
+  assert.equal(recovered.status, "succeeded", recovered.error ?? undefined);
   assert.ok(f.log("check").length > attempts);
 });
 
