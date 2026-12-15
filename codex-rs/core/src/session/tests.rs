@@ -2218,6 +2218,48 @@ async fn refresh_runtime_config_follows_the_subagent_switch_in_the_same_chat() {
 }
 
 #[tokio::test]
+async fn elpis_open_chat_refreshes_helper_limit_and_ignores_stale_updates() {
+    let (session, _, _rx) = make_session_and_context_with_auth_and_config_and_rx(
+        CodexAuth::from_api_key("Test API Key"),
+        Vec::new(),
+        |_| {},
+    )
+    .await;
+    for helpers in [128, 5, 1] {
+        let original = session.get_config().await;
+        let mut next = original.as_ref().clone();
+        next.agent_max_threads = Some(helpers);
+        next.multi_agent_v2.max_concurrent_threads_per_session = helpers + 1;
+        assert_eq!(
+            session
+                .refresh_runtime_config(Arc::clone(&original), next)
+                .await,
+            crate::ConfigRefreshOutcome::Published
+        );
+        let stale = original.as_ref().clone();
+        assert_eq!(
+            session.refresh_runtime_config(original, stale).await,
+            crate::ConfigRefreshOutcome::Stale
+        );
+        let turn = session
+            .new_turn_with_default_settings(format!("helpers-{helpers}"), Default::default())
+            .await;
+        assert_eq!(
+            turn.config.effective_agent_max_threads(MultiAgentVersion::V2),
+            Some(helpers)
+        );
+        assert_eq!(
+            turn.config.effective_agent_max_threads(MultiAgentVersion::V1),
+            Some(helpers)
+        );
+        assert_eq!(
+            session.services.local_agent_runtime.agent_capacity(),
+            Some(helpers)
+        );
+    }
+}
+
+#[tokio::test]
 async fn subagent_switch_off_overrides_explicit_v2() {
     let home = tempfile::tempdir().unwrap();
     let mut config = build_test_config(home.path()).await;

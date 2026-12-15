@@ -17,31 +17,23 @@ impl App {
         let picker_loader_overrides = self.loader_overrides.clone();
         let picker_state_db = self.state_db.clone();
         let picker_environment_manager = Arc::clone(&self.environment_manager);
-        let picker_app_server = tokio::spawn(async move {
-            crate::start_app_server_for_picker(
-                &picker_config,
-                &picker_target,
-                picker_cli_kv_overrides,
-                picker_loader_overrides,
-                picker_state_db,
-                picker_environment_manager,
-            )
-            .await
-        })
-        .await;
-        let picker_app_server = match picker_app_server {
-            Ok(result) => result,
-            Err(err) => Err(err.into()),
+        let provider_override = self.harness_overrides.model_provider.clone();
+        let start_picker = async move {
+            let task = tokio::spawn(async move {
+                crate::start_app_server_for_picker(
+                    &picker_config,
+                    &picker_target,
+                    picker_cli_kv_overrides,
+                    picker_loader_overrides,
+                    picker_state_db,
+                    picker_environment_manager,
+                )
+                .await
+            });
+            let mut server = tokio_util::task::AbortOnDropHandle::new(task).await??;
+            server.model_provider_override = provider_override;
+            Ok(server)
         };
-        let mut picker_app_server = match picker_app_server {
-            Ok(app_server) => app_server,
-            Err(err) => {
-                self.add_session_picker_error(format!("Failed to start TUI session picker: {err}"));
-                self.chat_widget.maybe_send_next_queued_input();
-                return Ok(AppRunControl::Continue);
-            }
-        };
-        picker_app_server.model_provider_override = self.harness_overrides.model_provider.clone();
         let selection =
             crate::resume_picker::run_resume_picker_from_existing_session_with_app_server(
                 crate::uses_remote_workspace_or_environment(
@@ -53,7 +45,8 @@ impl App {
                 &self.local_settings,
                 /*show_all*/ false,
                 /*include_non_interactive*/ false,
-                picker_app_server,
+                self.app_server_target.uses_remote_workspace(),
+                start_picker,
                 app_server.request_handle(),
                 self.primary_thread_id
                     .or(self.current_displayed_thread_id()),
@@ -67,6 +60,7 @@ impl App {
             Err(err) => {
                 self.add_session_picker_error(format!("Failed to open session picker: {err}"));
                 self.chat_widget.maybe_send_next_queued_input();
+                tui.frame_requester().schedule_frame();
                 Ok(AppRunControl::Continue)
             }
         }

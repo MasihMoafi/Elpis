@@ -10,6 +10,7 @@ use crate::session::Session;
 use codex_config::CloudConfigBundleBindingStatus;
 use codex_config::McpServerAuth;
 use codex_features::Feature;
+use codex_protocol::protocol::MultiAgentVersion;
 use tracing::warn;
 
 impl Session {
@@ -170,6 +171,16 @@ impl Session {
             }
             let previous_config = notify_contributors
                 .then(|| self.build_effective_session_config(&state.session_configuration));
+            if outcome == ConfigRefreshOutcome::Published
+                && !matches!(scope, RuntimeConfigRefresh::Mcp)
+                && state.session_configuration.parent_thread_id.is_none()
+                && !state.session_configuration.session_source.is_non_root_agent()
+                && let Some(helpers) = config.effective_agent_max_threads(MultiAgentVersion::V2)
+            {
+                self.services
+                    .local_agent_runtime
+                    .refresh_agent_capacity(helpers);
+            }
             state.session_configuration.original_config_do_not_use = Arc::clone(&config);
             drop(policy_guard);
             if matches!(scope, RuntimeConfigRefresh::Mcp) {

@@ -45,6 +45,31 @@ fn execution_guards_count_active_v2_subagent_turns() {
 }
 
 #[test]
+fn elpis_live_capacity_keeps_active_permits_and_changes_admission_in_place() {
+    let control = control_with_limit(1);
+    let sibling = control.clone();
+    let source = SessionSource::SubAgent(SubAgentSource::Other("worker".to_string()));
+    let admit = || sibling.ensure_execution_capacity(MultiAgentVersion::V2, &source);
+    let guard = || control.execution_guard(MultiAgentVersion::V2, &source).unwrap();
+    let first = guard();
+    assert!(admit().is_err());
+    control.runtime.refresh_agent_capacity(5);
+    let mut additional = Vec::new();
+    for _ in 1..5 {
+        admit().unwrap();
+        additional.push(guard());
+    }
+    assert!(admit().is_err());
+
+    // A lower setting blocks new work without dropping any of the five running turns.
+    control.runtime.refresh_agent_capacity(1);
+    drop(additional);
+    assert!(admit().is_err());
+    drop(first);
+    admit().unwrap();
+}
+
+#[test]
 fn execution_guards_ignore_root_and_v1_turns() {
     let control = control_with_limit(/*max_threads*/ 0);
 

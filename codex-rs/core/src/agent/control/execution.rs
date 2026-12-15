@@ -2,6 +2,7 @@
 //! The local permit owns the running count; root and MAv1 turns remain unrestricted.
 
 use super::LocalAgentControl;
+use super::LocalAgentRuntime;
 use crate::agent::types::AgentExecutionGuard;
 use codex_protocol::error::AgentErrorContext;
 use codex_protocol::error::CodexErr;
@@ -17,7 +18,7 @@ use std::sync::atomic::Ordering;
 #[derive(Default)]
 pub(super) struct AgentExecutionLimiter {
     active: AtomicUsize,
-    max_threads: OnceLock<usize>,
+    max_threads: OnceLock<AtomicUsize>,
 }
 
 struct LocalExecutionPermit {
@@ -39,8 +40,9 @@ impl LocalAgentControl {
         if !is_execution_limited(multi_agent_version, session_source) {
             return Ok(());
         }
-        let max_threads = self.runtime.agent_execution_limiter.max_threads();
-        if self.runtime.agent_execution_limiter.has_capacity() {
+        let max_threads = self.runtime.agent_capacity().unwrap_or(usize::MAX);
+        let limiter = &self.runtime.agent_execution_limiter;
+        if limiter.active.load(Ordering::Acquire) < max_threads {
             Ok(())
         } else {
             Err(
@@ -60,17 +62,27 @@ impl LocalAgentControl {
     }
 }
 
+impl LocalAgentRuntime {
+    /// The root owns the live setting. Keep active permits intact when lowering the limit.
+    pub(crate) fn refresh_agent_capacity(&self, helpers: usize) {
+        self.agent_execution_limiter
+            .max_threads
+            .get_or_init(|| AtomicUsize::new(helpers))
+            .store(helpers, Ordering::Release);
+    }
+
+    pub(crate) fn agent_capacity(&self) -> Option<usize> {
+        self.agent_execution_limiter
+            .max_threads
+            .get()
+            .map(|limit| limit.load(Ordering::Acquire))
+    }
+}
+
 impl AgentExecutionLimiter {
     pub(super) fn initialize(&self, max_threads: usize) {
-        self.max_threads.get_or_init(|| max_threads);
-    }
-
-    fn max_threads(&self) -> usize {
-        self.max_threads.get().copied().unwrap_or(usize::MAX)
-    }
-
-    fn has_capacity(&self) -> bool {
-        self.active.load(Ordering::Acquire) < self.max_threads()
+        self.max_threads
+            .get_or_init(|| AtomicUsize::new(max_threads));
     }
 
     fn guard(self: Arc<Self>) -> AgentExecutionGuard {

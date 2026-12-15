@@ -162,6 +162,13 @@ jobs:
         if: inputs.verification == 'follow-check'
         working-directory: codex-rs
         run: cargo test --profile dev-small --locked -p codex-core --lib -- disabled_delegate_stays_disabled_when_v2_is_enabled_at_startup
+      - name: Verify live helper limits, goal recovery and delayed session selection
+        if: inputs.verification == 'follow-check'
+        working-directory: codex-rs
+        run: |
+          cargo test --profile dev-small --locked -p codex-core --lib -- elpis_live_capacity elpis_open_chat_refreshes_helper_limit execution_guards_ residency_slot_reservation_
+          cargo test --profile dev-small --locked -p codex-goal-extension --test goal_extension_backend -- stream_disconnect
+          cargo test --profile dev-small --locked -p codex-tui --lib -- pending_resume_picker_draws resume_picker_uses_latest_filter
       - name: Retain compiler outputs
         if: always() && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

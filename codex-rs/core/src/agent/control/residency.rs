@@ -57,8 +57,10 @@ impl LocalAgentControl {
         membership: &AgentTreeMembership,
         protected_thread_id: Option<ThreadId>,
     ) -> CodexResult<V2ResidencySlot> {
-        let capacity = config
-            .effective_agent_max_threads(MultiAgentVersion::V2)
+        let capacity = self
+            .runtime
+            .agent_capacity()
+            .or_else(|| config.effective_agent_max_threads(MultiAgentVersion::V2))
             .unwrap_or(usize::MAX);
         Arc::clone(&self.runtime.residency)
             .reserve_slot(state, capacity, membership, protected_thread_id)

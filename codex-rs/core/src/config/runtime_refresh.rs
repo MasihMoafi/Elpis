@@ -4,6 +4,8 @@
 use crate::config::Config;
 use crate::config::ManagedFeatures;
 use crate::config::constrain_mcp_servers;
+use crate::config::multi_agent_v2_toml_config;
+use crate::config::resolve_concurrent_threads;
 use crate::config::resolve_tool_suggest_config_from_layer_stack;
 use codex_config::McpServerAuth;
 use codex_config::McpServerConfig;
@@ -110,6 +112,37 @@ impl Config {
                 .map(|(name, server)| (name.clone(), server.clone())),
         );
         let mut config = self.clone();
+        match scope {
+            RuntimeConfigRefresh::User => {
+                config.agent_max_threads = incoming.agent_max_threads;
+                config.multi_agent_v2.max_concurrent_threads_per_session =
+                    incoming.multi_agent_v2.max_concurrent_threads_per_session;
+            }
+            RuntimeConfigRefresh::UserFiles => {
+                // A file reload has updated layers but carries the previous resolved settings.
+                let agents: Option<codex_config::config_toml::AgentsToml> = layers
+                    .effective_config()
+                    .get("agents")
+                    .cloned()
+                    .map(toml::Value::try_into)
+                    .transpose()
+                    .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+                let helpers = agents.and_then(|value| value.max_concurrent_threads_per_session);
+                let total = resolve_concurrent_threads(
+                    multi_agent_v2_toml_config(cfg.features.as_ref()),
+                    helpers,
+                );
+                if helpers == Some(0) || total == 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "agent concurrency must be at least one",
+                    ));
+                }
+                config.agent_max_threads = helpers;
+                config.multi_agent_v2.max_concurrent_threads_per_session = total;
+            }
+            RuntimeConfigRefresh::Mcp => {}
+        }
         if !matches!(scope, RuntimeConfigRefresh::UserFiles) {
             config.runtime_feature_defaults = incoming.runtime_feature_defaults.clone();
             config.mcp_optional_startup_grace = incoming.mcp_optional_startup_grace;
