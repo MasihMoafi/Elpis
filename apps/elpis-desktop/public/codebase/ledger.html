@@ -87,7 +87,7 @@ footer{padding:18px 0}details{margin-top:12px}summary{cursor:pointer}
 <div class="layout"><section class="board"><div id="rows"></div><div id="graph" hidden></div><div id="empty" hidden>No matches. Reset the filters to see every task.</div></section>
 <aside id="detail" aria-live="polite"></aside></div>
 <div id="notice" role="status"></div>
-<footer>Priority is a proposed order. Red is highest. Checks record your review on this device. Evidence stays visible.
+<footer>Priority is a proposed order. Red is highest. Checkmarks show recorded releases. Selecting a task opens its evidence.
 <details><summary>How to read this ledger</summary>
 <p>Live means checked in the running desktop. Installed means shipped with a recorded check. Tested means checked separately. Verify still needs confirmation. Blocked needs a missing resource. Decision needs your input.</p>
 <p>The graph runs from prerequisite to dependent. Pick a task to trace its path. Faint rows keep the rest of the graph in context. This list is read-only. Checkmarks reflect the recorded release status.</p></details></footer>
@@ -138,6 +138,18 @@ async function show(data){
    if(!areas.has(t.area))areas.set(t.area,[]);
    areas.get(t.area).push(t);
  }
+ // Grouping describes ownership. Only needs creates a prerequisite edge.
+ const children=new Map(tasks.map(t=>[t.id,[]]));
+ for(const t of tasks){
+   if(t.parent==null)continue;
+   if(!index.has(t.parent))throw Error('Missing parent for '+t.id);
+   const seen=new Set([t.id]);
+   for(let id=t.parent;id!=null;id=index.get(id)?.parent){
+     if(seen.has(id))throw Error('Circular parent at '+id);
+     seen.add(id);
+   }
+   children.get(t.parent).push(t.id);
+ }
  const downstream=new Map(tasks.map(t=>[t.id,[]])),visiting=new Set(),sorted=[],parents=new Map();
  function visit(t){
    if(!t)throw Error('A prerequisite is missing from this ledger.');
@@ -158,6 +170,23 @@ async function show(data){
  const shipped=t=>['Live','Installed'].includes(t.status);
  const checked=shipped;
  const blockers=t=>t.needs.filter(id=>!checked(index.get(id)));
+ // Suggest one mutually independent batch. Unknown scopes cannot establish independence.
+ const candidates=sorted.filter(t=>['Open','Verify','Tested'].includes(t.status)&&
+   !children.get(t.id).length&&Array.isArray(t.scope)&&t.scope.length&&
+   t.scope.every(path=>typeof path==='string'&&path.split('/').every(part=>part&&part!=='.'&&part!=='..'&&!part.includes('\\')))&&
+   [...parents.get(t.id)].every(id=>shipped(index.get(id)))).sort(order);
+ function alongside(t){
+   if(!candidates.includes(t))return [];
+   const used=new Set([t.id,...parents.get(t.id)]),paths=[...t.scope],batch=[];
+   for(const other of candidates){
+     const chain=[other.id,...parents.get(other.id)];
+     if(chain.some(id=>used.has(id)))continue;
+     if(other.scope.some(a=>paths.some(b=>a===b||a.startsWith(b+'/')||b.startsWith(a+'/'))))continue;
+     batch.push(other.id);paths.push(...other.scope);
+     for(const id of chain)used.add(id);
+   }
+   return batch;
+ }
  const linked=t=>t.needs.length||downstream.get(t.id).length;
  const pr=t=>'<span class="pr" style="--accent:'+colors[t.priority]+'"><i class="dot"></i>'+levels[t.priority]+'</span>';
  const flag=t=>'<span class="flag '+(shipped(t)?'done':t.status==='Blocked'?'stop':['Verify','Tested'].includes(t.status)?'verify':t.status==='Decision'?'hold':'')+'">'+esc(t.status)+'</span>';
@@ -189,13 +218,18 @@ async function show(data){
   return ids.map(id=>'<button class="rel" data-go="'+id+'"><b>'+(checked(index.get(id))?'✓':'↗')+'</b>'+esc(index.get(id).title)+'</button>').join('');
  }
  function detail(){
-   const t=selected,after=downstream.get(t.id);
+   const t=selected,after=downstream.get(t.id),parts=children.get(t.id),parallel=alongside(t);
    $('detail').innerHTML='<div class="meta">'+pr(t)+flag(t)+'</div><h2>'+esc(t.title)+'</h2><span class="source">'+esc(t.area)+' &nbsp; / &nbsp; '+esc(t.id)+'</span><p>'+esc(t.note)+'</p>'+
    '<div class="rule"></div>'+
+   (t.parent?'<span class="label">Part of</span>'+relations([t.parent]):'')+
+   (parts.length?'<span class="label">Subtasks · '+parts.length+'</span>'+relations(parts):'')+
    '<span class="label">Needs first · '+t.needs.length+'</span>'+(relations(t.needs)||'<small>No prerequisite recorded</small>')+
    '<span class="label">Unlocks · '+after.length+'</span>'+(relations(after)||'<small>No dependent task recorded</small>')+
    (linked(t)?'<button class="primary" data-trace="'+t.id+'">Trace this path</button>':'')+
+   (parallel.length?'<div id="parallel"><span class="label">Can run alongside</span>'+relations(parallel)+
+     '<small>No shared prerequisites or overlapping work paths recorded.</small></div>':'')+
    (innerWidth<=820?'<button class="wide" data-back="1">Back to row ↑</button>':'');
+   $('detail').scrollTop=0;
  }
  function draw(view){
    const keep=new Set(view.map(t=>t.id)),expanded=new Set(keep);

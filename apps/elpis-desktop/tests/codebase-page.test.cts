@@ -350,3 +350,33 @@ test('a saved checklist opened over the local preview server reads its own task 
     assert.equal(await page.getByText('Choose a project to open its ledger.').count(), 0);
   } finally { await f.close(); }
 });
+
+test('Ledger separates grouping from prerequisites and suggests only independent work', async () => {
+  const f = await fixture();
+  try {
+    const { page } = f;
+    const template = await page.evaluate(async () => (await fetch('/codebase/ledger.html')).text());
+    const task = (id: string, scope: string[], needs: string[] = [], status = 'Open', parent?: string) =>
+      ({ id, title: id, scope, needs, status, parent, area: 'Editor', note: '', priority: 1 });
+    const tasks = [
+      task('base', [], [], 'Live'), task('prior', [], ['base'], 'Installed'),
+      task('group', ['editor']), task('draft', ['editor/input'], ['prior'], 'Verify', 'group'),
+      task('nested', ['editor/input/history']), task('shared', ['report'], ['base']),
+      task('unknown', []), task('waiting', ['theme'], ['draft']), task('decision', ['api'], [], 'Decision'),
+      task('ready', ['terminal']), task('collision', ['terminal/bin']),
+    ];
+    const show = () => page.setContent(template.replace('id="seed">null', 'id="seed">' + JSON.stringify({ tasks })));
+    await show();
+    await page.locator('#rows button[data-pick=group]').click();
+    await page.locator('#detail button[data-go=draft]').click();
+    await page.locator('#detail button[data-go=group]').waitFor();
+    assert.deepEqual(await page.locator('#parallel button').allTextContents(), ['↗ready']);
+    await page.getByRole('button', { name: 'Trace this path' }).click();
+    assert.equal(await page.locator('#graph [data-pick=group]').count(), 0);
+    assert.equal(await page.locator('#graph [data-pick=base]').count(), 1);
+    tasks[2].parent = 'draft';
+    await page.goto('about:blank');
+    await show();
+    await page.getByText(/Circular parent/).waitFor();
+  } finally { await f.close(); }
+});
