@@ -16,7 +16,7 @@ import { api } from "@/lib/api";
 import { appStorage } from "@/lib/projects";
 
 export type CodebaseProject = { root: string; name: string; usedAt: number; committedAt?: number; hasLedger?: boolean };
-type Listing = { projects: CodebaseProject[]; current: string | null };
+type Listing = { projects: CodebaseProject[]; current: string | null; status?: "refreshing" | "failed" };
 const REMEMBERED = "elpis-codebase-project-v1";
 
 const remembered = () => {
@@ -35,6 +35,7 @@ const remembered = () => {
  */
 export function useCodebaseProject(threadId: string | undefined, active: boolean, ledgerOnly = false) {
   const [listing, setListing] = useState<Listing | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [choice, setChoice] = useState<string | null>(null);
   useEffect(() => {
     if (!active) return;
@@ -47,13 +48,13 @@ export function useCodebaseProject(threadId: string | undefined, active: boolean
         if (live) setListing({ projects: Array.isArray(value?.projects) ? value.projects : [], current: value?.current ?? null });
       },
       () => {
-        if (live) setListing({ projects: [], current: null });
+        if (live) setListing(previous => ({ projects: !threadId && ledgerOnly ? previous?.projects ?? [] : [], current: null, status: "failed" }));
       },
     );
     return () => {
       live = false;
     };
-  }, [threadId, active, ledgerOnly]);
+  }, [threadId, active, ledgerOnly, attempt]);
   const projects = listing?.projects ?? [];
   const listed = (root: string | null | undefined) => (root && projects.some(project => project.root === root) ? root : null);
   // The newest commit, not the first by name (14 Nov: it opened on artface-demo).
@@ -78,7 +79,11 @@ export function useCodebaseProject(threadId: string | undefined, active: boolean
       // Not remembered on this device; the choice still holds while the page is open.
     }
   };
-  return { loading: !listing, projects, root, choose };
+  function refresh() {
+    setListing(previous => previous && { ...previous, status: "refreshing" });
+    setAttempt(value => value + 1);
+  }
+  return { loading: !listing || listing.status === "refreshing", failed: listing?.status === "failed", projects, root, choose, refresh };
 }
 
 export function CodebaseProjectPicker({

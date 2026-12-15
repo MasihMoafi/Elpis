@@ -58,6 +58,59 @@ for (const colorScheme of ['light']) test(`workflows start in their sandbox with
   } finally { await f.close(); }
 });
 
+test('Roadmap keeps folder checkpoints and reads delivery only for a discovered repository', async () => {
+  const projects = [{ id: 'work', name: 'work', cwd: '/work' }, { id: 'notes', name: 'notes', cwd: '/notes' }];
+  const demo = { root: '/work/demo', name: 'demo', usedAt: 0 };
+  let offline = false;
+  let listed = [demo, { root: '/workspace/other', name: 'other', usedAt: 1 }];
+  const f = await fixture({ cwd: '/work', storage: {
+    'elpis-workflows-view-v1': 'roadmap',
+    'elpis-projects-v1': JSON.stringify({ projects, selectedId: null }),
+  }, routes: {
+    '/api/workflows/history': () => ({ data: [] }),
+    '/api/codebase/projects': () => offline ? { __http: 503, error: 'Offline' } : { projects: listed, current: null },
+    '/api/codebase/ledger': () => ({ tasks: [] }),
+  } });
+  try {
+    const { page } = f;
+    const reads: (string | null)[] = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/codebase/ledger') reads.push(url.searchParams.get('root'));
+    });
+    await page.getByRole('button', { name: 'Workflows', exact: true }).click();
+    const picker = page.getByRole('combobox', { name: 'Project', exact: true });
+    const delivery = page.getByRole('region', { name: 'Project delivery' });
+    await picker.click();
+    await page.locator('[data-project-root="/work"]').click();
+    await page.getByRole('article', { name: 'Chat checkpoints' }).getByText('Fix the parser').waitFor();
+    const open = delivery.getByRole('button', { name: 'Open demo' });
+    await open.waitFor();
+    await captureReview(page, 'roadmap-parent-folder');
+    assert.deepEqual(reads, []);
+    await open.click();
+    await delivery.getByText(/Add tasks to/).waitFor();
+    assert.equal(await picker.getAttribute('title'), demo.root);
+    assert.deepEqual(reads, [demo.root]);
+    await picker.click();
+    await page.locator('[data-project-root="/notes"]').click();
+    await delivery.getByText(/known Git repository/).waitFor();
+    assert.equal(await open.count(), 0);
+    offline = true;
+    await delivery.getByRole('button', { name: 'Refresh repositories' }).click();
+    await delivery.getByRole('alert').waitFor();
+    await picker.click();
+    await page.locator('[data-project-root="/work/demo"]').waitFor();
+    await page.keyboard.press('Escape');
+    offline = false;
+    listed = [...listed, { root: '/notes', name: 'notes', usedAt: 2 }];
+    await delivery.getByRole('button', { name: 'Refresh repositories' }).click();
+    await delivery.getByText(/Add tasks to/).waitFor();
+    assert.deepEqual(reads, [demo.root, '/notes']);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('switching directly between Roadmap and Board keeps the project and never plans with the previous folders', async () => {
   const projects = [
     { id: 'one', name: 'Desktop', cwd: '/tmp/desktop' },

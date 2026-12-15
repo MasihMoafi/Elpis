@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useMemo } from "react";
-import { CheckCircle2, Circle, CircleAlert, CircleDot } from "lucide-react";
+import { CheckCircle2, Circle, CircleAlert, CircleDot, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { Tooltip } from "@/components/ui/tooltip";
 import { LedgerFlow } from "@/components/ledger-flow";
-import { CodebaseProjectPicker, type CodebaseProject } from "@/components/codebase-project-picker";
+import { CodebaseProjectPicker, type useCodebaseProject } from "@/components/codebase-project-picker";
 import { RoadmapConnections, useExchanges } from "@/components/roadmap-connections";
 import type { RecordedWorkflow } from "@/components/workflow-chat";
 import type { WorkflowCatalog } from "@/lib/workflow-identity";
@@ -24,7 +25,7 @@ type Props = {
   projects: Project[];
   membership: Record<string, string>;
   project: string;
-  repositories: CodebaseProject[];
+  discovery: Pick<ReturnType<typeof useCodebaseProject>, "projects" | "loading" | "failed" | "refresh">;
   choose: (root: string) => void;
   open: (id: string) => void;
   prepare: (tasks: LedgerFlowTask[]) => void;
@@ -32,7 +33,7 @@ type Props = {
 };
 const folderName = (root: string) => root.split("/").filter(Boolean).at(-1) || root;
 
-export function WorkflowRoadmap({ catalog, threads, projects, membership, project, repositories, choose, open, prepare, board, plans, pending }: Props) {
+export function WorkflowRoadmap({ catalog, threads, projects, membership, project, discovery, choose, open, prepare, board, plans, pending }: Props) {
   const { messages, earlier, error } = useExchanges();
   const { runs, identities, refresh } = catalog;
   useEffect(() => {
@@ -55,12 +56,16 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
   };
   const rootFor = (id: string) => projects.find(p => p.id === membership[id])?.cwd || byId.get(id)?.cwd;
   const rootOf = (run: RecordedWorkflow) => run.projectCwd || rootFor(run.rootThreadId);
+  const repositories = discovery.projects;
   const folders = new Map(projects.map(p => [p.cwd, p.name]));
   for (const repo of repositories) if (!folders.has(repo.root)) folders.set(repo.root, repo.name);
   for (const root of [project, ...runs.map(rootOf), ...threads.map(t => t.cwd)]) {
     if (root && !folders.has(root)) folders.set(root, folderName(root));
   }
   const inProject = (root?: string) => !project || root === project || root?.startsWith(project + "/");
+  const isRepository = repositories.some(repo => repo.root === project);
+  const nearby = repositories.filter(repo => inProject(repo.root) || project.startsWith(repo.root + "/"));
+  const suggestion = nearby.length === 1 ? nearby[0] : undefined;
   const selected = runs.filter(run => inProject(rootOf(run)));
   const members = new Set(selected.flatMap(run => [run.rootThreadId, ...(run.tasks ?? []).flatMap(t => t.threads ?? []),
     ...(run.tasks ?? []).map(owner)]));
@@ -118,7 +123,26 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
           projects={[{ root: "", name: "All projects", usedAt: 0 }, ...Array.from(folders, ([root, label]) => ({ root, name: label, usedAt: 0 }))]} />
         <Button size="sm" variant="outline" onClick={() => board()}>Plan on Board</Button>
       </header>
-      <LedgerFlow key={project} root={project} runs={runs} prepare={prepare} receipts={receipts} />
+      {!project || isRepository ?
+        <LedgerFlow key={project} root={project} runs={runs} prepare={prepare} receipts={receipts} /> :
+        <section className="ledger-flow" aria-label="Project delivery">
+          <div className="flex items-center gap-2">
+            <h2>Project delivery</h2>
+            <Tooltip content="Refresh repositories">
+              <Button variant="ghost" size="icon-sm" aria-label="Refresh repositories"
+                disabled={discovery.loading} onClick={discovery.refresh}><RefreshCw aria-hidden /></Button>
+            </Tooltip>
+          </div>
+          {discovery.loading ? <p role="status">Finding Git repositories…</p> :
+            discovery.failed ? <p role="alert">Couldn’t load Git repositories. Refresh to try again.</p> :
+            <div className="flex flex-wrap items-center gap-2">
+              <p>{suggestion ? "Open the Git repository to see its delivery plan." :
+                nearby.length ? "Choose a Git repository from the project menu to see its delivery plan." :
+                "This folder isn’t a known Git repository root. Choose a repository or start a chat in one and refresh."}</p>
+              {suggestion && <Button variant="outline" size="sm" className="max-w-full" title={suggestion.root}
+                onClick={() => choose(suggestion.root)}>Open <bdi className="truncate">{suggestion.name}</bdi></Button>}
+            </div>}
+        </section>}
       {catalog.error && <p role="alert">{catalog.error}</p>}
       <div className="roadmap-status">
         {!!chats.length && <span><strong>{chats.length}</strong> chat checkpoints</span>}

@@ -116,7 +116,7 @@ export function WorkflowPages({
           {workflowTab === "roadmap" && workflowCatalog && (
             <WorkflowRoadmap catalog={workflowCatalog} threads={threads} projects={projects} plans={runtime.plans}
               pending={new Set(runtime.approvals.map(a => a.params.threadId).filter((id): id is string => typeof id === "string"))}
-              membership={projectState.projectChats} project={roadmapRoot} repositories={ledger.projects}
+              membership={projectState.projectChats} project={roadmapRoot} discovery={ledger}
               choose={chooseRoadmapProject} open={id => { show("chat"); openById(id); }}
               prepare={tasks => {
                 if (!roadmapRoot || !tasks.length) return;
