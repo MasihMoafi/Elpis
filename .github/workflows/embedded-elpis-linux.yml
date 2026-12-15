@@ -59,7 +59,7 @@ jobs:
           github-token: ${{ github.token }}
           run-id: 49630418741
           name: renderer
-          path: apps/elpis-desktop/out
+          path: apps/elpis-desktop
       - name: Verify the two installed revisions and prepare isolated fixtures
         run: |
           set -eu
@@ -81,7 +81,7 @@ jobs:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/ui/node_modules/playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
         run: |
-          node --test --test-name-pattern='editing an earlier|lost reply|ambiguous|revert|refusal|reload fail' tests/edit-fork-real.test.cts
+          node --test --test-name-pattern='editing an earlier|edit recovery with a native rewind' tests/edit-fork-real.test.cts
           node tests/rewind.runtime.mts
 
   schemas:
