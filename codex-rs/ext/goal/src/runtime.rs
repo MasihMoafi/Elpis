@@ -288,6 +288,11 @@ impl GoalRuntimeHandle {
         else {
             return Ok(());
         };
+        let interrupted_turn_id = matches!(
+            &reason,
+            ActiveGoalStopReason::TurnError | ActiveGoalStopReason::UsageLimit
+        )
+        .then_some(turn_id);
         let (event_name, status) = match reason {
             ActiveGoalStopReason::TurnError => {
                 ("turn-error", codex_state::ThreadGoalStatus::Blocked)
@@ -356,6 +361,7 @@ impl GoalRuntimeHandle {
                 &turn_goal.goal_id,
                 &turn_goal.objective,
                 status,
+                interrupted_turn_id,
             )
             .await
             .map_err(|err| err.to_string())?
@@ -433,11 +439,11 @@ impl GoalRuntimeHandle {
             return Ok(());
         };
 
-        let Some(goal) = self
+        let Some((goal, interrupted_turn_id)) = self
             .inner
             .state_dbs
             .thread_goals()
-            .get_thread_goal(self.thread_id())
+            .get_thread_goal_with_recovery(self.thread_id())
             .await
             .map_err(|err| err.to_string())?
         else {
@@ -456,6 +462,7 @@ impl GoalRuntimeHandle {
         let item = continuation_steering_item(
             &protocol_goal_from_state(goal),
             thread.config().await.update_plan_enabled,
+            interrupted_turn_id.as_deref(),
         );
 
         match thread

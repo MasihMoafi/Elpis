@@ -42,9 +42,21 @@ impl GoalStore {
         &self,
         thread_id: ThreadId,
     ) -> anyhow::Result<Option<crate::ThreadGoal>> {
+        Ok(self
+            .get_thread_goal_with_recovery(thread_id)
+            .await?
+            .map(|(goal, _)| goal))
+    }
+
+    /// Read the goal and its last interrupted turn from the same snapshot.
+    pub async fn get_thread_goal_with_recovery(
+        &self,
+        thread_id: ThreadId,
+    ) -> anyhow::Result<Option<(crate::ThreadGoal, Option<String>)>> {
         let row = sqlx::query(
             r#"
 SELECT
+    interrupted_turn_id,
     thread_id,
     goal_id,
     objective,
@@ -62,7 +74,12 @@ WHERE thread_id = ?
         .fetch_optional(self.pool.as_ref())
         .await?;
 
-        row.map(|row| thread_goal_from_row(&row)).transpose()
+        row.map(|row| {
+            let goal = thread_goal_from_row(&row)?;
+            let interrupted_turn_id = row.try_get("interrupted_turn_id")?;
+            Ok((goal, interrupted_turn_id))
+        })
+        .transpose()
     }
 
     pub async fn replace_thread_goal_snapshot(
@@ -84,6 +101,7 @@ INSERT INTO thread_goals (
     updated_at_ms
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(thread_id) DO UPDATE SET
+    interrupted_turn_id = NULL,
     goal_id = excluded.goal_id,
     objective = excluded.objective,
     status = excluded.status,
@@ -177,6 +195,7 @@ INSERT INTO thread_goals (
     updated_at_ms
 ) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)
 ON CONFLICT(thread_id) DO UPDATE SET
+    interrupted_turn_id = NULL,
     goal_id = excluded.goal_id,
     objective = excluded.objective,
     status = excluded.status,
@@ -234,6 +253,7 @@ INSERT INTO thread_goals (
     updated_at_ms
 ) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)
 ON CONFLICT(thread_id) DO UPDATE SET
+    interrupted_turn_id = NULL,
     goal_id = excluded.goal_id,
     objective = excluded.objective,
     status = excluded.status,
@@ -424,11 +444,13 @@ WHERE thread_id = ?
         expected_goal_id: &str,
         expected_objective: &str,
         status: crate::ThreadGoalStatus,
+        interrupted_turn_id: Option<&str>,
     ) -> anyhow::Result<Option<crate::ThreadGoal>> {
         let row = sqlx::query(
             r#"
 UPDATE thread_goals
 SET
+    interrupted_turn_id = COALESCE(?, interrupted_turn_id),
     status = CASE
         WHEN status = 'budget_limited' AND ? IN ('paused', 'blocked') THEN status
         ELSE ?
@@ -450,6 +472,7 @@ RETURNING
     updated_at_ms
             "#,
         )
+        .bind(interrupted_turn_id)
         .bind(status.as_str())
         .bind(status.as_str())
         .bind(datetime_to_epoch_millis(Utc::now()))

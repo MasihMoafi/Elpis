@@ -281,6 +281,7 @@ impl GoalToolExecutor {
                 &turn_goal.goal_id,
                 &turn_goal.objective,
                 state_status_from_protocol(args.status),
+                /*interrupted_turn_id*/ None,
             )
             .await
             .map_err(|err| {

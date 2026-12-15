@@ -137,7 +137,9 @@ jobs:
       - name: Check ownership, accounting and recovery for goals
         if: inputs.verification == 'goals'
         working-directory: codex-rs
-        run: cargo test --profile dev-small --locked -p codex-goal-extension --test accounting --test goal_extension_backend
+        run: |
+          cargo test --profile dev-small --locked -p codex-goal-extension --test accounting --test goal_extension_backend --test steering
+          cargo test --profile dev-small --locked -p codex-rollout --lib -- resumed_paginated_rollout_preserves_unnumbered_settings_in_order
       - name: Check compaction history and the next request
         if: inputs.verification == 'compaction'
         working-directory: codex-rs

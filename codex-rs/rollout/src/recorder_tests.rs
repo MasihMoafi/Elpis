@@ -1100,6 +1100,70 @@ async fn resumed_paginated_rollout_continues_after_ordinal_gap() -> std::io::Res
 }
 
 #[tokio::test]
+async fn resumed_paginated_rollout_preserves_unnumbered_settings_in_order() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    let config = test_config(home.path());
+    let rollout_path = home.path().join("rollout.jsonl");
+    let thread_id = ThreadId::new();
+    write_paginated_rollout(&rollout_path, thread_id, &[4])?;
+    let mut file = fs::OpenOptions::new().append(true).open(&rollout_path)?;
+    for model in ["first", "second", "third"] {
+        let record = serde_json::json!({
+            "timestamp": "2026-07-09T00:00:02Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "thread_settings_applied",
+                "thread_id": thread_id,
+                "thread_settings": {
+                    "model": model,
+                    "model_provider_id": "test-provider",
+                    "approval_policy": "never",
+                    "approvals_reviewer": "user",
+                    "permission_profile": {"type": "disabled"},
+                    "cwd": home.path(),
+                    "collaboration_mode": {"mode": "default", "settings": {"model": model}}
+                }
+            }
+        });
+        writeln!(file, "{record}")?;
+    }
+    drop(file);
+    let original = fs::read(&rollout_path)?;
+    let before = read_rollout_lines(&rollout_path)?;
+    let settings = &before[4].item;
+    assert!(matches!(
+        settings,
+        RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(_))
+    ));
+
+    let recorder =
+        RolloutRecorder::new(&config, RolloutRecorderParams::resume(rollout_path.clone())).await?;
+    recorder
+        .record_canonical_items(&[agent_message_item("after-resume")])
+        .await?;
+    recorder.flush().await?;
+    recorder.shutdown().await?;
+    append_rollout_item_to_path(&rollout_path, settings).await?;
+
+    assert!(fs::read(&rollout_path)?.starts_with(&original));
+    let lines = read_rollout_lines(&rollout_path)?;
+    assert_eq!(
+        lines.iter().map(|line| line.ordinal).collect::<Vec<_>>(),
+        vec![Some(0), Some(4), None, None, None, Some(5), Some(6)]
+    );
+    assert!(matches!(
+        &lines[5].item,
+        RolloutItem::EventMsg(EventMsg::AgentMessage(message)) if message.message == "after-resume"
+    ));
+    assert!(matches!(
+        &lines[6].item,
+        RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event))
+            if event.thread_settings.model == "third"
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn resumed_paginated_rollout_continues_after_decimal_token_count() -> std::io::Result<()> {
     let home = TempDir::new().expect("temp dir");
     let config = test_config(home.path());
