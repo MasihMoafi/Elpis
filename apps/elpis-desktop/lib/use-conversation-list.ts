@@ -48,10 +48,28 @@ export function useConversationList(
     threadsRef.current = threads;
   }, [threads]);
   const statusRevisions = useRef<Record<string, number>>({});
+  // A list snapshot must not undo a live update received while the request was in flight.
+  const captureStatuses = useCallback(() => {
+    const atRequest = { ...statusRevisions.current };
+    return (listed: Thread, current: Thread | undefined) =>
+      statusRevisions.current[listed.id] !== atRequest[listed.id] ? (current?.status ?? listed.status) : listed.status;
+  }, []);
   const patchThread = useCallback(
-    (id: string, patch: Partial<Thread>) => {
+    (id: string, patch: Partial<Thread>, spawn?: Thread) => {
       if (patch.status) statusRevisions.current[id] = (statusRevisions.current[id] ?? 0) + 1;
-      setThreads(prev => prev.map(thread => (thread.id === id ? { ...thread, ...patch } : thread)));
+      setThreads(prev => {
+        // A parent can announce a spawn before the child is listed. Keep the real row once it arrives.
+        if (spawn && !prev.some(thread => thread.id === id))
+          return hidden.current.has(id) ? prev : [{ ...spawn, ...patch }, ...prev];
+        return prev.map(thread => {
+          if (thread.id !== id) return thread;
+          const updated = { ...spawn, ...thread, ...patch };
+          if (spawn && !updated.parentThreadId) updated.parentThreadId = spawn.parentThreadId ?? null;
+          if (spawn && thread.status?.type === "active" && patch.status?.type === "active")
+            updated.status = thread.status;
+          return updated;
+        });
+      });
       if (selectedRef.current?.id === id) select({ ...selectedRef.current, ...patch });
     },
     [select],
@@ -71,7 +89,7 @@ export function useConversationList(
   );
   const refreshThreads = useCallback(async () => {
     const routesAtRequest = { ...settingsOf.current };
-    const statusesAtRequest = { ...statusRevisions.current };
+    const status = captureStatuses();
     const result = await loadConversationPage(api);
     result.data = result.data.filter(thread => !hidden.current.has(thread.id));
     // Preserve an event or local acknowledgment that arrived after this list request began.
@@ -79,8 +97,6 @@ export function useConversationList(
       if (thread.model && settingsOf.current[thread.id] === routesAtRequest[thread.id])
         remember({ ...settingsOf.current[thread.id], ...thread });
     // Listed rows omit forkedFromId (native stored rows); keep what thread/read or a fork already reported.
-    const status = (t: Thread, current: Thread | undefined) =>
-      statusRevisions.current[t.id] !== statusesAtRequest[t.id] ? (current?.status ?? t.status) : t.status;
     const known = (t: Thread, prev: Thread[]) => ({
       ...t,
       status: status(
@@ -108,7 +124,7 @@ export function useConversationList(
         ...settingsOf.current[updated.id],
         forkedFromId: updated.forkedFromId ?? selectedRef.current?.forkedFromId ?? null,
       });
-  }, [select]);
+  }, [select, captureStatuses]);
 
   const loadMoreConversations = useCallback(async () => {
     if (!nextCursor || rootPaging.current) return;
@@ -134,6 +150,7 @@ export function useConversationList(
     remember,
     threadsRef,
     statusRevisions,
+    captureStatuses,
     patchThread,
     hidden,
     upsertThread,

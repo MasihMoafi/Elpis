@@ -54,7 +54,7 @@ export function NotificationSettings() {
       <SettingsGroup title="Desktop notifications">
         <SettingRow
           title="Zen mode"
-          description="Matilda collects routine replies without alerts. Questions, approvals and errors keep their alerts. Open her pin to review chats."
+          description="Hide routine updates in Matilda’s bar and silence their alerts. Questions, approvals and errors stay visible."
         >
           <Switch aria-label="Zen mode" checked={preferences.zenMode} onCheckedChange={zenMode => save({ zenMode })} />
         </SettingRow>

@@ -403,6 +403,7 @@
     "tests/settings-pages.test.cts",
     "tests/settings-flexibility.test.cts",
     "tests/shared-reorder.test.cts",
+    "tests/settings-coherence.test.cts",
     "tests/settings-rows.test.cts",
     "tests/side-panel-fit.test.cts",
     "tests/sidebar-attention.test.cts",

@@ -1,7 +1,8 @@
 "use client";
 
 import type { HTMLAttributes, ReactElement, ReactNode } from "react";
-import { ChevronRight, Folders, Globe, Heart, History, Pin, Workflow } from "lucide-react";
+import { ChevronRight, Folders, Globe, History, Pin, Workflow } from "lucide-react";
+import { LoveSpotIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 
 /** The class names each kind adds beside the shared `sidebar-group*` ones (a project's are the ones it always had). */
@@ -96,7 +97,7 @@ const sectionHeadings = {
   pinned: ["Pinned", Pin],
   projects: ["Projects", Folders],
   browser: ["Browser", Globe],
-  love: ["Love Spot", Heart],
+  love: ["Love Spot", LoveSpotIcon],
   workflows: ["Workflows", Workflow],
   recents: ["Recents", History],
 } as const;

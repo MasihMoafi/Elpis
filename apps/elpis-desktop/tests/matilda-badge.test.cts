@@ -201,21 +201,32 @@ test('Matilda shows a queued local notice on first opening, then keeps it in his
   assert.equal(f.turns.length, 1);
 });
 
-test('Zen collects decisions at the pin, follows resolution and survives reopening', async (t: import('node:test').TestContext) => {
+test('Zen hides routine replies, keeps decisions and conversation, and survives reopening', async (t: import('node:test').TestContext) => {
   const f = await loveSpotFixture({ colorScheme: 'dark' });
   t.after(() => f.close());
   const page = f.page;
   const waiting = { id: 'zen-review', name: 'Proof review', status: { type: 'active', activeFlags: ['waitingOnUserInput'] } };
-  f.chats.push(waiting);
+  const routine = { id: 'zen-reply', name: 'Weekly summary', status: { type: 'idle' } };
+  f.chats.push(waiting, routine);
+  await page.evaluate((id: string) => localStorage.setItem('elpis-chat-attention-v1', JSON.stringify({ unread: [id], plans: {} })), routine.id);
   await page.reload();
   await page.getByRole('button', { name: 'Pin Matilda', exact: true }).click();
   const face = page.getByRole('region', { name: 'Pinned Matilda' });
   await face.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
   const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
   const toggle = mini.getByRole('switch', { name: 'Zen mode' });
-  await toggle.click();
   const inbox = mini.getByRole('region', { name: 'Zen inbox' });
+  const replies = inbox.getByRole('button', { name: '1 chat with new replies' });
+  const composer = mini.getByRole('textbox', { name: 'Message Matilda' });
+  await replies.click();
+  await inbox.getByText('Weekly summary').waitFor();
   await inbox.getByText('Proof review').waitFor();
+  await composer.fill('Keep this draft.');
+  await toggle.click();
+  await replies.waitFor({ state: 'hidden' });
+  assert.equal(await inbox.getByText('Weekly summary').count(), 0);
+  assert.equal(await composer.inputValue(), 'Keep this draft.');
+  await composer.fill('');
   const checkLayout = async (state: string) => {
     const layout = await mini.evaluate((dialog: HTMLElement) => {
       const rect = (selector: string) => {
@@ -257,9 +268,18 @@ test('Zen collects decisions at the pin, follows resolution and survives reopeni
   await face.getByRole('button', { name: 'Chat with Matilda' }).click();
   await inbox.getByText('Proof review').waitFor();
   f.emitter.emit('event', { type: 'message', data: { method: 'thread/status/changed', params: { threadId: waiting.id, status: { type: 'idle' } } } });
-  await inbox.getByText('Nothing needs your attention').waitFor();
-  await checkLayout('quiet');
-  await toggle.click();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.equal(await replies.count(), 0);
   await inbox.waitFor({ state: 'hidden' });
+  await composer.fill('Can we still chat?');
+  await mini.getByRole('button', { name: 'Send to Matilda' }).click();
+  const answer = mini.getByRole('log', { name: 'Matilda conversation' }).getByText('I am here with you.', { exact: true });
+  await answer.waitFor();
+  if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, 'matilda-zen-quiet.png') });
+  await toggle.click();
+  await replies.click();
+  await inbox.getByText('Weekly summary').waitFor();
+  assert.equal(await inbox.getByText('Proof review').count(), 0);
+  await answer.waitFor();
   assert.deepEqual(f.errors, []);
 });

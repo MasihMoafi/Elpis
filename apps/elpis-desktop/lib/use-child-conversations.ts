@@ -19,7 +19,7 @@ export function useChildConversations({
   setError,
   setAgentsPanelState,
 }: Inputs) {
-  const { threadsRef, hidden } = conversations;
+  const { threadsRef, hidden, captureStatuses } = conversations;
   const [loadingChildren, setLoadingChildren] = useState<Record<string, boolean>>({});
   const childPaging = useRef(new Set<string>()),
     loadedChildPages = useRef(new Set<string>());
@@ -40,11 +40,16 @@ export function useChildConversations({
       childPaging.current.add(id);
       setLoadingChildren(prev => ({ ...prev, [id]: true }));
       try {
+        const status = captureStatuses();
         const result = await api<{ data: Thread[]; nextCursor: string | null }>(
           `/threads?ancestorThreadId=${encodeURIComponent(id)}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
         );
         if (!Array.isArray(result.data)) throw unreadable("conversations");
-        setThreads(prev => mergeListedThreads(prev, result.data, hidden.current));
+        setThreads(prev => {
+          const current = new Map(prev.map(thread => [thread.id, thread]));
+          const children = result.data.map(thread => ({ ...thread, status: status(thread, current.get(thread.id)) }));
+          return mergeListedThreads(prev, children, hidden.current);
+        });
         if (cursor) loadedChildPages.current.add(id);
         if (cursor || !loadedChildPages.current.has(id))
           setChildCursors(prev => ({ ...prev, [id]: result.nextCursor }));
@@ -59,7 +64,7 @@ export function useChildConversations({
         setLoadingChildren(prev => ({ ...prev, [id]: false }));
       }
     },
-    [holdAgentPanel],
+    [holdAgentPanel, captureStatuses],
   );
   return { loadingChildren, checkedChildren, childCursors, expanded, setExpanded, holdAgentPanel, loadChildren };
 }

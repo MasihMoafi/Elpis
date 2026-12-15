@@ -57,7 +57,7 @@ html { font-size:var(--interface-size, 16px); }
  * 14; Tailwind's text-xs/sm/base read them too), one icon size per row, 28px composer controls, a 52px header, and pages
  * in Settings' rhythm (48px top, 20px under the header, 24px between sections, one 860px column). */
 :root { --text-xs:0.75rem; --text-sm:0.8125rem; --text-base:0.875rem; --text-heading:1.125rem; --text-title:1.75rem; --icon-size:16px; --control-h:28px; --scrollbar-size:8px; --row-h:34px; --header-h:52px; --heading-row-gap:15px;
-  --disclosure-size:14px; --disclosure-gap:4px; --disclosure-inset:8px;
+  --disclosure-size:14px; --disclosure-gap:2px; --icon-label-gap:10px; --disclosure-inset:8px;
   --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:20px; --page-section-gap:24px;
   --reply-line-height:1.45; --reply-paragraph-gap:.725em;
   --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
@@ -178,7 +178,7 @@ button:disabled { cursor:not-allowed; }
 .nav-list { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; min-height:0; overflow:hidden auto; }
 .nav-list button { min-width:0; overflow:hidden; }
 /* Navigation rows: the sidebar's and Settings' (which takes the sidebar's place) are one item. */
-.nav-list button, .settings-nav button[role="tab"], .back-link { justify-content:flex-start; width:100%; gap:8px; height:var(--row-h); padding:0 var(--sidebar-inset, 8px); border:0; background:none; color:var(--foreground); font-size:var(--text-sm); font-weight:450; text-align:left; }
+.nav-list button, .settings-nav button[role="tab"], .back-link { justify-content:flex-start; width:100%; gap:var(--icon-label-gap); height:var(--row-h); padding:0 var(--sidebar-inset, 8px); border:0; background:none; color:var(--foreground); font-size:var(--text-sm); font-weight:450; text-align:left; }
 .nav-list button:hover, .settings-nav button[role="tab"]:hover, .back-link:hover { background:var(--hover); }
 /* These rows fill a scrolling column, which clips an outline drawn outside them: the focus ring is drawn inside (web-dev: one source). */
 .nav-list button:focus-visible, .settings-nav button[role="tab"]:focus-visible, .back-link:focus-visible { outline-offset:-2px; }
@@ -220,7 +220,7 @@ button:disabled { cursor:not-allowed; }
 .thread-list .thread-row { height:var(--row-h); }
 .thread-list .thread-more { min-height:var(--row-h); }
 .thread-list .project-group, .thread-list .sidebar-group { margin-bottom:0; }
-.thread-link { min-width:0; flex:1; text-align:left; background:none; border:0; padding:7px 4px; padding-inline-start:calc(var(--disclosure-gap) - var(--thread-gap)); border-radius:7px; display:block; color:inherit; font-size:var(--text-sm); line-height:20px; }
+.thread-link { min-width:0; flex:1; text-align:left; background:none; border:0; padding:7px 4px; padding-inline-start:calc(var(--icon-label-gap) - var(--thread-gap)); border-radius:7px; display:block; color:inherit; font-size:var(--text-sm); line-height:20px; }
 .thread-link span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; }
 /* In the sidebar tree the agent mark follows the name, so names step by the same indent as their status dots. */
 /* The badge sits in one right-hand column, whatever the title's width; the name truncates before it. */
@@ -333,8 +333,7 @@ button:disabled { cursor:not-allowed; }
 .empty-state .empty-mark { width:147px; height:72px; margin-bottom:12px; }
 .empty-state p { margin:0; color:var(--muted-foreground); max-width:440px; font-size:var(--text-base); }
 .message { margin-bottom:22px; min-width:0; overflow-wrap:anywhere; }
-/* Keep the bevel clear of the text while letting short replies hug a single line. */
-.message.user { background:var(--card); border:1px solid var(--hairline); padding:4px 11px; margin-left:auto; width:fit-content; max-width:70%; white-space:pre-wrap; }
+.message.user { background:var(--card); border:1px solid var(--hairline); margin-left:auto; width:fit-content; max-width:70%; white-space:pre-wrap; }
 .message.agent .speaker { font-size:var(--text-xs); font-weight:600; color:var(--muted-foreground); margin-bottom:6px; }
 .markdown p { margin:0 0 1em; } .markdown > :last-child { margin-bottom:0; } .markdown pre { background:var(--recessed); border:1px solid var(--hairline); padding:12px 14px; overflow:auto; line-height:1.55; } .markdown code { font-size:var(--code-size, 13px); font-family:var(--mono); } .markdown :not(pre) > code { color:inherit; background:color-mix(in oklab, var(--foreground) 6%, var(--background)); padding:1px 6px; border-radius:var(--corner-radius-sm, var(--cut-sm) 0); corner-shape:var(--corner-shape, bevel); font-size:var(--text-sm); } .markdown ul,.markdown ol { padding-inline-start:22px; margin:8px 0 12px; } .markdown li { margin:3px 0; } .markdown ul { list-style:disc; } .markdown ol { list-style:decimal; } .markdown a { color:inherit; text-decoration:underline dotted 1px; text-underline-offset:2px; text-decoration-color:var(--thread-tertiary); } .markdown a:hover { color:var(--accent-text); } .markdown-table { max-width:100%; overflow:auto; margin:0 0 14px; } .markdown table { border-collapse:collapse; font-size:var(--text-sm); width:max-content; } .markdown td,.markdown th { border:1px solid var(--border); padding:6px 10px; min-width:6rem; overflow-wrap:normal; word-break:normal; } .markdown h1,.markdown h2,.markdown h3,.markdown h4,.markdown h5,.markdown h6 { font-weight:600; margin:18px 0 8px; letter-spacing:-.01em; } .markdown h1 { font-size:var(--text-base); } .markdown h2 { font-size:var(--text-base); } .markdown h3 { font-size:var(--text-base); }
 .markdown { min-width:0; overflow-wrap:anywhere; }
@@ -342,7 +341,7 @@ button:disabled { cursor:not-allowed; }
 .markdown .katex-display { max-width:100%; overflow-x:auto; overflow-y:hidden; padding-block:2px; }
 /* The margin matches the transcript's scrollbar gutter, so messages and composer share one column. */
 .composer-wrap { position:relative; padding:6px 32px 16px; margin-right:var(--scrollbar-size); }
-.composer { max-width:var(--transcript-width, 740px); margin:auto; border:1px solid var(--border); background:var(--composer); padding:11px 8px 8px 13px; box-shadow:var(--elevation-composer); }
+.composer { max-width:var(--transcript-width, 740px); margin:auto; border:1px solid var(--border); background:var(--composer); box-shadow:var(--elevation-composer); }
 /* Stop stays plain in both themes; keyboard focus uses an outline instead of a shadow ring. */
 .stop-button { background:transparent; box-shadow:none; }
 .stop-button:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
@@ -350,7 +349,7 @@ button:disabled { cursor:not-allowed; }
 .dictation-buttons { display:flex; flex-shrink:0; align-items:center; }
 .dictation-status { font-size:var(--text-small); color:var(--muted-foreground); overflow-wrap:anywhere; line-height:1.4; }
 .dictation-error { color:var(--destructive); }
-.composer textarea { field-sizing:content; height:66px; border:0; box-shadow:none; background:transparent; min-height:66px; line-height:22px; max-height:240px; resize:none; font-size:var(--text-base); padding:0; }
+.composer textarea { field-sizing:content; height:66px; border:0; box-shadow:none; background:transparent; min-height:66px; max-height:240px; resize:none; padding:0; }
 .composer textarea:placeholder-shown { block-size:66px!important; min-block-size:66px!important; }
 .dark .composer textarea { background:transparent; }
 .composer textarea:focus-visible { outline:none; box-shadow:none; }

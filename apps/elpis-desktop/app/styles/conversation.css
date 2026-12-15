@@ -276,7 +276,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .activity-group-body { margin:6px 0 4px 10px; padding-left:12px; border-left:1px solid var(--border); }
 .live-label { color:var(--foreground); }
 .live-timer { flex-shrink:0; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
-.elpis-working-mark { width:18px; height:18px; flex-shrink:0; vertical-align:middle; color:var(--primary-action, var(--primary)); }
+.elpis-working-mark { width:var(--icon-size); height:var(--icon-size); flex-shrink:0; vertical-align:middle; color:var(--primary-action, var(--primary)); }
 .elpis-working-rotor > path, .elpis-working-rotor > circle, .elpis-working-rotor > rect { fill:none; stroke:currentColor; stroke-width:4; stroke-linejoin:round; }
 .elpis-working-rotor { transform-origin:32px 32px; animation:spin 4s linear infinite; }
 .elpis-working-dot { fill:currentColor; animation:elpis-blink 2s ease-in-out infinite; }
@@ -323,7 +323,12 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .worked-for > summary:hover { color:var(--foreground); }
 .worked-for-body { padding:6px 0 0; }
 
-.composer { background:var(--composer); }
+/* Keep the draft and sent text equally inset while the toolbar stays close to the edge. */
+.composer, .message.user { --prompt-block:11px; --prompt-inline:13px; }
+.message.user { padding:var(--prompt-block) var(--prompt-inline); }
+.composer { --toolbar-inset:8px; padding:var(--prompt-block) var(--toolbar-inset) var(--toolbar-inset) var(--prompt-inline); }
+.composer textarea { padding-right:calc(var(--prompt-inline) - var(--toolbar-inset)); }
+.composer textarea, .message.user > .message-body { font-size:var(--transcript-size, 14px); line-height:22px; }
 .empty-state h2 { font-family:var(--ui-font); font-weight:300; letter-spacing:.01em; }
 .dark .empty-state .empty-mark { filter:drop-shadow(0 0 18px color-mix(in srgb, var(--primary) 35%, transparent)); }
 .composer-controls { margin-top:6px; }

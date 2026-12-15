@@ -1,6 +1,6 @@
 /* Activity is separate from the manually chosen conversation colour. */
 .thread-dot { flex-shrink:0; box-sizing:border-box; width:9px; height:9px; margin:0 2px 0 26px; border:1.5px solid var(--subtle-foreground); border-radius:50%; background:transparent; }
-.thread-dot[data-state="working"] { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; border:0; background:transparent; border-radius:0; }
+.thread-dot[data-state="working"] { display:inline-flex; align-items:center; justify-content:center; width:var(--icon-size); height:var(--icon-size); border:0; background:transparent; border-radius:0; }
 .thread-row:has(.thread-dot[data-state="working"]) .thread-title { font-weight:600; }
 .thread-dot[data-state="waiting"] { border-color:var(--warning); background:var(--warning); }
 .thread-dot[data-state="unread"] { border-color:var(--primary); background:var(--primary); padding:0; cursor:pointer; }
@@ -8,7 +8,7 @@
 .thread-subtitle { font-size:var(--text-xs); color:var(--warning); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .thread-dot[data-state="error"] { border-color:var(--destructive); background:var(--destructive); }
 .thread-dot.workflow-mark { display:inline-block; margin:0 3px; border-color:var(--workflow-colour); background:var(--workflow-colour); vertical-align:middle; }
-.conversation-state-slot, .conversation-activity-slot { display:flex; align-items:center; justify-content:center; flex-shrink:0; width:20px; height:24px; }
+.conversation-state-slot, .conversation-activity-slot { display:flex; align-items:center; justify-content:center; flex-shrink:0; width:var(--icon-size); height:24px; }
 /* Reserve the same column even when a chat has no children. */
 .conversation-state-slot { margin-inline-start:calc(var(--disclosure-inset) + var(--disclosure-size) + var(--disclosure-gap)); }
 :is(.conversation-state-slot, .conversation-activity-slot) .thread-dot { margin:0; }
@@ -50,8 +50,9 @@
 .sidebar-group-toggle[aria-expanded="true"] .sidebar-group-chevron, .section-toggle[aria-expanded="true"] .section-chevron { transform:rotate(90deg); }
 .section-toggle { display:flex; align-items:center; gap:var(--disclosure-gap); border:0; background:none; padding:0; cursor:pointer; text-align:left; font:inherit; letter-spacing:inherit; text-transform:inherit; color:inherit; }
 .thread-list .section-label { color:var(--primary); font-weight:500; }
-.section-count { color:var(--muted-foreground); font-weight:400; margin-left:4px; }
-.section-label-row > button:only-child { width:auto; padding-inline:8px; gap:6px; }
+.section-count { color:var(--muted-foreground); font-weight:400; }
+.section-toggle > svg + .section-count, .sidebar-group-toggle > svg:not(.sidebar-group-chevron) + .sidebar-group-name { margin-inline-start:calc(var(--icon-label-gap) - var(--disclosure-gap)); }
+.section-label-row > button:only-child { width:auto; }
 .sidebar-group-row.active .sidebar-group-toggle svg:not(.sidebar-group-chevron) { color:var(--primary); }
 .sidebar-group-items { padding-left:0; }
 .sidebar-group-empty { display:flex; align-items:center; height:var(--row-h); margin:0; padding-inline:26px 8px; font-size:var(--text-xs); color:var(--subtle-foreground); }

@@ -17,12 +17,19 @@ for (const colorScheme of ['light']) test(`reply hover shows only its recorded m
   '/api/threads/chat-a': () => ({ thread: { id: 'chat-a', name: 'Model labels', cwd: CWD, model: 'current-model', status: { type: 'idle' } }, nextCursor: null, data: [
     { turnId: 'fixture-tail', item: { id: 'fixture-tail-reply', type: 'agentMessage', text: 'All green.' } },
     { turnId: 'new', item: { id: 'reply-new', type: 'agentMessage', text: 'No model was recorded here.' } },
+    { turnId: 'blank', model: 'recorded-model', item: { id: 'reply-blank', type: 'agentMessage', text: '' } },
+    { turnId: 'blank', startedAtMs: 1000, completedAtMs: 3000, item: { id: 'work', type: 'agentMessage', text: 'Checking files.' } },
     { turnId: 'saved', model: 'gpt-6.1-sol', item: { id: 'reply-saved', type: 'agentMessage', text: 'This reply has its model.' } },
   ] }),
 } }, async f => {
   const { page } = f, saved = page.locator('.message.agent', { hasText: 'This reply has its model.' }), missing = page.locator('.message.agent', { hasText: 'No model was recorded here.' });
   await saved.hover();
   await saved.locator('.message-model').getByText('gpt-6.1-sol', { exact: true }).waitFor();
+  const more = { name: 'More message actions', exact: true };
+  await saved.getByRole('button', more).waitFor();
+  const blank = page.locator('.message.agent', { hasText: 'recorded-model' });
+  await blank.hover();
+  assert.equal(await blank.getByRole('button', more).count(), 0, 'a model label alone cannot open an empty menu');
   assert.equal(await missing.locator('.message-model').count(), 0, 'the current chat model is not guessed for an old reply');
   if (process.env.ELPIS_POLISH_SHOTS) {
     await fs.promises.mkdir(process.env.ELPIS_POLISH_SHOTS, { recursive: true });

@@ -1,4 +1,4 @@
-import type { Approval, Thread } from "./api";
+import type { Approval, Item, Thread } from "./api";
 import { agentParentId } from "./agent-runs.mts";
 
 /** What each state is called wherever a chat's state is shown. */
@@ -84,4 +84,39 @@ export function mergeListedThreads(
       if (router && router.id !== id && thread.motherAgent) thread.motherAgent = false;
       return parentThreadId ? { ...thread, parentThreadId } : thread;
     });
+}
+
+/** Parent notifications can be the only live events for a child the window has not opened. */
+export function agentUpdates(parent: string, item: Item) {
+  const updates: { id: string; status: NonNullable<Thread["status"]>; spawn?: Thread }[] = [];
+  const add = (id: unknown, type: string, spawned: boolean) => {
+    if (typeof id !== "string" || !id || id === parent) return;
+    const update = { id, status: { type } };
+    if (!spawned) {
+      updates.push(update);
+      return;
+    }
+    const spawn: Thread = {
+      id,
+      parentThreadId: parent,
+      source: { subAgent: { thread_spawn: { parent_thread_id: parent, agent_path: item.agentPath } } },
+      model: typeof item.model === "string" ? item.model : null,
+      reasoningEffort: typeof item.reasoningEffort === "string" ? item.reasoningEffort : null,
+    };
+    updates.push({ ...update, spawn });
+  };
+  if (item.type === "subAgentActivity") {
+    if (item.kind === "started") add(item.agentThreadId, "active", true);
+    // A message ("interacted") alone does not wake an idle agent.
+    if (item.kind === "completed" || item.kind === "interrupted") add(item.agentThreadId, "idle", false);
+  } else if (item.type === "collabAgentToolCall" && item.agentsStates && typeof item.agentsStates === "object") {
+    // The tool call can be completed while the agent it spawned is still running.
+    const spawned = item.tool === "spawnAgent" || item.tool === "spawn_agent";
+    for (const [id, state] of Object.entries(item.agentsStates)) {
+      if (state?.status === "running" || state?.status === "pendingInit") add(id, "active", spawned);
+      else if (state?.status === "errored") add(id, "systemError", false);
+      else if (["completed", "interrupted", "shutdown", "notFound"].includes(state?.status)) add(id, "idle", false);
+    }
+  }
+  return updates;
 }

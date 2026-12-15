@@ -177,6 +177,7 @@ export function MoreMenu({
   align?: "start" | "end";
   menuClassName?: string;
 }) {
+  if (!actions.length) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger

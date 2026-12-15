@@ -41,3 +41,37 @@ test('working-only Agents filter follows live status without closing the selecte
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Agents counts live spawns before they appear in history and retires each worker once', async () => {
+  const f = await fixture({ staticDir: process.env.ELPIS_RENDERER_OUT, width: 1440, height: 1000, threads: [parent],
+    routes: { '/api/threads': (_: unknown, url: URL) => ({ data: url.searchParams.has('ancestorThreadId') ? [] : [parent], nextCursor: null }) },
+  });
+  try {
+    await f.open(parent.id);
+    const panel = f.page.getByRole('complementary', { name: 'Agents in this chat' });
+    const count = (working: number, total: number) =>
+      panel.getByText(`${working} working · ${total} total`, { exact: true }).waitFor();
+    const item = (item: object) => f.emit('message', { method: 'item/completed', params: { threadId: parent.id, turnId: 'run', item } });
+    const activity = (agentThreadId: string, kind: string) => item({
+      type: 'subAgentActivity', id: `${kind}-${agentThreadId}`, kind, agentThreadId, agentPath: `/root/${agentThreadId}`,
+    });
+    f.emit('message', { method: 'thread/status/changed', params: { threadId: parent.id, status: { type: 'active' } } });
+    activity('review', 'started');
+    await count(1, 1);
+    activity('review', 'started');
+    item({ type: 'collabAgentToolCall', id: 'spawn', tool: 'spawnAgent', status: 'completed',
+      senderThreadId: parent.id, receiverThreadIds: ['verify'], agentsStates: { verify: { status: 'running' } } });
+    await count(2, 2);
+    assert.equal(await panel.locator('.team-row.working').count(), 2);
+    activity('review', 'completed');
+    activity('review', 'interacted');
+    await count(1, 2);
+    activity('verify', 'interrupted');
+    await count(0, 2);
+    await panel.getByText('No working agents', { exact: true }).waitFor();
+    f.emit('message', { method: 'turn/started', params: { threadId: 'review', turn: { id: 'again', status: 'inProgress', items: [] } } });
+    await count(1, 2);
+    await panel.locator('.team-row.working[data-thread-id="review"]').waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

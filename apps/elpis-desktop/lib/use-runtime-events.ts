@@ -12,6 +12,8 @@ import {
 } from "@/lib/api";
 import type { Op } from "./attention-state.cts";
 import { trackCompactions } from "@/lib/attention";
+import { agentParentId } from "@/lib/agent-runs.mts";
+import { agentUpdates } from "@/lib/agents";
 import { accountUpdates } from "@/lib/account-events";
 import { activeTab, type ChatTabs } from "@/lib/chat-tabs";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
@@ -413,7 +415,13 @@ export function useRuntimeEvents({
             patchThread(params.threadId, settings);
           }
           if (method === "thread/status/changed" && threadId) discovery.track(threadId);
-          if (method === "thread/started" && params.thread?.parentThreadId) upsertThread(params.thread);
+          if (method === "item/completed" && threadId && params.item)
+            for (const { id, status, spawn } of agentUpdates(threadId, params.item))
+              patchThread(id, { status }, spawn);
+          if (method === "thread/started" && params.thread) {
+            const parentThreadId = agentParentId(params.thread);
+            if (parentThreadId) upsertThread({ ...params.thread, parentThreadId });
+          }
           if (method === "thread/name/updated" || method === "thread/started")
             refreshThreads().catch(e => setError(String(e)));
           if (method === "thread/deleted" || (method === "thread/archived" && rewindSwitch.current !== params.threadId))
