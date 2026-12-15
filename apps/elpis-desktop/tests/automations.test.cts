@@ -101,6 +101,35 @@ test('delete is available from the row for active and paused automations, and ca
   } finally { await f.close(); }
 });
 
+test('a paused reminder stays visible on return and Resume shows its next run', async () => {
+  const f = await loveSpotFixture({ automations: true });
+  try {
+    const { page } = f;
+    const schedule = page.locator('.nav-list').getByRole('button', { name: 'Schedule', exact: true });
+    await schedule.click();
+    await page.getByRole('button', { name: 'New automation', exact: true }).click();
+    await page.getByLabel('Automation name', { exact: true }).fill('Quiet evening');
+    await require('./controls.cts').chooseOption(page.getByRole('combobox', { name: 'Run in' }), 'matilda');
+    await page.getByLabel('Reminder', { exact: true }).fill('Time to reflect.');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    const row = page.locator('.automation').filter({ hasText: 'Quiet evening' });
+    await row.getByRole('button', { name: 'Pause', exact: true }).click();
+    await row.getByText('Paused', { exact: true }).waitFor();
+    await page.reload();
+    await schedule.click();
+    await row.getByText('Paused', { exact: true }).waitFor();
+    await page.getByRole('radio', { name: 'Active', exact: true }).click();
+    await page.getByText('No active automations', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Show all automations' }).click();
+    await page.getByRole('radio', { name: 'Paused', exact: true }).click();
+    await row.locator('.automation-summary').click();
+    await row.getByRole('button', { name: 'Resume', exact: true }).click();
+    await row.locator('.automation-when').filter({ hasText: 'next ' }).waitFor();
+    assert.equal(f.turns.length, 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('a scheduled pin reminder appears on Matilda without creating a conversation', async () => {
   const f = await loveSpotFixture({ automations: true });
   try {

@@ -78,10 +78,10 @@ type Draft = TimingDraft & {
 /** What the board hands over when he presses Schedule: the workflow, its request and its project. */
 export type WorkflowPrefill = { id: string; name: string; board: CanvasGraph; request: string; cwd?: string };
 const FILTERS = [
+  { value: "all", label: "All" },
   { value: "active", label: "Active" },
   { value: "paused", label: "Paused" },
   { value: "ended", label: "Ended" },
-  { value: "all", label: "All" },
 ] as const;
 type Filter = (typeof FILTERS)[number]["value"];
 const TARGETS = [
@@ -312,7 +312,7 @@ export function AutomationsView({
 }) {
   const [tasks, setTasks] = useState<Automation[] | null>(null),
     [error, setError] = useState("");
-  const [filter, setFilter] = useState<Filter>("active"),
+  const [filter, setFilter] = useState<Filter>("all"),
     [editing, setEditing] = useState<Automation | "new" | null>(null);
   const [open, setOpen] = useState<string | null>(null),
     [busy, setBusy] = useState<string | null>(null),
@@ -361,7 +361,10 @@ export function AutomationsView({
     setBusy(task.id);
     setError("");
     try {
-      replace(await api<Automation>(`/automations/${task.id}`, body));
+      const updated = await api<Automation>(`/automations/${task.id}`, body);
+      replace(updated);
+      // Keep the changed row and its next run in view after Pause or Resume.
+      if (body.action === "update") setFilter(current => current === task.status ? "all" : current);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -431,9 +434,11 @@ export function AutomationsView({
       </div>
       {tasks && !shown.length && (
         <SettingsEmpty
-          title={filter === "all" || filter === "active" ? "No automations yet" : `No ${filter} automations`}
+          title={tasks.length ? `No ${filter} automations` : "No automations yet"}
         >
-          {(filter === "all" || filter === "active") && (
+          {tasks.length ? (
+            <Button size="sm" variant="outline" onClick={() => setFilter("all")}>Show all automations</Button>
+          ) : (
             <p>
               Create one here, or ask in any chat, for example “every weekday at 9, check the CI and tell me what
               failed”.
@@ -469,8 +474,8 @@ export function AutomationsView({
                       <span className="settings-badge">{task.status === "paused" ? "Paused" : "Ended"}</span>
                     )}
                     <span className="automation-when">
-                      {task.description}
-                      {task.nextRunAt ? ` · next ${when(task.nextRunAt)}` : ""}
+                      {working ? "Updating…" : task.description}
+                      {!working && task.nextRunAt ? ` · next ${when(task.nextRunAt)}` : ""}
                     </span>
                   </Button>
                   <Button
