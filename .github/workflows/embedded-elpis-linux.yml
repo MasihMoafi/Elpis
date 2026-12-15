@@ -8,7 +8,7 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, follow-check, compaction, ui, full, build]
+        options: [rewind, check, follow-check, compaction, ui, full, build]
       ui_filter:
         description: 'Optional Rust test-name filter for UI-only diagnostics; full verification always runs every test'
         required: false
@@ -34,6 +34,56 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  rewind:
+    if: github.event_name == 'workflow_dispatch' && inputs.verification == 'rewind'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49604707504
+          name: unverified-diagnostic-runtime
+          path: runtime
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49630418741
+          name: renderer
+          path: apps/elpis-desktop/out
+      - name: Verify the two installed revisions and prepare isolated fixtures
+        run: |
+          set -eu
+          test "$(cat runtime/runtime-source.txt)" = 33ff4779f588e2fb9c8df85c7f5018cdca8022d4
+          (cd runtime && sha256sum --check runtime-SHA256SUMS)
+          test "$(cat apps/elpis-desktop/out/.commit)" = 5fffff429ac566feff6eece1ed5a309914b63508
+          chmod +x runtime/{elpis,bwrap,codex-code-mode-host}
+          install -Dm755 runtime/bwrap runtime/codex-resources/bwrap
+          echo "$PWD/runtime/codex-resources" >> "$GITHUB_PATH"
+          mkdir -p .tmp/rewind codex-rs/target/dev-small
+          ln -s "$PWD/runtime/elpis" codex-rs/target/dev-small/codex
+          npm ci --prefix tools/elpis-claude --ignore-scripts --no-audit
+          npm ci --prefix apps/elpis-desktop --ignore-scripts --no-audit
+          npm install --prefix "$RUNNER_TEMP/ui" --no-save --ignore-scripts --no-audit playwright-core@1.62.1
+      - name: Check editing and history with disposable conversations
+        working-directory: apps/elpis-desktop
+        env:
+          ELPIS_ENGINE_BIN: ${{ github.workspace }}/runtime/elpis
+          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/ui/node_modules/playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+        run: |
+          node --test --test-name-pattern='editing an earlier|lost reply|ambiguous|revert|refusal|reload fail' tests/edit-fork-real.test.cts
+          node tests/rewind.runtime.mts
+
   schemas:
     if: github.event_name == 'workflow_dispatch' && inputs.verification == 'check'
     runs-on: ubuntu-24.04
