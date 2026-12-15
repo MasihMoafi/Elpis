@@ -71,10 +71,11 @@ function silentWav(seconds = 0.3, rate = 24000) {
   return Buffer.concat([header, data]);
 }
 
-for (const recordedModel of [true, false]) test(`Read aloud pauses and resumes without moving its action row ${recordedModel ? 'with' : 'without'} a model label`, async () => {
-  const f = await fixture({ routes: {
+for (const recordedModel of [true, false]) test(`Read aloud keeps its row steady and focused speed clear of the next prompt ${recordedModel ? 'with' : 'without'} a model label`, async () => {
+  const f = await fixture({ width: 900, height: 900, colorScheme: recordedModel ? 'dark' : 'light', routes: {
     '/api/threads/chat-a': () => ({ thread: { id: 'chat-a', name: 'Fix the parser', cwd: '/tmp/parity-fixture', status: { type: 'idle' } }, nextCursor: null, data: [
       { turnId: 'tail', item: { id: 'tail-reply', type: 'agentMessage', text: 'All green.' } },
+      { turnId: 'tail', item: { id: 'tail-prompt', type: 'userMessage', content: [{ type: 'text', text: 'Can you check the entire document again and tell me whether all the headings match the table of contents?' }] } },
       { turnId: 'read', ...(recordedModel ? { model: 'gpt-6.1-sol' } : {}), item: { id: 'read-reply', type: 'agentMessage', text: 'The beginning must remain audible.' } },
     ] }),
   } });
@@ -107,8 +108,26 @@ for (const recordedModel of [true, false]) test(`Read aloud pauses and resumes w
     assert.deepEqual(await bounds(), before);
     await reply.getByRole('button', { name: 'Pause', exact: true }).click();
     await reply.getByRole('button', { name: 'Resume', exact: true }).waitFor();
-    const more = await reply.getByLabel('More message actions').boundingBox();
-    const speed = await reply.getByLabel('Read aloud speed').boundingBox();
+    const moreButton = reply.getByLabel('More message actions');
+    const speedButton = reply.getByLabel('Read aloud speed');
+    await moreButton.press('Tab');
+    await speedButton.hover();
+    const outline = await speedButton.evaluate((button: HTMLElement) => {
+      if (!button.matches(':focus-visible')) throw Error('Tab should visibly focus the speed control');
+      const style = getComputedStyle(button);
+      const width = parseFloat(style.outlineWidth);
+      const transparent = /(?:^rgba\(.*,|\/)\s*0\)$/.test(style.outlineColor);
+      if (width <= 0 || ['none', 'hidden'].includes(style.outlineStyle) || transparent) {
+        throw Error(`The focused speed control needs a visible outline, got ${style.outline}`);
+      }
+      return width + parseFloat(style.outlineOffset);
+    });
+    const more = await moreButton.boundingBox();
+    const speed = await speedButton.boundingBox();
+    const prompt = await f.page.locator('.message.user').boundingBox();
+    assert.ok(speed.x + speed.width > prompt.x && speed.x < prompt.x + prompt.width, 'the prompt must extend beneath the speed button');
+    const gap = prompt.y - (speed.y + speed.height);
+    assert.ok(gap >= 16 && gap - outline >= 12, `speed to prompt: ${gap}px, including ${outline}px of focus outline`);
     assert.ok(speed.x - (more.x + more.width) >= 6, 'leave space between the speed frame and More actions');
     const paused = await f.page.evaluate(() => (window as Window & { __readingAudio?: HTMLAudioElement }).__readingAudio!.currentTime);
     await f.page.waitForTimeout(250);

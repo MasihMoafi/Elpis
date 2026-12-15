@@ -108,7 +108,10 @@ export async function impl_revert(this: DesktopClient, clientState: ClientState,
     try {
       await internal_rpc(this, clientState, "thread/revert", { threadId: id, beforeTurnId });
     } catch (error) {
-      await internal_rpc(this, clientState, "thread/delete", { threadId: copy }).catch(() => {});
+      // Reload runs after commit and can report -32601 for an unsupported store read.
+      // Only discard the original when parameter validation rejected the request.
+      if (error instanceof BridgeError && "code" in error && error.code === -32602)
+        await internal_rpc(this, clientState, "thread/delete", { threadId: copy }).catch(() => {});
       throw error;
     }
     let started, sendError;

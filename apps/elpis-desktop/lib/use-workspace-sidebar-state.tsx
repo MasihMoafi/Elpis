@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { SectionToggle, type Foldable } from "@/components/sidebar-group";
 import { useBookmarks, useChatAttention, usePins, useSidebarFolds, useChatGroups } from "@/lib/use-sidebar-state";
 import { useWorkspaceDialogState } from "@/lib/use-workspace-dialog-state";
@@ -32,6 +32,14 @@ export function useWorkspaceSidebarState(
   const { folds, changeFolds } = foldsState,
     collapsedProjects = folds.projects,
     collapsedSections = folds.sections;
+  // Once rows appear, the focused heading can become the browser's new scroll snap target.
+  // Restore the pre-toggle offset before paint. The browser clamps it if the list shrank.
+  const beforeFold = useRef<number | undefined>(undefined);
+  const { threadList } = selection;
+  useLayoutEffect(() => {
+    if (threadList.current && beforeFold.current !== undefined) threadList.current.scrollTop = beforeFold.current;
+    beforeFold.current = undefined;
+  }, [collapsedSections, threadList]);
   /** The heading of a sidebar section: every one of them folds its list the same way. */
   const foldable: Foldable = (key, count) => (
     <SectionToggle
@@ -39,9 +47,10 @@ export function useWorkspaceSidebarState(
       icons={sidebarSectionIcons}
       count={count}
       open={!collapsedSections[key]}
-      onToggle={() =>
-        changeFolds(value => ({ ...value, sections: { ...value.sections, [key]: !value.sections[key] } }))
-      }
+      onToggle={() => {
+        beforeFold.current = threadList.current?.scrollTop;
+        changeFolds(value => ({ ...value, sections: { ...value.sections, [key]: !value.sections[key] } }));
+      }}
     />
   );
   return {

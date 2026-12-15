@@ -155,6 +155,49 @@ test('section icons keep headings accessible, fold with the keyboard and survive
   } finally { await f.close(); }
 });
 
+test('reopening Recents leaves Pinned and Love Spot in place until the user scrolls', async () => {
+  const f = await fixture({ height: 900, showScrollbars: true,
+    threads: [chat('love', 'Love Spot · Draft'), ...threads],
+    storage: { 'elpis-pinned-chats-v1': JSON.stringify(['chat-a']) },
+  });
+  try {
+    const { page } = f, list = page.locator('.thread-list');
+    const recents = list.getByRole('button', { name: 'Recents', exact: true });
+    const clickChevron = async () => {
+      const box = await recents.locator('.section-chevron').boundingBox();
+      assert.ok(box);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    };
+    const first = list.locator('section[aria-label="Recents"] .thread-row').first();
+    const positions = () => list.evaluate((element: HTMLElement) => {
+      const view = element.getBoundingClientRect();
+      const headings = ['Pinned', 'Love Spot', 'Recents'].map(name =>
+        element.querySelector(`button[aria-label="${name}"]`)!.getBoundingClientRect().top);
+      return { top: view.top, bottom: view.bottom, headings };
+    });
+    await first.waitFor();
+    await settledSidebar(page);
+    await list.evaluate((element: HTMLElement) => { element.scrollTop = 0; });
+    await settledSidebar(page);
+    const before = await positions();
+    assert.ok(before.headings.every((y: number) => y >= before.top && y < before.bottom));
+    await clickChevron();
+    await first.waitFor({ state: 'detached' });
+    await settledSidebar(page);
+    assert.deepEqual(await positions(), before);
+    await clickChevron();
+    await first.waitFor();
+    await settledSidebar(page);
+    assert.deepEqual(await positions(), before);
+    await first.hover();
+    await page.mouse.wheel(0, 120);
+    await page.waitForFunction(() => document.querySelector('.thread-list')!.scrollTop > 0);
+    await settledSidebar(page);
+    assert.ok((await positions()).headings[0] < before.top);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Colorful gives sidebar titles stable colours without changing manual choices or activity', async () => {
   const f = await fixture({ routes, height: 900, storage: {
     'elpis-conversation-colours-v1': JSON.stringify({ 'chat-a': 'teal', 'chat-b': 'teal' }),

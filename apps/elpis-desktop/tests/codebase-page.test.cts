@@ -339,6 +339,50 @@ test('the sidebar Ledger opens a project with tasks even when Code remembers an 
   } finally { await f.close(); }
 });
 
+for (const colorScheme of ['light', 'dark']) test(`Ledger keeps the project and filters aligned with desktop controls (${colorScheme})`, async () => {
+  const name = 'Long project name '.repeat(8).trim();
+  const f = await fixture({
+    colorScheme,
+    storage: { 'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif', interfaceSize: 'l' }) },
+    routes: {
+      '/api/codebase/projects': () => ({ projects: [{ ...PROJECTS[0], name, hasLedger: true }] }),
+      '/api/codebase/ledger': () => ({
+        name, asOf: '2026-11-10',
+        tasks: [{ id: 'todo', title: 'Review queue', area: 'Delivery', priority: 0, status: 'Open', note: '', needs: [] }],
+      }),
+    },
+  });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Ledger', exact: true }).click();
+    const frame = page.frameLocator('iframe[title="Project ledger"]');
+    await frame.getByText('Review queue', { exact: true }).first().waitFor();
+    for (const width of [1450, 780]) {
+      await page.setViewportSize({ width, height: 850 });
+      const [label, chooser] = await boxes(page.locator('.observability-bar'), ':scope > span, [aria-label="Project"]') as [Box, Box];
+      assert.ok(Math.abs(label[2] + label[3] / 2 - chooser[2] - chooser[3] / 2) <= 1, 'Project stays centered beside a long selection');
+      const filters = await boxes(frame.locator('.toolbar'), ':scope > *');
+      assert.deepEqual(filters.map(box => box[3]), Array(5).fill(chooser[3]));
+      const [title, stamp] = await boxes(frame.locator('header'), 'h1, #stamp') as [Box, Box];
+      assert.ok(stamp[0] === title[0] && stamp[2] >= title[2] + title[3] - 1, 'Date stays under the title');
+    }
+    const appearance = (el: HTMLElement) => {
+      const style = getComputedStyle(el);
+      return [style.fontFamily, style.fontSize, style.borderRadius, style.getPropertyValue('corner-shape')];
+    };
+    const chooser = page.getByRole('combobox', { name: 'Project' });
+    for (const corners of ['cut', 'sharp', 'rounded', 'cut']) {
+      await page.evaluate((value: string) => { document.documentElement.dataset.corners = value; }, corners);
+      assert.deepEqual(await frame.getByRole('combobox', { name: 'Category' }).evaluate(appearance), await chooser.evaluate(appearance));
+    }
+    await frame.getByRole('searchbox').fill('absent');
+    await frame.getByText(/No matches/).waitFor();
+    await frame.getByRole('button', { name: 'Reset' }).click();
+    await frame.locator('#rows [data-mark=todo]').waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('a saved checklist opened over the local preview server reads its own task data', async () => {
   const f = await fixture();
   try {

@@ -238,6 +238,50 @@ test("replacement reports an acknowledged rewind when its new turn is rejected o
     });
 });
 
+test("a committed rewind keeps the archived original if its reply is lost or reload fails", async t => {
+  for (const error of [
+    null,
+    { code: -32603, message: "error reloading thread after revert: read failed" },
+    { code: -32601, message: "load_latest_model_context is not supported yet" },
+    { code: -32600, message: `no rollout found for thread id ${ROOT}` },
+  ])
+    await t.test(error?.message ?? "lost reply", async () => {
+      const { client, socket, threads } = fixture();
+      const original = ["Earlier prompt", "Original prompt", "Later follow-up"];
+      const root = Object.assign(required(threads.get(ROOT)), { turns: [...original] });
+      try {
+        await client.initialize();
+        if (!error) client.timeoutMs = 20;
+        const send = socket.send;
+        socket.send = raw => {
+          const request = JSON.parse(raw);
+          if (request.method === "thread/revert") {
+            socket.sent.push(request);
+            root.turns.splice(1);
+            if (error)
+              queueMicrotask(() => socket.emit("message", JSON.stringify({ id: request.id, error })));
+            return;
+          }
+          send(raw);
+          if (request.method === "thread/fork")
+            Object.assign(required(threads.get(FORK)), { turns: [...root.turns] });
+        };
+        await assert.rejects(
+          client.revert(ROOT, { beforeTurnId: "turn-1", text: "Edited prompt" }),
+          error ?? /outcome is unknown/,
+        );
+        assert.deepEqual(root.turns, ["Earlier prompt"]);
+        assert.equal(socket.sent.filter(row => row.method === "thread/revert").length, 1);
+        assert.equal(socket.sent.some(row => row.method === "turn/start" || row.method === "thread/delete"), false);
+        const backup = required(threads.get(FORK));
+        assert.equal(backup.archived, true);
+        assert.deepEqual("turns" in backup && backup.turns, original);
+      } finally {
+        client.close();
+      }
+    });
+});
+
 test("a rejected native rewind never claims success and never starts its replacement", async () => {
   const { client, socket } = fixture();
   try {
@@ -250,7 +294,7 @@ test("a rejected native rewind never claims success and never starts its replace
         queueMicrotask(() =>
           socket.emit(
             "message",
-            JSON.stringify({ id: request.id, error: { code: -32000, message: "Fixture rewind rejected" } }),
+            JSON.stringify({ id: request.id, error: { code: -32602, message: "Fixture rewind rejected" } }),
           ),
         );
       } else send(raw);
@@ -259,6 +303,7 @@ test("a rejected native rewind never claims success and never starts its replace
       client.revert(ROOT, { beforeTurnId: "turn-1", text: "Edited prompt" }),
       /Fixture rewind rejected/,
     );
+    assert.deepEqual(socket.sent.filter(row => row.method === "thread/delete").map(row => row.params?.threadId), [FORK]);
     assert.equal(socket.sent.filter(row => row.method === "turn/start").length, 0);
   } finally {
     client.close();

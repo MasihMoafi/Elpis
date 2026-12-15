@@ -110,7 +110,7 @@ export function CodebaseProjectPicker({
       <ComboboxTrigger
         role="combobox"
         aria-label="Project"
-        className="observability-chat"
+        className="observability-chat hud-cut"
         disabled={!projects.length}
         title={current?.root}
       >

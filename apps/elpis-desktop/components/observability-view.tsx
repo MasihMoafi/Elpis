@@ -105,7 +105,7 @@ function ChatPicker({
       <ComboboxTrigger
         role="combobox"
         aria-label="Chat"
-        className="observability-chat"
+        className="observability-chat hud-cut"
         title={current ? title(current) : undefined}
       >
         <span className="truncate">{current ? title(current) : picked ? "Chat" : "Choose a chat"}</span>
