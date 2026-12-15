@@ -15,10 +15,11 @@ for (const colorScheme of ['light']) test(`goal slash and right Context tab: set
   };
   rows.push({ name: 'Selected skill', path: '/tmp/parity-fixture/skills/selected/SKILL.md', group: 'skills', estimatedTokens: 120, included: true, selectable: false, reason: 'Loaded in this chat' });
   const f = await fixture({ desktop: true, width: 1440, height: 900, colorScheme, routes: { ...contextRoutes(),
-    '/api/threads/chat-a/goal': (body: { clear?: boolean; objective: string } | null) => {
+    '/api/threads/chat-a/goal': (body: { clear?: boolean; objective: string; status?: string } | null) => {
       if (body && reject) return { __http: 409, error: 'Goal changed elsewhere. Retry.' };
       if (body?.clear) { const cleared = !!goal; goal = null; return { cleared }; }
-      if (body) goal = { objective: body.objective, status: 'active' };
+      if (body?.status && goal) goal = { ...goal, status: body.status };
+      else if (body) goal = { objective: body.objective, status: 'active' };
       return { goal };
     },
     '/api/threads/chat-a/session-context': () => ({ goal, files: rows }),
@@ -37,6 +38,14 @@ for (const colorScheme of ['light']) test(`goal slash and right Context tab: set
     await panel.getByText('DURABLE MEMORY', { exact: true }).waitFor();
     assert.equal(await panel.getByText('ES.md', { exact: true }).count(), 0);
     assert.equal(await panel.getByRole('button', { name: 'Create ES.md', exact: true }).count(), 0, 'Elpis owns ES.md creation');
+    await panel.getByRole('button', { name: 'Pause goal' }).click();
+    await panel.getByRole('button', { name: 'Resume goal' }).waitFor();
+    await command('/goal resume');
+    await panel.getByRole('button', { name: 'Pause goal' }).waitFor();
+    await command('/goal pause');
+    await panel.getByRole('button', { name: 'Resume goal' }).click();
+    await panel.getByRole('button', { name: 'Pause goal' }).waitFor();
+    await panel.getByText('Finish the parser and verify Persian متن wrapping.', { exact: true }).waitFor();
     reject = true; await command('/goal A rejected replacement'); await f.page.getByText('Goal changed elsewhere. Retry.', { exact: true }).waitFor();
     assert.equal(await f.composer.inputValue(), '/goal A rejected replacement', 'a rejected goal keeps the typed condition for retry');
     assert.equal((goal as { objective: string } | null)?.objective, 'Finish the parser and verify Persian متن wrapping.'); reject = false;

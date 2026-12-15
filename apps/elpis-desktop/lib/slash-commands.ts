@@ -113,7 +113,7 @@ export function createSlashCommands({
     },
     {
       name: "goal",
-      description: "show, set or clear this chat’s goal: /goal [condition|clear]",
+      description: "Show or set this chat’s goal · /goal [condition|pause|resume|clear]",
       available: !!selected && !readOnlyRun,
       args: true,
       run: args => void chooseGoal(args),

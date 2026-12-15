@@ -175,9 +175,9 @@ export function ContextFiles({
       if (!isAudioPath(file.path)) onOpenFile();
     } else setError("Open a project folder to view this file.");
   };
-  const clearGoal = () =>
+  const changeGoal = (action: { clear: true } | { status: "active" | "paused" }) =>
     write("goal", async () => {
-      await api(`${base}/goal`, { clear: true });
+      await api(`${base}/goal`, action);
       return readContext<unknown>(endpoint);
     });
   return (
@@ -203,11 +203,21 @@ export function ContextFiles({
               <p className="context-goal-objective">{sources.goal.objective}</p>
               <div className="context-goal-actions">
                 <span className="context-file-meta">{sources.goal.status.replaceAll("_", " ")}</span>
+                {["active", "paused", "blocked", "usageLimited", "usage_limited"].includes(sources.goal.status) && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={saving !== null || sources.writable === false}
+                    onClick={() => void changeGoal({ status: sources.goal?.status === "active" ? "paused" : "active" })}
+                  >
+                    {sources.goal.status === "active" ? "Pause goal" : "Resume goal"}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"
                   disabled={saving !== null || sources.writable === false}
-                  onClick={() => void clearGoal()}
+                  onClick={() => void changeGoal({ clear: true })}
                 >
                   Clear goal
                 </Button>

@@ -36,7 +36,7 @@ function runtime(cwd: string, writable = true) {
         case "thread/goal/set":
           goal = {
             threadId: ID,
-            objective: msg.params.objective,
+            objective: msg.params.objective ?? goal?.objective,
             status: msg.params.status ?? goal?.status ?? "active",
           };
           result = { goal };
@@ -86,7 +86,13 @@ test("authenticated goal routes preserve runtime state and reject invalid writes
   const saved = await post({ objective: "Pass the focused checks." });
   assert.equal(saved.status, 200);
   assert.equal((await get()).goal.objective, "Pass the focused checks.");
+  await post({ status: "paused" });
+  assert.equal((await get()).goal.status, "paused");
+  await post({ status: "active" });
+  assert.equal((await get()).goal.objective, "Pass the focused checks.");
+  assert.equal((await get()).goal.status, "active");
   complete();
+  assert.equal((await post({ status: "active" })).status, 409);
   await post({ objective: "Pursue a new condition." });
   assert.equal((await get()).goal.status, "active");
   const before = calls.length;
@@ -94,6 +100,8 @@ test("authenticated goal routes preserve runtime state and reject invalid writes
     { objective: " " },
     { objective: "x", extra: true },
     { clear: "yes" },
+    { status: "complete" },
+    { status: "active", objective: "bad" },
     { clear: true, objective: "x" },
   ])
     assert.equal((await post(body)).status, 400);

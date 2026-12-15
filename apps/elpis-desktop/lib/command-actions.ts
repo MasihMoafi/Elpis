@@ -231,11 +231,12 @@ export function createCommandActions({
     const thread = selected;
     if (!thread) return;
     const condition = args?.trim();
+    const status = condition === "resume" ? "active" : condition === "pause" ? "paused" : undefined;
     setError("");
     try {
       const result = await api<{ goal?: { objective: string }; cleared?: boolean }>(
         `/threads/${encodeURIComponent(thread.id)}/goal`,
-        condition ? (condition === "clear" ? { clear: true } : { objective: condition }) : undefined,
+        status ? { status } : condition === "clear" ? { clear: true } : condition ? { objective: condition } : undefined,
       );
       window.dispatchEvent(new CustomEvent("elpis:goal-updated", { detail: { threadId: thread.id } }));
       if (selectedRef.current?.id !== thread.id) return;
