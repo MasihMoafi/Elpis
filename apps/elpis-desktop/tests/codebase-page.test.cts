@@ -494,9 +494,12 @@ test('Ledger prepares independent work on a separate Board and keeps blocked wor
     'elpis-workflow-draft-v1': JSON.stringify(draft),
   }, routes: {
     ...routes(PROJECTS.map(item => ({ ...item, hasLedger: true })), project),
+    '/api/settings': () => ({ main: { model: 'gpt-6.1-sol', provider: 'openai' }, background: {},
+      smartPrune: { enabled: false, explicitOverride: {} }, memory: {}, write: { available: false, reason: '' },
+      agents: { graph: 6, atOnce: 2, source: 'agents.max_threads' } }),
     '/api/codebase/ledger': () => ({ tasks: [
       task('Group'), { ...task('Drafts'), parent: 'Group', status: changed ? 'Blocked' : 'Open' },
-      task('Search'), task('History', ['Drafts']),
+      task('Search'), task('Export'), task('Overflow'), task('History', ['Drafts']),
       { ...task('Nested'), scope: ['src/Drafts/history'] },
       { ...task('Outside'), scope: ['../other'] },
       { ...task('Unknown'), scope: [] },
@@ -515,7 +518,7 @@ test('Ledger prepares independent work on a separate Board and keeps blocked wor
     await openCodebase(page);
     await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
     const flow = page.getByRole('region', { name: 'Project delivery' });
-    const open = flow.getByRole('button', { name: /^Open\s*6$/ });
+    const open = flow.getByRole('button', { name: /^Open\s*8$/ });
     await open.waitFor();
     await flow.getByRole('button', { name: /^Blocked\s*1$/ }).waitFor();
     await flow.getByText(/2 agents ready to implement/).waitFor();
@@ -539,7 +542,7 @@ test('Ledger prepares independent work on a separate Board and keeps blocked wor
     await captureReview(page, 'ledger-delivery');
     const saved = () => page.evaluate(() => localStorage.getItem('elpis-workflow-draft-v1'));
     const before = await saved();
-    await flow.getByRole('button', { name: /Prepare on Board.*2/ }).click();
+    await flow.getByRole('button', { name: /Prepare 3 agents on Board.*2 at once/ }).click();
     const board = page.getByRole('region', { name: 'Workflows', exact: true });
     const back = board.getByRole('button', { name: 'Return to draft' });
     await back.waitFor();
@@ -564,8 +567,9 @@ test('Ledger prepares independent work on a separate Board and keeps blocked wor
     assert.equal(run.rootThreadId, rootThreadId);
     assert.equal(run.isolation, 'worktree');
     assert.equal(run.replan, false);
-    assert.equal(run.tasks.length, 4);
-    for (const id of ['Drafts', 'Search']) {
+    assert.equal(run.maxConcurrency, 2);
+    assert.equal(run.tasks.length, 6);
+    for (const id of ['Drafts', 'Search', 'Export']) {
       const writer = run.tasks.find((item: { kind: string; ledgerTaskId?: string }) =>
         item.kind === 'implement' && item.ledgerTaskId === id);
       assert.ok(writer, 'expected a writer for ' + id);

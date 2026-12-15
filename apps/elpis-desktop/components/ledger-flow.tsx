@@ -59,10 +59,13 @@ function Delivery({ flow: source, root, runs, prepare, receipts }: Props & { flo
   const [picked, pick] = useState("");
   const byId = useMemo(() => new Map(flow.tasks.map(task => [task.id, task])), [flow]);
   const capacity = workflowCapacity(useElpisSettings().data);
-  const limit = Math.min(capacity.atOnce, Math.floor(capacity.graph / TASKS_PER_AGENT));
+  const total = Math.floor(capacity.graph / TASKS_PER_AGENT);
+  const limit = Math.min(capacity.atOnce, total);
   const explicit = byId.get(picked);
   const plan = useMemo(() => teamPlan(flow, limit, explicit), [flow, limit, explicit]);
   const { suggested, batch } = plan;
+  const queued = useMemo(() => batch.length && batch.length === limit && limit < total
+    ? implementationBatch(flow, explicit, total) : batch, [batch, flow, explicit, limit, total]);
   const selected = explicit ?? suggested ?? flow.groups.find(group => group.tasks.length)?.tasks[0];
   if (!selected) return <p>Add tasks to <code>.elpis-ledger.json</code> in this project to see its delivery plan.</p>;
   const group = flow.groups.find(item => item.id === selected.group)!;
@@ -132,6 +135,9 @@ function Delivery({ flow: source, root, runs, prepare, receipts }: Props & { flo
       <Button size="sm" onClick={() => prepare(batch)}>
         Prepare on Board · {agentCount(batch.length)}
       </Button>
+      {queued.length > batch.length && <Button size="sm" variant="outline" onClick={() => prepare(queued)}>
+        Prepare {agentCount(queued.length)} on Board · {limit} at once
+      </Button>}
       <CopyAssignments key={selected.id} root={root} tasks={batch} />
     </div>}
     {!limit && <p>No workflow slots are available.</p>}
