@@ -9,6 +9,10 @@ on:
         default: full
         type: choice
         options: [check, follow-check, compaction, ui, full, build]
+      compiler_cache:
+        description: 'Cache individual release compilations during manual build verification'
+        type: boolean
+        default: true
       ui_filter:
         description: 'Optional Rust test-name filter for UI-only diagnostics; full verification always runs every test'
         required: false
@@ -189,10 +193,14 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.verification == 'full' || inputs.verification == 'ui' || inputs.verification == 'build'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    outputs:
+      runtime_id: ${{ steps.diagnostic.outputs.artifact-id }}
+      version: ${{ steps.version.outputs.version }}
     defaults:
       run:
         shell: bash
     env:
+      COMPILER_CACHE: ${{ github.event_name == 'workflow_dispatch' && inputs.verification == 'build' && inputs.compiler_cache }}
       CODEX_SKIP_BWRAP_BUILD: '1'
       CARGO_BUILD_JOBS: ${{ inputs.verification == 'build' && '4' || '2' }}
       CARGO_INCREMENTAL: '0'
@@ -212,9 +220,10 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            codex-rs/target
-          # Build-only runs keep a small release-only cache of their own, so the next one compiles only what changed.
-          key: elpis-040-${{ inputs.verification == 'build' && 'build-' || '' }}${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
+            ${{ env.COMPILER_CACHE != 'true' && (inputs.verification == 'build' && 'codex-rs/target/release' || 'codex-rs/target') || '' }}
+          # Compiler caching reuses crates individually. Do not fetch a second, overlapping target archive.
+          # The cache service versions the registry-only and target archives by their distinct paths.
+          key: elpis-040-${{ inputs.verification == 'build' && 'build-' || '' }}${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ env.COMPILER_CACHE == 'true' && 'sources' || github.sha }}
           # A Cargo.lock change (a new crate) must not mean a cold build: fall back to the newest cache of any lock
           # (5 Nov: a cold build took ~100 min against ~20 min warm).
           restore-keys: |
@@ -234,10 +243,12 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
       - name: Read the Elpis version from the CLI manifest
+        id: version
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' codex-rs/cli/Cargo.toml | head -n 1)
           test -n "$version"
           echo "ELPIS_VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Download and verify the pinned sandbox V8
         shell: bash
         env:
@@ -282,18 +293,15 @@ jobs:
           node scripts/bridge-launcher.test.cts
           node scripts/agy-steering.test.cts
           node scripts/build-elpis-local.test.cts
-      - name: System proxy routing and direct IPv4 HTTP and WebSocket regressions
-        working-directory: codex-rs
-        run: |
-          cargo test --profile dev-small --locked -p codex-http-client --lib outbound_proxy
-          cargo test --profile dev-small --locked -p codex-http-client --lib ipv4_only
-          cargo test --profile dev-small --locked -p codex-websocket-client --lib ipv4_only
-          cargo test --profile dev-small --locked -p codex-model-provider-info --lib
-      - name: Refresh incompatible model catalogs and retain matching ones during outages
-        working-directory: codex-rs
-        run: >-
-          cargo test --profile dev-small --locked -p codex-models-manager --lib --
-          picker_retains_account_models cache_identity_tests injected_cache_hit_avoids_remote_fetch
+      - name: Reuse Rust compilations in the repository cache
+        if: env.COMPILER_CACHE == 'true'
+        id: compiler_cache
+        uses: lockyer-labs/setup-build-caching@3a847ce6490f96158e387405f5a0ef551369aadf # v0.1.1
+        with:
+          backend: gha
+          gha-version: elpis-release-v1
+          version: '0.21.0'
+          token: ''
       - name: Build the runtime, Code Mode host, and sandbox
         id: runtime_build
         if: ${{ !cancelled() && inputs.verification != 'ui' }}
@@ -311,24 +319,6 @@ jobs:
           # Test harness binaries also need the pinned sandbox on PATH.
           echo "$PWD/target/release/codex-resources" >> "$GITHUB_PATH"
           test "$(target/release/elpis --version)" = "elpis $ELPIS_VERSION"
-      - name: Shipped binaries need no system OpenSSL, and TLS answers on Ubuntu and Arch
-        # Arch moved to OpenSSL 4 and dropped libssl.so.3; v0.5.1 and v0.5.2 did not start there (12 Nov).
-        if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/elpis-tls"
-          bash scripts/check-engine-openssl.sh codex-rs/target/release 2>&1 | tee "$RUNNER_TEMP/elpis-tls/check.log"
-      - name: Live turn settings, pruning history and reconnecting to read-only children
-        if: inputs.verification == 'build'
-        working-directory: codex-rs
-        run: |
-          cargo test --profile dev-small --locked -p codex-app-server --test all -- turn_settings_update smart_prune_log websocket_read_only_follow_delivers_child_events_across_connections_and_reconnect
-          cargo test --profile dev-small --locked -p codex-core -p codex-tui --lib -- smart_prune_log
-      - name: Claude account chat import regressions
-        if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
-        working-directory: codex-rs
-        run: |
-          cargo test --profile dev-small --locked -p codex-external-agent-migration --lib detect::sessions::cla::tests
-          node ../scripts/claude-import-runtime.test.cts "$PWD/target/release/elpis"
       - name: Record diagnostic runtime provenance
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
         working-directory: codex-rs/target/release
@@ -336,10 +326,12 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > runtime-source.txt
           sha256sum elpis codex-code-mode-host bwrap > runtime-SHA256SUMS
       - name: Preserve unverified runtime for parallel terminal checks
+        id: diagnostic
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: unverified-diagnostic-runtime
+          overwrite: true
           path: |
             codex-rs/target/release/elpis
             codex-rs/target/release/codex-code-mode-host
@@ -348,6 +340,16 @@ jobs:
             codex-rs/target/release/runtime-SHA256SUMS
           if-no-files-found: error
           retention-days: 7
+      - name: Shipped binaries need no system OpenSSL, and TLS answers on Ubuntu and Arch
+        # Arch moved to OpenSSL 4 and dropped libssl.so.3; v0.5.1 and v0.5.2 did not start there (12 Nov).
+        if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/elpis-tls"
+          bash scripts/check-engine-openssl.sh codex-rs/target/release 2>&1 | tee "$RUNNER_TEMP/elpis-tls/check.log"
+      - name: Claude account chat import regressions
+        if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
+        working-directory: codex-rs
+        run: node ../scripts/claude-import-runtime.test.cts "$PWD/target/release/elpis"
       - name: User and project configuration isolation
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
         working-directory: codex-rs
@@ -481,45 +483,10 @@ jobs:
       - name: Clean offline installation
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && inputs.verification != 'build' }}
         run: bash tests/install/clean_linux.sh codex-rs/target/release
-      - name: Package Linux binaries and Debian installer
-        if: inputs.verification != 'ui'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist package/DEBIAN package/usr/bin/codex-resources
-          install -m 0755 codex-rs/target/release/elpis dist/elpis-linux-x86_64
-          install -m 0755 codex-rs/target/release/codex-code-mode-host dist/elpis-code-mode-host-linux-x86_64
-          install -m 0755 codex-rs/target/release/bwrap dist/elpis-bwrap-linux-x86_64
-          install -m 0755 dist/elpis-linux-x86_64 package/usr/bin/elpis
-          install -m 0755 dist/elpis-code-mode-host-linux-x86_64 package/usr/bin/codex-code-mode-host
-          install -m 0755 dist/elpis-bwrap-linux-x86_64 package/usr/bin/codex-resources/bwrap
-          cp codex-rs/vendor/bubblewrap/COPYING dist/bubblewrap.COPYING
-          cat > package/DEBIAN/control <<CONTROL
-          Package: elpis
-          Version: $ELPIS_VERSION
-          Architecture: amd64
-          Maintainer: Elpis <MasihMoafi@users.noreply.github.com>
-          Depends: libc6 (>= 2.39), libssl3t64, libgcc-s1, libstdc++6
-          Description: Elpis coding agent with context and continuity controls
-          CONTROL
-          dpkg-deb --root-owner-group --build package "dist/elpis_${ELPIS_VERSION}_amd64.deb"
-          for file in dist/elpis-* dist/*.deb; do
-            (cd dist && sha256sum "$(basename "$file")" > "$(basename "$file").sha256")
-          done
-      - name: Clean Debian installation
-        if: inputs.verification != 'ui' && inputs.verification != 'build'
-        run: bash tests/install/clean_linux.sh "dist/elpis_${ELPIS_VERSION}_amd64.deb"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: inputs.verification != 'ui'
-        with:
-          name: elpis-linux-x86_64
-          path: dist/*
-          if-no-files-found: error
-          retention-days: 7
       - name: Trim the Rust cache before saving
         # Saved caches must stay well under GitHub's repository limit, or each save evicts the
         # last one and every run recompiles everything (8 Nov: 21 GB per run, 29-minute builds).
-        if: always()
+        if: always() && inputs.verification != 'ui' && env.COMPILER_CACHE != 'true'
         working-directory: codex-rs/target
         run: |
           rm -rf dev-small/incremental release/incremental debug
@@ -528,19 +495,19 @@ jobs:
           du -sh . || true
       - name: Retain compiled outputs after checks
         # UI-only runs do not rebuild release outputs, so must not label that cache with their source SHA.
-        if: always() && inputs.verification != 'ui' && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
+        if: success() && inputs.verification != 'ui' && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            codex-rs/target
+            ${{ env.COMPILER_CACHE != 'true' && (inputs.verification == 'build' && 'codex-rs/target/release' || 'codex-rs/target') || '' }}
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
 
   # The Rust test builds (dev-small) need no release binary, so they run beside the build on their own runner
   # (1 Nov: one runner did both in ~111 minutes).
   rust-tests:
-    if: github.event_name != 'workflow_dispatch' || inputs.verification == 'full' || inputs.verification == 'ui'
+    if: github.event_name != 'workflow_dispatch' || inputs.verification == 'full' || inputs.verification == 'ui' || inputs.verification == 'build'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     defaults:
@@ -548,7 +515,7 @@ jobs:
         shell: bash
     env:
       CODEX_SKIP_BWRAP_BUILD: '1'
-      CARGO_BUILD_JOBS: '3'
+      CARGO_BUILD_JOBS: ${{ inputs.verification == 'build' && '4' || '3' }}
       CARGO_INCREMENTAL: '0'
       RUST_TEST_THREADS: '1'
     steps:
@@ -561,8 +528,8 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            codex-rs/target
-          # Build-only runs keep a small release-only cache of their own, so the next one compiles only what changed.
+            codex-rs/target${{ inputs.verification == 'build' && '/dev-small' || '' }}
+          # Cache versions include the paths. Build-only tests reuse only the dev-small profile.
           key: elpis-040-tests-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             elpis-040-tests-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
@@ -612,6 +579,28 @@ jobs:
           mkdir -p target/release/codex-resources
           install -m 0755 target/release/bwrap target/release/codex-resources/bwrap
           echo "$PWD/target/release/codex-resources" >> "$GITHUB_PATH"
+      - name: System proxy routing and direct IPv4 HTTP and WebSocket regressions
+        working-directory: codex-rs
+        run: |
+          cargo test --profile dev-small --locked -p codex-http-client --lib outbound_proxy
+          cargo test --profile dev-small --locked -p codex-http-client --lib ipv4_only
+          cargo test --profile dev-small --locked -p codex-websocket-client --lib ipv4_only
+          cargo test --profile dev-small --locked -p codex-model-provider-info --lib
+      - name: Refresh incompatible model catalogs and retain matching ones during outages
+        working-directory: codex-rs
+        run: >-
+          cargo test --profile dev-small --locked -p codex-models-manager --lib --
+          picker_retains_account_models cache_identity_tests injected_cache_hit_avoids_remote_fetch
+      - name: Live turn settings, pruning history and reconnecting to read-only children
+        if: inputs.verification == 'build'
+        working-directory: codex-rs
+        run: |
+          cargo test --profile dev-small --locked -p codex-app-server --test all -- turn_settings_update smart_prune_log websocket_read_only_follow_delivers_child_events_across_connections_and_reconnect
+          cargo test --profile dev-small --locked -p codex-core -p codex-tui --lib -- smart_prune_log
+      - name: Claude account migration tests
+        if: ${{ !cancelled() && inputs.verification != 'ui' }}
+        working-directory: codex-rs
+        run: cargo test --profile dev-small --locked -p codex-external-agent-migration --lib detect::sessions::cla::tests
       - name: Native UI and retained Elpis interaction tests
         env:
           INSTA_UPDATE: new
@@ -701,7 +690,6 @@ jobs:
         run: |
           cargo test --profile dev-small --locked -p codex-elpis-claude-proxy --lib
           cargo test --profile dev-small --locked -p codex-elpis-gateway --lib
-          cargo test --profile dev-small --locked -p codex-model-provider-info --lib
           cargo test --profile dev-small --locked -p codex-external-agent-migration --lib claude_home_follows_claude_config_dir
           cargo test --profile dev-small --locked -p codex-cli --lib
       - name: Trim the Rust cache before saving
@@ -721,12 +709,69 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            codex-rs/target
+            codex-rs/target${{ inputs.verification == 'build' && '/dev-small' || '' }}
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
+  package:
     needs: [build, rust-tests]
+    if: inputs.verification != 'ui'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ELPIS_VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Require this build's artifact ID and version
+        env:
+          RUNTIME_ID: ${{ needs.build.outputs.runtime_id }}
+        run: test -n "$RUNTIME_ID" && test -n "$ELPIS_VERSION"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.runtime_id }}
+          merge-multiple: true
+          path: codex-rs/target/release
+      - name: Verify the runtime from this build before packaging
+        working-directory: codex-rs/target/release
+        run: |
+          test "$(cat runtime-source.txt)" = "$GITHUB_SHA"
+          sha256sum --check runtime-SHA256SUMS
+      - name: Package Linux binaries and Debian installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist package/DEBIAN package/usr/bin/codex-resources
+          install -m 0755 codex-rs/target/release/elpis dist/elpis-linux-x86_64
+          install -m 0755 codex-rs/target/release/codex-code-mode-host dist/elpis-code-mode-host-linux-x86_64
+          install -m 0755 codex-rs/target/release/bwrap dist/elpis-bwrap-linux-x86_64
+          install -m 0755 dist/elpis-linux-x86_64 package/usr/bin/elpis
+          install -m 0755 dist/elpis-code-mode-host-linux-x86_64 package/usr/bin/codex-code-mode-host
+          install -m 0755 dist/elpis-bwrap-linux-x86_64 package/usr/bin/codex-resources/bwrap
+          cp codex-rs/vendor/bubblewrap/COPYING dist/bubblewrap.COPYING
+          cat > package/DEBIAN/control <<CONTROL
+          Package: elpis
+          Version: $ELPIS_VERSION
+          Architecture: amd64
+          Maintainer: Elpis <MasihMoafi@users.noreply.github.com>
+          Depends: libc6 (>= 2.39), libssl3t64, libgcc-s1, libstdc++6
+          Description: Elpis coding agent with context and continuity controls
+          CONTROL
+          dpkg-deb --root-owner-group --build package "dist/elpis_${ELPIS_VERSION}_amd64.deb"
+          for file in dist/elpis-* dist/*.deb; do
+            (cd dist && sha256sum "$(basename "$file")" > "$(basename "$file").sha256")
+          done
+      - name: Clean Debian installation
+        if: inputs.verification != 'build'
+        run: bash tests/install/clean_linux.sh "dist/elpis_${ELPIS_VERSION}_amd64.deb"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: elpis-linux-x86_64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || inputs.verification == 'full')
+    needs: package
     runs-on: ubuntu-24.04
     permissions:
       contents: write
