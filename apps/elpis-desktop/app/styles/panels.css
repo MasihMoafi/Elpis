@@ -21,6 +21,7 @@
 :is(.workflow-mark, .conversation-colour-swatch)[data-colour="rose"], [data-conversation-colour="rose"] { --workflow-colour:light-dark(#a73459,#f39cbb); }
 :is(.workflow-mark, .conversation-colour-swatch)[data-colour="green"], [data-conversation-colour="green"] { --workflow-colour:light-dark(#29683f,#8bd49f); }
 :is(.workflow-mark, .conversation-colour-swatch)[data-colour="amber"], [data-conversation-colour="amber"] { --workflow-colour:var(--brand-accent); }
+.conversation-colour-swatch[data-colour="orange"], [data-conversation-colour="orange"] { --workflow-colour:light-dark(#b74700,#ff8a40); }
 /* The optional title colour never changes the activity or selection indicators.
    A manual choice lives on the outer row and takes precedence over the generated one. */
 .thread-row[data-conversation-colour] .thread-link[data-conversation-colour] { --workflow-colour:inherit; }

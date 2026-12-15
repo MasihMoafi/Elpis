@@ -53,6 +53,46 @@ async function using(options: Options, run: (fixture: Fixture) => Promise<void>)
 const interrupts = (f: Fixture) => f.posts.filter(post => post.path === '/api/threads/chat-a/interrupt');
 const turnsSent = (f: Fixture) => f.posts.filter(post => post.path === '/api/threads/chat-a/turns');
 
+test('typing after a transcript click resumes the draft once, with native caret and undo', () => using({}, async ({ page, composer }) => {
+  const transcript = page.getByText('Detail 3 of the explanation, in a sentence of its own.').first();
+  await composer.fill('one three');
+  await composer.evaluate(box => box.setSelectionRange(4, 4));
+  await transcript.click();
+  assert.equal(await composer.evaluate(box => document.activeElement === box), false);
+  await page.keyboard.type('Two ');
+  assert.equal(await composer.inputValue(), 'one Two three');
+  await page.keyboard.press('Control+z');
+  assert.equal(await composer.inputValue(), 'one three');
+
+  await composer.fill('');
+  await transcript.click();
+  await page.keyboard.press('Control+c');
+  assert.equal(await composer.evaluate(box => document.activeElement === box), false);
+  await page.keyboard.type('/resume');
+  assert.equal(await composer.inputValue(), '/resume');
+}));
+
+test('typing in search or while editing a message leaves the main draft alone', () => using({}, async ({ page, composer }) => {
+  await composer.click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  const edit = page.getByLabel('Edited message', { exact: true });
+  await edit.waitFor();
+  await edit.fill('Edited');
+  await page.keyboard.type(' here');
+  assert.equal(await edit.inputValue(), 'Edited here');
+  await page.getByText('Detail 3 of the explanation, in a sentence of its own.').first().click();
+  await page.keyboard.type('x');
+  assert.equal(await composer.inputValue(), '');
+  await edit.click();
+  await page.keyboard.press('Escape');
+  const search = page.getByLabel('Search conversations', { exact: true });
+  await search.click();
+  await page.keyboard.type('find');
+  assert.equal(await search.inputValue(), 'find');
+  assert.equal(await composer.inputValue(), '');
+}));
+
 test('emoji suggestions respect the caret and preserve literal punctuation', () => using({
   chat: [['t1', 'Thanks <3', 'Welcome.']],
 }, async f => {

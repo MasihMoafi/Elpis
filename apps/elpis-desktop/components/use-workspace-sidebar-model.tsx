@@ -114,7 +114,6 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     openInTui,
     openSplit,
     openSessionWindow,
-    markRead,
     prefetchThread,
     openInNewTab,
     clickRow,
@@ -244,7 +243,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
   const sidebarKeys = useSidebarKeys();
   const listKeys = (event: React.KeyboardEvent<HTMLDivElement>) =>
     sidebarListKeys(event, marked, () => setMarked([]), attentionFor, deleteChats, rowLinks);
-  const attentionFor = createSidebarAttention(attentionState, options);
+  const attentionFor = createSidebarAttention(attentionState, options, session.setReadIntent);
   const placement = createSidebarPlacement({
     model: sidebarModel,
     projectState,
@@ -326,7 +325,6 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     attentionFor,
     chatsOf,
     movingIds,
-    markRead,
     prefetchThread,
     openInNewTab,
     clickRow,

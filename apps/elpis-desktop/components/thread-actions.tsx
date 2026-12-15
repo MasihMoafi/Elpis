@@ -14,8 +14,7 @@ import { MoreMenu, RightClickMenu, type MenuAction } from "@/components/action-m
 
 import { shortcutHint } from "@/lib/shortcuts";
 import { title, type Thread } from "@/lib/api";
-import { useConversationColour } from "@/components/conversation-colour";
-import { WORKFLOW_COLOURS, type WorkflowColour } from "@/lib/workflow-identity";
+import { CONVERSATION_COLOURS, useConversationColour, type ConversationColour } from "@/components/conversation-colour";
 
 type Props = {
   onMoveToProject?: (threads: Thread[]) => void;
@@ -248,7 +247,7 @@ export function ThreadActions({
                 icon: <Palette size={14} />,
                 run: () => {},
                 items: [
-                  ...WORKFLOW_COLOURS.map(value => ({
+                  ...CONVERSATION_COLOURS.map(value => ({
                     id: `colour:${value}`,
                     label: value.charAt(0).toUpperCase() + value.slice(1),
                     icon: <span className="conversation-colour-swatch" data-colour={value} aria-hidden="true" />,
@@ -302,7 +301,7 @@ export function ThreadActions({
         actions={actions}
         area={cloneElement(
           area as ReactElement<{
-            "data-conversation-colour"?: WorkflowColour | undefined;
+            "data-conversation-colour"?: ConversationColour | undefined;
             onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
           }>,
           {

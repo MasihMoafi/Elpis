@@ -106,6 +106,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     forward,
   } = previous;
   const { rememberFollowing, reconcileLiveThread, loadThread, openThread } = useOpenConversation({
+    attentionRef: previous.attentionState.attentionRef,
     composer,
     runtime,
     conversations,

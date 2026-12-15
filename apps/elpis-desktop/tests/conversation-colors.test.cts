@@ -152,6 +152,17 @@ test('an unread chat shows its chosen colour in its circle and keeps its bold ti
     assert.equal(await dot.getAttribute('data-state'), 'unread', 'the chat is still unread');
     assert.notEqual(await dot.evaluate(element => getComputedStyle(element).backgroundColor), amber, 'the unread circle changed from amber to the chosen colour');
     assert.equal(await target.locator('.thread-title').evaluate(element => getComputedStyle(element).fontWeight), '600', 'unread stays bold');
+    await choose(page, 'chat-a', 'Orange');
+    const orange = await dot.evaluate(element => getComputedStyle(element).backgroundColor);
+    assert.notEqual(orange, amber);
+    await dot.click();
+    await target.locator('.thread-dot[data-state="idle"]').waitFor();
+    assert.equal(await dot.evaluate(element => getComputedStyle(element).borderColor), orange);
+    assert.equal(await dot.evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
+    await dot.click();
+    await target.locator('.thread-dot[data-state="unread"]').waitFor();
+    assert.equal(await dot.evaluate(element => getComputedStyle(element).backgroundColor), orange);
+    assert.equal(await f.shown(), 'long-chat');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

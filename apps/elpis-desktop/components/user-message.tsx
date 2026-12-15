@@ -276,6 +276,12 @@ export function UserMessage({
       </form>
     );
   const whole = () => copyText ?? [body, ...attachments].filter(Boolean).join("\n");
+  const startEditing = () => {
+    if (!onEdit || busy) return;
+    setDraft(body);
+    setError("");
+    setEditing(true);
+  };
   const actions: MessageAction[] = [
     ...replyAction(onReply),
     copyTextAction(whole, false),
@@ -288,11 +294,7 @@ export function UserMessage({
             menuLabel: "Edit and retry",
             title: "Edit and resend",
             icon: <Pencil size={14} />,
-            run: () => {
-              setDraft(body);
-              setError("");
-              setEditing(true);
-            },
+            run: startEditing,
           },
         ]
       : []),
@@ -311,7 +313,14 @@ export function UserMessage({
         />
       }
     >
-      <div className="message user">
+      <div
+        className="message user"
+        onDoubleClick={event => {
+          const target = event.target;
+          if (!(target instanceof Element) || target.closest("a, button, input, [role=button], [role=link]")) return;
+          if (target === event.currentTarget || bodyRef.current?.contains(target)) startEditing();
+        }}
+      >
         {replyContent}
         <div
           ref={bodyRef}

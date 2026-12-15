@@ -9,6 +9,53 @@ const visibility = (page: import('playwright-core').Page, visible: boolean, focu
   window.dispatchEvent(new Event(value.focused ? 'focus' : 'blur'));
 }, { visible, focused });
 
+test('a chat dot toggles without navigation and revisiting the visible chat reads it', async () => {
+  const f = await fixture(), { page } = f;
+  try {
+    await f.open('chat-a');
+    const row = (id: string) => page.locator(`aside.sidebar .thread-row[data-thread-id="${id}"]`).first();
+    const hollow = (id: string) => row(id).getByRole('button', { name: /Mark as unread$/ });
+    const filled = (id: string) => row(id).getByRole('button', { name: /Mark as read$/ });
+    await hollow('chat-b').click();
+    await filled('chat-b').waitFor();
+    assert.equal(await f.shown(), 'chat-a');
+    await filled('chat-b').press('Space');
+    await hollow('chat-b').waitFor();
+    assert.equal(await f.shown(), 'chat-a');
+    f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a',
+      turn: { id: 't4', status: 'interrupted', items: [] } } });
+    await page.locator('.turn-stopped').filter({ hasText: 'Stopped.' }).waitFor();
+    await page.getByText('All green.', { exact: true }).waitFor();
+    await hollow('chat-a').press('Enter');
+    await filled('chat-a').waitFor();
+    await visibility(page, false);
+    await visibility(page, true);
+    await filled('chat-a').waitFor();
+    await row('chat-a').locator('.thread-link').click();
+    await hollow('chat-a').waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('reselecting a stale current chat fetches its missing final reply without losing the draft', async () => {
+  const f = await fixture(), { page } = f;
+  try {
+    await f.open('chat-a');
+    await page.getByText('All green.', { exact: true }).waitFor();
+    await f.composer.fill('Keep this draft');
+    f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a',
+      turn: { id: 'later', status: 'completed', items: [] } } });
+    const row = page.locator('aside.sidebar .thread-row[data-thread-id="chat-a"]').first();
+    await row.locator('.thread-dot[data-state="unread"]').waitFor();
+    f.turns.push(['later', 'Continue', 'Now visible']);
+    await row.locator('.thread-link').click();
+    await page.getByText('Now visible', { exact: true }).waitFor();
+    await row.locator('.thread-dot[data-state="idle"]').waitFor();
+    assert.equal(await f.composer.inputValue(), 'Keep this draft');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('background replies remain unread until their own visible chat regains focus', async () => {
   const f = await fixture(), { page } = f;
   try {

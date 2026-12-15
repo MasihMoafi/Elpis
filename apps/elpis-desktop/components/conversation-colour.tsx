@@ -1,10 +1,12 @@
 "use client";
 import { useState, useSyncExternalStore } from "react";
 import { appStorage } from "@/lib/projects";
-import { WORKFLOW_COLOURS, type WorkflowColour } from "@/lib/workflow-identity";
+import { WORKFLOW_COLOURS } from "@/lib/workflow-identity";
 
+export const CONVERSATION_COLOURS = [...WORKFLOW_COLOURS, "orange"] as const;
+export type ConversationColour = (typeof CONVERSATION_COLOURS)[number];
 const KEY = "elpis-conversation-colours-v1";
-type Colours = Record<string, WorkflowColour>;
+type Colours = Record<string, ConversationColour>;
 const empty = { colours: {} as Colours, error: "" };
 let snapshot = empty,
   pending = Promise.resolve(),
@@ -14,8 +16,8 @@ function readColours(): Colours {
   const raw: unknown = JSON.parse(appStorage().getItem(KEY) || "{}");
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw Error("Invalid conversation colours");
   return Object.fromEntries(
-    Object.entries(raw).filter((entry): entry is [string, WorkflowColour] =>
-      WORKFLOW_COLOURS.some(colour => colour === entry[1]),
+    Object.entries(raw).filter((entry): entry is [string, ConversationColour] =>
+      CONVERSATION_COLOURS.some(colour => colour === entry[1]),
     ),
   );
 }
@@ -49,7 +51,7 @@ function subscribe(listener: () => void) {
     if (!listeners.size) disconnect?.();
   };
 }
-function saveColour(id: string, colour: WorkflowColour | null) {
+function saveColour(id: string, colour: ConversationColour | null) {
   // Re-read inside the queue so assigning colours to separate rows preserves both changes.
   const task = pending
     .catch(() => {})
@@ -76,7 +78,7 @@ export function useConversationColour(id: string) {
   );
   const colour = colours[id];
   const [error, setError] = useState("");
-  async function choose(value: WorkflowColour | null) {
+  async function choose(value: ConversationColour | null) {
     setError("");
     try {
       await saveColour(id, value);

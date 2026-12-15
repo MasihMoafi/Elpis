@@ -1,3 +1,4 @@
+import type { useChatAttention } from "@/lib/use-sidebar-state";
 import type { ChatWiring } from "@/lib/chat-wiring";
 import { useCallback, type Dispatch, type SetStateAction } from "react";
 import { api, retryableSessionError, unreadable, type Thread } from "@/lib/api";
@@ -13,6 +14,7 @@ import type { Live, View } from "@/lib/workspace-types";
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 type OpenInputs = ChatWiring & {
+  attentionRef: ReturnType<typeof useChatAttention>["attentionRef"];
   composer: ReturnType<typeof useComposerState>;
   runtime: ReturnType<typeof useRuntimeState>;
   setView: Setter<View>;
@@ -22,6 +24,7 @@ type OpenInputs = ChatWiring & {
 };
 
 export function useOpenConversation({
+  attentionRef,
   composer,
   runtime,
   conversations,
@@ -244,11 +247,26 @@ export function useOpenConversation({
         if (scroll.current?.dataset.thread === thread.id) followEnd(scroll.current);
         setView("chat");
         setSidebar(false);
+        // A completion can arrive without its final item. Reselecting the
+        // current chat normally skips history, leaving that reply unseen.
+        if (attentionRef.current.pending[thread.id]?.length) {
+          const id = request.current, revision = liveRevision.current;
+          try {
+            const result = await api<HistoryPage & { thread: Thread }>(historyPath(thread.id));
+            if (request.current !== id || selectedRef.current?.id !== thread.id ||
+                result.thread?.id !== thread.id || !Array.isArray(result.data) ||
+                !result.data.some(entry => attentionRef.current.pending[thread.id]?.includes(entry.turnId))) return;
+            applyHistoryPage(thread.id, result, revision, true);
+            setDisplayedThreadId(thread.id);
+          } catch {
+            // Keep the live transcript and its unread indicator until the reply arrives.
+          }
+        }
         return;
       }
       await loadThread(thread);
     },
-    [loadThread, composerRef],
+    [loadThread, composerRef, attentionRef, applyHistoryPage],
   );
 
   return { rememberFollowing, reconcileLiveThread, loadThread, openThread };

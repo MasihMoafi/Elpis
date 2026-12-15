@@ -58,7 +58,6 @@ type Inputs = {
   attentionFor: (id: string) => NonNullable<ThreadProps["attention"]>;
   chatsOf: (ids: string[]) => Thread[];
   movingIds: (id: string) => string[];
-  markRead: ReturnType<typeof useChatAttention>["markRead"];
   prefetchThread: (thread: Thread) => void;
   openInNewTab: (thread: Thread) => void;
   clickRow: (thread: Thread, event: React.MouseEvent<HTMLButtonElement>, onOpen?: () => void) => void;
@@ -100,7 +99,6 @@ export function createSidebarThreadRow({
   organizationActions,
   attentionFor,
   chatsOf,
-  markRead,
   prefetchThread,
   openInNewTab,
   clickRow,
@@ -136,7 +134,7 @@ export function createSidebarThreadRow({
             : workflowRoots.get(thread.id)?.id === run.id && unreadIds.has(thread.id)
               ? "unread"
               : "idle"
-        : agentState(thread, waitingIds, isAgentRun(thread) ? new Set() : new Set(attention.unread)),
+        : agentState(thread, waitingIds, unreadIds),
       pinned = pins.includes(thread.id),
       bookmarked = bookmarks.includes(thread.id);
     const origin = workflowSteps.has(thread.id) ? null : chatOrigin(thread, loveActivity.threads);
@@ -163,17 +161,18 @@ export function createSidebarThreadRow({
     const providerIcon = maker
       ? <img className={maker.mono ? "model-logo mono" : "model-logo"} src={maker.src} alt={maker.label} />
       : null;
-    const statusIndicator = state === "unread" ? (
+    const actions = attentionFor(thread.id);
+    const dotLabel = state === "unread" ? "Unread response. Mark as read" : "Read. Mark as unread";
+    const statusIndicator = state === "unread" || state === "idle" ? (
       <button
+        type="button"
         data-slot="thread-dot"
-        className="thread-dot conversation-status"
+        className={`thread-dot relative cursor-pointer p-0 after:absolute after:-inset-2${state === "unread" ? " conversation-status" : ""}`}
         data-state={state}
-        aria-label="Unread response. Mark as read"
-        title="Unread response. Mark as read"
-        onClick={() => markRead(thread.id)}
+        aria-label={dotLabel}
+        title={dotLabel}
+        onClick={actions.onToggleRead}
       />
-    ) : state === "idle" ? (
-      <span className="thread-dot" data-state={state} aria-hidden="true" />
     ) : (
       <span
         className="thread-dot conversation-status"
@@ -201,7 +200,7 @@ export function createSidebarThreadRow({
         onBookmark={toggleBookmark}
         {...(identity ? { renameDescription: "The workflow name is saved on this device." } : {})}
         {...organizationActions(thread)}
-        attention={attentionFor(thread.id)}
+        attention={actions}
         {...(selection ? { selection } : {})}
         area={
           <ReorderItem
@@ -296,7 +295,7 @@ export function createSidebarThreadRow({
               )}
               {thread.forkedFromId && <span className="thread-nickname">Continued agent chat</span>}
             </button>
-            {providerIcon && state !== "idle" && (
+            {providerIcon && (
               <span className="conversation-activity-slot">{statusIndicator}</span>
             )}
             {bookmarked && (

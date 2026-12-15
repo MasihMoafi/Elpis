@@ -38,6 +38,39 @@ type Props = {
   children: React.ReactNode;
 };
 
+/** Clicking empty space leaves focus on the document, even in a different pane. */
+function useChatTyping(composerRef: React.RefObject<HTMLTextAreaElement | null>) {
+  useEffect(() => {
+    let inChat = true;
+    const rememberPane = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      inChat = !!target.closest(".chat-view") && !target.closest(".side-chat");
+    };
+    const resumeTyping = (event: KeyboardEvent) => {
+      if (
+        !inChat || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        event.ctrlKey || event.metaKey || event.altKey || [...event.key].length !== 1
+      ) return;
+      const target = event.target;
+      if (target !== document.body && !(target instanceof Element && target.matches(".chat-scroll"))) return;
+      const box = composerRef.current;
+      if (!box || box.readOnly || box.disabled || !box.getClientRects().length) return;
+      if (document.querySelector('.message.editing, [role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')) return;
+      // Focus before Chromium dispatches the text input. Native insertion keeps the caret and undo history.
+      box.focus({ preventScroll: true });
+    };
+    document.addEventListener("pointerdown", rememberPane, true);
+    document.addEventListener("focusin", rememberPane, true);
+    window.addEventListener("keydown", resumeTyping);
+    return () => {
+      document.removeEventListener("pointerdown", rememberPane, true);
+      document.removeEventListener("focusin", rememberPane, true);
+      window.removeEventListener("keydown", resumeTyping);
+    };
+  }, [composerRef]);
+}
+
 export function ComposerForm({
   composer,
   attachmentsState,
@@ -63,6 +96,7 @@ export function ComposerForm({
     attachmentsState;
   const { saveAttachments } = drafts;
   const draftOwner = selectedRef.current?.id || newDraftKey.current;
+  useChatTyping(composerRef);
   const restoreFocus = useRef(false);
   const bindComposer = useCallback((box: HTMLTextAreaElement | null) => {
     if (!box) restoreFocus.current = document.activeElement === composerRef.current;

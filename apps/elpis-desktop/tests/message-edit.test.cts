@@ -9,7 +9,7 @@ const { fixture, CWD } = require('./parity-fixture.cts');
 const PROMPT = 'Private pencil verdict 714\n\nمتن فارسی';
 const user = (turnId: string, id: string, text: string) => ({ turnId, item: { id, type: 'userMessage', content: [{ type: 'text', text }] } });
 const reply = (turnId: string, text: string) => ({ turnId, item: { id: `reply-${turnId}`, type: 'agentMessage', text } });
-type Locator = { locator(selector: string): Locator; filter(options: object): Locator; getByRole(role: string, options?: object): Locator; click(): Promise<void>; fill(value: string): Promise<void>; press(value: string): Promise<void>; inputValue(): Promise<string>; innerText(): Promise<string>; count(): Promise<number>; waitFor(): Promise<void> };
+type Locator = { locator(selector: string): Locator; filter(options: object): Locator; getByRole(role: string, options?: object): Locator; click(): Promise<void>; dblclick(): Promise<void>; fill(value: string): Promise<void>; press(value: string): Promise<void>; inputValue(): Promise<string>; innerText(): Promise<string>; count(): Promise<number>; waitFor(): Promise<void> };
 type Page = { locator(selector: string): Locator; getByRole(role: string, options: object): Locator; getByText(text: string, options: object): Locator };
 type Fixture = { page: Page; composer: Locator; posts: { path: string; body: unknown }[]; errors: unknown[]; open(id: string): Promise<void>; close(): Promise<void> };
 type History = (ReturnType<typeof user> | ReturnType<typeof reply>)[];
@@ -45,6 +45,11 @@ test('a complete recent Claude turn edits with an older cursor; Cancel/Escape an
   const form = page.getByRole('form', { name: 'Edit message', exact: true });
   const replacements = () => f.posts.filter(post => post.path.endsWith('/revert'));
   await composer.fill('Unrelated composer draft');
+  await turn.locator('.message-body').dblclick();
+  assert.equal(await edit.inputValue(), PROMPT);
+  await edit.press('Escape');
+  assert.equal(await composer.inputValue(), 'Unrelated composer draft');
+  assert.equal(replacements().length, 0);
   await turn.getByRole('button', { name: 'Edit message', exact: true }).click();
   assert.equal(await edit.inputValue(), PROMPT);
   await edit.fill('Cancelled revision');
@@ -86,6 +91,8 @@ test('a complete recent Claude turn edits with an older cursor; Cancel/Escape an
 test('the potentially incomplete first turn and a complete turn with delivered follow-ups stay blocked', t => using(t, {}, async (f, { history }) => {
   const { page } = f;
   const first = page.locator('.user-turn').filter({ hasText: 'Earlier input' });
+  await first.locator('.message-body').dblclick();
+  assert.equal(await page.getByRole('textbox', { name: 'Edited message', exact: true }).count(), 0);
   assert.equal(await first.getByRole('button', { name: 'Edit message', exact: true }).count(), 0);
   await first.getByRole('button', { name: 'Why editing is unavailable', exact: true }).click();
   await first.getByRole('status').filter({ hasText: /Load .*earlier messages/ }).waitFor();
