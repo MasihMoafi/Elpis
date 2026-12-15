@@ -32,6 +32,9 @@ export function useConversationList(
   const savingEfforts = useRef(new Map<string, { value: string }>());
   const settingsOf = useRef<Record<string, Pick<Thread, "model" | "modelProvider" | "reasoningEffort">>>({});
   const remember = (thread: Thread) => {
+    // History, resume and list reads can still report the last saved effort while a pick is in flight.
+    const pending = savingEfforts.current.get(thread.id);
+    if (pending) thread = { ...thread, reasoningEffort: pending.value };
     if (thread.model)
       settingsOf.current[thread.id] = {
         model: thread.model,

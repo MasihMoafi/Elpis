@@ -185,7 +185,7 @@ export function createConversationSettings({
         } catch (e) {
           if (latest.value !== effort) continue;
           apply(confirmed);
-          setError(errorText(e));
+          if (selectedRef.current?.id === id) setError(errorText(e));
           break;
         }
       }

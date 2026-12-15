@@ -81,9 +81,9 @@ export function useOpenConversation({
   }, []);
   const reconcileLiveThread = useCallback(
     (id: string, live: Live) => {
-      remember(live.thread);
-      upsertThread(live.thread);
-      if (selectedRef.current?.id === id) select({ ...selectedRef.current, ...live.thread });
+      const thread = remember(live.thread);
+      upsertThread(thread);
+      if (selectedRef.current?.id === id) select({ ...selectedRef.current, ...thread });
       if (live.thread.status) statusRevisions.current[id] = (statusRevisions.current[id] ?? 0) + 1;
       turnRevisions.current[id] = (turnRevisions.current[id] ?? 0) + 1;
       if (stoppingTurnsRef.current[id] !== live.activeTurnId) clearTurnStopping(id);

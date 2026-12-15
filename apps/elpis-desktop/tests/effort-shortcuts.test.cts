@@ -125,3 +125,52 @@ test('Ctrl+A copies the focused chat content without navigation and keeps compos
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('reopening a chat keeps its pending effort and a late refusal stays out of the other chat', async () => {
+  const base = { cwd: '/tmp/parity-fixture', model: 'sol', modelProvider: 'openai', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } };
+  const a = { ...base, id: 'chat-a', name: 'Parser', reasoningEffort: 'medium' };
+  const limited = { id: 'limited', model: 'claude/limited', displayName: 'Limited', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] };
+  const b = { ...base, id: 'chat-b', name: 'Docs', model: limited.model, modelProvider: 'claude', reasoningEffort: 'low' };
+  const resumes = new Map<string, number>();
+  const resume = (thread: typeof a) => {
+    const count = (resumes.get(thread.id) ?? 0) + 1;
+    resumes.set(thread.id, count);
+    return { thread: { ...thread, name: `${thread.name} ${count}` }, activeTurnId: null };
+  };
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const refusal = 'Parser effort was refused.';
+  const f = await fixture({ threads: [a, b], routes: { ...routes,
+    '/api/models': () => ({ data: [model, limited], nextCursor: null }),
+    '/api/threads/chat-a/resume': () => resume(a),
+    '/api/threads/chat-b/resume': () => resume(b),
+    '/api/threads/chat-a/effort': async () => { await pending; return { __http: 409, error: refusal }; },
+  } });
+  const { page } = f;
+  const effort = page.getByLabel('Reasoning effort', { exact: true });
+  const open = async (thread: typeof a, count: number) => {
+    await f.open(thread.id);
+    await page.locator('.thread-row.active').getByText(`${thread.name} ${count}`, { exact: true }).waitFor();
+  };
+  try {
+    await open(a, 1);
+    await chooseOption(effort, 'high');
+    await open(b, 1);
+    assert.equal(await controlValue(page.getByLabel('Model', { exact: true })), limited.model);
+    await f.composer.press('Shift+ArrowUp');
+    assert.equal(await controlValue(effort), 'low');
+    await open(a, 2);
+    assert.equal(await controlValue(page.getByLabel('Model', { exact: true })), model.model);
+    assert.equal(await controlValue(effort), 'high', 'a stale resume must not undo the pending choice');
+    await open(b, 2);
+    const response = page.waitForResponse('**/api/threads/chat-a/effort');
+    release();
+    await (await response).finished();
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.equal(await page.getByText(refusal).count(), 0);
+    assert.equal(await controlValue(effort), 'low');
+    await open(a, 3);
+    assert.equal(await controlValue(effort), 'medium');
+    assert.deepEqual(f.errors, []);
+  } finally { release(); await f.close(); }
+});
