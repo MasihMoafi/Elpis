@@ -1,29 +1,23 @@
 "use client";
 
-import { useId, useState, type ComponentProps } from "react";
+import { useContext, useId, useState, type ComponentProps } from "react";
 import { Textarea } from "@/components/ui/textarea";
 import { OptionList } from "@/components/slash-menu";
-
-const cheeky = { key: "butt", name: ":butt:", description: "Cheeky heart" };
-function CheekyHeart({ preview = false }: { preview?: boolean }) {
-  return <img className="inline-emoji" src="/cheeky-heart.svg" alt={preview ? "" : cheeky.description} title={cheeky.name} draggable={false} />;
-}
+import { EmojiContext, displayCustomEmoji } from "@/components/custom-emoji";
 
 const favorites = [
   { key: "heart", name: "❤️", description: "Heart" },
   { key: "thinking", name: "🤔", description: "Thinking" },
   { key: "laughing", name: "😂", description: "Laughing" },
-  { ...cheeky, icon: <CheekyHeart preview /> },
 ];
 
 /** Leave original messages intact for copying, editing and resending. */
 export function displayEmoji(text: string) {
-  if (!text.includes("<3") && !text.includes(cheeky.name)) return text;
+  if (!text.includes("<3") && !text.includes(":")) return text;
   return text.split(/(`+[^`]*`+)/u).map((part, index) => {
     if (index % 2) return part;
     const hearts = part.replace(/(^|\s)<3(?=$|[\s!.,?؟])/gu, "$1❤️");
-    if (!hearts.includes(cheeky.name)) return hearts;
-    return hearts.split(cheeky.name).flatMap((piece, i) => i ? [<CheekyHeart key={i} />, piece] : [piece]);
+    return displayCustomEmoji(hearts);
   });
 }
 
@@ -33,9 +27,10 @@ export function MessageInput({
   emoji = true, onChange, onKeyDown, onBlur, onSelect, ...props
 }: ComponentProps<typeof Textarea> & { emoji?: boolean }) {
   const id = useId();
+  const customEmoji = useContext(EmojiContext);
   const [match, setMatch] = useState<Match | null>(null);
   const [active, setActive] = useState(0);
-  const options = emoji && match ? favorites.filter(item =>
+  const options = emoji && match ? [...favorites, ...customEmoji.values()].filter(item =>
     item.key.startsWith(match.query) || item.description.toLowerCase().startsWith(match.query)
   ) : [];
   const open = options.length > 0;
@@ -65,7 +60,7 @@ export function MessageInput({
           onChange?.(event);
           const field = event.currentTarget;
           const end = field.selectionStart;
-          const token = emoji && field.selectionEnd === end && /(?:^|\s):([a-z]{0,8})$/i.exec(field.value.slice(Math.max(0, end - 12), end));
+          const token = emoji && field.selectionEnd === end && /(?:^|\s):([a-z_]{0,24})$/i.exec(field.value.slice(Math.max(0, end - 26), end));
           if (!token) return setMatch(null);
           const query = token[1]!.toLowerCase();
           setActive(0);

@@ -1,3 +1,4 @@
+import { serveEmoji } from "./personal-emoji.mts";
 import http from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -280,6 +281,8 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
         if (!automationTool && !cookies.some(value => same(value, sessionCookie)))
           throw new BridgeError("Open the application using its private launch URL", 401);
         const method = request.method;
+        if (method === "GET" && (url.pathname === "/api/emoji" || url.pathname.startsWith("/api/emoji/")))
+          return await serveEmoji(options.elpisHome ?? elpisHome(), url.pathname, response);
         if (url.pathname === "/api/health" && method === "GET")
           return json(response, 200, {
             connected: client.connected,
