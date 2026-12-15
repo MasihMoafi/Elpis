@@ -121,6 +121,7 @@ class SessionError extends Error {
     this.retryable = retryable;
   }
 }
+export const goneChat = (error: unknown) => error instanceof RequestError && error.status === 410;
 export const retryableSessionError = (error: unknown) => error instanceof SessionError && error.retryable;
 export const retryableReadError = (error: unknown) => retryableSessionError(error) ||
   (error instanceof RequestError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500));

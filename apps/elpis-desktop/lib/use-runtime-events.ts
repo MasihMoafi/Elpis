@@ -3,6 +3,7 @@ import type { PermissionMode } from "@/components/composer-controls";
 import {
   api,
   activityOf,
+  goneChat,
   isAgentRun,
   retryableSessionError,
   sessionReady,
@@ -204,6 +205,10 @@ export function useRuntimeEvents({
           })();
           const results = await Promise.allSettled([history, resume]);
           if (!open()) return;
+          if (results.some(result => result.status === "rejected" && goneChat(result.reason))) {
+            removeThreads(new Set([id]), false);
+            return;
+          }
           // A saved chat reads as empty until the resume has loaded it (see loadThread): read it again.
           if (results[0].status === "fulfilled" && results[0].value && results[1].status === "fulfilled" && shown()) {
             const again = await api<HistoryPage>(historyPath(id)).catch(() => null);

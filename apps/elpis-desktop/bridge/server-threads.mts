@@ -195,18 +195,26 @@ export async function handleThreadRoutes(
   }
   if (url.pathname === "/api/threads") {
     if (method === "GET") {
-      const query = pageQuery(url, true),
-        listed = await (query.archived && client.listArchivedThreads
-          ? client.listArchivedThreads(query)
-          : client.listThreads(query));
-      // A chat waiting to be deleted is archived, but it is not an archived chat.
-      const data = await state.mother.list(
-        query.archived ? listed.data.filter((item: { id: string }) => !trash.has(item.id)) : listed.data,
-        query,
-        trash.has,
-      );
-      json(response, 200, { ...listed, data });
-      return true;
+      const query = pageQuery(url, true);
+      const seen = new Set<string>();
+      let page = query;
+      for (;;) {
+        const listed = await (page.archived && client.listArchivedThreads
+          ? client.listArchivedThreads(page)
+          : client.listThreads(page));
+        const background = await state.automations?.backgroundThreadIds(listed.data);
+        // Keep a page of private reviews from leaving Recents empty when ordinary chats follow it.
+        const next = listed.nextCursor;
+        if (next && listed.data.length && listed.data.every(row => background?.has(row.id))) {
+          if (next === page.cursor || seen.has(next)) throw new BridgeError("Conversation paging stalled.", 502);
+          seen.add(next);
+          page = { ...query, cursor: next };
+          continue;
+        }
+        const data = await state.mother.list(listed.data, query, id => trash.has(id) || !!background?.has(id));
+        json(response, 200, { ...listed, data });
+        return true;
+      }
     }
     json(response, 201, await client.createThread(await body(request)));
     return true;
@@ -304,6 +312,14 @@ export async function handleThreadRoutes(
   );
   if (thread) {
     const id = decodeURIComponent(thread[1] ?? "");
+    // Restored tabs read and resume by ID before the first list arrives. Only the desktop projection
+    // excludes reviews. The scheduler continues to use the engine client directly.
+    const checkChat = async (row?: { id: string; parentThreadId?: string | null | undefined; source?: unknown }) => {
+      if ((await state.automations?.backgroundThreadIds(row ? [row] : []))?.has(id))
+        throw new BridgeError("This review runs in the background.", 410);
+    };
+    if (method === "GET" && (!thread[2] || thread[2] === "prompts")) await checkChat();
+    if (method === "POST" && thread[2] === "resume") await checkChat();
     if (thread[2] === "shell" && method === "POST") {
       json(response, 200, await client.shellCommand(id, await body(request)));
       return true;
@@ -316,6 +332,7 @@ export async function handleThreadRoutes(
       const query = pageQuery(url);
       if (query.cursor) query.cursor = historyCursors.resolve(id, query.cursor);
       const page = await client.readThread(id, query);
+      await checkChat(page.thread);
       json(response, 200, {
         ...page,
         thread: state.mother.decorate(page.thread),
@@ -367,6 +384,7 @@ export async function handleThreadRoutes(
       }
       await prepareLoveSpotTurn(loveSpot, id, operation, input);
       const result = await state.mother.mutate(id, operation, () => client[operation](id, input));
+      if (operation === "resume") await checkChat((result as { thread?: { id: string } }).thread);
       json(
         response,
         200,

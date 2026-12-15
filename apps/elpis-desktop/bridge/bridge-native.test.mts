@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { startDesktopServer } from "./server.mts";
-import { required, ROOT, CHILD, fixture } from "./bridge.fixtures.mts";
+import { required, ROOT, CHILD, CREATED, FORK, fixture } from "./bridge.fixtures.mts";
 
 test("live voice delivers SDP privately and ends the native call when its window disconnects", async t => {
   const { client, socket } = fixture();
@@ -169,6 +169,80 @@ test("live voice delivers SDP privately and ends the native call when its window
     2,
     "API-key accounts must never start a call",
   );
+});
+
+test("chat pages and search skip Matilda’s private reviewer and its agents, keeping namesakes and scheduled chats", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-review-list-"));
+  const automationsFile = path.join(home, "tasks.json");
+  const task = {
+    title: "Matilda review",
+    target: "reuse",
+    status: "paused",
+    runs: [],
+    rule: "DTSTART;TZID=UTC:20260101T080000\nRRULE:FREQ=DAILY",
+  };
+  const owner = "10000000-0000-0000-0000-000000000001";
+  await fs.mkdir(path.join(home, "matilda-review"));
+  await fs.writeFile(path.join(home, "matilda-review", "owner.json"), JSON.stringify({ automationId: owner }));
+  const tasks = [
+    { ...task, id: owner, threadId: ROOT },
+    { ...task, id: "10000000-0000-0000-0000-000000000002", threadId: FORK },
+  ];
+  await fs.writeFile(automationsFile, JSON.stringify({ version: 1, tasks }));
+  const { client, threads } = fixture({ threadListPaging: true });
+  const reviewer = required(threads.get(ROOT));
+  reviewer.name = task.title;
+  reviewer.preview = "Private review instructions";
+  threads.set(CREATED, { ...reviewer, id: CREATED, preview: "Ordinary chat" });
+  threads.set(FORK, { ...reviewer, id: FORK, preview: "Another schedule" });
+  await client.initialize();
+  const app = await startDesktopServer({ client, elpisHome: home, automationsFile });
+  t.after(async () => {
+    await app.close();
+    await fs.rm(home, { recursive: true, force: true });
+  });
+  const url = new URL(app.url);
+  const auth = await fetch(url.origin + "/api/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: url.origin },
+    body: JSON.stringify({ token: new URLSearchParams(url.hash.slice(1)).get("token") }),
+  });
+  const cookie = required(required(auth.headers.get("set-cookie")).split(";")[0]);
+  const list = async (query: string) => {
+    const response = await fetch(url.origin + "/api/threads?" + query, { headers: { Cookie: cookie } });
+    assert.equal(response.status, 200);
+    const page = await response.json();
+    return { ids: page.data.map((row: { id: string }) => row.id), next: page.nextCursor };
+  };
+  const history = (id: string) => fetch(url.origin + "/api/threads/" + id, { headers: { Cookie: cookie } });
+  // A saved tab can reopen before the first list page teaches the bridge about the reviewer's child.
+  for (const id of [ROOT, CHILD]) {
+    const restored = await history(id);
+    assert.equal(restored.status, 410);
+    assert.equal("data" in (await restored.json()), false);
+    const prompts = await fetch(url.origin + "/api/threads/" + id + "/prompts", { headers: { Cookie: cookie } });
+    assert.equal(prompts.status, 410);
+    const resumed = await fetch(url.origin + "/api/threads/" + id + "/resume", {
+      method: "POST",
+      headers: { Cookie: cookie, Origin: url.origin, "Content-Type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(resumed.status, 410);
+  }
+  assert.equal((await (await history(CREATED)).json()).thread.id, CREATED);
+  const first = await list("limit=1");
+  assert.deepEqual(first.ids, [CREATED]);
+  assert.ok(first.next);
+  assert.deepEqual(await list("limit=1&cursor=" + encodeURIComponent(first.next)), { ids: [FORK], next: null });
+  // The next page starts with the reviewer's child, even though its parent was on a different page.
+  assert.deepEqual((await list("includeAgentRuns=true&limit=1&cursor=1")).ids, [CREATED]);
+  assert.deepEqual((await list("includeAgentRuns=true")).ids, [CREATED, FORK]);
+  assert.deepEqual((await list("ancestorThreadId=" + ROOT)).ids, []);
+  assert.deepEqual((await list("searchTerm=Matilda")).ids, [CREATED, FORK]);
+  assert.deepEqual((await list("searchTerm=Private")).ids, []);
+  reviewer.archived = true;
+  assert.deepEqual((await list("archived=true")).ids, []);
+  assert.equal((await client.readThreadMetadata(ROOT)).id, ROOT);
 });
 
 test("HTTP requires capability/cookie, strict origin/host, allowlisted routes and contained assets", async t => {

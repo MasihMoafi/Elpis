@@ -118,6 +118,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     setView,
     setSidebar,
     setError,
+    removeThreads,
     rememberModes: (id, live) => forward.rememberModes(id, live),
   });
   useWorkspaceRestoration({

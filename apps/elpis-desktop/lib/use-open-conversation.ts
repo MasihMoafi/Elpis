@@ -1,7 +1,7 @@
 import type { useChatAttention } from "@/lib/use-sidebar-state";
 import type { ChatWiring } from "@/lib/chat-wiring";
 import { useCallback, type Dispatch, type SetStateAction } from "react";
-import { api, retryableSessionError, unreadable, type Thread } from "@/lib/api";
+import { api, goneChat, retryableSessionError, unreadable, type Thread } from "@/lib/api";
 import { activate, tabFor } from "@/lib/chat-tabs";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
 import { errorText } from "@/lib/error-text.mts";
@@ -20,6 +20,7 @@ type OpenInputs = ChatWiring & {
   setView: Setter<View>;
   setSidebar: Setter<boolean>;
   setError: Setter<string>;
+  removeThreads: (ids: Set<string>, permanent: boolean) => void;
   rememberModes: (id: string, live: Live) => void;
 };
 
@@ -38,6 +39,7 @@ export function useOpenConversation({
   setView,
   setSidebar,
   setError,
+  removeThreads,
   rememberModes,
 }: OpenInputs) {
   const {
@@ -163,6 +165,14 @@ export function useOpenConversation({
         // the Codex TUI, which resumes before it reads history, read it again once the resume below has loaded it.
         unread = !result.data.length && !result.nextCursor;
       } catch (e) {
+        if (goneChat(e)) {
+          if (request.current === id) {
+            setLoading(false);
+            setDisplayedThreadId(null);
+          }
+          removeThreads(new Set([thread.id]), false);
+          return;
+        }
         // 5 Nov, Masih: "this error doesn't even need to show ... the chat was loaded when this error showed." A chat already
         // on screen from its saved copy stays as it is; only a chat with nothing to show reports the failure.
         // The hover's early read may have landed while this one failed: show its copy instead of an error.
@@ -205,11 +215,13 @@ export function useOpenConversation({
           }
         }
       } catch (e) {
+        if (goneChat(e)) return removeThreads(new Set([thread.id]), false);
         if (request.current === id) setLiveError(prev => ({ ...prev, [thread.id]: errorText(e) }));
       }
     },
     [
       select,
+      removeThreads,
       setText,
       reconcileLiveThread,
       rememberFollowing,

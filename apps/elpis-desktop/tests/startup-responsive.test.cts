@@ -32,6 +32,36 @@ test('Workflows accepts its first click even when the desktop scripts arrive lat
   assert.equal(offered, false, 'a page button cannot take a click before it can process it');
 });
 
+for (const saved of ['tab', 'last chat']) test(`a saved reviewer ${saved} returns to a blank chat without resuming the review`, async (t: TestContext) => {
+  const storage: Record<string, string> = { 'elpis-last-chat': 'reviewer' };
+  if (saved === 'tab') storage['elpis-chat-tabs-v1'] = JSON.stringify({
+    tabs: [{ id: 'tab', threadId: 'reviewer', title: 'Private review' }], activeId: 'tab',
+  });
+  const f = await fixture({ storage, routes: {
+    '/api/threads/reviewer': () => ({ __http: 410, error: 'Background review' }),
+  } });
+  t.after(async () => { await f.close(); assert.deepEqual(f.errors, []); });
+  await f.page.waitForFunction(() => window.elpisDesktop?.storage?.getItem('elpis-last-chat') === '');
+  assert.equal(f.requests.some((request: { path: string }) => request.path === '/api/threads/reviewer/resume'), false);
+  assert.equal(await f.page.getByText('Private review', { exact: true }).count(), 0);
+  await f.open('chat-a');
+  assert.equal(await f.shown(), 'chat-a');
+});
+
+test('reconnecting drops an inactive reviewer tab and keeps the selected chat', async (t: TestContext) => {
+  const tabs = [{ id: 'tab', threadId: 'reviewer', title: 'Private review' }, { id: 'chosen', threadId: 'chat-a' }];
+  const f = await fixture({
+    storage: { 'elpis-chat-tabs-v1': JSON.stringify({ tabs, activeId: 'chosen' }) },
+    routes: { '/api/threads/reviewer/resume': () => ({ __http: 410, error: 'Background review' }) },
+  });
+  t.after(async () => { await f.close(); assert.deepEqual(f.errors, []); });
+  await f.page.waitForFunction(() => {
+    const saved = JSON.parse(window.elpisDesktop?.storage?.getItem('elpis-chat-tabs-v1') || 'null');
+    return saved?.tabs.length === 1 && saved.tabs[0].threadId === 'chat-a';
+  });
+  assert.equal(await f.shown(), 'chat-a');
+});
+
 for (const pending of ['threads', 'settings', 'health', 'restored chat', 'session', 'session last chat', 'unreachable', 'rejected']) test(`startup opens within two seconds with ${pending} pending`, async (t: TestContext) => {
   const f = await fixture({ desktop: true, width: 1440, height: 900, colorScheme: pending === 'unreachable' ? 'light' : 'dark' });
   let release: () => void = () => { throw new Error('gate not initialized'); };
