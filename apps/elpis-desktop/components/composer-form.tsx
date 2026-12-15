@@ -53,7 +53,10 @@ function useChatTyping(composerRef: React.RefObject<HTMLTextAreaElement | null>)
         event.ctrlKey || event.metaKey || event.altKey || [...event.key].length !== 1
       ) return;
       const target = event.target;
-      if (target !== document.body && !(target instanceof Element && target.matches(".chat-scroll"))) return;
+      // Reply anchors and folded messages take focus themselves. Never redirect a key
+      // from an interactive descendant such as a link, a disclosure or an inline editor.
+      if (target !== document.body && !(target instanceof Element &&
+          target.matches(".chat-scroll, .message.agent, .user-turn, .message-body[data-clamped]"))) return;
       const box = composerRef.current;
       if (!box || box.readOnly || box.disabled || !box.getClientRects().length) return;
       if (document.querySelector('.message.editing, [role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')) return;
