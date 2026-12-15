@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { existingSocket } from "../elpis-desktop/bridge/client-paths.mts";
+import attention from "../elpis-desktop/lib/attention-state.cts";
 import { agentState } from "../elpis-desktop/lib/agents.ts";
 import { readProjectChats, readProjects } from "../elpis-desktop/lib/projects.ts";
 import type { Thread } from "../elpis-desktop/lib/api.ts";
@@ -11,6 +12,8 @@ type Page = { data: Thread[]; nextCursor?: string | null };
 
 export async function snapshot(workspace: Record<string, string>, list: (cursor: string | null) => Promise<Page>) {
   const storage = { getItem: (key: string) => workspace[key] ?? null };
+  const { unread, plans } = attention.view(storage.getItem("elpis-chat-attention-v1"));
+  const newReplies = new Set(unread);
   const membership = readProjectChats(storage);
   const projects = new Map(readProjects(storage).projects.map(p => [p.id, p.name]));
   const rows = new Map<string, { project: string; name: string; status: string }>();
@@ -21,8 +24,11 @@ export async function snapshot(workspace: Record<string, string>, list: (cursor:
     for (const chat of page.data) {
       const project = projects.get(membership[chat.id] ?? "");
       const name = chat.name?.trim();
-      if (project && name && !chat.motherAgent && !chat.archivedAt && !rows.has(chat.id))
-        rows.set(chat.id, { project, name, status: agentState(chat) });
+      if (project && name && !chat.motherAgent && !chat.archivedAt && !rows.has(chat.id)) {
+        const state = agentState(chat, undefined, newReplies);
+        const status = state !== "waiting" && state !== "error" && plans[chat.id] ? "plan" : state;
+        rows.set(chat.id, { project, name, status });
+      }
     }
     cursor = page.nextCursor ?? null;
     if (cursor && seen.has(cursor)) throw Error("Chat list did not advance.");

@@ -24,3 +24,24 @@ test("incomplete or invalid sources do not masquerade as an empty project", asyn
   await assert.rejects(snapshot({ "elpis-projects-v1": "{" }, async () => ({ data: [] })), SyntaxError);
   assert.deepEqual(await snapshot({}, async () => ({ data: [] })), []);
 });
+
+test("the snapshot separates plan decisions from unread replies without exporting turn identifiers", async () => {
+  const attention = JSON.stringify({ version: 2, chats: {
+    a: { plan: "proposal", replies: { proposal: false } },
+    b: { replies: { response: false } },
+    c: { plan: "pending" },
+    d: { plan: "failed" },
+  } });
+  const result = await snapshot({ ...workspace, "elpis-chat-attention-v1": attention }, async () => ({ data: [
+    { id: "a", name: "Proposal", status: { type: "idle" } },
+    { id: "b", name: "Note", status: { type: "idle" } },
+    { id: "c", name: "Permission", status: { type: "active", activeFlags: ["waitingOnApproval"] } },
+    { id: "d", name: "Failure", status: { type: "systemError" } },
+  ] }));
+  assert.deepEqual(result, [
+    { project: "Library", name: "Proposal", status: "plan" },
+    { project: "Library", name: "Note", status: "unread" },
+    { project: "Library", name: "Permission", status: "waiting" },
+    { project: "Library", name: "Failure", status: "error" },
+  ]);
+});

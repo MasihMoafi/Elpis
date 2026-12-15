@@ -14,9 +14,10 @@ const LINE: Color32 = Color32::from_rgb(57, 65, 81);
 enum Status {
     Waiting,
     Error,
+    Plan,
     Working,
-    Idle,
     Unread,
+    Idle,
     #[default]
     #[serde(other)]
     Unknown,
@@ -28,13 +29,15 @@ impl Status {
             Self::Waiting => ("Needs you", Color32::from_rgb(250, 198, 111)),
             Self::Error => ("Blocked", Color32::from_rgb(255, 139, 151)),
             Self::Working => ("In progress", ACCENT),
-            Self::Idle | Self::Unread => ("Needs review", MUTED),
+            Self::Plan => ("Review plan", Color32::from_rgb(201, 174, 255)),
+            Self::Unread => ("New reply", ACCENT),
+            Self::Idle => ("Needs review", MUTED),
             Self::Unknown => ("Status unavailable", MUTED),
         }
     }
 
     fn needs_attention(self) -> bool {
-        matches!(self, Self::Waiting | Self::Error)
+        matches!(self, Self::Waiting | Self::Error | Self::Plan)
     }
 }
 
@@ -192,6 +195,8 @@ mod tests {
     fn decisions_lead_the_snapshot_and_ties_retain_recency() {
         let rows = serde_json::from_str(r#"[
             {"name":"Finished reply","status":"idle"},
+            {"name":"Routine reply","status":"unread"},
+            {"name":"Review design","status":"plan"},
             {"name":"Current work","status":"working"},
             {"name":"Waiting for a choice","status":"waiting"},
             {"name":"Newer failure","status":"error"},
@@ -200,8 +205,9 @@ mod tests {
         ]"#).unwrap();
         let board = Roadmap::new(rows);
         let visible: Vec<_> = board.rows.iter().filter(|r| r.matches("", true)).map(|r| r.name.as_str()).collect();
-        assert_eq!(visible, ["Waiting for a choice", "Newer failure", "Older failure"]);
-        assert_eq!(board.rows[3].status, Status::Working);
-        assert_eq!(board.rows[5].status.label().0, "Status unavailable");
+        assert_eq!(visible, ["Waiting for a choice", "Newer failure", "Older failure", "Review design"]);
+        assert_eq!(board.rows[4].status, Status::Working);
+        assert_eq!(board.rows[5].status.label().0, "New reply");
+        assert_eq!(board.rows[7].status.label().0, "Status unavailable");
     }
 }
