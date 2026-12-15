@@ -76,7 +76,7 @@ try {
       await page.getByRole('button', { name: 'Undo rewind', exact: true }).waitFor({ state: 'hidden' });
       await send(`FOLLOWUP_${mode}`, `FOLLOWUP_REPLY_${mode}`);
       const versionButton = (prompt: string, name: string) =>
-        page.locator('.message.user', { hasText: prompt }).getByRole('button', { name, exact: true });
+        page.locator('.user-turn').filter({ has: page.locator('.message.user', { hasText: prompt }) }).getByRole('button', { name, exact: true });
       await versionButton(`CONTINUED_${mode}`, 'Previous version').click();
       await page.getByText(`THIRD_REPLY_${mode}`, { exact: true }).waitFor();
       await versionButton(`SECOND_${mode}`, 'Next version').click();
