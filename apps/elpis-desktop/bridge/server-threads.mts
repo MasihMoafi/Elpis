@@ -275,7 +275,7 @@ export async function handleThreadRoutes(
       return true;
     }
   }
-  const sessionContext = url.pathname.match(/^\/api\/threads\/([^/]+)\/(goal|session-context|session-intent)$/);
+  const sessionContext = url.pathname.match(/^\/api\/threads\/([^/]+)\/(goal|session-context)$/);
   if (sessionContext) {
     const id = decodeURIComponent(sessionContext[1] ?? ""),
       action = sessionContext[2];
@@ -289,10 +289,6 @@ export async function handleThreadRoutes(
     }
     if (action === "session-context" && method === "GET") {
       json(response, 200, await client.sessionContext(id));
-      return true;
-    }
-    if (action === "session-intent" && method === "POST") {
-      json(response, 201, await client.createSessionIntent(id, await body(request)));
       return true;
     }
     throw new BridgeError("Method is not allowed", 405);

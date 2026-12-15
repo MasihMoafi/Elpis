@@ -8,7 +8,7 @@ const { assertUiFit } = require('./ui-fit.cts');
 for (const colorScheme of ['light']) test(`goal slash and right Context tab: set, read, clear, errors, file editing and missing intent (${colorScheme})`, async () => {
   let goal: { objective: string; status: string } | null = null;
   let reject = false, content = '# Session intent\n\nKeep this project focused.', mtimeMs = 1;
-  const rows = files(); rows[0] = { ...rows[0], exists: false, included: false, selectable: false, reason: 'Project session intent' };
+  const rows = files(); rows[0] = { ...rows[0], name: 'ES.md', path: '/tmp/parity-fixture/ES.md', exists: false, included: false, selectable: false, reason: 'Project session intent' };
   rows.push({ name: 'Selected skill', path: '/tmp/parity-fixture/skills/selected/SKILL.md', group: 'skills', estimatedTokens: 120, included: true, selectable: false, reason: 'Loaded in this chat' });
   const f = await fixture({ desktop: true, width: 1440, height: 900, colorScheme, routes: { ...contextRoutes(),
     '/api/threads/chat-a/goal': (body: { clear?: boolean; objective: string } | null) => {
@@ -30,7 +30,8 @@ for (const colorScheme of ['light']) test(`goal slash and right Context tab: set
     await command('/goal Finish the parser and verify Persian متن wrapping.');
     await panel.getByText('Finish the parser and verify Persian متن wrapping.', { exact: true }).waitFor();
     assert.equal(f.posts.some((p: { path: string }) => p.path.endsWith('/turns')), false, 'slash goal is not sent as a normal turn');
-    await panel.getByText('Not created yet', { exact: true }).waitFor();
+    await panel.getByText('DURABLE MEMORY', { exact: true }).waitFor();
+    assert.equal(await panel.getByText('ES.md', { exact: true }).count(), 0);
     assert.equal(await panel.getByRole('button', { name: 'Create ES.md', exact: true }).count(), 0, 'Elpis owns ES.md creation');
     reject = true; await command('/goal A rejected replacement'); await f.page.getByText('Goal changed elsewhere. Retry.', { exact: true }).waitFor();
     assert.equal(await f.composer.inputValue(), '/goal A rejected replacement', 'a rejected goal keeps the typed condition for retry');

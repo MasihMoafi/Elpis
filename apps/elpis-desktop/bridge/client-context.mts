@@ -1,3 +1,4 @@
+import fs from "node:fs";
 export { internal_withTurnModels } from "./client-rollout-cache.mts";
 import { BridgeError, object, text, threadId } from "./validate.mts";
 import {
@@ -8,8 +9,6 @@ import {
   restoredTokenUsage,
   rolloutShares,
 } from "./elpis-features.mts";
-import fs from "node:fs";
-import path from "node:path";
 import { sessionContextFiles } from "./session-context.mts";
 import { BUILT_IN_KEY_PROVIDERS } from "./provider-settings.mts";
 import { internal_decorate } from "./client-thread-list.mts";
@@ -69,37 +68,6 @@ export async function impl_sessionContext(this: DesktopClient, clientState: Clie
     goal,
     writable: internal_decorate.call(this, clientState, thread).desktopAccess.writable,
   };
-}
-
-export async function impl_createSessionIntent(
-  this: DesktopClient,
-  clientState: ClientState,
-  id: unknown,
-  input: unknown,
-) {
-  threadId(id);
-  object(input, []);
-  return internal_mutate(clientState, id, async () => {
-    const { thread } = await internal_rpc(this, clientState, "thread/read", { threadId: id, includeTurns: false });
-    if (thread?.id !== id) throw new BridgeError("Elpis returned another thread", 502);
-    if (!internal_decorate.call(this, clientState, thread).desktopAccess.writable)
-      throw new BridgeError("Only this agent’s parent can create its session intent.", 409);
-    if (typeof thread.cwd !== "string" || !path.isAbsolute(thread.cwd))
-      throw new BridgeError("Open a project folder first.");
-    const file = path.join(await fs.promises.realpath(thread.cwd), "ES.md");
-    let handle;
-    try {
-      handle = await fs.promises.open(file, "wx", 0o600);
-      await handle.writeFile("# Session intent\n\n");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST")
-        throw new BridgeError("ES.md already exists. Open it to edit the current intent.", 409);
-      throw error;
-    } finally {
-      await handle?.close();
-    }
-    return { path: file };
-  });
 }
 
 export async function impl_setContextFile(this: DesktopClient, clientState: ClientState, id: unknown, raw: unknown) {

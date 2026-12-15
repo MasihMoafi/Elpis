@@ -21,6 +21,10 @@
 :is(.workflow-mark, .conversation-colour-swatch)[data-colour="rose"], [data-conversation-colour="rose"] { --workflow-colour:light-dark(#a73459,#f39cbb); }
 :is(.workflow-mark, .conversation-colour-swatch)[data-colour="green"], [data-conversation-colour="green"] { --workflow-colour:light-dark(#29683f,#8bd49f); }
 :is(.workflow-mark, .conversation-colour-swatch)[data-colour="amber"], [data-conversation-colour="amber"] { --workflow-colour:var(--brand-accent); }
+/* The optional title colour never changes the activity or selection indicators.
+   A manual choice lives on the outer row and takes precedence over the generated one. */
+.thread-row[data-conversation-colour] .thread-link[data-conversation-colour] { --workflow-colour:inherit; }
+.thread-link[data-conversation-colour] .thread-title { color:light-dark(color-mix(in oklab, var(--workflow-colour) 56%, var(--foreground)), color-mix(in oklab, var(--workflow-colour) 85%, var(--foreground))); }
 /* The mark retains its status shape while using the conversation's chosen colour. */
 .thread-row[data-conversation-colour] :is(.conversation-state-slot, .conversation-activity-slot) .thread-dot[data-state="idle"] { border-color:var(--workflow-colour); background:transparent; }
 .thread-row[data-conversation-colour] :is(.conversation-state-slot, .conversation-activity-slot) .thread-dot:not([data-state="working"]):not([data-state="idle"]) { border-color:var(--workflow-colour); background:var(--workflow-colour); }

@@ -1,6 +1,6 @@
 import type React from "react";
 import { Bookmark, ChevronRight } from "lucide-react";
-import { AgentIdentity, type agentColourSlots } from "@/components/agent-identity";
+import { AgentIdentity, chatIdentity, type agentColourSlots } from "@/components/agent-identity";
 import { ReorderItem, type useReorder } from "@/components/reorder";
 import { ThreadActions } from "@/components/thread-actions";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,7 @@ import type { useLoveActivity } from "@/lib/use-love-activity";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useChatAttention } from "@/lib/use-sidebar-state";
 import type { useSidebarThreads } from "@/lib/use-sidebar-threads";
-import { runSummary, type WorkflowRun } from "@/lib/workflow-identity";
+import { WORKFLOW_COLOURS, runSummary, type WorkflowRun } from "@/lib/workflow-identity";
 import type { View } from "@/lib/workspace-types";
 
 type ThreadProps = React.ComponentProps<typeof ThreadActions>;
@@ -33,6 +33,7 @@ type Inputs = {
   marked: string[];
   childCursors: Record<string, string | null>;
   searchTerm: string;
+  colorfulChats: boolean;
   agentColours: ReturnType<typeof agentColourSlots>;
   setExpanded: Setter<Record<string, boolean>>;
   checkedChildren: React.RefObject<Set<string>>;
@@ -78,6 +79,7 @@ export function createSidebarThreadRow({
   childCursors,
   searchTerm,
   agentColours,
+  colorfulChats,
   setExpanded,
   checkedChildren,
   loadChildren,
@@ -243,6 +245,7 @@ export function createSidebarThreadRow({
             <button
               data-slot="chat-row"
               className="thread-link"
+              data-conversation-colour={colorfulChats ? WORKFLOW_COLOURS[chatIdentity(thread.id).colour % WORKFLOW_COLOURS.length] : undefined}
               onPointerEnter={() => prefetchThread(thread)}
               onFocus={() => prefetchThread(thread)}
               onMouseDown={event => {
@@ -262,6 +265,7 @@ export function createSidebarThreadRow({
                 {isAgent(thread) || workflowSteps.has(thread.id) || run ? (
                   <AgentIdentity
                     compact
+                    subagent={!run && isAgent(thread)}
                     metadataInTitle={depth > 0 && !run}
                     id={thread.id}
                     {...(colourSlot !== undefined ? { colourSlot } : {})}

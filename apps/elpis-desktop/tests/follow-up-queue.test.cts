@@ -1,5 +1,5 @@
 // Queue or steer, per message, as Claude's desktop app has it (read from its source): while a turn runs, Enter sends the
-// message into the run and Ctrl+Enter queues it for later (Settings → General → Follow-up behavior swaps the two); the
+// message into the run and Ctrl+Enter or Alt+Enter queues it for later (Settings → General → Follow-up behavior swaps the two); the
 // send button's tooltip names both keys and its "More send options" menu does the other one with the mouse; queued
 // messages wait above the box, count themselves ("2 messages queued"), collapse into a stack, and can be sent now,
 // edited in the composer or removed. Real key presses. Local bridge fixture; no engine or model.
@@ -7,8 +7,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
 const { leaveSettings, openSettings } = require('./controls.cts');
-type Locator = { waitFor(options?: object): Promise<void>; click(): Promise<void>; fill(text: string): Promise<void>; inputValue(): Promise<string>; getAttribute(name: string): Promise<string | null>; count(): Promise<number>; getByText(text: string, options?: object): Locator; getByRole(role: string, options?: object): Locator };
-type Page = { getByRole(role: string, options?: object): Locator; getByText(text: string | RegExp, options?: object): Locator; keyboard: { press(key: string): Promise<void> }; waitForFunction(fn: () => boolean): Promise<void>; evaluate<T>(fn: () => T): Promise<T> };
+type Locator = { nth(n: number): Locator; boundingBox(): Promise<{ y: number; height: number } | null>; waitFor(options?: object): Promise<void>; click(): Promise<void>; fill(text: string): Promise<void>; inputValue(): Promise<string>; getAttribute(name: string): Promise<string | null>; count(): Promise<number>; getByText(text: string, options?: object): Locator; getByRole(role: string, options?: object): Locator };
+type Page = { locator(css: string): Locator; getByRole(role: string, options?: object): Locator; getByText(text: string | RegExp, options?: object): Locator; keyboard: { press(key: string): Promise<void> }; waitForFunction(fn: () => boolean): Promise<void>; evaluate<T>(fn: () => T): Promise<T> };
 type Fixture = { page: Page; composer: Locator; posts: { path: string; body: { text: string } }[]; errors: unknown[]; open(id: string): Promise<void>; close(): Promise<void>; emit(name: string, data: object): void };
 
 async function using(options: object, run: (f: Fixture) => Promise<void>) {
@@ -37,9 +37,9 @@ const queueMany = async (f: Fixture, ...texts: string[]) => { for (const text of
 
 test('Enter sends into the running turn, Ctrl+Enter queues that one message, and the send button names both keys', () => using({}, async f => {
   const { page, composer } = f;
-  assert.equal(await composer.getAttribute('placeholder'), 'Enter to send, Ctrl+Enter to queue for later');
+  assert.equal(await composer.getAttribute('placeholder'), 'Enter to send, Ctrl+Enter or Alt+Enter to queue for later');
   await composer.fill('anything');
-  assert.equal(await sendButton(page).getAttribute('title'), 'Send (Enter)\nQueue for later (Ctrl+Enter)', 'the tooltip lists both keys, as Claude\'s does');
+  assert.equal(await sendButton(page).getAttribute('title'), 'Send (Enter)\nQueue for later (Ctrl+Enter or Alt+Enter)', 'the tooltip lists both keys, as Claude\'s does');
   await composer.fill('');
 
   await type(f, 'steer this', 'Enter');
@@ -51,9 +51,9 @@ test('Enter sends into the running turn, Ctrl+Enter queues that one message, and
   assert.equal(await page.getByText('1 message queued', { exact: true }).count(), 1, 'the tray counts its messages');
 
   await choose(f, 'Queue');
-  assert.equal(await composer.getAttribute('placeholder'), 'Enter to queue for later, Ctrl+Enter to send now');
+  assert.equal(await composer.getAttribute('placeholder'), 'Enter or Alt+Enter to queue for later, Ctrl+Enter to send now');
   await composer.fill('anything');
-  assert.equal(await sendButton(page).getAttribute('title'), 'Queue for later (Enter)\nSend now (Ctrl+Enter)');
+  assert.equal(await sendButton(page).getAttribute('title'), 'Queue for later (Enter or Alt+Enter)\nSend now (Ctrl+Enter)');
 }));
 
 test('Alt+Enter queues without steering under either follow-up preference', () => using({}, async f => {
@@ -63,6 +63,14 @@ test('Alt+Enter queues without steering under either follow-up preference', () =
   await type(f, 'later two', 'Alt+Enter');
   assert.deepEqual(steered(f), []);
   await f.page.getByText('2 messages queued', { exact: true }).waitFor();
+  const tray = queueList(f.page);
+  const working = await f.page.locator('.composer-working').boundingBox();
+  const queued = await tray.boundingBox();
+  assert.ok(working && queued && queued.y >= working.y + working.height);
+  await tray.getByRole('button', { name: 'Send now', exact: true }).nth(1).click();
+  await tray.getByText('later one', { exact: true }).waitFor();
+  await f.page.getByText('1 message queued', { exact: true }).waitFor();
+  assert.deepEqual(steered(f), ['later two']);
 }));
 
 test('one queued message: Send now, Edit in composer and Remove from queue', () => using({}, async f => {

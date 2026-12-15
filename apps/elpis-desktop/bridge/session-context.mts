@@ -11,9 +11,7 @@ type Entry = {
   estimatedTokens?: number;
   included?: boolean;
   selectable?: boolean;
-  exists?: boolean;
   reason?: string;
-  projectIntent?: boolean;
 };
 type RecordLine = {
   type?: string;
@@ -92,7 +90,7 @@ async function admittedPaths(file: unknown) {
   return result;
 }
 
-/** Keep engine admission authoritative. Add only paths recorded as admitted, plus the requested project intent. */
+/** Keep engine admission authoritative. Add only paths recorded as admitted, without inventing a project checkpoint. */
 export async function sessionContextFiles(thread: { path?: unknown; cwd?: unknown }, sources: Entry[]) {
   const files = [...sources],
     seen = new Set(files.map(file => file.path));
@@ -110,23 +108,6 @@ export async function sessionContextFiles(thread: { path?: unknown; cwd?: unknow
       selectable: false,
       reason: "Recorded as loaded in this chat",
     });
-  }
-  if (typeof thread.cwd === "string" && path.isAbsolute(thread.cwd)) {
-    const file = path.join(thread.cwd, "ES.md");
-    if (!seen.has(file)) {
-      const stat = await fs.promises.stat(file).catch(() => null);
-      files.unshift({
-        name: "ES.md",
-        path: file,
-        group: "sessionContinuity",
-        estimatedTokens: Math.ceil((stat?.size ?? 0) / 4),
-        included: false,
-        selectable: false,
-        exists: stat?.isFile() ?? false,
-        reason: "Project session intent",
-        projectIntent: true,
-      });
-    }
   }
   return { files };
 }

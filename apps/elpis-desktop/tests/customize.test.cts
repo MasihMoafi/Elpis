@@ -79,3 +79,52 @@ test('pstack is available directly and through search, with a retry after failur
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Customize opens each section before discovery finishes and keeps results visible during a failed refresh', async () => {
+  const s = state();
+  let release: () => void = () => {}, fail: () => void = () => {}, reads = 0;
+  const first = new Promise<void>(resolve => { release = resolve; });
+  const refresh = new Promise<void>(resolve => { fail = resolve; });
+  const f = await fixture({ routes: {
+    '/api/customize': async () => {
+      const read = ++reads;
+      if (read === 1) await first;
+      if (read === 2) { await refresh; return { __http: 503, error: 'Discovery unavailable' }; }
+      return s.reply();
+    },
+  } });
+  try {
+    const { page } = f;
+    const customize = page.locator('.nav-list').getByRole('button', { name: 'Customize', exact: true });
+    const section = (name: string) => page.getByRole('radio', { name, exact: true }).click();
+    await f.open('chat-a');
+    await customize.click();
+    await page.getByRole('button', { name: 'Create skill' }).waitFor();
+    assert.equal(await page.getByText('No skills yet').count(), 0);
+    await section('Plugins');
+    await page.getByRole('button', { name: 'Add plugins' }).waitFor();
+    await section('Connectors');
+    await page.getByRole('button', { name: 'Manage connectors' }).waitFor();
+    await f.open('chat-a');
+    await customize.click();
+    release();
+    const pdf = page.getByRole('switch', { name: 'Use pdf' });
+    await pdf.waitFor();
+    assert.equal(reads, 1, 'returning shares pending discovery');
+    await f.open('chat-a');
+    await customize.click();
+    await pdf.waitFor();
+    await section('Plugins');
+    await page.getByRole('switch', { name: 'Use Docs' }).waitFor();
+    await section('Connectors');
+    const rag = page.getByRole('switch', { name: 'Use rag' });
+    await rag.waitFor();
+    fail();
+    await page.getByText(/Discovery unavailable/).waitFor();
+    assert.ok(await rag.isVisible());
+    s.connectors[0]!.enabled = false;
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Use rag"]')?.getAttribute('aria-checked') === 'false');
+    assert.deepEqual(f.errors, []);
+  } finally { release(); fail(); await f.close(); }
+});

@@ -159,7 +159,7 @@ for (const colorScheme of ['light', 'dark']) test(`ticking Read aloud on the Ope
 for (const connected of [0, 3]) for (const colorScheme of ['light']) test(`accounts precede advanced APIs with ${connected} connected subscriptions in ${colorScheme}, including an open form and reload`, async () => {
  let config: Config = { version: 'v1', write: { available: true }, managed: { modelProvider: null }, providers: [] };
  const subscription = (state: string) => ({ state, models: state === 'connected' ? ['Subscription model'] : [], usage: [] });
- const accounts = { openai: { auth: connected ? { state: 'signedIn', email: 'account-with-a-long-name@example.test', plan: 'Plus' } : { state: 'signedOut' }, usage: [], usageError: null },
+ const accounts = { openai: { auth: connected ? { state: 'signedIn', method: 'ChatGPT', email: 'account-with-a-long-name@example.test', plan: 'Plus' } : { state: 'signedOut' }, usage: [], usageError: null },
   claude: subscription(connected === 3 ? 'connected' : 'notConnected'), gemini: subscription(connected === 3 ? 'connected' : 'notConnected'), openrouter: [] };
  const reportAccounts: { resolve?: () => void } = {};
  const reported = connected === 0 && colorScheme === 'light' ? new Promise(resolve => { reportAccounts.resolve = () => resolve(accounts); }) : accounts;
@@ -189,6 +189,9 @@ for (const connected of [0, 3]) for (const colorScheme of ['light']) test(`accou
   for (const width of [1440, 600]) {
    await page.setViewportSize({ width, height: 1000 });
    await panel.locator('[data-provider="openai"]').scrollIntoViewIfNeeded();
+   const edges = await panel.locator('.provider-card > header > .settings-badge').evaluateAll(nodes =>
+    nodes.map(node => node.getBoundingClientRect().right));
+   assert.ok(edges.length >= 3 && Math.max(...edges) - Math.min(...edges) < 1, 'account badges share one right edge');
    await page.screenshot({ path: `/tmp/a96-shots/renderer-${connected}-${colorScheme}-${width}-collapsed.png` });
    const summary = advanced.locator('summary');
    await summary.scrollIntoViewIfNeeded(); await summary.focus(); await page.keyboard.press('Enter');

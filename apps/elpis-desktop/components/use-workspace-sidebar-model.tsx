@@ -304,6 +304,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     childCursors,
     searchTerm,
     agentColours,
+    colorfulChats: preferences.colorfulChats,
     setExpanded,
     checkedChildren,
     loadChildren,

@@ -18,7 +18,6 @@ type ContextFile = {
   reason: string;
   selectable: boolean;
   exists?: boolean;
-  projectIntent?: boolean;
 };
 type Sources = {
   files: ContextFile[];
@@ -229,7 +228,7 @@ export function ContextFiles({
         </p>
       )}
       {groups.map(([group, label]) => {
-        const rows = sources?.files.filter(file => file.group === group) ?? [];
+        const rows = sources?.files.filter(file => file.group === group && !(group === "sessionContinuity" && file.name === "ES.md" && !file.included)) ?? [];
         if (!rows.length) return null;
         return (
           <section key={group} aria-label={label}>
@@ -269,11 +268,7 @@ export function ContextFiles({
                           <span className="context-file-state">
                             {saving === file.path
                               ? "Saving…"
-                              : file.projectIntent && !file.included
-                                ? "PROJECT FILE"
-                                : file.included
-                                  ? "INCLUDED"
-                                  : "EXCLUDED"}
+                              : file.included ? "INCLUDED" : "EXCLUDED"}
                           </span>
                         </>
                       )}

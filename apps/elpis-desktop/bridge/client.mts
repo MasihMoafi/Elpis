@@ -357,9 +357,6 @@ export class DesktopClient extends EventEmitter {
   async sessionContext(id?: unknown) {
     return clientContext.impl_sessionContext.call(this, this.#state, id);
   }
-  async createSessionIntent(id?: unknown, input?: unknown) {
-    return clientContext.impl_createSessionIntent.call(this, this.#state, id, input);
-  }
   async setContextFile(id?: unknown, input?: unknown) {
     return clientContext.impl_setContextFile.call(this, this.#state, id, input);
   }

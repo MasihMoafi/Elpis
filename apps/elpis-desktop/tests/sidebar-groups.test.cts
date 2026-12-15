@@ -52,7 +52,10 @@ for (const colorScheme of ['light', 'dark']) test(`recorded spawned agents nest 
     await row(page, child.id).getByRole('button', { name: `Expand agents in ${child.name}` }).press('Enter');
     await allRows(grandchild.id).waitFor();
     assert.deepEqual(await idsIn(recents(page)), [parent.id, child.id, grandchild.id, helper.id, leaf.id], 'agents appear immediately after their parent');
+    const branch = (id: string) => row(page, id).getByRole('img', { name: 'Subagent', exact: true });
+    assert.equal(await branch(parent.id).count(), 0, 'a chat with children is not itself a subagent');
     for (const [thread, depth] of [[child, 1], [grandchild, 2], [helper, 2]] as const) {
+      assert.ok(await branch(thread.id).boundingBox(), 'a subagent has a visible branch mark even without chat colours');
       assert.equal(await allRows(thread.id).count(), 1, 'each agent has exactly one sidebar row');
       assert.equal(await row(page, thread.id).evaluate(el => getComputedStyle(el).paddingLeft), '0px');
       const owner = depth === 2 ? child : parent;

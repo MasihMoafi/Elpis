@@ -1,7 +1,7 @@
 "use client";
 
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { RefreshCw, Trash2 } from "lucide-react";
 import { FolderIcon, PlusIcon, SettingsIcon } from "@/components/elpis-icons";
 import { FileRefLink } from "@/components/file-ref";
@@ -70,20 +70,64 @@ const skillOrigin = (skill: Skill) =>
         : "Protected skill";
 const skillProtection = (skill: Skill) => `${folderOf(skill.path)}. This skill can be turned off instead.`;
 
-export function CustomizeView({
-  cwd,
-  onCreateSkill,
-  onOpenSettings,
-  onConnectGithub,
-}: {
+// Keep only the last project's discovery in this window. A return visit can reuse an
+// unfinished read, and a write that finishes while away can update the reopened page.
+const empty: Customize = { skills: {}, plugins: {}, connectors: {} };
+function discovery(cwd: string | null) {
+  let snapshot = { data: empty, error: "" };
+  let pending: Promise<void> | null = null;
+  const listeners = new Set<() => void>();
+  const publish = (data: Customize, error = "") => {
+    pending = null;
+    snapshot = { data, error };
+    listeners.forEach(listener => listener());
+  };
+  const load = () => {
+    if (pending) return pending;
+    if (snapshot.error) publish(snapshot.data);
+    const read: Promise<void> = api<Customize>(`/customize${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`)
+      .then(readCustomize)
+      .then(data => {
+        if (pending === read) publish(data);
+      })
+      .catch(cause => {
+        if (pending === read) publish(snapshot.data, message(cause));
+      });
+    pending = read;
+    return read;
+  };
+  return {
+    cwd,
+    get: () => snapshot,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    load,
+    reload: () => {
+      pending = null; // A read started before the settings write cannot confirm it.
+      return load();
+    },
+    publish,
+  };
+}
+let lastProject: ReturnType<typeof discovery> | undefined;
+
+type CustomizeProps = {
   cwd: string | null;
   onCreateSkill: () => void;
   onOpenSettings: () => void;
   onConnectGithub?: () => void;
-}) {
+};
+export function CustomizeView(props: CustomizeProps) {
+  return <ProjectCustomize key={props.cwd ?? ""} {...props} />;
+}
+function ProjectCustomize({ cwd, onCreateSkill, onOpenSettings, onConnectGithub }: CustomizeProps) {
   const [section, setSection] = useState<Section>("skills");
-  const [data, setData] = useState<Customize | null>(null),
-    [error, setError] = useState("");
+  const [project] = useState(() => lastProject?.cwd === cwd ? lastProject : discovery(cwd));
+  const { data, error: loadError } = useSyncExternalStore(project.subscribe, project.get, project.get);
+  const { load, reload, publish: setData } = project;
+  const [error, setError] = useState("");
   const [savingGithub, setSavingGithub] = useState(false);
   const [savingMcp, setSavingMcp] = useState<string | null>(null),
     [connectorErrors, setConnectorErrors] = useState<Record<string, string>>({});
@@ -98,17 +142,10 @@ export function CustomizeView({
     const timer = window.setTimeout(() => setDeleted(null), 4000);
     return () => window.clearTimeout(timer);
   }, [deleted]);
-  const load = useCallback(async () => {
-    try {
-      setError("");
-      setData(readCustomize(await api<Customize>(`/customize${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`)));
-    } catch (cause) {
-      setError(message(cause));
-    }
-  }, [cwd]);
   useEffect(() => {
-    void load();
-  }, [load]);
+    lastProject = project;
+    void project.load();
+  }, [project]);
   useEffect(() => {
     if (section !== "connectors") return;
     const refresh = () => {
@@ -144,7 +181,7 @@ export function CustomizeView({
         enabled,
         ...(cwd ? { cwd } : {}),
       });
-      setData(previous => previous && readCustomize({ ...previous, skills }));
+      setData(readCustomize({ ...project.get().data, skills }));
     } catch (cause) {
       setError(message(cause));
     } finally {
@@ -157,12 +194,11 @@ export function CustomizeView({
     setSavingMcp(connector.name);
     setConnectorErrors(previous => ({ ...previous, [connector.name]: "" }));
     try {
-      await api("/mcp", { action: "enable", name: connector.name, enabled, version: data?.connectors.version });
-      await load();
+      await api("/mcp", { action: "enable", name: connector.name, enabled, version: data.connectors.version });
     } catch (cause) {
       setConnectorErrors(previous => ({ ...previous, [connector.name]: message(cause) }));
-      await load();
     } finally {
+      await reload();
       mcpLock.current = false;
       setSavingMcp(null);
     }
@@ -221,11 +257,12 @@ export function CustomizeView({
       setError(message(cause));
     }
   };
-  const skills = data?.skills.data ?? [],
-    plugins = data?.plugins.data ?? [],
-    connectors = data?.connectors.data ?? [];
+  const skills = data.skills.data ?? [],
+    plugins = data.plugins.data ?? [],
+    connectors = data.connectors.data ?? [];
   const own = skills.find(skill => skill.scope === "user");
 
+  const reading = data === empty && !loadError && <SettingsNotice>Reading what Elpis has…</SettingsNotice>;
   const content = (
     <div className="customize" aria-label="Customize">
       {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
@@ -237,8 +274,13 @@ export function CustomizeView({
           </Button>
         </div>
       )}
-      {!data && !error && <SettingsNotice>Reading what Elpis has…</SettingsNotice>}
-      {data && section === "skills" && (
+      {loadError && (
+        <SettingsNotice tone="alert">
+          {loadError}
+          <Button size="sm" variant="link" onClick={() => void load()}>Retry</Button>
+        </SettingsNotice>
+      )}
+      {section === "skills" && (
         <section aria-label="Your skills">
           <div className="customize-title">
             <h2>Your skills</h2>
@@ -259,8 +301,9 @@ export function CustomizeView({
             Skills teach Elpis a way of working. It reads one when a task calls for it, or when you type <code>$</code>{" "}
             and its name.
           </p>
+          {reading}
           {data.skills.error && <SettingsNotice tone="alert">{data.skills.error}</SettingsNotice>}
-          {!data.skills.error && !skills.length && (
+          {data !== empty && !data.skills.error && !skills.length && (
             <SettingsEmpty title="No skills yet">
               Create one, or add a folder with a SKILL.md to your skills folder.
             </SettingsEmpty>
@@ -340,7 +383,7 @@ export function CustomizeView({
           )}
         </section>
       )}
-      {data && section === "plugins" && (
+      {section === "plugins" && (
         <section aria-label="Your plugins">
           {data.plugins.error && <SettingsNotice tone="alert">{data.plugins.error}</SettingsNotice>}
           <CustomizePlugins
@@ -350,11 +393,12 @@ export function CustomizeView({
             loaded={Array.isArray(data.plugins.data)}
             config={data.plugins}
             onChange={changePlugin}
-            onReload={load}
+            onReload={reload}
           />
+          {reading}
         </section>
       )}
-      {data && section === "connectors" && (
+      {section === "connectors" && (
         <section aria-label="Your connectors">
           <div className="customize-title">
             <h2>Your connectors</h2>
@@ -369,8 +413,9 @@ export function CustomizeView({
             </span>
           </div>
           <p className="customize-note">Connectors give Elpis access to other apps and services.</p>
+          {reading}
           {data.connectors.error && <SettingsNotice tone="alert">{data.connectors.error}</SettingsNotice>}
-          {!data.connectors.error && !connectors.length && (
+          {data !== empty && !data.connectors.error && !connectors.length && (
             <SettingsEmpty title="No connectors yet">Add an MCP server under Manage connectors.</SettingsEmpty>
           )}
           {savingMcp && <SettingsNotice>Saving connector changes…</SettingsNotice>}

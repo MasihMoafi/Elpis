@@ -57,7 +57,11 @@ function Tray({
   Parameters<typeof QueuedFollowUps>[0],
   "activeTurnId" | "onError" | "onComplete" | "onEdit"
 >) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
+  const sendNow = (item: FollowUp, origin: Element | null) =>
+    void sendFollowUpNow(threadId, item.id, activeTurnId)
+      .then(() => onComplete?.(origin))
+      .catch(error => onError?.(errorText(error)));
   const acts = (item: FollowUp): Act[] => [
     ...(onEdit
       ? [
@@ -75,10 +79,7 @@ function Tray({
       id: "send",
       label: "Send now",
       icon: <CornerDownLeft />,
-      run: origin =>
-        void sendFollowUpNow(threadId, item.id, activeTurnId)
-          .then(() => onComplete?.(origin))
-          .catch(error => onError?.(errorText(error))),
+      run: origin => sendNow(item, origin),
     },
     {
       id: "remove",
@@ -107,13 +108,13 @@ function Tray({
               key={act.id}
               type="button"
               variant="ghost"
-              size="icon-xs"
+              size={act.id === "send" ? "xs" : "icon-xs"}
               aria-label={act.label}
               title={act.label}
               className={act.destructive ? "" : "text-muted-foreground hover:text-foreground"}
               onClick={event => act.run(event.currentTarget)}
             >
-              {act.icon}
+              {act.icon}{act.id === "send" && act.label}
             </Button>
           ))}
         </li>
@@ -161,11 +162,20 @@ function Tray({
             <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-words py-0.5" title={item.text}>
               {preview(item)}
             </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="shrink-0"
+              onClick={event => sendNow(item, event.currentTarget)}
+            >
+              <CornerDownLeft /> Send now
+            </Button>
             <MoreMenu
               label="Queued message actions"
               title="Queued message actions"
               align="end"
-              actions={acts(item).map(act => ({ ...act, run: () => act.run(document.activeElement) }))}
+              actions={acts(item).filter(act => act.id !== "send").map(act => ({ ...act, run: () => act.run(document.activeElement) }))}
             />
           </li>
         ))}

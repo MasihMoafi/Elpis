@@ -95,10 +95,11 @@ test('real engine and Claude adapter goal set/get/clear through authenticated de
       await composer.fill('/goal'); await composer.press('Enter'); await panel.getByText('No goal set.', { exact: true }).waitFor();
       evidence.push(`${thread.model}: packaged Electron keyboard /goal set/read and real Clear click`);
     }
-    await panel.getByText('Not created yet', { exact: true }).waitFor();
+    await panel.getByText('DURABLE MEMORY', { exact: true }).waitFor();
+    assert.equal(await panel.getByText('ES.md', { exact: true }).count(), 0);
     assert.equal(await panel.getByRole('button', { name: 'Create ES.md', exact: true }).count(), 0, 'Elpis owns ES.md creation');
     for (const colorScheme of ['light', 'dark']) { await page.emulateMedia({ colorScheme }); await page.screenshot({ path: path.join(os.homedir(), `.cache/elpis-shots/goal-packaged-${colorScheme}.png`) }); }
-    evidence.push('packaged Electron reports missing ES.md without a redundant Create action');
+    evidence.push('packaged Electron omits excluded ES.md');
     await electron.close(); electronClosed = true;
   }
   await fs.writeFile(path.join(root, 'result.json'), JSON.stringify({ engine: process.env.ELPIS_GOAL_ENGINE, evidence, inference: 'scripted local providers', liveSubscription: 'UNVERIFIED' }, null, 2));

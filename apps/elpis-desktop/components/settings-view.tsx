@@ -74,7 +74,7 @@ const TABS = [
     label: "Appearance",
     group: "personal",
     Icon: ThemeIcon,
-    words: "theme dark light system colour color",
+    words: "theme dark light system colour color colorful sidebar chats",
   },
   {
     id: "voice",

@@ -66,7 +66,7 @@ test('the compaction button shows a refusal and allows retry in place', async t 
   await popupOf(f.page).getByRole('alert').filter({ hasText: 'Finish the current turn first.' }).waitFor();
   assert.equal(await button.isEnabled(), true);
 });
-async function open(f: Fixture) { await f.open('chat-a'); await f.page.locator('.composer .context-ring').click(); await popupOf(f.page).getByRole('switch', { name: 'Include ES.md', exact: true }).waitFor(); }
+async function open(f: Fixture) { await f.open('chat-a'); await f.page.locator('.composer .context-ring').click(); await popupOf(f.page).getByRole('switch', { name: 'Include GOAL.md', exact: true }).waitFor(); }
 for (const colorScheme of ['light', 'dark'] as const) test(`the ledger keeps bright distinct category colours with custom accents (${colorScheme})`, async () => {
   const categories = ['userMessages', 'agentMessages', 'reasoning', 'toolCalls', 'toolResults',
     'systemInstructions', 'developerMessages', 'toolDefinitions', 'unrecognizedItems'].map(id => ({ id, label: id, tokens: 5000 }));
@@ -141,12 +141,12 @@ for (const [colorScheme, width, height] of [['light', 900, 520]] as const) test(
       const trigger = ring;
       await traceOpening(f.page); await trigger.click(); await held; await animationFrames(f.page);
       if (process.env.ELPIS_A20_SHOTS) { await fs.mkdir(process.env.ELPIS_A20_SHOTS, { recursive: true }); await f.page.screenshot({ path: `${process.env.ELPIS_A20_SHOTS}/${colorScheme}-${width}x${height}-pending.png` }); }
-      assert.ok(gate.release); gate.release(); await popupOf(f.page).getByRole('switch', { name: 'Include ES.md', exact: true }).waitFor(); await animationFrames(f.page);
+      assert.ok(gate.release); gate.release(); await popupOf(f.page).getByRole('switch', { name: 'Include GOAL.md', exact: true }).waitFor(); await animationFrames(f.page);
       await assertStableOpening(f.page, 'delayed response');
       if (process.env.ELPIS_A20_SHOTS) { await fs.mkdir(process.env.ELPIS_A20_SHOTS, { recursive: true }); await f.page.screenshot({ path: `${process.env.ELPIS_A20_SHOTS}/${colorScheme}-${width}x${height}.png` }); }
       await f.page.keyboard.press('Escape'); await popupOf(f.page).waitFor({ state: 'hidden' });
       await trigger.focus(); await traceOpening(f.page); await f.page.keyboard.press('Enter');
-      await popupOf(f.page).getByRole('switch', { name: 'Include ES.md', exact: true }).waitFor(); await animationFrames(f.page);
+      await popupOf(f.page).getByRole('switch', { name: 'Include GOAL.md', exact: true }).waitFor(); await animationFrames(f.page);
       await assertStableOpening(f.page, 'immediate response'); assert.equal(reads, 2, 'every opening reads fresh sources'); assert.deepEqual(f.errors, []);
     } finally { gate.release?.(); await f.close(); }
   });
@@ -161,7 +161,7 @@ test('Ledger waits for initial usage, reveals at stable bounds, and stops file p
     await traceOpening(f.page); await f.page.locator('.composer .context-ring').click();
     await f.page.getByRole('button', { name: 'Loading context window…', exact: true }).waitFor(); await animationFrames(f.page);
     assert.equal(await popupOf(f.page).isVisible(), false, 'files do not reveal a card that still awaits usage');
-    assert.ok(gate.release); gate.release(); await popupOf(f.page).getByRole('switch', { name: 'Include ES.md', exact: true }).waitFor(); await animationFrames(f.page); await assertStableOpening(f.page, 'cold usage');
+    assert.ok(gate.release); gate.release(); await popupOf(f.page).getByRole('switch', { name: 'Include GOAL.md', exact: true }).waitFor(); await animationFrames(f.page); await assertStableOpening(f.page, 'cold usage');
     await f.page.keyboard.press('Escape'); await popupOf(f.page).waitFor({ state: 'hidden' });
     await f.page.waitForTimeout(3200); assert.equal(reads, 1, 'closing stops file polling'); assert.equal(await popupOf(f.page).isVisible(), false); assert.deepEqual(f.errors, []);
   } finally { gate.release?.(); await f.close(); }
@@ -183,7 +183,7 @@ test('Ledger cancels pending files across chats and ignores their late reply', a
     await f.page.locator('.composer .context-ring').click();
     await popupOf(f.page).getByRole('button', { name: 'Open Chat B memory.md', exact: true }).waitFor();
     assert.ok(gate.release); gate.release(); await animationFrames(f.page);
-    assert.equal(await popupOf(f.page).getByRole('button', { name: 'Open ES.md', exact: true }).count(), 0); assert.equal(reads, 1); assert.deepEqual(f.errors, []);
+    assert.equal(await popupOf(f.page).getByRole('button', { name: 'Open GOAL.md', exact: true }).count(), 0); assert.equal(reads, 1); assert.deepEqual(f.errors, []);
   } finally { gate.release?.(); await f.close(); }
 });
 test('Ledger times out a stalled initial read, exposes Retry and ignores the late timed-out reply', async () => {
@@ -199,7 +199,7 @@ test('Ledger times out a stalled initial read, exposes Retry and ignores the lat
     await popupOf(f.page).getByRole('alert').waitFor({ timeout: 14000 }); const failure = (await timedOut).failure(); assert.ok(failure); assert.match(failure.errorText, /aborted/i); assert.match(await popupOf(f.page).innerText(), /Reading context took too long/); assert.match(await popupOf(f.page).innerText(), /Context usage unavailable/);
     if (process.env.ELPIS_A20_SHOTS) await f.page.screenshot({ path: `${process.env.ELPIS_A20_SHOTS}/timeout-error.png` });
     rows[0].included = false; await popupOf(f.page).getByRole('button', { name: 'Retry context files', exact: true }).click();
-    const toggle = popupOf(f.page).getByRole('switch', { name: 'Include ES.md', exact: true }); await toggle.waitFor();
+    const toggle = popupOf(f.page).getByRole('switch', { name: 'Include GOAL.md', exact: true }); await toggle.waitFor();
     assert.equal(reads, 2, 'Retry reaches the server before the timed-out response is released');
     if (process.env.ELPIS_A20_SHOTS) await f.page.screenshot({ path: `${process.env.ELPIS_A20_SHOTS}/timeout-retry.png` });
     assert.ok(gate.release); gate.release(); await animationFrames(f.page); assert.equal(await toggle.getAttribute('aria-checked'), 'false', 'timed-out result cannot replace retry'); assert.deepEqual(f.errors, []);
@@ -222,16 +222,16 @@ for (const colorScheme of colorSchemes) for (const [width, height] of [[900, 700
       assert.equal(colors.heading, colors.expected, 'headings follow the selected theme');
       assert.equal(colors.included, colors.expected, 'included file states follow the same theme');
       assert.match(await popup.innerText(), /≈1.3k est. tokens/);
-      const toggle = popup.getByRole('switch', { name: 'Include ES.md', exact: true });
+      const toggle = popup.getByRole('switch', { name: 'Include GOAL.md', exact: true });
       assert.equal(await toggle.getAttribute('aria-checked'), 'true');
-      await toggle.click(); await f.page.waitForFunction(() => { const element = document.querySelector('[aria-label="Include ES.md"]'); if (!element) throw Error('Context switch missing'); return element.getAttribute('aria-checked') === 'false'; });
-      assert.match(await popup.locator('[data-context-path="/tmp/parity-fixture/ES.md"]').innerText(), /EXCLUDED/);
-      await toggle.focus(); await f.page.keyboard.press('Space'); await f.page.waitForFunction(() => { const element = document.querySelector('[aria-label="Include ES.md"]'); if (!element) throw Error('Context switch missing'); return element.getAttribute('aria-checked') === 'true'; });
+      await toggle.click(); await f.page.waitForFunction(() => { const element = document.querySelector('[aria-label="Include GOAL.md"]'); if (!element) throw Error('Context switch missing'); return element.getAttribute('aria-checked') === 'false'; });
+      assert.match(await popup.locator('[data-context-path="/tmp/parity-fixture/GOAL.md"]').innerText(), /EXCLUDED/);
+      await toggle.focus(); await f.page.keyboard.press('Space'); await f.page.waitForFunction(() => { const element = document.querySelector('[aria-label="Include GOAL.md"]'); if (!element) throw Error('Context switch missing'); return element.getAttribute('aria-checked') === 'true'; });
       assert.deepEqual(f.posts.filter(p => p.path.endsWith('/context-files')).map(p => p.body), [{ path: files()[0].path, included: false }, { path: files()[0].path, included: true }]);
       assert.equal(await popup.getByRole('switch').last().isDisabled(), true);
       await assertUiFit(popup, 'Ledger file rows fit');
       await fs.mkdir('/tmp/ctxdesk-shots', { recursive: true }); await f.page.screenshot({ path: `/tmp/ctxdesk-shots/${colorScheme}-${width}.png` });
-      await popup.getByRole('button', { name: 'Open ES.md', exact: true }).click();
+      await popup.getByRole('button', { name: 'Open GOAL.md', exact: true }).click();
       await f.page.getByRole('button', { name: 'Edit', exact: true }).click();
       await f.page.getByRole('textbox', { name: /Contents of/ }).waitFor();
       assert.equal(await popup.isVisible(), false);
@@ -242,10 +242,10 @@ test('Ledger shows a refused save, keeps admission, and refreshes an external ch
   const rows = files(); let reads = 0;
   const f = await fixture({ routes: { ...contextRoutes(), '/api/threads/chat-a/context-files': body => { if (body) return { __http: 409, error: 'Source changed; reopen Ledger.' }; reads++; return { files: rows }; } } });
   try {
-    await open(f); const popup = popupOf(f.page), toggle = popup.getByRole('switch', { name: 'Include ES.md', exact: true });
+    await open(f); const popup = popupOf(f.page), toggle = popup.getByRole('switch', { name: 'Include GOAL.md', exact: true });
     await toggle.click(); await popup.getByRole('alert').waitFor(); assert.match(await popup.getByRole('alert').innerText(), /Source changed/); assert.equal(await toggle.getAttribute('aria-checked'), 'true');
     rows[0].included = false;
-    await f.page.waitForFunction(() => { const element = document.querySelector('[aria-label="Include ES.md"]'); if (!element) throw Error('Context switch missing'); return element.getAttribute('aria-checked') === 'false'; }, null, { timeout: 9000 }); assert.ok(reads >= 2);
+    await f.page.waitForFunction(() => { const element = document.querySelector('[aria-label="Include GOAL.md"]'); if (!element) throw Error('Context switch missing'); return element.getAttribute('aria-checked') === 'false'; }, null, { timeout: 9000 }); assert.ok(reads >= 2);
     await f.page.keyboard.press('Escape'); await popup.waitFor({ state: 'hidden' });
   } finally { await f.close(); }
 });
@@ -254,19 +254,19 @@ test('Ledger reports unavailable context files with retry, and a new chat never 
   const f = await fixture({ routes: { ...contextRoutes(), '/api/threads/chat-a/context-files': () => failed ? { __http: 502, error: 'Context files unavailable' } : { files: files() }, '/api/threads/chat-b/context-files': () => ({ files: [] }) } });
   try {
     await f.open('chat-a'); await f.page.locator('.composer .context-ring').click(); const popup = popupOf(f.page);
-    await popup.getByRole('alert').waitFor(); failed = false; await popup.getByRole('button', { name: 'Retry context files' }).click(); await popup.getByRole('switch', { name: 'Include ES.md', exact: true }).waitFor();
+    await popup.getByRole('alert').waitFor(); failed = false; await popup.getByRole('button', { name: 'Retry context files' }).click(); await popup.getByRole('switch', { name: 'Include GOAL.md', exact: true }).waitFor();
     await f.page.keyboard.press('Escape'); await f.open('chat-b'); await f.page.locator('.composer .context-ring').click(); await popup.getByText('No portable context is available.', { exact: true }).waitFor(); assert.equal(await popup.getByRole('switch').count(), 0);
   } finally { await f.close(); }
 });
 
 test('Ledger rejects a malformed source response and recovers without losing the usage display', async () => {
   let malformed = true;
-  const f = await fixture({ routes: { ...contextRoutes(), '/api/threads/chat-a/context-files': () => malformed ? { files: [{ name: 'ES.md' }] } : { files: files() } } });
+  const f = await fixture({ routes: { ...contextRoutes(), '/api/threads/chat-a/context-files': () => malformed ? { files: [{ name: 'GOAL.md' }] } : { files: files() } } });
   try {
     await f.open('chat-a'); await f.page.locator('.composer .context-ring').click(); const popup = popupOf(f.page);
     await popup.getByRole('alert').waitFor(); assert.match(await popup.getByRole('alert').innerText(), /Context files unavailable/);
     assert.match(await popup.innerText(), /50k \/ 200k/); assert.equal(f.errors.length, 0);
-    malformed = false; await popup.getByRole('button', { name: 'Retry context files' }).click(); await popup.getByRole('switch', { name: 'Include ES.md', exact: true }).waitFor();
+    malformed = false; await popup.getByRole('button', { name: 'Retry context files' }).click(); await popup.getByRole('switch', { name: 'Include GOAL.md', exact: true }).waitFor();
   } finally { await f.close(); }
 });
 
@@ -280,10 +280,10 @@ test('Ledger applies every row returned by a switch and ignores a stale read rac
   } } });
   try {
     await open(f); await requested; const popup = popupOf(f.page);
-    await popup.getByRole('switch', { name: 'Include ES.md', exact: true }).click();
+    await popup.getByRole('switch', { name: 'Include GOAL.md', exact: true }).click();
     await f.page.waitForFunction(() => { const element = document.querySelector('[aria-label="Include AGENTS.md"]'); if (!element) throw Error('Context switch missing'); return element.getAttribute('aria-checked') === 'false'; });
     assert.ok(gate.release); gate.release(); await f.page.waitForTimeout(250);
-    assert.equal(await popup.getByRole('switch', { name: 'Include ES.md', exact: true }).getAttribute('aria-checked'), 'false');
+    assert.equal(await popup.getByRole('switch', { name: 'Include GOAL.md', exact: true }).getAttribute('aria-checked'), 'false');
     assert.equal(await popup.getByRole('switch', { name: 'Include AGENTS.md', exact: true }).getAttribute('aria-checked'), 'false');
   } finally { gate.release?.(); await f.close(); }
 });

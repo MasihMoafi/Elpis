@@ -167,13 +167,6 @@ export function WorkspaceComposer({
       {selected && selectedPlan && (
         <TaskList plan={selectedPlan} running={activeTurns[selected.id] === selectedPlan.turnId} />
       )}
-      <QueuedFollowUps
-        {...(selected ? { threadId: selected.id } : {})}
-        {...(activeTurn !== undefined ? { activeTurnId: activeTurn } : {})}
-        onError={setError}
-        onComplete={restoreComposerFocus}
-        onEdit={editQueued}
-      />
       {!selected && (
         <div className="composer-tray">
           <EnvironmentMenu
@@ -198,6 +191,13 @@ export function WorkspaceComposer({
           <BackgroundProcesses key={selected.id} threadId={selected.id} active={!!activeTurn} entries={entries} />
         </div>
       )}
+      <QueuedFollowUps
+        {...(selected ? { threadId: selected.id } : {})}
+        {...(activeTurn !== undefined ? { activeTurnId: activeTurn } : {})}
+        onError={setError}
+        onComplete={restoreComposerFocus}
+        onEdit={editQueued}
+      />
       {readOnlyRun ? (
         <div
           className="mx-auto flex w-full max-w-[var(--transcript-width,740px)] flex-col gap-3 rounded-lg border p-4 text-sm text-muted-foreground"

@@ -33,6 +33,7 @@ const preferenceTypes: Record<string, string | readonly string[]> = {
   ...PREFERENCE_CHOICES,
   showContextUsage: "boolean",
   showAgentRuns: "boolean",
+  colorfulChats: "boolean",
   sidebarProjects: "boolean",
   sidebarPinned: "boolean",
   sidebarRecents: "boolean",

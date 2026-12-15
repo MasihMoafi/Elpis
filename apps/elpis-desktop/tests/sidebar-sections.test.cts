@@ -61,6 +61,39 @@ for (const thread of threads) {
   routes[`/api/threads/${thread.id}/resume`] = () => ({ thread, activeTurnId: null });
 }
 
+test('Colorful gives sidebar titles stable colours without changing manual choices or activity', async () => {
+  const f = await fixture({ routes, height: 900, storage: {
+    'elpis-conversation-colours-v1': JSON.stringify({ 'chat-a': 'teal', 'chat-b': 'teal' }),
+  } });
+  try {
+    const { page } = f;
+    const toggle = async () => {
+      await openSettings(page, 'Appearance');
+      await page.getByRole('switch', { name: 'Colorful', exact: true }).click();
+      await leaveSettings(page);
+    };
+    const titles = page.locator('aside.sidebar .thread-row .thread-title');
+    const colours = async () => {
+      await titles.first().waitFor();
+      return titles.evaluateAll((items: Element[]) => Object.fromEntries(items.map(item =>
+        [item.closest<HTMLElement>('.thread-row')!.dataset.threadId, getComputedStyle(item).color])));
+    };
+    const dot = () => page.locator('aside.sidebar [data-thread-id="chat-a"] .thread-dot')
+      .evaluate((item: Element) => getComputedStyle(item).borderColor);
+    const original = await colours(), status = await dot();
+    await toggle();
+    const painted = await colours();
+    assert.ok(new Set(Object.values(painted)).size > 2);
+    assert.equal(painted['chat-a'], painted['chat-b'], 'matching manual colours take priority');
+    assert.equal(await dot(), status);
+    await page.reload();
+    assert.deepEqual(await colours(), painted);
+    await toggle();
+    assert.deepEqual(await colours(), original);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('long sidebar lists keep every visible chat row and heading whole at rest, through resize and at scroll ends', async () => {
   const makeChat = (id: string, name: string, extra: { parentThreadId?: string } = {}) => ({ id, name, preview: name, cwd: CWD, model: 'sol', modelProvider: 'openai', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' }, ...extra });
   const parent = makeChat('chat-a', 'Recover the longest customer conversation from last week and compare all follow-up notes');

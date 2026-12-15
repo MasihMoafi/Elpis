@@ -105,7 +105,7 @@ test('while a turn runs, Enter follows the follow-up setting and Ctrl+Enter does
     const { page, errors } = await app.open();
     const composer = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
     await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
-    assert.equal(await composer.getAttribute('placeholder'), 'Enter to send, Ctrl+Enter to queue for later');
+    assert.equal(await composer.getAttribute('placeholder'), 'Enter to send, Ctrl+Enter or Alt+Enter to queue for later');
 
     await composer.fill('steer this'); await composer.press('Enter');
     await page.waitForFunction(() => !(document.querySelector('[aria-label="Message Elpis"]') as HTMLTextAreaElement).value);
@@ -121,7 +121,7 @@ test('while a turn runs, Enter follows the follow-up setting and Ctrl+Enter does
     const queue = await app.open({ preferences: { followUp: 'queue' } });
     const box = queue.page.getByRole('textbox', { name: 'Message Elpis', exact: true });
     await queue.page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
-    assert.equal(await box.getAttribute('placeholder'), 'Enter to queue for later, Ctrl+Enter to send now');
+    assert.equal(await box.getAttribute('placeholder'), 'Enter or Alt+Enter to queue for later, Ctrl+Enter to send now');
     await box.fill('queued by Enter'); await box.press('Enter');
     await queue.page.getByRole('list', { name: 'Queued follow-ups', exact: true }).getByText('queued by Enter', { exact: true }).waitFor();
     await box.fill('steered by Ctrl'); await box.press('Control+Enter');
@@ -133,7 +133,7 @@ test('while a turn runs, Enter follows the follow-up setting and Ctrl+Enter does
     const mod = await app.open({ preferences: { sendShortcut: 'modEnter' } });
     const modBox = mod.page.getByRole('textbox', { name: 'Message Elpis', exact: true });
     await mod.page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
-    assert.equal(await modBox.getAttribute('placeholder'), 'Ctrl+Enter to send, Ctrl+Shift+Enter to queue for later');
+    assert.equal(await modBox.getAttribute('placeholder'), 'Ctrl+Enter to send, Ctrl+Shift+Enter or Alt+Enter to queue for later');
     await modBox.fill('line'); await modBox.press('Enter');
     assert.equal(await modBox.inputValue(), 'line\n', 'Enter adds a line');
     await modBox.press('Control+Shift+Enter');

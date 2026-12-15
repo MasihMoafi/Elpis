@@ -102,29 +102,22 @@ test("authenticated goal routes preserve runtime state and reject invalid writes
   assert.deepEqual(await get(), { goal: null });
   assert.deepEqual(await (await post({ clear: true })).json(), { cleared: false });
 });
-test("session context exposes missing project intent and Create cannot overwrite it or accept a path", async t => {
+test("session context never invents a project checkpoint, even if an old file exists", async t => {
   const cwd = await fs.mkdtemp(path.join(scratch, "goal-project-"));
   const { client } = runtime(cwd);
   t.after(() => client.close());
   await client.initialize();
-  let state = await client.sessionContext(ID);
-  const intent = state.files.find(f => f.path === path.join(cwd, "ES.md"));
-  assert.ok(intent);
-  assert.equal(intent.exists, false);
-  assert.equal(intent.included, false);
-  await assert.rejects(client.createSessionIntent(ID, { path: "/elsewhere" }), /fields/i);
-  await client.createSessionIntent(ID, {});
-  state = await client.sessionContext(ID);
-  assert.equal(state.files.find(f => f.path === intent.path)?.exists, true);
-  await fs.writeFile(intent.path, "User intent must survive.");
-  await assert.rejects(client.createSessionIntent(ID, {}), /already exists/i);
-  assert.equal(await fs.readFile(intent.path, "utf8"), "User intent must survive.");
+  const file = path.join(cwd, "ES.md");
+  for (const existing of [false, true]) {
+    if (existing) await fs.writeFile(file, "User intent must survive.");
+    assert.equal((await client.sessionContext(ID)).files.some(row => row.path === file), false);
+  }
+  assert.equal(await fs.readFile(file, "utf8"), "User intent must survive.");
   const readonly = runtime(cwd, false);
   t.after(() => readonly.client.close());
   await readonly.client.initialize();
   assert.equal((await readonly.client.sessionContext(ID)).writable, false);
   await assert.rejects(readonly.client.setGoal(ID, { objective: "A child must not change its goal" }), /parent/);
-  await assert.rejects(readonly.client.createSessionIntent(ID, {}), /parent/);
   assert.equal(
     readonly.calls.some(call => call.method === "thread/goal/set"),
     false,

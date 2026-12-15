@@ -20,6 +20,7 @@ export type Preferences = {
   followUp: "steer" | "queue";
   showContextUsage: boolean;
   showAgentRuns: boolean;
+  colorfulChats: boolean;
   sidebarProjects: boolean;
   sidebarPinned: boolean;
   sidebarRecents: boolean;
@@ -85,6 +86,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   followUp: "steer",
   showContextUsage: true,
   showAgentRuns: false,
+  colorfulChats: false,
   sidebarProjects: true,
   sidebarPinned: true,
   sidebarRecents: true,
@@ -269,16 +271,18 @@ export function followUpChoices(preferences = readPreferences()): [FollowUpChoic
     { follow: second, label: label(second, false), keys: otherKey },
   ];
 }
-/** The composer's hint while a turn runs: "Enter to send, Ctrl+Enter to queue for later", worded for the settings. */
+const followUpKeys = (choice: FollowUpChoice) =>
+  choice.follow === "queue" ? `${choice.keys} or Alt+Enter` : choice.keys;
+
 export function followUpHint(preferences = readPreferences()) {
   return followUpChoices(preferences)
-    .map(choice => `${choice.keys} to ${choice.label.toLowerCase()}`)
+    .map(choice => `${followUpKeys(choice)} to ${choice.label.toLowerCase()}`)
     .join(", ");
 }
 /** The send button's tooltip while a turn runs: one row per key, as Claude's. */
 export function followUpTooltip(preferences = readPreferences()) {
   return followUpChoices(preferences)
-    .map(choice => `${choice.label} (${choice.keys})`)
+    .map(choice => `${choice.label} (${followUpKeys(choice)})`)
     .join("\n");
 }
 /** Settings → General → Follow-up behavior says what each key does, so the setting and the per-message key read as one rule. */
@@ -286,7 +290,7 @@ export function followUpSummary(preferences = readPreferences()) {
   const [first, second] = followUpChoices(preferences);
   const effect = (choice: FollowUpChoice, it: string) =>
     choice.follow === "queue" ? `queues ${it} for later` : `sends ${it} into the current run`;
-  return `While Elpis runs, ${first.keys} ${effect(first, "the message")} and ${second.keys} ${effect(second, "it")}.`;
+  return `While Elpis runs, ${followUpKeys(first)} ${effect(first, "the message")} and ${followUpKeys(second)} ${effect(second, "it")}.`;
 }
 /** The folder a new chat runs in: the selected project's, else Settings → General → Default folder, else Elpis's own. */
 export function newChatFolder(projectFolder: string, preferences = readPreferences()) {

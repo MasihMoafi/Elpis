@@ -69,7 +69,7 @@ try {
   evidence.threadId = threadId;
   const workspaceKey = `project-${createHash('sha256').update(project).digest('hex').slice(0, 12)}`;
   const directory = path.join(home, 'context/workspaces', workspaceKey, 'threads', threadId);
-  await fs.mkdir(directory, { recursive: true }); await fs.writeFile(path.join(directory, 'ES.md'), 'Ledger live checkpoint.');
+  await fs.mkdir(directory, { recursive: true }); await fs.writeFile(path.join(directory, 'GOAL.md'), 'Ledger live checkpoint.');
   browser = await chromium.launch({ executablePath: process.env.ELPIS_CHROMIUM || undefined, headless: true });
   page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); page.setDefaultTimeout(15000);
   if (!previous) await client.send(threadId, { text: 'Reply with exactly LEDGER_LIVE_OK. Do not use tools or edit files.', effort: 'low' });

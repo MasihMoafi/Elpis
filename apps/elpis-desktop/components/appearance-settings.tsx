@@ -5,6 +5,7 @@ import { Monitor, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import {
   Choice,
   Segmented,
@@ -92,6 +93,13 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
       <SettingsGroup>
         <SettingRow title="Theme" description="Use light or dark, or follow your system.">
           <Segmented label="Theme" value={theme} options={OPTIONS} onChange={onTheme} />
+        </SettingRow>
+        <SettingRow title="Colorful" description="Give each sidebar chat a stable title colour. Colours you choose take priority.">
+          <Switch
+            aria-label="Colorful"
+            checked={preferences.colorfulChats}
+            onCheckedChange={colorfulChats => save({ colorfulChats })}
+          />
         </SettingRow>
         <SettingRow title="Colour palette" description="Choose Elpis colours or make and save your own full theme.">
           <div className="flex min-w-0 flex-wrap gap-2">
