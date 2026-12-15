@@ -119,7 +119,7 @@ async function loveSpotFixture({ threadId, colorScheme = 'light', reply = 'I am 
     await target.mouse.down(); await target.mouse.move(bounds.x + 550 + offset, bounds.y + 300 + offset, { steps: 8 }); await target.mouse.up();
     await target.keyboard.press('Escape');
   };
-  return { page, url: server.url, newPage, open, draw, root, directory, screenshots, scene, waitFor, errors, requests, responses, chats, turns, emitter, acp,
+  return { page, url: server.url, automationAccess: server.automationAccess, newPage, open, draw, root, directory, screenshots, scene, waitFor, errors, requests, responses, chats, turns, emitter, acp,
     async close() { await browser.close(); await server.close(); removeTestTempDir(root); } };
 }
 module.exports = { loveSpotFixture };

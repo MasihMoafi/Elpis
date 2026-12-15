@@ -82,6 +82,8 @@ function createLoveSpotImpl({
   // without journaling screenshot names or pixels to the board directory.
   // Linux limits Unix socket paths to 107 bytes. TMPDIR can be a long isolated test/app home,
   // so keep these tiny private sockets under the short system temp root.
+  const redHearts = (value: string | undefined) =>
+    typeof value === "string" ? value.replaceAll("💙", "❤️") : value;
   async function read() {
     let text;
     try {
@@ -97,8 +99,6 @@ function createLoveSpotImpl({
       ) as Drawing;
       scene.elements = scene.elements.map(element => {
         if (element.type !== "text" || !element.id.startsWith("love-reply-")) return element;
-        const redHearts = (value: string | undefined) =>
-          typeof value === "string" ? value.replaceAll("💙", "❤️") : value;
         return {
           ...element,
           strokeColor: "#000000",
@@ -346,6 +346,21 @@ function createLoveSpotImpl({
       return id;
     });
   }
+  // Editable board elements and plain inbox files cannot supply a destination.
+  // Bind the scheduler's private record to both the generated ID and delivered text.
+  const sourceFile = path.join(directory, ".notice-sources.json");
+  async function noticeSources(): Promise<Record<string, string>> {
+    try {
+      const saved = JSON.parse(await fs.readFile(sourceFile, "utf8"));
+      if (saved && typeof saved === "object" && !Array.isArray(saved)) return saved;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    return {};
+  }
+  // Saved board replies trim whitespace and normalize blue hearts on read.
+  const noticeKey = (id: string, text: string) => hash(JSON.stringify([id, redHearts(text.trim())]));
+  const noticeText = (message: string) => message.trim().replace(/[<>`]/g, "").slice(0, 2000);
   async function boardPicture(revision: string) {
     return locked(async () => {
       const current = await read();
@@ -448,10 +463,20 @@ function createLoveSpotImpl({
   const { start, watch, close, screenshotsList, chooseScreenshot } = watcher;
   return {
     onNotice: watcher.onNotice,
-    // The watcher retries delivery while Matilda is busy, including after a restart.
-    async queueNotice(message: string) {
-      const name = "notice-" + randomUUID().replaceAll("-", "") + ".txt";
-      await atomic(path.join(inbox, name), message);
+    noticeText,
+    async noticeLookup() {
+      const sources = await noticeSources().catch(() => ({} as Record<string, string>));
+      return (id: string, text: string) => sources[noticeKey(id, text)];
+    },
+    // Commit the source before the watcher can observe the plain inbox file.
+    async queueNotice(message: string, sourceThreadId?: string) {
+      const id = "notice-" + randomUUID().replaceAll("-", "");
+      if (sourceThreadId) await locked(async () => {
+        const sources = await noticeSources();
+        sources[noticeKey(id, noticeText(message))] = sourceThreadId;
+        await atomic(sourceFile, JSON.stringify(Object.fromEntries(Object.entries(sources).slice(-1000))));
+      });
+      await atomic(path.join(inbox, id + ".txt"), message);
     },
     matildaSettings,
     read,

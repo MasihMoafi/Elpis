@@ -178,17 +178,19 @@ test("a pin reminder fires once after reopening, without a model, chat or Telegr
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-notice-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const h = harness(at(2026, 11, 4, 8, 0));
-  const file = path.join(dir, "tasks.json"), messages: string[] = [];
+  const file = path.join(dir, "tasks.json"), messages: [string, string | undefined][] = [];
+  const owner = "12345678-4321-4321-8321-000000000001";
   const options = { client: h.client, file, now: h.now, timers: h.timers,
-    queueNotice: async (message: string) => { messages.push(message); } };
+    queueNotice: async (message: string, source?: string) => { messages.push([message, source]); } };
   let schedule = createSchedule(options);
   t.after(() => schedule.close());
-  const request = (async (_path: string, body: unknown) => schedule.create(body)) as unknown as Parameters<typeof callTool>[3];
+  const request = (async (_path: string, body: unknown, source?: string) => schedule.create(body, source)) as unknown as Parameters<typeof callTool>[3];
   const prompt = "Choose a topic for your evening stems.";
   await callTool("automation_create", {
     title: "Reflection", prompt, target: "matilda", rule: rule("20261104T200000", "FREQ=DAILY"),
-  }, undefined, request);
+  }, owner, request);
   const [task] = await schedule.list();
+  await assert.rejects(schedule.update(task!.id, { sourceThreadId: owner }), /Unsupported/);
   await assert.rejects(schedule.update(task!.id, { model: "test" }), /Matilda/);
   assert.deepEqual(messages, []);
   await schedule.close();
@@ -197,7 +199,7 @@ test("a pin reminder fires once after reopening, without a model, chat or Telegr
   h.watch(schedule);
   await schedule.list();
   await h.advance(h.now());
-  assert.deepEqual(messages, [prompt]);
+  assert.deepEqual(messages, [[prompt, owner]]);
   assert.equal((await schedule.list())[0]!.nextRunAt, at(2026, 11, 7, 20));
   assert.deepEqual([h.reads, h.made, h.sent], [[], [], []]);
 });

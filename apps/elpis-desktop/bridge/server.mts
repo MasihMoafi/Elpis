@@ -316,7 +316,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
           return;
         }
         if (await handleSettingsRoutes(state, request, response, url, method)) return;
-        if (await handleWorkflowRoutes(state, request, response, url, method)) return;
+        if (await handleWorkflowRoutes(state, request, response, url, method, automationTool)) return;
         if (await handleThreadRoutes(state, request, response, url, method)) return;
         throw new BridgeError("Unknown application operation", 404);
       }

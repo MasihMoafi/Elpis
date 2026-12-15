@@ -11,7 +11,14 @@ import { Switch } from "@/components/ui/switch";
 import type { WorkspaceController } from "@/components/use-workspace-controller";
 
 type Entry = { thread: Thread; reason: string; blocker?: WorkflowBlocker | undefined };
-type Digest = { enabled: boolean; decisions: Entry[]; blocked: Entry[]; replies: Entry[]; open: (entry: Entry) => void };
+type Digest = {
+  listed: ReadonlyMap<string, Thread>;
+  enabled: boolean;
+  decisions: Entry[];
+  blocked: Entry[];
+  replies: Entry[];
+  open: (entry: Pick<Entry, "thread" | "blocker">) => void;
+};
 const Zen = createContext<Digest | undefined>(undefined);
 // The pin suppresses sidebar nudges only while Zen is enabled.
 export function useZen() {
@@ -43,13 +50,33 @@ export function MatildaZen({ workspace, children }: { workspace: WorkspaceContro
       else if (state === "error") blocked.push({ thread, reason: "Error" });
       else if (!preferences.zenMode && state === "unread") replies.push({ thread, reason: "New reply" });
     }
-    const open = ({ thread, blocker }: Entry) => {
+    const open: Digest["open"] = ({ thread, blocker }) => {
       if (blocker && thread.id === blocker.root) setOpenedRunId(blocker.runId);
       void openThread(thread);
     };
-    return { enabled: preferences.zenMode, decisions, blocked, replies, open };
+    return { listed, enabled: preferences.zenMode, decisions, blocked, replies, open };
   }, [preferences.zenMode, sidebarThreads, attention, waitingIds, openThread, blockers, setOpenedRunId]);
   return <Zen.Provider value={digest}>{children}</Zen.Provider>;
+}
+
+export function NoticeSource({ source, close }: { source: string; close: () => void }) {
+  const zen = useContext(Zen);
+  const thread = zen?.listed.get(source);
+  if (!zen || !thread) return null;
+  const name = title({ ...thread, preview: "" });
+  return (
+    <Button
+      variant="ghost"
+      size="xs"
+      className="max-w-full"
+      title={`Open source chat · ${name}`}
+      onClick={() => { zen.open({ thread }); close(); }}
+    >
+      <MessageSquare aria-hidden="true" />
+      Open source chat
+      <bdi className="truncate">{name}</bdi>
+    </Button>
+  );
 }
 
 export function ZenToggle() {

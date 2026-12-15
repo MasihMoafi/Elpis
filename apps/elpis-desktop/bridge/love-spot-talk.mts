@@ -60,6 +60,7 @@ export function createLoveSpotTalk({
     sending: Promise<void> | null = null,
     closed = false,
     stale: string | null | undefined;
+  let noticeLookup: Awaited<ReturnType<Store["noticeLookup"]>> = () => undefined;
   let work = Promise.resolve(),
     loading: Promise<void> | null | undefined,
     sendingPage: Page | undefined,
@@ -89,6 +90,9 @@ export function createLoveSpotTalk({
           ...entry,
           item: {
             ...entry.item,
+            ...(entry.item.id.startsWith("notice-")
+              ? { noticeSource: noticeLookup(entry.item.id, entry.item.text ?? "") }
+              : {}),
             portrait: replyPortrait(entry.item.text).expression,
             text: buffer && !writing!.done ? buffer.text() : withoutPainting(entry.item.text ?? ""),
           },
@@ -145,6 +149,7 @@ export function createLoveSpotTalk({
     loading = (async () => {
       await talkVoice.refresh();
       matilda = await store.matildaSettings();
+      noticeLookup = await store.noticeLookup();
       threadId = await store.chat();
       // A chat deleted from the sidebar is gone for good once Elpis quits; the next message starts a new one.
       const result =
@@ -283,7 +288,8 @@ export function createLoveSpotTalk({
   store.onNotice(async (id, body) => {
     await load();
     if (closed || activeTurnId || sending || (await store.chat()) !== (threadId ?? stale ?? null)) return false;
-    const text = body.replace(/[<>`]/g, "").slice(0, 2000);
+    const text = store.noticeText(body);
+    noticeLookup = await store.noticeLookup();
     if (!text.trim()) return false;
     if (threadId) {
       try {
@@ -319,6 +325,7 @@ export function createLoveSpotTalk({
       if (live.activeTurnId) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
     }
 
+    noticeLookup = await store.noticeLookup();
     const notices = boardNotices((await store.read()).scene);
     let made: Awaited<ReturnType<Client["createThread"]>> | undefined;
     const nextId = await store.chat(async directory => {

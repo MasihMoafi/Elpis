@@ -230,6 +230,7 @@ export async function handleWorkflowRoutes(
   response: import("node:http").ServerResponse,
   url: URL,
   method: string,
+  automationTool = false,
 ) {
   const { client, options, experimentLab, automations, workflowDispatcher } = state;
   if (url.pathname === "/api/workflows/messages" && method === "GET") {
@@ -275,7 +276,11 @@ export async function handleWorkflowRoutes(
     const id = automation[1];
     if (!id) {
       if (method === "GET") json(response, 200, { data: await automations.list() });
-      else json(response, 201, await automations.create(await body(request)));
+      else {
+        // Only the desktop tool's credential authenticates the calling chat.
+        const source = automationTool ? request.headers["x-elpis-automation-source"] : undefined;
+        json(response, 201, await automations.create(await body(request), source));
+      }
       return true;
     }
     if (method === "POST") {

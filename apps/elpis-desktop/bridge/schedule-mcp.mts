@@ -18,7 +18,7 @@ type Task = {
   provider?: string | null;
   effort?: string | null;
 };
-type Request = (path: string, body?: Record<string, unknown>) => Promise<Task & { data: Task[] }>;
+type Request = (path: string, body?: Record<string, unknown>, sourceThreadId?: string) => Promise<Task & { data: Task[] }>;
 type Message = {
   id?: unknown;
   method: string;
@@ -137,7 +137,7 @@ export async function callTool(name: unknown, args: unknown, threadId: string | 
     const task = await request("/api/automations", {
       ...rest,
       ...(target === "this_chat" ? { threadId } : { target: target === "matilda" ? "matilda" : target === "new_chat" ? "new" : "reuse" }),
-    });
+    }, target === "matilda" ? threadId : undefined);
     return {
       created: brief(task),
       note: "It is listed on the Automations page, where the user can run, pause, edit or delete it.",
@@ -195,11 +195,12 @@ export async function handleMcp(
 
 // The current window owns the HTTP credential. Never send it to a long-lived chat.
 export function scheduleHandler({ url, key }: { url: string; key: string }) {
-  const request: Request = async (route, body) => {
+  const request: Request = async (route, body, sourceThreadId) => {
     const response = await fetch(new URL(route, url), {
       method: body === undefined ? "GET" : "POST",
       headers: {
         "x-elpis-automations": key,
+        ...(sourceThreadId ? { "x-elpis-automation-source": sourceThreadId } : {}),
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),

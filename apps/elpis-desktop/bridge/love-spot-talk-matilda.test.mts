@@ -555,6 +555,33 @@ test("a linked chat recovers missing board notices once and a fresh chat keeps o
   assert.equal(f.sent.length, 0);
 });
 
+test("a reminder keeps its source on board recovery, even beside identical inbox text", async t => {
+  const f = await fixture(t);
+  const owner = "12345678-4321-4321-8321-000000000001";
+  const inbox = path.join(f.directory, "inbox");
+  await f.store.queueNotice("Check `release`", owner);
+  await f.store.queueNotice("Check release");
+  await f.store.start();
+  for (let wait = 0; wait < 300 && (await fs.readdir(inbox)).length; wait++) await delay(25);
+  const verify = async (talk: typeof f.talk) => {
+    const { entries } = await talk.read();
+    assert.deepEqual(entries.map(e => e.item.text), ["Check release", "Check release"]);
+    const linked = entries.filter(e => "noticeSource" in e.item && e.item.noticeSource === owner);
+    assert.equal(linked.length, 1);
+    return linked[0]!.item.id;
+  };
+  const id = await verify(f.talk);
+  f.talk.close();
+  const recovered = createLoveSpotTalk({
+    client: f.client as unknown as Parameters<typeof createLoveSpotTalk>[0]["client"],
+    store: f.store,
+  });
+  t.after(() => recovered.close());
+  assert.equal(await verify(recovered), id);
+  assert.equal(f.sent.length, 0);
+  assert.equal(f.created.length, 0);
+});
+
 test("local notices reach the existing small chat and board once, without a model turn", async t => {
   const f = await fixture(t);
   await f.store.chat(async () => "chat");

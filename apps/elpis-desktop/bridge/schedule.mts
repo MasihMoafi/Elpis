@@ -33,6 +33,7 @@ type Task = {
   target: ScheduleTarget;
   status: string;
   threadId: string | null;
+  sourceThreadId?: string;
   runs: Run[];
   lastRunAt: number | null;
   nextRunAt: number | null;
@@ -75,7 +76,7 @@ const routeOf = (task: Task): Route | null =>
   task.model ? { model: task.model, provider: task.provider ?? null, effort: task.effort ?? null } : null;
 
 /** The task as the page and agents see it. */
-const shown = (task: Task) => ({
+const shown = ({ sourceThreadId: _source, ...task }: Task) => ({
   ...task,
   ...(task.workflow ? { workflow: { id: task.workflow.id, name: task.workflow.name } } : {}),
   description: describeRule(task.rule),
@@ -99,7 +100,7 @@ export function createSchedule({
   dispatchWorkflow?: (job: object) => Promise<{ threadId: string }>;
   cancelWorkflow?: (taskId: string) => void;
   reviewTelegram?: () => Promise<void>;
-  queueNotice?: (message: string) => Promise<void>;
+  queueNotice?: (message: string, sourceThreadId?: string) => Promise<void>;
 }) {
   let tasks: Task[] = [],
     timer: object | undefined,
@@ -248,7 +249,7 @@ export function createSchedule({
     check();
     if (task.target === "matilda") {
       if (!queueNotice) throw new Error("Matilda’s pin is unavailable in this window.");
-      await queueNotice(task.prompt);
+      await queueNotice(task.prompt, task.sourceThreadId);
       return null;
     }
     if (task.target === "telegram") {
@@ -446,7 +447,7 @@ export function createSchedule({
       await loaded;
       return [...tasks].sort((a, b) => b.createdAt - a.createdAt).map(shown);
     },
-    async create(input: unknown) {
+    async create(input: unknown, source?: unknown) {
       await loaded;
       const value = fields(input, false),
         at = now();
@@ -461,6 +462,7 @@ export function createSchedule({
         updatedAt: at,
         ...value,
       } as Task;
+      if (task.target === "matilda" && source !== undefined) task.sourceThreadId = chatId(source);
       await saveable(task, value);
       task.nextRunAt = task.status === "active" ? nextRun(task.rule, at) : null;
       if (task.nextRunAt == null && task.status === "active") throw new BridgeError("That time has already passed");
@@ -486,6 +488,7 @@ export function createSchedule({
         revisions.set(task, (revisions.get(task) ?? 0) + 1);
         cancelWorkflow?.(id);
       }
+      if (value.target && value.target !== task.target) delete task.sourceThreadId;
       Object.assign(task, value, { updatedAt: now() });
       // An ended task given a new rule runs again; the next run counts from now.
       if (value.rule && task.status === "ended") task.status = "active";

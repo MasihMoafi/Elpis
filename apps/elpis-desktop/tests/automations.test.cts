@@ -130,12 +130,56 @@ test('a paused reminder stays visible on return and Resume shows its next run', 
   } finally { await f.close(); }
 });
 
+test('a reminder opens its authenticated source, preserving both drafts without sending', async () => {
+  const f = await loveSpotFixture({ automations: true });
+  try {
+    const { page } = f;
+    const source = '12345678-4321-4321-8321-000000000001';
+    const other = '12345678-4321-4321-8321-000000000002';
+    f.chats.push({ id: other, name: 'Release' }, { id: source, name: 'Release', preview: 'Hidden preview' });
+    const { scheduleHandler } = await import('../bridge/schedule-mcp.mts');
+    const create = scheduleHandler(f.automationAccess);
+    const task = { target: 'matilda', title: 'Release reminder', prompt: 'Check the release ' + other,
+      rule: 'DTSTART:20990101T080000Z\nRRULE:FREQ=DAILY;COUNT=1' };
+    await assert.rejects(create(source, 'automation_create', { ...task, sourceThreadId: other }), /Unsupported/);
+    await create(source, 'automation_create', task);
+    await page.reload();
+    await page.locator('.nav-list').getByRole('button', { name: 'Schedule', exact: true }).click();
+    const row = page.locator('.automation').filter({ hasText: task.title });
+    await row.locator('.automation-summary').click();
+    await row.getByRole('button', { name: 'Run now', exact: true }).click();
+    await page.locator('.matilda-pin-count[aria-label="1 important notice"]').first().waitFor();
+    await page.getByRole('button', { name: 'Pin Matilda', exact: true }).click();
+    const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+    const draft = mini.getByRole('textbox', { name: 'Message Matilda' });
+    await draft.fill('Private pin draft');
+    await page.evaluate((id: string) => {
+      (window.elpisDesktop?.storage ?? sessionStorage).setItem('elpis-draft-v1:' + id, 'Source draft');
+    }, source);
+    const link = mini.getByRole('log').getByRole('button', { name: /Open source chat.*Release/ });
+    await link.waitFor();
+    assert.doesNotMatch(await mini.innerText(), /Hidden preview/);
+    if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: require('node:path').join(process.env.ELPIS_REVIEW_SHOTS, 'matilda-reminder-source.png') });
+    await link.click();
+    await mini.waitFor({ state: 'hidden' });
+    await page.waitForFunction((id: string) => localStorage.getItem('elpis-last-chat') === id, source);
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Elpis"]')?.value === 'Source draft');
+    await page.getByRole('region', { name: 'Pinned Matilda' }).getByRole('button', { name: 'Chat with Matilda' }).click();
+    await draft.waitFor();
+    assert.equal(await draft.inputValue(), 'Private pin draft');
+    assert.equal(f.turns.length, 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('a scheduled pin reminder appears on Matilda without creating a conversation', async () => {
   const f = await loveSpotFixture({ automations: true });
   try {
     const { page } = f;
     await page.locator('.nav-list').getByRole('button', { name: 'Schedule', exact: true }).click();
     await page.getByRole('button', { name: 'New automation', exact: true }).click();
+    const spoof = '12345678-4321-4321-8321-000000000003';
+    await page.setExtraHTTPHeaders({ 'x-elpis-automation-source': spoof });
     await page.getByLabel('Automation name', { exact: true }).fill('Evening reflection');
     await require('./controls.cts').chooseOption(page.getByRole('combobox', { name: 'Run in' }), 'matilda');
     await page.getByLabel('Reminder', { exact: true }).fill('Choose a stem for tonight.');
@@ -148,6 +192,9 @@ test('a scheduled pin reminder appears on Matilda without creating a conversatio
     await page.getByRole('button', { name: 'Pin Matilda', exact: true }).click();
     const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
     await mini.getByText('Choose a stem for tonight.').waitFor();
+    assert.equal(await mini.getByRole('button', { name: /Open source chat/ }).count(), 0);
+    const notices = await page.evaluate(async () => (await fetch('/api/love-spot/talk')).json());
+    assert.equal(notices.entries.at(-1).item.noticeSource, undefined);
     assert.equal(f.chats.length, 0);
     assert.equal(f.turns.length, 0);
     assert.deepEqual(f.errors, []);

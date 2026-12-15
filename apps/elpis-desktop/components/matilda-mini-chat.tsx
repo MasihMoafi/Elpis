@@ -13,7 +13,7 @@ import { Dictation } from "@/components/dictation";
 import { insertTranscript } from "@/lib/dictation";
 import { isSendKey, savePreferences, usePreferences } from "@/lib/preferences";
 import { useReadAloud } from "@/components/read-aloud";
-import { ZenDigest, ZenToggle } from "@/components/matilda-zen";
+import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
 import { herReplies, miniVoice, shownReply, speakReplies } from "@/components/matilda-mini-voice";
 import { SendIcon } from "@/components/elpis-icons";
 import { MarkdownText } from "@/components/markdown-text";
@@ -464,6 +464,9 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
                 text={entry.item.type === "agentMessage" ? shownReply(message(entry)) : message(entry)}
                 allowImages={false}
               />
+              {onNavigate && notice(entry) && typeof entry.item.noticeSource === "string" && (
+                <NoticeSource source={entry.item.noticeSource} close={onNavigate} />
+              )}
             </div>
           ))}
         </div>
