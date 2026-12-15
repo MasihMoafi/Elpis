@@ -113,7 +113,8 @@ export function optionEdits(
       // A pre-existing v2-specific override takes precedence over the shared key and includes the coordinator.
       if (source === V2_LIMIT)
         return { keyPath: V2_LIMIT, value: value === null ? null : value + 1, mergeStrategy: "replace" };
-      return { keyPath: option.keyPath, value, mergeStrategy: "replace" };
+      const keyPath = source === LEGACY_LIMIT ? LEGACY_LIMIT : option.keyPath;
+      return { keyPath, value, mergeStrategy: "replace" };
     }
     if (name === "defaultPermissions") {
       const preset = PERMISSION_PRESETS[value as keyof typeof PERMISSION_PRESETS];
@@ -172,6 +173,7 @@ const needsKey = (definition: Definition, saved: Set<string>, id: string, env: N
   !saved.has(id) &&
   !(typeof env[definition!.env_key as string] === "string" && env[definition!.env_key as string]!.trim());
 
+const LEGACY_LIMIT = "agents.max_threads";
 const V2_LIMIT = "features.multi_agent_v2.max_concurrent_threads_per_session";
 function configuredSubagents(config: Config) {
   const count = (value: unknown) =>
@@ -186,13 +188,15 @@ function configuredSubagents(config: Config) {
   const shared = count(config.agents?.max_concurrent_threads_per_session);
   if (shared !== null) return { limit: shared, source: key, v2 };
   const legacy = count(config.agents?.max_threads);
-  return { limit: legacy, source: legacy === null ? "Elpis default" : "agents.max_threads", v2 };
+  return { limit: legacy, source: legacy === null ? "Elpis default" : LEGACY_LIMIT, v2 };
 }
 
 /** Work graphs have their own runtime ceiling. Never apply it to the saved chat preference. */
-function agentLimits(config: Config) {
+function agentLimits(config: Config, userConfig?: Config) {
   const { limit, source, v2 } = configuredSubagents(config);
-  return { graph: 256, atOnce: Math.min(32, limit ?? (v2 ? 3 : 6)), source };
+  // The merged read normalizes max_threads. Writing the new spelling beside it makes the file invalid.
+  const key = source !== V2_LIMIT && userConfig?.agents?.max_threads != null ? LEGACY_LIMIT : source;
+  return { graph: 256, atOnce: Math.min(32, limit ?? (v2 ? 3 : 6)), source: key };
 }
 
 /** The version of the user's config layer: the one a write must quote. */
@@ -268,7 +272,7 @@ export function settingsSnapshot(
     sources: Object.fromEntries(
       Object.values(CONFIG_OPTIONS).map(({ keyPath }) => [keyPath, read?.origins?.[keyPath]?.name?.type ?? "default"]),
     ),
-    agents: agentLimits(config),
+    agents: agentLimits(config, userLayer?.config),
     managed: {
       available: requirementsRead !== null,
       modelProvider: string(requirements?.modelProvider),

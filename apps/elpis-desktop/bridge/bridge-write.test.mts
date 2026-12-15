@@ -453,6 +453,12 @@ test("the configured subagent count excludes the coordinator and preserves the e
   assert.deepEqual(writes().at(-1), expected("agents.max_concurrent_threads_per_session", 7));
   await save(null);
   assert.deepEqual(writes().at(-1), expected("agents.max_concurrent_threads_per_session", null));
+  // The native read returns the canonical name in config, but the original spelling in the user's layer.
+  Object.assign(required(configRead.layers[0]).config, { agents: { max_threads: 8 } });
+  await save(128);
+  assert.deepEqual(writes().at(-1), expected("agents.max_threads", 128));
+  await save(null);
+  assert.deepEqual(writes().at(-1), expected("agents.max_threads", null));
   Object.assign(configRead.config.features, { multi_agent_v2: { max_concurrent_threads_per_session: 5 } });
   assert.equal((await client.settings()).options.subagentLimit, 4);
   await save(9);
