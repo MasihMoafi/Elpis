@@ -4,7 +4,10 @@ type Thread = { id?: string | undefined; name?: string | undefined; [key: string
 type Route = (body: unknown, url: URL) => unknown;
 type Options = { desktop?: boolean; width?: number; height?: number; threads?: Thread[]; readyThreadId?: string; storage?: Record<string, string>; staticDir?: string | undefined; colorScheme?: string; routes?: Record<string, Route> };
 type ParityFixture = { page: Page; posts: { path: string; url?: string }[]; errors: string[]; open(id: string): Promise<void>; close(): Promise<void> };
-const { threadMenuItem, dismissThreadMenu }: { dismissThreadMenu(page: Page): Promise<void>; threadMenuItem(page: Page, name: string): Promise<Locator> } = require('./controls.cts');
+const { threadMenuItem, dismissThreadMenu }: {
+  dismissThreadMenu(page: Page): Promise<void>;
+  threadMenuItem(page: Page, name: string): Promise<Locator>;
+} = require('./controls.cts');
 // Real sidebar clicks, keys and pointer drags against the exported renderer and a mock bridge.
 // Owns display nesting and after-the-fact bulk project creation; engine acceptance remains separate.
 const { test }: typeof import('node:test') = require('node:test');

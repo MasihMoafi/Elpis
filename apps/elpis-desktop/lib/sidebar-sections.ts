@@ -20,7 +20,7 @@ export function setSidebarSection(key: (typeof SIDEBAR_SECTIONS)[number][0], vis
   recordChatStep({
     kind: "visibility",
     label: visible ? `showed ${title} in the sidebar` : `hid ${title} from the sidebar`,
-    undo: async () => save(previous),
-    redo: async () => save(visible),
+    undo: () => Promise.resolve(save(previous)),
+    redo: () => Promise.resolve(save(visible)),
   });
 }

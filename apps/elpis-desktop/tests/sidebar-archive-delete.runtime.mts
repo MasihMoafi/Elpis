@@ -111,7 +111,10 @@ test('sidebar archive and delete: one chat, a selection, by key and menu, with a
   });
 
   await t.test('a chat put under another goes with it, and is never left alone in the list', async () => {
-    await settle(); await row('Nested').click({ button: 'right' }); await page.getByRole('menuitem', { name: 'Organize', exact: true }).hover(); await page.getByRole('menuitem', { name: 'Put under…', exact: true }).click();
+    await settle();
+    await row('Nested').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Organize', exact: true }).hover();
+    await page.getByRole('menuitem', { name: 'Put under…', exact: true }).click();
     await page.getByRole('menu', { name: 'Put under…' }).getByRole('menuitem', { name: 'Host', exact: true }).click();
     await row('Host').click({ button: 'right' }); await page.getByRole('menuitem', { name: /^Archive/ }).click(); await without('Host');
     assert.ok(!(await shown()).includes('Nested'), 'the nested chat is not left at the top of the list');

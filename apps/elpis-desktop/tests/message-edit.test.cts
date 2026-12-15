@@ -11,7 +11,15 @@ const user = (turnId: string, id: string, text: string) => ({ turnId, item: { id
 const reply = (turnId: string, text: string) => ({ turnId, item: { id: `reply-${turnId}`, type: 'agentMessage', text } });
 type Locator = { locator(selector: string): Locator; filter(options: object): Locator; getByRole(role: string, options?: object): Locator; click(): Promise<void>; dblclick(): Promise<void>; fill(value: string): Promise<void>; press(value: string): Promise<void>; inputValue(): Promise<string>; innerText(): Promise<string>; count(): Promise<number>; waitFor(): Promise<void> };
 type Page = { locator(selector: string): Locator; getByRole(role: string, options: object): Locator; getByText(text: string, options: object): Locator };
-type Fixture = { emit(event: string, data: object): void; page: Page; composer: Locator; posts: { path: string; body: unknown }[]; errors: unknown[]; open(id: string): Promise<void>; close(): Promise<void> };
+type Fixture = {
+  emit(event: string, data: object): void;
+  page: Page;
+  composer: Locator;
+  posts: { path: string; body: unknown }[];
+  errors: unknown[];
+  open(id: string): Promise<void>;
+  close(): Promise<void>;
+};
 type History = (ReturnType<typeof user> | ReturnType<typeof reply>)[];
 type Control = { history: History; allow(): void };
 const thread = { id: 'chat-a', name: 'Fix the parser', cwd: CWD, model: 'claude-opus-5-5', modelProvider: 'anthropic-credits', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } };
