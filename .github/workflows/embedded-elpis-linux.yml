@@ -154,6 +154,12 @@ jobs:
         if: inputs.verification == 'check'
         working-directory: codex-rs
         run: cargo check --locked --tests -p codex-core -p codex-tui -p codex-cli -p codex-app-server
+      - name: Verify new session histories and recovery after write failures
+        if: inputs.verification == 'follow-check'
+        working-directory: codex-rs
+        run: |
+          cargo test --profile dev-small --locked -p codex-rollout --lib -- failed_session_header_never_publishes_an_empty_rollout persist_reports_filesystem_error writer_state_retries_write_error resumed_paginated_rollout_ rollout_id_preserves_session_meta_thread_id
+          cargo test --profile dev-small --locked -p codex-core --lib -- empty_manual_compaction_does_not_reuse_an_earlier_answer
       - name: Read-only child follow across app-server connections
         if: inputs.verification == 'follow-check'
         working-directory: codex-rs

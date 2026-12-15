@@ -989,6 +989,57 @@ async fn persist_reports_filesystem_error_and_retries_buffered_items() -> std::i
 }
 
 #[tokio::test]
+async fn failed_session_header_never_publishes_an_empty_rollout() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    let rollout_path = home.path().join("rollout.jsonl");
+    let thread_id = ThreadId::default();
+    let RolloutItem::SessionMeta(header) = paginated_session_meta_item(thread_id, home.path()) else {
+        unreachable!();
+    };
+    let mut state = RolloutWriterState {
+        writer: None,
+        deferred_creation: true,
+        pending_items: vec![agent_message_item("first message")],
+        meta: Some(header.meta),
+        cwd: home.path().to_path_buf(),
+        rollout_path: rollout_path.clone(),
+        ordinal_state: RolloutOrdinalState::Paginated { next: None },
+        last_logged_error: None,
+    };
+
+    // Force a header failure after opening the file, without racing a reader.
+    let err = state.persist().await.expect_err("ordinal overflow");
+    assert!(err.to_string().contains("ordinal overflow"));
+    assert!(!rollout_path.try_exists()?);
+    assert_eq!(fs::read_dir(home.path())?.count(), 0);
+
+    state.ordinal_state = RolloutOrdinalState::Paginated { next: Some(0) };
+    for existing in [
+        rollout_path.clone(),
+        compression::compressed_rollout_path(&rollout_path),
+    ] {
+        fs::write(&existing, b"another writer")?;
+        let err = state.persist().await.expect_err("rollout already exists");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&existing)?, b"another writer");
+        assert_eq!(fs::read_dir(home.path())?.count(), 1);
+        fs::remove_file(existing)?;
+    }
+
+    state.persist().await?;
+    let lines = read_rollout_lines(&rollout_path)?;
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].ordinal, Some(0));
+    assert!(matches!(&lines[0].item, RolloutItem::SessionMeta(line) if line.meta.id == thread_id));
+    assert_eq!(lines[1].ordinal, Some(1));
+    assert!(matches!(
+        &lines[1].item,
+        RolloutItem::EventMsg(EventMsg::AgentMessage(message)) if message.message == "first message"
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn writer_state_retries_write_error_before_reporting_flush_success() -> std::io::Result<()> {
     let home = TempDir::new().expect("temp dir");
     let rollout_path = home.path().join("rollout.jsonl");
