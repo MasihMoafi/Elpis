@@ -8,7 +8,7 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, follow-check, goals, compaction, ui, full, build]
+        options: [check, follow-check, goals, continuity, compaction, ui, full, build]
       ui_filter:
         description: 'Optional Rust test-name filter for UI-only diagnostics; full verification always runs every test'
         required: false
@@ -85,7 +85,7 @@ jobs:
           key: ${{ steps.schema_cache.outputs.cache-primary-key }}
 
   check:
-    if: github.event_name == 'workflow_dispatch' && (inputs.verification == 'check' || inputs.verification == 'follow-check' || inputs.verification == 'compaction' || inputs.verification == 'goals')
+    if: github.event_name == 'workflow_dispatch' && (inputs.verification == 'check' || inputs.verification == 'follow-check' || inputs.verification == 'compaction' || inputs.verification == 'goals' || inputs.verification == 'continuity')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -134,6 +134,15 @@ jobs:
             codex-rs/target
           key: elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
           restore-keys: elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+      - name: Check session startup, queued input and compacted history
+        if: inputs.verification == 'continuity'
+        working-directory: codex-rs
+        env:
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          cargo test --profile dev-small --locked -p codex-tui --lib -- startup_draft_ owned_startup_preserves_loading_until_resume_replay_is_applied queue_shortcuts_
+          cargo test --profile dev-small --locked -p codex-core --lib -- compact::tests::
       - name: Check ownership, accounting and recovery for goals
         if: inputs.verification == 'goals'
         working-directory: codex-rs

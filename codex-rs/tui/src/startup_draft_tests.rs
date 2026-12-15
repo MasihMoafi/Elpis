@@ -880,6 +880,40 @@ async fn startup_draft_waits_for_session_picker_before_accepting_input() {
     assert!(super::StartupCancelled::matches(&error));
 }
 
+#[tokio::test(start_paused = true)]
+async fn startup_draft_keeps_first_key_after_picker_during_slow_resume() -> std::io::Result<()> {
+    for select in [SessionSelection::Resume, SessionSelection::Fork] {
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        let mut pump = startup_test_pump(std::iter::once(TuiEvent::Key(KeyEvent::from(
+            KeyCode::Char('f'),
+        ))));
+        pump.initial_screen = StartupDraftInitialScreen::SessionPicker;
+        let selection = select(crate::resume_picker::SessionTarget {
+            path: None,
+            thread_id: codex_protocol::ThreadId::new(),
+            cwd: None,
+            history_mode: None,
+        });
+
+        // The picker has returned. Startup drains queued input before the directory prompt.
+        pump.update_session_selection(&mut tui, &selection)?;
+        pump.flush_pending_events(&mut tui).await?;
+        assert_eq!(pump.bottom_pane.composer_text(), "f");
+
+        pump.events = Box::pin(
+            futures::stream::once(async { TuiEvent::Paste("ollow up".into()) })
+                .chain(futures::stream::pending()),
+        );
+        pump.run_until(&mut tui, tokio::time::sleep(std::time::Duration::from_secs(2)))
+            .await?;
+        assert!(!pump.take_submission_intent());
+        let draft = pump.into_draft();
+        assert_eq!(draft.text, "follow up");
+        assert_eq!(draft.cursor, draft.text.len());
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn startup_draft_allows_cancellation_before_session_picker_appears() {
     let mut pump = startup_test_pump(std::iter::once(TuiEvent::Key(KeyEvent::new(

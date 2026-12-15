@@ -46,6 +46,7 @@ use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;
+use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
@@ -814,6 +815,18 @@ async fn drain_to_completed(
         };
         match event {
             Ok(ResponseEvent::OutputItemDone(item)) => {
+                // Progress is neither a checkpoint nor part of the conversation being
+                // compacted. Providers without phase tags still use untagged answers.
+                if matches!(
+                    &item,
+                    ResponseItem::Message {
+                        role,
+                        phase: Some(MessagePhase::Commentary | MessagePhase::PartialAnswer),
+                        ..
+                    } if role == "assistant"
+                ) {
+                    continue;
+                }
                 if let Some(text) =
                     last_assistant_message_from_item(&item, /*plan_mode*/ false)
                 {

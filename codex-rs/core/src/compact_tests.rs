@@ -23,11 +23,12 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use test_case::test_case;
 
-#[test_case(true; "metadata enabled")]
-#[test_case(false; "metadata disabled after capture")]
+#[test_case(true, Some("final_answer"); "metadata enabled with explicit final answer")]
+#[test_case(false, None; "metadata disabled after capture with untagged answer")]
 #[tokio::test]
 async fn local_compaction_respects_tool_metadata_state(
     metadata_enabled: bool,
+    summary_phase: Option<&str>,
 ) -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
@@ -149,12 +150,15 @@ async fn local_compaction_respects_tool_metadata_state(
         let _ = session.refresh_runtime_config(current_config, config).await;
     }
 
+    let mut progress = responses::ev_assistant_message("progress", "Preparing a handoff.");
+    progress["item"]["phase"] = json!("commentary");
+    let mut summary = responses::ev_assistant_message("summary", "The prior calls finished.");
+    if let Some(phase) = summary_phase {
+        summary["item"]["phase"] = json!(phase);
+    }
     let mock = responses::mount_sse_once(
         &server,
-        responses::sse(vec![
-            responses::ev_assistant_message("summary", "The prior calls finished."),
-            responses::ev_completed("compact-response"),
-        ]),
+        responses::sse(vec![progress, summary, responses::ev_completed("compact-response")]),
     )
     .await;
     let step = session
@@ -210,8 +214,13 @@ async fn local_compaction_respects_tool_metadata_state(
     Ok(())
 }
 
+#[test_case(None; "empty response")]
+#[test_case(Some("commentary"); "progress only")]
+#[test_case(Some("partial_answer"); "partial answer only")]
 #[tokio::test]
-async fn empty_manual_compaction_does_not_reuse_an_earlier_answer() -> anyhow::Result<()> {
+async fn empty_manual_compaction_does_not_reuse_an_earlier_answer(
+    phase: Option<&str>,
+) -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let provider = ModelProviderInfo::create_openai_provider(Some(format!("{}/v1", server.uri())));
@@ -236,6 +245,8 @@ async fn empty_manual_compaction_does_not_reuse_an_earlier_answer() -> anyhow::R
             phase: None,
             internal_chat_message_metadata_passthrough: None,
         },
+        user_message("Correction: keep the report local. Do not send it."),
+        ContextualUserFragment::into(UserGoalUpdate::Clear),
     ];
     session
         .record_conversation_items(&turn, turn.model_info(), &items)
@@ -249,11 +260,14 @@ async fn empty_manual_compaction_does_not_reuse_an_earlier_answer() -> anyhow::R
             .await?,
     );
     let before = session.clone_history().await;
-    let mock = responses::mount_sse_once(
-        &server,
-        responses::sse(vec![responses::ev_completed("empty-response")]),
-    )
-    .await;
+    let mut events = Vec::new();
+    if let Some(phase) = phase {
+        let mut progress = responses::ev_assistant_message("progress", "Preparing a handoff.");
+        progress["item"]["phase"] = json!(phase);
+        events.push(progress);
+    }
+    events.push(responses::ev_completed("incomplete-response"));
+    let mock = responses::mount_sse_once(&server, responses::sse(events)).await;
     let result = run_compact_task(
         Arc::clone(&session),
         step,
@@ -267,7 +281,7 @@ async fn empty_manual_compaction_does_not_reuse_an_earlier_answer() -> anyhow::R
     .await;
 
     let _request = mock.single_request();
-    let error = result.expect_err("an empty response cannot replace the conversation");
+    let error = result.expect_err("an incomplete summary cannot replace history");
     assert!(error.to_string().contains("without an assistant summary"));
     assert_eq!(
         session.clone_history().await.annotated_items(),
@@ -498,6 +512,26 @@ fn collect_user_messages_filters_legacy_warnings() {
     assert_eq!(
         vec![compacted_user_message("real user message", &items[3])],
         collected
+    );
+}
+
+#[test]
+fn repeated_compaction_keeps_latest_correction_without_replaying_the_old_summary() {
+    let old_summary = format!("{SUMMARY_PREFIX}\nSend the report.");
+    let fresh_summary = format!("{SUMMARY_PREFIX}\nThe report stays local.");
+    let correction = user_message("Keep it local. Do not send it.");
+    let mut history = build_compacted_history(Vec::new(), &[], &old_summary);
+    history.push(ResponseItemEnvelope::new(correction.clone()));
+
+    let retained = collect_annotated_user_messages(&history);
+    let replacement = build_compacted_history(Vec::new(), &retained, &fresh_summary);
+
+    assert_eq!(
+        raw(replacement),
+        vec![
+            correction,
+            ContextualUserFragment::into(CompactionSummary::new(fresh_summary)),
+        ]
     );
 }
 
