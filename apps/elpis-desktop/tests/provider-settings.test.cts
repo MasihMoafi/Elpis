@@ -8,7 +8,7 @@ const {chromium}=require(process.env.ELPIS_PLAYWRIGHT_PACKAGE||'playwright');
 type Provider = { id: string; name: string; baseUrl: string; wireApi?: string; editable: boolean; auth: { source: string; keySet: boolean; envKey: null } };
 type Config = { version: string; configPath?: string; write: { available: boolean }; managed: { modelProvider: string | null }; providers: Provider[] };
 type Write = { version: string; id: string; name: string; baseUrl: string; credential: { action: string; value?: string } };
-type Speech = { source: string; model: string | null; voice: string | null };
+type Speech = { source: string | null; model: string | null; voice: string | null };
 type Whisper = { backend: string | null; model: string | null };
 
 test('provider setup preserves edits on conflict, refreshes choices and never redisplays stored secrets',async()=>{
@@ -84,7 +84,7 @@ const { accountsFirst, openAccounts } = require('./providers-order.cts');
 
 const ROUTER_KEY = { id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', wireApi: 'responses', editable: true, auth: { source: 'key', keySet: true, envKey: null } };
 const OTHER_KEY = { id: 'api-other', name: 'Other API', baseUrl: 'https://example.test/v1', wireApi: 'responses', editable: true, auth: { source: 'key', keySet: true, envKey: null } };
-const keyRoutes = ({ writable = true, speech = { source: 'local', model: null, voice: null }, whisper = { backend: null, model: null }, failing = null }: { writable?: boolean; speech?: Speech; whisper?: Whisper; failing?: string | null } = {}) => {
+const keyRoutes = ({ writable = true, speech = { source: null, model: null, voice: null }, whisper = { backend: null, model: null }, failing = null }: { writable?: boolean; speech?: Speech; whisper?: Whisper; failing?: string | null } = {}) => {
  const off = { state: 'notConnected', models: [], usage: [] };
  const listed = (item: Provider) => ({ id: item.id, name: item.name, baseUrl: item.baseUrl, envKey: null, keySet: true });
  return {
@@ -106,6 +106,8 @@ for (const response of ['rejected', 'empty']) test(`provider cards and key check
   const panel = app.page.getByRole('tabpanel', { name: 'Models & accounts', exact: true });
   const key = panel.getByRole('group', { name: 'Use OpenRouter for', exact: true });
   for (const name of ["Chat settings can't be saved here.", 'Read aloud settings unavailable.', 'Dictation settings unavailable.']) await key.getByText(name, { exact: true }).waitFor();
+  assert.equal(await key.getByRole('checkbox', { name: 'Use OpenRouter for Read aloud', disabled: true }).count(), 1);
+  assert.equal(await key.getByText('No voice selected for Read aloud.', { exact: true }).count(), 0);
   for (const name of ['openai', 'claude', 'gemini', 'openrouter']) await panel.locator(`[data-provider="${name}"]`).waitFor();
   await panel.getByText('Advanced API connections', { exact: true }).waitFor();
   assert.deepEqual(app.errors, []);
@@ -113,7 +115,7 @@ for (const response of ['rejected', 'empty']) test(`provider cards and key check
 });
 
 // Masih, 6 Nov: "optionally one key for everything; remember? we get to check and uncheck."
-for (const colorScheme of ['light', 'dark']) test(`ticking Read aloud on the OpenRouter key routes read aloud there and unticking returns it to the local voice (${colorScheme})`, async () => {
+for (const colorScheme of ['light', 'dark']) test(`Read aloud starts unassigned, can use OpenRouter and clears when unticked (${colorScheme})`, async () => {
  const app = await fixture({ colorScheme, height: 900, routes: keyRoutes() });
  try {
   await openAccounts(app.page);
@@ -121,7 +123,9 @@ for (const colorScheme of ['light', 'dark']) test(`ticking Read aloud on the Ope
   const router = panel.getByRole('group', { name: 'Use OpenRouter for', exact: true });
   const other = panel.getByRole('group', { name: 'Use Other API for', exact: true });
   const box = (group: { getByRole(role: string, options: object): { waitFor(): Promise<void>; click(options?: object): Promise<void>; getAttribute(name: string): Promise<string | null> } }, key: string, feature: string) => group.getByRole('checkbox', { name: `Use ${key} for ${feature}`, exact: true });
-  await box(router, 'OpenRouter', 'Read aloud').waitFor();
+  const unassigned = router.getByRole('checkbox', { name: 'Use OpenRouter for Read aloud', exact: true, checked: false, disabled: false });
+  await unassigned.waitFor();
+  assert.equal(await router.getByText('Read aloud settings unavailable.', { exact: true }).count(), 0);
   // Negative: what a key cannot do is disabled, with its reason beside it, and a click does nothing.
   for (const [group, key, feature] of [[other, 'Other API', 'Read aloud'], [other, 'Other API', 'Dictation'], [router, 'OpenRouter', 'Live voice']]) {
    assert.equal(await box(group, key, feature).getAttribute('aria-disabled') ?? await box(group, key, feature).getAttribute('data-disabled'), 'true');
@@ -140,11 +144,15 @@ for (const colorScheme of ['light', 'dark']) test(`ticking Read aloud on the Ope
   assert.deepEqual(app.posts.filter((item: {path: string}) => item.path === '/api/read-aloud/settings').map((item: {body: unknown}) => item.body), [{ source: 'openrouter', model: 'fish/voice', voice: null }]);
   assert.equal(await box(router, 'OpenRouter', 'Read aloud').getAttribute('aria-checked'), 'true');
   if (process.env.ELPIS_KEY_SCREENSHOTS) await router.locator('xpath=ancestor::section[@data-provider="openrouter"]').screenshot({ path: path.join(process.env.ELPIS_KEY_SCREENSHOTS, `key-checkboxes-${colorScheme}.png`) });
-  // Unticking returns read aloud to its default.
+  // Unticking clears the choice without assigning another provider.
   await box(router, 'OpenRouter', 'Read aloud').click();
-  await router.getByText('Read aloud is back on the local GPU voice.', { exact: true }).waitFor();
-  assert.deepEqual(app.posts.filter((item: {path: string}) => item.path === '/api/read-aloud/settings').map((item: {body: unknown}) => item.body).at(-1), { source: 'local', model: null, voice: null });
-  assert.equal(await box(router, 'OpenRouter', 'Read aloud').getAttribute('aria-checked'), 'false');
+  await router.getByText('No voice selected for Read aloud.', { exact: true }).waitFor();
+  assert.deepEqual(app.posts.filter((item: {path: string}) => item.path === '/api/read-aloud/settings').map((item: {body: unknown}) => item.body).at(-1), { source: null, model: null, voice: null });
+  await unassigned.waitFor();
+  assert.equal(await model.count(), 0);
+  await app.page.reload();
+  await openAccounts(app.page);
+  await unassigned.waitFor();
   // Dictation has its own picker: the key's speech-to-text models.
   await box(router, 'OpenRouter', 'Dictation').click();
   await chooseOption(panel.getByRole('combobox', { name: 'Dictation model for OpenRouter', exact: true }), 'openai/whisper');
@@ -210,6 +218,27 @@ for (const connected of [0, 3]) for (const colorScheme of ['light']) test(`accou
   }
   assert.deepEqual(app.errors, []);
  } finally { reportAccounts.resolve?.(); await app.close(); }
+});
+
+test('opening accounts preserves the saved Read aloud model and voice without writing settings', async () => {
+ const routes = keyRoutes({ speech: { source: 'openrouter', model: 'fish/voice', voice: 'River' } });
+ const app = await fixture({ routes: {
+  ...routes,
+  '/api/models': (body: unknown, url: URL) => url.searchParams.get('outputModality') === 'speech'
+   ? { data: [{ model: 'fish/voice', displayName: 'Fish Audio', voices: ['Sky', 'River'] }] }
+   : routes['/api/models'](body, url),
+ } });
+ try {
+  await openAccounts(app.page);
+  const group = app.page.getByRole('group', { name: 'Use OpenRouter for', exact: true });
+  await group.getByRole('checkbox', { name: 'Use OpenRouter for Read aloud', checked: true, disabled: false }).waitFor();
+  const voice = group.getByRole('combobox', { name: 'Read aloud voice for OpenRouter', exact: true });
+  await voice.waitFor();
+  assert.equal(await controlValue(group.getByRole('combobox', { name: 'Read aloud model for OpenRouter', exact: true })), 'fish/voice');
+  assert.equal(await controlValue(voice), 'River');
+  assert.deepEqual(app.posts.filter((post: { path: string }) => post.path === '/api/read-aloud/settings'), []);
+  assert.deepEqual(app.errors, []);
+ } finally { await app.close(); }
 });
 
 test('saved provider routes remain checked when the key is unavailable', async () => {

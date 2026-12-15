@@ -5,7 +5,8 @@ import { BridgeError, object, text } from "./validate.mts";
 import { speechModelUnavailable, speechPcmRate } from "../lib/speech-model.mts";
 import type { Readable } from "node:stream";
 
-const DEFAULT = Object.freeze({ source: "local", model: null, voice: null });
+const UNCONFIGURED = Object.freeze({ source: null, model: null, voice: null });
+const CHOOSE_SOURCE = "Choose a read aloud source in Settings.";
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
 const MAX_AUDIO = 16 * 1024 * 1024;
 
@@ -83,6 +84,7 @@ export function createReadAloudProvider({
   const prepared = new Map<string, { text: string; revision: string; at: number; speed: number }>();
   function validate(input: unknown) {
     const value = object(input, ["source", "model", "voice"]) as Record<string, unknown>;
+    if (value.source === null && value.model === null && value.voice === null) return UNCONFIGURED;
     if (typeof value.source !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(value.source))
       throw new BridgeError("Choose a read aloud source.");
     if (value.source === "local") {
@@ -106,7 +108,7 @@ export function createReadAloudProvider({
     try {
       stat = await fs.lstat(file);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ...DEFAULT };
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return UNCONFIGURED;
       throw error;
     }
     if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || stat.size > 4096)
@@ -119,7 +121,7 @@ export function createReadAloudProvider({
   }
   async function save(input: unknown) {
     const choice = validate(input);
-    if (choice.source !== "local") await provider(choice.source);
+    if (choice.source !== null && choice.source !== "local") await provider(choice.source);
     else if (choice.voice && !(await kokoro.voices?.())?.includes(choice.voice))
       throw new BridgeError("Choose an installed local voice.");
     const task = writing
@@ -143,6 +145,8 @@ export function createReadAloudProvider({
   }
   async function status() {
     const choice = await read();
+    if (choice.source === null)
+      return { ...choice, revision: revision(choice), available: false, reason: CHOOSE_SOURCE };
     if (choice.source === "local") {
       if (!kokoro.available())
         return {
@@ -171,6 +175,7 @@ export function createReadAloudProvider({
     const value = text(input.text, "read aloud text", 4000);
     if (!value.trim()) throw new BridgeError("Read aloud needs text.");
     const choice = await read();
+    if (choice.source === null) throw new BridgeError(CHOOSE_SOURCE, 409);
     if (input.revision !== undefined && input.revision !== revision(choice))
       throw new BridgeError("Read aloud source changed. Try again with the selected source.", 409);
     if (choice.source === "local") return { audio: await kokoro.speak(value, choice.voice, signal), type: kokoro.format?.(choice.voice) ?? "audio/wav" };
@@ -235,6 +240,7 @@ export function createReadAloudProvider({
       throw new BridgeError("Choose a reading speed between 0.5× and 2×.");
     const value = text(input.text, "read aloud text", 4000);
     const choice = await read();
+    if (choice.source === null) throw new BridgeError(CHOOSE_SOURCE, 409);
     if (!value.trim() || choice.source !== "local" || !kokoro.stream || !kokoro.canStream?.(choice.voice))
       throw new BridgeError("Choose an installed streaming voice.");
     if (input.revision !== undefined && input.revision !== revision(choice))

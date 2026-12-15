@@ -40,11 +40,11 @@ for (const colorScheme of ['light'] as const) test(`her chat hugs its messages, 
   });
   if (colorScheme === 'light') assert.ok(panelRgb.every(value => value >= 240 && value < 255), `her light panel is slightly darker: ${panelRgb}`);
   else assert.deepEqual(panelRgb, [17, 19, 23], 'her dark panel is unchanged');
-  // 1 Nov, Masih (commit 0a1e78459): like a pinned pet, the pop-up shows only what is said now; its history icon opens the
-  // earlier messages. His 29 Oct screenshots were of those earlier messages, so they are opened first.
   const log = mini.getByRole('log', { name: 'Matilda conversation', exact: true });
-  assert.equal(await log.count(), 0, 'no earlier messages until the history icon is pressed');
-  await mini.getByRole('button', { name: 'Show earlier messages', exact: true }).click(); await log.waitFor();
+  await log.getByText('Answer 3: the images show the transaction log.', { exact: true }).waitFor();
+  assert.equal(await log.getByText(question(2), { exact: true }).count(), 0);
+  await mini.getByRole('button', { name: 'Show earlier messages', exact: true }).click();
+  await log.getByText(question(1), { exact: true }).waitFor();
   const geometry = () => page.evaluate(() => {
     const popup = document.querySelector('.matilda-mini-popup'), log = document.querySelector('.matilda-mini-messages'), box = document.querySelector('.matilda-mini-composer');
     if (!popup || !log || !box) throw Error('Small chat is incomplete');

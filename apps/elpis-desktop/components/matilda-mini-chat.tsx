@@ -22,6 +22,8 @@ import { acknowledgeNotices, MATILDA_CHANGED, readNoticeIds, savedPersona } from
 import { subscribeLoveSpotTalk } from "@/lib/love-spot-talk-events";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
 import { attachedFile } from "@/lib/prompt-history";
+import { noticeOf } from "@/lib/workflow-notice";
+import { isPortraitInstruction } from "@/bridge/matilda-face.cts";
 import { LoadOnScroll } from "@/components/load-on-scroll";
 import { MatildaFace } from "@/components/matilda-face";
 import "@/components/matilda-mini-chat.css";
@@ -29,7 +31,7 @@ import { errorText } from "@/lib/error-text.mts";
 import { selectedBoardPortrait } from "@/lib/theme-characters";
 
 /** Earlier messages shown when the history icon opens them, and how many more each scroll to the top reveals (31 Oct: "when I
- * hover up load them"; 1 Nov: none until the icon is pressed). */
+ * hover up load them"). */
 const EARLIER_STEP = 6;
 const notice = (entry: Entry) => entry.item.type === "agentMessage" && entry.item.id.startsWith("notice-");
 
@@ -48,7 +50,8 @@ function received(value: Conversation) {
     entries: value.entries.map(entry => {
       const { item } = entry;
       if (item.type !== "userMessage" || !Array.isArray(item.content)) return entry;
-      return { ...entry, item: { ...item, content: item.content.filter(part => !attachedFile(part)) } };
+      const content = item.content.filter(part => !attachedFile(part) && !isPortraitInstruction(part));
+      return { ...entry, item: { ...item, content } };
     }),
   };
 }
@@ -64,11 +67,9 @@ export function useMatildaMiniChat(open: boolean) {
     sending = useRef(false),
     latestRead = useRef(0);
   const streamedWhileSending = useRef<Conversation | null>(null);
-  // Turns already there when the chat opens are "earlier": the last few show at once, and more as he scrolls up. A reply still
-  // on its way stays shown.
+  // Keep the opening snapshot separate from the display so a restored exchange never plays aloud again.
   const [earlier, setEarlier] = useState<Set<string> | null>(null),
     [shownEarlier, setShownEarlier] = useState(EARLIER_STEP);
-  // Like a pinned pet, the pop-up shows only what is said now; its history icon opens the earlier turns (Masih, 1 Nov).
   const [history, setHistory] = useState(false);
   const openRef = useRef(open);
   openRef.current = open;
@@ -287,6 +288,17 @@ function messageImages(entry: Entry) {
   });
 }
 
+function latestExchange(earlier: Entry[]) {
+  const reply = earlier.findLast(entry =>
+    entry.item.type === "agentMessage" && !notice(entry) && (!entry.item.phase || entry.item.phase === "final_answer"),
+  );
+  if (!reply) return earlier.filter(notice).slice(-1);
+  const prompt = earlier.slice(0, earlier.indexOf(reply)).findLast(entry =>
+    entry.turnId === reply.turnId && entry.item.type === "userMessage",
+  );
+  return prompt ? [prompt, reply] : [reply];
+}
+
 export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof useMatildaMiniChat>; onNavigate?: () => void }) {
   // Her on/off is the board's; the pinned chat always works (Masih, 1 Nov: "disabling it shouldn't disrupt me from using the
   // pinned version").
@@ -355,15 +367,21 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
       log.current.scrollTop = log.current.scrollHeight - fromBottom.current;
     fromBottom.current = null;
   }, [chat.shownEarlier]);
-  const said = chat.conversation.entries.filter(entry => message(entry).trim() || messageImages(entry).length);
+  const said = chat.conversation.entries.filter(entry =>
+    entry.item.type === "agentMessage"
+      ? shownReply(message(entry)).trim()
+      : !noticeOf(entry.item) && (message(entry).trim() || messageImages(entry).length),
+  );
   const before: Entry[] = [], fresh: Entry[] = [];
   for (const entry of said) (chat.earlier && !chat.earlier.has(entry.turnId) ? fresh : before).push(entry);
   // His message shows as sent at once; once the bridge has it, its own entry takes its place.
-  const entries = [
-    ...(chat.history ? before.slice(-chat.shownEarlier) : []),
-    ...withSubmittedMessages(fresh, chat.outgoing, "matilda"),
-  ];
-  const moreEarlier = chat.history && before.length > chat.shownEarlier;
+  const current = withSubmittedMessages(fresh, chat.outgoing, "matilda");
+  const restored = chat.earlier && !current.length ? latestExchange(before) : [];
+  const visible = chat.history
+    ? before.filter((entry, index) => index >= before.length - chat.shownEarlier || restored.includes(entry))
+    : restored;
+  const entries = [...visible, ...current];
+  const moreEarlier = chat.history && before.length > visible.length;
   // The newest message is in view whenever one arrives, grows or the earlier ones open (29 Oct: they opened at the oldest,
   // her answers below the fold); asking again while she replies changes nothing, so it never moves what he scrolled to.
   const last = entries.at(-1),
@@ -390,7 +408,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
         >
           {preferences.speakMatildaReplies ? <Volume2 size={14} /> : <VolumeX size={14} />}
         </Button>
-        {!!before.length && (
+        {before.length > restored.length && (
           <Button
             variant="ghost"
             size="icon-sm"

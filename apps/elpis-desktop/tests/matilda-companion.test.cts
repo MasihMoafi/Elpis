@@ -328,7 +328,7 @@ test('a pinned follow-up remains visible between acceptance and the recorded ite
 
 // 28 Oct: "that small chatbox shouldn't show previous messages; it's for quick new chats", like Dot's "Start new chat".
 // And her reply had arrived while the small chat still said "Matilda is replying…": one failed read ended the asking.
-for (const colorScheme of ['light'] as const) test(`the small chat shows its last messages from its history icon, loads older ones as he scrolls up, and asks until her reply arrives (${colorScheme})`, { timeout: 60000 }, async t => {
+for (const colorScheme of ['light'] as const) test(`the small chat opens at the latest exchange, loads history on demand and asks until her reply arrives (${colorScheme})`, { timeout: 60000 }, async t => {
   const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
   const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
   const say = (turnId: string, type: 'agentMessage' | 'userMessage', text: string) => ({ turnId, item: type === 'agentMessage' ? { id: `${turnId}-a`, type, text } : { id: `${turnId}-u`, type, content: [{ type: 'text', text }] } });
@@ -361,13 +361,13 @@ for (const colorScheme of ['light'] as const) test(`the small chat shows its las
   };
   const mini = page.getByRole('dialog', { name: 'Small chat with Matilda', exact: true });
   await avatar.click(); await mini.waitFor();
-  // 1 Nov (replacing 31 Oct's "show some by default"): no earlier messages until the history icon; then the last few, and
-  // more as he scrolls up (31 Oct: "when I hover up load them").
   const history = mini.getByRole('button', { name: 'Show earlier messages', exact: true });
   await history.waitFor();
-  assert.equal(await mini.getByText('An old answer', { exact: true }).count(), 0, 'no earlier messages at first');
-  await history.click();
   await mini.getByText('An old answer', { exact: true }).waitFor();
+  assert.equal(await mini.getByText('Answer 4', { exact: true }).count(), 0);
+  await history.click();
+  await mini.getByText('Answer 4', { exact: true }).waitFor();
+  assert.equal(await mini.getByText('An old answer', { exact: true }).count(), 1);
   assert.equal(await mini.getByText('The first answer', { exact: true }).count(), 0, 'only the last few earlier messages show at first');
   await mini.getByRole('textbox', { name: 'Message Matilda', exact: true }).fill('hey');
   await mini.getByRole('button', { name: 'Send to Matilda', exact: true }).click();

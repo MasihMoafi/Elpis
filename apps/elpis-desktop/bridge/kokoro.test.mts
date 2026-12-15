@@ -188,6 +188,7 @@ test("passive read aloud status never starts the GPU; Play reports a startup fai
     },
     provider: async () => { throw Error("Unexpected API provider"); },
   });
+  await readAloud.save({ source: "local", model: null, voice: null });
   assert.equal((await readAloud.status()).available, true);
   assert.equal(attempts, 0);
   await assert.rejects(readAloud.speak({ text: "First request" }), /working GPU/);

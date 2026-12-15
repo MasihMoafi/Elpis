@@ -30,6 +30,43 @@ for (const colorScheme of ['light']) test(`an answer read in her small chat leav
   assert.deepEqual(f.errors, []);
 });
 
+test('clicking Matilda again shows the latest exchange once and keeps older messages in history', { timeout: 60000 }, async (t: import('node:test').TestContext) => {
+  const reply = 'The notes are ready.';
+  const f = await loveSpotFixture({ reply });
+  t.after(() => f.close());
+  const { page } = f;
+  await page.getByRole('button', { name: 'Pin Matilda', exact: true }).click();
+  const avatar = page.getByRole('region', { name: 'Pinned Matilda' }).getByRole('button', { name: 'Chat with Matilda', exact: true });
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+  const log = mini.getByRole('log', { name: 'Matilda conversation' });
+  const answers = log.getByText(reply, { exact: true });
+  const first = log.getByText('Check the draft.', { exact: true });
+  const latest = log.getByText('Check the revision.', { exact: true });
+  await avatar.click();
+  for (const [index, question] of ['Check the draft.', 'Check the revision.'].entries()) {
+    await mini.getByRole('textbox', { name: 'Message Matilda' }).fill(question);
+    await mini.getByRole('button', { name: 'Send to Matilda' }).click();
+    await answers.nth(index).waitFor();
+    await mini.getByText('Matilda is replying…').waitFor({ state: 'hidden' });
+  }
+  assert.equal(f.turns.length, 2);
+  await page.keyboard.press('Escape');
+  await mini.waitFor({ state: 'hidden' });
+  await avatar.click();
+  await latest.waitFor();
+  await answers.waitFor();
+  assert.equal(await first.count(), 0);
+  await mini.getByRole('button', { name: 'Show earlier messages' }).click();
+  await first.waitFor();
+  assert.equal(await answers.count(), 2, 'one identical reply per turn, without duplicating the preview');
+  assert.equal(await latest.count(), 1);
+  await mini.getByRole('button', { name: 'Hide earlier messages' }).click();
+  await first.waitFor({ state: 'hidden' });
+  await answers.waitFor();
+  assert.equal(f.turns.length, 2, 'opening Matilda and browsing history sends nothing');
+  assert.deepEqual(f.errors, []);
+});
+
 for (const first of ['stream', 'send']) test(`a reply stays visible when ${first} beats the first conversation read`, { timeout: 60000 }, async (t: import('node:test').TestContext) => {
   const f = await loveSpotFixture({ reply: 'Here is my answer, love.', replyDelay: 200 });
   let release = () => {}, releasePost = () => {};
@@ -76,7 +113,7 @@ for (const first of ['stream', 'send']) test(`a reply stays visible when ${first
   await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
   const mini = page.getByRole('dialog', { name: 'Small chat with Matilda', exact: true });
   await started;
-  if (first === 'stream') await mini.getByRole('button', { name: 'Show earlier messages', exact: true }).waitFor();
+  if (first === 'stream') await mini.getByText('An old question', { exact: true }).waitFor();
   else await stream;
   const completed = nextReply();
   const input = mini.getByRole('textbox', { name: 'Message Matilda', exact: true });
@@ -98,7 +135,7 @@ for (const first of ['stream', 'send']) test(`a reply stays visible when ${first
   await page.waitForFunction(() => (document.querySelector('textarea[aria-label="Message Matilda"]') as HTMLTextAreaElement | null)?.value === '');
   assert.equal(await conversation.getByText('How are you?', { exact: true }).count(), 1);
   assert.equal(f.turns.filter((turn: { text?: string }) => turn.text === 'How are you?').length, 1);
-  // 1 Nov (replacing 31 Oct's "show some by default"): earlier messages show only from the pop-up's history icon.
+  // Once he sends a new message, the previous exchange moves into history.
   assert.equal(await mini.getByText('An old question', { exact: true }).count(), 0);
   await mini.getByRole('button', { name: 'Show earlier messages', exact: true }).click();
   await mini.getByText('An old question', { exact: true }).waitFor();
@@ -155,9 +192,12 @@ test('Matilda shows a queued local notice on first opening, then keeps it in his
   await open.click();
   await mini.waitFor();
   await mini.getByRole('button', { name: 'Show earlier messages' }).waitFor();
+  await mini.getByText('I am here with you.', { exact: true }).waitFor();
   assert.equal(await first.count(), 0);
+  assert.equal(await mini.getByText('Please confirm the new time.').count(), 0);
   await mini.getByRole('button', { name: 'Show earlier messages' }).click();
   await first.waitFor();
+  await mini.getByText('Please confirm the new time.').waitFor();
   assert.equal(f.turns.length, 1);
 });
 

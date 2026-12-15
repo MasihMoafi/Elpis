@@ -15,13 +15,25 @@ import { createTalkVoice } from "./love-spot-talk-voice.mts";
 import { createTalkWriting } from "./love-spot-talk-writing.mts";
 import { INSTRUCTIONS, drawing, SUBSCRIPTION_MODEL, SUBSCRIPTION_BLOCKED } from "./love-spot-talk-prompt.mts";
 export { SUBSCRIPTION_BLOCKED } from "./love-spot-talk-prompt.mts";
-import type { Store, Page, Client, Item, Entry, Thread, HeartReaction, EngineEvent } from "./love-spot-talk-types.mts";
+import type { Store, Scene, Page, Client, Item, Entry, Thread, HeartReaction, EngineEvent } from "./love-spot-talk-types.mts";
 import { BridgeError, missingThread, object, text } from "./validate.mts";
 import { agentColor } from "../lib/love-spot.ts";
 import { boardNoticeId } from "../lib/love-activity.ts";
 import { splitPainting, withoutPainting } from "./love-spot-painting.cts";
 import { LOVE_SPOT_AUDIO } from "../lib/love-spot-audio.mts";
 import { replyPortrait } from "./matilda-face.cts";
+
+// Board notices can predate the linked chat or its latest history page. Keep the
+// recorded copy when present, including its real turn ID and original text.
+function boardNotices(scene: Scene, recorded: Entry[] = []) {
+  const ids = new Set(recorded.map(entry => entry.item.id));
+  const notices = scene.elements.flatMap((note): Entry[] => {
+    const id = boardNoticeId(note);
+    const text = note.originalText ?? note.text;
+    return id && text ? [{ turnId: id, item: { type: "agentMessage", id, text } }] : [];
+  });
+  return notices.slice(-100).filter(entry => !ids.has(entry.item.id));
+}
 
 // The engine names an unknown thread in these ways; thread/read of a purged one answers only "rejected the operation (-32600)".
 const MISSING = /thread not (found|loaded)|no rollout found|rejected the operation \(-32600\)/i;
@@ -120,7 +132,9 @@ export function createLoveSpotTalk({
     },
   });
   function upsert(turnId: string, item: Item) {
-    const at = entries.findIndex(e => e.turnId === turnId && e.item.id === item.id);
+    const at = entries.findIndex(e =>
+      e.item.id === item.id && (e.turnId === turnId || (item.id.startsWith("notice-") && e.turnId === item.id)),
+    );
     const entry = { turnId, item };
     entries = at < 0 ? [...entries, entry] : entries.map((e, i) => (i === at ? entry : e));
   }
@@ -140,10 +154,10 @@ export function createLoveSpotTalk({
           threadId = null;
           return null;
         }));
+      const { scene } = await store.read();
       if (result) {
         thread = result.thread;
         entries = [...result.data].reverse() as Entry[];
-        const { scene } = await store.read();
         await store.repairPaintings(
           await paintingsToRepair(client, threadId!, scene, {
             entries,
@@ -153,14 +167,9 @@ export function createLoveSpotTalk({
         const resumed = await client.resume(threadId, {});
         activeTurnId = resumed.activeTurnId ?? null;
       } else {
-        // The portrait reads local notices even before a chat exists or after its removal.
-        const { scene } = await store.read();
-        entries = scene.elements.flatMap((note): Entry[] => {
-          const id = boardNoticeId(note);
-          const text = note.originalText ?? note.text;
-          return id && text ? [{ turnId: id, item: { type: "agentMessage", id, text } }] : [];
-        }).slice(-100);
+        entries = [];
       }
+      entries = [...boardNotices(scene, entries), ...entries];
       loaded = true;
     })().finally(() => {
       loading = null;
@@ -307,6 +316,7 @@ export function createLoveSpotTalk({
       if (live.activeTurnId) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
     }
 
+    const notices = boardNotices((await store.read()).scene);
     let made: Awaited<ReturnType<Client["createThread"]>> | undefined;
     const nextId = await store.chat(async directory => {
       made = await client.createThread({
@@ -328,7 +338,7 @@ export function createLoveSpotTalk({
     writer.cancel();
     threadId = nextId;
     thread = created.thread;
-    entries = [];
+    entries = notices;
     activeTurnId = null;
     finishedTurnId = null;
     error = "";
@@ -462,13 +472,13 @@ export function createLoveSpotTalk({
         // Masih, 23 Oct: "I can't change her model!" A chat keeps its provider, so a model from another connection starts her a
         // new Love Spot chat; the board, which is where you talk, stays as it is.
         const provider = body.provider ?? settings.main.provider;
+        const board = await store.read();
         if (threadId && thread && provider && thread.modelProvider && provider !== thread.modelProvider) {
           stale = threadId;
           threadId = null;
           thread = null;
-          entries = [];
+          entries = boardNotices(board.scene);
         }
-        const board = await store.read();
         if (pageSession !== undefined && board.scene.page.session !== pageSession)
           throw new BridgeError("The Love Spot page changed. The pending note will wait for its page.", 409);
         const drawn = drawing(board.scene),

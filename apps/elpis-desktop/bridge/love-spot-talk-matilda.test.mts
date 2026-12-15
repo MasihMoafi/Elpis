@@ -495,6 +495,39 @@ for (const link of [null, "removed"]) {
   });
 }
 
+test("a linked chat recovers missing board notices once and a fresh chat keeps only board notices", async t => {
+  const f = await fixture(t);
+  const missing = "notice-" + "a".repeat(32), shared = "notice-" + "b".repeat(32);
+  await f.store.chat(async () => "chat");
+  await f.store.reply(missing, "Board only", agentColor);
+  await f.store.reply(shared, "Board copy", agentColor);
+  await f.store.reply("ordinary", "Other board text", agentColor);
+  const board = await f.store.read();
+  f.entries.push(
+    { turnId: "router-real", item: { id: shared, type: "agentMessage", text: "Recorded copy" } },
+    { turnId: "old", item: { id: "reply", type: "agentMessage", text: "Private to this chat" } },
+  );
+  const messages = async () => (await f.talk.read()).entries.map(e => [e.turnId, e.item.text]);
+  assert.deepEqual(await messages(), [
+    [missing, "Board only"],
+    ["router-real", "Recorded copy"],
+    ["old", "Private to this chat"],
+  ]);
+  f.client.emit("event", { type: "message", data: { method: "item/completed", params: {
+    threadId: "chat", turnId: "router-late", item: { id: missing, type: "agentMessage", text: "Late copy" },
+  } } });
+  assert.deepEqual(await messages(), [
+    ["router-late", "Late copy"],
+    ["router-real", "Recorded copy"],
+    ["old", "Private to this chat"],
+  ]);
+  f.client.createThread = async () => ({ thread: { id: "fresh" } });
+  await f.talk.startFresh({ threadId: "chat", persona: "Keep it brief." });
+  assert.deepEqual(await messages(), [[missing, "Board only"], [shared, "Board copy"]]);
+  assert.deepEqual(await f.store.read(), board);
+  assert.equal(f.sent.length, 0);
+});
+
 test("local notices reach the existing small chat and board once, without a model turn", async t => {
   const f = await fixture(t);
   await f.store.chat(async () => "chat");
