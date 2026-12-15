@@ -100,6 +100,10 @@ export const settingsLoaded = () => state.data !== null;
 export const editable = (data: ElpisSettings | null): boolean =>
   data?.write?.available === true && typeof data.version === "string";
 
+export function workflowCapacity(settings: ElpisSettings | null) {
+  return settings?.agents ?? { graph: 256, atOnce: 6, source: "Elpis default" };
+}
+
 export function useElpisSettings() {
   const snapshot = useSyncExternalStore(
     listener => {

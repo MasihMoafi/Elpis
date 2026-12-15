@@ -43,7 +43,8 @@ export function parents(graph: CanvasGraph): {
   const order = waves(graph),
     agents = agentsOf(graph).map((node, index) => ({ id: node.id, wave: order.get(node.id) ?? Infinity, index }));
   const ranked = agents.sort((a, b) => a.wave - b.wave || a.index - b.index).map(item => item.id);
-  return graph.template === "recursive"
+  // A Ledger batch shares one project claim and review. Splitting would auto-merge its first half.
+  return graph.template === "recursive" || agentsOf(graph).some(node => node.data.ledgerTaskId)
     ? { mother: ranked, father: [] }
     : { mother: ranked.slice(0, PER_PARENT), father: ranked.slice(PER_PARENT) };
 }

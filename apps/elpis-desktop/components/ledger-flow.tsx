@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
-import { MAX_AGENTS, agentCount } from "@/lib/canvas";
+import { useElpisSettings, workflowCapacity } from "@/lib/settings-store";
+import { TASKS_PER_AGENT, agentCount } from "@/lib/canvas";
 import { teamPlan } from "@/lib/team-plan";
 import { implementationBatch, ledgerFlow, type LedgerFlow as Flow, type LedgerFlowTask as Task } from "@/lib/ledger-flow";
 import "./ledger-flow.css";
@@ -51,12 +52,14 @@ type Props = { root: string; prepare: (tasks: Task[]) => void };
 function Delivery({ flow, root, prepare }: Props & { flow: Flow }) {
   const [picked, pick] = useState("");
   const byId = useMemo(() => new Map(flow.tasks.map(task => [task.id, task])), [flow]);
-  const plan = useMemo(() => teamPlan(flow, MAX_AGENTS), [flow]);
+  const capacity = workflowCapacity(useElpisSettings().data);
+  const limit = Math.min(capacity.atOnce, Math.floor(capacity.graph / TASKS_PER_AGENT));
+  const plan = useMemo(() => teamPlan(flow, limit), [flow, limit]);
   const suggested = plan.ready[0];
   const selected = byId.get(picked) ?? suggested ?? flow.groups.find(group => group.tasks.length)?.tasks[0];
   if (!selected) return <p>Add tasks to <code>.elpis-ledger.json</code> in this project to see its delivery plan.</p>;
   const group = flow.groups.find(item => item.id === selected.group)!;
-  const batch = selected === suggested ? plan.ready : implementationBatch(flow, selected).slice(0, MAX_AGENTS);
+  const batch = selected === suggested ? plan.ready : implementationBatch(flow, selected).slice(0, limit);
   const parallel = batch.slice(1);
   const dependents = flow.tasks.filter(task => task.needs.includes(selected.id));
   const needs = selected.needs.map(id => byId.get(id)!);
@@ -121,7 +124,8 @@ function Delivery({ flow, root, prepare }: Props & { flow: Flow }) {
       </Button>
       <CopyAssignments key={selected.id} root={root} tasks={batch} />
     </div>}
-    {selected.group === "ready" && !batch.length &&
+    {!limit && <p>No workflow slots are available.</p>}
+    {limit > 0 && selected.group === "ready" && !batch.length &&
       <p>Choose an individual task with assigned paths to prepare it on the Board.</p>}
     {(selected.group === "review" || selected.group === "release") &&
       <p>The coordinator handles review and release checks.</p>}

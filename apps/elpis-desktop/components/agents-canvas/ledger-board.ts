@@ -12,7 +12,7 @@ export function ledgerBoard(tasks: LedgerFlowTask[]): CanvasGraph {
   const parents = new Set(tasks.map(task => task.parent));
   const ids = new Set(tasks.map(task => task.id));
   const reserved: string[] = [];
-  if (!tasks.length || tasks.length > MAX_AGENTS || ids.size !== tasks.length)
+  if (!tasks.length || ids.size !== tasks.length)
     throw Error("Prepare a single batch of distinct Ledger tasks.");
   const nodes = tasks.map(task => {
     if (task.group !== "ready" || task.status !== "Open" || task.blockers.length ||
@@ -51,6 +51,7 @@ export function ledgerBoard(tasks: LedgerFlowTask[]): CanvasGraph {
     name: `Ledger · ${tasks[0]!.id}`,
     request,
     mother: { brief: request, model: null, provider: null },
+    maxAgents: Math.max(MAX_AGENTS, nodes.length),
     replan: false,
     nodes,
     // These are independent roots. The canvas draws Mother links and runParts adds each writer's direct check.

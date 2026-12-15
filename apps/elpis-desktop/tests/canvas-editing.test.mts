@@ -69,3 +69,29 @@ test('freehand selection follows a concave polygon rather than its bounding rect
   assert.equal(segmentsCross({ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }), true);
   assert.equal(segmentsCross({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 0 }, { x: 30, y: 0 }), false);
 });
+
+test('one Ledger delivery keeps all twelve writers and their checks behind one review', async () => {
+  const { ledgerBoard, checkLedgerAssignments } = await import('../components/agents-canvas/ledger-board.ts');
+  const { ledgerFlow } = await import('../lib/ledger-flow.ts');
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    id: 'item-' + i, status: 'Open', title: 'Area ' + i, area: 'Service', note: '', priority: 1,
+    scope: ['lib/part-' + i], needs: [] as string[],
+  }));
+  const graph = ledgerBoard(ledgerFlow({ tasks: rows }).tasks);
+  const compiled = parts(graph);
+  assert.equal(compiled.mother.length, 24);
+  assert.deepEqual(compiled.father, []);
+  assert.equal(compiled.mother.filter(t => t.ledgerTaskId).length, 12);
+  checkLedgerAssignments(graph, { tasks: rows });
+  const first = rows[0]!;
+  for (const change of [{ status: 'Verify' }, { note: 'Changed requirement' }, { scope: ['docs'] }]) {
+    assert.throws(() => checkLedgerAssignments(graph, { tasks: [{ ...first, ...change }, ...rows.slice(1)] }), /changed/);
+  }
+  const ordinary = board();
+  ordinary.edges = [];
+  ordinary.nodes = rows.map(row => ({ ...ordinary.nodes[0]!, id: row.id, data: {
+    ...ordinary.nodes[0]!.data, title: row.title, writeScopes: row.scope,
+  } }));
+  ordinary.maxAgents = 12;
+  assert.equal(parts(ordinary).father.length, 4);
+});

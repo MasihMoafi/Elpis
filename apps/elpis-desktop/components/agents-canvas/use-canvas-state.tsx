@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useReactFlow, useStoreApi, type XYPosition } from "@xyflow/react";
 import type { WorkflowIdentity } from "@/lib/workflow-identity";
 import { type IsoController } from "@/components/agents-iso";
-import { useElpisSettings } from "@/lib/settings-store";
+import { useElpisSettings, workflowCapacity } from "@/lib/settings-store";
 import { appStorage } from "@/lib/projects";
 import {
   WORKFLOWS,
@@ -245,7 +245,7 @@ export function useCanvasState({
   const [, setFetched] = useState(0);
   const settings = useElpisSettings().data;
   // What Elpis allows: agents in one graph, and at once (bridge/elpis-features.mjs `agentLimits`).
-  const allowed = settings?.agents ?? { graph: 256, atOnce: 6, source: "Elpis default" };
+  const allowed = workflowCapacity(settings);
   useEffect(() => {
     if (recordedRun || scheduled) return;
     if (draft) {
