@@ -1,6 +1,7 @@
 "use client";
 
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import { agentState } from "@/lib/agents";
 import { title, type Thread } from "@/lib/api";
 import { savePreferences } from "@/lib/preferences";
@@ -45,6 +46,7 @@ export function ZenToggle() {
 
 export function ZenDigest({ close }: { close: () => void }) {
   const zen = useZen();
+  const [expanded, setExpanded] = useState(false);
   if (!zen) return null;
   const row = ({ thread, reason }: Entry) => (
     <Button
@@ -66,12 +68,19 @@ export function ZenDigest({ close }: { close: () => void }) {
       </p>
       {zen.decisions.map(row)}
       {!!zen.replies.length && (
-        <details>
-          <summary className="cursor-pointer px-2 py-1 text-muted-foreground">
+        <>
+          <Button
+            variant="ghost"
+            size="content"
+            className="gap-1 px-2 py-1 text-muted-foreground"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(value => !value)}
+          >
+            <ChevronRight size={14} className={expanded ? "rotate-90" : undefined} />
             {zen.replies.length === 1 ? "1 chat with new replies" : `${zen.replies.length} chats with new replies`}
-          </summary>
-          {zen.replies.map(row)}
-        </details>
+          </Button>
+          {expanded && zen.replies.map(row)}
+        </>
       )}
     </section>
   );
