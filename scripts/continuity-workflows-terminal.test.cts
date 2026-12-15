@@ -56,6 +56,7 @@ async function screenWhen(predicate: (screen: string) => unknown, label: string,
     await pause(75);
   }
   fs.writeFileSync(path.join(root, `${label}.txt`), screen);
+  if (target === 'resumed') console.error(screen.trim().slice(-1800));
   throw Error(`Timed out: ${label}; evidence ${root}`);
 }
 async function submit(text: string, target = 'test') { type(text, target); await pause(200); key('Enter', target); }
