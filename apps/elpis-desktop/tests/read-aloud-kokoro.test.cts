@@ -71,11 +71,13 @@ function silentWav(seconds = 0.3, rate = 24000) {
   return Buffer.concat([header, data]);
 }
 
-for (const recordedModel of [true, false]) test(`Read aloud keeps its row steady and focused speed clear of the next prompt ${recordedModel ? 'with' : 'without'} a model label`, async () => {
+for (const recordedModel of [true, false]) test(`Read aloud keeps speed focus clear of the next prompt ${recordedModel ? 'with' : 'without'} a model label`, async () => {
   const f = await fixture({ width: 900, height: 900, colorScheme: recordedModel ? 'dark' : 'light', routes: {
     '/api/threads/chat-a': () => ({ thread: { id: 'chat-a', name: 'Fix the parser', cwd: '/tmp/parity-fixture', status: { type: 'idle' } }, nextCursor: null, data: [
       { turnId: 'tail', item: { id: 'tail-reply', type: 'agentMessage', text: 'All green.' } },
-      { turnId: 'tail', item: { id: 'tail-prompt', type: 'userMessage', content: [{ type: 'text', text: 'Can you check the entire document again and tell me whether all the headings match the table of contents?' }] } },
+      { turnId: 'tail', item: { id: 'tail-prompt', type: 'userMessage', content: [
+        { type: 'text', text: 'Can you check the entire document again and tell me whether all the headings match the table of contents?' },
+      ] } },
       { turnId: 'read', ...(recordedModel ? { model: 'gpt-6.1-sol' } : {}), item: { id: 'read-reply', type: 'agentMessage', text: 'The beginning must remain audible.' } },
     ] }),
   } });

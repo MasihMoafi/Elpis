@@ -321,6 +321,7 @@
 .observability[data-view="ledger"] > .observability-bar { flex-wrap:nowrap; align-items:center; font-size:var(--text-base); }
 /* Keep the active chat or project beside the switch wherever the remaining width permits. */
 .observability-chat { flex:0 1 auto; min-width:0; display:inline-flex; align-items:center; gap:6px; max-width:min(520px, 100%); height:var(--project-control-h); padding:0 12px; font-size:var(--text-base); }
+.observability-chat > svg { flex-shrink:0; }
 .observability-chat:hover { background:var(--accent); }
 .observability-chat-menu { width:min(480px, 90vw); }
 .observability-project { display:flex; flex-direction:column; min-width:0; padding-right:24px; }

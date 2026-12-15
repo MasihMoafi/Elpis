@@ -361,6 +361,8 @@ for (const colorScheme of ['light', 'dark']) test(`Ledger keeps the project and 
       await page.setViewportSize({ width, height: 850 });
       const [label, chooser] = await boxes(page.locator('.observability-bar'), ':scope > span, [aria-label="Project"]') as [Box, Box];
       assert.ok(Math.abs(label[2] + label[3] / 2 - chooser[2] - chooser[3] / 2) <= 1, 'Project stays centered beside a long selection');
+      const [arrow] = await boxes(page.locator('.observability-bar'), '[aria-label="Project"] > svg') as [Box];
+      assert.equal(arrow[1] - arrow[0], arrow[3], 'A long project name must not squeeze the arrow');
       const filters = await boxes(frame.locator('.toolbar'), ':scope > *');
       assert.deepEqual(filters.map(box => box[3]), Array(5).fill(chooser[3]));
       const [title, stamp] = await boxes(frame.locator('header'), 'h1, #stamp') as [Box, Box];
