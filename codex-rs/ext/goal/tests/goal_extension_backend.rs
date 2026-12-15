@@ -871,6 +871,102 @@ async fn turn_error_blocks_goal() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn stream_disconnect_preserves_progress_for_explicit_resume() -> anyhow::Result<()> {
+    let runtime = test_runtime().await?;
+    let thread_id = test_thread_id()?;
+    seed_thread_metadata(runtime.as_ref(), thread_id).await?;
+    let original = runtime
+        .thread_goals()
+        .replace_thread_goal(
+            thread_id,
+            "verify remote work",
+            codex_state::ThreadGoalStatus::Active,
+            Some(100),
+        )
+        .await?;
+    let harness = GoalExtensionHarness::new(runtime.clone(), thread_id).await?;
+    harness.start_turn("turn-1", &TokenUsage::default()).await;
+    harness
+        .record_token_usage("turn-1", &input_token_usage(23))
+        .await;
+    harness.notify_tool_finish("turn-1", "call-1", "shell").await;
+    harness
+        .notify_turn_error(
+            "turn-1",
+            CodexErr::Stream("stream closed before response.completed".into()),
+        )
+        .await;
+    harness.stop_turn("turn-1").await;
+    harness.resume_thread().await;
+    let goals = runtime.thread_goals();
+    let blocked = goals.get_thread_goal(thread_id).await?.expect("saved goal");
+    assert_eq!(blocked.status, codex_state::ThreadGoalStatus::Blocked);
+    assert_eq!(blocked.tokens_used, 23);
+
+    harness
+        .goal_service
+        .set_thread_goal(
+            runtime.as_ref(),
+            GoalSetRequest {
+                thread_id,
+                objective: GoalObjectiveUpdate::Keep,
+                status: Some(ThreadGoalStatus::Active),
+                token_budget: GoalTokenBudgetUpdate::Keep,
+                max_goal_token_budget: None,
+            },
+            std::future::ready(Ok(())),
+        )
+        .await?;
+    let resumed = goals.get_thread_goal(thread_id).await?.expect("resumed goal");
+    assert_eq!(resumed.status, codex_state::ThreadGoalStatus::Active);
+    assert_eq!(resumed.goal_id, original.goal_id);
+    assert_eq!(resumed.objective, original.objective);
+    assert_eq!(resumed.token_budget, original.token_budget);
+    assert_eq!(resumed.tokens_used, 23);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_disconnect_cannot_stop_a_replacement_goal() -> anyhow::Result<()> {
+    let runtime = test_runtime().await?;
+    let thread_id = test_thread_id()?;
+    seed_thread_metadata(runtime.as_ref(), thread_id).await?;
+    let goals = runtime.thread_goals();
+    goals
+        .replace_thread_goal(
+            thread_id,
+            "original",
+            codex_state::ThreadGoalStatus::Active,
+            /*token_budget*/ None,
+        )
+        .await?;
+    let harness = GoalExtensionHarness::new(runtime.clone(), thread_id).await?;
+    harness.start_turn("turn-1", &TokenUsage::default()).await;
+    harness
+        .record_token_usage("turn-1", &input_token_usage(23))
+        .await;
+    // A second session can replace the goal outside this runtime's lock.
+    let replacement = goals
+        .replace_thread_goal(
+            thread_id,
+            "replacement",
+            codex_state::ThreadGoalStatus::Active,
+            /*token_budget*/ None,
+        )
+        .await?;
+    harness.sink.clear();
+    harness
+        .notify_turn_error(
+            "turn-1",
+            CodexErr::Stream("stream closed before response.completed".into()),
+        )
+        .await;
+    assert_eq!(goals.get_thread_goal(thread_id).await?, Some(replacement));
+    assert!(harness.sink.goal_events().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn failed_execution_turns_block_goal_unless_a_tool_succeeds() -> anyhow::Result<()> {
     for (recovery_turn, status_only_turn, blocking_turn) in
         [(None, None, 3), (Some(2), None, 5), (None, Some(2), 4)]

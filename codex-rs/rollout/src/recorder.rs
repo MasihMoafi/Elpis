@@ -1900,33 +1900,50 @@ impl RolloutWriterState {
             return Ok(());
         }
 
-        let file = open_log_file(self.rollout_path.as_path())?;
-        self.writer = Some(JsonlWriter {
-            file: tokio::fs::File::from_std(file),
+        let path = self.rollout_path.as_path();
+        self.writer = Some(if let Some(session_meta) = self.meta.clone() {
+            // A live thread can be read before its first persist completes. Keep the
+            // final path absent until the complete session header has been flushed.
+            if compression::compressed_rollout_path(path).try_exists()? {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            let parent = path
+                .parent()
+                .ok_or_else(|| IoError::other("rollout path has no parent"))?;
+            fs::create_dir_all(parent)?;
+            let temp = tempfile::Builder::new().make_in(parent, |candidate| {
+                File::options()
+                    .read(true)
+                    .append(true)
+                    .create_new(true)
+                    .open(candidate)
+            })?;
+            let (file, temp_path) = temp.into_parts();
+            let mut writer = JsonlWriter {
+                file: tokio::fs::File::from_std(file),
+            };
+            write_session_meta(
+                &mut writer,
+                self.ordinal_state.current()?,
+                session_meta,
+                &self.cwd,
+            )
+            .await?;
+            temp_path.persist_noclobber(path).map_err(|err| err.error)?;
+            self.ordinal_state.advance();
+            self.meta = None;
+            writer
+        } else {
+            JsonlWriter {
+                file: tokio::fs::File::from_std(open_log_file(path)?),
+            }
         });
         self.deferred_creation = false;
         Ok(())
     }
 
-    async fn write_session_meta_if_needed(&mut self) -> std::io::Result<()> {
-        let Some(session_meta) = self.meta.as_ref().cloned() else {
-            return Ok(());
-        };
-        write_session_meta(
-            self.writer.as_mut(),
-            &mut self.ordinal_state,
-            session_meta,
-            &self.cwd,
-        )
-        .await?;
-        self.meta = None;
-        Ok(())
-    }
-
     async fn write_pending_once(&mut self) -> std::io::Result<()> {
         self.ensure_writer_open().await?;
-        self.write_session_meta_if_needed().await?;
-
         self.write_pending_items_once().await?;
 
         if let Some(writer) = self.writer.as_mut() {
@@ -2004,8 +2021,8 @@ async fn rollout_writer(
 }
 
 async fn write_session_meta(
-    mut writer: Option<&mut JsonlWriter>,
-    ordinal_state: &mut RolloutOrdinalState,
+    writer: &mut JsonlWriter,
+    ordinal: Option<u64>,
     session_meta: SessionMeta,
     cwd: &Path,
 ) -> std::io::Result<()> {
@@ -2024,12 +2041,7 @@ async fn write_session_meta(
     };
 
     let rollout_item = RolloutItem::SessionMeta(session_meta_line);
-    if let Some(writer) = writer.as_mut() {
-        let ordinal = ordinal_state.current()?;
-        writer.write_rollout_item(&rollout_item, ordinal).await?;
-        ordinal_state.advance();
-    }
-    Ok(())
+    writer.write_rollout_item(&rollout_item, ordinal).await
 }
 
 /// Append one already-filtered rollout item to an existing rollout JSONL file.

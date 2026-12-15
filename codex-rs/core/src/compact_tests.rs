@@ -210,6 +210,72 @@ async fn local_compaction_respects_tool_metadata_state(
     Ok(())
 }
 
+#[tokio::test]
+async fn empty_manual_compaction_does_not_reuse_an_earlier_answer() -> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let provider = ModelProviderInfo::create_openai_provider(Some(format!("{}/v1", server.uri())));
+    let (session, turn, _events) = make_session_and_context_with_auth_and_config_and_rx(
+        CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+        Vec::new(),
+        move |config| {
+            config.model = Some("gpt-5.2".to_string());
+            config.model_provider = provider;
+            config.model_provider.supports_websockets = false;
+        },
+    )
+    .await;
+    let items = [
+        user_message("Keep the verification evidence."),
+        ResponseItem::Message {
+            id: None,
+            role: "assistant".to_string(),
+            content: vec![ContentItem::OutputText {
+                text: "The earlier check passed.".to_string(),
+            }],
+            phase: None,
+            internal_chat_message_metadata_passthrough: None,
+        },
+    ];
+    session
+        .record_conversation_items(&turn, turn.model_info(), &items)
+        .await;
+    let step = session
+        .capture_step_context(turn, &tokio_util::sync::CancellationToken::new())
+        .await?;
+    let world_state = Arc::new(
+        session
+            .build_world_state_for_step(&step, /*new_window*/ true)
+            .await?,
+    );
+    let before = session.clone_history().await;
+    let mock = responses::mount_sse_once(
+        &server,
+        responses::sse(vec![responses::ev_completed("empty-response")]),
+    )
+    .await;
+    let result = run_compact_task(
+        Arc::clone(&session),
+        step,
+        world_state,
+        vec![UserInput::Text {
+            text: "Summarize the conversation.".to_string(),
+            text_elements: Vec::new(),
+        }],
+        /*additional_instructions*/ None,
+    )
+    .await;
+
+    let _request = mock.single_request();
+    let error = result.expect_err("an empty response cannot replace the conversation");
+    assert!(error.to_string().contains("without an assistant summary"));
+    assert_eq!(
+        session.clone_history().await.annotated_items(),
+        before.annotated_items()
+    );
+    Ok(())
+}
+
 fn annotated(items: Vec<ResponseItem>) -> Vec<ResponseItemEnvelope> {
     items.into_iter().map(ResponseItemEnvelope::new).collect()
 }

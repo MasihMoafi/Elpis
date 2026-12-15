@@ -366,7 +366,6 @@ struct SessionPickerRunOptions {
     worktrees_enabled: bool,
     action: SessionPickerAction,
     launch_context: SessionPickerLaunchContext,
-    provider_filter: ProviderFilter,
     initial_density: SessionListDensity,
     view_persistence: Option<SessionPickerViewPersistence>,
     keymap: RuntimeKeymap,
@@ -406,7 +405,9 @@ pub async fn run_resume_picker_with_app_server(
         local_settings,
         show_all,
         include_non_interactive,
-        app_server,
+        app_server.uses_remote_workspace(),
+        app_server.remote_cwd_override().map(Path::to_path_buf),
+        std::future::ready(Ok(app_server)),
         archive_request_handle,
         SessionPickerLaunchContext::Startup,
     )
@@ -424,7 +425,8 @@ pub async fn run_resume_picker_from_existing_session_with_app_server(
     local_settings: &crate::local_settings::LocalSettings,
     show_all: bool,
     include_non_interactive: bool,
-    app_server: AppServerSession,
+    uses_remote_workspace: bool,
+    start_picker: impl Future<Output = Result<AppServerSession>>,
     archive_request_handle: AppServerRequestHandle,
     current_thread_id: Option<ThreadId>,
 ) -> Result<SessionSelection> {
@@ -435,7 +437,9 @@ pub async fn run_resume_picker_from_existing_session_with_app_server(
         local_settings,
         show_all,
         include_non_interactive,
-        app_server,
+        uses_remote_workspace,
+        /*remote_cwd_override*/ None,
+        start_picker,
         archive_request_handle,
         SessionPickerLaunchContext::ExistingSession { current_thread_id },
     )
@@ -453,20 +457,20 @@ async fn run_resume_picker_with_launch_context(
     local_settings: &crate::local_settings::LocalSettings,
     show_all: bool,
     include_non_interactive: bool,
-    app_server: AppServerSession,
+    uses_remote_workspace: bool,
+    remote_cwd_override: Option<PathBuf>,
+    start_picker: impl Future<Output = Result<AppServerSession>>,
     archive_request_handle: AppServerRequestHandle,
     launch_context: SessionPickerLaunchContext,
 ) -> Result<SessionSelection> {
     let (bg_tx, bg_rx) = mpsc::unbounded_channel();
-    let uses_remote_workspace = app_server.uses_remote_workspace();
     let cwd_filter = picker_cwd_filter(
         config.cwd.as_path(),
         /*show_all*/ false,
         uses_remote_workspace,
-        app_server.remote_cwd_override(),
+        remote_cwd_override.as_deref(),
     );
     let local_filter_cwd = local_picker_cwd_filter(&cwd_filter, uses_remote_filesystem);
-    let provider_filter = picker_provider_filter(config, &app_server).await?;
     let runtime_keymap = picker_runtime_keymap(local_settings)?;
     let options = SessionPickerRunOptions {
         use_theme_colors: local_settings.tui.status_line_use_colors,
@@ -478,7 +482,6 @@ async fn run_resume_picker_with_launch_context(
         worktrees_enabled: config.features.enabled(codex_features::Feature::Worktrees),
         action: SessionPickerAction::Resume,
         launch_context,
-        provider_filter,
         initial_density: SessionListDensity::from(
             local_settings.tui.session_picker_view.unwrap_or_default(),
         ),
@@ -492,10 +495,10 @@ async fn run_resume_picker_with_launch_context(
             PageLoadMode::StateDbOnly
         },
     };
-    run_session_picker_with_loader(
-        tui,
-        options,
-        spawn_app_server_page_loader(
+    let prepare_loader = async move {
+        let app_server = start_picker.await?;
+        let provider_filter = picker_provider_filter(config, &app_server).await?;
+        let loader = spawn_app_server_page_loader(
             uses_remote_filesystem,
             app_server,
             archive_request_handle,
@@ -503,10 +506,10 @@ async fn run_resume_picker_with_launch_context(
             raw_reasoning_visibility(config),
             (!uses_remote_workspace).then(|| config.clone()),
             bg_tx,
-        ),
-        bg_rx,
-    )
-    .await
+        );
+        Ok((loader, provider_filter))
+    };
+    run_session_picker_with_loader(tui, options, prepare_loader, bg_rx).await
 }
 
 pub async fn run_fork_picker_with_app_server(
@@ -539,7 +542,6 @@ pub async fn run_fork_picker_with_app_server(
         worktrees_enabled: config.features.enabled(codex_features::Feature::Worktrees),
         action: SessionPickerAction::Fork,
         launch_context: SessionPickerLaunchContext::Startup,
-        provider_filter,
         initial_density: SessionListDensity::from(
             local_settings.tui.session_picker_view.unwrap_or_default(),
         ),
@@ -553,18 +555,19 @@ pub async fn run_fork_picker_with_app_server(
             PageLoadMode::StateDbOnly
         },
     };
+    let loader = spawn_app_server_page_loader(
+        uses_remote_filesystem,
+        app_server,
+        archive_request_handle,
+        /*include_non_interactive*/ false,
+        raw_reasoning_visibility(config),
+        (!uses_remote_workspace).then(|| config.clone()),
+        bg_tx,
+    );
     run_session_picker_with_loader(
         tui,
         options,
-        spawn_app_server_page_loader(
-            uses_remote_filesystem,
-            app_server,
-            archive_request_handle,
-            /*include_non_interactive*/ false,
-            raw_reasoning_visibility(config),
-            (!uses_remote_workspace).then(|| config.clone()),
-            bg_tx,
-        ),
+        std::future::ready(Ok((loader, provider_filter))),
         bg_rx,
     )
     .await
@@ -573,14 +576,12 @@ pub async fn run_fork_picker_with_app_server(
 async fn run_session_picker_with_loader(
     tui: &mut Tui,
     options: SessionPickerRunOptions,
-    picker_loader: PickerLoader,
+    prepare_loader: impl Future<Output = Result<(PickerLoader, ProviderFilter)>>,
     bg_rx: mpsc::UnboundedReceiver<BackgroundEvent>,
 ) -> Result<SessionSelection> {
     let alt = AltScreenGuard::enter(tui);
-    let mut state = PickerState::new(
+    let mut state = PickerState::awaiting_loader(
         alt.tui.frame_requester(),
-        picker_loader,
-        options.provider_filter,
         options.show_all,
         options.filter_cwd,
         options.action,
@@ -595,7 +596,6 @@ async fn run_session_picker_with_loader(
     state.keymap = options.keymap;
     state.launch_context = options.launch_context;
     state.initial_page_mode = options.initial_page_mode;
-    state.start_initial_load();
     state.request_frame();
 
     if let Ok(size) = alt.tui.terminal.size() {
@@ -609,8 +609,10 @@ async fn run_session_picker_with_loader(
     }
     let mut tui_events = alt.tui.event_stream().fuse();
     let mut background_events = UnboundedReceiverStream::new(bg_rx).fuse();
+    // Poll startup only after the loading frame is visible. Closing the picker drops it.
+    let mut startup = Box::pin(futures::stream::once(prepare_loader));
 
-    loop {
+    let selection = loop {
         tokio::select! {
             Some(ev) = tui_events.next() => {
                 alt.tui.clipboard.poll();
@@ -633,7 +635,7 @@ async fn run_session_picker_with_loader(
                             continue;
                         }
                         if let Some(sel) = state.handle_key(key).await? {
-                            return Ok(sel);
+                            break sel;
                         }
                     }
                     TuiEvent::Paste(pasted) => {
@@ -651,20 +653,62 @@ async fn run_session_picker_with_loader(
                         }
                     }
                     TuiEvent::FocusLost => state.pointer.cancel(),
-                    TuiEvent::Mouse(mouse) => if let Some(selection)=state.pointer_selection(mouse){return Ok(selection);},
+                    TuiEvent::Mouse(mouse) => {
+                        if let Some(selection) = state.pointer_selection(mouse) {
+                            break selection;
+                        }
+                    }
                 }
+            }
+            Some(result) = startup.next() => {
+                let (loader, provider_filter) = result?;
+                state.attach_loader(loader, provider_filter);
             }
             Some(event) = background_events.next() => {
                 if let Some(selection) = state.handle_background_event(event).await? {
-                    return Ok(selection);
+                    break selection;
                 }
             }
-            else => break,
+            else => break SessionSelection::StartFresh,
         }
-    }
+    };
 
-    // Fallback – treat as cancel/new
-    Ok(SessionSelection::StartFresh)
+    // Restore the chat viewport first. The app cannot process scheduled frames while it
+    // awaits folder checks and history, and only the picker has the selected row's title.
+    drop(alt);
+    draw_resume_handoff(tui, &state, &selection)?;
+    Ok(selection)
+}
+
+fn draw_resume_handoff(
+    tui: &mut Tui,
+    state: &PickerState,
+    selection: &SessionSelection,
+) -> std::io::Result<()> {
+    let (SessionPickerLaunchContext::ExistingSession { .. }, SessionSelection::Resume(target)) =
+        (state.launch_context, selection)
+    else {
+        return Ok(());
+    };
+    let title = state
+        .filtered_rows
+        .iter()
+        .find(|row| row.thread_id == Some(target.thread_id))
+        .map(Row::display_preview);
+    let height = if tui.is_owned_screen() { u16::MAX } else { 2 };
+    tui.draw(height, |frame| {
+        let area = frame.area();
+        let mut lines = vec![Line::from("Resuming session…".bold())];
+        if let Some(title) = title {
+            lines.push(Line::from(session_title_span(
+                truncate_text(title, usize::from(area.width)),
+                Some(target.thread_id),
+                state.use_theme_colors,
+                /*is_selected*/ true,
+            )));
+        }
+        frame.render_widget_ref(&ratatui::widgets::Paragraph::new(lines), area);
+    })
 }
 
 fn raw_reasoning_visibility(config: &Config) -> RawReasoningVisibility {
@@ -1066,6 +1110,32 @@ impl Row {
 }
 
 impl PickerState {
+    fn awaiting_loader(
+        requester: FrameRequester,
+        show_all: bool,
+        filter_cwd: Option<PathBuf>,
+        action: SessionPickerAction,
+    ) -> Self {
+        // Filter changes during startup only update the view. Issue one request with
+        // the latest settings once the server has resolved the provider.
+        let mut state = Self::new(
+            requester,
+            Arc::new(|_| {}),
+            ProviderFilter::Any,
+            show_all,
+            filter_cwd,
+            action,
+        );
+        state.start_initial_load();
+        state
+    }
+
+    fn attach_loader(&mut self, loader: PickerLoader, provider_filter: ProviderFilter) {
+        self.picker_loader = loader;
+        self.provider_filter = provider_filter;
+        self.start_initial_load();
+    }
+
     fn new(
         requester: FrameRequester,
         picker_loader: PickerLoader,
@@ -3681,9 +3751,7 @@ fn format_timestamp(ts: DateTime<Utc>, clock_format: ClockFormat) -> String {
 
 fn render_empty_state_line(state: &PickerState) -> Line<'static> {
     if !state.query.is_empty() {
-        if state.search_state.is_active()
-            || (state.pagination.is_loading() && state.pagination.next_cursor.is_some())
-        {
+        if state.search_state.is_active() || state.pagination.is_loading() {
             return vec!["Searching…".set_style(secondary_text_style()).italic()].into();
         }
         if state.pagination.reached_scan_cap {
@@ -4251,6 +4319,43 @@ mod tests {
                 ..
             })) if selected_thread_id == thread_id && cwd == Path::new("/tmp/saved-cwd")
         ));
+    }
+
+    #[tokio::test]
+    async fn resume_handoff_shows_the_accepted_title_only_for_in_app_resume() -> Result<()> {
+        let (mut state, _) = local_db_first_state();
+        let mut row = make_row("/tmp/session", "2025-01-01T00:00:00Z", "First message");
+        row.thread_id = Some(ThreadId::new());
+        row.thread_name = Some("Selected task".to_string());
+        state.filtered_rows.push(row);
+        let selection = state
+            .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .await?
+            .expect("Enter accepts the selected row");
+        let mut tui = crate::tui::test_support::make_test_tui_with_size(Size::new(
+            /*width*/ 24, /*height*/ 8,
+        ))?;
+        let frame_text = |tui: &Tui| {
+            crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal)
+                .content
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>()
+        };
+        let before = frame_text(&tui);
+        draw_resume_handoff(&mut tui, &state, &selection)?;
+        assert_eq!(frame_text(&tui), before);
+        state.launch_context = SessionPickerLaunchContext::ExistingSession {
+            current_thread_id: None,
+        };
+        draw_resume_handoff(&mut tui, &state, &SessionSelection::StartFresh)?;
+        assert_eq!(frame_text(&tui), before);
+        draw_resume_handoff(&mut tui, &state, &selection)?;
+        let rendered = frame_text(&tui);
+        assert!(rendered.contains("Resuming session…"));
+        assert!(rendered.contains("Selected task"));
+        assert!(!rendered.contains("First message"));
+        Ok(())
     }
 
     #[test]
@@ -7460,6 +7565,51 @@ session_picker_view = "dense"
         assert_eq!(state.query, "target");
         assert_eq!(guard.len(), 1);
         assert!(guard[0].search_token.is_some());
+    }
+
+    #[tokio::test]
+    async fn pending_resume_picker_draws_and_cancels_before_server_ready() {
+        let mut state = PickerState::awaiting_loader(
+            FrameRequester::test_dummy(),
+            /*show_all*/ false,
+            Some(PathBuf::from("/project")),
+            SessionPickerAction::Resume,
+        );
+        state.launch_context = SessionPickerLaunchContext::ExistingSession {
+            current_thread_id: Some(ThreadId::new()),
+        };
+        assert!(render_picker_list(&state, 80, 8).contains("Loading sessions…"));
+        let selection = state
+            .handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+            .await
+            .expect("cancel pending picker");
+        assert!(matches!(selection, Some(SessionSelection::StartFresh)));
+    }
+
+    #[test]
+    fn resume_picker_uses_latest_filter_when_server_becomes_ready() {
+        let mut state = PickerState::awaiting_loader(
+            FrameRequester::test_dummy(),
+            /*show_all*/ false,
+            Some(PathBuf::from("/project")),
+            SessionPickerAction::Resume,
+        );
+        state.toggle_filter_mode();
+        state.handle_paste("needle".to_string());
+        assert!(render_picker_list(&state, 80, 8).contains("Searching…"));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        state.attach_loader(
+            page_only_loader(move |request| tx.send(request).expect("record page")),
+            ProviderFilter::MatchDefault("chosen".to_string()),
+        );
+        let request = rx.try_recv().expect("initial page");
+        assert_eq!(request.cwd_filter, None);
+        assert!(
+            matches!(request.provider_filter, ProviderFilter::MatchDefault(id) if id == "chosen")
+        );
+        assert!(request.search_token.is_some());
+        assert_eq!(state.query, "needle");
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test]

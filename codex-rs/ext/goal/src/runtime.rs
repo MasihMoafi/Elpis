@@ -293,21 +293,13 @@ impl GoalRuntimeHandle {
         else {
             return Ok(());
         };
-        if let ActiveGoalStopReason::ExecutionUnavailable { expected_goal_id } = &reason
-            && accounting_goal_id != *expected_goal_id
-        {
-            return Ok(());
-        }
-
-        let (event_name, status, expected_goal_id) = match reason {
+        let (event_name, status) = match reason {
             ActiveGoalStopReason::TurnError => {
-                ("turn-error", codex_state::ThreadGoalStatus::Blocked, None)
+                ("turn-error", codex_state::ThreadGoalStatus::Blocked)
             }
-            ActiveGoalStopReason::UsageLimit => (
-                "usage-limit",
-                codex_state::ThreadGoalStatus::UsageLimited,
-                None,
-            ),
+            ActiveGoalStopReason::UsageLimit => {
+                ("usage-limit", codex_state::ThreadGoalStatus::UsageLimited)
+            }
             ActiveGoalStopReason::EmptyResponse => {
                 let Some(expected_goal_id) =
                     self.inner.accounting_state.empty_response_goal(turn_id)
@@ -317,17 +309,14 @@ impl GoalRuntimeHandle {
                 if accounting_goal_id != expected_goal_id {
                     return Ok(());
                 }
-                (
-                    "empty-response",
-                    codex_state::ThreadGoalStatus::Blocked,
-                    Some(expected_goal_id),
-                )
+                ("empty-response", codex_state::ThreadGoalStatus::Blocked)
             }
-            ActiveGoalStopReason::ExecutionUnavailable { expected_goal_id } => (
-                "execution-unavailable",
-                codex_state::ThreadGoalStatus::Blocked,
-                Some(expected_goal_id),
-            ),
+            ActiveGoalStopReason::ExecutionUnavailable { expected_goal_id } => {
+                if accounting_goal_id != expected_goal_id {
+                    return Ok(());
+                }
+                ("execution-unavailable", codex_state::ThreadGoalStatus::Blocked)
+            }
         };
         self.account_active_goal_progress(
             turn_id,
@@ -348,10 +337,8 @@ impl GoalRuntimeHandle {
             self.inner.accounting_state.clear_active_goal();
             return Ok(());
         };
-        if expected_goal_id
-            .as_ref()
-            .is_some_and(|expected_goal_id| active_goal.goal_id != *expected_goal_id)
-        {
+        // Another session can replace the persisted goal outside this runtime's lock.
+        if active_goal.goal_id != accounting_goal_id {
             return Ok(());
         }
         let can_stop = active_goal.status == codex_state::ThreadGoalStatus::Active

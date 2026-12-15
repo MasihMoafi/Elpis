@@ -2788,18 +2788,24 @@ fn resolve_code_mode_config(config_toml: &ConfigToml) -> CodeModeConfig {
     }
 }
 
+fn resolve_concurrent_threads(
+    base: Option<&MultiAgentV2ConfigToml>,
+    helpers: Option<usize>,
+) -> usize {
+    base.and_then(|config| config.max_concurrent_threads_per_session)
+        .or_else(|| helpers.map(|count| count.saturating_add(1)))
+        .unwrap_or(DEFAULT_MULTI_AGENT_V2_MAX_CONCURRENT_THREADS_PER_SESSION)
+}
+
 fn resolve_multi_agent_v2_config(config_toml: &ConfigToml) -> MultiAgentV2Config {
     let base = multi_agent_v2_toml_config(config_toml.features.as_ref());
-    let max_concurrent_threads_per_session = base
-        .and_then(|config| config.max_concurrent_threads_per_session)
-        .or_else(|| {
-            config_toml
-                .agents
-                .as_ref()
-                .and_then(|agents| agents.max_concurrent_threads_per_session)
-                .map(|max_threads| max_threads.saturating_add(1))
-        })
-        .unwrap_or(DEFAULT_MULTI_AGENT_V2_MAX_CONCURRENT_THREADS_PER_SESSION);
+    let max_concurrent_threads_per_session = resolve_concurrent_threads(
+        base,
+        config_toml
+            .agents
+            .as_ref()
+            .and_then(|agents| agents.max_concurrent_threads_per_session),
+    );
     let default =
         MultiAgentV2Config::defaults_for_max_concurrency(max_concurrent_threads_per_session);
     let min_wait_timeout_ms = base

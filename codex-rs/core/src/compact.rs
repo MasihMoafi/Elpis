@@ -22,9 +22,9 @@ use crate::responses_metadata::CompactionTurnMetadata;
 use crate::session::RequestEffortUsage;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
-use crate::session::turn::get_last_assistant_message_from_turn;
 use crate::session::turn_context::TurnContext;
 use crate::state::AutoCompactWindowIds;
+use crate::stream_events_utils::last_assistant_message_from_item;
 use crate::util::backoff;
 use codex_analytics::CodexCompactionEvent;
 use codex_analytics::CompactionImplementation;
@@ -382,19 +382,12 @@ async fn run_compact_task_inner_impl(
         }
     };
 
+    // A previous answer in the session is never a summary of this compaction attempt.
+    let summary_suffix = compaction_response.summary.ok_or_else(|| {
+        CodexErr::Stream("Compaction completed without an assistant summary".to_string())
+    })?;
     let history_snapshot = sess.clone_history().await;
     let history_items = history_snapshot.annotated_items();
-    let summary_suffix = if matches!(compaction_metadata.phase(), CompactionPhase::PostTurn) {
-        get_last_assistant_message_from_turn(compaction_response.output.iter())
-            .filter(|summary| !summary.trim().is_empty())
-            .ok_or_else(|| {
-                CodexErr::Stream(
-                    "Post-turn compaction completed without an assistant summary".to_string(),
-                )
-            })?
-    } else {
-        get_last_assistant_message_from_turn(history_snapshot.raw_items()).unwrap_or_default()
-    };
     let summary_text = format!("{SUMMARY_PREFIX}\n{summary_suffix}");
     let user_messages = collect_annotated_user_messages(history_items);
 
@@ -780,7 +773,7 @@ fn build_compacted_history_with_limit(
 
 struct CompactionResponse {
     response_id: String,
-    output: Vec<ResponseItem>,
+    summary: Option<String>,
 }
 
 async fn drain_to_completed(
@@ -811,7 +804,7 @@ async fn drain_to_completed(
             &InferenceTraceContext::disabled(),
         )
         .await?;
-    let mut output = Vec::new();
+    let mut summary = None;
     loop {
         let maybe_event = stream.next().await;
         let Some(event) = maybe_event else {
@@ -821,11 +814,11 @@ async fn drain_to_completed(
         };
         match event {
             Ok(ResponseEvent::OutputItemDone(item)) => {
-                if matches!(phase, CompactionPhase::PostTurn) {
-                    // Commit post-turn summaries only after success; failures must leave both
-                    // the live history and persisted rollout intact.
-                    output.push(item);
-                } else {
+                if let Some(text) = last_assistant_message_from_item(&item, /*plan_mode*/ false) {
+                    summary = Some(text);
+                }
+                // Post-turn output enters history only through a successful replacement.
+                if !matches!(phase, CompactionPhase::PostTurn) {
                     sess.record_annotated_conversation_items(
                         turn_context,
                         turn_context.model_info(),
@@ -863,7 +856,7 @@ async fn drain_to_completed(
                     .await?;
                 return Ok(CompactionResponse {
                     response_id,
-                    output,
+                    summary,
                 });
             }
             Ok(_) => continue,

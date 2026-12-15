@@ -17,6 +17,11 @@ async function main() {
   const engineHome = path.join(root, 'engine'), cwd = path.join(root, 'project');
   fs.mkdirSync(engineHome); fs.mkdirSync(cwd);
   const events = [], requests = [], spawned = new Set();
+  // Hold distinct synthetic children until all have reached the provider. Counting
+  // completed calls would also pass when a stale limit serialized the work.
+  const teamSize = 6, waiting = new Set();
+  const gate = Promise.withResolvers();
+  let peak = 0;
   const offeredTools = request => [
     ...(request.tools || []),
     ...(request.input || []).filter(item => item.type === 'additional_tools').flatMap(item => item.tools || []),
@@ -29,23 +34,39 @@ async function main() {
     const modelRequest = JSON.parse(body);
     requests.push(modelRequest);
     const id = `offline_${requests.length}`;
-    let item = { type: 'message', id: `message_${requests.length}`, role: 'assistant', status: 'completed',
+    const answer = { type: 'message', id: `message_${requests.length}`, role: 'assistant', status: 'completed',
       content: [{ type: 'output_text', text: 'Done.', annotations: [] }] };
     const latestUser = (modelRequest.input || []).filter(entry => entry.role === 'user').at(-1);
-    const fixture = JSON.stringify(latestUser || {}).match(/SPAWN_SUBAGENT_FIXTURE_(control|existing)/)?.[1];
+    const user = JSON.stringify(latestUser || {});
+    const fixture = user.match(/SPAWN_SUBAGENT_FIXTURE_(control|existing|capacity)/)?.[1];
+    const childInput = (modelRequest.input || []).filter(entry => entry.role === 'user' || entry.type === 'agent_message');
+    const child = JSON.stringify(childInput).match(/CHILD_FIXTURE_capacity_([0-9]+)/)?.[1];
+    if (child) {
+      waiting.add(child);
+      peak = Math.max(peak, waiting.size);
+      if (peak === teamSize) gate.resolve();
+      const timeout = setTimeout(() => gate.resolve(), 15000);
+      await gate.promise;
+      clearTimeout(timeout);
+      waiting.delete(child);
+    }
+    let items = [answer];
     const spawn = offeredTools(modelRequest).find(tool => tool.name === 'spawn_agent');
     if (fixture && spawn && !spawned.has(fixture)) {
       spawned.add(fixture);
-      item = { type: 'function_call', id: `spawn_${fixture}`, call_id: `spawn_${fixture}`,
-        name: spawn.name, ...(spawn.namespace && { namespace: spawn.namespace }),
-        arguments: JSON.stringify({ task_name: `fixture_${fixture}`, fork_turns: 'none',
-          message: `CHILD_FIXTURE_${fixture}: Reply done.` }) };
+      items = Array.from({ length: fixture === 'capacity' ? teamSize : 1 }, (_, index) => {
+        const name = fixture === 'capacity' ? `${fixture}_${index}` : fixture;
+        return { type: 'function_call', id: `spawn_${name}`, call_id: `spawn_${name}`,
+          name: spawn.name, ...(spawn.namespace && { namespace: spawn.namespace }),
+          arguments: JSON.stringify({ task_name: `fixture_${name}`, fork_turns: 'none',
+            message: `CHILD_FIXTURE_${name}: Reply done.` }) };
+      });
     }
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     for (const event of [
       { type: 'response.created', response: { id, status: 'in_progress', output: [] } },
-      { type: 'response.output_item.done', output_index: 0, item },
-      { type: 'response.completed', response: { id, status: 'completed', output: [item],
+      ...items.map((item, index) => ({ type: 'response.output_item.done', output_index: index, item })),
+      { type: 'response.completed', response: { id, status: 'completed', output: items,
         usage: { input_tokens: 100, output_tokens: 5, total_tokens: 105 } } },
     ]) response.write(`data: ${JSON.stringify(event)}\n\n`);
     response.end();
@@ -99,6 +120,7 @@ async function main() {
       const tools = turnRequests.flatMap(offeredTools);
       assert.equal(tools.some(tool => tool.name === 'spawn_agent'), expectedEnabled,
         `the model must see delegation only while enabled (mode ${actual}; tools ${tools.map(tool => tool.name).join(', ')})`);
+      return turnRequests[0];
     };
     const spawnFixture = async (threadId, fixture) => {
       await turn(threadId, true, `SPAWN_SUBAGENT_FIXTURE_${fixture}`);
@@ -123,7 +145,23 @@ async function main() {
     }
     await spawnFixture(threadId, 'existing');
     console.log('PASS: the same chat follows the subagent switch on every turn.');
+
+    const setLimit = value => rpc.request('config/batchWrite', {
+      edits: [{ keyPath: 'agents.max_concurrent_threads_per_session', value, mergeStrategy: 'replace' }],
+      reloadUserConfig: true,
+    });
+    const hints = request => [...JSON.stringify(request.input).matchAll(/([0-9]+) available concurrency slots/g)].map(match => Number(match[1]));
+    await setLimit(128);
+    const raised = await turn(threadId, true, 'SPAWN_SUBAGENT_FIXTURE_capacity');
+    assert.equal(hints(raised).at(-1), 129, 'updated instructions include the coordinator');
+    await waitFor(() => peak === teamSize, 'six simultaneous helper requests in the original chat');
+    const unchanged = await turn(threadId, true);
+    assert.equal(hints(unchanged).filter(value => value === 129).length, 1, 'unchanged guidance is not repeated');
+    await setLimit(1);
+    assert.equal(hints(await turn(threadId, true)).at(-1), 2, 'a lowered limit reaches this same chat');
+    console.log(`PASS: ${peak} simultaneous scripted helpers after increasing the limit in the original chat.`);
   } finally {
+    gate.resolve();
     const exited = rpc.child.exitCode === null ? once(rpc.child, 'exit') : Promise.resolve();
     rpc.dispose(); await exited;
     await new Promise(resolve => server.close(resolve));

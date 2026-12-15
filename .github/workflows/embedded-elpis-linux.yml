@@ -154,6 +154,12 @@ jobs:
         if: inputs.verification == 'check'
         working-directory: codex-rs
         run: cargo check --locked --tests -p codex-core -p codex-tui -p codex-cli -p codex-app-server
+      - name: Verify new session histories and recovery after write failures
+        if: inputs.verification == 'follow-check'
+        working-directory: codex-rs
+        run: |
+          cargo test --profile dev-small --locked -p codex-rollout --lib -- failed_session_header_never_publishes_an_empty_rollout persist_reports_filesystem_error writer_state_retries_write_error resumed_paginated_rollout_ rollout_id_preserves_session_meta_thread_id
+          cargo test --profile dev-small --locked -p codex-core --lib -- empty_manual_compaction_does_not_reuse_an_earlier_answer
       - name: Read-only child follow across app-server connections
         if: inputs.verification == 'follow-check'
         working-directory: codex-rs
@@ -162,6 +168,13 @@ jobs:
         if: inputs.verification == 'follow-check'
         working-directory: codex-rs
         run: cargo test --profile dev-small --locked -p codex-core --lib -- disabled_delegate_stays_disabled_when_v2_is_enabled_at_startup
+      - name: Verify live helper limits, goal recovery and delayed session selection
+        if: inputs.verification == 'follow-check'
+        working-directory: codex-rs
+        run: |
+          cargo test --profile dev-small --locked -p codex-core --lib -- elpis_live_capacity elpis_open_chat_refreshes_helper_limit execution_guards_ residency_slot_reservation_
+          cargo test --profile dev-small --locked -p codex-goal-extension --test goal_extension_backend -- stream_disconnect
+          cargo test --profile dev-small --locked -p codex-tui --lib -- pending_resume_picker_draws resume_picker_uses_latest_filter resume_handoff_shows_the_accepted_title_only_for_in_app_resume
       - name: Retain compiler outputs
         if: always() && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
