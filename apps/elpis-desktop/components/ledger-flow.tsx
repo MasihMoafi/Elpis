@@ -9,7 +9,7 @@ import { api } from "@/lib/api";
 import { useElpisSettings, workflowCapacity } from "@/lib/settings-store";
 import { TASKS_PER_AGENT, agentCount } from "@/lib/canvas";
 import { teamPlan } from "@/lib/team-plan";
-import { implementationBatch, ledgerFlow, type LedgerFlow as Flow, type LedgerFlowTask as Task } from "@/lib/ledger-flow";
+import { implementationBatch, ledgerFlow, ledgerWithRuns, type LedgerRun, type LedgerFlow as Flow, type LedgerFlowTask as Task } from "@/lib/ledger-flow";
 import "./ledger-flow.css";
 
 const icons = {
@@ -49,11 +49,13 @@ function CopyAssignments({ root, tasks }: { root: string; tasks: Task[] }) {
 
 type Props = {
   root: string;
+  runs: readonly LedgerRun[];
   prepare: (tasks: Task[]) => void;
   receipts: (id: string) => ReactNode;
 };
 
-function Delivery({ flow, root, prepare, receipts }: Props & { flow: Flow }) {
+function Delivery({ flow: source, root, runs, prepare, receipts }: Props & { flow: Flow }) {
+  const flow = useMemo(() => ledgerWithRuns(source, root, runs), [source, root, runs]);
   const [picked, pick] = useState("");
   const byId = useMemo(() => new Map(flow.tasks.map(task => [task.id, task])), [flow]);
   const capacity = workflowCapacity(useElpisSettings().data);
@@ -116,6 +118,7 @@ function Delivery({ flow, root, prepare, receipts }: Props & { flow: Flow }) {
         <div aria-live="polite">
           <h4 dir="auto">{selected.title}</h4>
           <p><bdi>{selected.area}</bdi> · {selected.priorityLabel} · {selected.status}</p>
+          {selected.holdReason && <p>{selected.holdReason}</p>}
           {selected.note && <p className="ledger-note" dir="auto">{selected.note}</p>}
           {!!selected.scope.length && <p><code>{selected.scope.join(", ")}</code></p>}
         </div>
@@ -141,7 +144,11 @@ function Delivery({ flow, root, prepare, receipts }: Props & { flow: Flow }) {
   </>;
 }
 
-export function LedgerFlow({ root, prepare, receipts }: Props) {
+export function LedgerFlow({ root, runs, prepare, receipts }: Props) {
+  // Refresh prerequisites when a run changes, without refetching on every catalog poll.
+  const receiptsKey = JSON.stringify(runs.filter(run => run.projectCwd === root).flatMap(run =>
+    (run.tasks ?? []).filter(task => task.ledgerTaskId).map(task =>
+      [run.id, run.status, task.ledgerTaskId, task.status, task.ledgerOutcomeUnknown])));
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<Flow | string | null>(null);
   useEffect(() => {
@@ -158,7 +165,7 @@ export function LedgerFlow({ root, prepare, receipts }: Props) {
     }
     void read();
     return () => controller.abort();
-  }, [root, attempt]);
+  }, [root, attempt, receiptsKey]);
   return <section className="ledger-flow" aria-label="Project delivery">
     <div className="flex items-center gap-2">
       <h2>Project delivery</h2>
@@ -172,6 +179,6 @@ export function LedgerFlow({ root, prepare, receipts }: Props) {
     {!root ? <p>Choose a project to see its delivery plan.</p> :
       result === null ? <p role="status">Reading the project ledger…</p> :
       typeof result === "string" ? <p role="alert">{result} Choose a project with a valid ledger or refresh to retry.</p> :
-      <Delivery flow={result} root={root} prepare={prepare} receipts={receipts} />}
+      <Delivery flow={result} root={root} runs={runs} prepare={prepare} receipts={receipts} />}
   </section>;
 }

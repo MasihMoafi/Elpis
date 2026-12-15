@@ -18,11 +18,14 @@ const taskSchema = z.object({
 });
 const ledgerSchema = z.object({ tasks: z.array(taskSchema).max(1500) });
 type Task = z.infer<typeof taskSchema>;
-export type LedgerFlowTask = Task & { priorityLabel: string; blockers: string[]; group: Stage };
+export type LedgerFlowTask = Task & { priorityLabel: string; blockers: string[]; group: Stage; holdReason?: string };
 export type LedgerFlowGroup = { id: Stage; label: string; tasks: LedgerFlowTask[] };
 export type LedgerFlow = { groups: LedgerFlowGroup[]; tasks: LedgerFlowTask[] };
 
-export function ledgerAssignment({ id, title, note, needs, scope }: LedgerFlowTask) {
+const assignmentSchema = taskSchema.pick({ id: true, title: true, note: true, needs: true })
+  .extend({ scope: z.array(z.string()) });
+
+export function ledgerAssignment({ id, title, note, needs, scope }: z.infer<typeof assignmentSchema>) {
   return JSON.stringify({ id, title, note, needs, scope });
 }
 
@@ -86,8 +89,71 @@ export function ledgerFlow(data: unknown): LedgerFlow {
   }
 
   const tasks = source.map(task => resolve(task.id)).sort((a, b) => a.priority - b.priority);
+  return groupTasks(tasks);
+}
+
+function groupTasks(tasks: LedgerFlowTask[]): LedgerFlow {
   const groups = stages.map(([id, label]) => ({ id, label, tasks: tasks.filter(task => task.group === id) }));
   return { groups, tasks };
+}
+
+export type LedgerRun = {
+  id?: string;
+  projectCwd?: string;
+  status: string;
+  tasks?: {
+    ledgerTaskId?: string;
+    ledgerOutcomeUnknown?: boolean;
+    status?: string;
+    instruction?: string;
+    writeScopes?: string[];
+  }[];
+};
+
+// The runner validates a complete assignment line. An absent or ambiguous record cannot prove a revision.
+function changedAssignment(task: LedgerFlowTask, instruction = "") {
+  const lines = instruction.split("\n").filter(line => line.startsWith("{"));
+  if (lines.length !== 1) return false;
+  try {
+    const saved = assignmentSchema.safeParse(JSON.parse(lines[0]!));
+    return saved.success && saved.data.id === task.id && ledgerAssignment(saved.data) === lines[0] &&
+      ledgerAssignment(task) !== lines[0];
+  } catch {
+    return false;
+  }
+}
+
+export function ledgerWithRuns(flow: LedgerFlow, project: string, runs: readonly LedgerRun[]): LedgerFlow {
+  const byId = new Map(flow.tasks.map(task => [task.id, task]));
+  const holds = new Map<string, string>();
+  const claims: { paths: string[]; reason: string }[] = [];
+  for (const run of runs) {
+    if (run.projectCwd !== project) continue;
+    const writers = (run.tasks ?? []).filter(task => task.ledgerTaskId);
+    const unknown = writers.some(task => task.ledgerOutcomeUnknown ||
+      (task.status === "running" && run.status !== "running"));
+    // The journal reserves the entire team's folders until every writer's outcome is known.
+    const active = run.status === "running" || run.status === "pending" || run.status === "inProgress";
+    for (const writer of writers) {
+      const id = writer.ledgerTaskId!;
+      const task = byId.get(id);
+      if (unknown || active) {
+        const reason = unknown ? "A previous run has an unknown outcome. Check the project before retrying." :
+          "A running team has reserved this work.";
+        if (unknown || !holds.has(id)) holds.set(id, reason);
+        claims.push({ paths: writer.writeScopes ?? task?.scope ?? [], reason });
+      } else if (task && !holds.has(id) && (writer.status === "succeeded" || writer.status === "completed") &&
+        !changedAssignment(task, writer.instruction)) {
+        holds.set(id, "A writer already succeeded. Review the saved run before repeating this assignment.");
+      }
+    }
+  }
+  if (!holds.size && !claims.length) return flow;
+  return groupTasks(flow.tasks.map(task => {
+    if (task.group !== "ready") return task;
+    const holdReason = holds.get(task.id) ?? claims.find(claim => overlapsScope(task.scope, claim.paths))?.reason;
+    return holdReason ? { ...task, group: "blocked", holdReason } : task;
+  }));
 }
 
 /** An explicit pick reserves its paths first. Only automatic picks defer Later work. */

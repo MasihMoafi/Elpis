@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { firstImplementation, implementationBatch, ledgerFlow, parallelTasks } from "../lib/ledger-flow.ts";
+import { firstImplementation, implementationBatch, ledgerFlow, ledgerWithRuns, parallelTasks } from "../lib/ledger-flow.ts";
 
 function task(id: string, status = "Open", needs: string[] = [], priority = 1) {
   return { id, title: id, area: "Editor", note: "", status, needs, priority, scope: [id] };
@@ -106,4 +106,54 @@ test("Later work needs an explicit pick while functional work waits for review",
   assert.ok(selected);
   assert.equal(firstImplementation(flow), undefined);
   assert.deepEqual(implementationBatch(flow, selected), [selected]);
+});
+
+test("the next batch fills free slots around a running team, including paths from its old assignment", () => {
+  const flow = ledgerFlow({ tasks: [
+    task("active"), { ...task("overlap"), scope: ["old/path/file"] }, task("a"), task("b"), task("c"),
+  ] });
+  const held = ledgerWithRuns(flow, "/demo", [
+    { projectCwd: "/demo", status: "running", tasks: [
+      { ledgerTaskId: "active", status: "pending", writeScopes: ["old/path"] },
+    ] },
+    { projectCwd: "/demo/nested", status: "running", tasks: [{ ledgerTaskId: "a", writeScopes: ["b"] }] },
+  ]);
+  assert.deepEqual(implementationBatch(held, undefined, 2).map(item => item.id), ["a", "b"]);
+  assert.deepEqual(implementationBatch(held, flow.tasks[0]), []);
+  assert.deepEqual(held.groups.find(group => group.id === "blocked")?.tasks.map(item => item.id), ["active", "overlap"]);
+  assert.match(held.tasks[1]?.holdReason ?? "", /running team/);
+  assert.equal(firstImplementation(ledgerWithRuns(flow, "/demo", []))?.id, "active");
+});
+
+test("unknown effects hold the entire run while a confirmed failure can be retried", () => {
+  const flow = ledgerFlow({ tasks: [task("unknown"), task("peer"), task("retry"), task("independent")] });
+  const held = ledgerWithRuns(flow, "/demo", [
+    { projectCwd: "/demo", status: "blocked", tasks: [
+      { ledgerTaskId: "unknown", status: "failed", ledgerOutcomeUnknown: true },
+      { ledgerTaskId: "peer", status: "cancelled" },
+    ] },
+    { projectCwd: "/demo", status: "failed", tasks: [{ ledgerTaskId: "retry", status: "failed" }] },
+  ]);
+  assert.deepEqual(implementationBatch(held).map(item => item.id), ["retry", "independent"]);
+  assert.match(held.tasks[0]?.holdReason ?? "", /unknown outcome/);
+  assert.match(held.tasks[1]?.holdReason ?? "", /unknown outcome/);
+});
+
+test("success holds an unchanged or ambiguous assignment and releases a demonstrably revised one", () => {
+  const assignment = '{"id":"edit","title":"edit","note":"","needs":["base"],"scope":["edit"]}';
+  const base = task("base", "Installed");
+  const edit = task("edit", "Open", ["base"]);
+  const plan = (instruction: string, current = edit) => ledgerWithRuns(
+    ledgerFlow({ tasks: [{ ...base, receipt: "new evidence" }, current, task("other")] }), "/demo",
+    [{ projectCwd: "/demo", status: "failed", tasks: [{ ledgerTaskId: "edit", status: "succeeded", instruction }] }],
+  );
+  for (const instruction of ["", "{}", "{invalid", "Implement this task.\n" + assignment, assignment + "\n" + assignment]) {
+    const held = plan(instruction);
+    assert.deepEqual(implementationBatch(held).map(item => item.id), ["other"]);
+    assert.match(held.tasks[1]?.holdReason ?? "", /already succeeded/);
+  }
+  for (const current of [{ ...edit, note: "Preserve edits" }, { ...edit, scope: ["new"] }, { ...edit, needs: [] }]) {
+    assert.deepEqual(implementationBatch(plan("Implement this task.\n" + assignment, current)).map(item => item.id),
+      ["edit", "other"]);
+  }
 });

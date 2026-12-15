@@ -603,6 +603,8 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
     const receipts = flow.getByRole('list', { name: 'Recorded runs' });
     const original = receipts.getByRole('button', { name: /Original delivery.*Verified.*abc1234/ });
     await original.waitFor();
+    await flow.getByText(/previous run has an unknown outcome/).waitFor();
+    assert.equal(await flow.getByRole('button', { name: /Prepare on Board/ }).count(), 0);
     await receipts.getByRole('button', { name: /Interrupted retry.*Outcome unknown/ }).waitFor();
     assert.equal(await receipts.getByRole('button').count(), 2);
     await captureReview(page, 'ledger-run-receipts');

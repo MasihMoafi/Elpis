@@ -118,7 +118,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
           projects={[{ root: "", name: "All projects", usedAt: 0 }, ...Array.from(folders, ([root, label]) => ({ root, name: label, usedAt: 0 }))]} />
         <Button size="sm" variant="outline" onClick={() => board()}>Plan on Board</Button>
       </header>
-      <LedgerFlow key={project} root={project} prepare={prepare} receipts={receipts} />
+      <LedgerFlow key={project} root={project} runs={runs} prepare={prepare} receipts={receipts} />
       {catalog.error && <p role="alert">{catalog.error}</p>}
       <div className="roadmap-status">
         {!!chats.length && <span><strong>{chats.length}</strong> chat checkpoints</span>}
