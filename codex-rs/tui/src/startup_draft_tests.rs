@@ -904,8 +904,11 @@ async fn startup_draft_keeps_first_key_after_picker_during_slow_resume() -> std:
             futures::stream::once(async { TuiEvent::Paste("ollow up".into()) })
                 .chain(futures::stream::pending()),
         );
-        pump.run_until(&mut tui, tokio::time::sleep(std::time::Duration::from_secs(2)))
-            .await?;
+        pump.run_until(
+            &mut tui,
+            tokio::time::sleep(std::time::Duration::from_secs(2)),
+        )
+        .await?;
         assert!(!pump.take_submission_intent());
         let draft = pump.into_draft();
         assert_eq!(draft.text, "follow up");

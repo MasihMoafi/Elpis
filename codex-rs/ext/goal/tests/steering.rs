@@ -33,9 +33,7 @@ fn enabled_checklist_preserves_the_original_continuation_prompt() {
     ));
     assert_eq!(
         steering::continuation_steering_item(
-            &goal,
-            /*update_plan_enabled*/ true,
-            /*interrupted_turn_id*/ None,
+            &goal, /*update_plan_enabled*/ true, /*interrupted_turn_id*/ None,
         ),
         expected,
     );

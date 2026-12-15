@@ -158,7 +158,11 @@ async fn local_compaction_respects_tool_metadata_state(
     }
     let mock = responses::mount_sse_once(
         &server,
-        responses::sse(vec![progress, summary, responses::ev_completed("compact-response")]),
+        responses::sse(vec![
+            progress,
+            summary,
+            responses::ev_completed("compact-response"),
+        ]),
     )
     .await;
     let step = session

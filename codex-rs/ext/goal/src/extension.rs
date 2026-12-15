@@ -366,9 +366,7 @@ where
                 );
                 return;
             }
-            if accounting
-                .current_active_goal_for_turn(turn_id)
-                .is_some()
+            if accounting.current_active_goal_for_turn(turn_id).is_some()
                 && let Some(options) = input.thread_store.get::<TurnStartOptions>()
             {
                 input.thread_store.insert_if(

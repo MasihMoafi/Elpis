@@ -351,7 +351,8 @@ impl GoalRuntimeHandle {
             return Ok(());
         };
         // Another session can replace the persisted goal outside this runtime's lock.
-        if active_goal.goal_id != turn_goal.goal_id || active_goal.objective != turn_goal.objective {
+        if active_goal.goal_id != turn_goal.goal_id || active_goal.objective != turn_goal.objective
+        {
             return Ok(());
         }
         let can_stop = active_goal.status == codex_state::ThreadGoalStatus::Active

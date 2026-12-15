@@ -872,7 +872,8 @@ async fn turn_error_blocks_goal() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn capacity_rejection_allows_only_one_clean_continuation_across_resume() -> anyhow::Result<()> {
+async fn capacity_rejection_allows_only_one_clean_continuation_across_resume() -> anyhow::Result<()>
+{
     let runtime = test_runtime().await?;
     let thread_id = test_thread_id()?;
     seed_thread_metadata(runtime.as_ref(), thread_id).await?;
@@ -1126,7 +1127,10 @@ async fn late_turn_cannot_stop_a_goal_recreated_in_the_same_runtime() -> anyhow:
         .await?
         .apply_runtime_effects(&harness.goal_service)
         .await;
-    let replacement = goals.get_thread_goal(thread_id).await?.expect("replacement");
+    let replacement = goals
+        .get_thread_goal(thread_id)
+        .await?
+        .expect("replacement");
     harness.sink.clear();
     harness
         .notify_turn_error("turn-1", CodexErr::Stream("disconnected".into()))
@@ -1180,7 +1184,10 @@ async fn only_a_turn_bound_to_the_revised_objective_can_complete_it() -> anyhow:
         .notify_turn_error("turn-1", CodexErr::Stream("disconnected".into()))
         .await;
     harness.stop_turn("turn-1").await;
-    let revised = goals.get_thread_goal(thread_id).await?.expect("revised goal");
+    let revised = goals
+        .get_thread_goal(thread_id)
+        .await?
+        .expect("revised goal");
     assert_eq!(original.goal_id, revised.goal_id);
     assert_eq!("first task and follow-up", revised.objective);
     assert_eq!(codex_state::ThreadGoalStatus::Active, revised.status);
@@ -1189,7 +1196,10 @@ async fn only_a_turn_bound_to_the_revised_objective_can_complete_it() -> anyhow:
     let mut invocation = tool_call("update_goal", "done", complete);
     invocation.turn_id = "turn-2".to_string();
     update.handle(invocation).await?;
-    let finished = goals.get_thread_goal(thread_id).await?.expect("finished goal");
+    let finished = goals
+        .get_thread_goal(thread_id)
+        .await?
+        .expect("finished goal");
     assert_eq!(revised.goal_id, finished.goal_id);
     assert_eq!(codex_state::ThreadGoalStatus::Complete, finished.status);
     Ok(())
@@ -1235,7 +1245,11 @@ async fn late_goal_tool_cannot_overwrite_a_pause_or_replacement() -> anyhow::Res
         let tools = harness.tools();
         for status in ["blocked", "complete"] {
             let result = tool_by_name(&tools, "update_goal")
-                .handle(tool_call("update_goal", "late", json!({ "status": status })))
+                .handle(tool_call(
+                    "update_goal",
+                    "late",
+                    json!({ "status": status }),
+                ))
                 .await;
             assert!(matches!(result, Err(FunctionCallError::RespondToModel(_))));
         }
