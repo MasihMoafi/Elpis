@@ -82,11 +82,18 @@ jobs:
           test "$(cat runtime-source.txt)" = "$RUNTIME_SHA"
           sha256sum --check runtime-SHA256SUMS
           chmod +x elpis codex-code-mode-host bwrap
+          install -Dm755 bwrap codex-resources/bwrap
+          echo "$PWD/codex-resources" >> "$GITHUB_PATH"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
       - name: Install launcher dependencies
         run: |
+          # This disposable runner must permit the namespaces that the sandbox tests create.
+          # https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
           command -v tmux || sudo -n apt-get install -y --no-install-recommends tmux
           npm ci --prefix tools/elpis-claude --ignore-scripts
           npm ci --prefix apps/elpis-desktop --ignore-scripts
