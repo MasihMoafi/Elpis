@@ -132,24 +132,30 @@ function ChatPicker({
  * bridge with a chat's rollout (5 Nov, Masih: "it already was there", A132, R33). It opens on the selected chat; its
  * Chat menu names the chat shown and picks any other, newest first (5 Nov: "observability doesn't show which session it's
  * observing! I can't pick?"). */
-export function ObservabilityView({ threadId, chats }: { threadId?: string; chats: Thread[] }) {
+export function ObservabilityView({
+  threadId, chats, ledgerOnly = false,
+}: { threadId?: string; chats: Thread[]; ledgerOnly?: boolean }) {
   const [picked, setPicked] = useState(threadId);
   // Trajectory shows what the chat did; Codebase shows the project it works in (11 Nov, Masih: "see that to the end").
-  const [page, setPage] = useState<"trajectory" | "codebase" | "ledger" | "prune">("trajectory");
+  const [page, setPage] = useState<"trajectory" | "codebase" | "ledger" | "prune">(ledgerOnly ? "ledger" : "trajectory");
   useEffect(() => {
     if (threadId) setPicked(threadId);
   }, [threadId]);
   const projectPage = page === "codebase" || page === "ledger";
-  const codebase = useCodebaseProject(picked, projectPage);
+  const codebase = useCodebaseProject(picked, projectPage, ledgerOnly);
   useEffect(() => {
     const show = () => setPage("ledger");
     window.addEventListener("elpis:project-ledger", show);
     return () => window.removeEventListener("elpis:project-ledger", show);
   }, []);
   return (
-    <div className="observability" data-view="observability" aria-label="Observability">
+    <div
+      className="observability"
+      data-view={ledgerOnly ? "ledger" : "observability"}
+      aria-label={ledgerOnly ? "Ledger" : "Observability"}
+    >
       <div className="section-toolbar observability-bar">
-        <Segmented
+        {ledgerOnly ? <span>Project</span> : <Segmented
           label="Observability page"
           value={page}
           onChange={setPage}
@@ -159,7 +165,7 @@ export function ObservabilityView({ threadId, chats }: { threadId?: string; chat
             { value: "ledger", label: "Ledger" },
             { value: "prune", label: "Smart Prune" },
           ]}
-        />
+        />}
         {page === "trajectory" && <ChatPicker chats={chats} picked={picked} setPicked={setPicked} />}
         {page === "trajectory" && picked && <ProjectHealth threadId={picked} />}
         {projectPage && (
@@ -171,7 +177,7 @@ export function ObservabilityView({ threadId, chats }: { threadId?: string; chat
         codebase.root ? (
           <iframe key={page + codebase.root} title={page === "ledger" ? "Project ledger" : "Codebase"}
             src={`/codebase/${page === "ledger" ? "ledger" : "report"}.html?root=${encodeURIComponent(codebase.root)}`} />
-        ) : codebase.loading ? null : (
+        ) : codebase.loading ? <SettingsNotice>Loading projects…</SettingsNotice> : (
           <SettingsNotice>
             {picked
               ? "This chat's folder is not a Git project, and none of your chats works in one yet."

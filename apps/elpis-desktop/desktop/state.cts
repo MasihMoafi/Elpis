@@ -1,6 +1,7 @@
 "use strict";
 
 import type { BrowserWindow, Dialog, IpcMainEvent, IpcMainInvokeEvent } from "electron";
+import type { Preferences } from "../lib/preferences.ts";
 import type { createWindowIpc } from "./window-ipc.cts";
 type Patch = { key: string; baseRevision: number; value?: string | null; changes?: Record<string, unknown>; attention?: unknown };
 type Change = { key: string; value: string | null; revision: number; rebased: boolean };
@@ -59,7 +60,7 @@ const preferenceTypes: Record<string, string | readonly string[]> = {
   settingsPageOrder: "string",
   settingsPageGroups: "string",
   shortcutBindings: "string",
-} satisfies Record<keyof import("../lib/preferences.ts").Preferences, string | readonly string[]>;
+} satisfies Record<keyof Preferences, string | readonly string[]>;
 function preferencePatch(value: unknown) {
   return (
     value &&

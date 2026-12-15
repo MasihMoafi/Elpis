@@ -18,6 +18,7 @@ export type View =
   | "experimentLab"
   | "loveSpot"
   | "customize"
+  | "ledger"
   | "observability"
   | "settings"
   | "mother";

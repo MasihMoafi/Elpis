@@ -15,7 +15,7 @@ import {
 import { api } from "@/lib/api";
 import { appStorage } from "@/lib/projects";
 
-export type CodebaseProject = { root: string; name: string; usedAt: number; committedAt?: number };
+export type CodebaseProject = { root: string; name: string; usedAt: number; committedAt?: number; hasLedger?: boolean };
 type Listing = { projects: CodebaseProject[]; current: string | null };
 const REMEMBERED = "elpis-codebase-project-v1";
 
@@ -33,13 +33,16 @@ const remembered = () => {
  * folders, which have no Git of their own. The page opens on the project he chose last (kept across restarts), else
  * on the chat's own project, else on the one with the most recent commit.
  */
-export function useCodebaseProject(threadId: string | undefined, active: boolean) {
+export function useCodebaseProject(threadId: string | undefined, active: boolean, ledgerOnly = false) {
   const [listing, setListing] = useState<Listing | null>(null);
   const [choice, setChoice] = useState<string | null>(null);
   useEffect(() => {
     if (!active) return;
     let live = true;
-    api<Listing>(`/codebase/projects${threadId ? `?thread=${encodeURIComponent(threadId)}` : ""}`).then(
+    const params = new URLSearchParams();
+    if (threadId) params.set("thread", threadId);
+    if (ledgerOnly) params.set("ledger", "1");
+    api<Listing>(`/codebase/projects${params.size ? "?" + params : ""}`).then(
       value => {
         if (live) setListing({ projects: Array.isArray(value?.projects) ? value.projects : [], current: value?.current ?? null });
       },
@@ -50,7 +53,7 @@ export function useCodebaseProject(threadId: string | undefined, active: boolean
     return () => {
       live = false;
     };
-  }, [threadId, active]);
+  }, [threadId, active, ledgerOnly]);
   const projects = listing?.projects ?? [];
   const listed = (root: string | null | undefined) => (root && projects.some(project => project.root === root) ? root : null);
   // The newest commit, not the first by name (14 Nov: it opened on artface-demo).
@@ -58,8 +61,14 @@ export function useCodebaseProject(threadId: string | undefined, active: boolean
     (best, project) => (!best || (project.committedAt ?? 0) > (best.committedAt ?? 0) ? project : best),
     null,
   );
+  // A Codebase project without a ledger must not hide an existing checklist on first open.
+  const saved = listed(remembered());
+  const ledger = ledgerOnly && listing
+    ? [saved, listing.current].find(id => projects.some(p => p.root === id && p.hasLedger))
+      ?? projects.find(p => p.hasLedger)?.root
+    : null;
   const root = listing
-    ? (listed(choice) ?? listed(remembered()) ?? listed(listing.current) ?? newest?.root ?? null)
+    ? (listed(choice) ?? ledger ?? saved ?? listed(listing.current) ?? newest?.root ?? null)
     : null;
   const choose = (next: string) => {
     setChoice(next);

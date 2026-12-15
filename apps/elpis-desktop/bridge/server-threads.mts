@@ -4,7 +4,7 @@ import { elpisHome } from "./client-paths.mts";
 import { elpisChatRefusal } from "./router/mother-agent.mts";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, stat } from "node:fs/promises";
+import { lstat, open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { BridgeError, object } from "./validate.mts";
 import { ATTACHMENT_BODY_LIMIT } from "./attachments.mts";
@@ -235,7 +235,13 @@ export async function handleThreadRoutes(
           )
         : null,
     ]);
-    json(response, 200, { projects, current });
+    const entries = url.searchParams.get("ledger") === "1"
+      ? await Promise.all(projects.map(async project => ({
+          ...project,
+          hasLedger: await lstat(join(project.root, ".elpis-ledger.json")).then(info => info.isFile(), () => false),
+        })))
+      : projects;
+    json(response, 200, { projects: entries, current });
     return true;
   }
   // The Codebase page for a project from that list; any other folder is refused, so the page reads only his projects.

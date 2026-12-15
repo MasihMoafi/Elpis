@@ -97,7 +97,9 @@ footer{padding:18px 0}details{margin-top:12px}summary{cursor:pointer}
 const $=id=>document.getElementById(id);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const colors=['var(--red)','var(--orange)','var(--blue)','var(--gray)'], levels=['Critical','High','Normal','Later'];
-const inApp=location.protocol!=='file:';
+// Elpis previews local files over loopback. A snapshot owns its embedded data on either transport.
+const snapshot=JSON.parse($('seed').textContent);
+const inApp=snapshot===null&&location.protocol!=='file:';
 const root=new URLSearchParams(location.search).get('root')||'';
 function followTheme(){
   if(!inApp||window.parent===window)return;
@@ -115,8 +117,7 @@ function followTheme(){
   new MutationObserver(sync).observe(host,{attributes:true,attributeFilter:['class','style','data-accent','data-custom-palette']});
 }
 async function load(){
-  const local=JSON.parse($('seed').textContent);
-  if(!inApp)return local;
+  if(!inApp)return snapshot;
   if(!root)throw Error('Choose a project to open its ledger.');
   const result=await fetch('/api/codebase/ledger?root='+encodeURIComponent(root));
   if(!result.ok)throw Error('Cannot read this ledger. Choose a listed project with a valid ledger file.');

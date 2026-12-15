@@ -298,19 +298,24 @@ test('sidebar pages reorder by drag and drop and by Alt+Arrow, and keep their or
   const { page } = f, nav = page.getByRole('navigation', { name: 'Workspace', exact: true });
   await page.locator('.startup-splash').waitFor({ state: 'detached' });
   const order = () => nav.locator('.new-chat, [data-nav-page]').allInnerTexts().then(names => names.map(name => name.trim()));
-  assert.deepEqual(await order(), ['New chat', 'Lab', 'Workflows', 'Love Spot', 'Elpis', 'Observability', 'Customize']);
+  assert.deepEqual(await order(),
+      ['New chat', 'Lab', 'Workflows', 'Love Spot', 'Ledger', 'Elpis', 'Observability', 'Customize']);
   await nav.getByRole('button', { name: 'Love Spot', exact: true }).dragTo(nav.getByRole('button', { name: 'Lab', exact: true }), { targetPosition: { x: 20, y: 4 } });
-  assert.deepEqual(await order(), ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Elpis', 'Observability', 'Customize'], 'dropped on the top half of Lab, it goes above Lab');
+  assert.deepEqual(await order(),
+      ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Ledger', 'Elpis', 'Observability', 'Customize'], 'dropped on the top half of Lab, it goes above Lab');
   await nav.getByRole('button', { name: 'Customize', exact: true }).focus();
   await page.keyboard.press('Alt+ArrowUp'); await page.keyboard.press('Alt+ArrowUp');
-  assert.deepEqual(await order(), ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Customize', 'Elpis', 'Observability'], 'Alt+Up moves the focused page up');
+  assert.deepEqual(await order(),
+      ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Ledger', 'Customize', 'Elpis', 'Observability'], 'Alt+Up moves the focused page up');
   // Moving the button drops its focus; components/reorder.tsx puts it back a frame after the move is saved.
   await untilTrue(async () => (await page.evaluate(() => String(document.activeElement?.textContent).trim())) === 'Customize', 'focus stays on the moved page');
   await nav.getByRole('button', { name: 'Elpis', exact: true }).focus();
   await page.keyboard.press('Alt+ArrowDown');
-  assert.deepEqual(await order(), ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Customize', 'Observability', 'Elpis'], 'Elpis reorders with the same keys');
+  assert.deepEqual(await order(),
+      ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Ledger', 'Customize', 'Observability', 'Elpis'], 'Elpis reorders with the same keys');
   await page.reload(); await page.locator('.startup-splash').waitFor({ state: 'detached' });
-  assert.deepEqual(await order(), ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Customize', 'Observability', 'Elpis'], 'the order, including Elpis, is saved');
+  assert.deepEqual(await order(),
+      ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Ledger', 'Customize', 'Observability', 'Elpis'], 'the order, including Elpis, is saved');
 });
 
 // P6: during a turn the bridge sends account events (usage updates); each reloads the model list. A "Loading models…"

@@ -83,9 +83,13 @@ export function OtherWorkspacePages({
           <LoveSpot dark={dark} toolbarHost={loveToolbarHost} />
         </ViewBoundary>
       )}
-      {view === "observability" && (
-        <ViewBoundary label="Observability">
-          <ObservabilityView {...(selected ? { threadId: selected.id } : {})} chats={threads} />
+      {(view === "observability" || view === "ledger") && (
+        <ViewBoundary key={view} label={view === "ledger" ? "Ledger" : "Observability"}>
+          <ObservabilityView
+            {...(selected ? { threadId: selected.id } : {})}
+            chats={threads}
+            ledgerOnly={view === "ledger"}
+          />
         </ViewBoundary>
       )}
       {view === "customize" && (

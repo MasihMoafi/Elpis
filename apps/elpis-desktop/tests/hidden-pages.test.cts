@@ -10,7 +10,8 @@ for (const hideMother of [false, true]) test(`hidden pages leave the sidebar, th
   const f = await fixture({ storage, threads: [workflowChat, { ...workflowChat, id: 'chat-a', name: 'Fix the parser', preview: 'Fix the parser' }] });
   try {
     await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
-    assert.deepEqual(await nav(f.page).getByRole('button').allTextContents(), ['New chat', 'Love Spot', ...(hideMother ? [] : ['Elpis']), 'Observability', 'Customize']);
+    assert.deepEqual(await nav(f.page).getByRole('button').allTextContents(),
+      ['New chat', 'Love Spot', 'Ledger', ...(hideMother ? [] : ['Elpis']), 'Observability', 'Customize']);
     await f.page.keyboard.press('Control+k');
     const search = f.page.getByRole('combobox', { name: 'Search or start a chat' });
     for (const name of ['Lab', 'Workflows', 'Guide to managing agents', ...(hideMother ? ['Elpis'] : [])]) {
@@ -34,6 +35,7 @@ test('with hiddenPages empty, every page shows, as before', async () => {
   const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({ hiddenPages: '' }) } });
   try {
     await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
-    assert.deepEqual(await nav(f.page).getByRole('button').allTextContents(), ['New chat', 'Lab', 'Workflows', 'Schedule', 'Love Spot', 'Elpis', 'Observability', 'Customize']);
+    assert.deepEqual(await nav(f.page).getByRole('button').allTextContents(),
+      ['New chat', 'Lab', 'Workflows', 'Schedule', 'Love Spot', 'Ledger', 'Elpis', 'Observability', 'Customize']);
   } finally { await f.close(); }
 });

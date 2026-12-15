@@ -310,3 +310,40 @@ test('a project without workflow runs still lists its own chats and outstanding 
     await page.locator('.chat-scroll[data-thread="chat-b"]').waitFor();
   } finally { await f.close(); }
 });
+
+test('the sidebar Ledger opens a project with tasks even when Code remembers an empty project', async () => {
+  const f = await fixture({
+    storage: { 'elpis-codebase-project-v1': '/work/other' },
+    routes: {
+      '/api/codebase/projects': (_: unknown, url: URL) => ({
+        current: null,
+        projects: PROJECTS.map(p => ({ ...p, hasLedger: url.searchParams.has('ledger') && p.name === 'demo' })),
+      }),
+      '/api/codebase/ledger': (_: unknown, url: URL) => ({
+        name: url.searchParams.get('root'),
+        tasks: [{ id: 'todo', title: 'Review queue', area: 'Delivery', priority: 0, status: 'Open', note: '', needs: [] }],
+      }),
+    },
+  });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Ledger', exact: true }).click();
+    const frame = page.frameLocator('iframe[title="Project ledger"]');
+    await frame.locator('#project').filter({ hasText: '/work/demo' }).waitFor();
+    await frame.locator('#rows [data-mark=todo]').waitFor();
+    assert.equal(await page.getByRole('combobox', { name: 'Project' }).innerText(), 'demo');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a saved checklist opened over the local preview server reads its own task data', async () => {
+  const f = await fixture();
+  try {
+    const { page } = f;
+    const template = await page.evaluate(async () => (await fetch('/codebase/ledger.html')).text());
+    const seed = { tasks: [{ id: 'proof', title: 'Verify release', area: 'Delivery', priority: 0, status: 'Open', note: '', needs: [] }] };
+    await page.setContent(template.replace('id="seed">null', 'id="seed">' + JSON.stringify(seed)));
+    await page.locator('#rows [data-mark=proof]').waitFor();
+    assert.equal(await page.getByText('Choose a project to open its ledger.').count(), 0);
+  } finally { await f.close(); }
+});
