@@ -324,14 +324,14 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .worked-for-body { padding:6px 0 0; }
 
 /* Keep the draft and sent text equally inset while the toolbar stays close to the edge. */
-.composer, .message.user { --prompt-block:11px; --prompt-inline:13px; }
+.composer, .message.user { --prompt-block:5px; --prompt-inline:12px; }
 .message.user { padding:var(--prompt-block) var(--prompt-inline); }
 .composer { --toolbar-inset:8px; padding:var(--prompt-block) var(--toolbar-inset) var(--toolbar-inset) var(--prompt-inline); }
 .composer textarea { padding-right:calc(var(--prompt-inline) - var(--toolbar-inset)); }
 .composer textarea, .message.user > .message-body { font-size:var(--transcript-size, 14px); line-height:22px; }
 .empty-state h2 { font-family:var(--ui-font); font-weight:300; letter-spacing:.01em; }
 .dark .empty-state .empty-mark { filter:drop-shadow(0 0 18px color-mix(in srgb, var(--primary) 35%, transparent)); }
-.composer-controls { margin-top:6px; }
+.composer-controls { margin-top:12px; }
 .composer-right { display:flex; align-items:center; gap:var(--composer-control-gap, 8px); min-width:0; }
 .composer-actions { display:flex; align-items:center; gap:var(--composer-control-gap, 8px); flex-shrink:0; }
 /* Every control on the composer's row is one --control-h box with one --icon-size glyph, as in ChatGPT (28px send, 9px

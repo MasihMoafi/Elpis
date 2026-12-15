@@ -1,0 +1,134 @@
+import { z } from "zod";
+
+const priorities = ["Critical", "High", "Normal", "Later"];
+const stages = [
+  ["ready", "Ready"], ["review", "Needs review"], ["release", "Release check"],
+  ["decision", "Needs decision"], ["blocked", "Blocked"], ["other", "Other"], ["done", "Completed"],
+] as const;
+type Stage = typeof stages[number][0];
+
+// Same file contract as the standalone project Ledger. The bridge only checks the envelope.
+const taskSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,60}$/),
+  title: z.string(), area: z.string(), note: z.string(), status: z.string(),
+  priority: z.number().int().min(0).max(priorities.length - 1),
+  needs: z.array(z.string()).refine(ids => new Set(ids).size === ids.length),
+  parent: z.string().nullish().transform(value => value ?? undefined),
+  scope: z.array(z.string()).catch([]),
+});
+const ledgerSchema = z.object({ tasks: z.array(taskSchema).max(1500) });
+type Task = z.infer<typeof taskSchema>;
+export type LedgerFlowTask = Task & { priorityLabel: string; blockers: string[]; group: Stage };
+export type LedgerFlowGroup = { id: Stage; label: string; tasks: LedgerFlowTask[] };
+export type LedgerFlow = { groups: LedgerFlowGroup[]; tasks: LedgerFlowTask[] };
+
+function stage(status: string, waiting: boolean): Stage {
+  switch (status) {
+    case "Installed":
+    case "Live": return "done";
+    case "Decision": return "decision";
+    case "Blocked": return "blocked";
+    case "Open": return waiting ? "blocked" : "ready";
+    case "Verify": return waiting ? "blocked" : "review";
+    case "Tested": return waiting ? "blocked" : "release";
+    default: return "other";
+  }
+}
+
+export function ledgerFlow(data: unknown): LedgerFlow {
+  const parsed = ledgerSchema.safeParse(data);
+  if (!parsed.success) throw Error("Invalid task data in this project’s ledger.");
+  const source = parsed.data.tasks;
+  const index = new Map(source.map(task => [task.id, task]));
+  if (index.size !== source.length) throw Error("Ledger tasks need unique identifiers.");
+
+  // Ownership and prerequisites are separate graphs. A parent never holds back its children.
+  const checked = new Set<string>();
+  for (const task of source) {
+    const path = new Set<string>();
+    let current: Task | undefined = task;
+    while (current && !checked.has(current.id)) {
+      if (path.has(current.id)) throw Error("Circular parent at " + current.id);
+      path.add(current.id);
+      if (current.parent === undefined) break;
+      current = index.get(current.parent);
+      if (!current) throw Error("Missing parent for " + task.id);
+    }
+    for (const id of path) checked.add(id);
+  }
+
+  const visiting = new Set<string>();
+  const resolved = new Map<string, LedgerFlowTask>();
+  function resolve(id: string): LedgerFlowTask {
+    const known = resolved.get(id);
+    if (known) return known;
+    const task = index.get(id);
+    if (!task) throw Error("A prerequisite is missing from this ledger.");
+    if (visiting.has(id)) throw Error("Circular prerequisites at " + id);
+    visiting.add(id);
+    const pending = new Set<string>();
+    for (const need of task.needs) {
+      const before = resolve(need);
+      if (before.group !== "done") pending.add(need);
+      else for (const blocker of before.blockers) pending.add(blocker);
+    }
+    visiting.delete(id);
+    const result = {
+      ...task, priorityLabel: priorities[task.priority]!, blockers: [...pending],
+      group: stage(task.status, pending.size > 0),
+    };
+    resolved.set(id, result);
+    return result;
+  }
+
+  const tasks = source.map(task => resolve(task.id)).sort((a, b) => a.priority - b.priority);
+  const groups = stages.map(([id, label]) => ({ id, label, tasks: tasks.filter(task => task.group === id) }));
+  return { groups, tasks };
+}
+
+/** Additional tasks that can share one batch with the selection, in priority order. */
+export function parallelTasks(flow: LedgerFlow, selected: LedgerFlowTask): LedgerFlowTask[] {
+  return independentBatch(flow, selected, ["ready", "review", "release"]).slice(1);
+}
+
+/** Board assignments include the selection. Only implementation work may reserve paths. */
+export function implementationBatch(flow: LedgerFlow, selected: LedgerFlowTask): LedgerFlowTask[] {
+  return independentBatch(flow, selected, ["ready"]);
+}
+
+function scopedLeaf(task: LedgerFlowTask, parents: Set<string | undefined>): boolean {
+  return !parents.has(task.id) && task.scope.length > 0 && task.scope.every(path =>
+    !path.includes("\\") && path.split("/").every(part => part && part !== "." && part !== ".."));
+}
+
+export function firstImplementation(flow: LedgerFlow): LedgerFlowTask | undefined {
+  const parents = new Set(flow.tasks.map(task => task.parent));
+  return flow.tasks.find(task => task.group === "ready" && scopedLeaf(task, parents));
+}
+
+function independentBatch(flow: LedgerFlow, selected: LedgerFlowTask, eligible: Stage[]): LedgerFlowTask[] {
+  const parents = new Set(flow.tasks.map(task => task.parent));
+  const index = new Map(flow.tasks.map(task => [task.id, task]));
+  const used = new Set<string>();
+  const paths: string[] = [];
+
+  function admit(task: LedgerFlowTask): boolean {
+    if (!eligible.includes(task.group) || !scopedLeaf(task, parents)) return false;
+    for (const path of task.scope) {
+      if (paths.some(other => path === other || path.startsWith(other + "/") || other.startsWith(path + "/"))) return false;
+    }
+    const chain = new Set([task.id]);
+    for (const id of chain) {
+      if (used.has(id)) return false;
+      const before = index.get(id);
+      if (!before) return false;
+      for (const need of before.needs) chain.add(need);
+    }
+    for (const id of chain) used.add(id);
+    paths.push(...task.scope);
+    return true;
+  }
+
+  const first = index.get(selected.id);
+  return first && admit(first) ? [first, ...flow.tasks.filter(admit)] : [];
+}

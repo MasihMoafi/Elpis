@@ -8,7 +8,23 @@ import { createLoveSpot } from "./love-spot-store.cts";
 import { createLoveSpotTalk, SUBSCRIPTION_BLOCKED } from "./love-spot-talk.mts";
 import { enabledAudio, note, fixture, flower, delta } from "./love-spot-talk.fixtures.mts";
 import type { SpeechEvent } from "./love-spot-talk.fixtures.mts";
+import { loveActivity } from "../lib/love-activity.ts";
 import { THEME_CHARACTER_IMAGES } from "../lib/theme-character-images.ts";
+
+test("only the editor's completed question counts when the same chat also mirrors pinned and ordinary replies", async t => {
+  const f = await fixture(t);
+  const { scene } = await f.store.read();
+  await f.talk.send({ text: "Review my sketch", model: "text", pageSession: scene.page.session });
+  f.finish();
+  await f.talk.idle();
+  await f.talk.send({ text: "Pinned question", model: "text", pinned: true });
+  f.finish("turn-2");
+  f.finish("ordinary-chat-turn");
+  await f.talk.idle();
+  const { elements } = (await f.store.read()).scene;
+  assert.equal(elements.filter(e => e.id.startsWith("love-face-")).length, 3);
+  assert.deepEqual(loveActivity(elements).answers, [{ threadId: "chat", turnId: "turn-1" }]);
+});
 
 test("board replies retain the selected character portrait across turns", async t => {
   const f = await fixture(t);

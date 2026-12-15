@@ -373,9 +373,9 @@ function createLoveSpotImpl({
     agentColor: (color: string, id?: string) => boolean,
     page?: Page,
     shapes: ReturnType<typeof splitPainting>["shapes"] = [],
-    arg5: { preview?: boolean; characterPortrait?: string } = {},
+    options: Parameters<typeof replyMoved>[6] = {},
   ) {
-    return replyMoved({ locked, read, samePage, persist }, turnId, text, agentColor, page, shapes, arg5);
+    return replyMoved({ locked, read, samePage, persist }, turnId, text, agentColor, page, shapes, options);
   }
   async function voice(muted?: boolean) {
     return locked(async () => {

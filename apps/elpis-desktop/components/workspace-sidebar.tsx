@@ -182,6 +182,7 @@ export function WorkspaceSidebar({
                 data-nav-page={page.id}
                 className={page.id === "loveSpot" ? "accent-scope" : undefined}
                 aria-label={page.name}
+                aria-description={page.id === "loveSpot" && loveActivity.unread ? "Unread board reply" : undefined}
                 data-shortcut={page.id === "canvas" && sidebarWidth < 304 ? undefined : shortcutHint(shortcut, preferences)}
                 aria-current={
                   (view === page.id && !scheduleTab) || (page.id === "mother" && view === "chat" && selected?.motherAgent)
@@ -197,13 +198,7 @@ export function WorkspaceSidebar({
                 <page.Icon size={16} />
                 {page.name}
                 {page.id === "loveSpot" && loveActivity.unread > 0 && (
-                  <span
-                    className="love-unread badge badge-sm"
-                    role="status"
-                    aria-label={`${loveActivity.unread} Love Spot agents replied`}
-                  >
-                    {loveActivity.unread}
-                  </span>
+                  <span className="love-unread" role="status" aria-label="Unread board reply" />
                 )}
               </Button>
             }

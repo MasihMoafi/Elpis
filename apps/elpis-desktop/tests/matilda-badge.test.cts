@@ -172,9 +172,9 @@ test('Matilda shows a queued local notice on first opening, then keeps it in his
     await fs.rename(file + '.tmp', file);
   };
   await send('a', 'Your meeting moved to Friday.');
-  await page.locator('.love-unread').first().waitFor();
   const badge = page.locator('.matilda-pin-count[aria-label="1 important notice"]');
   await badge.waitFor();
+  assert.equal(await page.locator('.love-unread').count(), 0, 'a local notice belongs only on Matilda');
   await page.getByRole('button', { name: 'Unpin Matilda', exact: true }).press('Enter');
   const pin = page.getByRole('button', { name: 'Pin Matilda', exact: true });
   await pin.waitFor();
@@ -267,7 +267,9 @@ test('Zen hides routine replies, keeps decisions and conversation, and survives 
   await page.reload();
   await face.getByRole('button', { name: 'Chat with Matilda' }).click();
   await inbox.getByText('Proof review').waitFor();
-  f.emitter.emit('event', { type: 'message', data: { method: 'thread/status/changed', params: { threadId: waiting.id, status: { type: 'idle' } } } });
+  // Starting Matilda's chat refreshes the thread list. Its snapshot must agree with the live event.
+  waiting.status = { type: 'idle', activeFlags: [] };
+  f.emitter.emit('event', { type: 'message', data: { method: 'thread/status/changed', params: { threadId: waiting.id, status: waiting.status } } });
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
   assert.equal(await replies.count(), 0);
   await inbox.waitFor({ state: 'hidden' });

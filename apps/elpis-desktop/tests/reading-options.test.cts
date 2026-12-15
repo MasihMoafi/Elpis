@@ -9,7 +9,7 @@ type Locator = { first(): Locator; evaluate<T>(fn: (element: Element, name: keyo
 type Page = { locator(selector: string): Locator; getByRole(role: string, options: { name: string; exact?: boolean }): Locator; evaluate<T>(fn: (key: string) => T, key: string): Promise<T> };
 const style = (locator: Locator, property: keyof CSSStyleDeclaration) => locator.first().evaluate((element, name) => getComputedStyle(element)[name], property);
 const reply = (page: Page) => page.locator('.message.agent .markdown p').first();
-const prompt = (page: Page) => page.locator('.chat-content .user-turn').first();
+const prompt = (page: Page) => page.locator('.chat-content .user-turn .message.user > .message-body').first();
 async function appearance(page: Page) {
   await openSettings(page);
   await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
@@ -27,7 +27,7 @@ test('Appearance offers the reading options; Large and Wide change the transcrip
   try {
     await f.open('chat-a');
     const before = { text: await style(reply(page), 'fontSize'), prompt: await style(prompt(page), 'fontSize'), column: await style(page.locator('.chat-content'), 'maxWidth'), composer: await style(page.locator('.composer'), 'maxWidth'), box: await style(page.locator('.composer textarea'), 'fontSize'), sidebar: await style(page.locator('aside.sidebar .thread-title'), 'fontFamily') };
-    assert.deepEqual([before.text, before.column, before.composer], ['14px', '740px', '740px'], 'the defaults are today’s look');
+    assert.deepEqual([before.text, before.prompt, before.box, before.column, before.composer], ['14px', '14px', '14px', '740px', '740px'], 'the defaults are today’s look');
     assert.match(before.sidebar, /^Inter, system-ui/);
     const settings = await appearance(page);
     const size = settings.getByRole('radiogroup', { name: 'Transcript text size' }), width = settings.getByRole('radiogroup', { name: 'Transcript width' });
@@ -44,7 +44,7 @@ test('Appearance offers the reading options; Large and Wide change the transcrip
     assert.equal(await style(prompt(page), 'fontSize'), '16px', 'your messages too');
     assert.equal(await style(page.locator('.chat-content'), 'maxWidth'), '1100px');
     assert.equal(await style(page.locator('.composer'), 'maxWidth'), '1100px', 'the composer column follows');
-    assert.equal(await style(page.locator('.composer textarea'), 'fontSize'), before.box, 'the message box keeps its size');
+    assert.equal(await style(page.locator('.composer textarea'), 'fontSize'), '16px', 'drafts match sent messages at Large');
     assert.match(await style(page.locator('aside.sidebar .thread-title'), 'fontFamily'), /^Inter/);
     await page.locator('aside.sidebar .thread-row').first().click({ button: 'right' });
     assert.match(await style(page.getByRole('menu'), 'fontFamily'), /^Inter/, 'menus use the same interface font');
@@ -58,7 +58,7 @@ test('Appearance offers the reading options; Large and Wide change the transcrip
     await again.getByRole('radiogroup', { name: 'Transcript text size' }).getByRole('radio', { name: 'Small' }).click();
     await again.getByRole('radiogroup', { name: 'Transcript width' }).getByRole('radio', { name: 'Medium' }).click();
     await leaveSettings(page);
-    assert.equal(await style(reply(page), 'fontSize'), '13px');
+    for (const text of [reply(page), prompt(page), f.composer]) assert.equal(await style(text, 'fontSize'), '13px');
     assert.equal(await style(page.locator('.chat-content'), 'maxWidth'), '900px');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }

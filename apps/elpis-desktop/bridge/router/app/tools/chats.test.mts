@@ -51,7 +51,7 @@ function setup(sources: Record<string, { enabled: boolean }> = { "elpis-chat": {
   };
   const tools = new Map(chatTools(chatToolsHost(chats, ROUTER, () => ({ sources }), pictures)).map(tool => [tool.name, tool]));
   const run = (name: string, args: unknown) => tools.get(name)!.execute(args, new AbortController().signal);
-  return { run, actions };
+  return { run, actions, chats };
 }
 
 it("lists what needs him first, then what works, then the newest, and leaves out the router's own chats", async () => {
@@ -119,7 +119,8 @@ it("refuses a folder that is not an absolute path", async () => {
 it("stops, renames, archives and restores the chat he named; a rename needs the new title", async () => {
   const { run, actions } = setup();
   expect(await run("chats_change", { chat: "working", action: "stop" })).toEqual({ stopped: true, chat: "Review scraper" });
-  expect(await run("chats_change", { chat: "working", action: "rename", name: "Scraper" })).toEqual({
+  const { rename_check } = (await run("chats_read", { chat: "working" })) as { rename_check: string };
+  expect(await run("chats_change", { chat: "working", action: "rename", name: "Scraper", rename_check })).toEqual({
     renamed: true,
     from: "Review scraper",
     to: "Scraper",
@@ -133,6 +134,32 @@ it("stops, renames, archives and restores the chat he named; a rename needs the 
     ["archive", "idle-old"],
     ["restore", "idle-old"],
   ]);
+});
+
+it("requires the exact chat inspected even when two chats have identical titles and messages", async () => {
+  const { run, actions, chats } = setup();
+  chats.read = async id => ({ chat: { id, title: "Review", state: "idle" }, messages: [{ from: "person", text: "Check it" }] });
+  const rename = { action: "rename", name: "Scraper", chat: "second" };
+  await expect(run("chats_change", rename)).rejects.toThrow("chats_read");
+  const first = (await run("chats_read", { chat: "first" })) as { rename_check: string };
+  await expect(run("chats_change", { ...rename, rename_check: first.rename_check })).rejects.toThrow("chats_read");
+  const second = (await run("chats_read", { chat: "second" })) as { rename_check: string };
+  await run("chats_change", { ...rename, rename_check: second.rename_check });
+  expect(actions).toEqual([["rename", "second", "Scraper"]]);
+});
+
+it("refuses a stale rename after the title or conversation changes, even without timestamps", async () => {
+  const { run, actions, chats } = setup();
+  let title = "Review", text = "Check the scraper";
+  chats.read = async id => ({ chat: { id, title, state: "idle" }, messages: [{ from: "person", text }] });
+  const { rename_check } = (await run("chats_read", { chat: "working" })) as { rename_check: string };
+  const rename = { action: "rename", name: "Scraper", chat: "working", rename_check };
+  title = "Manual edit";
+  await expect(run("chats_change", rename)).rejects.toThrow("chats_read");
+  title = "Review";
+  text = "Switch to the dashboard";
+  await expect(run("chats_change", rename)).rejects.toThrow("chats_read");
+  expect(actions).toEqual([]);
 });
 
 it("offers no way to delete a chat", () => {

@@ -3,11 +3,13 @@ import { useEffect, useMemo } from "react";
 import { CheckCircle2, Circle, CircleAlert, CircleDot } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
-import { CodebaseProjectPicker } from "@/components/codebase-project-picker";
+import { LedgerFlow } from "@/components/ledger-flow";
+import { CodebaseProjectPicker, type CodebaseProject } from "@/components/codebase-project-picker";
 import { RoadmapConnections, useExchanges } from "@/components/roadmap-connections";
 import type { RecordedWorkflow } from "@/components/workflow-chat";
 import type { WorkflowCatalog } from "@/lib/workflow-identity";
 import { agentState } from "@/lib/agents";
+import type { LedgerFlowTask } from "@/lib/ledger-flow";
 import type { Thread } from "@/lib/api";
 import { TaskList, type TaskPlan } from "@/components/task-list";
 import type { Project } from "@/lib/projects";
@@ -22,13 +24,15 @@ type Props = {
   projects: Project[];
   membership: Record<string, string>;
   project: string;
+  repositories: CodebaseProject[];
   choose: (root: string) => void;
   open: (id: string) => void;
+  prepare: (tasks: LedgerFlowTask[]) => void;
   board: (run?: RecordedWorkflow) => void;
 };
 const folderName = (root: string) => root.split("/").filter(Boolean).at(-1) || root;
 
-export function WorkflowRoadmap({ catalog, threads, projects, membership, project, choose, open, board, plans, pending }: Props) {
+export function WorkflowRoadmap({ catalog, threads, projects, membership, project, repositories, choose, open, prepare, board, plans, pending }: Props) {
   const { messages, earlier, error } = useExchanges();
   const { runs, identities, refresh } = catalog;
   useEffect(() => {
@@ -52,6 +56,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
   const rootFor = (id: string) => projects.find(p => p.id === membership[id])?.cwd || byId.get(id)?.cwd;
   const rootOf = (run: RecordedWorkflow) => run.projectCwd || rootFor(run.rootThreadId);
   const folders = new Map(projects.map(p => [p.cwd, p.name]));
+  for (const repo of repositories) if (!folders.has(repo.root)) folders.set(repo.root, repo.name);
   for (const root of [project, ...runs.map(rootOf), ...threads.map(t => t.cwd)]) {
     if (root && !folders.has(root)) folders.set(root, folderName(root));
   }
@@ -87,6 +92,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
           projects={[{ root: "", name: "All projects", usedAt: 0 }, ...Array.from(folders, ([root, label]) => ({ root, name: label, usedAt: 0 }))]} />
         <Button size="sm" variant="outline" onClick={() => board()}>Plan on Board</Button>
       </header>
+      <LedgerFlow key={project} root={project} prepare={prepare} />
       {catalog.error && <p role="alert">{catalog.error}</p>}
       <div className="roadmap-status">
         {!!chats.length && <span><strong>{chats.length}</strong> chat checkpoints</span>}

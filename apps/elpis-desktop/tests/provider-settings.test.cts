@@ -99,6 +99,67 @@ const keyRoutes = ({ writable = true, speech = { source: null, model: null, voic
  };
 };
 
+test('Read aloud with no source opens the voice choice without saving or generating audio', async () => {
+ const app = await fixture({ chat: [['t1', 'Listen.', 'Read this reply.']], routes: {
+  ...keyRoutes(),
+  '/api/read-aloud': () => ({ available: false, source: null, model: null, voice: null, reason: 'Choose a read aloud source in Settings.' }),
+ } });
+ try {
+  await app.open('chat-a');
+  const reply = app.page.locator('.message.agent').last();
+  await reply.getByRole('button', { name: 'Read aloud', exact: true }).click();
+  const setup = reply.getByRole('button', { name: 'Choose a voice', exact: true });
+  await setup.press('Enter');
+  const panel = app.page.getByRole('tabpanel', { name: 'Models & accounts', exact: true });
+  const choice = panel.getByRole('checkbox', { name: 'Use OpenRouter for Read aloud', checked: false, disabled: false });
+  await choice.waitFor();
+  assert.ok(await choice.evaluate((element: HTMLElement) => {
+   const rect = element.getBoundingClientRect();
+   return rect.top >= 0 && rect.bottom <= window.innerHeight;
+  }), 'the voice choice is in view');
+  assert.deepEqual(app.posts.filter((item: { path: string }) => item.path.startsWith('/api/read-aloud')), []);
+  assert.deepEqual(app.errors, []);
+ } finally { await app.close(); }
+});
+
+test('Read aloud setup without a compatible account reveals the connection controls', async () => {
+ const routes = keyRoutes();
+ const app = await fixture({ chat: [['t1', 'Listen.', 'Read this reply.']], routes: {
+  ...routes,
+  '/api/providers': () => ({ ...routes['/api/providers'](), openrouter: [] }),
+  '/api/providers/settings': () => ({ ...routes['/api/providers/settings'](), providers: [OTHER_KEY] }),
+  '/api/read-aloud': () => ({ available: false, source: null }),
+ } });
+ try {
+  await app.open('chat-a');
+  const reply = app.page.locator('.message.agent').last();
+  await reply.getByRole('button', { name: 'Read aloud', exact: true }).click();
+  await reply.getByRole('button', { name: 'Choose a voice', exact: true }).click();
+  await app.page.getByRole('button', { name: 'Add API provider', exact: true }).waitFor();
+  await app.page.getByText(/Connect OpenRouter to choose a Read aloud model/).waitFor();
+  assert.deepEqual(app.posts.filter((item: { path: string }) => item.path.startsWith('/api/read-aloud')), []);
+  assert.deepEqual(app.errors, []);
+ } finally { await app.close(); }
+});
+
+test('an unavailable saved voice keeps its reason and never selects a replacement', async () => {
+ const speech = { source: 'openrouter', model: 'fish/voice', voice: null };
+ const app = await fixture({ chat: [['t1', 'Listen.', 'Read this reply.']], routes: {
+  ...keyRoutes({ speech }),
+  '/api/read-aloud': () => ({ ...speech, available: false, reason: 'The selected key is unavailable.' }),
+ } });
+ try {
+  await app.open('chat-a');
+  const reply = app.page.locator('.message.agent').last();
+  await reply.getByRole('button', { name: 'Read aloud', exact: true }).click();
+  await reply.getByRole('alert').filter({ hasText: 'The selected key is unavailable.' }).waitFor();
+  await reply.getByRole('button', { name: 'Check voice settings', exact: true }).click();
+  await app.page.getByRole('checkbox', { name: 'Use OpenRouter for Read aloud', checked: true }).waitFor();
+  assert.deepEqual(app.posts.filter((item: { path: string }) => item.path.startsWith('/api/read-aloud')), []);
+  assert.deepEqual(app.errors, []);
+ } finally { await app.close(); }
+});
+
 for (const response of ['rejected', 'empty']) test(`provider cards and key checkboxes stay visible when Use for routes are ${response}`, async () => {
  const app = await fixture({ routes: keyRoutes({ writable: false, failing: response }) });
  try {

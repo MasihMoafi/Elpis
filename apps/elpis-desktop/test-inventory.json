@@ -55,6 +55,7 @@
     "tests/workflow-sources.test.cts",
     "tests/canvas-delete-flow.test.mts",
     "tests/love-activity.test.mts",
+    "tests/ledger-flow.test.mts",
     "tests/agent-label.test.mts",
     "tests/personalization-drafts.test.cts",
     "tests/pre-install-cleanup.test.mts",

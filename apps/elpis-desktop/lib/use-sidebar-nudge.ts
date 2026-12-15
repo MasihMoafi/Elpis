@@ -50,7 +50,7 @@ export function useSidebarNudge(): SidebarNudge | null {
   const { loose } = current;
   if (current.sending || !sidebarFull(loose, current.told)) return null;
   return {
-    text: `Your sidebar is filling up: ${loose} chats outside a project. Shall Elpis tidy it?`,
+    text: `Your sidebar is filling up: ${loose} chats outside a project. Shall I tidy it?`,
     tidy: async () => {
       if (fill.sending) return;
       set({ sending: true });

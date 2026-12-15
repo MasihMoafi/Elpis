@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useMatildaMiniChat } from "@/components/matilda-mini-chat";
 import { useThemeCharacter } from "@/lib/theme-characters";
 import { api, signedIn } from "@/lib/api";
-import { MATILDA_CHANGED, MATILDA_CHAT_SHOWN } from "@/lib/matilda";
+import { MATILDA_CHANGED } from "@/lib/matilda";
 import { errorText } from "@/lib/error-text.mts";
 import type { Companion } from "./matilda-companion-shared";
 
@@ -26,12 +26,6 @@ export function useCompanionState() {
   useEffect(() => {
     if (!state?.pinned) setChatOpen(false);
   }, [state?.pinned]);
-  useEffect(() => {
-    window.dispatchEvent(new CustomEvent(MATILDA_CHAT_SHOWN, { detail: chatOpen }));
-    return () => {
-      if (chatOpen) window.dispatchEvent(new CustomEvent(MATILDA_CHAT_SHOWN, { detail: false }));
-    };
-  }, [chatOpen]);
   // Her chat is part of her, like a pet's (29 Oct: dragging her "broke" the chatbox, which trailed and jumped as a separate
   // popover). Escape closes it and gives her the focus back; a press anywhere else closes it.
   useEffect(() => {

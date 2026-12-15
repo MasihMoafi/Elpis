@@ -351,7 +351,13 @@ function internal_receive(this: DesktopClient, clientState: ClientState, raw: un
       this.emit("event", { type: "message", data: { method: message.method, params: { threadId: id, [key]: value } } });
       return;
     }
-    this.emit("event", { type: "message", data: { method: message.method, params: message.params } });
+    const deliver = () => {
+      if (id && turnId && clientState.inbox.hidden(id, turnId, message.params.item)) return;
+      this.emit("event", { type: "message", data: { method: message.method, params: message.params } });
+    };
+    const pending = id && turnId && clientState.inbox.pending.get(id);
+    if (pending) pending.push(deliver);
+    else deliver();
   }
   if (message.method === "turn/completed" && id && turnId) clientState.liveTurnModels.delete(`${id}:${turnId}`);
   const status = message.params?.status;

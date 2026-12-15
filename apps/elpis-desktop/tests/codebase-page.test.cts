@@ -427,3 +427,34 @@ test('Ledger separates grouping from prerequisites and suggests only independent
     await page.getByText(/Circular parent/).waitFor();
   } finally { await f.close(); }
 });
+
+test('Ledger prepares independent work on a separate Board and keeps blocked work out', async () => {
+  const task = (id: string, needs: string[] = []) => ({
+    id, title: id, area: 'Editor', note: '', status: 'Open', priority: 1, needs, scope: ['src/' + id],
+  });
+  const f = await fixture({ width: 1440, height: 900, routes: {
+    ...routes(PROJECTS.map(project => ({ ...project, hasLedger: true })), '/work/demo'),
+    '/api/codebase/ledger': () => ({ tasks: [task('Drafts'), task('Search'), task('History', ['Drafts'])] }),
+  } });
+  try {
+    const { page } = f;
+    await openCodebase(page);
+    await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
+    const flow = page.getByRole('region', { name: 'Project delivery' });
+    await flow.getByRole('button', { name: /History/ }).click();
+    assert.equal(await flow.getByRole('button', { name: /Prepare on Board/ }).count(), 0);
+    await flow.getByRole('button', { name: /Drafts/ }).click();
+    await flow.getByRole('button', { name: /Search/ }).waitFor();
+    await captureReview(page, 'ledger-delivery');
+    const saved = () => page.evaluate(() => localStorage.getItem('elpis-workflow-draft-v1'));
+    const before = await saved();
+    await flow.getByRole('button', { name: /Prepare on Board.*2/ }).click();
+    const board = page.getByRole('region', { name: 'Workflows', exact: true });
+    const back = board.getByRole('button', { name: 'Return to draft' });
+    await back.waitFor();
+    assert.equal(await saved(), before);
+    await back.click();
+    await board.getByRole('button', { name: 'Choose project' }).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

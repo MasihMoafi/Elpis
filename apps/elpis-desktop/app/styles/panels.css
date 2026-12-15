@@ -275,8 +275,7 @@
 .dark :is(.love-spot, .love-spot-tools, .love-chat, .matilda-mini-popup, .nav-list button[data-nav-page="loveSpot"]) { --primary-foreground:var(--background); }
 .nav-list button[data-nav-page="loveSpot"] svg { color:var(--love-red); }
 .thread-origin[data-origin="Love Spot"] { color:var(--foreground); }
-.love-unread { display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:18px; border-radius:50%; font-size:var(--text-xs); line-height:1; font-weight:600; margin-left:auto; background:var(--love-red); color:#fff; box-shadow:0 0 12px color-mix(in oklab, var(--love-red) 55%, transparent); }
-.dark .love-unread { color:var(--background); }
+.love-unread { flex:none; width:8px; height:8px; border-radius:50%; background:var(--love-red); }
 
 .workflow-history { position:relative; margin-left:auto; }
 .workflow-history-list { width:min(440px, calc(100vw - 36px)); max-height:60vh; overflow:auto; padding:14px; background:var(--card); color:var(--foreground); }
@@ -286,9 +285,6 @@
 .workflow-history-list strong { overflow-wrap:anywhere; }
 .workflow-history-list small, .workflow-history-list p { color:var(--muted-foreground); }
 .workflow-history-list .workflow-history-reason { margin:0; color:var(--foreground); font-size:var(--text-xs); overflow-wrap:anywhere; }
-
-.nav-list button[data-nav-page="loveSpot"]:has(.love-unread) { background:color-mix(in oklab, var(--love-red) 12%, transparent); box-shadow:inset 2px 0 var(--love-red); }
-.nav-list button[data-nav-page="loveSpot"]:has(.love-unread):hover:not([aria-current="page"]) { background:color-mix(in oklab, var(--love-red) 18%, transparent); }
 
 [data-drop-target="true"] { outline:1px solid var(--primary); outline-offset:-1px; background:var(--hover); }
 

@@ -18,7 +18,7 @@ import { herReplies, miniVoice, shownReply, speakReplies } from "@/components/ma
 import { SendIcon } from "@/components/elpis-icons";
 import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry } from "@/lib/api";
-import { acknowledgeNotices, MATILDA_CHANGED, readNoticeIds, savedPersona } from "@/lib/matilda";
+import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
 import { subscribeLoveSpotTalk } from "@/lib/love-spot-talk-events";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
 import { attachedFile } from "@/lib/prompt-history";
@@ -39,7 +39,7 @@ type Conversation = {
   entries: Entry[];
   busy: boolean;
   error?: string;
-  thread?: { modelProvider?: string | null } | null;
+  thread?: { id?: string; modelProvider?: string | null } | null;
 };
 function received(value: Conversation) {
   if (!Array.isArray(value.entries) || typeof value.busy !== "boolean") throw unreadable("Matilda conversation");
@@ -381,6 +381,17 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     ? before.filter((entry, index) => index >= before.length - chat.shownEarlier || restored.includes(entry))
     : restored;
   const entries = [...visible, ...current];
+  const threadId = chat.conversation.thread?.id;
+  const visibleTurns = JSON.stringify(entries.filter(entry =>
+    entry.item.type === "agentMessage" && !notice(entry) && (!entry.item.phase || entry.item.phase === "final_answer"),
+  ).map(entry => entry.turnId));
+  useEffect(() => {
+    if (!threadId || chat.conversation.busy) return;
+    const turns: string[] = JSON.parse(visibleTurns);
+    const detail = turns.map(turnId => ({ threadId, turnId }));
+    window.dispatchEvent(new CustomEvent(MATILDA_CHAT_SHOWN, { detail }));
+    return () => { window.dispatchEvent(new CustomEvent(MATILDA_CHAT_SHOWN, { detail: [] })); };
+  }, [threadId, visibleTurns, chat.conversation.busy]);
   const moreEarlier = chat.history && before.length > visible.length;
   // The newest message is in view whenever one arrives, grows or the earlier ones open (29 Oct: they opened at the oldest,
   // her answers below the fold); asking again while she replies changes nothing, so it never moves what he scrolled to.

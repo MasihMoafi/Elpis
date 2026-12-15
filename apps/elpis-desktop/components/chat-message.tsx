@@ -1,4 +1,5 @@
 "use client";
+import { Button } from "@/components/ui/button";
 import { OptionSelect } from "@/components/ui/option-select";
 
 import { routerMessageText } from "@/lib/router-message-text";
@@ -257,7 +258,7 @@ export function ChatMessage({
             {
               id: "read-aloud",
               label: speaking ? (speech.canPause ? (speech.paused ? "Resume" : "Pause") : "Stop") : "Read aloud",
-              title: speaking ? (speech.canPause ? (speech.paused ? "Resume reading aloud" : "Pause reading aloud") : "Stop reading aloud") : "Read aloud · selected voice",
+              title: speaking ? (speech.canPause ? (speech.paused ? "Resume reading aloud" : "Pause reading aloud") : "Stop reading aloud") : speech.needsSetup ? "Read aloud · choose a voice" : "Read aloud · selected voice",
               icon: speaking ? (speech.canPause ? (speech.paused ? <Play size={14} /> : <Pause size={14} />) : <StopIcon size={14} />) : <Volume2 size={14} />,
               run: () => {
                 const selected = selectedSpeech.current;
@@ -361,6 +362,11 @@ export function ChatMessage({
         {speech?.error?.id === speechId && (
           <p role="alert" className="text-sm text-destructive">
             {speech.error.message}
+            {speech.error.setup && (
+              <Button variant="link" size="sm" onClick={speech.error.setup}>
+                {speech.needsSetup ? "Choose a voice" : "Check voice settings"}
+              </Button>
+            )}
           </p>
         )}
         {actions.length > 0 && (

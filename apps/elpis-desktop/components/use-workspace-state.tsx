@@ -13,7 +13,7 @@ import { useRewindState } from "@/lib/use-rewind-state";
 import { useRemoveThreads } from "@/lib/use-remove-threads";
 import { createBrowserAttachment } from "@/lib/browser-attachments";
 import { useComposerPanels } from "@/lib/use-composer-panels";
-import { useLoveWorkspace, useReadLoveNotifications } from "@/lib/use-love-workspace";
+import { useLoveWorkspace } from "@/lib/use-love-workspace";
 import { useWorkspacePanels } from "@/lib/use-workspace-panels";
 import { useComposerAttachments } from "@/lib/use-composer-attachments";
 import { useComposerState } from "@/lib/use-composer-state";
@@ -100,7 +100,7 @@ export function useWorkspaceState() {
     setResumeOpen,
   } = dialogs;
   const { error, setError, setDeletedNotice, noteKept } = notices;
-  const { attention, attentionRef, attentionOp, planTurns, markRead, autoRead } = attentionState;
+  const { attention, attentionOp, planTurns, markRead, autoRead } = attentionState;
   const { marked, setMarked, threadList, rowLinks, clickRow } = selection;
   const { foldsRef, changeFolds, setCollapsedProjects } = foldsState;
   const rewindState = useRewindState(),
@@ -163,29 +163,14 @@ export function useWorkspaceState() {
     send: () => forward.send(),
   });
   useComposerHeight(composerRef, [text, selected?.id, view]);
-  const { loveActivity, loveRef, isLoveChatId, selectedLoveChat, loveSpotAudioReason } = useLoveWorkspace(
+  const { loveActivity, selectedLoveChat, loveSpotAudioReason } = useLoveWorkspace(
     view,
     ready,
     selected,
-    () => threadsRef.current,
+    attention.pending,
+    autoRead,
   );
   const { finishReplay, workflowSandbox, workflowFolder } = useWorkflowWorkspace(view, projectState, runtime, setError);
-  useReadLoveNotifications(loveActivity.chatShown, attention.unread, autoRead, isLoveChatId);
-  useEffect(() => {
-    const readVisible = () => {
-      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
-      for (const id of attentionRef.current.unread) {
-        if ((view === "loveSpot" || loveActivity.chatShown) && isLoveChatId(id)) autoRead(id);
-      }
-    };
-    window.addEventListener("focus", readVisible);
-    document.addEventListener("visibilitychange", readVisible);
-    readVisible();
-    return () => {
-      window.removeEventListener("focus", readVisible);
-      document.removeEventListener("visibilitychange", readVisible);
-    };
-  }, [view, loveActivity.chatShown, autoRead, attention.unread]);
   const capabilities = useDesktopCapabilities();
   const workspacePanels = useWorkspacePanels({
     selected,
@@ -228,7 +213,7 @@ export function useWorkspaceState() {
   const history = useTranscriptHistory(selected, loading, entries, setEntries, stickToBottom);
   const { itemCursor, prefetchThread } = history;
   const conversations = useConversationList(threads, setThreads, selectedRef, setSelected, setError);
-  const { threadsRef, hidden } = conversations;
+  const { hidden } = conversations;
   const children = useChildConversations({ conversations, selectedRef, setThreads, setError, setAgentsPanelState });
   const { loadingChildren, checkedChildren, childCursors, expanded, setExpanded, loadChildren } = children;
   const search = useSidebarSearch(ready, hidden),
@@ -398,8 +383,6 @@ export function useWorkspaceState() {
     attaching,
     attachFromBrowser,
     loveActivity,
-    loveRef,
-    isLoveChatId,
     selectedLoveChat,
     loveSpotAudioReason,
     finishReplay,

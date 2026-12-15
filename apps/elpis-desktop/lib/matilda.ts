@@ -29,7 +29,7 @@ export function watchNoticeReads(update: () => void) {
     window.removeEventListener(NOTICES_READ, update);
   };
 }
-/** Sent with `detail: true` while her small chat is open on screen and `false` when it closes: her answers there are read. */
+/** The small chat reports the exact answers on screen, and an empty list when it closes. */
 export const MATILDA_CHAT_SHOWN = "elpis:matilda-chat-shown";
 
 /** Matilda: the default agent of Love Spot. She answers on the board, beside her face (bridge/love-spot-store.cts), to whatever the person writes or draws there

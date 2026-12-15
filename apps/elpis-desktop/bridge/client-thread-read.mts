@@ -205,7 +205,18 @@ async function historyPage(
     return { data: [], nextCursor: null, earliestHistoryMissing: true };
   });
   const data = thread.desktopAccess.mode === "unavailable" ? items.data : clientState.chatHistory.merge(thread.id, items);
-  return { ...items, data };
+  const inbox = clientState.inbox;
+  const last = items.data.at(-1);
+  // A descending page may end halfway through an old reply, before its
+  // routing message. Inspect that turn's beginning before returning the tail.
+  if (last && items.nextCursor && !inbox.ids(thread.id).has(last.turnId) && inbox.legacy.get(thread.id)?.size &&
+      !items.data.some(row => row.turnId === last.turnId && row.item.type === "userMessage")) {
+    const first = await internal_itemsPage.call(client, clientState, {
+      threadId: thread.id, turnId: last.turnId, sortDirection: "asc", limit: 1,
+    });
+    inbox.visible(thread.id, first.data);
+  }
+  return { ...items, data: inbox.visible(thread.id, data) };
 }
 
 export async function impl_readPrompts(this: DesktopClient, clientState: ClientState, id?: unknown) {

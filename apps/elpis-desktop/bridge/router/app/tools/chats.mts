@@ -2,6 +2,7 @@
  * Main Session tools over his chats, so he can talk to the router instead of watching tabs: see what is running and
  * what waits for him, read a chat, write in one, start, stop, rename, archive and restore. No tool deletes a chat.
  */
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Chat, ChatPicture, Chats } from "../../chats.mts";
@@ -53,11 +54,26 @@ function allowed(host: ChatToolsHost): void {
   if (refusal) throw new Error(refusal);
 }
 
-/** The chat to act on, refused when it is one of the router's own. */
-async function target(host: ChatToolsHost, id: string): Promise<Chat> {
+/** Bind a rename to the inspected chat, even when titles repeat or the desktop has no update time. */
+function renameCheck({ chat, messages }: Awaited<ReturnType<Chats["read"]>>): string {
+  const snapshot = [chat.id, chat.title, chat.folder, chat.parentId, chat.archived, chat.updated, messages.at(-1)];
+  return createHash("sha256").update(JSON.stringify(snapshot)).digest("hex").slice(0, 24);
+}
+
+async function readChat(host: ChatToolsHost, id: string, last: number) {
   allowed(host);
-  const { chat } = await host.chats.read(id, 1);
+  const read = await host.chats.read(id, last);
+  if (read.chat.id !== id) throw new Error("The returned chat does not match the requested id");
+  return read;
+}
+
+/** The chat to act on, refused when it is one of the router's own. */
+async function target(host: ChatToolsHost, id: string, rename?: { check: string | undefined }): Promise<Chat> {
+  const read = await readChat(host, id, 1);
+  const { chat } = read;
   if (host.own(chat)) throw new Error("This is the router's own chat; it does not act on itself");
+  if (rename && rename.check !== renameCheck(read))
+    throw new Error("Read the current chat with chats_read, verify its messages and use its matching rename_check.");
   return chat;
 }
 
@@ -133,9 +149,12 @@ function readTool(host: ChatToolsHost): Tool {
       "say what a chat concluded or what it is waiting for.",
     schema: z.object({ chat: ChatId, last: z.number().int().min(1).max(30).default(6) }).strict(),
     execute: async ({ chat, last }) => {
-      allowed(host);
-      const read = await host.chats.read(chat, last);
-      return { chat: read.chat, messages: read.messages.map(message => ({ ...message, text: clip(message.text) })) };
+      const read = await readChat(host, chat, last);
+      return {
+        chat: read.chat,
+        rename_check: renameCheck(read),
+        messages: read.messages.map(message => ({ ...message, text: clip(message.text) })),
+      };
     },
   });
 }
@@ -221,17 +240,24 @@ function changeTool(host: ChatToolsHost): Tool {
           .optional()
           .describe(`Several chats at once, for archive and restore only, ${BATCH} at most.`),
         action: z.enum(["stop", "rename", "archive", "restore", "file", "nest"]),
+        rename_check: z.string().optional().describe("Required for rename. Copy from chats_read after verifying the chat's messages."),
         parent: ChatId.optional().describe("The directing chat, for nest."),
         name: z.string().trim().min(1).max(120).optional().describe("The new title, for rename."),
       })
       .strict(),
-    execute: async ({ chat, chats, action, name, parent }) => {
+    execute: async ({ chat, chats, action, name, parent, rename_check }) => {
       if (chats) {
         if (chat) throw new Error("Give chat or chats, not both");
         if (action !== "archive" && action !== "restore") throw new Error(`${action} takes one chat at a time`);
         return many(host, chats, action);
       }
       if (!chat) throw new Error("Give chat, the chat's id");
+      if (action === "rename") {
+        if (!name) throw new Error("rename needs name, the new title");
+        const found = await target(host, chat, { check: rename_check });
+        await host.chats.rename(found.id, name);
+        return { renamed: true, from: found.title, to: name };
+      }
       const found = await target(host, chat);
       if (action === "file") {
         if (!host.chats.file) throw Error("Project filing is unavailable in this workspace.");
@@ -242,11 +268,6 @@ function changeTool(host: ChatToolsHost): Tool {
         const owner = await target(host, parent);
         await host.chats.nest(found, owner);
         return { chat: found.title, parent: owner.title };
-      }
-      if (action === "rename") {
-        if (!name) throw new Error("rename needs name, the new title");
-        await host.chats.rename(found.id, name);
-        return { renamed: true, from: found.title, to: name };
       }
       if (action === "stop") await host.chats.stop(found.id);
       else if (action === "archive") await host.chats.archive(found.id);

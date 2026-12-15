@@ -1,3 +1,4 @@
+import { InboxTurns } from "./session-mail.mts";
 import type { ArchiveHistory } from "./client-archive-history.mts";
 import type { CustomizePage } from "./customize-page.mts";
 import type { MessageVersions } from "./message-versions.mts";
@@ -83,7 +84,9 @@ export type ClientStateOptions = {
 // Per-client state shared by the bridge's feature modules.
 export interface ClientState extends ClientStateOptions {}
 export class ClientState {
+  readonly inbox: InboxTurns;
   constructor(options: ClientStateOptions) {
+    this.inbox = new InboxTurns(options.profileHome);
     this.profileHome = options.profileHome;
     this.chatHistory = options.chatHistory;
     this.socket = options.socket;

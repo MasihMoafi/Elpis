@@ -440,7 +440,7 @@ test('pinned Matilda says when the sidebar is full, and Tidy asks Elpis', async 
     await page.getByRole('region', { name: 'Pinned Matilda', exact: true }).waitFor();
     const note = page.getByRole('status', { name: 'Matilda says', exact: true });
     await note.waitFor();
-    assert.match(await note.innerText(), /Your sidebar is filling up: 11 chats outside a project\. Shall Elpis tidy it\?/, 'the chat at work is not counted');
+    assert.match(await note.innerText(), /Your sidebar is filling up: 11 chats outside a project\. Shall I tidy it\?/, 'the chat at work is not counted');
     await note.getByRole('button', { name: 'Tidy', exact: true }).click();
     await note.getByRole('alert').filter({ hasText: 'Router temporarily unavailable' }).waitFor();
     await note.getByRole('button', { name: 'Tidy', exact: true }).click();

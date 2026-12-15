@@ -169,7 +169,7 @@ async function replyMoved(
   agentColor: (color: string, id?: string) => boolean,
   page?: Page,
   shapes: ReturnType<typeof splitPainting>["shapes"] = [],
-  { preview = false, characterPortrait }: { preview?: boolean; characterPortrait?: string } = {},
+  { preview = false, characterPortrait, boardAnswerThread }: { preview?: boolean; characterPortrait?: string; boardAnswerThread?: string } = {},
 ) {
   const { locked, read, samePage, persist } = context;
   if (typeof text === "string") text = text.replaceAll("💙", "❤️");
@@ -295,7 +295,11 @@ async function replyMoved(
           autoResize: false,
           lineHeight: 1.25,
         };
-    face.customData = { streaming: preview, expression: portrait.expression };
+    face.customData = {
+      streaming: preview,
+      expression: portrait.expression,
+      ...(boardAnswerThread ? { boardAnswerThread } : {}),
+    };
     const updated = [
       face,
       ...(element ? [element] : []),

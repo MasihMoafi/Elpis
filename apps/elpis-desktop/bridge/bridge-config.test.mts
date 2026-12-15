@@ -1,4 +1,8 @@
 import test from "node:test";
+import path from "node:path";
+import os from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { sessionMail, inboxRoute } from "./session-mail.mts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -510,4 +514,85 @@ test("a chat that runs the canvas's agents turns the multi-agent runtime on for 
   } finally {
     client.close();
   }
+});
+
+test("INBOXPRIVATE keeps automatic traffic out of live events, history and prompt search across restart", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "inbox-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const from = randomUUID();
+  const data: { turnId: string; item: object }[] = [];
+  const options = { clientOptions: { home }, promptPages: { start: { data, nextCursor: null } } };
+  const { client, socket } = fixture(options);
+  t.after(() => client.close());
+  await client.initialize();
+  await client.resume(ROOT, {});
+  const events: unknown[] = [];
+  client.on("event", event => events.push(event));
+  const emit = (method: string, params: object) =>
+    socket.emit("message", JSON.stringify({ method, params: { threadId: ROOT, ...params } }));
+  const send = socket.send;
+  const reply = { type: "agentMessage", id: "ack", text: "private acknowledgement" };
+  socket.send = raw => {
+    const { method, params } = JSON.parse(raw);
+    if (method === "turn/start") {
+      const item = { type: "userMessage", id: "route", content: params.input };
+      data.push({ turnId: "new-turn", item: reply }, { turnId: "new-turn", item },
+        { turnId: "typed", item: { ...item, id: "typed-copy" } });
+      emit("item/started", { turnId: "new-turn", item });
+      emit("item/agentMessage/delta", { turnId: "new-turn", itemId: "ack", delta: "private fragment" });
+    }
+    send(raw);
+  };
+  const receipt = await sessionMail(client, home)(from, "session_message", {
+    to: ROOT, delivery: "request_reply", text: "note",
+  });
+  assert.equal("startedTurn" in receipt && receipt.startedTurn, true);
+  emit("item/completed", { turnId: "new-turn", item: reply });
+  emit("turn/completed", { turn: { id: "new-turn", items: [reply], status: "completed" } });
+  assert.doesNotMatch(JSON.stringify(events), /Agent inbox|private acknowledgement|private fragment/);
+  const steer = { type: "userMessage", id: "human-steer", content: [{ type: "text", text: "My correction" }] };
+  data.unshift({ turnId: "new-turn", item: steer });
+  emit("item/completed", { turnId: "new-turn", item: steer });
+  assert.match(JSON.stringify(events), /My correction/);
+  emit("item/completed", { turnId: "typed", item: data[3]!.item });
+  assert.match(JSON.stringify(events), /typed-copy/);
+  client.close();
+  const reopened = fixture(options).client;
+  t.after(() => reopened.close());
+  await reopened.initialize();
+  assert.deepEqual((await reopened.readThread(ROOT)).data.map(row => row.item.id), ["human-steer", "typed-copy"]);
+  assert.deepEqual((await reopened.readPrompts(ROOT)).data.map(row => row.itemId), ["typed-copy", "human-steer"]);
+});
+
+test("INBOXPRIVATE verifies older mail across a page boundary and preserves lookalikes", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "inbox-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const from = randomUUID(), note = randomUUID();
+  const db = new DatabaseSync(path.join(home, "session-mail.sqlite"));
+  try {
+    db.exec("CREATE TABLE mail(id TEXT PRIMARY KEY, sender TEXT, recipient TEXT, sent INTEGER, message TEXT, opened INTEGER)");
+    db.prepare("INSERT INTO mail VALUES(?,?,?,1,'note',NULL)").run(note, from, ROOT);
+  } finally { db.close(); }
+  const prompt = (turnId: string, text: string) => ({
+    turnId, item: { id: turnId, type: "userMessage", content: [{ type: "text", text }] },
+  });
+  const notice = inboxRoute(from, note);
+  const old = prompt("old", notice);
+  const { client } = fixture({
+    clientOptions: { home },
+    replacementPages: { start: { data: [old], nextCursor: null } },
+    promptPages: {
+      start: { data: [
+        prompt("quoted", notice + " What does this mean?"),
+        prompt("unknown", inboxRoute(from, randomUUID())),
+        { turnId: "old", item: { id: "ack", type: "agentMessage", text: "private" } },
+      ], nextCursor: "earlier" },
+      earlier: { data: [old, prompt("human", "Continue")], nextCursor: null },
+    },
+  });
+  t.after(() => client.close());
+  await client.initialize();
+  const first = await client.readThread(ROOT);
+  assert.deepEqual(first.data.map(row => row.turnId), ["quoted", "unknown"]);
+  assert.deepEqual((await client.readThread(ROOT, { cursor: first.nextCursor })).data.map(row => row.turnId), ["human"]);
 });

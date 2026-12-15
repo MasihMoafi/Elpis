@@ -47,6 +47,7 @@ export function useCanvasState({
   onUseFolder,
   onSchedule,
   scheduled,
+  draft,
 }: Props) {
   // Closures here call things later layers declare; each layer fills in its own during render.
   const forward = {} as CanvasForward;
@@ -61,7 +62,7 @@ export function useCanvasState({
       ? { name: "Workflow", workflowId: recordedRun.id, nodes: [], edges: [] }
       : scheduled
         ? scheduled.board
-        : initialGraph(),
+        : draft?.initial ?? initialGraph(),
   );
   const [iso, setIso] = useState(false);
   const connection = useRef({ ready, cwd, generation: 0 });
@@ -247,16 +248,20 @@ export function useCanvasState({
   const allowed = settings?.agents ?? { graph: 256, atOnce: 6, source: "Elpis default" };
   useEffect(() => {
     if (recordedRun || scheduled) return;
+    if (draft) {
+      draft.save(graph);
+      return;
+    }
     const timer = setTimeout(() => {
       if (!saveGraph(graph)) setNotice("Could not keep the graph on this device.");
     }, 300);
     return () => clearTimeout(timer);
-  }, [graph, recordedRun]);
+  }, [graph, recordedRun, scheduled, draft]);
   // A change made just before the window closes or reloads is kept too: the page saves the latest board on its way out.
   const latest = useRef(graph);
   latest.current = graph;
   useEffect(() => {
-    if (recordedRun || scheduled) return;
+    if (recordedRun || scheduled || draft) return;
     const flush = () => saveGraph(latest.current);
     window.__elpisFlushWorkflow = flush;
     window.addEventListener("pagehide", flush);
@@ -267,7 +272,7 @@ export function useCanvasState({
       window.removeEventListener("pagehide", flush);
       window.removeEventListener("beforeunload", flush);
     };
-  }, [recordedRun]);
+  }, [recordedRun, scheduled, draft]);
   const { catalog, canonicalProvider, subscriptions, providers, providerDefault, choices } = useCanvasModels({
     models,
     settings,

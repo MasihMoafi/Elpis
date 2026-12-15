@@ -200,6 +200,15 @@ export async function internal_learnSpawn(
 export function internal_decorate<T>(this: DesktopClient, clientState: ClientState, raw: T) {
   let thread = raw as T & DecoratedInput;
   if (!thread || typeof thread.id !== "string") throw new BridgeError("Elpis returned an invalid thread", 502);
+  if (thread.turns?.length) {
+    const { inbox } = clientState;
+    const turns = thread.turns.flatMap(turn => {
+      const entries = turn.items.map(item => ({ turnId: turn.id, item }));
+      const items = inbox.visible(thread.id, entries).map(row => row.item);
+      return inbox.ids(thread.id).has(turn.id) ? (items.length ? [{ ...turn, items }] : []) : [turn];
+    });
+    thread = { ...thread, turns };
+  }
   if (legacyInterview(thread as Parameters<typeof legacyInterview>[0])) clientState.interviewThreads.add(thread.id);
   if (clientState.interviewThreads.has(thread.id))
     thread = {

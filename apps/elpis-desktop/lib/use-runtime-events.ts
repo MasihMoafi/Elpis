@@ -24,7 +24,6 @@ import { HEART_REACTION, nativeHeartReaction } from "@/lib/heart-reactions";
 import { CONTEXT_CHANGED, liveEventItemKey, mergeLiveItem, RETRYING, retryRecovered, runtimeErrorNotice } from "@/lib/live-events";
 import { notifyApproval, notifyRuntimeEvent } from "@/lib/notifications";
 import { reloadSettings } from "@/lib/settings-store";
-import type { useLoveActivity } from "@/lib/use-love-activity";
 import type { useConversationList } from "@/lib/use-conversation-list";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useTranscriptHistory } from "@/lib/use-transcript-history";
@@ -53,8 +52,6 @@ type RuntimeEvents = {
   viewRef: Ref<View>;
   planTurns: Ref<Map<string, string>>;
   attentionOp: (op: Op) => void;
-  loveRef: Ref<ReturnType<typeof useLoveActivity>>;
-  isLoveChatId: (id: string) => boolean;
   setRewindActions: Setter<Record<string, "undo" | "redo" | undefined>>;
   setThreadModes: Setter<Record<string, PermissionMode>>;
   rewindSwitch: Ref<string | null>;
@@ -83,8 +80,6 @@ export function useRuntimeEvents({
   viewRef,
   planTurns,
   attentionOp,
-  loveRef,
-  isLoveChatId,
   setRewindActions,
   setThreadModes,
   rewindSwitch,
@@ -316,13 +311,11 @@ export function useRuntimeEvents({
             !params.turn.error &&
             !isAgentRun(threadsRef.current.find(thread => thread.id === threadId) ?? {})
           ) {
-            // A reply is read when it is on screen: in its open chat, or on the open Love Spot board for a Love Spot chat.
-            const shown = (viewRef.current === "loveSpot" || loveRef.current.chatShown) && isLoveChatId(threadId);
-            const visible = document.visibilityState === "visible" && document.hasFocus();
+            // Each surface acknowledges only the completed turns it actually displays.
             const planReady =
               planTurns.current.get(threadId) === params.turn.id ||
               params.turn.items?.some((item: Item) => item.type === "plan");
-            attentionOp({ kind: "complete", id: threadId, turn: params.turn.id, read: visible && shown, plan: !!planReady });
+            attentionOp({ kind: "complete", id: threadId, turn: params.turn.id, read: false, plan: !!planReady });
           }
           if (method === "turn/plan/updated" && Array.isArray(params.plan))
             setPlans(prev => ({

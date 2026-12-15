@@ -28,7 +28,8 @@ export type Speech = {
   background?: boolean;
   paused: boolean;
   canPause: boolean;
-  error: { id: string; message: string } | null;
+  error: { id: string; message: string; setup?: () => void } | null;
+  needsSetup?: boolean;
   play: (id: string, text: string, literal?: boolean) => Promise<void>;
   stream: (id: string) => void;
   live: (id: string) => LiveSpeech | null;
@@ -152,7 +153,7 @@ export function replayBuffer() {
 }
 
 /** The chosen read-aloud source; refresh after Settings changes it. */
-type ReaderStatus = { available: boolean; reason?: string; revision?: string; streaming?: boolean; nativeTempo?: boolean; preferredSpeed?: number };
+type ReaderStatus = { available: boolean; source?: string | null; reason?: string; revision?: string; streaming?: boolean; nativeTempo?: boolean; preferredSpeed?: number };
 export function useReadAloudSource() {
   const [source, setSource] = useState<ReaderStatus>({ available: false });
   useEffect(() => {

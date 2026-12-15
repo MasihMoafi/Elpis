@@ -351,7 +351,12 @@ export function useKeyUses({
               ...change,
             });
           return (
-            <div key={feature} className="key-use" data-feature={feature}>
+            <div
+              key={feature}
+              className="key-use"
+              data-feature={feature}
+              {...(feature === "speech" && openrouter(provider) ? { tabIndex: -1, "data-voice-setup": provider.auth.keySet ? "ready" : "missing-key" } : {})}
+            >
               <label className="key-use-label">
                 <Checkbox
                   aria-label={`Use ${provider.name} for ${label}`}

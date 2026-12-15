@@ -192,7 +192,8 @@ test('what he writes reaches her with the board and its picture and the main mod
 });
 
 test('a reply reaches the board after navigating away', async () => {
-  const f = await loveSpotFixture({ replyDelay: 700 });
+  let client: import('./love-spot-test-types.mts').LoveSpotClient | undefined;
+  const f = await loveSpotFixture({ replyDelay: 700, configureClient: value => { client = value; } });
   try {
     await f.open(f.page);
     await Promise.all([
@@ -201,9 +202,22 @@ test('a reply reaches the board after navigating away', async () => {
     ]);
     await f.page.getByRole('button', { name: 'Workflows', exact: true }).click();
     await f.waitFor(s => s.elements.some(e => e.text === 'I am here with you.'), 'navigation lost the reply');
-    await f.page.locator('.nav-list .love-unread').waitFor();
+    const dot = f.page.locator('.nav-list .love-unread[aria-label="Unread board reply"]');
+    await dot.waitFor();
+    assert.equal(await dot.innerText(), '');
+    assert.ok((await dot.boundingBox())!.width <= 9);
     assert.match(attachmentText(turn(f, 0), 'text'), /Still here when you return/);
     await f.open(f.page); assert.equal(f.chats.length, 1);
+    await dot.waitFor({ state: 'detached' });
+    assert.ok(client);
+    const threadId = 'love-chat';
+    const item = { type: 'agentMessage', id: 'chat-answer', text: 'An ordinary chat reply' };
+    const chatTurn = { id: 'chat-only', status: 'completed', items: [item] };
+    client.emit('event', { type: 'message', data: { method: 'turn/completed', params: { threadId, turn: chatTurn } } });
+    await f.waitFor(s => s.elements.some(e => e.text === item.text), 'ordinary reply was not mirrored');
+    await f.page.locator('aside [data-thread-id="love-chat"] .thread-dot[data-state="unread"]').waitFor();
+    await f.page.getByRole('button', { name: 'Workflows', exact: true }).click();
+    assert.equal(await dot.count(), 0, 'an ordinary reply stays on its chat even if copied to the board');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

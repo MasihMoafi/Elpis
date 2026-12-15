@@ -3,7 +3,7 @@
 import { plural, State, Card, ConfiguredList } from "./providers-cards";
 import "@/components/settings/settings.css";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Input } from "@/components/ui/input";
@@ -34,11 +34,13 @@ export function ProvidersSettings({
   onChanged,
   active = true,
   standalone = false,
+  speechNavigation,
 }: {
   refreshKey: number;
   onChanged?: () => Promise<void> | void;
   active?: boolean;
   standalone?: boolean;
+  speechNavigation?: number;
 }) {
   const { data, error: accountsError, load: loadAccounts } = useProviderUsage(refreshKey);
   const [config, setConfig] = useState<ProviderConfigs | null>(null);
@@ -154,6 +156,20 @@ export function ProvidersSettings({
     providerGeneration,
     active,
   });
+  const providers = useRef<HTMLDivElement>(null);
+  const lastSpeechNavigation = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!active || !config || !data || speechNavigation === undefined || lastSpeechNavigation.current === speechNavigation) return;
+    const row = providers.current?.querySelector<HTMLElement>('[data-voice-setup="ready"]')
+      ?? providers.current?.querySelector<HTMLElement>("[data-voice-setup]");
+    const connections = providers.current?.querySelector<HTMLDetailsElement>(".provider-advanced");
+    if (!row && connections) connections.open = true;
+    const target = row ?? connections?.querySelector("summary");
+    if (!target) return;
+    lastSpeechNavigation.current = speechNavigation;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "center" });
+  }, [active, config, data, speechNavigation]);
   const custom =
     config && data
       ? config.providers.filter(
@@ -175,7 +191,7 @@ export function ProvidersSettings({
       <State tone="off">Not connected</State>
     );
   return (
-    <div aria-label="Providers">
+    <div ref={providers} aria-label="Providers">
       <SettingsHeader
         title="Models & accounts"
         description="Account connections and keys are on this device. Default models apply to new chats under Configuration."
@@ -350,7 +366,11 @@ export function ProvidersSettings({
         )}
         <Disclosure className="provider-advanced settings-card">
           <DisclosureSummary>Advanced API connections</DisclosureSummary>
-          <p className="provider-note">Connect OpenRouter, a local server or another compatible service.</p>
+          <p className="provider-note">
+            {speechNavigation !== undefined && !data?.openrouter.length
+              ? "Connect OpenRouter to choose a Read aloud model. Speech is paid per use."
+              : "Connect OpenRouter, a local server or another compatible service."}
+          </p>
           <Button
             variant="outline"
             disabled={!config?.write?.available || saving}

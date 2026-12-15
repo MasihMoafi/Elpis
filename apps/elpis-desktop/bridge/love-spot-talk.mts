@@ -63,6 +63,7 @@ export function createLoveSpotTalk({
   let work = Promise.resolve(),
     loading: Promise<void> | null | undefined,
     sendingPage: Page | undefined,
+    sendingBoardQuestion = false,
     sendingPortrait: string | undefined;
   let matilda: {
     replies: boolean;
@@ -76,7 +77,7 @@ export function createLoveSpotTalk({
   const finished = new Set<string>();
   const listeners = new Set<(value: ReturnType<typeof snapshot> & { heartReaction?: HeartReaction }) => void>(),
     parts = new Map<string, Map<string, Item>>(),
-    turnPages = new Map<string, Page | undefined>(),
+    turnPages = new Map<string, { page: Page; boardQuestion: boolean }>(),
     fastAsked = new Set<string>(),
     seen = new Map<string, string>();
   /** The panel shows her note, not the block she paints with. */
@@ -128,7 +129,7 @@ export function createLoveSpotTalk({
     finished,
     page: () => sendingPage,
     preview: (turnId, note, page) => {
-      queueReply([turnId, note, agentColor, page ?? turnPages.get(turnId), [], { preview: true, ...portraitOptions() }]);
+      queueReply([turnId, note, agentColor, page ?? turnPages.get(turnId)?.page, [], { preview: true, ...portraitOptions() }]);
     },
   });
   function upsert(turnId: string, item: Item) {
@@ -259,11 +260,13 @@ export function createLoveSpotTalk({
       parts.delete(turn.id);
       error = turn.error?.message || (turn.status === "failed" ? "Love Spot could not get a reply. Try again." : "");
       const { note, shapes } = splitPainting(final);
-      if (turn.status === "completed" && !turn.error && (note || shapes.length)) {
-        const page = turnPages.get(turn.id) ?? sendingPage;
-        queueReply([turn.id, note, agentColor, page, shapes, portraitOptions()], "The reply could not be added to the board.");
+      const origin = turnPages.get(turn.id);
+      const page = origin?.page ?? sendingPage;
+      if (completed && (note || shapes.length)) {
+        const boardQuestion = origin?.boardQuestion ?? sendingBoardQuestion;
+        const options = { ...portraitOptions(), ...(boardQuestion && threadId ? { boardAnswerThread: threadId } : {}) };
+        queueReply([turn.id, note, agentColor, page, shapes, options], "The reply could not be added to the board.");
       } else if (!completed && partial) {
-        const page = turnPages.get(turn.id) ?? sendingPage;
         queueReply([turn.id, partial, agentColor, page, [], portraitOptions()]);
       }
       turnPages.delete(turn.id);
@@ -532,6 +535,8 @@ export function createLoveSpotTalk({
             .catch(cause => console.warn(`Love Spot stays at normal speed: ${cause.message}`));
         }
         sendingPage = board.scene.page;
+        // The editor sends a revision or, on leave, its page session. A mirrored chat has neither.
+        sendingBoardQuestion = !pinned && (body.revision !== undefined || pageSession !== undefined || drawingOnly !== undefined);
         sendingPortrait = body.portrait;
         writer.begin(null);
         const result = (await client.send(threadId, {
@@ -543,7 +548,7 @@ export function createLoveSpotTalk({
         })) as { turn: { id: string } };
         if (picture) seen.set(threadId!, drawn);
         writer.now()!.id ??= result.turn.id;
-        turnPages.set(result.turn.id, sendingPage);
+        if (!finished.has(result.turn.id)) turnPages.set(result.turn.id, { page: sendingPage, boardQuestion: sendingBoardQuestion });
         // Some local providers finish before send returns; do not revive their completed turn.
         if (finishedTurnId !== result.turn.id) activeTurnId = result.turn.id;
         if (!entries.some(e => e.turnId === result.turn.id && e.item.type === "userMessage"))
@@ -564,6 +569,7 @@ export function createLoveSpotTalk({
         sending = null;
         submitted.resolve();
         sendingPage = undefined;
+        sendingBoardQuestion = false;
         publish();
       }
     },
