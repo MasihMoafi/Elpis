@@ -96,8 +96,14 @@ export function implementationBatch(flow: LedgerFlow, selected: LedgerFlowTask):
   return independentBatch(flow, selected, ["ready"]);
 }
 
-function scopedLeaf(task: LedgerFlowTask, parents: Set<string | undefined>): boolean {
-  return !parents.has(task.id) && task.scope.length > 0 && task.scope.every(path =>
+export function overlapsScope(scopes: readonly string[], reserved: readonly string[]): boolean {
+  return scopes.some(path => reserved.some(other =>
+    path === other || path.startsWith(other + "/") || other.startsWith(path + "/")));
+}
+
+export function scopedLeaf(task: LedgerFlowTask, parents: Set<string | undefined>): boolean {
+  return !parents.has(task.id) && task.scope.length > 0 && task.scope.length < 256 && task.scope.every(path =>
+    path.trim() === path && !/^(?:agents|\.git)(?:\/|$)|^[A-Za-z]:|\p{Cc}/u.test(path) &&
     !path.includes("\\") && path.split("/").every(part => part && part !== "." && part !== ".."));
 }
 
@@ -114,9 +120,7 @@ function independentBatch(flow: LedgerFlow, selected: LedgerFlowTask, eligible: 
 
   function admit(task: LedgerFlowTask): boolean {
     if (!eligible.includes(task.group) || !scopedLeaf(task, parents)) return false;
-    for (const path of task.scope) {
-      if (paths.some(other => path === other || path.startsWith(other + "/") || other.startsWith(path + "/"))) return false;
-    }
+    if (overlapsScope(task.scope, paths)) return false;
     const chain = new Set([task.id]);
     for (const id of chain) {
       if (used.has(id)) return false;

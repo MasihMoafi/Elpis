@@ -7,7 +7,8 @@ import { OptionSelect } from "@/components/ui/option-select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { MAX_AGENTS, agentCount } from "@/lib/canvas";
-import { firstImplementation, implementationBatch, ledgerFlow, type LedgerFlow as Flow, type LedgerFlowTask as Task } from "@/lib/ledger-flow";
+import { teamPlan } from "@/lib/team-plan";
+import { implementationBatch, ledgerFlow, type LedgerFlow as Flow, type LedgerFlowTask as Task } from "@/lib/ledger-flow";
 import "./ledger-flow.css";
 
 const icons = {
@@ -50,11 +51,12 @@ type Props = { root: string; prepare: (tasks: Task[]) => void };
 function Delivery({ flow, root, prepare }: Props & { flow: Flow }) {
   const [picked, pick] = useState("");
   const byId = useMemo(() => new Map(flow.tasks.map(task => [task.id, task])), [flow]);
-  const suggested = useMemo(() => firstImplementation(flow), [flow]);
+  const plan = useMemo(() => teamPlan(flow, MAX_AGENTS), [flow]);
+  const suggested = plan.ready[0];
   const selected = byId.get(picked) ?? suggested ?? flow.groups.find(group => group.tasks.length)?.tasks[0];
   if (!selected) return <p>Add tasks to <code>.elpis-ledger.json</code> in this project to see its delivery plan.</p>;
   const group = flow.groups.find(item => item.id === selected.group)!;
-  const batch = implementationBatch(flow, selected).slice(0, MAX_AGENTS);
+  const batch = selected === suggested ? plan.ready : implementationBatch(flow, selected).slice(0, MAX_AGENTS);
   const parallel = batch.slice(1);
   const dependents = flow.tasks.filter(task => task.needs.includes(selected.id));
   const needs = selected.needs.map(id => byId.get(id)!);
@@ -73,6 +75,9 @@ function Delivery({ flow, root, prepare }: Props & { flow: Flow }) {
     </div>;
   }
   return <>
+    <p aria-label="Team plan">
+      {agentCount(plan.ready.length)} ready to implement · {plan.review.length} awaiting review · {plan.release.length} awaiting release
+    </p>
     <div className="ledger-stages" role="group" aria-label="Delivery stages">
       {flow.groups.map(stage => {
         const Icon = icons[stage.id];

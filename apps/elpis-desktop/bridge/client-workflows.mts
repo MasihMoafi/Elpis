@@ -223,6 +223,7 @@ function internal_workflowTasks(this: DesktopClient, clientState: ClientState, t
       "reasoningEffort",
       "serviceTier",
       "unchecked",
+      "ledgerTaskId",
       "feedbackFrom",
       "parts",
       "output",
@@ -282,6 +283,11 @@ function internal_workflowTasks(this: DesktopClient, clientState: ClientState, t
     }
     if (task.reasoningEffort !== undefined)
       next.reasoningEffort = internal_effort.call(this, clientState, task.reasoningEffort);
+    if (task.ledgerTaskId !== undefined) {
+      const id = text(task.ledgerTaskId, "Ledger task ID", 60);
+      if (task.kind !== "implement" || !/^[A-Za-z0-9_-]+$/.test(id)) throw new BridgeError("Invalid Ledger writer");
+      next.ledgerTaskId = id;
+    }
     if (task.unchecked !== undefined) {
       if (task.unchecked !== true || task.kind !== "implement") throw new BridgeError("Only a writer can go unchecked");
       next.unchecked = true;

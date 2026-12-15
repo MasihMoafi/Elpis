@@ -12,6 +12,7 @@ import { acquireLock } from "./locks.mts";
 import { projectFolder, validateWorkflow } from "./validation.mts";
 
 export function createRunApi({
+  admit,
   active,
   mergingSources,
   load,
@@ -30,6 +31,7 @@ export function createRunApi({
   reviewAndMerge,
   controls,
 }: {
+  admit: ReturnType<typeof createRunStorage>["admit"];
   active: Map<string, AbortController>;
   mergingSources: Set<string>;
   load: ReturnType<typeof createRunStorage>["load"];
@@ -63,7 +65,10 @@ export function createRunApi({
         throw new BridgeError("Mother agent is reviewing this workflow", 409);
       if (!path.isAbsolute(root.cwd ?? "")) throw new BridgeError("Choose a project folder before running a workflow");
       root = { ...root, cwd: await fs.realpath(root.cwd) };
-      for (const task of params.tasks) for (const scope of task.writeScopes) await projectFolder(root.cwd, scope);
+      for (const task of params.tasks) {
+        if (task.ledgerTaskId) continue;
+        for (const scope of task.writeScopes) await projectFolder(root.cwd, scope);
+      }
       const lock = path.join(stateDir, `${params.rootThreadId}.lock`);
       if (!(await acquireLock(lock))) return this.start(params, root);
       // The run's default models, read once from the real catalogues (workflow-models.mts workflowDefaults).
@@ -91,12 +96,10 @@ export function createRunApi({
       };
       const controller = new AbortController();
       active.set(params.rootThreadId, controller);
-      records.set(record.id, record);
       try {
-        await save(record);
+        await admit(record, root.cwd);
+        records.set(record.id, record);
       } catch (error) {
-        record.status = "failed";
-        record.error = (error as Error).message;
         active.delete(params.rootThreadId);
         await fs.unlink(lock);
         throw error;
@@ -108,8 +111,9 @@ export function createRunApi({
     },
     async resume(id: string, root: Root, overrides: { model?: string; provider?: string } = {}): Promise<StartedRun> {
       await load();
-      const record = records.get(id);
-      if (!record) throw new BridgeError("Workflow not found", 404);
+      const saved = records.get(id);
+      if (!saved) throw new BridgeError("Workflow not found", 404);
+      const record = saved.tasks.some(task => task.ledgerTaskId) ? structuredClone(saved) : saved;
       if (!["failed", "blocked", "cancelled"].includes(record.status))
         throw new BridgeError("Only failed or stopped workflow nodes need recovery", 409);
       if (active.has(record.rootThreadId) || mergeControllers.has(record.rootThreadId))
@@ -224,7 +228,8 @@ export function createRunApi({
       const controller = new AbortController();
       active.set(record.rootThreadId, controller);
       try {
-        await save(record);
+        await admit(record, root.cwd);
+        records.set(record.id, record);
       } catch (error) {
         active.delete(record.rootThreadId);
         record.status = "failed";

@@ -154,6 +154,7 @@ export function runTasks(graph: CanvasGraph):
         {
           id: node.id,
           kind: "implement" as const,
+          ...(node.data.ledgerTaskId ? { ledgerTaskId: node.data.ledgerTaskId } : {}),
           title,
           instruction: [
             brief && `Goal of the whole run: ${brief}`,

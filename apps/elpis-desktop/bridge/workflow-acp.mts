@@ -45,7 +45,7 @@ export function createWorkflowRuns(
   const mergingSources = new Set<string>(),
     mergeControllers = new Map<string, AbortController>(),
     checkpoints = new Map<string, CheckpointContext>();
-  const { save, freeRun, load, gone } = createRunStorage({ stateDir, records });
+  const { save, admit, freeRun, load, gone } = createRunStorage({ stateDir, records });
   const { progress, permission, logLine } = createRunProgress({ save, progressTimers });
   const { runNode } = createNodeRouting({
     modelRoutes,
@@ -124,6 +124,7 @@ export function createWorkflowRuns(
     onEnd,
   });
   return createRunApi({
+    admit,
     active,
     mergingSources,
     load,

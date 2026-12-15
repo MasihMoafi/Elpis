@@ -432,9 +432,29 @@ test('Ledger prepares independent work on a separate Board and keeps blocked wor
   const task = (id: string, needs: string[] = []) => ({
     id, title: id, area: 'Editor', note: '', status: 'Open', priority: 1, needs, scope: ['src/' + id],
   });
-  const f = await fixture({ width: 1440, height: 900, routes: {
-    ...routes(PROJECTS.map(project => ({ ...project, hasLedger: true })), '/work/demo'),
-    '/api/codebase/ledger': () => ({ tasks: [task('Drafts'), task('Search'), task('History', ['Drafts'])] }),
+  const project = '/work/demo';
+  const rootThreadId = '00000000-0000-0000-0000-000000000001';
+  let changed = false;
+  const draft = { name: 'Unfinished work', request: 'Keep my draft', nodes: [], edges: [] };
+  const { THREADS } = require('./parity-fixture.cts');
+  const f = await fixture({ width: 1440, height: 900, storage: {
+    'elpis-workflow-draft-v1': JSON.stringify(draft),
+  }, routes: {
+    ...routes(PROJECTS.map(item => ({ ...item, hasLedger: true })), project),
+    '/api/codebase/ledger': () => ({ tasks: [
+      { ...task('Drafts'), status: changed ? 'Blocked' : 'Open' }, task('Search'), task('History', ['Drafts']),
+      { ...task('Nested'), scope: ['src/Drafts/history'] },
+      { ...task('Outside'), scope: ['../other'] },
+      { ...task('Unknown'), scope: [] },
+      { ...task('Review'), status: 'Verify' },
+    ] }),
+    '/api/folders': () => ({ data: ['src'] }),
+    '/api/repository': () => ({ repository: true }),
+    '/api/threads': (body: unknown) => body
+      ? { thread: { ...THREADS[0], id: rootThreadId, cwd: project } }
+      : { data: THREADS, nextCursor: null },
+    '/api/workflows/run': () => ({ graphId: '00000000-0000-0000-0000-000000000002' }),
+    '/api/workflows': () => ({ data: [] }),
   } });
   try {
     const { page } = f;
@@ -452,9 +472,48 @@ test('Ledger prepares independent work on a separate Board and keeps blocked wor
     const board = page.getByRole('region', { name: 'Workflows', exact: true });
     const back = board.getByRole('button', { name: 'Return to draft' });
     await back.waitFor();
+    assert.equal(JSON.parse(before).request, draft.request);
+    assert.equal(await saved(), before);
+    const launches = () => f.posts.filter(({ path }: { path: string }) =>
+      ['/api/threads', '/api/canvas/plan', '/api/workflows/run'].includes(path));
+    assert.deepEqual(launches(), [], 'preview cannot start a thread, plan or run');
+    changed = true;
+    await board.getByRole('button', { name: 'Run graph', exact: true }).click();
+    await page.getByText(/The Ledger assignment changed/).first().waitFor();
+    assert.deepEqual(launches(), [], 'a blocked assignment must not create even a coordinator chat');
+    changed = false;
+    const sent = page.waitForResponse((response: import('playwright-core').Response) =>
+      response.url().endsWith('/api/workflows/run') && response.request().method() === 'POST');
+    await board.getByRole('button', { name: 'Run graph', exact: true }).click();
+    await sent;
+    const posts = launches();
+    assert.deepEqual(posts.map(({ path }: { path: string }) => path), ['/api/threads', '/api/workflows/run']);
+    assert.equal(posts[0].body.cwd, project);
+    const run = posts[1].body;
+    assert.equal(run.rootThreadId, rootThreadId);
+    assert.equal(run.isolation, 'worktree');
+    assert.equal(run.replan, false);
+    assert.equal(run.tasks.length, 4);
+    for (const id of ['Drafts', 'Search']) {
+      const writer = run.tasks.find((item: { kind: string; ledgerTaskId?: string }) =>
+        item.kind === 'implement' && item.ledgerTaskId === id);
+      assert.ok(writer, 'expected a writer for ' + id);
+      assert.deepEqual(writer.dependsOn, []);
+      assert.deepEqual(writer.writeScopes, ['src/' + id, 'agents/' + id.toLowerCase()]);
+      const check = run.tasks.find((item: { kind: string; dependsOn: string[] }) =>
+        item.kind === 'verify' && item.dependsOn.includes(writer.id));
+      assert.ok(check, 'expected a direct check for ' + id);
+      assert.deepEqual(check.dependsOn, [writer.id]);
+      assert.deepEqual(check.writeScopes, ['agents/' + id.toLowerCase() + '/check']);
+      for (const task of [writer, check]) {
+        assert.match(task.instruction, /remote workers only/i);
+        assert.match(task.instruction, /do not .*publish/i);
+      }
+    }
     assert.equal(await saved(), before);
     await back.click();
     await board.getByRole('button', { name: 'Choose project' }).waitFor();
+    assert.equal(await board.getByRole('textbox', { name: 'Workflow request', exact: true }).inputValue(), draft.request);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

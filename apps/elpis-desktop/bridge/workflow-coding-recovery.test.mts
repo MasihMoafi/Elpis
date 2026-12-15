@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { createMemoryBudget } from "./memory-budget.mts";
 import { createWorkflowRuns } from "./workflow-acp.mts";
 import type { WorkflowOptions } from "./workflow-acp/types.mts";
 import { required, logPrompt, task, until, fixture, routes } from "./workflow-coding.fixtures.mts";
@@ -308,3 +309,59 @@ test(
     assert.equal(completed.mother?.decisions?.length ?? 0, 0);
   },
 );
+
+const ledgerWriter = (id: string, scope: string) =>
+  task(id, { kind: "implement", ledgerTaskId: id, writeScopes: [scope], unchecked: true });
+
+test("two Ledger windows admit one writer and hold overlapping folders across runner instances", async t => {
+  const env: Record<string, NodeJS.ProcessEnv> = {};
+  const budget = createMemoryBudget({ env: {}, cap: 2, available: async () => 64, app: async () => 0 });
+  const f = fixture(t, { env, runner: { budget } });
+  const release = path.join(f.home, "release");
+  env.one = { FAKE_ACP_HOLD_TOOL: "1", FAKE_ACP_TOOL_RELEASE: release };
+  const other = f.restore();
+  t.after(() => other.close());
+  await other.list();
+  fs.symlinkSync(f.cwd, path.join(f.home, "alias"), "dir");
+  fs.symlinkSync("src", path.join(f.cwd, "linked"), "dir");
+  const starts = await Promise.allSettled(
+    ["first", "second"].map(rootThreadId => f.start([ledgerWriter("one", "src")], { rootThreadId })),
+  );
+  const admitted = starts.filter(result => result.status === "fulfilled");
+  assert.equal(admitted.length, 1);
+  assert.match(String(starts.find(result => result.status === "rejected")?.reason), /Ledger.*already/);
+  const started = required(admitted[0]).value;
+  await until(() => f.log("one"), rows => rows.some(row => row.toolStarted));
+  for (const writer of [ledgerWriter("one", "other"), ledgerWriter("two", "linked/nested")]) {
+    await assert.rejects(
+      other.start({ rootThreadId: "third", name: "Renamed", tasks: [writer] }, { cwd: path.join(f.home, "alias") }),
+      /Ledger.*already/,
+    );
+  }
+  assert.equal(f.log("one").filter(row => row.method === "session/prompt").length, 1);
+  assert.equal(f.log("two").length, 0);
+  const independent = await f.start([ledgerWriter("two", "src-other")], { rootThreadId: "third" });
+  assert.equal((await f.finished(independent.graphId)).status, "succeeded");
+  assert.equal((await f.record(started.graphId)).status, "running");
+  fs.writeFileSync(release, "");
+  assert.equal((await f.finished(started.graphId)).status, "succeeded");
+});
+
+test("Ledger recovery claims the failed writer again only when its folder is free", async t => {
+  const env: Record<string, NodeJS.ProcessEnv> = {};
+  const f = fixture(t, { env });
+  env.first = { FAKE_ACP_PROMPT_ERROR: "offline" };
+  const first = await f.start([ledgerWriter("first", "src")]);
+  assert.equal((await f.finished(first.graphId)).status, "failed");
+  delete env.first;
+  const release = path.join(f.home, "release");
+  env.second = { FAKE_ACP_HOLD_TOOL: "1", FAKE_ACP_TOOL_RELEASE: release };
+  const second = await f.start([ledgerWriter("second", ".")], { rootThreadId: "other" });
+  await assert.rejects(f.runs.resume(first.graphId, { cwd: f.cwd }), /Ledger.*already/);
+  assert.equal((await f.record(first.graphId)).status, "failed");
+  fs.writeFileSync(release, "");
+  await f.finished(second.graphId);
+  const resumed = await f.runs.resume(first.graphId, { cwd: f.cwd, model: "m-fast", modelProvider: "openai" });
+  assert.equal(resumed.graphId, first.graphId);
+  assert.equal((await f.finished(first.graphId)).status, "succeeded");
+});

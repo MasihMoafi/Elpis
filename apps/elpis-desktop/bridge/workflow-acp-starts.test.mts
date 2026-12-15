@@ -8,6 +8,16 @@ import { createMemoryBudget } from "./memory-budget.mts";
 import { ROOT, FATHER, pause, task, fixture, staged, fatherPart, budgetFixture, plenty } from "./workflow-acp.fixtures.mts";
 import type { WorkflowInput, FakeEnv } from "./workflow-acp.fixtures.mts";
 
+test("only Ledger writers carry a valid project task identifier into the journal", async t => {
+  const f = fixture(t);
+  await f.client.initialize();
+  const writer = { ...task("writer"), kind: "implement", writeScopes: ["src"], unchecked: true, ledgerTaskId: "A-1" };
+  await assert.rejects(f.run([{ ...writer, ledgerTaskId: "../other" }]), /Invalid Ledger writer/);
+  await assert.rejects(f.run([{ ...task("reader"), ledgerTaskId: "A-1" }]), /Invalid Ledger writer/);
+  const completed = await f.finished((await f.run([writer])).graphId);
+  assert.equal(completed.tasks[0]?.ledgerTaskId, "A-1");
+});
+
 // 29 Oct, Masih: "use sol high or med in fast mode". A task's Fast tier reaches its agent; a task without it sends none.
 test("a task in Fast runs its agent on the Fast tier; an unknown tier is refused", { timeout: 20000 }, async t => {
   const f = fixture(t);

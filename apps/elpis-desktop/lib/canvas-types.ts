@@ -7,6 +7,7 @@ import type { MOTHER } from "./canvas-graph";
 /** `provider` is null for the engine's own provider; `effort` is the thinking level (sent per task); `writeScopes` are the project's
  * folders the agent may write ("." is the whole project) besides its own folder (`ownFolders`). */
 export type AgentData = {
+  ledgerTaskId?: string;
   character?: string;
   characterImage?: string;
   muted?: boolean;
@@ -100,6 +101,7 @@ export type CanvasGraph = {
 export type TaskStatus = "pending" | "running" | "succeeded" | "failed" | "blocked" | "cancelled";
 /** `reasoningEffort` is the agent's thinking level, checked by its adapter and model. */
 export type RunTask = {
+  ledgerTaskId?: string;
   id: string;
   kind: "implement" | "verify" | "join";
   parts?: string[];

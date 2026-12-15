@@ -17,6 +17,7 @@ import { type LogLine } from "@/lib/run-log";
 import type * as React from "react";
 import { Run, Props } from "./types";
 import { over, OFFLINE_WORKFLOW, runFailure } from "./run-state";
+import { checkLedgerAssignments } from "./ledger-board";
 import { DRAWN, RUN_MINUTES } from "./constants";
 import { useProjectFolders } from "./folders";
 
@@ -188,6 +189,11 @@ export function canvasRun({
     try {
       // Fill only when work in this execution scope needs it; muted and unrelated agents never start it.
       const scope = executionGraph(graph, targets);
+      if (scope.nodes.some(node => node.type === "agent" && node.data.ledgerTaskId)) {
+        const ledger = await api<unknown>(`/codebase/ledger?root=${encodeURIComponent(cwd)}`);
+        if (!current()) return;
+        checkLedgerAssignments(scope, ledger);
+      }
       const empty = scope.nodes.some(
         node =>
           node.type === "agent" &&

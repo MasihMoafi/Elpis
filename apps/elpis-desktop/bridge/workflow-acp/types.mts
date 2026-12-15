@@ -4,6 +4,7 @@ import type { workflowWorktrees, checkWorkflowReview } from "../workflow-worktre
 import type { workerBudget } from "../memory-budget.mts";
 
 export type WorkflowTask = {
+  ledgerTaskId?: string;
   id: string;
   kind: string;
   dependsOn: string[];
@@ -156,6 +157,7 @@ export type WorkflowRecord = {
   replan?: boolean;
   autoMerge?: boolean;
   projectCwd?: string;
+  ledgerScopes?: string[];
   defaults?: ReturnType<typeof workflowDefaults>;
   motherModel?: { model: string; provider: string; reasoningEffort?: string };
   mother?: Mother;
@@ -172,7 +174,7 @@ export type WorkflowRecord = {
   log?: { at: number; text: string }[];
 };
 
-export type WorkflowParams = Omit<WorkflowRecord, "id" | "status" | "ownerPid" | "startedAt" | "round" | "tasks"> & {
+export type WorkflowParams = Omit<WorkflowRecord, "id" | "status" | "ownerPid" | "startedAt" | "round" | "tasks" | "ledgerScopes"> & {
   tasks: Omit<StoredTask, "status">[];
 };
 
