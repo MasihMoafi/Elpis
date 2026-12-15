@@ -230,22 +230,123 @@ impl ChatWidget {
         }
     }
 
-    /// If idle and there are queued inputs, submit exactly one to start the next turn.
-    pub(crate) fn maybe_send_next_queued_input(&mut self) -> bool {
-        if !self.is_session_configured()
+    fn queued_input_blocked(&self) -> bool {
+        !self.is_session_configured()
             || self.fork_in_progress
             || self.has_misalignment_policy_violation()
             || self.input_queue.submissions_paused()
             || self.input_queue.rate_limit_recovery_pending
             || self.input_queue.recovered_queue
             || self.input_queue.has_unconfirmed_messages()
+            || self.blocks_direct_input
+    }
+
+    /// Only continue the original prefix. Edits and newly queued prompts stay out of the batch.
+    pub(super) fn resume_queued_follow_ups(&mut self, messages: Vec<QueuedUserMessage>) {
+        let count = self
+            .input_queue
+            .queued_user_messages
+            .iter()
+            .zip(&messages)
+            .take_while(|(current, original)| current == original)
+            .count();
+        if count > 0 {
+            self.send_queued_follow_ups_now(count);
+        }
+    }
+
+    /// Send queued prompts as separate steers. Never retry a pending or rejected
+    /// steer, or run a command ahead of its normal turn boundary.
+    pub(super) fn send_queued_follow_ups_now(&mut self, mut remaining: usize) {
+        if self.queued_input_blocked()
+            || self.has_pending_protected_request()
+            || self.input_queue.pending_steer_recall_ids.is_some()
+            || !self.input_queue.rejected_steers_queue.is_empty()
+            || self.review.is_review_mode
+            || self.status_state.compaction.is_some()
+            || self.only_user_shell_commands_running()
+            || self.is_plan_streaming_in_tui()
+            || self.current_model().trim().is_empty()
         {
-            return false;
+            return;
         }
-        if self.blocks_direct_input {
-            return false;
+
+        let mut sent = false;
+        while remaining > 0 {
+            if self.pending_image_submission.is_some()
+                || (!self.turn_lifecycle.agent_turn_running
+                    && self.input_queue.user_turn_pending_start)
+            {
+                let tail = self
+                    .input_queue
+                    .queued_user_messages
+                    .iter()
+                    .take(remaining)
+                    .cloned()
+                    .collect();
+                if let Some(pending) = &mut self.pending_image_submission {
+                    pending.send_after_images = tail;
+                } else if let Some(id) = self.input_queue.pending_user_message_client_id.clone() {
+                    self.input_queue.send_after_start = Some((id, tail));
+                }
+                break;
+            }
+            if !self.turn_lifecycle.agent_turn_running && self.is_user_turn_pending_or_running() {
+                break;
+            }
+            let Some(queued) = self.input_queue.queued_user_messages.front() else {
+                break;
+            };
+            if !matches!(
+                queued.action,
+                QueuedInputAction::Plain | QueuedInputAction::Literal
+            ) || (queued.action == QueuedInputAction::Plain && queued.text.starts_with('!'))
+                || (!self.current_model_supports_images()
+                    && (!queued.local_images.is_empty() || !queued.remote_image_urls.is_empty()))
+            {
+                break;
+            }
+            let mut message = queued.user_message.clone();
+            if !queued.pending_pastes.is_empty() {
+                (message.text, message.text_elements) =
+                    crate::bottom_pane::ChatComposer::expand_pending_pastes(
+                        &message.text,
+                        message.text_elements,
+                        &queued.pending_pastes,
+                    );
+            }
+            let history = self
+                .input_queue
+                .queued_user_message_history_records
+                .front()
+                .cloned()
+                .unwrap_or(UserMessageHistoryRecord::UserMessageText);
+            let (accepted, _) = self.submit_user_message_with_history_and_shell_escape_policy(
+                message,
+                history,
+                ShellEscapePolicy::Disallow,
+                queued.source,
+            );
+            if !accepted {
+                break;
+            }
+            self.input_queue.queued_user_messages.pop_front();
+            self.input_queue
+                .queued_user_message_history_records
+                .pop_front();
+            remaining -= 1;
+            sent = true;
         }
-        if self.is_user_turn_pending_or_running() {
+        if sent {
+            self.app_event_tx.send(AppEvent::FollowTranscript);
+            self.refresh_pending_input_preview();
+            self.request_redraw();
+        }
+    }
+
+    /// If idle and there are queued inputs, submit exactly one to start the next turn.
+    pub(crate) fn maybe_send_next_queued_input(&mut self) -> bool {
+        if self.queued_input_blocked() || self.is_user_turn_pending_or_running() {
             return false;
         }
         let mut submitted_follow_up = false;

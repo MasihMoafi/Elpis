@@ -3075,3 +3075,112 @@ async fn up_preserves_unconfirmed_delivery_instead_of_preparing_a_duplicate() {
     assert!(chat.input_queue.recovered_queue);
     assert_no_submit_op(&mut op_rx);
 }
+
+#[tokio::test]
+async fn queue_shortcuts_send_each_follow_up_once_in_order() {
+    let (mut chat, _events, mut ops) = make_chatwidget_manual(None).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.bottom_pane
+        .set_keymap_bindings(&crate::keymap::RuntimeKeymap::defaults());
+    handle_turn_started(&mut chat, "turn-1");
+    for (text, key) in [("first", KeyCode::Enter), ("second", KeyCode::Char('n'))] {
+        chat.apply_external_edit(text.into());
+        chat.handle_key_event(KeyEvent::new(key, KeyModifiers::ALT));
+        assert_eq!(chat.composer_text_with_pending(), "");
+    }
+    assert_eq!(chat.queued_user_message_texts(), vec!["first", "second"]);
+    assert!(ops.try_recv().is_err());
+
+    let send = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
+    chat.handle_key_event(send);
+    chat.handle_key_event(send);
+    for expected in ["first", "second"] {
+        let Op::UserTurn { items, .. } = next_submit_op(&mut ops) else {
+            panic!("expected a follow-up");
+        };
+        assert_eq!(
+            items,
+            vec![UserInput::Text {
+                text: expected.to_string(),
+                text_elements: Vec::new(),
+            }]
+        );
+    }
+    assert!(ops.try_recv().is_err());
+    assert!(chat.queued_user_message_texts().is_empty());
+}
+
+#[tokio::test]
+async fn queue_shortcuts_leave_drafts_and_repeated_keys_alone() {
+    let (mut chat, _events, mut ops) = make_chatwidget_manual(None).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.bottom_pane
+        .set_keymap_bindings(&crate::keymap::RuntimeKeymap::defaults());
+    handle_turn_started(&mut chat, "turn-1");
+    chat.queue_user_message(UserMessage::from("waiting"));
+    let send = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
+    chat.handle_key_event(KeyEvent {
+        kind: KeyEventKind::Repeat,
+        ..send
+    });
+    chat.apply_external_edit("unfinished".into());
+    chat.handle_key_event(send);
+    chat.handle_key_event(KeyEvent {
+        kind: KeyEventKind::Repeat,
+        ..KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)
+    });
+    assert_eq!(chat.composer_text_with_pending(), "unfinished");
+    assert_eq!(chat.queued_user_message_texts(), vec!["waiting"]);
+    assert!(ops.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn queue_shortcuts_keep_refused_messages_and_deferred_commands() {
+    let (mut chat, _events, mut ops) = make_chatwidget_manual(None).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.bottom_pane
+        .set_keymap_bindings(&crate::keymap::RuntimeKeymap::defaults());
+    handle_turn_started(&mut chat, "turn-1");
+    chat.queue_user_message(UserMessage::from("waiting"));
+    chat.queue_user_message_with_options(
+        UserMessage::from("!echo deferred"),
+        QueuedInputAction::RunShell,
+        Vec::new(),
+    );
+    let send = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
+    chat.input_queue.rate_limit_recovery_pending = true;
+    chat.handle_key_event(send);
+    assert!(ops.try_recv().is_err());
+    chat.input_queue.rate_limit_recovery_pending = false;
+    ops.close();
+    chat.handle_key_event(send);
+    assert_eq!(
+        chat.queued_user_message_texts(),
+        vec!["waiting", "!echo deferred"]
+    );
+}
+
+#[tokio::test]
+async fn queue_shortcuts_after_idle_wait_for_start_and_exclude_later_arrivals() {
+    let (mut chat, _events, mut ops) = make_chatwidget_manual(None).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.set_queue_autosend_suppressed(true);
+    for text in ["first", "second"] {
+        chat.queue_user_message(UserMessage::from(text));
+    }
+    chat.set_queue_autosend_suppressed(false);
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+    let Op::UserTurn { items, .. } = next_submit_op(&mut ops) else {
+        panic!("expected first turn");
+    };
+    assert!(matches!(&items[0], UserInput::Text { text, .. } if text == "first"));
+    assert!(ops.try_recv().is_err());
+    chat.queue_user_message(UserMessage::from("later"));
+    handle_turn_started(&mut chat, "turn-1");
+    let Op::UserTurn { items, .. } = next_submit_op(&mut ops) else {
+        panic!("expected queued follow-up");
+    };
+    assert!(matches!(&items[0], UserInput::Text { text, .. } if text == "second"));
+    assert!(ops.try_recv().is_err());
+    assert_eq!(chat.queued_user_message_texts(), vec!["later"]);
+}

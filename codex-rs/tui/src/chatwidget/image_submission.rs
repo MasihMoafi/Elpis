@@ -16,6 +16,7 @@ pub(super) struct PendingImageSubmission {
     pub(super) message: UserMessage,
     history_record: UserMessageHistoryRecord,
     source: UserMessageSource,
+    pub(super) send_after_images: Vec<QueuedUserMessage>,
     result: oneshot::Receiver<Result<Vec<UserInput>, String>>,
 }
 
@@ -52,6 +53,7 @@ impl ChatWidget {
             message,
             history_record,
             source,
+            send_after_images: Vec::new(),
             result,
         });
         self.refresh_pending_input_preview();
@@ -78,7 +80,9 @@ impl ChatWidget {
                     pending.source,
                     Some(images),
                 );
-                if !accepted {
+                if accepted {
+                    self.resume_queued_follow_ups(pending.send_after_images);
+                } else {
                     self.input_queue.recovered_queue |=
                         self.input_queue.has_queued_follow_up_messages();
                 }

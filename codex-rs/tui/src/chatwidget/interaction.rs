@@ -215,6 +215,39 @@ impl ChatWidget {
             _ => {}
         }
 
+        // Only use distinct modified Enter events. A terminal reporting plain Enter
+        // keeps the normal submit path, and explicit keymap choices take priority.
+        let mut key_event = key_event;
+        if key_event.code == KeyCode::Enter
+            && self.bottom_pane.no_modal_or_popup_active()
+            && self.bottom_pane.composer_input_enabled()
+            && !self.context_ledger_has_focus()
+        {
+            let keymap = &self.local_settings.tui.keymap;
+            if key_hint::ctrl(KeyCode::Enter).is_press(key_event)
+                && !crate::keymap::configured_main_surface_alias_is_used(keymap, "ctrl-enter")
+            {
+                if key_event.kind == KeyEventKind::Press
+                    && self.bottom_pane.composer_is_empty()
+                    && !self.bottom_pane.is_in_paste_burst()
+                {
+                    self.send_queued_follow_ups_now(self.input_queue.queued_user_messages.len());
+                }
+                return KeyEventAction::None;
+            }
+            let queue = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::ALT);
+            if key_hint::alt(KeyCode::Enter).is_press(key_event)
+                && self.bottom_pane.is_task_running()
+                && self.bottom_pane.is_composer_queue_key(queue)
+                && !crate::keymap::configured_main_surface_alias_is_used(keymap, "alt-enter")
+            {
+                if key_event.kind != KeyEventKind::Press {
+                    return KeyEventAction::None;
+                }
+                key_event = queue;
+            }
+        }
+
         if self.recall_queued_follow_ups_on_up(key_event) {
             return KeyEventAction::None;
         }
