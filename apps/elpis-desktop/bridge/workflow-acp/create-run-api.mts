@@ -1,5 +1,5 @@
 import type { AcpControl, ModelRoute } from "./types.mts";
-import type { createRunStorage } from "./create-run-storage.mts";
+import { checkLedgerRecovery, type createRunStorage } from "./create-run-storage.mts";
 import type { createExecution } from "./create-execution.mts";
 import type { createReview } from "./create-review.mts";
 import fs from "node:fs/promises";
@@ -70,7 +70,7 @@ export function createRunApi({
         for (const scope of task.writeScopes) await projectFolder(root.cwd, scope);
       }
       const lock = path.join(stateDir, `${params.rootThreadId}.lock`);
-      if (!(await acquireLock(lock))) return this.start(params, root);
+      await acquireLock(lock);
       // The run's default models, read once from the real catalogues (workflow-models.mts workflowDefaults).
       const defaults = modelDefaults
         ? await Promise.resolve()
@@ -119,6 +119,7 @@ export function createRunApi({
       if (active.has(record.rootThreadId) || mergeControllers.has(record.rootThreadId))
         throw new BridgeError("This workflow is already running", 409);
       if (record.cleanup) throw new BridgeError(gone, 409);
+      checkLedgerRecovery(record);
       if (observeThread) {
         const memberIds = new Set(
           [
@@ -210,7 +211,7 @@ export function createRunApi({
         );
       record.projectCwd ??= root.cwd;
       const lock = path.join(stateDir, `${record.rootThreadId}.lock`);
-      if (!(await acquireLock(lock))) return this.resume(id, root, overrides);
+      await acquireLock(lock);
       record.status = "running";
       record.ownerPid = process.pid;
       record.resumedAt = Date.now();

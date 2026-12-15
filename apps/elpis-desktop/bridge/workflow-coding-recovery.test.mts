@@ -313,6 +313,71 @@ test(
 const ledgerWriter = (id: string, scope: string) =>
   task(id, { kind: "implement", ledgerTaskId: id, writeScopes: [scope], unchecked: true });
 
+function pendingLedgerRun(f: ReturnType<typeof fixture>) {
+  const id = randomUUID();
+  const file = path.join(f.runnerOptions.stateDir, `${id}.json`);
+  const run = {
+    id,
+    rootThreadId: randomUUID(),
+    name: "Ledger",
+    ownerPid: 2147483647,
+    status: "running",
+    round: 1,
+    projectCwd: f.cwd,
+    ledgerScopes: [path.join(f.cwd, "src")],
+    tasks: [{ ...ledgerWriter("writer", "src"), status: "pending" }],
+  };
+  fs.mkdirSync(f.runnerOptions.stateDir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(run));
+  return { id, file, run };
+}
+
+test("a Ledger launch without a receipt stays blocked even in a window with older history", async t => {
+  const f = fixture(t);
+  const { id, file, run } = pendingLedgerRun(f);
+  await f.runs.list();
+  required(run.tasks[0]).status = "running";
+  const interrupted = JSON.stringify(run);
+  fs.writeFileSync(file, interrupted);
+  const restored = f.restore();
+  t.after(() => restored.close());
+  const record = required((await restored.list())[0]);
+  assert.equal(record.status, "blocked");
+  assert.equal(required(record.tasks[0]).ledgerOutcomeUnknown, true);
+  assert.match(record.error ?? "", /writer.*unknown/);
+  for (const window of [restored, f.runs])
+    await assert.rejects(window.resume(id, { cwd: f.cwd }), { status: 409, message: /writer.*unknown/ });
+  assert.equal(fs.readFileSync(file, "utf8"), interrupted);
+  assert.equal(f.log("writer").length, 0);
+});
+
+test("a Ledger writer still pending at shutdown can start once on recovery", async t => {
+  const f = fixture(t);
+  const { id } = pendingLedgerRun(f);
+  await f.runs.resume(id, { cwd: f.cwd, model: "m-fast", modelProvider: "openai" });
+  assert.equal((await f.finished(id)).status, "succeeded");
+  assert.equal(f.log("writer").filter(row => row.method === "session/prompt").length, 1);
+});
+
+test("Ledger recovery keeps a writer’s saved receipt without sending a second prompt", async t => {
+  const f = fixture(t);
+  const { id, file, run } = pendingLedgerRun(f);
+  const stale = f.restore();
+  t.after(() => stale.close());
+  await stale.list();
+  const receipt = { summary: "Updated the project" };
+  fs.writeFileSync(file, JSON.stringify({
+    ...run,
+    tasks: [{ ...run.tasks[0], status: "succeeded", result: receipt }],
+  }));
+  await assert.rejects(stale.resume(id, { cwd: f.cwd }), { status: 409 });
+  await f.runs.resume(id, { cwd: f.cwd });
+  const finished = await f.finished(id);
+  assert.equal(finished.status, "succeeded");
+  assert.deepEqual(required(finished.tasks[0]).result, receipt);
+  assert.equal(f.log("writer").length, 0);
+});
+
 test("two Ledger windows admit one writer and hold overlapping folders across runner instances", async t => {
   const env: Record<string, NodeJS.ProcessEnv> = {};
   const budget = createMemoryBudget({ env: {}, cap: 2, available: async () => 64, app: async () => 0 });

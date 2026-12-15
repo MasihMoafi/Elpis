@@ -1,23 +1,27 @@
 import { createHash } from "node:crypto";
-import { createRequire } from "node:module";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { removeWorkflowWorkspace } from "../workflow-worktrees.mts";
-import type { WorkflowRecord, WorkflowOptions } from "./types.mts";
+import type { StoredTask, WorkflowRecord, WorkflowOptions } from "./types.mts";
 import { ended } from "./status.mts";
-import { alive } from "./locks.mts";
+import { admissionGuard, alive } from "./locks.mts";
 import { projectFolder } from "./validation.mts";
 import { BridgeError } from "../validate.mts";
 
-const { lock } = createRequire(import.meta.url)("proper-lockfile") as {
-  lock(file: string, options: {
-    realpath: false;
-    retries: { retries: number; minTimeout: number; maxTimeout: number };
-  }): Promise<() => Promise<void>>;
-};
-
 const overlaps = (a: string, b: string) =>
   a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep);
+
+// A result can belong to a prior attempt. Only a completed attempt saves "succeeded".
+const missingLedgerReceipt = (task: StoredTask) =>
+  task.ledgerTaskId && (task.ledgerOutcomeUnknown || task.status === "running");
+
+const interruptedLedgerMessage = (task: StoredTask) =>
+  `Ledger task ${task.ledgerTaskId} has an unknown outcome after interruption. Check the project before repeating the work.`;
+
+export function checkLedgerRecovery(record: WorkflowRecord) {
+  const interrupted = record.tasks.find(missingLedgerReceipt);
+  if (interrupted) throw new BridgeError(interruptedLedgerMessage(interrupted), 409);
+}
 
 export function createRunStorage({
   stateDir,
@@ -43,7 +47,13 @@ export function createRunStorage({
           record.status = "cancelled";
           record.error = "The desktop stopped before this ACP run finished.";
           record.tasks.forEach(t => {
-            if (!ended.has(t.status)) t.status = "cancelled";
+            if (missingLedgerReceipt(t)) {
+              t.ledgerOutcomeUnknown = true;
+              t.status = "blocked";
+              t.failureReason = interruptedLedgerMessage(t);
+              record.status = "blocked";
+              record.error = t.failureReason;
+            } else if (!ended.has(t.status)) t.status = "cancelled";
             if (["queued", "reviewing"].includes(t.activeReview?.status as string)) t.activeReview!.status = "expired";
           });
           for (const decision of record.mother?.decisions ?? [])
@@ -95,20 +105,23 @@ export function createRunStorage({
     if (!ids.size) return save(record);
     record.ledgerScopes = scopes;
     const project = createHash("sha256").update(cwd).digest("hex");
-    const release = await lock(path.join(stateDir, `ledger-${project}`), {
-      realpath: false,
-      retries: { retries: 40, minTimeout: 10, maxTimeout: 100 },
-    });
+    const release = await admissionGuard(path.join(stateDir, `ledger-${project}`));
     try {
       for await (const other of journal()) {
         if (other.projectCwd !== cwd || !other.ledgerScopes) continue;
         if (other.id === record.id) {
           if (other.status === "succeeded" || (other.status === "running" && alive(other.ownerPid)))
             throw new BridgeError("This Ledger run already resumed or finished. Refresh its history.", 409);
+          checkLedgerRecovery(other);
+          if (other.tasks.some(task =>
+            task.ledgerTaskId && task.status === "succeeded" &&
+            !record.tasks.some(saved => saved.id === task.id && saved.status === "succeeded")
+          ))
+            throw new BridgeError("A Ledger task finished in another window. Refresh its history.", 409);
           continue;
         }
-        // A dead owner leaves uncertain work. Only recovery of its original run can reclaim it.
-        if (other.status !== "running") continue;
+        // A stopped writer with an unknown outcome still holds its task and folders.
+        if (other.status !== "running" && !other.tasks.some(missingLedgerReceipt)) continue;
         if (
           other.tasks.some(task => task.ledgerTaskId && ids.has(task.ledgerTaskId)) ||
           other.ledgerScopes.some(folder => scopes.some(scope => overlaps(folder, scope)))

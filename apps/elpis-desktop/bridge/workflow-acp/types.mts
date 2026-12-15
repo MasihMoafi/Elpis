@@ -76,6 +76,7 @@ export type TaskResult = {
 };
 
 export type StoredTask = WorkflowTask & {
+  ledgerOutcomeUnknown?: true;
   title: string;
   instruction: string;
   acceptanceCriteria: string[];

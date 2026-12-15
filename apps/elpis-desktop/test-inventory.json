@@ -246,6 +246,7 @@
     "bridge/smart-prune.test.mts",
     "bridge/workflow-acp-agent.test.mts",
     "bridge/workflow-acp-starts.test.mts",
+    "bridge/workflow-acp-locks.test.mts",
     "bridge/workflow-acp-stops.test.mts",
     "bridge/workflow-worktrees.test.mts",
     "bridge/memory-budget.test.mts",
