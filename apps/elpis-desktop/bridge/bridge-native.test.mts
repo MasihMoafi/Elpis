@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
+import { MotherSettingsFile } from "./router/settings.mts";
 import { startDesktopServer } from "./server.mts";
 import { required, ROOT, CHILD, fixture } from "./bridge.fixtures.mts";
 
@@ -181,7 +182,8 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
     runs: [],
     rule: "DTSTART;TZID=UTC:20260101T080000\nRRULE:FREQ=DAILY",
   };
-  // The fake engine reserves its CREATED and FORK identifiers for new engine calls.
+  const router = new MotherSettingsFile(home);
+  router.change({ version: router.snapshot().version, enabled: false });
   const ordinaryId = "20000000-0000-0000-0000-000000000001";
   const scheduledId = "20000000-0000-0000-0000-000000000002";
   const owner = "10000000-0000-0000-0000-000000000001";
