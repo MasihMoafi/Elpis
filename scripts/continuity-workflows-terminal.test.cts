@@ -56,7 +56,7 @@ async function screenWhen(predicate: (screen: string) => unknown, label: string,
     await pause(75);
   }
   fs.writeFileSync(path.join(root, `${label}.txt`), screen);
-  if (target === 'resumed') console.error(screen.trim().slice(-1800));
+  if (target === 'resumed') console.error(screen.split('│').join('|').split('\n').map(line => line.split('|')[0].trimEnd()).filter(Boolean).join('\n').slice(-2600));
   throw Error(`Timed out: ${label}; evidence ${root}`);
 }
 async function submit(text: string, target = 'test') { type(text, target); await pause(200); key('Enter', target); }
@@ -186,7 +186,6 @@ async function worktreeMenu(label: string) {
   // One terminal write. The first letter arrives before replay can attach the composer.
   const beforeSelection = provider.requests.length;
   tmux('send-keys', '-t', 'resumed', 'Enter', 'C');
-  await ready('resumed');
   // Replayed history can hide the cwd header; the next request verifies the exact saved cwd.
   await screenWhen(screen => screen.includes('FORK_READY') && !screen.includes('esc to interrupt'), 'resumed-history-ready', 'resumed');
   assert.equal(provider.requests.length, beforeSelection, 'selecting the directory must not submit the draft');
