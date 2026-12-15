@@ -3,16 +3,19 @@
    over empty panel). */
 :root { --matilda-panel:var(--recessed); }
 .dark { --matilda-panel:var(--card); }
-.hud-popover.matilda-mini-popup { position:absolute; z-index:1; display:flex; flex-direction:column; padding:8px; overflow:hidden; background:var(--matilda-panel); }
+.hud-popover.matilda-mini-popup { --mini-gap:8px; --mini-section:12px; position:absolute; z-index:1; display:flex; flex-direction:column; padding:var(--mini-section) 16px var(--mini-gap); overflow:hidden; background:var(--matilda-panel); }
 .matilda-mini-chat { display:flex; flex-direction:column; min-width:0; min-height:0; font-size:var(--text-small); }
 /* One box: the popup is the frame (Masih, 31 Oct: "Matilda should have one chat box; remove the inner one"). */
-.matilda-mini-bar { display:flex; flex:none; justify-content:flex-end; }
-.matilda-mini-composer { display:flex; flex:none; align-items:center; gap:6px; min-height:36px; }
-.matilda-mini-composer textarea { min-width:0; min-height:32px; max-height:96px; flex:1; padding:6px 8px; resize:none; border:0; box-shadow:none; background:transparent; }
+.matilda-mini-bar { display:flex; flex:none; align-items:center; justify-content:flex-end; gap:var(--mini-gap); }
+.matilda-mini-inbox { display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:9rem; margin-top:var(--mini-section); padding-bottom:var(--mini-section); border-bottom:1px solid var(--hairline); overflow:auto; overscroll-behavior:contain; }
+.matilda-mini-inbox > button { min-height:var(--row-h); }
+.matilda-mini-composer .dictation-control { margin-top:0; }
+.matilda-mini-composer { display:flex; flex:none; align-items:center; gap:var(--mini-gap); margin-top:var(--mini-gap); min-height:36px; }
+.matilda-mini-composer textarea { min-width:0; min-height:32px; max-height:96px; flex:1; padding:6px 4px; resize:none; border:0; box-shadow:none; background:transparent; }
 .matilda-mini-composer textarea:focus-visible { outline:none; }
 /* Positioned, so the screen-reader labels inside stay inside it instead of stretching the panel. Messages fade at its top
    and bottom edges, inside the padding, rather than being cut mid-line. */
-.matilda-mini-messages { --fade:12px; position:relative; display:flex; flex-direction:column; gap:8px; min-height:0; max-height:min(220px, 35vh); overflow:auto; overscroll-behavior:contain; padding:var(--fade) 6px; border-bottom:1px solid var(--hairline); overflow-wrap:anywhere;
+.matilda-mini-messages { --fade:var(--mini-section); position:relative; display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:min(220px, 35vh); overflow:auto; overscroll-behavior:contain; padding-block:var(--fade); border-bottom:1px solid var(--hairline); overflow-wrap:anywhere;
   mask-image:linear-gradient(to bottom, transparent, black var(--fade), black calc(100% - var(--fade)), transparent); }
 .matilda-mini-message, .matilda-mini-status, .matilda-mini-error { flex:none; }
 .matilda-mini-message { min-width:0; }

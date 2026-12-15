@@ -33,11 +33,28 @@ test('uploaded pictures and viewed-image thumbnails reply to their own source an
   '/api/threads/chat-a': () => ({ thread: { id: 'chat-a', name: 'Fix the parser', cwd: CWD, model: 'sol', modelProvider: 'openai', status: { type: 'idle' } }, nextCursor: null, data: [
     { turnId: 'image-turn', item: { id: 'answer', type: 'agentMessage', text: 'Pictures ready' } },
     { turnId: 'image-turn', item: { id: 'viewed', type: 'imageView', path: '/tmp/viewed.png' } },
-    { turnId: 'image-turn', item: { id: 'uploaded', type: 'userMessage', content: [{ type: 'text', text: 'My picture' }, { type: 'image', url: `data:image/png;base64,${firstPicture.toString('base64')}`, name: 'uploaded.png' }] } },
+    { turnId: 'image-turn', item: { id: 'uploaded', type: 'userMessage', content: [
+      { type: 'text', text: 'Compare the two pictures and explain what changed between them.' },
+      { type: 'image', url: `data:image/png;base64,${firstPicture.toString('base64')}`, name: 'uploaded.png' },
+      { type: 'image', url: `data:image/png;base64,${picture.toString('base64')}`, name: 'second.png' },
+    ] } },
   ] }),
 } }, async f => {
   const { page, composer } = f;
   await page.route('**/items/viewed/media/0', route => route.fulfill({ contentType: 'image/png', body: picture }));
+  const bubble = page.locator('.message.user').filter({ hasText: 'Compare the two pictures' });
+  for (const width of [1280, 780]) {
+    await page.setViewportSize({ width, height: 860 });
+    for (const name of ['uploaded.png', 'second.png']) {
+      const frame = bubble.getByRole('button', { name: `Open image: ${name}`, exact: true });
+      await frame.scrollIntoViewIfNeeded();
+      await frame.locator('img').evaluate((image: HTMLImageElement) => image.decode());
+      const box = await bubble.boundingBox(), photo = await frame.boundingBox();
+      assert.ok(box && photo && box.width > photo.width, 'the message leaves room around the image');
+      const left = photo.x - box.x, right = box.x + box.width - photo.x - photo.width;
+      assert.ok(Math.abs(left - right) <= 1, `${name} at ${width}px has equal margins, got ${left} and ${right}`);
+    }
+  }
   await page.getByRole('button', { name: 'Reply to image: uploaded.png', exact: true }).click();
   await preview(page).getByText('Replying to You', { exact: true }).waitFor();
   assert.equal(await preview(page).getByRole('img', { name: 'uploaded.png' }).getAttribute('src'), `data:image/png;base64,${firstPicture.toString('base64')}`);

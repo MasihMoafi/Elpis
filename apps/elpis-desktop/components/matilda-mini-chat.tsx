@@ -378,7 +378,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
         <Button
           type="button"
           variant="ghost"
-          size="icon-xs"
+          size="icon-sm"
           aria-label="Speak Matilda's replies"
           title="Speak Matilda's replies"
           aria-pressed={preferences.speakMatildaReplies}
@@ -393,7 +393,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
         {!!before.length && (
           <Button
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
             aria-label={chat.history ? "Hide earlier messages" : "Show earlier messages"}
             title={chat.history ? "Hide earlier messages" : "Show earlier messages"}
             aria-pressed={chat.history}

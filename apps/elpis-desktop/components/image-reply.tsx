@@ -156,13 +156,16 @@ export function ReplyableImage({
       )}
     </>
   );
-  if (!reply) return <span ref={root}>{picture}</span>;
+  const frameLayout = framed ? "mx-auto flex w-fit max-w-full flex-col items-center gap-1" : undefined;
+  if (!reply) return <span ref={root} className={frameLayout}>{picture}</span>;
   return (
     <span
       ref={root}
       data-image-reference={reference}
       tabIndex={-1}
-      className={compact ? "group relative inline-flex shrink-0" : "inline-flex max-w-full flex-col items-start gap-1"}
+      className={
+        frameLayout ?? (compact ? "group relative inline-flex shrink-0" : "inline-flex max-w-full flex-col items-start gap-1")
+      }
       onClick={event => event.stopPropagation()}
     >
       {picture}

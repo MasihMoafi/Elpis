@@ -62,8 +62,8 @@ export function ZenDigest({ close }: { close: () => void }) {
     </Button>
   );
   return (
-    <section aria-label="Zen inbox" className="max-h-36 shrink-0 overflow-auto overscroll-contain border-b border-border py-1">
-      <p className="px-2 font-medium">
+    <section aria-label="Zen inbox" className="matilda-mini-inbox">
+      <p className="font-medium">
         {zen.decisions.length ? `Needs your attention · ${zen.decisions.length}` : "Nothing needs your attention"}
       </p>
       {zen.decisions.map(row)}
@@ -72,7 +72,7 @@ export function ZenDigest({ close }: { close: () => void }) {
           <Button
             variant="ghost"
             size="content"
-            className="gap-1 px-2 py-1 text-muted-foreground"
+            className="justify-start gap-2 px-2 py-1 text-muted-foreground"
             aria-expanded={expanded}
             onClick={() => setExpanded(value => !value)}
           >

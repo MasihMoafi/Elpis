@@ -227,16 +227,18 @@ export function useCompanionPlacement(previous: CompanionState) {
   const track = state?.music;
   const size = place.size,
     chrome = chromeBottom();
-  const side = heldSide ?? (shown.top - chrome < 300 ? "bottom" : "top");
+  const above = shown.top - chrome,
+    below = typeof window === "undefined" ? 0 : innerHeight - shown.top - size;
+  const side = heldSide ?? (above < 300 && below > above ? "bottom" : "top");
   // Her chat sits above her (below her near the top), right edges together, inside the window and below the title bar.
   const chatPlace = () => {
     const width = Math.min(340, innerWidth - 24),
-      gap = 6,
+      gap = 12,
       edge = 4;
     const left = Math.min(Math.max(shown.left + size - width, edge), innerWidth - edge - width) - shown.left;
     return side === "top"
-      ? { left, width, bottom: size + gap, maxHeight: shown.top - gap - chrome - edge }
-      : { left, width, top: size + gap, maxHeight: innerHeight - shown.top - size - gap - edge };
+      ? { left, width, bottom: size + gap, maxHeight: above - gap - edge }
+      : { left, width, top: size + gap, maxHeight: below - gap - edge };
   };
   return { ...previous, shown, hidden, drag, put, grab, pull, release, keys, track, size, chrome, side, chatPlace };
 }

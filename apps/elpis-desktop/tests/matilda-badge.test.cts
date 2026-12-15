@@ -176,12 +176,49 @@ test('Zen collects decisions at the pin, follows resolution and survives reopeni
   await toggle.click();
   const inbox = mini.getByRole('region', { name: 'Zen inbox' });
   await inbox.getByText('Proof review').waitFor();
+  const checkLayout = async (state: string) => {
+    const layout = await mini.evaluate((dialog: HTMLElement) => {
+      const rect = (selector: string) => {
+        const element = document.querySelector(selector);
+        if (!element) throw Error(`Missing ${selector}`);
+        return element.getBoundingClientRect();
+      };
+      const panel = rect('.matilda-mini-popup'), avatar = rect('.matilda-face');
+      const header = rect('.matilda-mini-bar'), heading = rect('[aria-label="Zen inbox"] p');
+      const digest = rect('[aria-label="Zen inbox"]'), composer = rect('.matilda-mini-composer');
+      const last = dialog.querySelector('[aria-label="Zen inbox"] button:last-child');
+      const controls = [...dialog.querySelectorAll('.matilda-mini-bar > button, .matilda-mini-composer button, [aria-label="Zen inbox"] button')]
+        .map(button => button.getBoundingClientRect());
+      return {
+        aligned: header.left === heading.left && heading.left === composer.left && header.right === composer.right,
+        inset: Math.min(header.left - panel.left, panel.right - header.right, header.top - panel.top),
+        above: heading.top - header.bottom,
+        below: digest.bottom - (last?.getBoundingClientRect().bottom ?? heading.bottom),
+        afterDivider: composer.top - digest.bottom,
+        clearance: Math.max(avatar.top - panel.bottom, panel.top - avatar.bottom),
+        smallest: Math.min(...controls.map(button => Math.min(button.width, button.height))),
+        fits: panel.left >= 0 && panel.right <= innerWidth && panel.top >= rect('.title-bar').bottom &&
+          panel.bottom <= innerHeight && composer.bottom <= panel.bottom && dialog.scrollWidth <= dialog.clientWidth,
+      };
+    });
+    const details = JSON.stringify({ state, ...layout });
+    assert.ok(layout.aligned && layout.inset >= 12 && layout.clearance >= 12, details);
+    assert.ok(layout.above >= 12 && layout.below >= 12 && layout.afterDivider >= 8, details);
+    assert.ok(layout.smallest >= 28 && layout.fits, details);
+    if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, `matilda-zen-${state}.png`) });
+  };
   await inbox.getByText('Needs input').waitFor();
+  await checkLayout('decision');
+  await page.setViewportSize({ width: 320, height: 360 });
+  await page.waitForFunction(() => (document.querySelector('.matilda-mini-popup')?.getBoundingClientRect().right ?? Infinity) <= innerWidth);
+  await checkLayout('small');
+  await page.setViewportSize({ width: 1000, height: 800 });
   await page.reload();
   await face.getByRole('button', { name: 'Chat with Matilda' }).click();
   await inbox.getByText('Proof review').waitFor();
   f.emitter.emit('event', { type: 'message', data: { method: 'thread/status/changed', params: { threadId: waiting.id, status: { type: 'idle' } } } });
   await inbox.getByText('Nothing needs your attention').waitFor();
+  await checkLayout('quiet');
   await toggle.click();
   await inbox.waitFor({ state: 'hidden' });
   assert.deepEqual(f.errors, []);
