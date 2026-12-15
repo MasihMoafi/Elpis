@@ -7,6 +7,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { agentParentId } from "../lib/agent-runs.mts";
 import { DEFAULT_SCHEDULE_TARGET, type ScheduledRun as Run, type ScheduleTarget } from "../lib/scheduled-run.mts";
 import { BridgeError, object, projectFolder, text, threadId as chatId } from "./validate.mts";
 import { describeRule, legacyRule, nextRun, parseRule, sameRule } from "./schedule-rules.mts";
@@ -75,12 +76,18 @@ const TARGETS = ["reuse", "new", "telegram", "matilda"],
 const routeOf = (task: Task): Route | null =>
   task.model ? { model: task.model, provider: task.provider ?? null, effort: task.effort ?? null } : null;
 
-/** The task as the page and agents see it. */
-const shown = ({ sourceThreadId: _source, ...task }: Task) => ({
-  ...task,
-  ...(task.workflow ? { workflow: { id: task.workflow.id, name: task.workflow.name } } : {}),
-  description: describeRule(task.rule),
-});
+type ListedThread = { id: string; parentThreadId?: string | null | undefined; source?: unknown };
+
+async function reviewOwner(file: string) {
+  try {
+    const owner = path.join(path.dirname(file), "matilda-review", "owner.json");
+    const id: unknown = JSON.parse(await fs.readFile(owner, "utf8"))?.automationId;
+    return typeof id === "string" && id.trim() ? id : null;
+  } catch {
+    // An absent or unreadable local preference leaves every task visible.
+    return null;
+  }
+}
 
 /** `dispatchWorkflow(job)` runs a scheduled workflow in an open window and resolves to its chat. */
 export function createSchedule({
@@ -106,20 +113,51 @@ export function createSchedule({
     timer: object | undefined,
     closed = false,
     writing = Promise.resolve();
+  let review: Task | undefined;
+  const reviewThreads = new Set<string>();
+  // Only follow recorded parent links. A title, a reminder's source or a matching project never establishes ownership.
+  function rememberChildren(threads: readonly ListedThread[]) {
+    if (!reviewThreads.size || !threads.length) return;
+    const children = new Map<string, string[]>();
+    for (const thread of threads) {
+      const parent = agentParentId({ parentThreadId: thread.parentThreadId ?? null, source: thread.source });
+      if (!parent) continue;
+      const ids = children.get(parent) ?? [];
+      ids.push(thread.id);
+      children.set(parent, ids);
+    }
+    // Set iteration visits newly added children too, even when the page lists grandchildren first.
+    for (const id of reviewThreads)
+      for (const child of children.get(id) ?? []) reviewThreads.add(child);
+  }
+  const shown = ({ sourceThreadId: _source, ...task }: Task) => ({
+    ...task,
+    ...(review?.id === task.id ? { background: true } : {}),
+    ...(task.workflow ? { workflow: { id: task.workflow.id, name: task.workflow.name } } : {}),
+    description: describeRule(task.rule),
+  });
   const running = new Map<string, Promise<ReturnType<typeof shown>>>(); // task id -> its run in flight
   const revisions = new WeakMap<Task, number>(); // pause or deletion revokes a run that has not yet sent
   const pauses = new Set<() => void>(); // runs waiting for the connection
   const loaded = (async () => {
     try {
-      const saved = JSON.parse(await fs.readFile(file, "utf8")) as { tasks?: (Task & { anchor?: number })[] };
+      const saved = JSON.parse(await fs.readFile(file, "utf8")) as {
+        tasks?: (Task & { anchor?: number; background?: unknown })[];
+      };
       // Rules saved before 6 Nov were local-time objects; they become RFC 5545 text in this computer's zone.
-      tasks = (Array.isArray(saved?.tasks) ? saved.tasks : []).map(task => ({
+      tasks = (Array.isArray(saved?.tasks) ? saved.tasks : []).map(({ background: _background, ...task }) => ({
         ...task,
         rule: legacyRule(task.rule, task.anchor ?? task.createdAt),
       }));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT")
         throw new BridgeError(`Automations could not be read from ${file}: ${(error as Error).message}`, 500);
+    }
+    const owner = await reviewOwner(file);
+    review = owner ? tasks.find(task => task.id === owner) : undefined;
+    if (review) {
+      if (review.target === "reuse" && review.threadId) reviewThreads.add(review.threadId);
+      for (const run of review.runs ?? []) if (run.threadId) reviewThreads.add(run.threadId);
     }
     arm();
   })();
@@ -303,6 +341,7 @@ export function createSchedule({
       if (typeof threadId !== "string") throw new Error("Elpis did not start a chat for it");
       if (task.target === "reuse") task.threadId = threadId;
     }
+    if (task === review) reviewThreads.add(threadId);
     record.threadId = threadId;
     const early = new Map<string, NonNullable<Run["result"]>>();
     sending.set(record, early);
@@ -443,6 +482,22 @@ export function createSchedule({
 
   return {
     event,
+    async backgroundThreadIds(threads: readonly ListedThread[] = []) {
+      // A broken schedule must not break chat navigation.
+      await loaded.catch(() => {});
+      rememberChildren(threads);
+      return new Set(reviewThreads);
+    },
+    hidesDiscoveryEvent(value: { type: string; data: unknown }) {
+      if (value.type !== "message" || !reviewThreads.size) return false;
+      const data = value.data as { method?: string; params?: { thread?: ListedThread; threadId?: string } } | null;
+      const thread = data?.params?.thread;
+      if (data?.method === "thread/started" && thread?.id) rememberChildren([thread]);
+      // These notifications can create a sidebar row before the next list refresh. Keep approvals and turn results live.
+      else if (data?.method !== "item/completed" && data?.method !== "thread/status/changed") return false;
+      const id = thread?.id ?? data.params?.threadId;
+      return !!id && reviewThreads.has(id);
+    },
     async list() {
       await loaded;
       return [...tasks].sort((a, b) => b.createdAt - a.createdAt).map(shown);
@@ -506,6 +561,10 @@ export function createSchedule({
       revisions.set(task, (revisions.get(task) ?? 0) + 1);
       cancelWorkflow?.(id);
       tasks = tasks.filter(task => task.id !== id);
+      if (task === review) {
+        review = undefined;
+        reviewThreads.clear();
+      }
       await save();
       arm();
       return { deleted: id };

@@ -120,13 +120,15 @@ function sessionsMap(state: import("./server-http.mts").ServerState, all: boolea
 async function readSessionsMap(state: import("./server-http.mts").ServerState, all: boolean) {
   const { client, mother } = state;
   const threads = await chatList(client);
-  const listed = await mother.list([...threads] as Parameters<typeof mother.list>[0], { includeAgentRuns: true });
+  const background = await state.automations?.backgroundThreadIds(threads);
+  const visible = threads.filter(thread => !background?.has(thread.id));
+  const listed = await mother.list(visible as Parameters<typeof mother.list>[0], { includeAgentRuns: true });
   const history = await client.workflowHistory();
   const graph = buildSessionsMap({
     threads: listed,
     router: mother.sessionLinks(),
     // A run is kept without its root chat: older runs did not record one (W1).
-    workflows: history.data.filter(run => typeof run.id === "string") as NonNullable<
+    workflows: history.data.filter(run => typeof run.id === "string" && !background?.has(run.rootThreadId ?? "")) as NonNullable<
       SessionsMapInputs["workflows"]
     >,
     showAllChats: all,

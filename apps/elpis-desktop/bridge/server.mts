@@ -207,7 +207,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
   });
   const characters = createCharacters(options.elpisHome ?? elpisHome());
   const shown = (value: Parameters<typeof event>[0]) => {
-    if (!mother.hides(value)) event(value);
+    if (!mother.hides(value) && !automations?.hidesDiscoveryEvent(value)) event(value);
   };
   client.on("event", shown);
   // A chat Masih starts is named from its first message, as the TUI names it.

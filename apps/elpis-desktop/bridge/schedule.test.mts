@@ -173,6 +173,61 @@ function harness(
   };
 }
 
+test("only the privately designated review and its recorded chats stay in the background", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-review-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const options = { ...harness(at(2026, 11, 4)), file: path.join(dir, "tasks.json") };
+  let schedule = createSchedule(options);
+  t.after(() => schedule.close());
+  const fields = { title: "Review", prompt: "Check", target: "reuse", rule: rule("20261104T200000", "FREQ=DAILY") };
+  const task = await schedule.create(fields);
+  const other = await schedule.create(fields);
+  await schedule.runNow(task.id);
+  await schedule.runNow(other.id);
+  assert.deepEqual(await schedule.backgroundThreadIds(), new Set());
+  await schedule.close();
+  await fs.mkdir(path.join(dir, "matilda-review"));
+  const owner = path.join(dir, "matilda-review", "owner.json");
+  await fs.writeFile(owner, JSON.stringify({ automationId: task.id }));
+  schedule = createSchedule(options);
+  await schedule.update(task.id, { title: "Renamed" });
+  assert.deepEqual((await schedule.list()).filter(item => item.background).map(item => item.id), [task.id]);
+  assert.deepEqual(await schedule.backgroundThreadIds(), new Set(["chat-1"]));
+  await schedule.update(task.id, { target: "new" });
+  await schedule.update(task.id, { target: "reuse" });
+  const result = await schedule.runNow(task.id);
+  assert.equal(result.nextRunAt, task.nextRunAt);
+  assert.equal(result.threadId, "chat-3");
+  await schedule.close();
+  schedule = createSchedule(options);
+  assert.deepEqual(await schedule.backgroundThreadIds([
+    { id: "nested", parentThreadId: "child" },
+    { id: "child", source: { subAgent: { thread_spawn: { parent_thread_id: "chat-1" } } } },
+    { id: "unrelated", parentThreadId: "chat-2" },
+  ]), new Set(["chat-1", "chat-3", "nested", "child"]));
+  const started = (parentThreadId: string) => ({
+    type: "message", data: { method: "thread/started", params: { thread: { id: "live-" + parentThreadId, parentThreadId } } },
+  });
+  assert.equal(schedule.hidesDiscoveryEvent(started("nested")), true);
+  assert.equal(schedule.hidesDiscoveryEvent(started("chat-2")), false);
+  assert.ok((await schedule.backgroundThreadIds()).has("live-nested"));
+  const event = (method: string) => ({ type: "message", data: { method, params: { threadId: "chat-3" } } });
+  assert.equal(schedule.hidesDiscoveryEvent(event("item/completed")), true);
+  assert.equal(schedule.hidesDiscoveryEvent(event("thread/status/changed")), true);
+  assert.equal(schedule.hidesDiscoveryEvent(event("item/commandExecution/requestApproval")), false);
+  assert.equal(schedule.hidesDiscoveryEvent(event("turn/completed")), false);
+  await schedule.remove(task.id);
+  assert.deepEqual(await schedule.backgroundThreadIds(), new Set());
+  await schedule.close();
+  for (const invalid of ["{", "null", '{"automationId":42}', '{"automationId":"missing"}']) {
+    await fs.writeFile(owner, invalid);
+    schedule = createSchedule(options);
+    assert.deepEqual((await schedule.list()).map(item => [item.id, item.background]), [[other.id, undefined]]);
+    assert.deepEqual(await schedule.backgroundThreadIds(), new Set());
+    await schedule.close();
+  }
+});
+
 test("a pin reminder fires once after reopening, without a model, chat or Telegram check", async t => {
   const { callTool } = await import("./schedule-mcp.mts");
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-notice-"));
