@@ -32,7 +32,7 @@
 .love-spot-toolbar-host .love-spot-tools { padding-inline: 0; border: 0; }
 .love-spot-tools .dictation-control { margin: 0; }
 .love-spot-writing[data-active="false"] { display:none; }
-.love-spot-tools { justify-content:safe flex-end; overflow-x:auto; scrollbar-width:thin; }
+.love-spot-tools { justify-content:safe flex-end; overflow-x:auto; }
 .love-spot-tools > * { flex:none; }
 .love-spot-pages { display:flex; align-items:center; gap:8px; margin-right:auto; }
 .love-spot-pages > [aria-label="Pages"] { max-width:12rem; }

@@ -9,5 +9,5 @@
 .terminal-view { width:100%; height:100%; }
 .terminal-body .xterm { height:100%; }
 /* xterm.css paints the viewport black; below the last whole row it would show as a black band. */
-.terminal-body .xterm .xterm-viewport { background-color:var(--background); scrollbar-color:var(--border) transparent; }
+.terminal-body .xterm .xterm-viewport { background-color:var(--background); }
 .terminal-status { flex-shrink:0; padding:4px 12px 6px; font-size:var(--text-xs); color:var(--muted-foreground); border-top:1px solid var(--hairline); }

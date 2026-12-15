@@ -31,6 +31,14 @@ test('a long message folds and opens with its chevron; a short one does not fold
   const body = long.locator('.message-body');
   const folded = (await body.boundingBox()).height;
   assert.ok(folded <= 290, `folded to about twelve lines, was ${folded}px`);
+  // A native scrollbar override can add arrows even when Chromium reports the same thumb styles.
+  const scrollbar = (node: Element) => {
+    const style = getComputedStyle(node);
+    const thumb = getComputedStyle(node, '::-webkit-scrollbar-thumb');
+    return [style.scrollbarWidth, style.scrollbarColor, thumb.backgroundColor, thumb.backgroundImage, thumb.borderRadius];
+  };
+  assert.deepEqual(await body.evaluate(scrollbar), await page.locator('.chat-scroll').evaluate(scrollbar),
+    'scrolling a folded message uses the same scrollbar as the surrounding chat');
   const top = await page.locator('.chat-scroll').evaluate((node: HTMLElement) => node.scrollTop);
   await body.hover();
   await page.mouse.wheel(0, 130);

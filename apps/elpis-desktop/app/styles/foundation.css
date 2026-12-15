@@ -133,7 +133,12 @@ html { font-size:var(--interface-size, 16px); }
 :is(svg[data-elpis-add], svg.lucide-plus) > path { vector-effect:non-scaling-stroke; }
 /* A filled action needs its contrasting label colour. */
 :where(button[data-variant="default"], button[data-variant="cutPrimary"]) :is(svg[data-elpis-add], svg.lucide-plus) { color:inherit; }
-*::-webkit-scrollbar-thumb { border:2px solid transparent; border-radius:999px; background:var(--scroll-thumb); background-clip:content-box; }
+/* Keep the translucent tint and a soft highlight even when the native thumb can't blur its backdrop. */
+*::-webkit-scrollbar-thumb {
+  border:2px solid transparent; border-radius:999px;
+  background:linear-gradient(110deg, rgb(255 255 255 / 0.08), transparent 55%) content-box, var(--scroll-thumb) content-box;
+  backdrop-filter:blur(6px) saturate(1.2);
+}
 *::-webkit-scrollbar-button { display:none; width:0; height:0; }
 *::-webkit-scrollbar-corner { background:transparent; }
 /* Keep scrollbars inside beveled corners (bottom-right --cut-lg chamfer) on floating/scrollable HUD surfaces. */
