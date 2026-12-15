@@ -430,25 +430,3 @@ test("Ledger recovery claims the failed writer again only when its folder is fre
   assert.equal(resumed.graphId, first.graphId);
   assert.equal((await f.finished(first.graphId)).status, "succeeded");
 });
-
-test("a fresh window reuses completed Ledger evidence until the assignment changes", async t => {
-  const f = fixture(t);
-  const writer = { ...ledgerWriter("writer", "src"), ledgerRevision: "first" };
-  const id = (await f.start([writer])).graphId;
-  assert.equal((await f.finished(id)).status, "succeeded");
-  const other = f.restore();
-  t.after(() => other.close());
-  const start = (ledgerRevision: string) => other.start({
-    rootThreadId: "another",
-    name: "Reopen",
-    tasks: [{ ...writer, ledgerRevision }],
-  }, { cwd: f.cwd, model: "m-fast", modelProvider: "openai" });
-  await assert.rejects(start("first"), /already finished/);
-  assert.equal(f.log("writer").filter(row => row.method === "session/prompt").length, 1);
-  const next = await start("revised");
-  const result = await until(
-    async () => required((await other.list()).find(run => run.id === next.graphId)),
-    run => run.status !== "running",
-  );
-  assert.equal(result.status, "succeeded");
-});

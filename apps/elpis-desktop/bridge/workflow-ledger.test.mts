@@ -156,3 +156,23 @@ test("the project stays untouched when a Ledger assignment changes before explic
   assert.equal(fs.existsSync(result), false);
   assert.equal(f.log("Mother agent").length, 0);
 });
+
+test("a fresh window reuses completed Ledger evidence until the assignment changes", async t => {
+  const first = ledgerFixture(t);
+  await first.client.initialize();
+  writeLedger(first.dir, prerequisite, entry);
+  const done = await first.finished((await first.run([ledgerWriter, ledgerCheck])).graphId);
+  assert.equal(done.status, "succeeded", done.error ?? undefined);
+  const second = fixture(t, { stateDir: path.join(first.dir, "state") });
+  second.root.cwd = first.dir;
+  await second.client.initialize();
+  const start = (writer: typeof ledgerWriter) => second.run([writer, ledgerCheck], { isolation: "worktree" });
+  await assert.rejects(start(ledgerWriter), /already finished/);
+  assert.equal(second.log("writer").length, 0);
+  const revised = { ...assignment, note: "Also cover a fresh document" };
+  writeLedger(first.dir, prerequisite, { ...entry, ...revised });
+  const launched = await start({ ...ledgerWriter, instruction: JSON.stringify(revised) });
+  const result = await second.finished(launched.graphId);
+  assert.equal(result.status, "succeeded", result.error ?? undefined);
+  assert.notEqual(result.tasks[0]?.ledgerRevision, done.tasks[0]?.ledgerRevision);
+});
