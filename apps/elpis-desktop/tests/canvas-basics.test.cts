@@ -247,7 +247,7 @@ test('reconnecting during run preparation cannot submit the old run and keeps ed
     const pendingRepository = page.waitForRequest(req => new URL(req.url()).pathname === '/api/repository');
     await canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
     await pendingRepository;
-    assert.equal(created, 1, 'the original online attempt created its root before the connection changed');
+    assert.equal(created, 0, 'a pending repository check must not create an empty coordinator chat');
     const offline = canvas.getByRole('status').filter({ hasText: 'Reconnect to design or run workflows. Your draft stays editable.' });
     f.emit('connection', { connected: false }); await offline.waitFor();
     const edited = 'Keep the edit made during interrupted preparation';
@@ -264,7 +264,8 @@ test('reconnecting during run preparation cannot submit the old run and keeps ed
     await retried;
     const sent = f.posts.filter(post => post.path === '/api/workflows/run');
     assert.equal(sent.length, 1);
-    assert.equal(required(sent[0]).body.rootThreadId, 'created-2', 'only the explicit new attempt starts the run');
+    assert.equal(created, 1, 'only the explicit retry creates a coordinator chat');
+    assert.equal(required(sent[0]).body.rootThreadId, 'created-1', 'the retry uses that single conversation');
     assert.equal(required(sent[0]).body.isolation, 'worktree');
     assert.equal(await request.inputValue(), edited);
     assert.deepEqual(f.errors, []);

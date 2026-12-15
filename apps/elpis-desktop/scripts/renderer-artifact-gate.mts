@@ -65,7 +65,9 @@ export async function runUiFile(file: PlanFile, root: string, evidence: string, 
   });
   const output = `${result.stdout || ''}${result.stderr || ''}`;
   await fs.writeFile(path.join(evidence, `${file.source}-${file.name.replaceAll('/', '-')}.tap`), output);
-  assert.equal(result.status, 0, `${file.source}/${file.name} failed: ${result.error?.message || output.slice(-1800)}`);
+  const failure = output.search(/^not ok /m);
+  const excerpt = failure < 0 ? output.slice(-1800) : output.slice(failure, failure + 2400);
+  assert.equal(result.status, 0, `${file.source}/${file.name} failed: ${result.error?.message || excerpt}`);
   // Node counts an empty file's wrapper as one passing test. Require actual named cases too.
   const cases = [...output.matchAll(/^# Subtest: (.+)\r?$/gm)].map(match => { assert(match[1]); return match[1]; })
     .filter(name => name !== file.name && !name.endsWith(`/${file.name}`));
