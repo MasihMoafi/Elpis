@@ -8,7 +8,11 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, follow-check, goals, continuity, routing, compaction, ui, full, build]
+        options: [check, follow-check, goals, continuity, routing, compaction, terminal, ui, full, build]
+      runtime_run:
+        description: 'Successful Linux verification run to reuse for terminal checks'
+        type: string
+        required: false
       compiler_cache:
         description: 'Cache individual release compilations during manual build verification'
         type: boolean
@@ -38,6 +42,57 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  terminal:
+    if: github.event_name == 'workflow_dispatch' && inputs.verification == 'terminal'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 50
+          persist-credentials: false
+      - name: Require a successful package from this checkout's engine history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.runtime_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN")
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .conclusion == "success" and .event == "workflow_dispatch" and .head_repository.full_name == $repo
+            and .path == ".github/workflows/embedded-elpis-linux.yml"' <<< "$info"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts" --jq '[.artifacts[] | select(.name == "elpis-linux-x86_64" and .expired == false)] | length' | grep -qx 1
+          sha=$(jq -er .head_sha <<< "$info")
+          git merge-base --is-ancestor "$sha" HEAD
+          git diff --exit-code "$sha" HEAD -- codex-rs tools/elpis-claude
+          echo "RUNTIME_SHA=$sha" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.runtime_run }}
+          name: unverified-diagnostic-runtime
+          path: runtime
+      - name: Check the package inputs
+        working-directory: runtime
+        run: |
+          test "$(cat runtime-source.txt)" = "$RUNTIME_SHA"
+          sha256sum --check runtime-SHA256SUMS
+          chmod +x elpis codex-code-mode-host bwrap
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Install launcher dependencies
+        run: |
+          command -v tmux || sudo -n apt-get install -y --no-install-recommends tmux
+          npm ci --prefix tools/elpis-claude --ignore-scripts
+          npm ci --prefix apps/elpis-desktop --ignore-scripts
+      - name: Check first input, queue shortcuts and recovery against loopback providers
+        run: bash scripts/check-terminal-runtime.sh "$PWD/runtime/elpis"
+
   schemas:
     if: github.event_name == 'workflow_dispatch' && inputs.verification == 'check'
     runs-on: ubuntu-24.04
@@ -464,12 +519,7 @@ jobs:
           # These fixtures own isolated homes and processes; collect every failure in one run.
           failed=0
           node scripts/shared-runtime.test.cts "$PWD/codex-rs/target/release/elpis" || failed=1
-          node scripts/terminal-input.test.cts "$PWD/codex-rs/target/release/elpis" --launcher || failed=1
-          for mode in --default-queue --remap-queue --disable-queue; do
-            node scripts/terminal-input.test.cts "$PWD/codex-rs/target/release/elpis" --queue-shortcut "$mode" || failed=1
-          done
-          node scripts/terminal-input.test.cts "$PWD/codex-rs/target/release/elpis" --queue-recall || failed=1
-          node scripts/continuity-workflows-terminal.test.cts "$PWD/codex-rs/target/release/elpis" || failed=1
+          bash scripts/check-terminal-runtime.sh "$PWD/codex-rs/target/release/elpis" || failed=1
           node scripts/shared-provider-sessions.test.cts "$PWD/codex-rs/target/release/elpis" || failed=1
           node scripts/shared-provider-sessions.test.cts "$PWD/codex-rs/target/release/elpis" --gemini || failed=1
           node scripts/permissions-bridge.test.cts "$PWD/codex-rs/target/release/elpis" --shared || failed=1
