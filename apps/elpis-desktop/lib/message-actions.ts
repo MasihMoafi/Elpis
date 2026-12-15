@@ -92,7 +92,7 @@ export function createMessageActions({
     const stale = new Set(entries.slice(Math.max(index, 0)).map(entry => entry.turnId));
     const overrides = retryModel ? { ...nextTurn[thread.id], model: retryModel } : nextTurn[thread.id];
     const sendReplacement = () =>
-      api<{ turn?: { id: string }; rewound?: boolean; sendError?: string; kept?: boolean }>(
+      api<{ turn?: { id: string }; rewound?: boolean; sendError?: string; undo?: "undo"; kept?: boolean }>(
         `/threads/${encodeURIComponent(thread.id)}/revert`,
         { beforeTurnId: turnId, text: replacement, ...(overrides?.model ? { model: overrides.model } : {}) },
       );
@@ -121,7 +121,9 @@ export function createMessageActions({
     });
     if (result.rewound && result.sendError) {
       saveDraft(`recovery-${thread.id}`, replacement);
+      transcripts.current.delete(thread.id);
       if (selectedRef.current?.id === thread.id) await loadThread(thread);
+      setRewindActions(prev => ({ ...prev, [thread.id]: result.undo }));
       setRuntimeNotices(prev => ({
         ...prev,
         [thread.id]: `${result.sendError} Your edited message is saved separately below; your composer draft is unchanged.`,

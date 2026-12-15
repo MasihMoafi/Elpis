@@ -103,18 +103,45 @@ export async function impl_revert(this: DesktopClient, clientState: ClientState,
         throw new BridgeError("The running turn has not stopped. Try editing again.", 409);
     }
     // As ChatGPT does, the chat as it was stays one click away (‹ 1/2 ›): an archived copy keeps it.
-    const { moved } = await internal_turnIdsFrom.call(this, clientState, id, beforeTurnId);
+    const { earlier, moved } = await internal_turnIdsFrom.call(this, clientState, id, beforeTurnId);
     const copy = await internal_keepVersion.call(this, clientState, thread);
+    const prefix = thread.id;
+    const recover = async (error: unknown, acknowledged: boolean) => {
+      // A replacement without a new prompt has nowhere to render version arrows.
+      // Keep the original selectable through Undo and bind a later send to that version.
+      const history = clientState.rewindHistory;
+      const expected = earlier.at(-1) ?? null;
+      const tip = await history.tip(prefix).catch(() => undefined);
+      if (!acknowledged && tip !== undefined && tip !== expected) throw error;
+      const undo = tip === expected;
+      if (undo || tip === undefined) {
+        await history.save({
+          original: copy, prefix, current: prefix, action: "undo",
+          tips: { [copy]: moved.at(-1) ?? null, [prefix]: expected },
+          ...(undo ? { continuation: { turnId: beforeTurnId, inherited: earlier } } : {}),
+        });
+      }
+      if (!acknowledged && !undo) throw error;
+      await clientState.versions.record(prefix, beforeTurnId, copy, undefined, moved);
+      const detail = error instanceof Error ? error.message : String(error);
+      return {
+        rewound: true, beforeTurnId,
+        ...(undo ? { undo: "undo" as const } : {}),
+        sendError: `Conversation was rewound, but its replacement message was not confirmed: ${detail}`,
+      };
+    };
     try {
       await internal_rpc(this, clientState, "thread/revert", { threadId: id, beforeTurnId });
     } catch (error) {
       // Reload runs after commit and can report -32601 for an unsupported store read.
       // Only discard the original when parameter validation rejected the request.
-      if (error instanceof BridgeError && "code" in error && error.code === -32602)
+      if (error instanceof BridgeError && "code" in error && error.code === -32602) {
         await internal_rpc(this, clientState, "thread/delete", { threadId: copy }).catch(() => {});
-      throw error;
+        throw error;
+      }
+      return recover(error, false);
     }
-    let started, sendError;
+    let started;
     try {
       started = await internal_startTurn.call(this, clientState, thread, {
         threadId: id,
@@ -123,10 +150,10 @@ export async function impl_revert(this: DesktopClient, clientState: ClientState,
         ...(effort ? { effort } : {}),
       });
     } catch (error) {
-      sendError = `Conversation was rewound, but its replacement message was not confirmed: ${error instanceof Error ? error.message : String(error)}`;
+      return recover(error, true);
     }
-    await clientState.versions.record(id as string, beforeTurnId, copy, started?.turn?.id, moved);
-    return sendError ? { rewound: true, beforeTurnId, sendError } : started;
+    await clientState.versions.record(prefix, beforeTurnId, copy, started.turn.id, moved);
+    return started;
   });
 }
 

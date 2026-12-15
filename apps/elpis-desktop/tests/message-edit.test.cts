@@ -219,3 +219,34 @@ test('editing an earlier version while working hides the old branch immediately 
     ]);
   });
 });
+
+test('after a confirmed rewind and refused send the edited message stays separate from the composer draft', async t => {
+  const history: History = [
+    user('earlier', 'earlier-user', 'Earlier input'), reply('earlier', 'Earlier reply'),
+    user('latest', 'latest-user', PROMPT), reply('latest', 'Original answer'),
+  ];
+  await using(t, {
+    '/api/threads/chat-a': () => ({ thread, data: [...history].reverse(), nextCursor: null }),
+    '/api/threads/chat-a/revert': () => {
+      history.length = 2;
+      return { rewound: true, sendError: 'Replacement refused', undo: 'undo' };
+    },
+  }, async ({ page, composer, posts }) => {
+    await composer.fill('Separate composer draft');
+    await page.locator('.user-turn').filter({ hasText: PROMPT }).getByRole('button', { name: 'Edit message' }).click();
+    const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+    await edit.fill('Revised but unsent');
+    await edit.press('Enter');
+    await page.getByRole('button', { name: 'Undo rewind', exact: true }).waitFor();
+    await page.getByText('Recover unsent message', { exact: true }).click();
+    await page.getByText('Revised but unsent', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Original answer', { exact: true }).count(), 0);
+    assert.equal(await composer.inputValue(), 'Separate composer draft');
+    assert.equal(await page.getByRole('button', { name: 'Use in composer', disabled: true }).count(), 1);
+    await composer.fill('');
+    await page.getByRole('button', { name: 'Use in composer', exact: true }).click();
+    assert.equal(await composer.inputValue(), 'Revised but unsent');
+    assert.equal(await page.getByText('Recover unsent message', { exact: true }).count(), 0);
+    assert.equal(posts.filter(post => post.path.endsWith('/revert')).length, 1);
+  });
+});

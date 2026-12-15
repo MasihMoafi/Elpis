@@ -264,7 +264,9 @@ test("a committed rewind keeps the archived original if its reply is lost or rel
           const request = JSON.parse(raw);
           if (request.method === "thread/turns/list") {
             socket.sent.push(request);
-            const data = root.turns.map(({ id, status }) => ({ id, status }));
+            const turns = request.params.threadId === FORK ? original : root.turns;
+            const data = turns.map(({ id, status }) => ({ id, status }));
+            if (request.params.sortDirection === "desc") data.reverse();
             const result = { data, nextCursor: null };
             queueMicrotask(() => socket.emit("message", JSON.stringify({ id: request.id, result })));
             return;
@@ -283,20 +285,54 @@ test("a committed rewind keeps the archived original if its reply is lost or rel
           // Each timer is set before send. Shorten only the next request, the rewind.
           if (!error && request.method === "thread/archive") client.timeoutMs = 20;
         };
-        await assert.rejects(
-          client.revert(ROOT, { beforeTurnId: "turn-1", text: "Edited prompt" }),
-          error ?? /outcome is unknown/,
-        );
+        const result = await client.revert(ROOT, { beforeTurnId: "turn-1", text: "Edited prompt" });
+        assert.ok(result && "sendError" in result && typeof result.sendError === "string");
+        assert.ok(result.sendError.includes(error?.message ?? "outcome is unknown"));
+        assert.ok("undo" in result && result.undo === "undo");
         assert.deepEqual(root.turns, original.slice(0, 1));
         assert.equal(socket.sent.filter(row => row.method === "thread/revert").length, 1);
         assert.equal(socket.sent.some(row => row.method === "turn/start" || row.method === "thread/delete"), false);
         const backup = required(threads.get(FORK));
         assert.equal(backup.archived, true);
         assert.deepEqual("turns" in backup && backup.turns, original);
+        assert.deepEqual(await client.rewind(ROOT, { action: "status" }), { action: "undo" });
+        const restored = await client.rewind(ROOT, { action: "undo" });
+        assert.ok(restored && "thread" in restored && restored.thread.id === FORK);
+        assert.ok(!backup.archived);
+        assert.equal(root.archived, true);
+        assert.deepEqual(await client.rewind(FORK, { action: "status" }), { action: "redo" });
+        await client.rewind(FORK, { action: "redo" });
+        await client.send(ROOT, { text: "Edited prompt" });
+        assert.deepEqual((await client.versions(ROOT, { action: "list" })).versions, [
+          { turnId: "new-turn", index: 2, count: 2, previous: FORK },
+        ]);
       } finally {
         client.close();
       }
     });
+});
+
+test("an ambiguous error with the original turn still present never reports a rewind or starts a replacement", async () => {
+  const { client, socket, threads } = fixture();
+  try {
+    await client.initialize();
+    const send = socket.send;
+    socket.send = raw => {
+      const request = JSON.parse(raw);
+      if (!["thread/revert", "thread/turns/list"].includes(request.method)) return send(raw);
+      socket.sent.push(request);
+      const response = request.method === "thread/revert"
+        ? { error: { code: -32603, message: "Storage unavailable" } }
+        : { result: { data: [{ id: "turn-1", status: "completed" }], nextCursor: null } };
+      queueMicrotask(() => socket.emit("message", JSON.stringify({ id: request.id, ...response })));
+    };
+    await assert.rejects(client.revert(ROOT, { beforeTurnId: "turn-1", text: "Edited prompt" }), /Storage unavailable/);
+    assert.equal(await client.rewind(ROOT, { action: "status" }), null);
+    assert.equal(required(threads.get(FORK)).archived, true);
+    assert.ok(!socket.sent.some(row => row.method === "turn/start" || row.method === "thread/delete"));
+  } finally {
+    client.close();
+  }
 });
 
 test("a rejected native rewind never claims success and never starts its replacement", async () => {

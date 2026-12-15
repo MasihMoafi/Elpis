@@ -314,6 +314,12 @@ test('editing an earlier message continues from the edit, keeps its attachment, 
   const request = h.provider.requests.at(-1); assert.ok(request); const asked = JSON.stringify(request.body.input);
   assert.match(asked, /second question EDITED/); assert.match(asked, /Attached note body 4417/); assert.match(asked, /Answer one/);
   assert.doesNotMatch(asked, /third question|Answer three|Answer two"/);
+  const composer = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
+  h.replies.push('Edited follow-up reply');
+  await composer.fill('Continue the edited question');
+  await composer.press('Enter');
+  await page.getByText('Edited follow-up reply', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor({ state: 'hidden' });
   // ChatGPT's ‹ 2/2 ›: the earlier version is one click away, and back.
   const edited = h.turn('second question EDITED');
   await edited.getByText('2 / 2', { exact: true }).waitFor();
@@ -321,10 +327,12 @@ test('editing an earlier message continues from the edit, keeps its attachment, 
   await page.getByText('Answer three', { exact: true }).waitFor();
   const old = await h.transcript();
   for (const back of ['first question', 'Answer one', 'second question', 'Answer two', 'third question', 'Answer three']) assert.ok(old.includes(back), `${back} is back in the earlier version`);
-  assert.ok(!old.includes('second question EDITED'));
+  assert.doesNotMatch(old, /second question EDITED|Continue the edited question|Edited follow-up reply/);
   await h.turn('second question').getByText('1 / 2', { exact: true }).waitFor();
   await h.turn('second question').getByRole('button', { name: 'Next version', exact: true }).click();
   await page.getByText('Answer two edited', { exact: true }).waitFor();
+  await page.getByText('Edited follow-up reply', { exact: true }).waitFor();
+  assert.equal(await h.turn('Continue the edited question').count(), 1);
   assert.ok(!(await h.transcript()).includes('third question'));
   assert.deepEqual(h.errors, []);
 }));

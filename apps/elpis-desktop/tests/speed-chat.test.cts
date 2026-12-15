@@ -10,8 +10,9 @@ const { performance } = require('node:perf_hooks');
 type Fiber = { flags: number; type: (Function & { displayName?: string }) | unknown; child?: Fiber | null; sibling?: Fiber | null };
 type LongTask = { start: number; ms: number };
 type KeyTiming = { createdMs: number; capturedMs: number };
-type InputTiming = { key: KeyTiming | null; inputMs: number; bubbledMs: number | null; firstFrameMs: number; secondFrameMs: number };
-declare global { interface Window { __speedCommits: Record<string, number>[]; __speedLong: LongTask[]; __speedInput: InputTiming[]; __speedFrames: number[]; __speedFrameAt: number; __speedScroll: boolean; __REACT_DEVTOOLS_GLOBAL_HOOK__: { supportsFiber: boolean; renderers: Map<number, unknown>; inject(renderer: unknown): number; onCommitFiberRoot(id: number, root: { current: Fiber }): void; onCommitFiberUnmount(): void } } }
+type PresentedKey = { createdMs: number; dispatchWaitMs: number; handlingMs: number; presentationWaitMs: number; durationMs: number };
+type InputTiming = { key: KeyTiming | null; inputCreatedMs: number; inputMs: number; bubbledMs: number | null; firstFrameMs: number; secondFrameMs: number };
+declare global { interface Window { __speedCommits: Record<string, number>[]; __speedLong: LongTask[]; __speedInput: InputTiming[]; __speedPresented: PresentedKey[]; __speedFrames: number[]; __speedFrameAt: number; __speedScroll: boolean; __REACT_DEVTOOLS_GLOBAL_HOOK__: { supportsFiber: boolean; renderers: Map<number, unknown>; inject(renderer: unknown): number; onCommitFiberRoot(id: number, root: { current: Fiber }): void; onCommitFiberUnmount(): void } } }
 type ProcessSample = { id: number; cpuTime: number };
 type CDP = { send(method: 'Performance.getMetrics'): Promise<{ metrics: { name: string; value: number }[] }>; send(method: 'SystemInfo.getProcessInfo'): Promise<{ processInfo: (ProcessSample & { type: string })[] }>; send(method: 'Profiler.stop'): Promise<{ profile: unknown }>; send(method: string, params?: object): Promise<void> };
 type SpeedPage = Omit<Page, 'context'> & { context(): { newCDPSession(page: SpeedPage): Promise<CDP>; browser(): { newBrowserCDPSession(): Promise<CDP>; version(): string } } };
@@ -21,7 +22,7 @@ type HistoryItem = { id: string; type: string; content?: { type: string; text: s
 type Phase = { ms: number; taskOccupancyMs: number; scriptMs: number; layoutMs: number; longTasks: LongTask[]; commits: Record<string, number>[] };
 type Sample = { timings: InputTiming[]; samples: number[]; p95: number; max: number; deltas?: number };
 type Cpu = { atMs: number; uncertaintyMs: number; processes: ProcessSample[] };
-type Report = { navigationStartUs?: number; label: string; large: boolean; at: string; items: number; bytes: number; browser: string; phases: Record<string, Phase>; typing?: Sample; streaming?: Sample; scroll?: { samples: number[]; top: number; p95?: number; dropped?: number }; idleStateBefore?: unknown; idleStateAfter?: unknown; idleCpu?: { before: Cpu; after: Cpu; measurement: string; ms?: number; elapsedMs?: number }; idleCpuPercent?: number; idleTaskOccupancyPercent?: number; domNodes?: number | undefined };
+type Report = { presentedKeys?: PresentedKey[]; navigationStartUs?: number; label: string; large: boolean; at: string; items: number; bytes: number; browser: string; phases: Record<string, Phase>; typing?: Sample; streaming?: Sample; scroll?: { samples: number[]; top: number; p95?: number; dropped?: number }; idleStateBefore?: unknown; idleStateAfter?: unknown; idleCpu?: { before: Cpu; after: Cpu; measurement: string; ms?: number; elapsedMs?: number }; idleCpuPercent?: number; idleTaskOccupancyPercent?: number; domNodes?: number | undefined };
 
 const COUNT = 600; // Five items per turn, including large command output and a real diff.
 const large = process.env.ELPIS_SPEED_LARGE === '1';
@@ -94,7 +95,23 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
     // The paint budget starts at input. Keep earlier dispatch and synchronous handling
     // separate so a queued key or a slow React update is visible in the same profile.
     let pendingKey: KeyTiming | null = null;
-    const inComposer = (event: Event) => event.target instanceof HTMLTextAreaElement && event.target.getAttribute('aria-label') === 'Message Elpis';
+    const inComposer = ({ target }: { target: EventTarget | null }) => target instanceof HTMLTextAreaElement && target.getAttribute('aria-label') === 'Message Elpis';
+    // Event Timing reports presentation independently of our two frame callbacks.
+    // Chromium rounds durations to 8 ms and omits fast events. Keep absolute timestamps
+    // for matching to the raw key samples and CPU profile, never the key or input value.
+    window.__speedPresented = [];
+    const eventOptions = { type: 'event', durationThreshold: 16 };
+    new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) {
+        if (!(entry instanceof PerformanceEventTiming) || entry.name !== 'keydown' || !inComposer(entry)) continue;
+        const { startTime, processingStart, processingEnd, duration } = entry;
+        window.__speedPresented.push({
+          createdMs: startTime, dispatchWaitMs: processingStart - startTime,
+          handlingMs: processingEnd - processingStart,
+          presentationWaitMs: Math.max(0, duration - (processingEnd - startTime)), durationMs: duration,
+        });
+      }
+    }).observe(eventOptions);
     document.addEventListener('keydown', event => {
       pendingKey = inComposer(event) ? { createdMs: event.timeStamp, capturedMs: performance.now() } : null;
     }, true);
@@ -103,11 +120,13 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
     document.addEventListener('input', event => { if (inComposer(event)) bubbled.set(event, performance.now()); });
     document.addEventListener('input', event => {
       if (!inComposer(event)) return;
-      const inputMs = performance.now(), key = pendingKey;
+      // Capture the phase buffer now. A delayed frame from clearing the composer
+      // between phases must never be counted as a streaming keystroke.
+      const inputMs = performance.now(), inputCreatedMs = event.timeStamp, key = pendingKey, buffer = window.__speedInput;
       pendingKey = null;
       requestAnimationFrame(() => {
         const firstFrameMs = performance.now();
-        requestAnimationFrame(() => window.__speedInput.push({ inputMs, firstFrameMs, secondFrameMs: performance.now(), key, bubbledMs: bubbled.get(event) ?? null }));
+        requestAnimationFrame(() => buffer.push({ inputCreatedMs, inputMs, firstFrameMs, secondFrameMs: performance.now(), key, bubbledMs: bubbled.get(event) ?? null }));
       });
     }, true);
   });
@@ -188,6 +207,11 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
       const timings = await page.evaluate(() => window.__speedInput);
       const samples = timings.map(({ inputMs, secondFrameMs }) => secondFrameMs - inputMs);
       assert.equal(samples.length, text.length, 'every real input reaches a paint');
+      for (const { key, inputCreatedMs, inputMs, bubbledMs, firstFrameMs, secondFrameMs } of timings) {
+        assert.ok(key && key.createdMs <= key.capturedMs && key.capturedMs <= inputMs, 'every input has a matching keydown');
+        assert.ok(inputCreatedMs <= inputMs && bubbledMs !== null && inputMs <= bubbledMs
+          && bubbledMs <= firstFrameMs && firstFrameMs <= secondFrameMs, 'input dispatch and both frame callbacks are ordered');
+      }
       return { timings, samples, p95: p95(samples), max: Math.max(...samples) };
     };
     await phase('typing', async () => { report.typing = await type('measure typing latency'); });
@@ -217,6 +241,7 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
       const deltas = setInterval(() => { if (sent >= 80) return; sent++; f.emit('message', { method: 'item/agentMessage/delta', params: { threadId: 'chat-a', turnId: 'speed-live', itemId: 'speed-reply', delta: `chunk-${sent} ` } }); }, 20);
       try { report.streaming = await type('typing during a streaming response'); }
       finally { clearInterval(deltas); }
+      assert.match(await page.locator('.message.agent').last().innerText(), /\bchunk-1\b/, 'a partial reply rendered before completion');
       const text = Array.from({ length: sent }, (_, i) => `chunk-${i + 1} `).join('');
       f.emit('message', { method: 'item/completed', params: { threadId: 'chat-a', turnId: 'speed-live', item: { id: 'speed-reply', type: 'agentMessage', text, status: 'completed' } } });
       f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 'speed-live', status: 'completed' } } });
@@ -268,6 +293,7 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
     // 3%, not 2%: Masih chose the sidebar wordmark's light to sweep all the time (10 Nov), which measured 2.19% idle.
     await t.test('idle budget', () => { const cpu = report.idleCpuPercent; assert.ok(cpu !== undefined); assert.ok(cpu < 3, `idle renderer CPU ${cpu.toFixed(2)}% >= 3%`); });
   } finally {
+    report.presentedKeys = await page.evaluate(() => window.__speedPresented).catch(() => []);
     await fs.writeFile(path.join(destination, `${label}.json`), JSON.stringify(report, null, 2));
     console.log('SPEED', JSON.stringify({ label, open: report.phases.open?.ms, typing: report.typing?.p95, scroll: report.scroll?.p95, streaming: report.streaming?.p95,
       idle: report.idleCpuPercent, idleCpuMs: report.idleCpu?.ms, idleWindowMs: report.idleCpu?.elapsedMs, idleTaskOccupancyPercent: report.idleTaskOccupancyPercent, nodes: report.domNodes }));
