@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, MessageSquare } from "lucide-react";
 import { agentState } from "@/lib/agents";
 import { title, type Thread } from "@/lib/api";
 import { workflowBlockers, type WorkflowBlocker } from "@/lib/workflow-blockers";
@@ -77,12 +77,14 @@ export function ZenDigest({ close }: { close: () => void }) {
         variant="ghost"
         size="content"
         className="flex w-full min-w-0 shrink-0 flex-col items-stretch gap-1 px-2 py-1 text-start"
-        title={name}
+        title={`Open source chat · ${name}`}
         onClick={() => { zen.open(entry); close(); }}
       >
-        <span className="flex min-w-0 justify-between gap-2">
+        <span className="sr-only">Open source chat</span>
+        <span className="flex min-w-0 items-center gap-2">
           <bdi className="truncate">{name}</bdi>
-          <span className="shrink-0 text-muted-foreground">{reason}</span>
+          <span className="ms-auto shrink-0 text-muted-foreground">{reason}</span>
+          <MessageSquare aria-hidden="true" />
         </span>
         {blocker && (
           <span className="flex min-w-0 flex-col text-muted-foreground">

@@ -214,10 +214,19 @@ async function replyMoved(
     const width = FACE_SIDE + Math.max(note ? 480 : 0, painted.width),
       height = Math.max(FACE, noteHeight + gap + painted.height);
     const bounds = (e: DrawingElement) => {
+      // Excalidraw stores a stroke at its first point, which may be anywhere inside its bounds.
+      let left = e.x, top = e.y;
+      if (Array.isArray(e.points)) {
+        for (const point of e.points) {
+          if (!Array.isArray(point) || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) continue;
+          left = Math.min(left, e.x + point[0]);
+          top = Math.min(top, e.y + point[1]);
+        }
+      }
       const angle = e.angle || 0,
         w = Math.abs(e.width * Math.cos(angle)) + Math.abs(e.height * Math.sin(angle)),
         h = Math.abs(e.width * Math.sin(angle)) + Math.abs(e.height * Math.cos(angle));
-      return { x: e.x + e.width / 2 - w / 2, y: e.y + e.height / 2 - h / 2, width: w, height: h };
+      return { x: left + e.width / 2 - w / 2, y: top + e.height / 2 - h / 2, width: w, height: h };
     };
     const a = previousFace
       ? { x: previousFace.x, y: previousFace.y - 40, height: 0 }
@@ -227,12 +236,11 @@ async function replyMoved(
     const x = a.x,
       group = `love-reply-group-${turnId}`;
     let y = a.y + a.height + 40;
+    const obstacles = live.map(bounds);
     for (;;) {
-      const hits = live
-        .map(bounds)
-        .filter(
-          e => x < e.x + e.width + 24 && x + width + 24 > e.x && y < e.y + e.height + 24 && y + height + 24 > e.y,
-        );
+      const hits = obstacles.filter(
+        e => x < e.x + e.width + 24 && x + width + 24 > e.x && y < e.y + e.height + 24 && y + height + 24 > e.y,
+      );
       if (!hits.length) break;
       y = Math.max(...hits.map(e => e.y + e.height)) + 40;
     }

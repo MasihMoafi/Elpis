@@ -269,3 +269,43 @@ test('a saved workflow waiting for the Mother review cannot start a second revie
     assert.equal(f.posts.some(post => post.path.endsWith('/merge')), false);
   } finally { await f.close(); }
 });
+
+test('workflow completion checks every stage, independent proof and the recorded run status', async () => {
+  const criteria = ['Reopen the saved draft'];
+  const write = { id: 'write', title: 'Save draft', assignedThreadId: 'writer', kind: 'implement', status: 'succeeded', acceptanceCriteria: criteria };
+  const check = { id: 'check', title: 'Check draft', assignedThreadId: 'checker', kind: 'verify', status: 'succeeded',
+    dependsOn: ['write'], acceptanceCriteria: criteria, result: { checks: ['Reopened the draft'] }, evidence: ['One draft restored'] };
+  const saved = { id: 'completion', rootThreadId: 'chat-a', name: 'Drafts', status: 'succeeded', tasks: [write, check] };
+  let current: import('./workflow-identity.fixtures.cts').Run = { ...saved, tasks: [write, { ...check, evidence: [' '] }] };
+  const f = await open('light', [current], {}, { writer: 'Draft writer', checker: 'Draft reviewer' }, {
+    '/api/workflows': () => ({ data: [current] }),
+    '/api/threads/writer': () => ({ thread: base('writer', 'Draft writer'), data: [], nextCursor: null }),
+    '/api/threads/checker': () => ({ thread: base('checker', 'Draft reviewer'), data: [], nextCursor: null }),
+  });
+  try {
+    await row(f.page, 'chat-a').locator('.thread-link').click();
+    const progress = f.page.getByRole('region', { name: 'Live workflow progress' });
+    const refresh = () => progress.getByRole('button', { name: 'Refresh live progress' }).click();
+    await progress.getByText('2 checkpoints remaining').waitFor();
+    await progress.getByText('Record the results of an independent check').first().waitFor();
+    current = { ...saved, next: { status: 'failed', tasks: [
+      { ...write, title: 'Send draft', status: 'blocked', failureReason: 'Missing destination' },
+      { id: 'report', title: 'Send receipt', dependsOn: ['write'], status: 'pending' },
+    ] } };
+    await refresh();
+    const remaining = progress.getByRole('list', { name: 'Remaining checkpoints' });
+    await remaining.getByText(/Missing destination/).waitFor();
+    await remaining.getByText(/Draft writer/).waitFor();
+    assert.match(await remaining.innerText(), /Unassigned/);
+    assert.match(await remaining.innerText(), /Resolve Send draft/);
+    current = { ...saved, status: 'cancelled' };
+    await refresh();
+    await progress.getByText(/Run cancelled/).waitFor();
+    assert.equal(await progress.getByText('Run verified').count(), 0);
+    current = saved;
+    await refresh();
+    await progress.getByText('Run verified').waitFor();
+    assert.equal(await remaining.count(), 0);
+    assert.equal(f.posts.some(post => /^\/api\/workflows\/(?:run|[^/]+\/(?:resume|merge))$/.test(post.path)), false);
+  } finally { await f.close(); }
+});

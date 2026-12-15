@@ -1,5 +1,6 @@
 "use client";
 
+import { owner, workflowCompletion } from "@/lib/roadmap";
 import { runCard } from "@/lib/run-card";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentIdentity, agentColourSlots } from "@/components/agent-identity";
@@ -237,6 +238,7 @@ export function WorkflowProgress({
   onRefresh?: () => void;
   compact?: boolean;
 }) {
+  const { status: completion, remaining } = useMemo(() => workflowCompletion(run), [run]);
   const active = team.agents.filter(workflowThreadActive).length;
   const agentColours = agentColourSlots(
     team.agents.map(thread => ({
@@ -312,6 +314,27 @@ export function WorkflowProgress({
         <p className="text-xs text-muted-foreground">
           Mother agent is the run’s parent chat. No separate supervisor was recorded.
         </p>
+      )}
+      {completion && <p role="status">{completion}</p>}
+      {!!remaining.length && (
+        <Disclosure open={!compact}>
+          <DisclosureSummary>
+            {remaining.length} {remaining.length === 1 ? "checkpoint" : "checkpoints"} remaining
+          </DisclosureSummary>
+          <ol aria-label="Remaining checkpoints" className="space-y-2 pt-2 [overflow-wrap:anywhere]">
+            {remaining.map(({ task, stage, state, next }) => {
+              const id = owner(task);
+              const agent = id && byId.get(id);
+              return (
+                <li key={JSON.stringify([stage, task.id])}>
+                  <strong>{stage ? "Next stage · " : ""}{task.title || task.id} · {state}</strong>
+                  <p className="text-muted-foreground">Owner · {agent ? title(agent) : id || "Unassigned"}</p>
+                  <p>{next}</p>
+                </li>
+              );
+            })}
+          </ol>
+        </Disclosure>
       )}
       {supervision && (
         <div className="workflow-progress-report space-y-1" role="status" aria-label="Mother agent supervision">

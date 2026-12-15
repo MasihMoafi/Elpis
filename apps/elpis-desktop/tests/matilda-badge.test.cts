@@ -182,6 +182,7 @@ test('Matilda shows a queued local notice on first opening, then keeps it in his
   await pin.click();
   const first = mini.getByText('Your meeting moved to Friday.');
   await first.waitFor();
+  assert.equal(await mini.getByRole('log').getByRole('button', { name: /Open source chat/ }).count(), 0, 'a text-only notice has no source');
   await badge.waitFor({ state: 'detached' });
   await send('b', 'Please confirm the new time.');
   await mini.getByText('Please confirm the new time.').waitFor();
@@ -283,6 +284,40 @@ test('Zen hides routine replies, keeps decisions and conversation, and survives 
   await inbox.getByText('Weekly summary').waitFor();
   assert.equal(await inbox.getByText('Proof review').count(), 0);
   await answer.waitFor();
+  assert.deepEqual(f.errors, []);
+});
+
+test('Matilda opens the exact decision chat and keeps the unsent follow-up private', async (t: import('node:test').TestContext) => {
+  const f = await loveSpotFixture({});
+  t.after(() => f.close());
+  const { page } = f;
+  const decision = {
+    id: 'decision-source', name: 'بازبینی Release', preview: 'private review prompt',
+    status: { type: 'active', activeFlags: ['waitingOnUserInput'] },
+  };
+  f.chats.push({ id: 'same-name', name: decision.name }, decision);
+  await page.reload();
+  await page.getByRole('button', { name: 'Pin Matilda', exact: true }).click();
+  const open = page.getByRole('region', { name: 'Pinned Matilda' }).getByRole('button', { name: 'Chat with Matilda' });
+  await open.click();
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+  const draft = mini.getByRole('textbox', { name: 'Message Matilda' });
+  await page.evaluate(() => {
+    const store = window.elpisDesktop?.storage ?? sessionStorage;
+    store.setItem('elpis-draft-v1:decision-source', 'Unsent source draft');
+  });
+  await draft.fill('Keep this in the pin.');
+  const source = mini.getByRole('button', { name: /Open source chat.*بازبینی Release.*Needs input/ });
+  await source.waitFor();
+  assert.doesNotMatch(await mini.innerText(), /private review prompt/);
+  await source.press('Enter');
+  await mini.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => localStorage.getItem('elpis-last-chat') === 'decision-source');
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Elpis"]')?.value === 'Unsent source draft');
+  await open.click();
+  await draft.waitFor();
+  assert.equal(await draft.inputValue(), 'Keep this in the pin.');
+  assert.equal(f.turns.length, 0);
   assert.deepEqual(f.errors, []);
 });
 

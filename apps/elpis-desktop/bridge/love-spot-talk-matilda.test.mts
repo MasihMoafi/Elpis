@@ -234,10 +234,13 @@ test("Talk is Matilda: who she is goes with every message, and only as text she 
     false,
   );
   // How to paint goes with every turn too, so a chat created before the painting rules changed still follows the current ones.
-  assert.deepEqual(
-    f.sent.map(s => /roughness/.test(s.attachments.find(a => a.name === "How to paint.txt")?.text ?? "")),
-    [true, true, true],
-  );
+  assert.equal(f.sent.length, 3);
+  for (const turn of f.sent) {
+    const rules = turn.attachments.find(a => a.name === "How to paint.txt")?.text ?? "";
+    assert.match(rules, /roughness/);
+    assert.match(rules, /only new shapes/i);
+    assert.match(rules, /one sentence/i);
+  }
   f.finish("turn-3");
   await f.talk.idle();
   await assert.rejects(f.talk.send({ text: "Hi", model: "text", persona: "x".repeat(4001) }), /persona/i);
@@ -332,6 +335,30 @@ test("reopening a recorded painting repairs legacy arrow origins while preservin
     );
   await f.talk.read();
   assert.deepEqual(await f.store.read(), after);
+});
+
+test("a new painting leaves a right-to-left stroke drawn during the turn intact and visible", async t => {
+  const f = await fixture(t);
+  await f.talk.send({ text: "Add a flower", model: "text" });
+  const stroke = {
+    id: "original",
+    type: "freedraw",
+    strokeColor: "#e03131",
+    version: 1,
+    versionNonce: 1,
+    x: 800, y: 80, width: 750, height: 10,
+    points: [[0, 0], [-300, -10], [-750, 0]],
+  };
+  await f.store.save({ elements: [stroke] });
+  const before = (await f.store.read()).scene.elements;
+  f.finish("turn-1", "completed", `I added a flower.\n\`\`\`excalidraw\n${JSON.stringify(flower)}\n\`\`\``);
+  await f.talk.idle();
+  const { elements } = (await f.store.read()).scene;
+  assert.deepEqual(elements.filter(e => e.id === stroke.id), before);
+  const added = elements.filter(e => e.id !== stroke.id);
+  assert.ok(added.some(e => e.id.startsWith("love-paint-")));
+  assert.ok(added.some(e => e.originalText === "I added a flower."));
+  assert.ok(added.every(e => e.y > stroke.y), "the whole reply clears the stroke");
 });
 
 test("Matilda paints: a fenced excalidraw block is drawn beneath her note, checked, grouped, and kept out of the note and the panel", async t => {

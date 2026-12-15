@@ -137,7 +137,11 @@ test('background replies remain unread until their own visible chat regains focu
 
 test('a hidden Love Spot board retains its reply until the board is visible again', async () => {
   const matilda = { ...THREADS[0], id: 'matilda-chat', name: 'Love Spot', preview: 'Love Spot' };
-  const f = await fixture({ threads: [...THREADS, matilda] }), { page } = f;
+  const loveScene = {
+    elements: [{ id: 'love-face-hidden-love', type: 'image', customData: { boardAnswerThread: matilda.id } }],
+    files: {}, appState: {}, page: { name: 'Current page', session: 'fixture-page' },
+  };
+  const f = await fixture({ threads: [...THREADS, matilda], loveScene }), { page } = f;
   try {
     await page.locator('aside.sidebar nav[aria-label="Workspace"]').getByRole('button', { name: 'Love Spot', exact: true }).click();
     await page.locator('section.love-spot').waitFor();

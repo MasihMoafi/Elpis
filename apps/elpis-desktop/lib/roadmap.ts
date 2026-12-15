@@ -3,27 +3,32 @@ import type { Exchange } from "../bridge/roadmap-messages.mts";
 
 import { workflowOwner as owner } from "./workflow-identity";
 export { owner };
-const passed = (task: RecordedTask) => task.status === "succeeded" || task.status === "completed";
+const passed = (task: { status?: string }) => task.status === "succeeded" || task.status === "completed";
 const stopped = (task: RecordedTask) => ["failed", "blocked", "cancelled", "stopped"].includes(task.status ?? "");
 
 function checkEvidence(task: RecordedTask) {
   if (task.kind !== "verify" || !passed(task) || !owner(task)) return "";
   const result = task.result;
+  const raw = typeof result === "string" ? result : result?.summary;
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      const verdict = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+      if (verdict && typeof verdict === "object" && "passed" in verdict)
+        return verdict.passed === true && typeof verdict.summary === "string" ? verdict.summary.trim() : "";
+    } catch { /* Plain summaries require structured checks and evidence below. */ }
+  }
   if (typeof result === "object" && Array.isArray(result?.checks) && result.checks.length &&
       Array.isArray(task.evidence) && task.evidence.length &&
       [...result.checks, ...task.evidence].every(line => typeof line === "string" && line.trim()))
     return [...result.checks, ...task.evidence].join("\n");
-  const raw = typeof result === "string" ? result : result?.summary;
-  if (typeof raw !== "string" || !raw.trim()) return "";
-  try {
-    const verdict = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, ""));
-    return verdict?.passed === true && typeof verdict.summary === "string" ? verdict.summary.trim() : "";
-  } catch { return ""; }
+  return "";
 }
 
-export function checkpoints(run: RecordedWorkflow) {
+export function checkpoints(run: Pick<RecordedWorkflow, "tasks">) {
   const tasks = run.tasks ?? [];
   const byId = new Map(tasks.map(task => [task.id, task]));
+  const duplicates = new Set<string>();
+  for (const task of tasks) if (byId.get(task.id) !== task) duplicates.add(task.id);
   const visiting = new Set<string>(), seen = new Set<string>(), ordered: RecordedTask[] = [];
   const cycles = new Set<string>();
   function visit(task: RecordedTask) {
@@ -51,10 +56,11 @@ export function checkpoints(run: RecordedWorkflow) {
     const criteria = (task.acceptanceCriteria ?? []).filter(value => value.trim());
     const waiting = needs.filter(id => !byId.has(id) || !passed(byId.get(id)!));
     const failed = checks.find(stopped);
-    const reason = task.failureReason || failed?.failureReason ||
+    const blocker = needs.find(id => !byId.has(id) || blocked.has(id));
+    const reason = duplicates.has(task.id) ? "Duplicate task identifier" : task.failureReason || failed?.failureReason ||
       (cycles.has(task.id) ? "Circular dependency" :
         stopped(task) ? task.status : failed ? "Verification failed" :
-          needs.some(id => !byId.has(id) || blocked.has(id)) ? "Blocked by a prerequisite" : "");
+          blocker ? "Blocked by a prerequisite" : "");
     if (reason) blocked.add(task.id);
     const evidence = checks.map(check => {
       const valid = !check.failureReason && check.acceptanceCriteria?.some(value => value.trim()) &&
@@ -70,11 +76,35 @@ export function checkpoints(run: RecordedWorkflow) {
     if (done) verified.add(task.id);
     const state = reason ? "Blocked" : waiting.length ? "Waiting" : done ? "Verified" :
       passed(task) ? "Needs evidence" : ["running", "inProgress", "active"].includes(task.status ?? "") ? "In progress" : "Next";
-    const next = reason || (waiting.length ? "Waiting for " + waiting.map(id => byId.get(id)?.title || id).join(", ") :
+    const recovery = blocker ? "Resolve " + (byId.get(blocker)?.title || blocker) :
+      duplicates.has(task.id) ? "Give each task a unique identifier" :
+      cycles.has(task.id) ? "Remove the circular dependency" :
+      !owner(task) ? "Assign an agent to resolve the blocker" :
+      failed ? "Review the failed check with " + (owner(failed) || "the verifier") :
+      criteria.length ? "Resolve the blocker, then check “" + criteria[0] + "”" : "Review the failure with the task owner";
+    const next = reason ? reason + " · " + recovery :
+      waiting.length ? "Waiting for " + waiting.map(id => byId.get(id)?.title || id).join(", ") :
       !owner(task) ? "Assign an agent" : !criteria.length ? "Define acceptance criteria" :
-      passed(task) && !done ? "Confirm the acceptance checks" : criteria[0]);
+      passed(task) && !done ? "Record the results of an independent check" : criteria[0];
     return { task, state, criteria, evidence, next };
   });
+}
+
+// A continuation is a separate graph. Its task identifiers and proofs are local to that stage.
+export function workflowCompletion(run: RecordedWorkflow) {
+  const stages = [run, ...(run.next ? [run.next] : [])];
+  const remaining = stages.flatMap((stage, index) =>
+    checkpoints(stage)
+      .filter(item => item.state !== "Verified")
+      .map(item => ({ ...item, stage: index })),
+  );
+  const incomplete = stages.findIndex(stage => !passed(stage));
+  const status = incomplete >= 0 ? (incomplete ? "Next stage " : "Run ") + stages[incomplete]?.status :
+    run.error || run.review?.error ? "Review the recorded error" :
+    run.review && !["merged", "empty"].includes(run.review.status) ? "Review pending" :
+    stages.some(stage => !stage.tasks?.length) ? "Checklist unavailable" :
+    remaining.length ? "" : "Run verified";
+  return { status, remaining };
 }
 
 export type Connection = { from: string; to: string; kind: "Messages" | "Depends on" | "Delegated"; messages: Exchange[] };

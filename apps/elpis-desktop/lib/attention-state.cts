@@ -33,7 +33,13 @@ function parse(raw: string | null): State {
       if (c.replies && typeof c.replies === "object" && !Array.isArray(c.replies))
         for (const [turn, read] of Object.entries(c.replies)) if (id(turn) && typeof read === "boolean") replies[turn] = read;
       const dismissed = Array.isArray(c.dismissed) ? c.dismissed.filter(id) : [];
-      chats[key] = { ...(c.blocked === true ? { blocked: true } : {}), manual: c.manual === true, replies, ...(dismissed.length ? { dismissed } : {}), ...(id(c.plan) ? { plan: c.plan } : {}) };
+      chats[key] = {
+        ...(c.blocked === true ? { blocked: true } : {}),
+        manual: c.manual === true,
+        replies,
+        ...(dismissed.length ? { dismissed } : {}),
+        ...(id(c.plan) ? { plan: c.plan } : {}),
+      };
     }
   } else {
     if (Array.isArray(value.unread)) for (const key of value.unread) if (id(key)) chats[key] = { manual: true, replies: {} };
