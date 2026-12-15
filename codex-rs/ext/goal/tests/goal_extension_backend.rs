@@ -207,6 +207,7 @@ async fn installed_goal_tools_only_replace_complete_goal() -> anyhow::Result<()>
     let thread_id = test_thread_id()?;
     seed_thread_metadata(runtime.as_ref(), thread_id).await?;
     let harness = GoalExtensionHarness::new(runtime, thread_id).await?;
+    harness.start_turn("turn-1", &TokenUsage::default()).await;
     let tools = harness.tools();
 
     let create_tool = tool_by_name(&tools, "create_goal");
@@ -928,6 +929,163 @@ async fn stream_disconnect_preserves_progress_for_explicit_resume() -> anyhow::R
     assert_eq!(resumed.objective, original.objective);
     assert_eq!(resumed.token_budget, original.token_budget);
     assert_eq!(resumed.tokens_used, 23);
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_turn_cannot_stop_a_goal_recreated_in_the_same_runtime() -> anyhow::Result<()> {
+    let runtime = test_runtime().await?;
+    let thread_id = test_thread_id()?;
+    seed_thread_metadata(runtime.as_ref(), thread_id).await?;
+    let goals = runtime.thread_goals();
+    goals
+        .replace_thread_goal(
+            thread_id,
+            "old",
+            codex_state::ThreadGoalStatus::Active,
+            /*token_budget*/ None,
+        )
+        .await?;
+    let harness = GoalExtensionHarness::new(runtime.clone(), thread_id).await?;
+    harness.start_turn("turn-1", &TokenUsage::default()).await;
+    harness
+        .goal_service
+        .clear_thread_goal(runtime.as_ref(), thread_id, std::future::ready(Ok(())))
+        .await?;
+    harness
+        .goal_service
+        .set_thread_goal(
+            runtime.as_ref(),
+            GoalSetRequest {
+                thread_id,
+                objective: GoalObjectiveUpdate::Set("replacement"),
+                status: Some(ThreadGoalStatus::Active),
+                token_budget: GoalTokenBudgetUpdate::Keep,
+                max_goal_token_budget: None,
+            },
+            std::future::ready(Ok(())),
+        )
+        .await?
+        .apply_runtime_effects(&harness.goal_service)
+        .await;
+    let replacement = goals.get_thread_goal(thread_id).await?.expect("replacement");
+    harness.sink.clear();
+    harness
+        .notify_turn_error("turn-1", CodexErr::Stream("disconnected".into()))
+        .await;
+    assert_eq!(goals.get_thread_goal(thread_id).await?, Some(replacement));
+    assert!(harness.sink.goal_events().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_turn_bound_to_the_revised_objective_can_complete_it() -> anyhow::Result<()> {
+    let runtime = test_runtime().await?;
+    let thread_id = test_thread_id()?;
+    seed_thread_metadata(runtime.as_ref(), thread_id).await?;
+    let goals = runtime.thread_goals();
+    let original = goals
+        .replace_thread_goal(
+            thread_id,
+            "first task",
+            codex_state::ThreadGoalStatus::Active,
+            /*token_budget*/ None,
+        )
+        .await?;
+    let harness = GoalExtensionHarness::new(runtime.clone(), thread_id).await?;
+    harness.start_turn("turn-1", &TokenUsage::default()).await;
+    harness
+        .goal_service
+        .set_thread_goal(
+            runtime.as_ref(),
+            GoalSetRequest {
+                thread_id,
+                objective: GoalObjectiveUpdate::Set("first task and follow-up"),
+                status: Some(ThreadGoalStatus::Active),
+                token_budget: GoalTokenBudgetUpdate::Keep,
+                max_goal_token_budget: None,
+            },
+            std::future::ready(Ok(())),
+        )
+        .await?
+        .apply_runtime_effects(&harness.goal_service)
+        .await;
+
+    let tools = harness.tools();
+    let update = tool_by_name(&tools, "update_goal");
+    let complete = json!({ "status": "complete" });
+    let result = update
+        .handle(tool_call("update_goal", "late", complete.clone()))
+        .await;
+    assert!(matches!(result, Err(FunctionCallError::RespondToModel(_))));
+    harness
+        .notify_turn_error("turn-1", CodexErr::Stream("disconnected".into()))
+        .await;
+    harness.stop_turn("turn-1").await;
+    let revised = goals.get_thread_goal(thread_id).await?.expect("revised goal");
+    assert_eq!(original.goal_id, revised.goal_id);
+    assert_eq!("first task and follow-up", revised.objective);
+    assert_eq!(codex_state::ThreadGoalStatus::Active, revised.status);
+
+    harness.start_turn("turn-2", &TokenUsage::default()).await;
+    let mut invocation = tool_call("update_goal", "done", complete);
+    invocation.turn_id = "turn-2".to_string();
+    update.handle(invocation).await?;
+    let finished = goals.get_thread_goal(thread_id).await?.expect("finished goal");
+    assert_eq!(revised.goal_id, finished.goal_id);
+    assert_eq!(codex_state::ThreadGoalStatus::Complete, finished.status);
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_goal_tool_cannot_overwrite_a_pause_or_replacement() -> anyhow::Result<()> {
+    for replace in [false, true] {
+        let runtime = test_runtime().await?;
+        let thread_id = test_thread_id()?;
+        seed_thread_metadata(runtime.as_ref(), thread_id).await?;
+        let goals = runtime.thread_goals();
+        goals
+            .replace_thread_goal(
+                thread_id,
+                "old",
+                codex_state::ThreadGoalStatus::Active,
+                Some(10),
+            )
+            .await?;
+        let harness = GoalExtensionHarness::new(runtime.clone(), thread_id).await?;
+        harness.start_turn("turn-1", &TokenUsage::default()).await;
+        harness
+            .record_token_usage("turn-1", &input_token_usage(12))
+            .await;
+        // A second session can change the persisted row before runtime effects arrive.
+        let expected = if replace {
+            goals
+                .replace_thread_goal(
+                    thread_id,
+                    "replacement",
+                    codex_state::ThreadGoalStatus::Active,
+                    None,
+                )
+                .await?
+        } else {
+            goals
+                .pause_active_thread_goal(thread_id)
+                .await?
+                .expect("paused")
+        };
+        harness.sink.clear();
+        let tools = harness.tools();
+        for status in ["blocked", "complete"] {
+            let result = tool_by_name(&tools, "update_goal")
+                .handle(tool_call("update_goal", "late", json!({ "status": status })))
+                .await;
+            assert!(matches!(result, Err(FunctionCallError::RespondToModel(_))));
+        }
+        harness.stop_turn("turn-1").await;
+        harness.resume_thread().await;
+        assert_eq!(goals.get_thread_goal(thread_id).await?, Some(expected));
+        assert!(harness.sink.goal_events().is_empty());
+    }
     Ok(())
 }
 

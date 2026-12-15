@@ -417,6 +417,51 @@ WHERE thread_id = ?
         self.get_thread_goal(thread_id).await
     }
 
+    /// A delayed turn must never stop a revised or replaced goal or override a user pause.
+    pub async fn stop_thread_goal_for_turn(
+        &self,
+        thread_id: ThreadId,
+        expected_goal_id: &str,
+        expected_objective: &str,
+        status: crate::ThreadGoalStatus,
+    ) -> anyhow::Result<Option<crate::ThreadGoal>> {
+        let row = sqlx::query(
+            r#"
+UPDATE thread_goals
+SET
+    status = CASE
+        WHEN status = 'budget_limited' AND ? IN ('paused', 'blocked') THEN status
+        ELSE ?
+    END,
+    updated_at_ms = ?
+WHERE thread_id = ?
+  AND goal_id = ?
+  AND objective = ?
+  AND status IN ('active', 'budget_limited')
+RETURNING
+    thread_id,
+    goal_id,
+    objective,
+    status,
+    token_budget,
+    tokens_used,
+    time_used_seconds,
+    created_at_ms,
+    updated_at_ms
+            "#,
+        )
+        .bind(status.as_str())
+        .bind(status.as_str())
+        .bind(datetime_to_epoch_millis(Utc::now()))
+        .bind(thread_id.to_string())
+        .bind(expected_goal_id)
+        .bind(expected_objective)
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+
+        row.map(|row| thread_goal_from_row(&row)).transpose()
+    }
+
     pub async fn pause_active_thread_goal(
         &self,
         thread_id: ThreadId,

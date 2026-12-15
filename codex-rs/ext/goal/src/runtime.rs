@@ -224,16 +224,11 @@ impl GoalRuntimeHandle {
         });
         match goal.status {
             codex_state::ThreadGoalStatus::Active => {
-                if self.inner.accounting_state.current_turn_id().is_some() {
-                    let _ = self
-                        .inner
-                        .accounting_state
-                        .mark_current_turn_goal_active(goal.goal_id.clone());
-                } else {
-                    self.inner
-                        .accounting_state
-                        .mark_idle_goal_active(goal.goal_id.clone());
-                }
+                // An external set cannot transfer ownership of an in-flight turn.
+                // The next turn will bind the new goal when it starts.
+                self.inner
+                    .accounting_state
+                    .mark_idle_goal_active(goal.goal_id.clone());
                 if objective_changed {
                     let item = objective_updated_steering_item(&protocol_goal_from_state(goal));
                     self.inject_active_turn_steering(item).await;
@@ -286,10 +281,10 @@ impl GoalRuntimeHandle {
         // Hold this through accounting and the status update so external goal
         // mutations and idle continuation cannot interleave between them.
         let _goal_state_permit = self.goal_state_permit().await?;
-        let Some(accounting_goal_id) = self
+        let Some(turn_goal) = self
             .inner
             .accounting_state
-            .current_active_goal_id_for_turn(turn_id)
+            .current_active_goal_for_turn(turn_id)
         else {
             return Ok(());
         };
@@ -306,13 +301,13 @@ impl GoalRuntimeHandle {
                 else {
                     return Ok(());
                 };
-                if accounting_goal_id != expected_goal_id {
+                if turn_goal.goal_id != expected_goal_id {
                     return Ok(());
                 }
                 ("empty-response", codex_state::ThreadGoalStatus::Blocked)
             }
             ActiveGoalStopReason::ExecutionUnavailable { expected_goal_id } => {
-                if accounting_goal_id != expected_goal_id {
+                if turn_goal.goal_id != expected_goal_id {
                     return Ok(());
                 }
                 (
@@ -341,7 +336,7 @@ impl GoalRuntimeHandle {
             return Ok(());
         };
         // Another session can replace the persisted goal outside this runtime's lock.
-        if active_goal.goal_id != accounting_goal_id {
+        if active_goal.goal_id != turn_goal.goal_id || active_goal.objective != turn_goal.objective {
             return Ok(());
         }
         let can_stop = active_goal.status == codex_state::ThreadGoalStatus::Active
@@ -356,14 +351,11 @@ impl GoalRuntimeHandle {
             .inner
             .state_dbs
             .thread_goals()
-            .update_thread_goal(
+            .stop_thread_goal_for_turn(
                 self.thread_id(),
-                codex_state::GoalUpdate {
-                    objective: None,
-                    status: Some(status),
-                    token_budget: None,
-                    expected_goal_id: Some(active_goal.goal_id),
-                },
+                &turn_goal.goal_id,
+                &turn_goal.objective,
+                status,
             )
             .await
             .map_err(|err| err.to_string())?
@@ -501,7 +493,7 @@ impl GoalRuntimeHandle {
             .is_some_and(|turn_id| {
                 self.inner
                     .accounting_state
-                    .current_active_goal_id_for_turn(turn_id.as_str())
+                    .current_active_goal_for_turn(turn_id.as_str())
                     .is_some()
             });
         if !current_turn_is_goal_active {

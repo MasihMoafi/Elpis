@@ -87,7 +87,7 @@ fn empty_continuations_require_three_turns_without_activity_or_goal_changes() {
                 "goal"
             };
             state.start_turn(&id, ModeKind::Default, &TokenUsage::default());
-            state.mark_turn_goal_active(&id, goal_id);
+            state.mark_turn_goal_active(&id, goal_id, "objective");
             if turn == 3 && interruption == "partial answer" {
                 let mut partial = empty_final.clone();
                 if let TurnItem::AgentMessage(message) = &mut partial {
@@ -133,7 +133,7 @@ fn execution_failures_do_not_transfer_to_a_replacement_goal() {
     ] {
         let turn_id = format!("turn-{turn}");
         state.start_turn(&turn_id, ModeKind::Default, &TokenUsage::default());
-        state.mark_turn_goal_active(&turn_id, goal_id);
+        state.mark_turn_goal_active(&turn_id, goal_id, "objective");
         state.record_tool_outcome(
             &turn_id,
             &ToolName::plain("exec"),
@@ -142,7 +142,7 @@ fn execution_failures_do_not_transfer_to_a_replacement_goal() {
             },
         );
         if let Some(replacement_goal_id) = replacement_goal_id {
-            state.mark_current_turn_goal_active(replacement_goal_id);
+            state.mark_current_turn_goal_active(replacement_goal_id, "objective");
         }
 
         assert_eq!(
@@ -168,7 +168,7 @@ fn script_errors_and_failures_before_execution_do_not_block_goals() {
         for turn in 1..=3 {
             let turn_id = format!("turn-{turn}");
             state.start_turn(&turn_id, ModeKind::Default, &TokenUsage::default());
-            state.mark_turn_goal_active(&turn_id, "goal");
+            state.mark_turn_goal_active(&turn_id, "goal", "objective");
             state.record_tool_outcome(&turn_id, &ToolName::plain("exec"), outcome);
 
             assert_eq!(None, state.execution_failure_goal(&turn_id));
@@ -207,7 +207,7 @@ fn successful_tool_resets_failures_before_an_interrupted_turn_ends() {
     ] {
         let turn_id = format!("turn-{turn}");
         state.start_turn(&turn_id, ModeKind::Default, &TokenUsage::default());
-        state.mark_turn_goal_active(&turn_id, "goal");
+        state.mark_turn_goal_active(&turn_id, "goal", "objective");
         state.record_tool_outcome(&turn_id, &ToolName::plain(tool_name), outcome);
         if turn != 3 {
             assert_eq!(None, state.execution_failure_goal(&turn_id));
@@ -220,7 +220,7 @@ fn successful_tool_resets_failures_before_an_interrupted_turn_ends() {
 fn goal_accounting_preserves_concurrent_descendant_usage_across_checkpoints() {
     let state = GoalAccountingState::default();
     state.start_turn("turn-1", ModeKind::Default, &TokenUsage::default());
-    state.mark_current_turn_goal_active("goal-1");
+    state.mark_current_turn_goal_active("goal-1", "objective");
     let first_usage = token_usage(
         /*input_tokens*/ 20, /*cached_input_tokens*/ 5, /*output_tokens*/ 8,
         /*reasoning_output_tokens*/ 0, /*total_tokens*/ 28,

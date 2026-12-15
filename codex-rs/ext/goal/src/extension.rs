@@ -276,7 +276,7 @@ where
                         | codex_state::ThreadGoalStatus::BudgetLimited
                 )
             {
-                accounting.mark_turn_goal_active(input.turn_id, goal.goal_id);
+                accounting.mark_turn_goal_active(input.turn_id, goal.goal_id, goal.objective);
             }
         })
     }
@@ -348,7 +348,7 @@ where
             }
             let accounting = runtime.accounting_state();
             if accounting
-                .current_active_goal_id_for_turn(turn_id)
+                .current_active_goal_for_turn(turn_id)
                 .is_some()
                 && let Some(options) = input.thread_store.get::<TurnStartOptions>()
             {
