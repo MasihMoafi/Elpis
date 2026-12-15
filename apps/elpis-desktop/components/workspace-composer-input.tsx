@@ -152,6 +152,7 @@ export function WorkspaceComposerInput({
     mention,
     slash,
     turnEfforts,
+    sendBlocked,
     activeTurn,
     continues,
     editDraft,

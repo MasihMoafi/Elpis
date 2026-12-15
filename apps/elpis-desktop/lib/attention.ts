@@ -5,6 +5,22 @@ const KEY = "elpis-chat-attention-v1";
 const CHANGE = "elpis:attention-changed";
 export type Attention = { unread: string[]; plans: Record<string, string>; pending: Record<string, string[]> };
 
+// A manual compaction has no reply. A normal turn can compact as just one of its steps.
+// The engine often sends an empty items array at completion, so include earlier events.
+export function trackCompactions() {
+  const onlyCompaction = new Map<string, boolean>();
+  const observe = (turn: string, type: string) => {
+    onlyCompaction.set(turn, type === "contextCompaction" && onlyCompaction.get(turn) !== false);
+  };
+  const finish = (turn: string, items: { type: string }[] = []) => {
+    for (const item of items) observe(turn, item.type);
+    const maintenance = onlyCompaction.get(turn) === true;
+    onlyCompaction.delete(turn);
+    return maintenance;
+  };
+  return { observe, finish };
+}
+
 // The desktop store broadcasts committed values. Replay local clicks on top of
 // each broadcast until their writes settle, including rapid opposite clicks.
 const pendingChoices = new Set<Op>();

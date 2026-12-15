@@ -247,6 +247,7 @@
 .context-files { --source-heading:var(--primary); --source-included:var(--primary); margin-top:8px; border-top:1px solid var(--hairline); }
 .context-panel { flex:1; min-height:0; min-width:0; overflow:auto; padding-bottom:16px; }
 .context-panel .context-files { margin-top:0; border-top:0; }
+.context-files > .context-ledger-note:first-child { padding-block-start:10px; }
 .context-goal-objective { margin:0 0 8px; overflow-wrap:anywhere; }
 .context-goal-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .context-goal-actions > .context-file-meta { margin-inline-end:auto; }

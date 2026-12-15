@@ -115,3 +115,72 @@ test('a message sent while the chat compacts its history waits in the queue and 
   await queueList(page).waitFor({ state: 'detached' });
   assert.deepEqual(sent(), ['after the compaction'], 'the compaction\'s end sends it as a new turn');
 }));
+
+test('Send all keeps order, ignores a second press and leaves the draft and later additions alone', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await using({ routes: { '/api/threads/chat-a/steer': async () => { await gate; return {}; } } }, async f => {
+    await queueMany(f, 'first', 'second', 'third');
+    const all = f.page.getByRole('button', { name: 'Send all', exact: true });
+    await all.click();
+    try {
+      await f.page.evaluate(() => document.querySelector<HTMLButtonElement>('[aria-label="Send all"]')?.click());
+      await queueMany(f, 'added during send');
+      await f.composer.fill('still writing');
+    } finally { release(); }
+    await f.page.getByText('1 message queued', { exact: true }).waitFor();
+    await queueList(f.page).getByText('added during send', { exact: true }).waitFor();
+    assert.deepEqual(steered(f), ['first', 'second', 'third']);
+    assert.equal(await f.composer.inputValue(), 'still writing');
+  });
+});
+
+test('Send all stops on refusal, keeping the failed message first and the rest untouched', () => using({
+  routes: { '/api/threads/chat-a/steer': ({ text }: { text: string }) =>
+    text === 'second' ? { __http: 409, error: 'Queue request refused' } : {} },
+}, async f => {
+  await queueMany(f, 'first', 'second', 'third');
+  await f.composer.fill('save this draft');
+  await f.page.getByRole('button', { name: 'Send all', exact: true }).click();
+  await f.page.getByText(/Queue request refused/).waitFor();
+  assert.deepEqual(steered(f), ['first', 'second']);
+  assert.deepEqual(await f.page.evaluate(() => Array.from(document.querySelectorAll('.follow-up-tray li span[title]'), el => el.textContent)), ['second', 'third']);
+  assert.equal(await f.composer.inputValue(), 'save this draft');
+}));
+
+test('Tab queues typed text under both preferences and still leaves an empty composer', () => using({}, async f => {
+  await type(f, 'queue with steer selected', 'Tab');
+  await queueList(f.page).getByText('queue with steer selected', { exact: true }).waitFor();
+  await f.page.keyboard.press('Tab');
+  assert.notEqual(await f.page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Message Elpis');
+  await f.composer.fill('leave this intact');
+  await f.page.keyboard.press('Home');
+  await f.page.keyboard.press('Tab');
+  assert.equal(await f.composer.inputValue(), 'leave this intact');
+  assert.notEqual(await f.page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Message Elpis');
+  await choose(f, 'Queue');
+  await type(f, 'queue with queue selected', 'Tab');
+  await queueList(f.page).getByText('queue with queue selected', { exact: true }).waitFor();
+  assert.deepEqual(steered(f), []);
+}));
+
+test('switching chats during Send all keeps the batch with its owner and preserves both drafts', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await using({ routes: { '/api/threads/chat-a/steer': async () => { await gate; return {}; } } }, async f => {
+    await queueMany(f, 'one', 'two');
+    await f.composer.fill('first chat draft');
+    await f.page.getByRole('button', { name: 'Send all', exact: true }).click();
+    try {
+      await f.open('chat-b');
+      await f.composer.fill('other chat draft');
+      assert.equal(await queueList(f.page).count(), 0);
+    } finally { release(); }
+    await f.open('chat-a');
+    await queueList(f.page).waitFor({ state: 'detached' });
+    assert.equal(await f.composer.inputValue(), 'first chat draft');
+    assert.deepEqual(steered(f), ['one', 'two']);
+    await f.open('chat-b');
+    assert.equal(await f.composer.inputValue(), 'other chat draft');
+  });
+});

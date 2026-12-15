@@ -1,4 +1,5 @@
 import { useEffect, type RefObject } from "react";
+import { trackCompactions } from "@/lib/attention";
 import { useHistoryFallback } from "@/lib/use-history-fallback";
 import { useRelatedConversations } from "@/lib/use-related-conversations";
 import { useTranscriptPresentation } from "@/lib/use-transcript-presentation";
@@ -104,11 +105,20 @@ export function useConversationView({
       if (view !== "chat" || !selected || displayedThreadId !== selected.id || loading ||
           document.visibilityState !== "visible" || !document.hasFocus()) return;
       const outstanding = new Set(pending[selected.id] ?? []);
+      if (!outstanding.size && readIntent?.id !== selected.id) return;
       const turns = new Set(shownEntries.filter(entry =>
         (entry.item.type === "agentMessage" || entry.item.type === "plan") &&
         (!entry.item.phase || entry.item.phase === "final_answer") &&
         typeof entry.item.text === "string" && entry.item.text.trim(),
       ).map(entry => entry.turnId));
+      // Older versions saved standalone compactions as unread. Reconcile only the
+      // exact turn in view, never a delayed answer or the person's manual mark.
+      if (outstanding.size) {
+        const history = trackCompactions();
+        for (const { turnId, item } of shownEntries)
+          if (outstanding.has(turnId)) history.observe(turnId, item.type);
+        for (const id of outstanding) if (history.finish(id)) turns.add(id);
+      }
       if (readIntent?.id === selected.id && readIntent.request === request.current && turns.size &&
           [...outstanding].every(turn => turns.has(turn))) {
         setReadIntent(null);

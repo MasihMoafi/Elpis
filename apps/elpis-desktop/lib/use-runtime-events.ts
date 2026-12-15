@@ -11,6 +11,7 @@ import {
   type Thread,
 } from "@/lib/api";
 import type { Op } from "./attention-state.cts";
+import { trackCompactions } from "@/lib/attention";
 import { accountUpdates } from "@/lib/account-events";
 import { activeTab, type ChatTabs } from "@/lib/chat-tabs";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
@@ -117,6 +118,7 @@ export function useRuntimeEvents({
     let wasConnected = false;
     let receivedConnection = false;
     let readingInitialModels = false;
+    const compactions = trackCompactions();
     const accounts = accountUpdates(() => setAccountRefresh(n => n + 1), () => void refreshModels());
     const discovery = discoverConversations(
       id => hidden.current.has(id) || threadsRef.current.some(thread => thread.id === id),
@@ -277,7 +279,11 @@ export function useRuntimeEvents({
           const { method, params } = JSON.parse(event.data);
           if (method === "thread/goal/updated" || method === "thread/goal/cleared")
             window.dispatchEvent(new CustomEvent("elpis:goal-updated", { detail: { threadId: params.threadId } }));
-          notifyRuntimeEvent(method, params, threadsRef.current, id => void openThread({ id } as Thread));
+          if ((method === "item/started" || method === "item/completed") && params.turnId && params.item?.type)
+            compactions.observe(params.turnId, params.item.type);
+          const maintenance = method === "turn/completed" && compactions.finish(params.turn.id, params.turn.items ?? []);
+          if (!maintenance || params.turn.status === "failed")
+            notifyRuntimeEvent(method, params, threadsRef.current, id => void openThread({ id } as Thread));
           void sendQueuedFollowUp(method, params).catch(e => setError(String(e)));
           const threadId: string | undefined = params.threadId ?? params.thread?.id;
           if (threadId && (method === "thread/tokenUsage/updated" ||
@@ -300,6 +306,7 @@ export function useRuntimeEvents({
           if (
             threadId &&
             endsCurrent &&
+            !maintenance &&
             !completedTurns.current.has(params.turn.id) &&
             params.turn.status === "completed" &&
             !params.turn.error &&

@@ -18,6 +18,7 @@ type Inputs = {
   mention: ReturnType<typeof useMentionMenu>;
   slash: ReturnType<typeof useSlashMenu>;
   turnEfforts: string[];
+  sendBlocked: boolean;
   activeTurn: string | undefined;
   continues: boolean;
   editDraft: (value: string) => void;
@@ -36,6 +37,7 @@ export function createComposerHandlers({
   mention,
   slash,
   turnEfforts,
+  sendBlocked,
   activeTurn,
   continues,
   editDraft,
@@ -67,7 +69,7 @@ export function createComposerHandlers({
       void addFiles(files);
     }
   };
-  const onComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  const onComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>, edited: boolean) => {
     const plain = !e.ctrlKey && !e.altKey && !e.metaKey;
     // Esc, or Backspace in an empty box, leaves Bash mode.
     if (shellMode && (e.key === "Escape" || (e.key === "Backspace" && !textRef.current))) {
@@ -103,6 +105,17 @@ export function createComposerHandlers({
       return;
     }
     if (activeTurn && !continues) {
+      const box = e.currentTarget;
+      if (
+        e.key === "Tab" && plain && !e.shiftKey && !e.repeat && !e.defaultPrevented &&
+        !e.nativeEvent.isComposing && e.keyCode !== 229 && window.elpisDesktop && edited &&
+        !sendBlocked && !mention.open && !slash.open && !promptKeys.status &&
+        box.selectionStart === box.value.length && box.value.trim() && !box.value.trimStart().startsWith("/")
+      ) {
+        e.preventDefault();
+        void send(undefined, "queue");
+        return;
+      }
       const followUp = followUpKey(e, preferences);
       if (followUp) {
         e.preventDefault();

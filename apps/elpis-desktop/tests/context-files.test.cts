@@ -215,7 +215,13 @@ for (const colorScheme of colorSchemes) for (const [width, height] of [[900, 700
     const f = await fixture({ width, height, colorScheme, routes: { ...contextRoutes(), '/api/file': () => ({ content: '# Checkpoint\nLedger source contents.', size: 36, mtimeMs: 1 }), '/api/files/dir': () => ({ data: [] }) } });
     try {
       await open(f); const popup = popupOf(f.page);
-      assert.ok(await popup.getByText(/Excluding a file can reduce prompt cache reuse/).isVisible());
+      const notice = popup.getByText(/Excluding a file can reduce prompt cache reuse/);
+      assert.ok(await notice.isVisible());
+      const gap = await notice.evaluate(el => {
+        const parent = el.closest('.context-files')!;
+        return el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).paddingTop) - parent.getBoundingClientRect().top;
+      });
+      assert.ok(gap >= 8, 'the note clears the Context divider');
       assert.deepEqual(await popup.locator('.context-files-heading').allTextContents(), ['SESSION CONTINUITY', 'DURABLE MEMORY', 'INSTRUCTIONS']);
       const colors = await popup.evaluate(el => {
         const probe = document.createElement('span'); probe.style.color = 'var(--primary)'; el.append(probe);

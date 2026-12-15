@@ -29,7 +29,7 @@ type Props = {
   send: ReturnType<typeof createChatSend>;
   onComposerChange: React.ChangeEventHandler<HTMLTextAreaElement>;
   onComposerPaste: React.ClipboardEventHandler<HTMLTextAreaElement>;
-  onComposerKeyDown: React.KeyboardEventHandler<HTMLTextAreaElement>;
+  onComposerKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>, edited: boolean) => void;
   composerPlaceholder: string;
   composerNotice: string;
   busy: boolean;
@@ -100,6 +100,8 @@ export function ComposerForm({
   const { saveAttachments } = drafts;
   const draftOwner = selectedRef.current?.id || newDraftKey.current;
   useChatTyping(composerRef);
+  // Tabbing through a restored draft must never submit it.
+  const editedBox = useRef<HTMLTextAreaElement | null>(null);
   const restoreFocus = useRef(false);
   const bindComposer = useCallback((box: HTMLTextAreaElement | null) => {
     if (!box) restoreFocus.current = document.activeElement === composerRef.current;
@@ -193,17 +195,21 @@ export function ComposerForm({
         aria-label="Message Elpis"
         {...(mention.open ? mention.inputProps : slash.inputProps)}
         onBlur={() => {
+          editedBox.current = null;
           slash.close();
           mention.close();
           promptKeys.cancel();
         }}
         onSelect={e => setCaret(e.currentTarget.selectionStart)}
         placeholder={composerPlaceholder}
-        onChange={onComposerChange}
+        onChange={event => {
+          editedBox.current = event.currentTarget;
+          onComposerChange(event);
+        }}
         onPaste={onComposerPaste}
         aria-busy={projectChanging}
         readOnly={!started}
-        onKeyDown={onComposerKeyDown}
+        onKeyDown={event => onComposerKeyDown(event, editedBox.current === event.currentTarget)}
       />
       {composerNotice && (
         <div className="flex items-center gap-2 px-3 text-sm text-destructive" role="alert">

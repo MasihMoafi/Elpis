@@ -194,8 +194,13 @@ export function WorkspaceComposer({
       <QueuedFollowUps
         {...(selected ? { threadId: selected.id } : {})}
         {...(activeTurn !== undefined ? { activeTurnId: activeTurn } : {})}
-        onError={setError}
-        onComplete={restoreComposerFocus}
+        sendDisabled={!ready || !connected || readOnlyRun || loading || clearing}
+        onError={message => {
+          if (session.selectedRef.current?.id === selected?.id) setError(message);
+        }}
+        onComplete={origin => {
+          if (session.selectedRef.current?.id === selected?.id) restoreComposerFocus(origin);
+        }}
         onEdit={editQueued}
       />
       {readOnlyRun ? (

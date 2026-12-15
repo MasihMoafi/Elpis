@@ -56,6 +56,37 @@ test('reselecting a stale current chat fetches its missing final reply without l
   } finally { await f.close(); }
 });
 
+test('standalone compaction is silent, but a reply after automatic compaction still needs attention', async () => {
+  const f = await fixture(), { page } = f;
+  const state = () => page.evaluate(() => JSON.parse(localStorage.getItem('elpis-chat-attention-v1') || '{}').chats?.['chat-a']);
+  const compact = (id: string, reply = false) => {
+    const send = (method: string, params: object) => f.emit('message', { method, params: { threadId: 'chat-a', ...params } });
+    send('turn/started', { turn: { id, status: 'inProgress', items: [] } });
+    send('item/completed', { turnId: id, item: { id: 'summary-' + id, type: 'contextCompaction' } });
+    if (reply) send('item/completed', { turnId: id, item: { id: 'reply-' + id, type: 'agentMessage', text: 'Answer after compaction' } });
+    send('turn/completed', { turn: { id, status: 'completed', items: [] } });
+  };
+  try {
+    await f.open('chat-a');
+    const dot = page.locator('.thread-row.active .thread-dot').first();
+    await dot.click();
+    await visibility(page, false);
+    compact('silent');
+    compact('mixed', true);
+    await page.getByText('Answer after compaction', { exact: true }).waitFor();
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('elpis-chat-attention-v1') || '{}').chats?.['chat-a']?.replies?.mixed === false);
+    const saved = await state();
+    assert.equal(saved.replies.silent, undefined);
+    assert.equal(saved.manual, true);
+    await visibility(page, true);
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('elpis-chat-attention-v1') || '{}').chats?.['chat-a']?.replies?.mixed === true);
+    assert.equal((await state()).manual, true);
+    await dot.click();
+    await page.locator('.thread-row.active .thread-dot[data-state="idle"]').waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('background replies remain unread until their own visible chat regains focus', async () => {
   const f = await fixture(), { page } = f;
   try {

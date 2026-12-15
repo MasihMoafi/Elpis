@@ -1,5 +1,7 @@
 "use client";
 
+import { TriangleAlert } from "lucide-react";
+import { TerminalIcon } from "@/components/elpis-icons";
 import { useEffect, useRef, useState } from "react";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Button } from "@/components/ui/button";
@@ -47,11 +49,16 @@ export function BackgroundProcesses({ threadId, active, entries }: { threadId: s
   }, [threadId, active, pending, retry]);
   if (!state.jobs.length && !(state.unavailable && pending)) return null;
   const jobs = processView(state.jobs, entries);
+  const label = state.unavailable ? "Background process status unavailable"
+    : `${jobs.length} background ${jobs.length === 1 ? "process" : "processes"} running`;
+  const compact = active && !open;
   return (
     <Disclosure className="activity-group background-processes"
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }}>
-      <DisclosureSummary>
-        {state.unavailable ? "Background process status unavailable" : `${jobs.length} background ${jobs.length === 1 ? "process" : "processes"} running`}
+      <DisclosureSummary aria-label={label} title={compact ? label : undefined}>
+        {!compact ? label : state.unavailable ? <TriangleAlert size={16} aria-hidden="true" /> : (
+          <><TerminalIcon />{jobs.length > 99 ? "99+" : jobs.length}</>
+        )}
       </DisclosureSummary>
       {open && <div className="activity-group-body max-h-48 overflow-auto">
         {!jobs.length && <p>Elpis could not check the background processes for this chat.</p>}

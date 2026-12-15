@@ -301,7 +301,10 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .composer-background-dock > .background-processes > summary { pointer-events:auto; }
 .composer-working:empty + .composer-background-dock > .background-processes:not([open]) { background:var(--background); }
 .composer-working:empty + .composer-background-dock > .background-processes:not([open])::before { content:""; position:absolute; left:0; right:0; bottom:100%; height:14px; background:linear-gradient(to top, var(--background), transparent); pointer-events:none; }
-.composer-working:not(:empty) + .composer-background-dock > .background-processes:not([open]) > summary { margin-left:auto; }
+/* Reserve room for the disclosure, terminal and count. The elapsed time never shrinks. */
+.composer-working:has(+ .composer-background-dock > .background-processes:not([open])) > .turn-working { padding-inline-end:6em; }
+.composer-working:not(:empty) + .composer-background-dock > .background-processes:not([open]) > summary { margin-inline-start:auto; gap:4px; font-variant-numeric:tabular-nums; }
+.composer-working:not(:empty) + .composer-background-dock > .background-processes[open] { bottom:44px; }
 .composer-background-dock > .background-processes[open] { pointer-events:auto; padding:6px 10px 8px; border:1px solid var(--border); border-radius:var(--corner-radius, var(--cut) 0); corner-shape:var(--corner-shape, bevel); background:var(--background); box-shadow:var(--shadow); }
 .composer-background-dock > .background-processes[open] > summary { position:static; }
 /* Subtle dim only when a cold chat switch takes noticeable time, never a blank white flash. */

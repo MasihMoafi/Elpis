@@ -36,15 +36,20 @@ function saved(): Record<string, FollowUp[]> {
 }
 let queues: Record<string, FollowUp[]> = saved();
 const listeners = new Set<() => void>();
+const pending = new Map<string, { id: string; completed: boolean }>();
+const notify = () => {
+  for (const listener of listeners) listener();
+};
 const set = (threadId: string, items: FollowUp[]) => {
   queues = { ...queues, [threadId]: items };
   appStorage().setItem(
     KEY,
     JSON.stringify(Object.fromEntries(Object.entries(queues).filter(([, queued]) => queued.length))),
   );
-  for (const listener of listeners) listener();
+  notify();
 };
 export const queuedFollowUps = (threadId?: string) => (threadId ? (queues[threadId] ?? EMPTY) : EMPTY);
+type Receipt = { turn?: { id: string }; turnId?: string; compacting?: boolean; sendError?: string };
 const sendTurn = async (threadId: string, item: FollowUp) => {
   const body = {
     text: item.text,
@@ -57,7 +62,7 @@ const sendTurn = async (threadId: string, item: FollowUp) => {
   // The runtime can report the thread busy for a moment after the completion event.
   for (let attempt = 0; ; attempt++) {
     try {
-      return await api(`/threads/${encodeURIComponent(threadId)}/turns`, body);
+      return await api<Receipt>(`/threads/${encodeURIComponent(threadId)}/turns`, body);
     } catch (error) {
       if (attempt >= 3 || !/is running/i.test(errorText(error, ""))) throw error;
       await new Promise(resolve => setTimeout(resolve, 400));
@@ -94,52 +99,72 @@ export function clearFollowUps(threadId: string) {
   set(threadId, []);
 }
 
-/** Call with each runtime event: a normally completed turn sends the next queued message.
- * Stopped or failed turns keep the queue so nothing is sent unexpectedly. */
+/** Manual and automatic sends share one owner per chat, including across tray remounts.
+ * Keep the original queue persisted until each acknowledgement. New arrivals stay outside the batch. */
+async function deliver(threadId: string, batch: FollowUp[], activeTurnId?: string) {
+  const first = batch[0];
+  if (!first || pending.has(threadId)) return;
+  const sending = { id: first.id, completed: false };
+  pending.set(threadId, sending);
+  try {
+    for (const item of batch) {
+      if (!queuedFollowUps(threadId).some(entry => entry.id === item.id)) continue;
+      sending.id = item.id;
+      notify();
+      const reply: Receipt = activeTurnId
+        ? await api<Receipt>(`/threads/${encodeURIComponent(threadId)}/steer`, {
+            text: item.text,
+            expectedTurnId: activeTurnId,
+            ...(item.attachments.length ? { attachments: item.attachments } : {}),
+            ...(item.mentions?.length ? { mentions: item.mentions } : {}),
+          })
+        : await sendTurn(threadId, item);
+      if (reply.sendError) throw new Error(reply.sendError);
+      if (reply.compacting) break;
+      // A steer can start a replacement turn. Completion of its predecessor
+      // must not advance any extra messages added during this batch.
+      if (activeTurnId && reply.turn?.id && activeTurnId !== reply.turn.id) sending.completed = false;
+      activeTurnId = reply.turn?.id ?? reply.turnId ?? activeTurnId;
+      removeFollowUp(threadId, item.id);
+    }
+  } finally {
+    pending.delete(threadId);
+    notify();
+  }
+  // A fast turn can finish before the bridge replies. Never replay a refused send.
+  if (sending.completed) await deliver(threadId, queuedFollowUps(threadId).slice(0, 1));
+}
+
+/** Only a normally completed turn advances the queue. */
 export async function sendQueuedFollowUp(method: string, params: { threadId?: string; turn?: { status?: string } }) {
   if (method !== "turn/completed" || params?.turn?.status !== "completed" || typeof params.threadId !== "string")
     return;
-  const threadId = params.threadId,
-    [next, ...rest] = queues[threadId] ?? [];
-  if (!next) return;
-  set(threadId, rest);
-  try {
-    await sendTurn(threadId, next);
-  } catch (error) {
-    set(threadId, [next, ...(queues[threadId] ?? [])]);
-    throw error;
+  const { threadId } = params;
+  const sending = pending.get(threadId);
+  if (sending) {
+    sending.completed = true;
+    return;
   }
+  await deliver(threadId, queuedFollowUps(threadId).slice(0, 1));
 }
-/** Sends one queued message now: into the running turn, or as a new turn when none runs. */
-export async function sendFollowUpNow(threadId: string, id: string, activeTurnId?: string) {
-  const item = (queues[threadId] ?? []).find(entry => entry.id === id);
-  if (!item) return;
-  removeFollowUp(threadId, id);
-  try {
-    if (activeTurnId) {
-      const reply = await api<{ compacting?: boolean }>(`/threads/${encodeURIComponent(threadId)}/steer`, {
-        text: item.text,
-        expectedTurnId: activeTurnId,
-        ...(item.attachments.length ? { attachments: item.attachments } : {}),
-        ...(item.mentions?.length ? { mentions: item.mentions } : {}),
-      });
-      // The running turn compacts the chat's history: the message waits first in line for its end.
-      if (reply.compacting) set(threadId, [item, ...(queues[threadId] ?? [])]);
-    } else await sendTurn(threadId, item);
-  } catch (error) {
-    set(threadId, [item, ...(queues[threadId] ?? [])]);
-    throw error;
-  }
+
+export function sendFollowUpNow(threadId: string, id: string, activeTurnId?: string) {
+  return deliver(threadId, queuedFollowUps(threadId).filter(item => item.id === id), activeTurnId);
 }
+
+export function sendAllFollowUps(threadId: string, activeTurnId?: string) {
+  return deliver(threadId, queuedFollowUps(threadId), activeTurnId);
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function useSendingFollowUp(threadId: string) {
+  return useSyncExternalStore(subscribe, () => pending.get(threadId)?.id, () => undefined);
+}
+
 export function useFollowUps(threadId?: string) {
-  return useSyncExternalStore(
-    listener => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    () => queuedFollowUps(threadId),
-    () => EMPTY,
-  );
+  return useSyncExternalStore(subscribe, () => queuedFollowUps(threadId), () => EMPTY);
 }
