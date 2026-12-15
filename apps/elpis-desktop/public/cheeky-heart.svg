@@ -1,20 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <title>Cheeky heart</title>
+  <style>
+    svg:has(#light:target) { --top: #ffe3cf; --mid: #f6c9a9; --base: #c7846a; --shine: #fff0dd; --face: #fbd1b4; --shade: #e3a184; --edge: #a2614d; --crease: #8f503e; --glint: #fffaf1; }
+    svg:has(#peach:target) { --top: #ffd5b6; --mid: #f1af85; --base: #b7674a; --shine: #ffe1c3; --face: #f6b68b; --shade: #d88462; --edge: #984831; --crease: #833b29; --glint: #fff4e7; }
+    svg:has(#tan:target) { --top: #efb677; --mid: #cf874b; --base: #995129; --shine: #f7c48a; --face: #da9355; --shade: #ae6232; --edge: #753a22; --crease: #68321c; --glint: #ffe4b9; }
+    svg:has(#brown:target) { --top: #cb875c; --mid: #a45e39; --base: #6f371f; --shine: #dd9f71; --face: #b36a42; --shade: #844628; --edge: #552615; --crease: #472116; --glint: #f8c499; }
+    svg:has(#deep:target) { --top: #955d49; --mid: #683a2d; --base: #3f201a; --shine: #b17659; --face: #784431; --shade: #542b21; --edge: #351913; --crease: #2b110d; --glint: #e6ab87; }
+  </style>
   <defs>
+    <g id="light"/><g id="peach"/><g id="tan"/><g id="brown"/><g id="deep"/>
     <linearGradient id="red" x2="0.15" y2="1">
-      <stop stop-color="#ff7785"/>
-      <stop offset=".48" stop-color="#ff334e"/>
-      <stop offset="1" stop-color="#ba0733"/>
+      <stop stop-color="var(--top, #ff7785)"/>
+      <stop offset=".48" stop-color="var(--mid, #ff334e)"/>
+      <stop offset="1" stop-color="var(--base, #ba0733)"/>
     </linearGradient>
     <radialGradient id="blush" cx=".4" cy=".35" r=".65">
-      <stop stop-color="#ff8f91"/>
-      <stop offset=".65" stop-color="#ff465a"/>
-      <stop offset="1" stop-color="#dc123e"/>
+      <stop stop-color="var(--shine, #ff8f91)"/>
+      <stop offset=".65" stop-color="var(--face, #ff465a)"/>
+      <stop offset="1" stop-color="var(--shade, #dc123e)"/>
     </radialGradient>
   </defs>
-  <path fill="url(#red)" stroke="#ae0d37" stroke-width="2" d="M32 59C25 54 18 51 10 43C-9 24 11-7 32 13C53-7 73 24 54 43C46 51 39 54 32 59Z"/>
+  <path fill="url(#red)" stroke="var(--edge, #ae0d37)" stroke-width="2" d="M32 59C25 54 18 51 10 43C-9 24 11-7 32 13C53-7 73 24 54 43C46 51 39 54 32 59Z"/>
   <path fill="url(#blush)" d="M32 34C32 55 6 50 5 31C4 18 18 11 27 19Q32 24 32 34Z"/>
   <path fill="url(#blush)" d="M32 34C32 55 58 50 59 31C60 18 46 11 37 19Q32 24 32 34Z"/>
-  <path fill="#a40832" d="M12 43Q26 53 30 37C31 33 30 28 33 24C31 31 35 36 34 39Q39 52 52 43Q42 55 32 45Q22 55 12 43Z"/>
-  <path fill="none" stroke="#ffe0d8" stroke-linecap="round" stroke-width="4" d="M10 21Q12 15 18 14M42 14Q46 12 50 15"/>
+  <path fill="var(--crease, #a40832)" d="M12 43Q26 53 30 37C31 33 30 28 33 24C31 31 35 36 34 39Q39 52 52 43Q42 55 32 45Q22 55 12 43Z"/>
+  <path fill="none" stroke="var(--glint, #ffe0d8)" stroke-linecap="round" stroke-width="4" d="M10 21Q12 15 18 14M42 14Q46 12 50 15"/>
 </svg>

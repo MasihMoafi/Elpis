@@ -1,6 +1,7 @@
 "use client";
 
-import { createElement, memo, useMemo, useRef, useState, type HTMLAttributes } from "react";
+import { displayCustomEmoji } from "@/components/custom-emoji";
+import { Children, createElement, memo, useMemo, useRef, useState, type HTMLAttributes } from "react";
 import { Check, Copy } from "lucide-react";
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -131,7 +132,8 @@ function ChatImage({ src, alt }: { src?: string | undefined; alt?: string | unde
 const directional =
   (tag: "p" | "ul" | "ol" | "blockquote" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "th" | "td") =>
   ({ node: _node, ...props }: HTMLAttributes<HTMLElement> & { node?: unknown }) =>
-    createElement(tag, { ...props, dir: "auto" });
+    createElement(tag, { ...props, dir: "auto" }, Children.map(props.children, child =>
+      typeof child === "string" ? displayCustomEmoji(child) : child));
 function codeText(node: unknown): string {
   if (!node || typeof node !== "object") return "";
   if ("value" in node && typeof node.value === "string") return node.value;

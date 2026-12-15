@@ -124,6 +124,7 @@ export const productionFiles = [
   "lib/pstack.mts",
   "bridge/validate.mts",
   "bridge/server.mts",
+  "bridge/personal-emoji.mts",
   "bridge/server-http.mts",
   "bridge/server-love-spot.mts",
   "bridge/server-voice.mts",

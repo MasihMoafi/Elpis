@@ -70,7 +70,7 @@ async function fixtureImpl({ staticDir = out, cwd = CWD, width = 1130, height = 
       } else { loveTalkStreams.add(res); res.write(': fixture\n\n'); }
       loveStreams.add(res); req.on('close', () => { loveStreams.delete(res); loveBoardStreams.delete(res); loveTalkStreams.delete(res); }); return;
     }
-    if (url.pathname === '/api/health') return json({ connected: true });
+    if (url.pathname === '/api/health' && !routes[url.pathname]) return json({ connected: true });
     // A route answers with its value, or with { __http: status, error } for a refusal.
     const route = routes[url.pathname];
     if (route) {

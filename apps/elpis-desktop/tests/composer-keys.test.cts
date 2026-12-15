@@ -102,7 +102,7 @@ test('emoji suggestions respect the caret and preserve literal punctuation', () 
   await composer.fill('Meet 12:30 https://example.org');
   assert.equal(await menu.count(), 0);
   await composer.fill('Hello :');
-  assert.equal(await menu.getByRole('option').count(), 4);
+  await menu.getByRole('option', { name: 'Cheeky heart' }).waitFor();
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
   assert.equal(await composer.inputValue(), 'Hello 🤔');
@@ -128,6 +128,34 @@ test('the cheeky heart keeps its text shortcut in drafts and stays literal in co
   await page.keyboard.type(' :bu');
   await page.keyboard.press('Enter');
   assert.equal(await composer.inputValue(), 'Hey :butt: :butt:');
+}));
+test('heart colors survive selection and show in replies while code stays literal', () => using({
+  chat: [['t1', ':butt_deep:', 'Nice :butt_tan: `:butt_light:`'], ['t2', 'Next', 'Ready.']],
+}, async ({ page, composer }) => {
+  for (const name of ['Deep heart', 'Tan heart']) {
+    await page.getByRole('img', { name }).evaluate(node => (node as unknown as HTMLImageElement).decode());
+  }
+  await page.locator('code').filter({ hasText: ':butt_light:' }).waitFor();
+  await composer.fill(':butt_bro');
+  await page.keyboard.press('Enter');
+  assert.equal(await composer.inputValue(), ':butt_brown:');
+}));
+test('personal emoji are selectable and render in both directions', () => using({
+  chat: [['t1', 'Hello :sun_rise:', 'Hi :sun_rise:'], ['t2', 'Next', 'Ready.']],
+  routes: {
+    '/api/health': () => ({ connected: true, emoji: ['sun_rise'] }),
+    '/api/emoji/sun_rise': () => ({ __asset: {
+      mimeType: 'image/svg+xml',
+      bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle r="6" cx="6" cy="6"/></svg>'),
+    } }),
+  },
+}, async ({ page, composer }) => {
+  const icons = page.getByRole('img', { name: 'sun rise' });
+  await eventually(async () => assert.equal(await icons.count(), 2));
+  await icons.first().evaluate(node => (node as unknown as HTMLImageElement).decode());
+  await composer.fill(':sun_r');
+  await page.getByRole('option', { name: 'sun rise' }).click();
+  assert.equal(await composer.inputValue(), ':sun_rise:');
 }));
 const editForm = (page: Page) => page.getByRole('form', { name: 'Edit message', exact: true });
 const status = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text });
