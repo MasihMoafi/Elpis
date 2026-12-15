@@ -44,6 +44,7 @@ import { DEFAULT_SCHEDULE_TARGET, type ScheduledRun as Run, type ScheduleTarget 
 /** A workflow scheduled from the Workflows board: its id and name, and on creation the board it replays. */
 export type ScheduledWorkflow = { id: string; name: string; board?: CanvasGraph };
 export type Automation = {
+  background?: boolean;
   id: string;
   title: string;
   prompt: string;
@@ -113,6 +114,7 @@ const draftOf = (task: Automation): Draft => ({
 });
 /** The model a task's next run uses, in words: its kept chat's own, its chosen one, or the app's default. */
 function modelOf(task: Automation, models: Model[], threads: Thread[]) {
+  if (task.background) return { badge: "Matilda", line: "Matilda reviews this in the background and brings decisions to her pin." };
   if (task.target === "telegram") return { badge: "Matilda", line: "Important previews go to Matilda’s pin." };
   if (task.target === "matilda") return { badge: "Matilda", line: "Appears on Matilda’s pin." };
   if (task.target === "reuse" && task.threadId) {
@@ -133,7 +135,7 @@ const when = (ms: number, seconds = false) =>
     ...(seconds ? { second: "2-digit" } : {}),
   });
 
-function RunHistoryRow({ run, title, onOpenChat }: { run: Run; title: string; onOpenChat: (id: string) => void }) {
+function RunHistoryRow({ run, title, onOpenChat }: { run: Run; title: string; onOpenChat: ((id: string) => void) | undefined }) {
   const { threadId, result, error } = run;
   const outcome = error ? null
     : result === "completed" ? "Reply completed · outcome unverified"
@@ -155,7 +157,7 @@ function RunHistoryRow({ run, title, onOpenChat }: { run: Run; title: string; on
           {error || outcome}
         </span>
       </div>
-      {threadId && (
+      {threadId && onOpenChat && (
         <Button size="xs" variant="ghost" onClick={() => onOpenChat(threadId)}>
           Open chat
         </Button>
@@ -525,9 +527,9 @@ export function AutomationsView({
                 </div>
                 {expanded && (
                   <div className="automation-detail">
-                    <p className="automation-prompt">{task.prompt}</p>
+                    {!task.background && <p className="automation-prompt">{task.prompt}</p>}
                     <p className="automation-meta">
-                      {task.target === "telegram" || task.target === "matilda" ? route.line : (
+                      {task.background || task.target === "telegram" || task.target === "matilda" ? route.line : (
                         <>
                           {task.target === "reuse" ? "Runs in one chat" : "A new chat each run"}
                           {task.workflow ? "" : ` ${route.line}`}
@@ -586,7 +588,7 @@ export function AutomationsView({
                             key={`${run.threadId}-${run.turnId ?? `${run.at}-${index}`}`}
                             run={run}
                             title={task.title}
-                            onOpenChat={onOpenChat}
+                            onOpenChat={task.background ? undefined : onOpenChat}
                           />
                         ))}
                       </ul>

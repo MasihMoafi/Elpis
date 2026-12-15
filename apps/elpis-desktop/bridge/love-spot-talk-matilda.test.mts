@@ -555,11 +555,44 @@ test("a linked chat recovers missing board notices once and a fresh chat keeps o
   assert.equal(f.sent.length, 0);
 });
 
+test("saved notices hide Telegram destinations without editing the board, history or normal replies", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "chat");
+  await f.store.reply("notice-" + "a".repeat(32), "Sam (tg://search?query=Sam) replied.", agentColor);
+  await f.store.reply("notice-" + "b".repeat(32), "tg://openmessage?user_id=12", agentColor);
+  const board = await f.store.read();
+  const original = "[Nina](tg://resolve?domain=nina) sent https://example.org";
+  f.entries.push(
+    { turnId: "saved", item: { id: "notice-" + "c".repeat(32), type: "agentMessage", text: original } },
+    { turnId: "ordinary", item: { id: "reply", type: "agentMessage", text: original } },
+  );
+  assert.deepEqual((await f.talk.read()).entries.map(e => e.item.text), [
+    "Sam replied.", "Nina sent https://example.org", original,
+  ]);
+  assert.equal(f.entries[0]!.item.text, original);
+  assert.deepEqual(await f.store.read(), board);
+});
+
+test("plain inbox notices keep names and message lines and consume link-only files quietly", async t => {
+  const f = await fixture(t);
+  const inbox = path.join(f.directory, "inbox");
+  await f.store.queueNotice("Alex\ntg://search?query=Alex%20P\nAre you coming?");
+  await f.store.queueNotice("<TG://resolve?domain=alex>");
+  await f.store.start();
+  for (let wait = 0; wait < 300 && (await fs.readdir(inbox)).length; wait++) await delay(25);
+  assert.deepEqual(await fs.readdir(inbox), []);
+  const expected = "Alex\nAre you coming?";
+  assert.deepEqual((await f.talk.read()).entries.map(e => e.item.text), [expected]);
+  const notes = (await f.store.read()).scene.elements.filter(e => e.id.startsWith("love-reply-notice-"));
+  assert.deepEqual(notes.map(e => e.originalText ?? e.text), [expected]);
+  assert.equal(f.sent.length, 0);
+});
+
 test("a reminder keeps its source on board recovery, even beside identical inbox text", async t => {
   const f = await fixture(t);
   const owner = "12345678-4321-4321-8321-000000000001";
   const inbox = path.join(f.directory, "inbox");
-  await f.store.queueNotice("Check `release`", owner);
+  await f.store.queueNotice("Check [`release`](tg://search?query=release)", owner);
   await f.store.queueNotice("Check release");
   await f.store.start();
   for (let wait = 0; wait < 300 && (await fs.readdir(inbox)).length; wait++) await delay(25);

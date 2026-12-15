@@ -85,23 +85,25 @@ export function createLoveSpotTalk({
   const shown = (entry: Entry) => {
     const writing = writer.now();
     const buffer = writing?.id === entry.turnId && writing.items.get(entry.item.id)?.buffer;
-    return entry.item.type === "agentMessage"
-      ? {
-          ...entry,
-          item: {
-            ...entry.item,
-            ...(entry.item.id.startsWith("notice-")
-              ? { noticeSource: noticeLookup(entry.item.id, entry.item.text ?? "") }
-              : {}),
-            portrait: replyPortrait(entry.item.text).expression,
-            text: buffer && !writing!.done ? buffer.text() : withoutPainting(entry.item.text ?? ""),
-          },
-        }
-      : entry;
+    if (entry.item.type !== "agentMessage") return entry;
+    const raw = entry.item.text ?? "";
+    const notice = entry.item.id.startsWith("notice-");
+    const text = buffer && !writing!.done ? buffer.text() : withoutPainting(raw);
+    const visible = notice ? store.displayNotice(text) : text;
+    if (notice && !visible.trim()) return null;
+    return {
+      ...entry,
+      item: {
+        ...entry.item,
+        ...(notice ? { noticeSource: noticeLookup(entry.item.id, raw) } : {}),
+        portrait: replyPortrait(raw).expression,
+        text: visible,
+      },
+    };
   };
   const snapshot = () => ({
     thread,
-    entries: entries.map(shown),
+    entries: entries.map(shown).filter(entry => entry !== null),
     busy: !!sending || !!activeTurnId,
     error,
     voice: talkVoice.state(),
@@ -289,8 +291,8 @@ export function createLoveSpotTalk({
     await load();
     if (closed || activeTurnId || sending || (await store.chat()) !== (threadId ?? stale ?? null)) return false;
     const text = store.noticeText(body);
+    if (!text.trim()) return true; // Consume a link-only inbox file without creating a blank reply.
     noticeLookup = await store.noticeLookup();
-    if (!text.trim()) return false;
     if (threadId) {
       try {
         await client.appendAssistant(threadId, { id, text });

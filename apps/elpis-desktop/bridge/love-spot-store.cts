@@ -360,7 +360,22 @@ function createLoveSpotImpl({
   }
   // Saved board replies trim whitespace and normalize blue hearts on read.
   const noticeKey = (id: string, text: string) => hash(JSON.stringify([id, redHearts(text.trim())]));
-  const noticeText = (message: string) => message.trim().replace(/[<>`]/g, "").slice(0, 2000);
+  function displayNotice(message: string) {
+    if (!/tg:\/\//i.test(message)) return message;
+    return message.split(/\r?\n/).flatMap(line => {
+      if (!/tg:\/\//i.test(line)) return [line];
+      const visible = line
+        .replace(/\[([^\]]*)\]\(<?tg:\/\/[^)]+\)/gi, "$1")
+        .replace(/\(tg:\/\/[^)]+\)|\[tg:\/\/[^\]]+\]|<tg:\/\/[^>]+>|`tg:\/\/[^`]+`/gi, "")
+        .replace(/tg:\/\/[^\s<>()\[\]`]+/gi, url => url.match(/[.,!?،؛؟:]+$/)?.[0] ?? "")
+        .replace(/[ \t]+[|–—-][ \t]*$/, "")
+        .replace(/[ \t]+([.,!?،؛؟:])/g, "$1")
+        .replace(/[ \t]{2,}/g, " ")
+        .trim();
+      return visible && !/^[•*+.,!?،؛؟:–—-]+$/.test(visible) ? [visible] : [];
+    }).join("\n").trim();
+  }
+  const noticeText = (message: string) => displayNotice(message).trim().replace(/[<>`]/g, "").slice(0, 2000);
   async function boardPicture(revision: string) {
     return locked(async () => {
       const current = await read();
@@ -464,6 +479,7 @@ function createLoveSpotImpl({
   return {
     onNotice: watcher.onNotice,
     noticeText,
+    displayNotice,
     async noticeLookup() {
       const sources = await noticeSources().catch(() => ({} as Record<string, string>));
       return (id: string, text: string) => sources[noticeKey(id, text)];

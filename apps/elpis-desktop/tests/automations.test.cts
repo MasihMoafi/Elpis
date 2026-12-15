@@ -390,3 +390,25 @@ test('a failed send in an explicitly reused chat keeps the link and the earlier 
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('only the background reviewer keeps its run private beside a same-name normal automation', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  const data = [true, false].map((background, index) => ({
+    id: String(index), title: 'Inbox review', prompt: 'Instruction ' + index, background,
+    rule: 'DTSTART:20990101T080000Z\nRRULE:FREQ=DAILY;COUNT=1', status: 'active', target: 'reuse',
+    threadId: 'chat-' + index, nextRunAt: Date.now() + 10000, lastRunAt: Date.now(), description: 'Every day',
+    runs: [{ at: Date.now(), scheduledFor: null, target: 'reuse', threadId: 'chat-' + index, result: 'completed' }],
+  }));
+  const f = await fixture({ routes: { '/api/automations': () => ({ data }) } });
+  try {
+    await f.page.locator('.nav-list').getByRole('button', { name: 'Schedule', exact: true }).click();
+    for (const [index, task] of data.entries()) {
+      const row = f.page.locator('.automation').nth(index);
+      await row.locator('.automation-summary').click();
+      await row.locator('.automation-runs li').waitFor();
+      assert.equal(await row.getByRole('button', { name: 'Open chat', exact: true }).count(), task.background ? 0 : 1);
+      assert.equal((await row.innerText()).includes(task.prompt), !task.background);
+    }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
