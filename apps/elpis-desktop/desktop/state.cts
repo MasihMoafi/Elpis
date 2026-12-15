@@ -53,7 +53,6 @@ const preferenceTypes: Record<string, string | readonly string[]> = {
   selectedPalette: "string",
   navOrder: "string",
   hiddenPages: "string",
-  sessionManager: "boolean",
   profileName: "string",
   profileAsked: "boolean",
   settingsSectionOrder: "string",
