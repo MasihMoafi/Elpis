@@ -39,6 +39,9 @@ async function until(check: () => unknown | Promise<unknown>, label: string, ms 
   throw new Error(`Timed out: ${label}`);
 }
 let h: Harness;
+const rewindFaults = ['lost reply', 'refused before commit', 'reload failed after commit'] as const;
+type RewindFault = { kind: typeof rewindFaults[number]; threadId: string; requestId?: string; attempts: number; committed: boolean };
+let rewindFault: RewindFault | undefined;
 
 before(async () => {
   if (skip) return;
@@ -71,7 +74,48 @@ before(async () => {
   await until(async () => { if (bridge.exitCode !== null) throw new Error(`provider bridge exited; see ${root}/bridge.log`); return fs.stat(socketPath).then(() => true, () => false); }, 'provider bridge socket');
   const { DesktopClient } = await import('../bridge/client.mts');
   const { startDesktopServer } = await import('../bridge/server.mts');
-  const client = await DesktopClient.connect({ socketPath, appHome: root, home });
+  class EditClient extends DesktopClient {
+    constructor(...args: ConstructorParameters<typeof DesktopClient>) {
+      const [peer, options] = args;
+      if (!('send' in peer)) throw new Error('Expected the engine socket');
+      const { EventEmitter }: typeof import('node:events') = require('node:events');
+      const socket = Object.assign(new EventEmitter(), {
+        close: () => peer.close(),
+        terminate: () => peer.terminate?.(),
+        send(raw: string) {
+          if (rewindFault) {
+            const request = JSON.parse(raw);
+            if (request.method === 'thread/revert' && request.params.threadId === rewindFault.threadId) {
+              rewindFault.attempts++;
+              rewindFault.requestId = request.id;
+              if (rewindFault.kind === 'refused before commit') {
+                socket.emit('message', JSON.stringify({ id: request.id, error: { code: -32602, message: 'Rewind refused' } }));
+                return;
+              }
+            }
+          }
+          peer.send(raw);
+        },
+      });
+      peer.on('close', (...args) => socket.emit('close', ...args));
+      peer.on('error', error => socket.emit('error', error));
+      peer.on('message', raw => {
+        if (rewindFault?.requestId) {
+          const reply = JSON.parse(String(raw));
+          // Drop or replace only the engine's successful reply, after its real write.
+          if (reply.id === rewindFault.requestId && reply.result) {
+            rewindFault.committed = true;
+            if (rewindFault.kind === 'lost reply') return;
+            socket.emit('message', JSON.stringify({ id: reply.id, error: { code: -32603, message: 'error reloading thread after revert' } }));
+            return;
+          }
+        }
+        socket.emit('message', raw);
+      });
+      super(socket, options);
+    }
+  }
+  const client = await EditClient.connect({ socketPath, appHome: root, home });
   await client.models();
   const app = await startDesktopServer({ client, elpisHome: home, trashFile: path.join(home, 'trash.json'), loveSpot: { directory: path.join(root, 'drawing') } });
   const { chromium, _electron }: typeof import('playwright-core') = require(process.env.ELPIS_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -396,3 +440,52 @@ test('editing a Claude message and rewinding change only that chat: its unedited
   assert.ok(!(await h.transcript()).includes('beta'));
   assert.deepEqual(h.errors, []);
 }));
+
+for (const fault of rewindFaults) {
+  test(`edit recovery with a native rewind: ${fault}`, {
+    skip: skip || (process.env.ELPIS_TEST_PACKAGE ? 'requires the browser fixture’s injectable bridge connection' : false),
+    timeout: 90000,
+  }, () => h.diagnose(`edit-recovery-${fault}`, async () => {
+    const { page, client, provider } = h;
+    const id = await h.chat('gpt-5.5', [['Keep this', 'Earlier answer'], ['Original question', 'Original answer'], ['Later question', 'Later answer']]);
+    const requests = provider.requests.length, timeout = client.timeoutMs;
+    rewindFault = { kind: fault, threadId: id, attempts: 0, committed: false };
+    try {
+      await h.open(id);
+      await page.getByText('Later answer', { exact: true }).waitFor();
+      const composer = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
+      await composer.fill('Unrelated draft');
+      await h.turn('Original question').getByRole('button', { name: 'Edit message', exact: true }).click();
+      const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+      await edit.fill('Unsent revision');
+      if (fault === 'lost reply') client.timeoutMs = 5000;
+      await edit.press('Enter');
+      const undo = page.getByRole('button', { name: 'Undo rewind', exact: true });
+      if (fault === 'refused before commit') {
+        await page.getByRole('form', { name: 'Edit message' }).getByRole('alert').filter({ hasText: 'Rewind refused' }).waitFor();
+        assert.equal(await edit.inputValue(), 'Unsent revision');
+        assert.equal(await undo.count(), 0);
+        await edit.press('Escape');
+      } else {
+        await undo.waitFor();
+        await h.turn('Original question').waitFor({ state: 'hidden' });
+        await h.turn('Later question').waitFor({ state: 'hidden' });
+        await page.getByText('Recover unsent message', { exact: true }).click();
+        await page.getByText('Unsent revision', { exact: true }).waitFor();
+        assert.equal(await composer.inputValue(), 'Unrelated draft');
+        await undo.click();
+      }
+      await h.turn('Original question').waitFor();
+      await page.getByText('Original answer', { exact: true }).waitFor();
+      await page.getByText('Later answer', { exact: true }).waitFor();
+      assert.equal(await composer.inputValue(), 'Unrelated draft');
+      assert.equal(rewindFault.committed, fault !== 'refused before commit');
+      assert.equal(rewindFault.attempts, 1);
+      assert.equal(provider.requests.length, requests);
+      assert.deepEqual(h.errors, []);
+    } finally {
+      client.timeoutMs = timeout;
+      rewindFault = undefined;
+    }
+  }));
+}
