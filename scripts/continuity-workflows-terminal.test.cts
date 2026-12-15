@@ -182,11 +182,16 @@ async function worktreeMenu(label: string) {
   }, 'resume-directory-responds', 'resumed');
   key('Up', 'resumed');
   await screenWhen(screen => screen.includes('› 1. Use session directory'), 'resume-session-selected', 'resumed');
-  key('Enter', 'resumed');
+  // One terminal write. The first letter arrives before replay can attach the composer.
+  const beforeSelection = provider.requests.length;
+  tmux('send-keys', '-t', 'resumed', 'Enter', 'C');
   await ready('resumed');
   // Replayed history can hide the cwd header; the next request verifies the exact saved cwd.
-  await screenWhen(screen => screen.includes('FORK_READY') && screen.includes('Ask Elpis to do anything') && !screen.includes('esc to interrupt'), 'resumed-history-ready', 'resumed');
-  const resumed = await answer('Confirm the resumed fork still has its context.', 'RESUME_READY', 'resumed');
+  await screenWhen(screen => screen.includes('FORK_READY') && !screen.includes('esc to interrupt'), 'resumed-history-ready', 'resumed');
+  assert.equal(provider.requests.length, beforeSelection, 'selecting the directory must not submit the draft');
+  const resumed = await answer('onfirm the resumed fork still has its context.', 'RESUME_READY', 'resumed');
+  assert(JSON.stringify(resumed).includes('Confirm the resumed fork still has its context.'), 'retain the first key through history replay');
+  pass('first character survives selection and history replay in the resumed message');
   assert(JSON.stringify(resumed).includes('SOURCE_CONVERSATION_TOKEN'));
   assert(JSON.stringify(resumed).includes(savedFork.cwd), 'native directory choice restores the saved worktree cwd');
   assert.equal(threads().filter(thread => thread.cwd === savedFork.cwd).length, 1, 'resume reuses the original fork thread');
