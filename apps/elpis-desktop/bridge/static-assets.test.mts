@@ -58,7 +58,7 @@ test("personal emoji require a session and stay within the profile", async t => 
   t.after(() => app.close());
   const { origin, hash } = new URL(app.url);
   const endpoint = origin + "/api/emoji";
-  assert.equal((await fetch(endpoint)).status, 401);
+  assert.equal((await fetch(endpoint + "/sun_rise")).status, 401);
   const auth = await fetch(origin + "/api/session", {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: origin },
@@ -66,13 +66,14 @@ test("personal emoji require a session and stay within the profile", async t => 
   });
   const cookie = auth.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie);
-  const get = (suffix = "") => fetch(endpoint + suffix, { headers: { Cookie: cookie } });
-  assert.deepEqual(await (await get()).json(), { keys: [] });
+  const get = (suffix: string) => fetch(endpoint + suffix, { headers: { Cookie: cookie } });
+  const keys = async () => (await (await fetch(origin + "/api/health", { headers: { Cookie: cookie } })).json() as { emoji?: string[] }).emoji;
+  assert.equal(await keys(), undefined);
   const dir = path.join(home, "emoji");
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir, "sun_rise.webp"), "sample");
   fs.symlinkSync(path.join(dir, "sun_rise.webp"), path.join(dir, "link.webp"));
-  assert.deepEqual(await (await get()).json(), { keys: ["sun_rise"] });
+  assert.deepEqual(await keys(), ["sun_rise"]);
   assert.equal(await (await get("/sun_rise")).text(), "sample");
   assert.equal((await get("/link")).status, 404);
 });

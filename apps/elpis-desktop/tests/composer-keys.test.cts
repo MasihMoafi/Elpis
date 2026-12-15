@@ -130,7 +130,7 @@ test('the cheeky heart keeps its text shortcut in drafts and stays literal in co
   assert.equal(await composer.inputValue(), 'Hey :butt: :butt:');
 }));
 test('heart colors survive selection and show in replies while code stays literal', () => using({
-  chat: [['t1', ':butt_deep:', 'Nice :butt_tan: `:butt_light:`']],
+  chat: [['t1', ':butt_deep:', 'Nice :butt_tan: `:butt_light:`'], ['t2', 'Next', 'Ready.']],
 }, async ({ page, composer }) => {
   for (const name of ['Deep heart', 'Tan heart']) {
     await page.getByRole('img', { name }).evaluate(node => (node as unknown as HTMLImageElement).decode());
@@ -141,9 +141,9 @@ test('heart colors survive selection and show in replies while code stays litera
   assert.equal(await composer.inputValue(), ':butt_brown:');
 }));
 test('personal emoji are selectable and render in both directions', () => using({
-  chat: [['t1', 'Hello :sun_rise:', 'Hi :sun_rise:']],
+  chat: [['t1', 'Hello :sun_rise:', 'Hi :sun_rise:'], ['t2', 'Next', 'Ready.']],
   routes: {
-    '/api/emoji': () => ({ keys: ['sun_rise'] }),
+    '/api/health': () => ({ connected: true, emoji: ['sun_rise'] }),
     '/api/emoji/sun_rise': () => ({ __asset: {
       mimeType: 'image/svg+xml',
       bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle r="6" cx="6" cy="6"/></svg>'),

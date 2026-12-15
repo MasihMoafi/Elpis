@@ -1,7 +1,6 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { api } from "@/lib/api";
 
 function emoji(key: string, description: string, src: string) {
   const name = `:${key}:`;
@@ -23,14 +22,14 @@ export const EmojiContext = createContext(builtIn);
 export function EmojiProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState(builtIn);
   useEffect(() => {
-    const controller = new AbortController();
-    void api<{ keys?: string[] }>("/emoji", undefined, controller.signal).then(({ keys }) => {
-      if (!keys?.length || controller.signal.aborted) return;
+    const update = (event: Event) => {
+      const keys = (event as CustomEvent<string[]>).detail;
       const personal = keys.filter(key => !builtIn.has(`:${key}:`)).map(key =>
         emoji(key, key.replaceAll("_", " "), `/api/emoji/${key}`));
       setItems(catalog([...defaults, ...personal]));
-    }).catch(() => { /* Keep built-in emoji available with older bridges. */ });
-    return () => controller.abort();
+    };
+    window.addEventListener("elpis:emoji", update);
+    return () => window.removeEventListener("elpis:emoji", update);
   }, []);
   return <EmojiContext.Provider value={items}>{children}</EmojiContext.Provider>;
 }

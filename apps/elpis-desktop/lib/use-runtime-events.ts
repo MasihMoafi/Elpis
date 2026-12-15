@@ -231,9 +231,11 @@ export function useRuntimeEvents({
         if (disposed) return;
         setReady(true);
         // No data read gates navigation or the live connection. A busy bridge fills each part as it arrives.
-        void api<{ connected: boolean }>("/health")
+        void api<{ connected: boolean; emoji?: string[] }>("/health")
           .then(health => {
-            if (disposed || receivedConnection) return;
+            if (disposed) return;
+            if (health.emoji) window.dispatchEvent(new CustomEvent("elpis:emoji", { detail: health.emoji }));
+            if (receivedConnection) return;
             setConnected(health.connected);
             if (!health.connected) setConnectionStatus("Elpis is disconnected. Waiting to reconnect…");
           })
