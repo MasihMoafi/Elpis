@@ -9,7 +9,8 @@ const os = require('node:os');
 const { performance } = require('node:perf_hooks');
 type Fiber = { flags: number; type: (Function & { displayName?: string }) | unknown; child?: Fiber | null; sibling?: Fiber | null };
 type LongTask = { start: number; ms: number };
-type InputTiming = { inputMs: number; firstFrameMs: number; secondFrameMs: number };
+type KeyTiming = { createdMs: number; capturedMs: number };
+type InputTiming = { key: KeyTiming | null; inputMs: number; bubbledMs: number | null; firstFrameMs: number; secondFrameMs: number };
 declare global { interface Window { __speedCommits: Record<string, number>[]; __speedLong: LongTask[]; __speedInput: InputTiming[]; __speedFrames: number[]; __speedFrameAt: number; __speedScroll: boolean; __REACT_DEVTOOLS_GLOBAL_HOOK__: { supportsFiber: boolean; renderers: Map<number, unknown>; inject(renderer: unknown): number; onCommitFiberRoot(id: number, root: { current: Fiber }): void; onCommitFiberUnmount(): void } } }
 type ProcessSample = { id: number; cpuTime: number };
 type CDP = { send(method: 'Performance.getMetrics'): Promise<{ metrics: { name: string; value: number }[] }>; send(method: 'SystemInfo.getProcessInfo'): Promise<{ processInfo: (ProcessSample & { type: string })[] }>; send(method: 'Profiler.stop'): Promise<{ profile: unknown }>; send(method: string, params?: object): Promise<void> };
@@ -90,12 +91,23 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
     window.__speedLong = [];
     new PerformanceObserver(list => window.__speedLong.push(...list.getEntries().map(e => ({ start: e.startTime, ms: e.duration })))).observe({ type: 'longtask', buffered: false });
     window.__speedInput = [];
+    // The paint budget starts at input. Keep earlier dispatch and synchronous handling
+    // separate so a queued key or a slow React update is visible in the same profile.
+    let pendingKey: KeyTiming | null = null;
+    const inComposer = (event: Event) => event.target instanceof HTMLTextAreaElement && event.target.getAttribute('aria-label') === 'Message Elpis';
+    document.addEventListener('keydown', event => {
+      pendingKey = inComposer(event) ? { createdMs: event.timeStamp, capturedMs: performance.now() } : null;
+    }, true);
+    document.addEventListener('keyup', () => { pendingKey = null; }, true);
+    const bubbled = new WeakMap<Event, number>();
+    document.addEventListener('input', event => { if (inComposer(event)) bubbled.set(event, performance.now()); });
     document.addEventListener('input', event => {
-      if ((event.target as Element).getAttribute('aria-label') !== 'Message Elpis') return;
-      const inputMs = performance.now();
+      if (!inComposer(event)) return;
+      const inputMs = performance.now(), key = pendingKey;
+      pendingKey = null;
       requestAnimationFrame(() => {
         const firstFrameMs = performance.now();
-        requestAnimationFrame(() => window.__speedInput.push({ inputMs, firstFrameMs, secondFrameMs: performance.now() }));
+        requestAnimationFrame(() => window.__speedInput.push({ inputMs, firstFrameMs, secondFrameMs: performance.now(), key, bubbledMs: bubbled.get(event) ?? null }));
       });
     }, true);
   });

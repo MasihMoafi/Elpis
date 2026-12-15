@@ -50,7 +50,9 @@ test('quoted display math renders without quote markers and selected formulas co
     '> $$\n> x > 2\n> $$',
     'Code: `\\(z\\)`.',
   ].join('\n\n');
-  await using({ chat: [['t1', 'Check formulas', reply]], nativeClipboard: true }, async ({ page }) => {
+  // The fixture waits for the last reply as plain text. Exercise the rendered math in the earlier turn.
+  const chat: Turn[] = [['t1', 'Check formulas', reply], ['t2', 'Keep the quote', 'Ready']];
+  await using({ chat, nativeClipboard: true }, async ({ page }) => {
     const body = page.locator('.message.agent .markdown').first();
     await body.locator('.katex').first().waitFor();
     const displays = body.locator('blockquote .katex-display');
