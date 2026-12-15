@@ -6,6 +6,7 @@ import { BridgeError } from "./validate.mts";
 
 type Review = { path: string; source: string; base: string; branch: string; commit: string };
 type Task = {
+  ledgerRevision?: string;
   id: string;
   title: string;
   dependsOn: string[];
@@ -251,8 +252,8 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
         made = places.get(key)!;
       const listChanged = async () => [
         ...new Set([
-          ...files(await git(made.root, ["diff", "--name-only", "-z", made.start!, "--"])),
-          ...files(await git(made.root, ["diff", "--cached", "--name-only", "-z", made.start!, "--"])),
+          ...files(await git(made.root, ["diff", "--no-renames", "--name-only", "-z", made.start!, "--"])),
+          ...files(await git(made.root, ["diff", "--cached", "--no-renames", "--name-only", "-z", made.start!, "--"])),
           ...files(await git(made.root, ["ls-files", "--others", "--exclude-standard", "-z"])),
         ]),
       ];
@@ -265,7 +266,9 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
       const relocated = [];
       const untracked = new Set(files(await git(made.root, ["ls-files", "--others", "--exclude-standard", "-z"])));
       const outside = changed.filter(name => !inScope(name, scopes));
-      if (outside.length && scopes.length && !scopes.includes(".") && outside.every(name => untracked.has(name))) {
+      // Ledger writers and their checks must preserve the exact paths reviewed for this assignment.
+      if (!task.ledgerRevision && outside.length && scopes.length && !scopes.includes(".") &&
+          outside.every(name => untracked.has(name))) {
         for (const name of outside) {
           let target = path.posix.join(scopes[0]!, path.posix.basename(name));
           for (

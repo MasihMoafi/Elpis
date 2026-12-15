@@ -140,3 +140,38 @@ test("a recovered run rebuilds its own integration branch; branches outside elpi
   for (const foreign of [`elpis/${other}/integration`, `mine/${id}/integration`])
     assert.equal(git(f.dir, "rev-parse", foreign), base, `${foreign} is not Elpis's for this run`);
 });
+
+test("Ledger work keeps stray files for review and checks both sides of a rename", async t => {
+  const { dir } = fixture(t);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.test", ...args], { cwd: dir });
+  git("init", "-q");
+  fs.writeFileSync(path.join(dir, "outside"), "original");
+  git("add", "outside");
+  git("commit", "-qm", "base");
+  const isolation = await workflowWorktrees(dir, "ledger-paths");
+  for (const id of ["writer", "rename", "ordinary"]) {
+    const job = {
+      ...task(id), writeScopes: ["src"],
+      ...(id === "ordinary" ? {} : { ledgerRevision: "approved" }),
+    };
+    const cwd = await isolation.prepare(job, 1);
+    fs.mkdirSync(path.join(cwd, "src"));
+    if (id === "rename") {
+      execFileSync("git", ["mv", "outside", "src/moved"], { cwd });
+      await assert.rejects(isolation.complete(job, 1), /outside its write scopes: outside/);
+      assert.equal(fs.readFileSync(path.join(dir, "outside"), "utf8"), "original");
+      continue;
+    }
+    const misplaced = path.join(cwd, "stray.txt");
+    fs.writeFileSync(misplaced, "preserve");
+    if (id === "ordinary") {
+      await isolation.complete(job, 1);
+      assert.equal(fs.readFileSync(path.join(cwd, "src/stray.txt"), "utf8"), "preserve");
+    } else {
+      await assert.rejects(isolation.complete(job, 1), /outside its write scopes: stray.txt/);
+      assert.equal(fs.readFileSync(misplaced, "utf8"), "preserve");
+      assert.equal(fs.existsSync(path.join(cwd, "src/stray.txt")), false);
+    }
+  }
+});
