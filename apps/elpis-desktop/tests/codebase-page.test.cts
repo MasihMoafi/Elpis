@@ -55,7 +55,7 @@ const boxes = (row: Locator, selector: string): Promise<Box[]> =>
 const heading = (page: Page, text: string | RegExp) =>
   page.frameLocator('iframe[title="Codebase"]').getByRole('heading', { level: 1 }).filter({ hasText: text });
 
-test('a week reveals its files and Ledger keeps the project, checks and prerequisite path', async () => {
+test('a week reveals its files and read-only Ledger keeps the project and prerequisite path', async () => {
   const f = await fixture({ width: 1320, height: 840, routes: {
     ...routes(PROJECTS, '/work/demo'),
     '/api/codebase/report': () => {
@@ -81,7 +81,10 @@ test('a week reveals its files and Ledger keeps the project, checks and prerequi
     await frame.getByRole('button', { name: 'Ledger', exact: true }).click();
     const ledger = p.frameLocator('iframe[title="Project ledger"]');
     await ledger.locator('#project').filter({ hasText: '/work/demo' }).waitFor();
-    await ledger.locator('#rows [data-mark=one]').check();
+    const mark = ledger.locator('#rows [data-mark=one]');
+    assert.equal(await mark.isDisabled(), true);
+    await mark.evaluate((input: HTMLInputElement) => input.click());
+    assert.equal(await mark.isChecked(), false);
     await ledger.getByRole('button', { name: 'Trace this path' }).click();
     await ledger.locator('#graph [data-pick=two]').waitFor();
     await ledger.getByRole('button', { name: 'Checklist' }).click();
@@ -93,7 +96,7 @@ test('a week reveals its files and Ledger keeps the project, checks and prerequi
     await selectProject('other');
     assert.equal(await ledger.locator('#rows [data-mark=one]').isChecked(), false);
     await selectProject('demo');
-    assert.equal(await ledger.locator('#rows [data-mark=one]').isChecked(), true);
+    assert.equal(await mark.isChecked(), false);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
@@ -343,7 +346,7 @@ test('a saved checklist opened over the local preview server reads its own task 
     const template = await page.evaluate(async () => (await fetch('/codebase/ledger.html')).text());
     const seed = { tasks: [{ id: 'proof', title: 'Verify release', area: 'Delivery', priority: 0, status: 'Open', note: '', needs: [] }] };
     await page.setContent(template.replace('id="seed">null', 'id="seed">' + JSON.stringify(seed)));
-    await page.locator('#rows [data-mark=proof]').waitFor();
+    await page.locator('#rows [data-mark=proof]:disabled').waitFor();
     assert.equal(await page.getByText('Choose a project to open its ledger.').count(), 0);
   } finally { await f.close(); }
 });

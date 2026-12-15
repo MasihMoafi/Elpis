@@ -39,7 +39,7 @@ kbd{font:12px/1 monospace;padding:3px 6px;border:1px solid var(--line);border-ra
 .board{overflow:hidden}.group{display:flex;align-items:center;gap:10px;padding:11px 16px;background:color-mix(in srgb,var(--bg) 67%,var(--panel));border-bottom:1px solid var(--line);font-size:13px;font-weight:650}
 .meter{height:4px;background:var(--line);width:80px;border-radius:5px;overflow:hidden}.meter i{height:100%;display:block;background:var(--good)}
 .line{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;border-bottom:1px solid var(--line)}
-.line:last-child{border-bottom:0}.line input{margin:0 0 0 13px;width:15px;height:15px;accent-color:var(--good);cursor:pointer}
+.line:last-child{border-bottom:0}.line input{margin:0 0 0 13px;width:15px;height:15px;accent-color:var(--good);cursor:default}
 .line button,.track button{display:flex;align-items:center;gap:10px;text-align:left;padding:11px 14px 11px 6px;min-height:51px;overflow:hidden;border-radius:0}
 .line:hover,.track:hover,.chosen{background:var(--hilite)}.chosen{box-shadow:inset 3px 0 var(--tint)}
 .pr{color:var(--accent);font:650 11px/1.2 ui-monospace,monospace;white-space:nowrap;letter-spacing:.01em}
@@ -90,7 +90,7 @@ footer{padding:18px 0}details{margin-top:12px}summary{cursor:pointer}
 <footer>Priority is a proposed order. Red is highest. Checks record your review on this device. Evidence stays visible.
 <details><summary>How to read this ledger</summary>
 <p>Live means checked in the running desktop. Installed means shipped with a recorded check. Tested means checked separately. Verify still needs confirmation. Blocked needs a missing resource. Decision needs your input.</p>
-<p>The graph runs from prerequisite to dependent. Pick a task to trace its path. Faint rows keep the rest of the graph in context. A review check is personal and never changes the recorded test result.</p></details></footer>
+<p>The graph runs from prerequisite to dependent. Pick a task to trace its path. Faint rows keep the rest of the graph in context. This list is read-only. Checkmarks reflect the recorded release status.</p></details></footer>
 </main><script type="application/json" id="seed">null</script>
 <script>
 "use strict";
@@ -154,19 +154,9 @@ async function show(data){
  }
  const order=(a,b)=>a.priority-b.priority;
  [...tasks].sort(order).forEach(visit);
- let storage;
- try{storage=inApp?(window.parent.elpisDesktop?.storage||window.parent.parent.elpisDesktop?.storage||localStorage):localStorage}catch{}
- // Keep project paths out of desktop store keys. A standalone file retains its own review.
- const fingerprint=async path=>{
-   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(path));
-   return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
- };
- const key='elpis-project-review-v1:'+(inApp?await fingerprint(root):location.pathname);
- const marks=Object.create(null);
- try{Object.assign(marks,JSON.parse(storage.getItem(key)||'{}'))}catch{}
+ // The recorded outcome owns completion. Leave earlier personal marks untouched.
  const shipped=t=>['Live','Installed'].includes(t.status);
- const checked=t=>typeof marks[t.id]==='boolean'?marks[t.id]:shipped(t);
- const save=()=>{try{storage.setItem(key,JSON.stringify(marks))}catch{$('notice').textContent='Changes are temporary in this window. Export before closing.'}};
+ const checked=shipped;
  const blockers=t=>t.needs.filter(id=>!checked(index.get(id)));
  const linked=t=>t.needs.length||downstream.get(t.id).length;
  const pr=t=>'<span class="pr" style="--accent:'+colors[t.priority]+'"><i class="dot"></i>'+levels[t.priority]+'</span>';
@@ -176,7 +166,7 @@ async function show(data){
  const opt=(id,v,title)=>$(id).add(new Option(title,v));
  [...areas.keys()].forEach(a=>opt('cat',a,a));levels.forEach((v,i)=>opt('rank',i,v));
  [...new Set(tasks.map(t=>t.status))].sort().forEach(s=>opt('phase',s,s));
- $('project').textContent=data.name||'Workspace';$('stamp').textContent=data.asOf||'';
+ $('project').textContent=data.name||'Workspace';$('stamp').textContent=[data.asOf,'Read-only'].filter(Boolean).join(' · ');
  document.title=(data.name||'Workspace')+' · Ledger';
  function stats(){
   const total=tasks.length,left=tasks.filter(t=>!checked(t)),verify=tasks.filter(t=>['Verify','Tested'].includes(t.status));
@@ -201,7 +191,7 @@ async function show(data){
  function detail(){
    const t=selected,after=downstream.get(t.id);
    $('detail').innerHTML='<div class="meta">'+pr(t)+flag(t)+'</div><h2>'+esc(t.title)+'</h2><span class="source">'+esc(t.area)+' &nbsp; / &nbsp; '+esc(t.id)+'</span><p>'+esc(t.note)+'</p>'+
-   '<label class="flex"><input type="checkbox" data-mark="'+t.id+'" '+(checked(t)?'checked':'')+'> Checked off</label><div class="rule"></div>'+
+   '<div class="rule"></div>'+
    '<span class="label">Needs first · '+t.needs.length+'</span>'+(relations(t.needs)||'<small>No prerequisite recorded</small>')+
    '<span class="label">Unlocks · '+after.length+'</span>'+(relations(after)||'<small>No dependent task recorded</small>')+
    (linked(t)?'<button class="primary" data-trace="'+t.id+'">Trace this path</button>':'')+
@@ -239,14 +229,14 @@ async function show(data){
   const view=tasks.filter(matches),map=mode==='map';
   if(view.length&&!view.includes(selected))selected=view[0];
   stats();press($('list'),!map);press($('map'),map);
-  $('legend').innerHTML=levels.map((n,i)=>'<span style="--accent:'+colors[i]+'"><i class="dot"></i>'+n+'</span>').join('')+'<span class="push">'+view.length+' of '+tasks.length+(family?' · path through '+esc(family):map?' · prerequisites included':' · checkmarks saved here')+'</span>';
+  $('legend').innerHTML=levels.map((n,i)=>'<span style="--accent:'+colors[i]+'"><i class="dot"></i>'+n+'</span>').join('')+'<span class="push">'+view.length+' of '+tasks.length+(family?' · path through '+esc(family):map?' · prerequisites included':' · read-only')+'</span>';
   $('rows').hidden=map;$('graph').hidden=!map;$('empty').hidden=!!view.length;
   $('rows').innerHTML='';$('graph').innerHTML='';
   if(map)draw(view);
   else for(const [area,rows] of areas){
     const shown=rows.filter(matches).sort(order);if(!shown.length)continue;
     const n=shown.filter(checked).length;
-    $('rows').insertAdjacentHTML('beforeend','<div class="group">'+esc(area)+'<small class="push">'+n+' / '+shown.length+' checked</small><span class="meter"><i style="width:'+100*n/shown.length+'%"></i></span></div>'+shown.map(t=>'<div data-id="'+t.id+'" class="line '+(t===selected?'chosen':'')+'"><input type="checkbox" data-mark="'+t.id+'" aria-label="Check off '+esc(t.title)+'" '+(checked(t)?'checked':'')+'><button data-pick="'+t.id+'"><span class="title">'+esc(t.title)+'</span>'+(blockers(t).length?'<small title="Open prerequisites">↳ '+blockers(t).length+'</small>':'')+pr(t)+flag(t)+'</button></div>').join(''));
+    $('rows').insertAdjacentHTML('beforeend','<div class="group">'+esc(area)+'<small class="push">'+n+' / '+shown.length+' shipped</small><span class="meter"><i style="width:'+100*n/shown.length+'%"></i></span></div>'+shown.map(t=>'<div data-id="'+t.id+'" class="line '+(t===selected?'chosen':'')+'"><input type="checkbox" disabled data-mark="'+t.id+'" aria-label="Shipped · '+esc(t.title)+'" '+(checked(t)?'checked':'')+'><button data-pick="'+t.id+'"><span class="title">'+esc(t.title)+'</span>'+(blockers(t).length?'<small title="Open prerequisites">↳ '+blockers(t).length+'</small>':'')+pr(t)+flag(t)+'</button></div>').join(''));
   }
   $('detail').hidden=!view.length;if(view.length)detail();
  }
@@ -270,11 +260,6 @@ async function show(data){
      if(go||trace)focusRow();
      else if(innerWidth<=820)$('detail').scrollIntoView({block:'nearest'});
    }
- });
- document.addEventListener('change',e=>{
-   const id=e.target.dataset.mark;if(!id)return;
-   marks[id]=e.target.checked;selected=index.get(id);save();render();
-   document.querySelector('[data-mark="'+id+'"]')?.focus({preventScroll:true});
  });
  $('save').onclick=()=>{
    const title=s=>String(s).replace(/[\r\n]/g,' ');
