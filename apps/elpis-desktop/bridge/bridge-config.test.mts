@@ -211,6 +211,19 @@ test("inbox replies refresh a previously disabled chat without steering or forki
     assert.ok(params.input?.[0]?.text?.includes(from));
     assert.ok(params.input?.[0]?.text?.includes(item));
     assert.equal(await client.requestInboxReply(ROOT, from, randomUUID()), null);
+    const send = socket.send;
+    socket.send = raw => {
+      const request = JSON.parse(raw);
+      if (request.method !== "thread/inject_items") return send(raw);
+      assert.equal(request.params.threadId, ROOT);
+      const [notice] = request.params.items;
+      assert.equal(notice.role, "developer");
+      assert.match(notice.content[0].text, /session_inbox/);
+      assert.ok(!raw.includes(from) && !raw.includes(item));
+      queueMicrotask(() => socket.emit("message", JSON.stringify({ id: request.id, result: {} })));
+    };
+    await client.notifyActiveInbox(ROOT);
+    socket.send = send;
     required(threads.get(ROOT)).status = { type: "idle" };
     configRead.config.features.multi_agent = false;
     await assert.rejects(client.requestInboxReply(ROOT, from, randomUUID()), /Subagents are off/);

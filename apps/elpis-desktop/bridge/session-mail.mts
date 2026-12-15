@@ -8,9 +8,15 @@ import type { Exchange } from "./roadmap-messages.mts";
 // Delivery and asking an idle recipient to read a note have distinct receipts.
 // Never interpolate mail text into a turn or an application instruction.
 type Directory = {
+  notifyActiveInbox(to: string): Promise<void>;
   requestInboxReply(to: string, from: string, item: string): Promise<string | null>;
   contextSwitches(): Promise<{ subagents: boolean }>;
-  readThreadMetadata(id: string): Promise<{ id: string; archived?: boolean }>;
+  readThreadMetadata(id: string): Promise<{
+    id: string;
+    archived?: boolean | undefined;
+    status?: { type?: string } | undefined;
+    desktopAccess?: { writable: boolean };
+  }>;
 };
 const file = (home: string) => path.join(home, "session-mail.sqlite");
 function access<T>(home: string, operation: (db: DatabaseSync) => T): T {
@@ -48,14 +54,30 @@ export function sessionMail(client: Directory, home: string) {
   return async (owner: string, name: string, raw: unknown) => {
     const from = threadId(owner);
     if (name === "session_inbox") {
-      object(raw, []);
+      const { receipt } = object(raw, ["receipt"]) as { receipt?: unknown };
+      if (receipt !== undefined) {
+        const id = threadId(receipt);
+        const row = existsSync(file(home)) && access(home, db => db.prepare(
+          "SELECT id, recipient AS [to], sent, opened FROM mail WHERE id=? AND sender=?",
+        ).get(id, from));
+        if (!row) throw Error("Message receipt unavailable.");
+        return { receipt: { ...row, status: row.opened === null ? "delivered" : "opened" } };
+      }
       if (!existsSync(file(home))) return { messages: [] };
       return access(home, db => {
+        db.exec("BEGIN IMMEDIATE");
         const messages = db.prepare(`SELECT ${fields} FROM mail WHERE recipient=?
           ORDER BY opened IS NOT NULL, CASE WHEN opened IS NULL THEN rowid ELSE -rowid END LIMIT 20`).all(from);
         const mark = db.prepare("UPDATE mail SET opened=? WHERE id=? AND recipient=? AND opened IS NULL");
-        for (const row of messages) mark.run(Date.now(), String(row.item), from);
-        return { messages, untrusted: true };
+        const now = Date.now();
+        for (const row of messages) {
+          if (row.opened !== null) continue;
+          mark.run(now, String(row.item), from);
+          row.opened = now;
+        }
+        const remaining = db.prepare("SELECT count(*) AS n FROM mail WHERE recipient=? AND opened IS NULL").get(from);
+        db.exec("COMMIT");
+        return { messages, unread: Number(remaining?.n), untrusted: true };
       });
     }
     if (name !== "session_message") throw Error("Unknown message operation.");
@@ -74,6 +96,18 @@ export function sessionMail(client: Directory, home: string) {
     const id = randomUUID();
     access(home, db => db.prepare("INSERT INTO mail VALUES(?,?,?,?,?,NULL)").run(id, from, to, Date.now(), message));
     const receipt = { id, from, to, status: "inbox" };
+    if (recipient.status?.type === "active") {
+      // The note is already durable. A failed hint must never trigger a second send or a new turn.
+      if (recipient.desktopAccess?.writable) {
+        try {
+          await client.notifyActiveInbox(to);
+          return { ...receipt, startedTurn: false, notice: "queued" };
+        } catch {
+          return { ...receipt, startedTurn: false, notice: "unconfirmed" };
+        }
+      }
+      return { ...receipt, startedTurn: false, notice: "inbox_only" };
+    }
     if (delivery === "inbox") return { ...receipt, startedTurn: false };
     try {
       const turnId = await client.requestInboxReply(to, from, id);

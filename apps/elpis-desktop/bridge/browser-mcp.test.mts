@@ -241,7 +241,8 @@ test("existing chats exchange attributed mail through the desktop without starti
   const endpoint = await startBrowserAgentSocket();
   t.after(async () => { await endpoint.close(); await fs.rm(home, { recursive: true, force: true }); });
   const a = "12345678-0000-7000-8000-0123456789ab", b = "12345678-0000-7000-8000-0123456789ac";
-  let subagents = false, archived = false;
+  let subagents = false, archived = false, active = false, writable = true;
+  const notices: string[] = [];
   const wake: string[][] = [];
   endpoint.setMail(sessionMail({
     requestInboxReply: async (to, from, id) => {
@@ -250,7 +251,11 @@ test("existing chats exchange attributed mail through the desktop without starti
       return wake.length === 1 ? "reply-turn" : null;
     },
     contextSwitches: async () => ({ subagents }),
-    readThreadMetadata: async id => ({ id, archived }),
+    readThreadMetadata: async id => ({ id, archived, status: { type: active ? "active" : "idle" }, desktopAccess: { writable } }),
+    notifyActiveInbox: async id => {
+      notices.push(id);
+      if (notices.length === 2) throw Error("Notification outcome unknown");
+    },
   }, home));
   const cap = endpoint.scope("pending");
   endpoint.rebind("pending", a);
@@ -292,4 +297,30 @@ test("existing chats exchange attributed mail through the desktop without starti
   assert.equal((await read(a) as { messages: { text: string }[] }).messages[0]?.text, "Review first.");
   assert.equal((await messagePage(home)).messages.length, 5, "blocked requests leave no hidden note");
   assert.equal(wake.length, 3, "the same connection stops starting replies as soon as the switch is off");
+  active = true;
+  const deliver = async () => await post(note) as { id: string; notice: string; startedTurn: boolean };
+  const lookup = async (id: string, owner = a) => await callBrowser(
+    endpoint.path, "session_inbox", { receipt: id }, endpoint.scope(owner), owner,
+  ) as { receipt: { status: string; opened: number | null } };
+  const first = await deliver();
+  assert.equal(first.notice, "queued");
+  assert.equal(first.startedTurn, false);
+  assert.equal((await lookup(first.id)).receipt.status, "delivered");
+  await assert.rejects(lookup(first.id, b), /unavailable/);
+  const second = await deliver();
+  assert.equal(second.notice, "unconfirmed");
+  assert.match(inboxNotice(home, b), /session_inbox/);
+  const page = await read(b) as { messages: { item: string; opened: number }[]; unread: number };
+  assert.equal(page.unread, 0);
+  assert.ok(page.messages[0]?.opened);
+  for (const sent of [first, second]) {
+    const opened = (await lookup(sent.id)).receipt;
+    assert.equal(opened.status, "opened");
+    assert.equal(opened.opened, page.messages.find(row => row.item === sent.id)?.opened);
+  }
+  writable = false;
+  assert.equal((await deliver()).notice, "inbox_only");
+  assert.deepEqual(notices, [b, b]);
+  assert.equal(wake.length, 3);
+  assert.equal((await messagePage(home)).messages.length, 8, "a lost notice never duplicates a note");
 });
