@@ -102,9 +102,14 @@ async function worktreeMenu(label: string) {
   const catalog = path.join(home, 'models.json');
   fs.writeFileSync(catalog, JSON.stringify({ models: [model] }));
   fs.writeFileSync(path.join(home, 'config.toml'), `model="gpt-5.5"\nmodel_provider="fixture"\nmodel_catalog_json=${JSON.stringify(catalog)}\napproval_policy="on-request"\nsandbox_mode="workspace-write"\n[features]\ncode_mode=false\nworktrees=true\n[model_providers.fixture]\nname="Workflow fixture"\nbase_url=${JSON.stringify(provider.url)}\nwire_api="responses"\nrequires_openai_auth=false\n[tui]\nanimations=false\n[projects.${JSON.stringify(userHome)}]\ntrust_level="trusted"\n[projects.${JSON.stringify(cwd)}]\ntrust_level="trusted"\n`);
+  const launchedAt = performance.now();
   tmux('new-session', '-d', '-s', 'test', '-x', '110', '-y', '46', command(['-C', cwd]));
   await ready();
-  await answer('SOURCE_CONVERSATION_TOKEN: retain this conversation when I choose a fork.', 'SOURCE_READY');
+  const readyAfter = Math.round(performance.now() - launchedAt);
+  const firstText = 'SOURCE_CONVERSATION_TOKEN: retain this conversation when I choose a fork.';
+  const first = await answer(firstText, 'SOURCE_READY');
+  assert(JSON.stringify(first).includes(firstText), 'the entire first command reached the provider');
+  pass(`ordinary composer visible after ${readyAfter} ms and accepted the entire first command`);
   original = threads().find(thread => thread.cwd === cwd);
   assert(original, 'source thread saved');
   const sourceThread = original;
@@ -168,8 +173,10 @@ async function worktreeMenu(label: string) {
   assert(JSON.stringify(freshRequest).includes(fresh.cwd), 'fresh request uses its own checkout');
   assert(!JSON.stringify(freshRequest).includes('SOURCE_CONVERSATION_TOKEN'), 'fresh conversation does not inherit source history');
   pass('worktree Start new creates a separate checkout with fresh conversation history');
+  const resumeAt = performance.now();
   tmux('new-session', '-d', '-s', 'resumed', '-c', cwd, '-x', '110', '-y', '46', command(['resume', savedFork.id]));
   await screenWhen(screen => screen.includes('Working directory') && screen.includes('Use session directory'), 'resume-directory-picker', 'resumed');
+  const pickerAfter = Math.round(performance.now() - resumeAt);
   // The startup input guard drains typeahead after the first frame. Observe navigation
   // before confirming so an early Enter cannot disappear into that drain.
   let nextProbe = 0;
@@ -185,13 +192,15 @@ async function worktreeMenu(label: string) {
   await screenWhen(screen => screen.includes('› 1. Use session directory'), 'resume-session-selected', 'resumed');
   // One terminal write. The first letter arrives before replay can attach the composer.
   const beforeSelection = provider.requests.length;
+  const selectionAt = performance.now();
   tmux('send-keys', '-t', 'resumed', 'Enter', 'C');
   // Replayed history can hide the cwd header; the next request verifies the exact saved cwd.
   await screenWhen(screen => screen.includes('FORK_READY') && !screen.includes('esc to interrupt'), 'resumed-history-ready', 'resumed');
+  const replayAfter = Math.round(performance.now() - selectionAt);
   assert.equal(provider.requests.length, beforeSelection, 'selecting the directory must not submit the draft');
   const resumed = await answer('onfirm the resumed fork still has its context.', 'RESUME_READY', 'resumed');
   assert(JSON.stringify(resumed).includes('Confirm the resumed fork still has its context.'), 'retain the first key through history replay');
-  pass('first character survives selection and history replay in the resumed message');
+  pass(`first character survives selection and history replay in the resumed message (picker ${pickerAfter} ms, replay ${replayAfter} ms)`);
   assert(JSON.stringify(resumed).includes('SOURCE_CONVERSATION_TOKEN'));
   assert(JSON.stringify(resumed).includes(savedFork.cwd), 'native directory choice restores the saved worktree cwd');
   assert.equal(threads().filter(thread => thread.cwd === savedFork.cwd).length, 1, 'resume reuses the original fork thread');

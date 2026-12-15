@@ -10,4 +10,5 @@ for mode in --default-queue --remap-queue --disable-queue; do
 done
 node scripts/terminal-input.test.cts "$1" --queue-recall || failed=1
 node scripts/continuity-workflows-terminal.test.cts "$1" || failed=1
+node scripts/terminal-steer-rewind.test.cts "$1" || failed=1
 exit "$failed"
