@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const source = join(homedir(), 'Desktop/p/skills/web-dev/ui-check/lint.mjs');
+const source = join(homedir(), 'Desktop/p/agent-home/dev/ui-check/lint.mjs');
 const destination = fileURLToPath(new URL('./ui-lint.generated.mjs', import.meta.url));
 const args = process.argv.slice(2);
 if (args.length !== 1 || !['--write', '--check'].includes(args[0] ?? '')) {
@@ -24,7 +24,7 @@ try {
   throw error;
 }
 const digest = createHash('sha256').update(content).digest('hex');
-const expected = `// @ts-nocheck\n// Generated from skills/web-dev/ui-check/lint.mjs; node scripts/ui-lint-sync.mts --write; sha256=${digest}\n${content}`;
+const expected = `// @ts-nocheck\n// Generated from agent-home/dev/ui-check/lint.mjs; node scripts/ui-lint-sync.mts --write; sha256=${digest}\n${content}`;
 if (args[0] === '--write') {
   await writeFile(destination, expected);
   console.log('ui-lint: generated copy updated.');
