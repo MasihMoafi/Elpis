@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const source = join(homedir(), 'Desktop/p/agent-home/dev/ui-check/lint.mjs');
@@ -14,11 +15,19 @@ if (args.length !== 1 || !['--write', '--check'].includes(args[0] ?? '')) {
 }
 let content: string;
 try {
-  content = await readFile(source, 'utf8');
+  // A shared checkout can contain another project's unfinished edits. Only ship committed rules.
+  const owner = await realpath(source);
+  content = execFileSync('git', ['show', 'HEAD:./' + basename(owner)], {
+    cwd: dirname(owner), encoding: 'utf8', env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined },
+  });
 } catch (error) {
   if ((error as NodeJS.ErrnoException).code === 'ENOENT' && args[0] === '--check'
       && !(await stat(dirname(source)).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; }))) {
-    console.log('ui-lint: shared source unavailable; using generated copy.');
+    const copy = await readFile(destination, 'utf8');
+    const header = /^\/\/ @ts-nocheck\n\/\/ Generated [^\n]+sha256=([a-f0-9]{64})\n/.exec(copy);
+    if (!header || createHash('sha256').update(copy.slice(header[0].length)).digest('hex') !== header[1])
+      throw Error('ui-lint: corrupt generated copy.');
+    console.log('ui-lint: checked generated copy without a shared checkout.');
     process.exit(0);
   }
   throw error;

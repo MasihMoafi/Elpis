@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Generated from agent-home/dev/ui-check/lint.mjs; node scripts/ui-lint-sync.mts --write; sha256=1322d1d761765c2b0c4c5c9d68d3847984dd16736d508b714ce30bfb285ea54b
+// Generated from agent-home/dev/ui-check/lint.mjs; node scripts/ui-lint-sync.mts --write; sha256=d0e0a11f980770535dccc9f0831e301781792b0960a261cfe3a63d0874643fcd
 // Static half of ui-check: finds UI-RULES.md violations in source text, no browser needed.
 // shadcn's own components/ui source is the standard, so only R1 and R6 apply inside it.
 // A line that must break a rule on purpose carries the marker `ui-check-ignore` and a reason.
@@ -36,7 +36,7 @@ function handWritten(text, controls) {
 }
 
 async function* walk(dir) {
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
+  for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
     if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
     const path = join(dir, entry.name);
     if (entry.isDirectory()) yield* walk(path);
@@ -49,7 +49,7 @@ export async function readConfig(projectDir) {
   return raw ? JSON.parse(raw) : null;
 }
 
-export async function lint(projectDir, config, selectedFiles) {
+export async function lint(projectDir, config) {
   config ??= (await readConfig(projectDir)) ?? {};
   const themeFiles = new Set(config.themeFiles ?? []);
   const ignore = (config.ignore ?? []).map(p => new RegExp(p));
@@ -60,31 +60,26 @@ export async function lint(projectDir, config, selectedFiles) {
   const icons = ICON_LIBS.filter(lib => ({ ...pkg.dependencies, ...pkg.devDependencies })[lib]);
   if (icons.length > 1) findings.push({ rule: "R7", file: "package.json", line: 1, msg: `${icons.length} icon libraries (${icons.join(", ")}); keep one` });
 
-  async function* inputs() {
-    if (selectedFiles) {
-      for (const path of selectedFiles) if (EXTS.has(extname(path))) yield path;
-      return;
+  for (const src of config.src ?? ["src"]) {
+    for await (const path of walk(join(projectDir, src))) {
+      const file = relative(projectDir, path);
+      if (themeFiles.has(file) || ignore.some(re => re.test(file))) continue;
+      const ext = extname(file);
+      const kind = { css: ext === ".css" || ext === ".scss", markup: ext !== ".css" && ext !== ".scss", uiKit: /(^|\/)components\/ui\//.test(file), controls };
+      const lines = (await readFile(path, "utf8")).split("\n");
+      let inStyle = false; // a line inside the <style> block of an .html file gets the CSS checks too
+      lines.forEach((text, i) => {
+        const opens = ext === ".html" ? text.lastIndexOf("<style") : -1, closes = ext === ".html" ? text.lastIndexOf("</style>") : -1;
+        const kinds = inStyle || opens >= 0 ? [kind, { ...kind, css: true }] : [kind];
+        if (opens >= 0 || closes >= 0) inStyle = opens > closes;
+        if (text.includes("ui-check-ignore")) return;
+        for (const [rule, applies, pattern, msg] of CHECKS) {
+          if (!kinds.some(applies)) continue;
+          const matches = typeof pattern === "function" ? pattern(text, kind) : pattern.test(text);
+          if (matches) findings.push({ rule, file, line: i + 1, msg });
+        }
+      });
     }
-    for (const src of config.src ?? ["src"]) yield* walk(join(projectDir, src));
-  }
-  for await (const path of inputs()) {
-    const file = relative(projectDir, path);
-    if (themeFiles.has(file) || ignore.some(re => re.test(file))) continue;
-    const ext = extname(file);
-    const kind = { css: ext === ".css" || ext === ".scss", markup: ext !== ".css" && ext !== ".scss", uiKit: /(^|\/)components\/ui\//.test(file), controls };
-    const lines = (await readFile(path, "utf8")).split("\n");
-    let inStyle = false; // a line inside the <style> block of an .html file gets the CSS checks too
-    lines.forEach((text, i) => {
-      const opens = ext === ".html" ? text.lastIndexOf("<style") : -1, closes = ext === ".html" ? text.lastIndexOf("</style>") : -1;
-      const kinds = inStyle || opens >= 0 ? [kind, { ...kind, css: true }] : [kind];
-      if (opens >= 0 || closes >= 0) inStyle = opens > closes;
-      if (text.includes("ui-check-ignore")) return;
-      for (const [rule, applies, pattern, msg] of CHECKS) {
-        if (!kinds.some(applies)) continue;
-        const matches = typeof pattern === "function" ? pattern(text, kind) : pattern.test(text);
-        if (matches) findings.push({ rule, file, line: i + 1, msg });
-      }
-    });
   }
   return findings;
 }

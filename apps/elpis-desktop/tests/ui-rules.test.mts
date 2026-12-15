@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -35,4 +35,36 @@ test("the shared rules run in a clean checkout and catch a new violation", t => 
   assert.equal(invalid.status, 1);
   assert.match(invalid.stdout, /R4 .*note\.css/);
   assert.match(invalid.stdout, /R1 .*note\.css/);
+});
+
+test("checker sync follows the owner commit through a link and rejects damaged offline copies", t => {
+  const home = mkdtempSync(join(tmpdir(), "elpis-lint-sync-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const owner = join(home, "owner");
+  const source = join(home, "Desktop/p/agent-home/dev/ui-check");
+  mkdirSync(source, { recursive: true });
+  mkdirSync(owner);
+  symlinkSync(join(owner, "lint.mjs"), join(source, "lint.mjs"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: owner });
+  git("init", "--quiet");
+  writeFileSync(join(owner, "lint.mjs"), "export const version = 1;");
+  git("add", "lint.mjs");
+  const commit = () => git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "rules");
+  commit();
+  writeFileSync(join(owner, "lint.mjs"), "private draft");
+  cpSync(new URL("../scripts/ui-lint-sync.mts", import.meta.url), join(home, "sync.mts"));
+  const run = (arg: string) => spawnSync(process.execPath, ["sync.mts", arg], {
+    cwd: home, encoding: "utf8", env: { ...process.env, HOME: home },
+  }).status;
+  assert.equal(run("--write"), 0);
+  const copy = join(home, "ui-lint.generated.mjs");
+  assert.match(readFileSync(copy, "utf8"), /version = 1;/);
+  assert.equal(run("--check"), 0);
+  git("add", "lint.mjs");
+  commit();
+  assert.equal(run("--check"), 1);
+  renameSync(source, join(home, "disconnected"));
+  assert.equal(run("--check"), 0);
+  appendFileSync(copy, "unexpected");
+  assert.equal(run("--check"), 1);
 });
