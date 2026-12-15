@@ -60,10 +60,13 @@ function Delivery({ flow, root, prepare, receipts }: Props & { flow: Flow }) {
   const limit = Math.min(capacity.atOnce, Math.floor(capacity.graph / TASKS_PER_AGENT));
   const plan = useMemo(() => teamPlan(flow, limit), [flow, limit]);
   const suggested = plan.ready[0];
-  const selected = byId.get(picked) ?? suggested ?? flow.groups.find(group => group.tasks.length)?.tasks[0];
+  const explicit = byId.get(picked);
+  const selected = explicit ?? suggested ?? flow.groups.find(group => group.tasks.length)?.tasks[0];
   if (!selected) return <p>Add tasks to <code>.elpis-ledger.json</code> in this project to see its delivery plan.</p>;
   const group = flow.groups.find(item => item.id === selected.group)!;
-  const batch = selected === suggested ? plan.ready : implementationBatch(flow, selected).slice(0, limit);
+  const batch = explicit ? implementationBatch(flow, explicit, limit) : plan.ready;
+  const deferred = !explicit && !batch.length && limit > 0 && implementationBatch(flow, selected, 1).length > 0;
+  const readyCount = batch.length || plan.ready.length;
   const parallel = batch.slice(1);
   const dependents = flow.tasks.filter(task => task.needs.includes(selected.id));
   const needs = selected.needs.map(id => byId.get(id)!);
@@ -83,7 +86,7 @@ function Delivery({ flow, root, prepare, receipts }: Props & { flow: Flow }) {
   }
   return <>
     <p aria-label="Team plan">
-      {agentCount(plan.ready.length)} ready to implement · {plan.review.length} awaiting review · {plan.release.length} awaiting release
+      {agentCount(readyCount)} ready to implement · {plan.review.length} awaiting review · {plan.release.length} awaiting release
     </p>
     <div className="ledger-stages" role="group" aria-label="Delivery stages">
       {flow.groups.map(stage => {
@@ -131,7 +134,8 @@ function Delivery({ flow, root, prepare, receipts }: Props & { flow: Flow }) {
     </div>}
     {!limit && <p>No workflow slots are available.</p>}
     {limit > 0 && selected.group === "ready" && !batch.length &&
-      <p>Choose an individual task with assigned paths to prepare it on the Board.</p>}
+      (deferred ? <p>Higher-priority work is unfinished. Select Ready to prepare this task anyway.</p> :
+        <p>Choose an individual task with assigned paths to prepare it on the Board.</p>)}
     {(selected.group === "review" || selected.group === "release") &&
       <p>The coordinator handles review and release checks.</p>}
   </>;

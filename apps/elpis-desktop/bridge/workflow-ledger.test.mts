@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, task, fixture, fatherPart, pause } from "./workflow-acp.fixtures.mts";
@@ -15,12 +16,25 @@ const ledgerWriter = {
   ...task("writer", [], JSON.stringify(assignment)), kind: "implement", writeScopes: ["src", "agents/writer"], ledgerTaskId: "A-1",
 };
 const ledgerCheck = { ...task("check", ["writer"]), kind: "verify", writeScopes: ["agents/writer/check"] };
+function ledgerFixture(...args: Parameters<typeof fixture>) {
+  const f = fixture(...args);
+  const git = (...params: string[]) => execFileSync("git", [
+    "-c", "core.hooksPath=/dev/null", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...params,
+  ], { cwd: f.dir });
+  git("init", "-q");
+  fs.writeFileSync(path.join(f.dir, ".gitignore"), "state/\n*.jsonl\n.elpis-ledger.json\nrelease\n");
+  git("add", ".gitignore");
+  git("commit", "-qm", "base");
+  const run: typeof f.run = (tasks, options) => f.run(tasks, { isolation: "worktree", ...options });
+  return { ...f, run, unisolated: f.run };
+}
+
 function writeLedger(dir: string, ...tasks: object[]) {
   fs.writeFileSync(path.join(dir, ".elpis-ledger.json"), JSON.stringify({ tasks }));
 }
 
 test("Ledger starts require a ready, unchanged assignment and a checked writer", async t => {
-  const f = fixture(t);
+  const f = ledgerFixture(t);
   await f.client.initialize();
   const writer = ledgerWriter;
   await assert.rejects(f.run([{ ...writer, ledgerTaskId: "../other" }]), /Invalid Ledger writer/);
@@ -42,7 +56,10 @@ test("Ledger starts require a ready, unchanged assignment and a checked writer",
   assert.equal(fs.existsSync(path.join(f.dir, "src")), false);
   assert.equal(f.log("writer").length, 0);
   assert.equal((await f.client.workflows(ROOT)).data.length, 0);
+  await assert.rejects(f.unisolated(team), /isolated worktree/);
   const completed = await f.finished((await f.run(team)).graphId);
+  assert.equal(fs.existsSync(path.join(f.dir, "agents")), false);
+  assert.equal(fs.existsSync(path.join(f.dir, "src")), false);
   assert.equal(completed.status, "succeeded", completed.error ?? undefined);
   assert.equal(completed.tasks[0]?.ledgerTaskId, "A-1");
   assert.ok(completed.tasks[0]?.ledgerRevision);
@@ -51,7 +68,7 @@ test("Ledger starts require a ready, unchanged assignment and a checked writer",
 test("Ledger recovery rejects changed prerequisite evidence before retrying a failed check", async t => {
   // The fake runner uses session names that the conversation API cannot read as thread identifiers.
   const options = { env: {}, observeThread: async () => ({ status: { type: "idle" } }) };
-  const f = fixture(t, options);
+  const f = ledgerFixture(t, options);
   await f.client.initialize();
   writeLedger(f.dir, prerequisite, entry);
   const failed = await f.finished((await f.run([ledgerWriter, { ...ledgerCheck, instruction: "[fail-check]" }])).graphId);
@@ -69,12 +86,12 @@ test("Ledger recovery rejects changed prerequisite evidence before retrying a fa
 });
 
 test("a legacy Ledger journal cannot authorize a new launch", async t => {
-  const f = fixture(t);
+  const f = ledgerFixture(t);
   const state = path.join(f.dir, "state");
   fs.mkdirSync(state, { recursive: true });
   const id = "00000000-0000-0000-0000-000000000022";
   fs.writeFileSync(path.join(state, id + ".json"), JSON.stringify({
-    id, rootThreadId: ROOT, name: "Legacy", status: "cancelled", projectCwd: f.dir, round: 1,
+    id, rootThreadId: ROOT, name: "Legacy", isolation: "worktree", status: "cancelled", projectCwd: f.dir, round: 1,
     tasks: [ledgerWriter, ledgerCheck].map(task => ({ ...task, status: "cancelled" })),
   }));
   writeLedger(f.dir, prerequisite, entry);
@@ -85,7 +102,7 @@ test("a legacy Ledger journal cannot authorize a new launch", async t => {
 });
 
 test("a changed queued task never starts and its independent neighbor can finish", async t => {
-  const f = fixture(t, { env: { workflowFake: {} } });
+  const f = ledgerFixture(t, { env: { workflowFake: {} } });
   await f.client.initialize();
   const release = path.join(f.dir, "release");
   f.fakeEnv!.workflowFake!.writer = { FAKE_ACP_HOLD_TOOL: "1", FAKE_ACP_TOOL_RELEASE: release };
@@ -115,4 +132,22 @@ test("a changed queued task never starts and its independent neighbor can finish
   assert.match(done.tasks.find(item => item.id === "queued")?.failureReason ?? "", /changed or is no longer ready/);
   assert.equal(f.log("queued").length, 0);
   assert.equal(done.tasks.find(item => item.id === "independent-check")?.status, "succeeded");
+});
+
+test("the project stays untouched when a Ledger assignment changes before explicit review", async t => {
+  const change = { file: "src/result", text: "candidate only" };
+  const f = ledgerFixture(t, { env: { workflowFake: {
+    writer: { FAKE_ACP_WRITE: JSON.stringify(change) },
+    check: { FAKE_ACP_EXPECT: JSON.stringify(change) },
+  } } });
+  await f.client.initialize();
+  writeLedger(f.dir, prerequisite, entry);
+  const completed = await f.finished((await f.run([ledgerWriter, ledgerCheck])).graphId);
+  assert.equal(completed.review?.status, "ready", completed.error ?? undefined);
+  const result = path.join(f.dir, change.file);
+  assert.equal(fs.existsSync(result), false);
+  writeLedger(f.dir, prerequisite, { ...entry, note: "Leave this file alone" });
+  await assert.rejects(f.client.mergeWorkflow(completed.id, {}), /changed or is no longer ready/);
+  assert.equal(fs.existsSync(result), false);
+  assert.equal(f.log("Mother agent").length, 0);
 });

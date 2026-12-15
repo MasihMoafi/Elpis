@@ -428,6 +428,59 @@ test('Ledger separates grouping from prerequisites and suggests only independent
   } finally { await f.close(); }
 });
 
+test('one Ledger writer waits for a confirmed worktree before creating a chat or starting work', async () => {
+  const project = '/work/demo';
+  const probes: (string | null)[] = [];
+  let repository: boolean | undefined = false;
+  const { THREADS } = require('./parity-fixture.cts');
+  const f = await fixture({ width: 1440, height: 900, routes: {
+    ...routes(PROJECTS.map(item => ({ ...item, hasLedger: true })), project),
+    '/api/codebase/ledger': () => ({ tasks: [
+      { id: 'Drafts', title: 'Restore drafts', area: 'Editor', note: '', status: 'Open', priority: 1, needs: [], scope: ['src'] },
+    ] }),
+    '/api/folders': () => ({ data: ['src'] }),
+    '/api/repository': (_: unknown, url: URL) => {
+      probes.push(url.searchParams.get('cwd'));
+      return repository === undefined ? { __http: 503, error: 'Repository check unavailable' } : { repository };
+    },
+    '/api/threads': (body: unknown) => body
+      ? { thread: { ...THREADS[0], id: '00000000-0000-0000-0000-000000000001', cwd: project } }
+      : { data: THREADS, nextCursor: null },
+    '/api/workflows/run': () => ({ graphId: '00000000-0000-0000-0000-000000000002' }),
+    '/api/workflows': () => ({ data: [] }),
+  } });
+  try {
+    const { page } = f;
+    await openCodebase(page);
+    await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
+    await page.getByRole('button', { name: /Prepare on Board/ }).click();
+    const run = page.getByRole('button', { name: 'Run graph', exact: true });
+    const launches = () => f.posts.filter(({ path }: { path: string }) =>
+      ['/api/threads', '/api/canvas/plan', '/api/workflows/run'].includes(path));
+    await run.click();
+    await page.getByText(/Git repository with a commit/).first().waitFor();
+    assert.deepEqual(launches(), []);
+    repository = undefined;
+    await run.click();
+    await page.getByText(/Repository check unavailable/).first().waitFor();
+    assert.deepEqual(launches(), []);
+    repository = true;
+    const sent = page.waitForResponse((response: import('playwright-core').Response) =>
+      response.url().endsWith('/api/workflows/run') && response.request().method() === 'POST');
+    await run.click();
+    await sent;
+    assert.deepEqual(probes.slice(-3), [project, project, project]);
+    const posts = launches();
+    assert.deepEqual(posts.map(({ path }: { path: string }) => path), ['/api/threads', '/api/workflows/run']);
+    assert.equal(posts[1].body.isolation, 'worktree');
+    assert.equal(posts[1].body.tasks.length, 2);
+    assert.equal(posts[1].body.replan, false);
+    assert.equal(posts[1].body.next, undefined);
+    assert.equal(posts[1].body.autoMerge, undefined);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Ledger prepares independent work on a separate Board and keeps blocked work out', async () => {
   const task = (id: string, needs: string[] = []) => ({
     id, title: id, area: 'Editor', note: '', status: 'Open', priority: 1, needs, scope: ['src/' + id],

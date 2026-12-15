@@ -46,6 +46,8 @@ export async function checkLedgerRevisions(
   if (!writers.length) return;
   if (run.autoMerge || run.next)
     throw new BridgeError("Ledger work requires a separate merge decision.", 409);
+  if (run.isolation !== "worktree")
+    throw new BridgeError("Ledger writers need an isolated worktree. Prepare the team again.", 409);
   if (run.replan || run.tasks.some(task => !task.ledgerTaskId && task.kind !== "verify"))
     throw new BridgeError("Only assigned writers and their checks may run on a Ledger team.", 409);
   run.replan = false;

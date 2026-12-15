@@ -90,14 +90,32 @@ export function ledgerFlow(data: unknown): LedgerFlow {
   return { groups, tasks };
 }
 
-/** Additional tasks that can share one batch with the selection, in priority order. */
-export function parallelTasks(flow: LedgerFlow, selected: LedgerFlowTask): LedgerFlowTask[] {
-  return independentBatch(flow, selected, ["ready", "review", "release"]).slice(1);
-}
+/** An explicit pick reserves its paths first. Only automatic picks defer Later work. */
+export function implementationBatch(flow: LedgerFlow, selected?: LedgerFlowTask, limit = flow.tasks.length): LedgerFlowTask[] {
+  const parents = new Set(flow.tasks.map(task => task.parent));
+  const functionalWork = flow.tasks.some(task =>
+    task.group !== "done" && !parents.has(task.id) && task.priorityLabel !== "Later");
+  const ready: LedgerFlowTask[] = [];
+  const reserved: string[] = [];
 
-/** Board assignments include the selection. Only implementation work may reserve paths. */
-export function implementationBatch(flow: LedgerFlow, selected: LedgerFlowTask): LedgerFlowTask[] {
-  return independentBatch(flow, selected, ["ready"]);
+  function admit(task: LedgerFlowTask) {
+    if (task.group !== "ready" || !scopedLeaf(task, parents) || overlapsScope(task.scope, reserved)) return false;
+    ready.push(task);
+    reserved.push(...task.scope);
+    return true;
+  }
+
+  if (!(limit >= 1)) return [];
+  if (selected) {
+    const current = flow.tasks.find(task => task.id === selected.id);
+    if (!current || !admit(current)) return [];
+  }
+  for (const task of flow.tasks) {
+    if (ready.length + 1 > limit) break;
+    if (task.id === selected?.id || (functionalWork && task.priorityLabel === "Later")) continue;
+    admit(task);
+  }
+  return ready;
 }
 
 export function overlapsScope(scopes: readonly string[], reserved: readonly string[]): boolean {
@@ -112,18 +130,18 @@ export function scopedLeaf(task: LedgerFlowTask, parents: Set<string | undefined
 }
 
 export function firstImplementation(flow: LedgerFlow): LedgerFlowTask | undefined {
-  const parents = new Set(flow.tasks.map(task => task.parent));
-  return flow.tasks.find(task => task.group === "ready" && scopedLeaf(task, parents));
+  return implementationBatch(flow, undefined, 1)[0];
 }
 
-function independentBatch(flow: LedgerFlow, selected: LedgerFlowTask, eligible: Stage[]): LedgerFlowTask[] {
+/** Unlike Board assignments, general parallel suggestions exclude shared history. */
+export function parallelTasks(flow: LedgerFlow, selected: LedgerFlowTask): LedgerFlowTask[] {
   const parents = new Set(flow.tasks.map(task => task.parent));
   const index = new Map(flow.tasks.map(task => [task.id, task]));
   const used = new Set<string>();
   const paths: string[] = [];
 
   function admit(task: LedgerFlowTask): boolean {
-    if (!eligible.includes(task.group) || !scopedLeaf(task, parents)) return false;
+    if (!["ready", "review", "release"].includes(task.group) || !scopedLeaf(task, parents)) return false;
     if (overlapsScope(task.scope, paths)) return false;
     const chain = new Set([task.id]);
     for (const id of chain) {
@@ -138,5 +156,5 @@ function independentBatch(flow: LedgerFlow, selected: LedgerFlowTask, eligible: 
   }
 
   const first = index.get(selected.id);
-  return first && admit(first) ? [first, ...flow.tasks.filter(admit)] : [];
+  return first && admit(first) ? flow.tasks.filter(admit) : [];
 }

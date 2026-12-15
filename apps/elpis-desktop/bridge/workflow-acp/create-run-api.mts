@@ -67,7 +67,8 @@ export function createRunApi({
       root = { ...root, cwd: await fs.realpath(root.cwd) };
       for (const task of params.tasks) {
         if (task.ledgerTaskId) continue;
-        for (const scope of task.writeScopes) await projectFolder(root.cwd, scope);
+        for (const scope of task.writeScopes)
+          await projectFolder(root.cwd, scope, params.isolation === "worktree" ? "reserve" : "create");
       }
       const lock = path.join(stateDir, `${params.rootThreadId}.lock`);
       await acquireLock(lock);

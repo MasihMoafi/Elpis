@@ -84,3 +84,26 @@ test("initial selection skips unscoped work and parent groups before choosing th
   assert.equal(firstImplementation(ledgerFlow({ tasks: [...tasks, task("later", "Open", [], 3), child] }))?.id, "child");
   assert.equal(firstImplementation(ledgerFlow({ tasks: [...tasks, { ...child, scope: ["../path"] }] })), undefined);
 });
+
+test("manual selection keeps the chosen writer first and shares completed prerequisites within capacity", () => {
+  const flow = ledgerFlow({ tasks: [
+    task("base", "Installed"), task("first", "Open", ["base"]), task("second", "Open", ["base"]),
+    { ...task("conflict"), priority: 0, scope: ["second/menu"] }, task("third"),
+    task("polish", "Open", [], 3),
+  ] });
+  const selected = flow.tasks.find(task => task.id === "second");
+  assert.ok(selected);
+  assert.deepEqual(implementationBatch(flow, selected, 2).map(task => task.id), ["second", "first"]);
+  assert.deepEqual(implementationBatch(flow, selected).map(task => task.id), ["second", "first", "third"]);
+  assert.deepEqual(implementationBatch(flow, selected, 0), []);
+});
+
+test("Later work needs an explicit pick while functional work waits for review", () => {
+  const flow = ledgerFlow({ tasks: [
+    task("review", "Verify"), task("polish", "Open", [], 3), task("extra", "Open", [], 3),
+  ] });
+  const selected = flow.tasks.find(task => task.id === "polish");
+  assert.ok(selected);
+  assert.equal(firstImplementation(flow), undefined);
+  assert.deepEqual(implementationBatch(flow, selected), [selected]);
+});

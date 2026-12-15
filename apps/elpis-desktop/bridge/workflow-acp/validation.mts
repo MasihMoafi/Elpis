@@ -6,23 +6,27 @@ import { writer } from "./status.mts";
 
 /** A write scope as a folder inside `base`, made when missing (each agent's own folder is new on its first run). The
  * nearest folder that exists must already be inside `base`, so a link out of the project creates nothing. */
-export async function projectFolder(base: string, scope: string) {
+export async function projectFolder(base: string, scope: string, mode: "create" | "reserve" = "create") {
   const refused = () => new BridgeError("Write scopes must be project folders");
   if (typeof scope !== "string" || path.isAbsolute(scope) || scope.split(/[\\/]/).includes("..")) throw refused();
   const real = await fs.realpath(base),
     target = path.join(real, scope),
     inside = (at: string) => at === real || at.startsWith(`${real}${path.sep}`);
   let existing = target;
+  const missing: string[] = [];
   for (;;) {
     try {
       existing = await fs.realpath(existing);
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      missing.push(path.basename(existing));
       existing = path.dirname(existing);
     }
   }
-  if (!inside(existing)) throw refused();
+  if (!inside(existing) || !(await fs.stat(existing)).isDirectory()) throw refused();
+  // Reserving a worktree path must leave even empty directories out of the source checkout.
+  if (mode === "reserve") return path.join(existing, ...missing.reverse());
   await fs.mkdir(target, { recursive: true });
   const resolved = await fs.realpath(target);
   if (!inside(resolved) || !(await fs.stat(resolved)).isDirectory()) throw refused();

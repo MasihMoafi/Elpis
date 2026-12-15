@@ -97,7 +97,7 @@ export function createRunStorage({
     for (const task of record.tasks) {
       if (!task.ledgerTaskId) continue;
       const folders: string[] = [];
-      for (const scope of task.writeScopes) folders.push(await projectFolder(cwd, scope));
+      for (const scope of task.writeScopes) folders.push(await projectFolder(cwd, scope, "reserve"));
       if (ids.has(task.ledgerTaskId) || folders.some(folder => scopes.some(other => overlaps(folder, other))))
         throw new BridgeError("Ledger writers in this run share a task or folder", 409);
       ids.add(task.ledgerTaskId);

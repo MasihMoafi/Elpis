@@ -1,15 +1,18 @@
-/** Worktree isolation on the agents canvas (components/agents-canvas.tsx). With `isolation: "worktree"` Elpis gives each
- * writing agent its own git worktree and merges the results into the checked-out branch once the whole graph has
- * succeeded; a clash stops the run and the engine lists the files (codex-rs core/src/tools/handlers/work_graph_worktrees.rs,
- * docs/WORK_GRAPHS.md). Elpis refuses the run outside a git repository that has a commit, so the canvas asks only inside one.
- * Plain functions with no imports, so node tests load them. */
+type IsolationTask = { kind: string; ledgerTaskId?: string };
 
-/** The writing agents of a run part: its `implement` tasks (each is followed by its own check, which writes only its report). */
-const writers = (tasks: { kind: string }[]) => tasks.filter(task => task.kind === "implement").length;
+export const requiresIsolation = (tasks: IsolationTask[]) => tasks.some(task => task.ledgerTaskId);
 
-/** The body of POST /api/workflows/run. It asks for worktree isolation when the project is a git repository and the part
- * has more than one writing agent (one has no one to clash with); otherwise `isolation` is left out. */
-export function runPayload<T extends { kind: string }>(
+export const wantsIsolation = (tasks: IsolationTask[]) =>
+  requiresIsolation(tasks) || tasks.filter(task => task.kind === "implement").length > 1;
+
+/** Ledger work stays separate from the project until review, even for one writer. */
+export function worktreesEnabled(tasks: IsolationTask[], repository: boolean) {
+  if (!repository && requiresIsolation(tasks))
+    throw Error("Ledger work needs a Git repository with a commit to create isolated worktrees.");
+  return repository && wantsIsolation(tasks);
+}
+
+export function runPayload<T extends IsolationTask>(
   rootThreadId: string,
   name: string,
   tasks: T[],
@@ -21,11 +24,9 @@ export function runPayload<T extends { kind: string }>(
     name,
     tasks,
     maxConcurrency,
-    ...(repository && writers(tasks) > 1 ? { isolation: "worktree" as const } : {}),
+    ...(worktreesEnabled(tasks, repository) ? { isolation: "worktree" as const } : {}),
   };
 }
-/** Whether a run part could use isolation, so the repository need only be asked about then. */
-export const wantsIsolation = (tasks: { kind: string }[]) => writers(tasks) > 1;
 
 /** A graph as workGraph/list reports it, as far as merge stops are read from it. */
 export type ListedGraph = { id: string; error?: string | null; tasks: { id: string; failureReason?: string | null }[] };

@@ -2,19 +2,28 @@
 // conflicts are read. The conflict texts below are the engine's own (codex-rs core/src/tools/handlers/work_graph_worktrees.rs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeStops, runPayload, stopText } from '../lib/canvas-isolation.ts';
+import { mergeStops, runPayload, stopText, wantsIsolation } from '../lib/canvas-isolation.ts';
 
 const task = (id: string, kind: 'implement' | 'verify', extra = {}) => ({ id, kind, title: id, instruction: id, dependsOn: [], writeScopes: [], acceptanceCriteria: [], ...extra });
 const two = [task('a', 'implement'), task('a-check', 'verify'), task('b', 'implement'), task('b-check', 'verify')];
 const one = [task('a', 'implement'), task('a-check', 'verify')];
 const KEPT = 'Kept for inspection: /p/demo-elpis/g1/a (branch elpis/g1/a), /p/demo-elpis/g1/b (branch elpis/g1/b).';
 
-test('a run carries isolation "worktree" only in a git repository and with more than one writing agent', () => {
+test('a plain Board run carries isolation "worktree" only in a git repository and with more than one writing agent', () => {
   assert.deepEqual(runPayload('root', 'Team', two, 3, true), { rootThreadId: 'root', name: 'Team', tasks: two, maxConcurrency: 3, isolation: 'worktree' });
   // Not a repository (or not known to be one): the engine would refuse the run, so isolation is left out.
   assert.deepEqual(runPayload('root', 'Team', two, 3, false), { rootThreadId: 'root', name: 'Team', tasks: two, maxConcurrency: 3 });
   // One writer has no one to clash with; the checks are not writers.
   assert.equal('isolation' in runPayload('root', 'Team', one, 3, true), false);
+});
+
+test('a Ledger writer needs a worktree even when running alone and leaves release to review', () => {
+  const tasks = [{ ...one[0]!, ledgerTaskId: 'Drafts' }, one[1]!];
+  assert.equal(wantsIsolation(tasks), true);
+  assert.throws(() => runPayload('root', 'Team', tasks, 1, false), /Git repository with a commit/);
+  assert.deepEqual(runPayload('root', 'Team', tasks, 1, true), {
+    rootThreadId: 'root', name: 'Team', tasks, maxConcurrency: 1, isolation: 'worktree',
+  });
 });
 
 test('a clash at the end of the run names the agent whose result clashed, the branch and the files', () => {

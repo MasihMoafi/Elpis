@@ -1,7 +1,7 @@
 import type { WorkflowIdentity } from "@/lib/workflow-identity";
 import { executionGraph } from "@/lib/canvas";
 import { api, type Thread } from "@/lib/api";
-import { runPayload, wantsIsolation } from "@/lib/canvas-isolation";
+import { requiresIsolation, runPayload, wantsIsolation, worktreesEnabled } from "@/lib/canvas-isolation";
 import {
   type ReadyMade,
   runParts,
@@ -90,24 +90,20 @@ export function canvasRun({
   startedThread: React.RefObject<string | null>;
   onRunStarted: Props["onRunStarted"];
 }) {
-  // The Father's part: his own chat, on her model, told who he is; it starts once hers has succeeded.
-  /** The Father's part as the bridge starts it after hers: his chat (her model, the goal and his role as instructions)
-   * and his tasks, in worktrees when he has several writers in a git repository. */
   // oxlint-disable-next-line typescript/require-await -- Preserve the existing async validation contract.
   async function workflowLimit() {
     if (allowed.atOnce < 1) throw Error("No workflow agents are available for this session.");
     return allowed.atOnce;
   }
   async function needsWorktrees(tasks: RunTask[]) {
-    return (
-      Boolean(cwd) &&
-      !readyMade(graph.planningPattern) &&
-      wantsIsolation(tasks) &&
-      (await api<{ repository?: boolean }>(`/repository?cwd=${encodeURIComponent(cwd!)}`).then(
-        result => result.repository === true,
-        () => false,
-      ))
-    );
+    const required = requiresIsolation(tasks);
+    if (!required && (readyMade(graph.planningPattern) || !wantsIsolation(tasks))) return false;
+    if (!cwd) return worktreesEnabled(tasks, false);
+    const repository = await api<{ repository?: boolean }>(`/repository?cwd=${encodeURIComponent(cwd)}`).catch(error => {
+      if (required) throw error;
+      return null;
+    });
+    return worktreesEnabled(tasks, repository?.repository === true);
   }
   async function fatherPart(tasks: RunTask[], current: () => boolean) {
     if (!current()) throw Error(OFFLINE_WORKFLOW);
@@ -133,17 +129,14 @@ export function canvasRun({
       },
     };
   }
-  // Sends one part of the run. With several writing agents in a git repository, each works in its own worktree and
-  // Elpis merges them into the project's branch after the run; without a repository Elpis refuses that, so it isn't asked.
   async function runPart(
     rootThreadId: string,
     name: string,
     tasks: RunTask[],
+    repository: boolean,
     current: () => boolean,
     next?: Awaited<ReturnType<typeof fatherPart>>,
   ) {
-    if (!current()) throw Error(OFFLINE_WORKFLOW);
-    const repository = await needsWorktrees(tasks);
     if (!current()) throw Error(OFFLINE_WORKFLOW);
     const limit = await workflowLimit();
     if (!current()) throw Error(OFFLINE_WORKFLOW);
@@ -214,6 +207,8 @@ export function canvasRun({
         setNotice(built.error);
         return;
       }
+      const repository = await needsWorktrees(built.mother);
+      if (!current()) return;
       setNotice("");
       setUndoLoad(null);
       setStates({});
@@ -240,6 +235,7 @@ export function canvasRun({
         created.thread.id,
         runIdentity.name,
         built.mother,
+        repository,
         current,
         built.father.length ? await fatherPart(built.father, current) : undefined,
       );
