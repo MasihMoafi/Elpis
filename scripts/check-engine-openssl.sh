@@ -13,8 +13,9 @@ set -euo pipefail
 answer='(^|[[:space:]:])401([[:space:]]|$)|Unauthorized|invalid_api_key|Incorrect API key'
 # The built-in provider tries a WebSocket first (rustls) and falls back to HTTPS. A provider without WebSockets
 # sends its request over HTTPS only, through the built-in OpenSSL (native-tls), which is what this check is for.
+api_url=https://api.openai.com/v1
 https_only=(-c model_provider=tlscheck
-  -c 'model_providers.tlscheck={name="TLS check",base_url="https://api.openai.com/v1",env_key="CODEX_API_KEY",wire_api="responses"}')
+  -c 'model_providers.tlscheck={name="TLS check",base_url="'"$api_url"'",env_key="CODEX_API_KEY",wire_api="responses"}')
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 tls_request() { # tls_request ENGINE: the engine's output for one model request
@@ -42,45 +43,53 @@ tls_check_one() { # tls_check_one ENGINE LABEL [provider arguments...]
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
     -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 -addext basicConstraints=CA:FALSE \
     -keyout "$home/key" -out "$home/cert"
-  env -i PATH=/usr/bin:/bin HOME="$home" ELPIS_HOME="$home/.elpis-next" CODEX_API_KEY=sk-elpis-tls-check-not-a-key \
-    timeout -k 2 30 python3 - "$1" "$2" "${transport[@]}" <<'PY'
-import os, socket, ssl, subprocess, sys
+  # Installing Python on Arch can pull in the very libssl.so.3 we must test without.
+  # Wait for s_server to confirm the bind before starting the engine. Retry collisions.
+  local server child port url attempt tick
+  for attempt in {1..5}; do
+    port=$((20000 + RANDOM))
+    : > "$home/server.log"
+    timeout -k 2 30 openssl s_server -accept "127.0.0.1:$port" -cert "$home/cert" -key "$home/key" \
+      -www -state -naccept 1 >"$home/server.log" 2>&1 & server=$!
+    for tick in {1..100}; do
+      if grep -q '^ACCEPT' "$home/server.log"; then break 2; fi
+      kill -0 "$server" 2>/dev/null || break
+      sleep 0.05
+    done
+    kill "$server" 2>/dev/null || true
+    wait "$server" || true
+    if ((attempt == 5)) || ! grep -qi 'address already in use' "$home/server.log"; then
+      echo "FAIL: cannot start certificate control for $2" >&2
+      cat "$home/server.log" >&2
+      return 1
+    fi
+  done
 
-engine, label, *provider = sys.argv[1:]
-home = os.environ["HOME"]
-context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-context.load_cert_chain(home + "/cert", home + "/key")
-with socket.socket() as listener:
-    listener.bind(("127.0.0.1", 0))
-    listener.listen()
-    listener.settimeout(0.2)
-    url = f"https://127.0.0.1:{listener.getsockname()[1]}/v1"
-    if provider:
-        provider = [arg.replace("https://api.openai.com/v1", url) for arg in provider]
-    else:
-        provider = ["-c", "openai_base_url=" + url]
-    cmd = [engine, "exec", "--skip-git-repo-check", "-C", home, *provider, "Reply with OK."]
-    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as child:
-        try:
-            while True:
-                try:
-                    peer, _ = listener.accept()
-                    break
-                except socket.timeout:
-                    if child.poll() is not None:
-                        sys.exit(f"FAIL: {label} exited before the TLS handshake")
-            with peer:
-                peer.settimeout(5)
-                try:
-                    with context.wrap_socket(peer, server_side=True):
-                        sys.exit(f"FAIL: {label} trusted a self-signed certificate")
-                except ssl.SSLError as error:
-                    if error.reason != "TLSV1_ALERT_UNKNOWN_CA":
-                        raise
-                    print(f"{label} rejected the untrusted certificate: {error.reason}")
-        finally:
-            child.kill()
-PY
+  url="https://127.0.0.1:$port/v1"
+  if ((${#transport[@]})); then
+    transport=("${transport[@]//"$api_url"/$url}")
+  else
+    transport=(-c "openai_base_url=$url")
+  fi
+  env -i PATH=/usr/bin:/bin HOME="$home" ELPIS_HOME="$home/.elpis-next" CODEX_API_KEY=sk-elpis-tls-check-not-a-key \
+    "$1" exec --skip-git-repo-check -C "$home" "${transport[@]}" 'Reply with OK.' </dev/null >"$home/client.log" 2>&1 & child=$!
+  while kill -0 "$server" 2>/dev/null && kill -0 "$child" 2>/dev/null; do
+    sleep 0.05
+  done
+  # The client can exit immediately after sending its alert. Give the peer time to log it.
+  for tick in {1..20}; do
+    kill -0 "$server" 2>/dev/null || break
+    sleep 0.05
+  done
+  kill -KILL "$child" 2>/dev/null || true
+  kill "$server" 2>/dev/null || true
+  wait "$child" "$server" 2>/dev/null || true
+  if ! grep -qi 'alert read:fatal:unknown ca' "$home/server.log"; then
+    echo "FAIL: $2 did not reject the self-signed certificate with an unknown-CA alert" >&2
+    tail -n 20 "$home/server.log" "$home/client.log" >&2
+    return 1
+  fi
+  echo "$2 rejected the untrusted certificate: TLSV1_ALERT_UNKNOWN_CA"
 }
 
 if [[ ${1:-} == --tls ]]; then tls_check "$2" "$3"; exit; fi
@@ -100,7 +109,7 @@ tls_check "$engine" "$(. /etc/os-release && echo "$PRETTY_NAME")"
 if [[ ${ELPIS_TLS_ARCH:-1} != 0 ]]; then
   script=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
   docker run --rm -v "$dir:/e:ro" -v "$script:/check.sh:ro" archlinux:latest \
-    bash -c "pacman -Syu --noconfirm --needed openssl python >/dev/null && pacman -Q openssl && ! ls /usr/lib/libssl.so.3 2>/dev/null \
+    bash -c "pacman -Syu --noconfirm --needed openssl >/dev/null && pacman -Q openssl && ! ls /usr/lib/libssl.so.3 2>/dev/null \
       && /e/$(basename "$engine") --version && bash /check.sh --tls /e/$(basename "$engine") 'Arch'"
 fi
 echo "OK: no shipped binary needs a system OpenSSL, and TLS answers"
