@@ -14,7 +14,7 @@ import {
 import { OptionSelect } from "@/components/ui/option-select";
 import { Input } from "@/components/ui/input";
 import { type ElpisSettings } from "@/lib/settings-store";
-import { modelCatalogSnapshot, refreshModelCatalog, subscribeModelCatalog } from "@/lib/model-catalog";
+import { modelCatalogSnapshot, loadModelsOnOpen, subscribeModelCatalog } from "@/lib/model-catalog";
 import { errorText } from "@/lib/error-text.mts";
 
 // Background model, Smart Prune and memory settings (formerly the "Elpis" page), each saved
@@ -29,7 +29,7 @@ export function useModelCatalog() {
   const [catalog, setCatalog] = useState(modelCatalogSnapshot);
   useEffect(() => {
     const stop = subscribeModelCatalog(() => setCatalog(modelCatalogSnapshot()));
-    void refreshModelCatalog();
+    loadModelsOnOpen();
     return stop;
   }, []);
   return { models: catalog.models, error: catalog.error };

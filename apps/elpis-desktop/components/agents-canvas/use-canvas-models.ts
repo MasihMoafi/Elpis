@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { api, providerChoices, type Model, type ProviderSettings } from "@/lib/api";
-import { refreshModelCatalog } from "@/lib/model-catalog";
+import { loadModelsOnOpen } from "@/lib/model-catalog";
 import { useElpisSettings } from "@/lib/settings-store";
 import { type CanvasGraph, type CatalogModel } from "@/lib/canvas";
 import { errorText } from "@/lib/error-text.mts";
@@ -36,7 +36,7 @@ export function useCanvasModels({
   // Opening Workflows lists every model live again: the engine's list and each connection's own.
   useEffect(() => {
     catalogs.clear();
-    void refreshModelCatalog();
+    loadModelsOnOpen();
   }, []);
   useEffect(() => {
     for (const choice of choices) {

@@ -67,6 +67,12 @@ export async function refreshModelCatalog(
   }
 }
 
+/** Opening a page can share the in-flight catalogue. An account switch, a
+ * reconnect, or an explicit refresh still supersedes it via refreshModelCatalog. */
+export function loadModelsOnOpen() {
+  if (!state.loading) void refreshModelCatalog();
+}
+
 export const modelCatalogSnapshot = () => state;
 export function subscribeModelCatalog(listener: () => void) {
   listeners.add(listener);

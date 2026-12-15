@@ -72,6 +72,13 @@ test('startup shares an outstanding model request but a reconnect and an account
     // Reading the selected chat confirms the initial connection has reached the page.
     assert.ok(f.listening());
     assert.equal(reads, 1, 'one outstanding model request at first connection');
+    await openSettings(f.page, 'Configuration');
+    await leaveSettings(f.page);
+    await f.page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    await f.page.locator('[data-nav-page="canvas"]').waitFor();
+    await f.open('chat-a');
+    assert.equal(await f.composer.inputValue(), 'Keep this draft');
+    assert.equal(reads, 1, 'opening other pages shares the pending catalogue');
     const waitForRead = async (count: number) => {
       for (let i = 0; i < 100 && reads < count; i++) await f.page.waitForTimeout(20);
       assert.equal(reads, count);

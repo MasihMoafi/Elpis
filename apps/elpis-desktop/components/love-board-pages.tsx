@@ -8,7 +8,7 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useReadAloud } from "@/components/read-aloud";
 import { useDrawingStyle } from "@/components/drawing-style";
 import { api, unreadable, type ProviderSettings } from "@/lib/api";
-import { refreshModelCatalog, useModelCatalog } from "@/lib/model-catalog";
+import { loadModelsOnOpen, refreshModelCatalog, useModelCatalog } from "@/lib/model-catalog";
 import { savedModel } from "@/lib/matilda";
 import { LOVE_SPOT_AUDIO } from "@/lib/love-spot-audio";
 import { errorText } from "@/lib/error-text.mts";
@@ -133,7 +133,7 @@ export function useLoveBoardPages({ dark, toolbarHost }: LoveSpotProps) {
   }, [report]);
   useEffect(() => {
     let active = true;
-    void refreshModelCatalog();
+    loadModelsOnOpen();
     api<ProviderSettings>("/settings")
       .then(config => {
         if (!config.main || (config.providers !== undefined && !Array.isArray(config.providers)))
