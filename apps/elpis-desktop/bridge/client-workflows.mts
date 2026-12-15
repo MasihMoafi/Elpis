@@ -2,6 +2,7 @@ export { impl_scriptRuns, impl_scriptRun, impl_startScriptRun, impl_stopScriptRu
 import { subAgentSource } from "./client-thread-list.mts";
 import { BridgeError, object, text, threadId } from "./validate.mts";
 import { MOTHER_MODEL, WORKFLOW_PRESETS, workflowPreset } from "./workflow-presets.mts";
+import { checkLedgerRevisions } from "./project-ledger.mts";
 import { agentOutput } from "./agent-output.mts";
 import path from "node:path";
 import { existsSync } from "node:fs";
@@ -162,6 +163,7 @@ export async function impl_resumeWorkflow(this: DesktopClient, clientState: Clie
     const root = await internal_current.call(this, clientState, record.rootThreadId);
     if (root.status?.type === "active")
       throw new BridgeError("Wait for the current conversation turn before resuming this workflow", 409);
+    await checkLedgerRevisions(root.cwd, record, "resume");
     if (body.model !== undefined) {
       await this.models();
       await internal_providerModel.call(this, clientState, body.model, body.provider ?? root.modelProvider);
@@ -399,8 +401,10 @@ export async function impl_runWorkflow(this: DesktopClient, clientState: ClientS
       throw new BridgeError("Run workflows from a root conversation; this agent takes turns only from its parent", 409);
     if (current.status?.type === "active")
       throw new BridgeError("Wait for the current turn to finish before running a workflow", 409);
+    const run = params as Parameters<typeof clientState.workflowRuns.start>[0];
+    await checkLedgerRevisions(current.cwd, run, "start");
     return clientState.workflowRuns.start(
-      params as Parameters<typeof clientState.workflowRuns.start>[0],
+      run,
       current as Parameters<typeof clientState.workflowRuns.start>[1],
     );
   });

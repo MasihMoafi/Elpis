@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { ArrowRight, CheckCheck, CircleAlert, CircleHelp, CirclePlay, ClipboardCheck, Copy, GitFork, List, RefreshCw, Rocket } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { OptionSelect } from "@/components/ui/option-select";
@@ -47,9 +47,13 @@ function CopyAssignments({ root, tasks }: { root: string; tasks: Task[] }) {
   </div>;
 }
 
-type Props = { root: string; prepare: (tasks: Task[]) => void };
+type Props = {
+  root: string;
+  prepare: (tasks: Task[]) => void;
+  receipts: (id: string) => ReactNode;
+};
 
-function Delivery({ flow, root, prepare }: Props & { flow: Flow }) {
+function Delivery({ flow, root, prepare, receipts }: Props & { flow: Flow }) {
   const [picked, pick] = useState("");
   const byId = useMemo(() => new Map(flow.tasks.map(task => [task.id, task])), [flow]);
   const capacity = workflowCapacity(useElpisSettings().data);
@@ -112,6 +116,7 @@ function Delivery({ flow, root, prepare }: Props & { flow: Flow }) {
           {selected.note && <p className="ledger-note" dir="auto">{selected.note}</p>}
           {!!selected.scope.length && <p><code>{selected.scope.join(", ")}</code></p>}
         </div>
+        {receipts(selected.id)}
       </div>
       <ArrowRight aria-hidden className="ledger-arrow" />
       {relations("Dependent tasks", dependents, "No dependent tasks")}
@@ -132,7 +137,7 @@ function Delivery({ flow, root, prepare }: Props & { flow: Flow }) {
   </>;
 }
 
-export function LedgerFlow({ root, prepare }: Props) {
+export function LedgerFlow({ root, prepare, receipts }: Props) {
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<Flow | string | null>(null);
   useEffect(() => {
@@ -163,6 +168,6 @@ export function LedgerFlow({ root, prepare }: Props) {
     {!root ? <p>Choose a project to see its delivery plan.</p> :
       result === null ? <p role="status">Reading the project ledger…</p> :
       typeof result === "string" ? <p role="alert">{result} Choose a project with a valid ledger or refresh to retry.</p> :
-      <Delivery flow={result} root={root} prepare={prepare} />}
+      <Delivery flow={result} root={root} prepare={prepare} receipts={receipts} />}
   </section>;
 }

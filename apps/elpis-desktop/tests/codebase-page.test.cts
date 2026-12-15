@@ -517,3 +517,53 @@ test('Ledger prepares independent work on a separate Board and keeps blocked wor
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Ledger shows only the selected task’s own runs and opens the exact saved attempt', async () => {
+  const project = '/work/demo';
+  const writer = { id: 'writer', ledgerTaskId: 'Drafts', title: 'Restore drafts', kind: 'implement',
+    dependsOn: [], acceptanceCriteria: ['Restore unsaved text'], writeScopes: ['src'], status: 'succeeded',
+    assignedThreadId: 'worker', result: { candidateCommit: 'abc1234' } };
+  const saved = { id: 'original', rootThreadId: 'ledger-root', projectCwd: project, name: 'Original delivery',
+    status: 'succeeded', tasks: [writer, { id: 'check', kind: 'verify', title: 'Check drafts', dependsOn: ['writer'],
+      assignedThreadId: 'reviewer', status: 'succeeded', acceptanceCriteria: ['Reopen drafts'],
+      result: { summary: JSON.stringify({ passed: true, summary: 'Reopened unsaved text' }) } }] };
+  const interrupted = { ...saved, id: 'retry', name: 'Interrupted retry', status: 'blocked',
+    tasks: [{ ...writer, status: 'blocked', result: null, ledgerOutcomeUnknown: true, failureReason: 'Interrupted' }] };
+  const runs = [interrupted, { ...saved, id: 'nested', projectCwd: project + '/nested', name: 'Nested delivery' },
+    { ...saved, id: 'other', name: 'Another task', status: 'running',
+      tasks: [{ ...writer, ledgerTaskId: 'Search', status: 'running', assignedThreadId: null, threads: ['old'], result: null }] },
+    saved];
+  const f = await fixture({ width: 1440, height: 900, routes: {
+    ...routes(PROJECTS.map(item => ({ ...item, hasLedger: true })), project),
+    '/api/codebase/ledger': () => ({ tasks: ['Drafts', 'Search', 'History'].map((id, index) => ({
+      id, title: id, priority: 1, area: 'Editor', note: '', status: 'Open', scope: ['src/' + id],
+      needs: index ? ['Drafts'] : [],
+    })) }),
+    '/api/workflows/history': () => ({ data: runs }),
+    '/api/workflows': (_: unknown, url: URL) => ({ data: runs.filter(run => run.rootThreadId === url.searchParams.get('threadId')) }),
+  } });
+  try {
+    const { page } = f;
+    await openCodebase(page);
+    await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
+    const flow = page.getByRole('region', { name: 'Project delivery' });
+    const receipts = flow.getByRole('list', { name: 'Recorded runs' });
+    const original = receipts.getByRole('button', { name: /Original delivery.*Verified.*abc1234/ });
+    await original.waitFor();
+    await receipts.getByRole('button', { name: /Interrupted retry.*Outcome unknown/ }).waitFor();
+    assert.equal(await receipts.getByRole('button').count(), 2);
+    await captureReview(page, 'ledger-run-receipts');
+    await flow.getByRole('button', { name: /History/ }).click();
+    assert.equal(await receipts.count(), 0);
+    await flow.getByRole('button', { name: /Drafts/ }).click();
+    await flow.getByRole('button', { name: /Search/ }).click();
+    await receipts.getByRole('button', { name: /Another task.*Starting/ }).waitFor();
+    await flow.getByRole('button', { name: /Drafts/ }).click();
+    await original.click();
+    const board = page.getByRole('region', { name: 'Workflows', exact: true });
+    await board.getByText('Saved workflow', { exact: true }).waitFor();
+    assert.equal(await board.getByRole('textbox', { name: 'Graph name' }).inputValue(), saved.name);
+    assert.equal(f.posts.some(({ path }: { path: string }) => /\/workflows\/(run|.+\/resume)$/.test(path)), false);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

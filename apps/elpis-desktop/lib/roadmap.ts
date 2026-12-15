@@ -74,8 +74,10 @@ export function checkpoints(run: Pick<RecordedWorkflow, "tasks">) {
       checks.length && evidence.every(proof => proof.summary) &&
       needs.every(id => verified.has(id) || (task.kind === "verify" && passed(byId.get(id)!)));
     if (done) verified.add(task.id);
+    const running = ["running", "inProgress", "active"].includes(task.status ?? "");
+    const starting = running && task.ledgerTaskId && !task.assignedThreadId;
     const state = reason ? "Blocked" : waiting.length ? "Waiting" : done ? "Verified" :
-      passed(task) ? "Needs evidence" : ["running", "inProgress", "active"].includes(task.status ?? "") ? "In progress" : "Next";
+      passed(task) ? "Needs evidence" : starting ? "Starting" : running ? "In progress" : "Next";
     const recovery = blocker ? "Resolve " + (byId.get(blocker)?.title || blocker) :
       duplicates.has(task.id) ? "Give each task a unique identifier" :
       cycles.has(task.id) ? "Remove the circular dependency" :
@@ -84,7 +86,7 @@ export function checkpoints(run: Pick<RecordedWorkflow, "tasks">) {
       criteria.length ? "Resolve the blocker, then check “" + criteria[0] + "”" : "Review the failure with the task owner";
     const next = reason ? reason + " · " + recovery :
       waiting.length ? "Waiting for " + waiting.map(id => byId.get(id)?.title || id).join(", ") :
-      !owner(task) ? "Assign an agent" : !criteria.length ? "Define acceptance criteria" :
+      starting ? "Waiting for a worker assignment" : !owner(task) ? "Assign an agent" : !criteria.length ? "Define acceptance criteria" :
       passed(task) && !done ? "Record the results of an independent check" : criteria[0];
     return { task, state, criteria, evidence, next };
   });

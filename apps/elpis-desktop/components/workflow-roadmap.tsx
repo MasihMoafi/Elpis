@@ -67,6 +67,32 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
   const included = (id: string) => members.has(id) || inProject(rootFor(id));
   const links = connections(selected, messages.filter(m => included(m.from) || included(m.to)));
   const groups = selected.map(run => ({ run, milestones: checkpoints(run) }));
+  function receipts(id: string) {
+    const attempts = groups.flatMap(({ run, milestones }) => {
+      if (run.projectCwd !== project) return [];
+      const step = milestones.find(item => item.task.ledgerTaskId === id);
+      return step ? [{ run, ...step }] : [];
+    });
+    if (!attempts.length) return null;
+    return <div className="ledger-relations mt-3">
+      <h3>Recorded runs</h3>
+      <ul aria-label="Recorded runs">
+        {attempts.map(({ run, task, state }) => {
+          const result = typeof task.result === "object" ? task.result : null;
+          return <li key={run.id}>
+            <Button size="content" variant="ghost" onClick={() => board(run)}>
+              <span>Open <bdi>{identities[run.id]?.name || run.name || run.id}</bdi></span>
+              <span data-blocked={state === "Blocked"}>
+                {task.ledgerOutcomeUnknown ? "Outcome unknown" : task.status === "failed" ? "Failed" : state}
+                {result?.candidateCommit && <> · <code>{result.candidateCommit.slice(0, 12)}</code></>}
+                {task.failureReason && <> · <bdi>{task.failureReason}</bdi></>}
+              </span>
+            </Button>
+          </li>;
+        })}
+      </ul>
+    </div>;
+  }
   const steps = groups.flatMap(group => group.milestones);
   // Project chats also carry work outside recorded runs. An idle chat has no proof of completion.
   const tracked = new Set(steps.map(step => owner(step.task)));
@@ -92,7 +118,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
           projects={[{ root: "", name: "All projects", usedAt: 0 }, ...Array.from(folders, ([root, label]) => ({ root, name: label, usedAt: 0 }))]} />
         <Button size="sm" variant="outline" onClick={() => board()}>Plan on Board</Button>
       </header>
-      <LedgerFlow key={project} root={project} prepare={prepare} />
+      <LedgerFlow key={project} root={project} prepare={prepare} receipts={receipts} />
       {catalog.error && <p role="alert">{catalog.error}</p>}
       <div className="roadmap-status">
         {!!chats.length && <span><strong>{chats.length}</strong> chat checkpoints</span>}
@@ -135,7 +161,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
             </div>
             <ol>
               {milestones.map(({ task, state, criteria, evidence, next: action }) => {
-                const agent = owner(task);
+                const agent = state === "Starting" ? undefined : owner(task);
                 const Icon = state === "Verified" ? CheckCircle2 : state === "Blocked" ? CircleAlert : state === "In progress" ? CircleDot : Circle;
                 const current = task.progress?.at(-1);
                 const result = typeof task.result === "object" ? task.result : null;

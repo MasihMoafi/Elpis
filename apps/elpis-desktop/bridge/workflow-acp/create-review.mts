@@ -1,6 +1,7 @@
 import { motherRunOptions } from "./mother-runtime.mts";
 import type { MotherRuntime } from "./mother-runtime.mts";
 
+import { checkLedgerRevisions } from "../project-ledger.mts";
 import { BridgeError } from "../validate.mts";
 import { mergeWorkflowReview, checkWorkflowReview, workflowCandidateChanged } from "../workflow-worktrees.mts";
 import type { ReadyReview, WorkflowRecord } from "./types.mts";
@@ -21,7 +22,13 @@ export function createReview({
 }) {
   async function reviewAndMerge(record: WorkflowRecord, signal: AbortSignal) {
     const ready = record as WorkflowRecord & { review: ReadyReview };
+    const checkAssignment = async () => {
+      if (record.tasks.some(task => task.ledgerTaskId))
+        await checkLedgerRevisions(record.projectCwd, record, "resume");
+    };
+    await checkAssignment();
     if (await checkWorkflowReview(ready.review, signal)) {
+      await checkAssignment();
       ready.review = await mergeWorkflowReview(ready.review, signal);
       return;
     }
@@ -62,6 +69,7 @@ export function createReview({
         );
       if (await workflowCandidateChanged(ready.review))
         throw new BridgeError("Mother agent changed the candidate during review; nothing was merged", 409);
+      await checkAssignment();
       ready.review = await mergeWorkflowReview(ready.review, signal);
       mother.status = "succeeded";
     } catch (error) {

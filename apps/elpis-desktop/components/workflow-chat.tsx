@@ -17,6 +17,8 @@ import type { WorkflowIdentity, WorkflowRun } from "@/lib/workflow-identity";
 import { errorText } from "@/lib/error-text.mts";
 
 export type RecordedTask = {
+  ledgerTaskId?: string;
+  ledgerOutcomeUnknown?: boolean;
   id: string;
   title?: string;
   status?: string;

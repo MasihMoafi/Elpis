@@ -245,6 +245,7 @@
     "bridge/personal.test.mts",
     "bridge/smart-prune.test.mts",
     "bridge/workflow-acp-agent.test.mts",
+    "bridge/workflow-ledger.test.mts",
     "bridge/workflow-acp-starts.test.mts",
     "bridge/workflow-acp-locks.test.mts",
     "bridge/workflow-acp-stops.test.mts",

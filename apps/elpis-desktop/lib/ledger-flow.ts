@@ -22,6 +22,10 @@ export type LedgerFlowTask = Task & { priorityLabel: string; blockers: string[];
 export type LedgerFlowGroup = { id: Stage; label: string; tasks: LedgerFlowTask[] };
 export type LedgerFlow = { groups: LedgerFlowGroup[]; tasks: LedgerFlowTask[] };
 
+export function ledgerAssignment({ id, title, note, needs, scope }: LedgerFlowTask) {
+  return JSON.stringify({ id, title, note, needs, scope });
+}
+
 function stage(status: string, waiting: boolean): Stage {
   switch (status) {
     case "Installed":

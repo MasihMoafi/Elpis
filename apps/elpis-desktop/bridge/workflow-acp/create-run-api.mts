@@ -197,6 +197,8 @@ export function createRunApi({
           at: Date.now(),
         };
       if (record.tasks.every(task => task.status === "succeeded") && record.review?.status === "ready") {
+        if (record.tasks.some(task => task.ledgerTaskId))
+          throw new BridgeError("Review this Ledger run and choose Merge explicitly.", 409);
         await this.merge(id);
         return { graphId: record.id, threadId: record.rootThreadId, turnId: record.id };
       }

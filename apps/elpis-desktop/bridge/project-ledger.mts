@@ -1,0 +1,98 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { ledgerAssignment, ledgerFlow, scopedLeaf } from "../lib/ledger-flow.ts";
+import { BridgeError } from "./validate.mts";
+import type { WorkflowParams } from "./workflow-acp/types.mts";
+
+/** Only this plain data file in the selected repository. Never serve project HTML. */
+export async function readProjectLedger(root: string) {
+  const file = await open(join(root, ".elpis-ledger.json"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    .catch((cause: NodeJS.ErrnoException) => {
+      if (cause.code === "ENOENT") return null;
+      throw new BridgeError("Cannot open this project's ledger.", 400);
+    });
+  if (!file) return { tasks: [] };
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size > 1_000_000) throw new BridgeError("Choose a regular ledger under one megabyte.");
+    const value = JSON.parse(await file.readFile("utf8"));
+    if (!Array.isArray(value?.tasks)) throw new BridgeError("The ledger needs a task list.");
+    return { name: value.name, asOf: value.asOf, tasks: value.tasks };
+  } catch {
+    throw new BridgeError("Invalid project ledger.", 400);
+  } finally { await file.close(); }
+}
+
+/** Hash only this assignment and the records that release it. Keep receipt fields outside the planner schema. */
+function revision(value: unknown) {
+  const json = JSON.stringify(value, (_key, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]))
+      : item,
+  );
+  return createHash("sha256").update(json).digest("hex");
+}
+
+export async function checkLedgerRevisions(
+  cwd: string | null | undefined,
+  run: WorkflowParams,
+  mode: "start" | "resume",
+) {
+  if (run.next?.tasks?.some(task => task.ledgerTaskId))
+    throw new BridgeError("Ledger writers cannot run in an automatic merge stage.", 409);
+  const writers = run.tasks.filter(task => task.ledgerTaskId);
+  if (!writers.length) return;
+  if (run.autoMerge || run.next)
+    throw new BridgeError("Ledger work requires a separate merge decision.", 409);
+  if (run.replan || run.tasks.some(task => !task.ledgerTaskId && task.kind !== "verify"))
+    throw new BridgeError("Only assigned writers and their checks may run on a Ledger team.", 409);
+  run.replan = false;
+  const reports = new Set<string>();
+  if (!cwd || !isAbsolute(cwd)) throw new BridgeError("Choose the Ledger project folder.", 409);
+  const project = await realpath(cwd);
+  const data = await readProjectLedger(project);
+  let flow;
+  try {
+    flow = ledgerFlow(data);
+  } catch (error) {
+    throw new BridgeError((error as Error).message, 409);
+  }
+  const parents = new Set(flow.tasks.map(task => task.parent));
+  const index = new Map(flow.tasks.map(task => [task.id, task]));
+  const records = new Map<string, string>();
+  for (const row of data.tasks) records.set(row.id, revision(row));
+
+  for (const writer of writers) {
+    const id = writer.ledgerTaskId!;
+    const changed = () => new BridgeError(`Ledger task ${id} changed or is no longer ready. Refresh Roadmap and prepare the team again.`, 409);
+    if (writer.kind !== "implement" || writer.unchecked)
+      throw new BridgeError(`Ledger task ${id} requires a directly dependent check.`, 409);
+    const task = index.get(id);
+    if (!task || task.group !== "ready" || !scopedLeaf(task, parents)) throw changed();
+    const extra = writer.writeScopes.slice(task.scope.length);
+    if (task.scope.some((scope, i) => writer.writeScopes[i] !== scope) ||
+        extra.length > 1 || (extra.length && !/^agents\/[A-Za-z0-9_-]+$/.test(extra[0]!)) ||
+        !writer.instruction.split("\n").includes(ledgerAssignment(task))) throw changed();
+
+    const report = extra[0];
+    if (!report || reports.has(report) || writer.dependsOn.length)
+      throw new BridgeError("Ledger writers need distinct report folders and independent assignments.", 409);
+    reports.add(report);
+    const checks = run.tasks.filter(check => check.kind === "verify" && check.dependsOn.includes(writer.id));
+    if (checks.length !== 1 || checks[0]!.dependsOn.length !== 1 ||
+        checks[0]!.writeScopes.length !== 1 || checks[0]!.writeScopes[0] !== report + "/check")
+      throw new BridgeError("Each Ledger check may write only its own report.", 409);
+    const chain = new Set([id]);
+    for (const key of chain) for (const need of index.get(key)!.needs) chain.add(need);
+    const ledgerRevision = revision({
+      project, id, acceptanceCriteria: writer.acceptanceCriteria,
+      records: [...chain].sort().map(key => records.get(key)),
+    });
+    if (mode === "start") writer.ledgerRevision = ledgerRevision;
+    else if (writer.ledgerRevision !== ledgerRevision) throw changed();
+  }
+  if (run.tasks.length !== writers.length * 2)
+    throw new BridgeError("Remove extra steps from the Ledger team.", 409);
+}

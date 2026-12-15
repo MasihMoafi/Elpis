@@ -92,6 +92,7 @@ export function createRunStorage({
   // The journal is the claim. A second window can have loaded its history before the first window started.
   const admit = async (record: WorkflowRecord, cwd: string) => {
     const ids = new Set<string>();
+    const revisions = new Map<string, string>();
     const scopes: string[] = [];
     for (const task of record.tasks) {
       if (!task.ledgerTaskId) continue;
@@ -100,6 +101,7 @@ export function createRunStorage({
       if (ids.has(task.ledgerTaskId) || folders.some(folder => scopes.some(other => overlaps(folder, other))))
         throw new BridgeError("Ledger writers in this run share a task or folder", 409);
       ids.add(task.ledgerTaskId);
+      if (task.ledgerRevision) revisions.set(task.ledgerTaskId, task.ledgerRevision);
       scopes.push(...folders);
     }
     if (!ids.size) return save(record);
@@ -120,6 +122,12 @@ export function createRunStorage({
             throw new BridgeError("A Ledger task finished in another window. Refresh its history.", 409);
           continue;
         }
+        const done = other.tasks.find(task =>
+          task.ledgerTaskId && task.ledgerRevision && task.status === "succeeded" &&
+          revisions.get(task.ledgerTaskId) === task.ledgerRevision
+        );
+        if (done)
+          throw new BridgeError(`Ledger task ${done.ledgerTaskId} already finished in run ${other.id}. Open its history.`, 409);
         // A stopped writer with an unknown outcome still holds its task and folders.
         if (other.status !== "running" && !other.tasks.some(missingLedgerReceipt)) continue;
         if (
