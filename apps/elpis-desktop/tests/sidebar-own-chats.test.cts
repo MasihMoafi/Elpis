@@ -67,3 +67,48 @@ test('with their switches on, workflow runs show in Workflows and every other ch
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Sidebar sections restores Projects from an empty sidebar and shares choices with Settings', async () => {
+  const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({
+    sidebarPinned: false, sidebarProjects: false, sidebarBrowser: false, sidebarLove: false,
+    sidebarWorkflows: false, sidebarRecents: true, showAgentRuns: false,
+  }) } });
+  try {
+    const { page, composer } = f;
+    await f.open('chat-a');
+    await composer.fill('Keep this draft');
+    const sidebar = page.locator('aside.sidebar');
+    const sections = sidebar.getByRole('button', { name: 'Sidebar sections', exact: true });
+    const projects = page.getByRole('menuitemcheckbox', { name: 'Projects', exact: true });
+    const addProject = sidebar.getByRole('button', { name: 'Add new project' });
+    await sections.click();
+    await page.getByRole('menuitemcheckbox', { name: 'Recents', exact: true }).click();
+    await sidebar.locator('.thread-list section').waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await sections.press('Enter');
+    await projects.waitFor();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await projects.evaluate((item: Element) => item === document.activeElement), true);
+    await page.keyboard.press('Space');
+    assert.equal(await projects.getAttribute('aria-checked'), 'true');
+    await page.getByRole('menuitemcheckbox', { name: 'Recents', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await addProject.waitFor();
+    assert.equal(await f.shown(), 'chat-a');
+    assert.equal(await composer.inputValue(), 'Keep this draft');
+    await sidebar.getByRole('button', { name: 'Settings', exact: true }).click();
+    const setting = page.getByRole('switch', { name: 'Show Projects in the sidebar' });
+    assert.equal(await setting.getAttribute('aria-checked'), 'true');
+    await setting.click();
+    await page.getByRole('button', { name: 'Back to app', exact: true }).click();
+    await sections.click();
+    assert.equal(await projects.getAttribute('aria-checked'), 'false');
+    await projects.click();
+    await page.keyboard.press('Escape');
+    await addProject.waitFor();
+    await page.reload();
+    await addProject.waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

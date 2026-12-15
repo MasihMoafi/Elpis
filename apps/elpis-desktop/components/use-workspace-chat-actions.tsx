@@ -5,6 +5,7 @@ import { useConversationTranscript } from "@/components/use-conversation-transcr
 import type { View } from "@/lib/workspace-types";
 import { api, type Thread } from "@/lib/api";
 import { errorText } from "@/lib/error-text.mts";
+import { moveClearedChatDraft } from "@/lib/clear-elpis-chat";
 import { createChatSend } from "@/lib/chat-send";
 import { createProjectActions } from "@/lib/project-actions";
 import { createEarlierMessages } from "@/lib/earlier-messages";
@@ -278,6 +279,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     rewindSwitch,
     replacementOptions,
     entries,
+    setSubmissions: session.setSubmissions,
     nextTurn,
     submitDraft,
     setRuntimeNotices,
@@ -327,18 +329,12 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
       if (!result.thread?.id || result.thread.id === original.id) throw new Error("Could not start a fresh chat.");
       conversations.patchThread(original.id, { motherAgent: false });
       conversations.upsertThread(result.thread);
+      moveClearedChatDraft(
+        original.id, result.thread.id, selectedRef.current?.id === original.id, draftStore, composer, attachmentState,
+      );
       if (selectedRef.current?.id === original.id && viewRef.current === "chat") {
         // The new chat is already created. Let it accept input while history and live updates connect.
         history.transcripts.current.set(result.thread.id, { entries: [], cursor: null });
-        const draft = composer.textRef.current;
-        const files = attachmentState.attachmentsRef.current;
-        if (draft || files.length) {
-          draftStore.saveDraft(result.thread.id, draft, [...pickedMentions.current.values()]);
-          draftStore.saveAttachments(result.thread.id, files);
-          draftStore.saveAttachments(original.id, []);
-          composer.setText("");
-          pickedMentions.current.clear();
-        }
         void openThread(result.thread, document.activeElement === composerRef.current);
       }
     } catch (error) {

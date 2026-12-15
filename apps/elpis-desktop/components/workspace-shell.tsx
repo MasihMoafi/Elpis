@@ -17,6 +17,7 @@ import { LiveVoiceProvider } from "@/components/live-voice";
 import { LOVE_SPOT_AUDIO } from "@/lib/love-spot-audio";
 import { DocumentReviewProvider } from "@/components/document-review";
 import { ResumeConversation } from "@/components/resume-conversation";
+import { isLoadingFirstModelList } from "@/lib/model-catalog";
 import { agentState } from "@/lib/agents";
 import { SidePanel, sideMinWidth } from "@/components/side-panel";
 import { FloatChatBar, FloatChatPill } from "@/components/float-chat";
@@ -50,6 +51,9 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
         .filter(Boolean)
         .join(" · ")
     : "";
+  const chatCovered =
+    (workspace.panelShown && workspace.panelDrawer) || (workspace.fullView && workspace.side.chatCollapsed);
+  const showWorkspaceAlerts = workspace.view !== "chat" || chatCovered;
   const alerts = (
     <WorkspaceAlertArea
       notices={workspace.notices}
@@ -59,14 +63,12 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
       attachments={workspace.attachmentState}
       drafts={workspace.draftStore}
       rewind={workspace.rewindState}
-      catalog={workspace.catalog}
+      loadingModels={showWorkspaceAlerts && isLoadingFirstModelList(workspace.catalog)}
       activeTurn={workspace.activeTurn}
       switchRewind={workspace.switchRewind}
       editDraft={workspace.editDraft}
     />
   );
-  const chatCovered =
-    (workspace.panelShown && workspace.panelDrawer) || (workspace.fullView && workspace.side.chatCollapsed);
 
   // One Matilda voice and one live call for the whole app: both go on when he leaves the board or Love Spot's chat; her face shows and controls them.
   return (
@@ -136,11 +138,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
             />
             <WorkspaceOrganizationDialogs
               projectState={workspace.projectState}
-              dialogs={workspace.dialogs}
               model={workspace.sidebarModel}
-              groups={workspace.groups}
-              selection={workspace.selection}
-              placement={workspace.placement}
               actions={workspace.projectActions}
             >
               <ResumeConversation
@@ -419,7 +417,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                   />
                 )}
               </div>
-              {(workspace.view !== "chat" || chatCovered) && alerts}
+              {showWorkspaceAlerts && alerts}
               {workspace.split.thread && workspace.view === "chat" && (
                 <iframe
                   key={workspace.split.thread.id}

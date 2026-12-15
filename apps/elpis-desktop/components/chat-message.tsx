@@ -79,6 +79,7 @@ export function ChatMessage({
   editDraft,
   onEditDraftChange,
   editPending,
+  editError,
   mediaBase,
   activityLabel,
   onReply,
@@ -107,6 +108,7 @@ export function ChatMessage({
   editNote?: string;
   editDraft?: string;
   onEditDraftChange?: (value: string | null) => void;
+  editError?: string | undefined;
   editPending?: boolean;
   mediaBase?: string;
   activityLabel?: string;
@@ -222,6 +224,7 @@ export function ChatMessage({
         editDraft={editDraft}
         onEditDraftChange={onEditDraftChange}
         editPending={editPending}
+        editError={editError}
         time={time}
         version={version}
       />

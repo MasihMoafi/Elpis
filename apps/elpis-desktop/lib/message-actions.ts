@@ -3,6 +3,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { RestoreMode } from "@/components/rewind-dialog";
 import { api, unreadable, type Entry, type Thread } from "@/lib/api";
 import { replacementPendingKey, type replacementEligibility, type MessageVersion } from "@/lib/turn-replacement";
+import { entryKey, type SubmittedMessage } from "@/lib/submitted-messages";
 import type { useComposerState } from "@/lib/use-composer-state";
 import type { useConversationList } from "@/lib/use-conversation-list";
 import type { useDraftStore, useSubmitOnce } from "@/lib/use-drafts";
@@ -24,6 +25,7 @@ type Inputs = {
   rewindSwitch: RefObject<string | null>;
   replacementOptions: Map<string, ReturnType<typeof replacementEligibility>>;
   entries: Entry[];
+  setSubmissions: Setter<SubmittedMessage[]>;
   nextTurn: Record<string, NextTurn>;
   submitDraft: ReturnType<typeof useSubmitOnce>["submit"];
   setRuntimeNotices: Setter<Record<string, string>>;
@@ -52,6 +54,7 @@ export function createMessageActions({
   rewindSwitch,
   replacementOptions,
   entries,
+  setSubmissions,
   nextTurn,
   submitDraft,
   setRuntimeNotices,
@@ -93,7 +96,29 @@ export function createMessageActions({
         `/threads/${encodeURIComponent(thread.id)}/revert`,
         { beforeTurnId: turnId, text: replacement, ...(overrides?.model ? { model: overrides.model } : {}) },
       );
-    const result = await submitDraft(editKey ?? replacementPendingKey(thread.id, turnId), sendReplacement);
+    const key = editKey ? crypto.randomUUID() : undefined;
+    const result = await submitDraft(editKey ?? replacementPendingKey(thread.id, turnId), async () => {
+      if (!key) return sendReplacement();
+      stickToBottom.current = true;
+      announceScrollIntent();
+      const pending: SubmittedMessage = {
+        key,
+        scope: thread.id,
+        newTurn: true,
+        previousKeys: entries.map(entryKey),
+        content: [{ type: "text", text: replacement }, ...(eligibility.kept as SubmittedMessage["content"])],
+        replaces: thread.motherAgent ? new Set() : stale,
+      };
+      setSubmissions(previous => [...previous, pending]);
+      let acknowledged = false;
+      try {
+        const response = await sendReplacement();
+        acknowledged = !!response.turn && !(response.rewound && response.sendError);
+        return response;
+      } finally {
+        if (!acknowledged) setSubmissions(previous => previous.filter(sent => sent.key !== key));
+      }
+    });
     if (result.rewound && result.sendError) {
       saveDraft(`recovery-${thread.id}`, replacement);
       if (selectedRef.current?.id === thread.id) await loadThread(thread);
@@ -108,6 +133,16 @@ export function createMessageActions({
     if (editKey)
       setMessageEdits(previous => (previous[editKey] === replacement ? without(previous, editKey) : previous));
     const startedTurn = result.turn;
+    if (key)
+      setSubmissions(previous => previous.map(sent => {
+        if (sent.key !== key) return sent;
+        return {
+          ...sent,
+          turnId: startedTurn.id,
+          ...(sent.turnId && sent.turnId !== startedTurn.id ? { recorded: undefined } : {}),
+          replaces: result.kept ? new Set<string>() : stale,
+        };
+      }));
     if (overrides) setNextTurn(prev => without(prev, thread.id));
     if (selectedRef.current?.id === thread.id) {
       stickToBottom.current = true;

@@ -81,3 +81,45 @@ test('Configuration saves the Codex system proxy choice and respects managed set
     assert.equal(await connection.isDisabled(), true);
   } finally { await f.close(); }
 });
+
+test('Parallel subagents preserves a rejected draft, saves a helper count and returns to the engine default', async () => {
+  const { settingsBody } = require('./settings-fixture.cts');
+  let saved: number | null = null;
+  let reject = true;
+  const f = await fixture({ routes: {
+    '/api/settings': (body?: { options: { subagentLimit: number | null } }) => {
+      if (body && reject) return { __http: 409, error: 'Concurrent settings edit' };
+      if (body) saved = body.options.subagentLimit;
+      return settingsBody({ options: { subagentLimit: saved } });
+    },
+  } });
+  try {
+    const field = f.page.getByRole('spinbutton', { name: 'Parallel subagents' });
+    const save = f.page.getByRole('button', { name: 'Save subagent limit' });
+    const open = async () => {
+      await openSettings(f.page);
+      await f.page.getByRole('tab', { name: 'Configuration', exact: true }).click();
+      await field.waitFor();
+    };
+    await open();
+    assert.equal(await field.inputValue(), '');
+    await field.fill('0');
+    assert.equal(await save.isDisabled(), true);
+    await field.fill('9');
+    await save.click();
+    await f.page.getByRole('alert').filter({ hasText: 'Concurrent settings edit' }).waitFor();
+    assert.equal(await field.inputValue(), '9');
+    reject = false;
+    await field.press('Enter');
+    await f.page.getByText('Saved for new chats.', { exact: false }).first().waitFor();
+    assert.equal(saved, 9);
+    await f.page.reload();
+    await open();
+    assert.equal(await field.inputValue(), '9');
+    const group = f.page.locator('.settings-group').filter({ has: field });
+    await group.getByRole('button', { name: 'Use default', exact: true }).click();
+    await f.page.getByText('Saved for new chats.', { exact: false }).first().waitFor();
+    assert.equal(saved, null);
+    assert.equal(await field.inputValue(), '');
+  } finally { await f.close(); }
+});

@@ -4,7 +4,7 @@ type Thread = { id?: string | undefined; name?: string | undefined; [key: string
 type Route = (body: unknown, url: URL) => unknown;
 type Options = { desktop?: boolean; width?: number; height?: number; threads?: Thread[]; readyThreadId?: string; storage?: Record<string, string>; staticDir?: string | undefined; colorScheme?: string; routes?: Record<string, Route> };
 type ParityFixture = { page: Page; posts: { path: string; url?: string }[]; errors: string[]; open(id: string): Promise<void>; close(): Promise<void> };
-const { threadMenuItem }: { threadMenuItem(page: Page, name: string): Promise<Locator> } = require('./controls.cts');
+const { threadMenuItem, dismissThreadMenu }: { dismissThreadMenu(page: Page): Promise<void>; threadMenuItem(page: Page, name: string): Promise<Locator> } = require('./controls.cts');
 // Real sidebar clicks, keys and pointer drags against the exported renderer and a mock bridge.
 // Owns display nesting and after-the-fact bulk project creation; engine acceptance remains separate.
 const { test }: typeof import('node:test') = require('node:test');
@@ -50,12 +50,12 @@ async function action(page: Page, id: string, name: string) {
 }
 async function putUnder(page: Page, id: string = children[0], target = 'car-scraper-pro', theme?: string) {
   await action(page, id, 'Put under…');
-  const dialog = page.getByRole('alertdialog', { name: 'Put chats under a chat' });
-  await dialog.getByRole('combobox', { name: 'Parent chat', exact: true }).click();
-  await page.getByRole('option', { name: target, exact: true }).click();
-  if (theme) { await assertUiFit(dialog, 'parent picker fits'); await shot(page, `put-under-${theme}`); }
-  await dialog.getByRole('button', { name: 'Put under', exact: true }).click();
-  await dialog.waitFor({ state: 'detached' });
+  const menu = page.getByRole('menu', { name: 'Put under…', exact: true });
+  await menu.waitFor();
+  assert.equal(await page.getByRole('alertdialog').count(), 0);
+  if (theme) { await assertUiFit(menu, 'parent menu fits'); await shot(page, `put-under-${theme}`); }
+  await menu.getByRole('menuitem', { name: target, exact: true }).click();
+  await menu.waitFor({ state: 'detached' });
 }
 async function expandPath(page: Page, ids: string[]) {
   for (const id of ids) await row(page, id).getByRole('button', { name: /^Expand / }).click();
@@ -204,16 +204,11 @@ test('successful placement reveals folded workflow, project and group destinatio
   try {
     const before = await page.evaluate(() => ({ groups: (window as PlacementWindow).elpisDesktop.storage.getItem('elpis-chat-groups-v1'), folds: (window as PlacementWindow).elpisDesktop.storage.getItem('elpis-sidebar-folds-v1') }));
     await page.evaluate(() => { const store = (window as PlacementWindow).elpisDesktop.storage, save = store.setItem; (window as PlacementWindow).restorePlacementStore = () => { store.setItem = save; }; store.setItem = (key, value) => { if (key === 'elpis-chat-groups-v1') throw Error('Placement refused'); return save(key, value); }; });
-    await action(page, 'chat-a', 'Put under…');
-    const dialog = page.getByRole('alertdialog', { name: 'Put chats under a chat' });
-    await dialog.getByRole('combobox', { name: 'Parent chat', exact: true }).click();
-    await page.getByRole('option', { name: 'workflow-parent', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Put under', exact: true }).click();
-    await dialog.getByRole('alert').filter({ hasText: 'Could not save chat placement' }).waitFor();
+    await putUnder(page, 'chat-a', 'workflow-parent');
+    await page.getByRole('alert').filter({ hasText: 'Could not save chat placement' }).waitFor();
     for (const name of ['Workflows', 'Projects']) assert.equal(await section(name).getAttribute('aria-expanded'), 'false', 'a refused placement does not unfold a section');
     assert.deepEqual(await page.evaluate(() => ({ groups: (window as PlacementWindow).elpisDesktop.storage.getItem('elpis-chat-groups-v1'), folds: (window as PlacementWindow).elpisDesktop.storage.getItem('elpis-sidebar-folds-v1') })), before);
     await page.evaluate(() => (window as PlacementWindow).restorePlacementStore());
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     for (const [target, name] of [['workflow-parent', 'Workflows'], ['project-parent', 'Projects']] as const) {
       await putUnder(page, 'chat-a', target);
       await eventually(async () => assert.equal(await row(page, 'chat-a').getAttribute('data-depth'), '1', `${name} reveals its destination after the placement saves`));
@@ -387,14 +382,16 @@ test('middle drag nests every marked chat; edge and keyboard moves reorder; cycl
     await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await drag(page, 'chat-a', children[0]);
     assert.equal(await row(page, 'chat-a').getAttribute('class').then(value => required(value).includes('child')), false, 'a parent cannot become its own descendant');
+    const parents = page.getByRole('menu', { name: 'Put under…', exact: true });
+    await action(page, 'chat-a', 'Put under…');
+    await parents.getByRole('menuitem', { name: 'Unrelated chat', exact: true }).waitFor();
+    assert.equal(await parents.getByRole('menuitem', { name: /^BoomDeal/ }).count(), 0, 'descendants are excluded');
+    await dismissThreadMenu(page);
     await action(page, 'chat-z', 'Put under…');
-    const dialog = page.getByRole('alertdialog', { name: 'Put chats under a chat' });
-    await dialog.getByRole('combobox', { name: 'Parent chat', exact: true }).click();
-    await page.getByRole('option', { name: 'car-scraper-pro', exact: true }).waitFor();
-    assert.equal(await page.getByRole('option', { name: 'Unrelated chat', exact: true }).count(), 0, 'self is excluded');
-    assert.equal(await page.getByRole('option', { name: /^BoomDeal/ }).count(), 6, 'nested chats can parent another branch');
-    await page.getByRole('option', { name: 'car-scraper-pro', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await parents.getByRole('menuitem', { name: 'car-scraper-pro', exact: true }).waitFor();
+    assert.equal(await parents.getByRole('menuitem', { name: 'Unrelated chat', exact: true }).count(), 0, 'self is excluded');
+    assert.equal(await parents.getByRole('menuitem', { name: /^BoomDeal/ }).count(), 6, 'nested chats can parent another branch');
+    await dismissThreadMenu(page);
     await drag(page, 'chat-g', 'chat-c', 'top');
     await eventually(async () => { const list = await ids(recents(page)); assert.equal(list.indexOf('chat-g') + 1, list.indexOf('chat-c')); });
     assert.equal(await row(page, 'chat-g').getAttribute('class').then(value => required(value).includes('child')), true, 'edge reorder inside a parent keeps nesting');
@@ -413,19 +410,20 @@ test('bulk project moves include running chats, fail without partial changes, an
   try {
     await mark(page);
     await action(page, children[0], 'Move to project…');
-    const dialog = page.getByRole('alertdialog');
+    const destinations = page.getByRole('menu', { name: 'Move to project…', exact: true });
     await page.evaluate(() => { (window as PlacementWindow).elpisDesktop.storage.saveItem = async () => { throw Error('Membership write refused'); }; });
-    await dialog.getByRole('button', { name: 'Existing project', exact: true }).click();
-    await dialog.getByRole('alert').filter({ hasText: 'Membership write refused' }).waitFor();
+    await destinations.getByRole('menuitem', { name: 'Existing project', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: 'Membership write refused' }).waitFor();
     assert.deepEqual(await ids(project(page, 'Existing project')), []);
     assert.equal((await ids(recents(page))).filter(id => typeof id === 'string' && childIds.includes(id)).length, 6);
     await page.evaluate(() => { delete (window as PlacementWindow).elpisDesktop.storage.saveItem; });
-    await dialog.getByRole('button', { name: 'Existing project', exact: true }).click();
+    await action(page, children[0], 'Move to project…');
+    await destinations.getByRole('menuitem', { name: 'Existing project', exact: true }).click();
     await eventually(async () => assert.deepEqual((await ids(project(page, 'Existing project'))).sort(), children));
     assert.equal(await row(page, 'chat-b').locator('.thread-dot').getAttribute('data-state'), 'working');
     await mark(page);
     await action(page, children[0], 'Move to project…');
-    await page.getByRole('alertdialog').getByRole('button', { name: 'No project', exact: true }).click();
+    await page.getByRole('menu', { name: 'Move to project…' }).getByRole('menuitem', { name: 'No project', exact: true }).click();
     await eventually(async () => assert.deepEqual(await ids(project(page, 'Existing project')), []));
     await page.reload();
     await row(page, children[0]).waitFor();
@@ -440,11 +438,11 @@ test('moving a nested child to a project detaches it; moving its parent carries 
     await mark(page); await putUnder(page);
     await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await action(page, children[0], 'Move to project…');
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Existing project', exact: true }).click();
+    await page.getByRole('menu', { name: 'Move to project…' }).getByRole('menuitem', { name: 'Existing project', exact: true }).click();
     await project(page, 'Existing project').locator(`[data-thread-id="${children[0]}"]`).waitFor();
     assert.equal(await row(page, children[0]).getAttribute('class').then(value => required(value).includes('child')), false);
     await action(page, 'chat-a', 'Move to project…');
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Existing project', exact: true }).click();
+    await page.getByRole('menu', { name: 'Move to project…' }).getByRole('menuitem', { name: 'Existing project', exact: true }).click();
     await eventually(async () => assert.equal((await ids(project(page, 'Existing project'))).length, 8));
     assert.deepEqual(await ids(recents(page)), ['chat-z']);
     assert.deepEqual(f.errors, []);
@@ -484,7 +482,8 @@ for (const desktop of [true, false]) test(`single-chat organizing actions are sh
       await (await threadMenuItem(page, 'Put under…')).waitFor();
       for (const name of ['Put under…', 'Move to project…', 'New project from this chat…']) assert.equal(await page.getByRole('menuitem', { name, exact: true }).count(), 1, name);
       await page.getByRole('menuitem', { name: 'Put under…', exact: true }).click();
-      await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel', exact: true }).click();
+      await page.getByRole('menu', { name: 'Put under…' }).getByRole('menuitem', { name: 'car-scraper-pro', exact: true }).waitFor();
+      await dismissThreadMenu(page);
     }
     await row(page, 'chat-a').getByRole('button', { name: /^Expand agents/ }).click();
     // An agent is named task first, then its role (efcdecd60, 31 Oct, "agent order"): "Native worker · [explorer]".

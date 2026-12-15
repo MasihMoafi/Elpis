@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { followUpSummary, savePreferences, usePreferences, type Preferences } from "@/lib/preferences";
+import { SIDEBAR_SECTIONS, setSidebarSection } from "@/lib/sidebar-sections";
 import { editable, reloadSettings, saveOptions } from "@/lib/settings-store";
 import {
   Choice,
@@ -170,14 +171,15 @@ function Profile({ name, save }: { name: string; save: (patch: Partial<Preferenc
 export function GeneralSettings() {
   const preferences = usePreferences();
   const [error, setError] = useState("");
-  const save = (patch: Partial<Preferences>) => {
+  const attemptSave = (write: () => void) => {
     setError("");
     try {
-      savePreferences(patch);
+      write();
     } catch (cause) {
       setError(`Could not save this preference: ${message(cause)}`);
     }
   };
+  const save = (patch: Partial<Preferences>) => attemptSave(() => savePreferences(patch));
   return (
     <div aria-label="General">
       <SettingsHeader
@@ -238,21 +240,13 @@ export function GeneralSettings() {
           description="Choose which sections appear. You can still search hidden chats."
         >
           <div className="grid gap-2 py-1">
-            {([
-              ["sidebarPinned", "Pinned"],
-              ["sidebarProjects", "Projects"],
-              ["sidebarBrowser", "Browser"],
-              ["sidebarLove", "Love Spot"],
-              ["sidebarWorkflows", "Workflows", "Show workflows in the sidebar"],
-              ["sidebarRecents", "Recents"],
-              ["showAgentRuns", "Agent runs", "Show Agent runs in sidebar"],
-            ] as const).map(([key, title, label]) => (
+            {SIDEBAR_SECTIONS.map(([key, title, label]) => (
               <label key={key} className="flex items-center justify-between gap-4 text-sm">
                 {title}
                 <Switch
                   aria-label={label ?? `Show ${title} in the sidebar`}
                   checked={preferences[key]}
-                  onCheckedChange={value => save({ [key]: value })}
+                  onCheckedChange={value => attemptSave(() => setSidebarSection(key, value))}
                 />
               </label>
             ))}

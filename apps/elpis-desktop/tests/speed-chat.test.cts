@@ -9,7 +9,8 @@ const os = require('node:os');
 const { performance } = require('node:perf_hooks');
 type Fiber = { flags: number; type: (Function & { displayName?: string }) | unknown; child?: Fiber | null; sibling?: Fiber | null };
 type LongTask = { start: number; ms: number };
-declare global { interface Window { __speedCommits: Record<string, number>[]; __speedLong: LongTask[]; __speedInput: number[]; __speedFrames: number[]; __speedFrameAt: number; __speedScroll: boolean; __REACT_DEVTOOLS_GLOBAL_HOOK__: { supportsFiber: boolean; renderers: Map<number, unknown>; inject(renderer: unknown): number; onCommitFiberRoot(id: number, root: { current: Fiber }): void; onCommitFiberUnmount(): void } } }
+type InputTiming = { inputMs: number; firstFrameMs: number; secondFrameMs: number };
+declare global { interface Window { __speedCommits: Record<string, number>[]; __speedLong: LongTask[]; __speedInput: InputTiming[]; __speedFrames: number[]; __speedFrameAt: number; __speedScroll: boolean; __REACT_DEVTOOLS_GLOBAL_HOOK__: { supportsFiber: boolean; renderers: Map<number, unknown>; inject(renderer: unknown): number; onCommitFiberRoot(id: number, root: { current: Fiber }): void; onCommitFiberUnmount(): void } } }
 type ProcessSample = { id: number; cpuTime: number };
 type CDP = { send(method: 'Performance.getMetrics'): Promise<{ metrics: { name: string; value: number }[] }>; send(method: 'SystemInfo.getProcessInfo'): Promise<{ processInfo: (ProcessSample & { type: string })[] }>; send(method: 'Profiler.stop'): Promise<{ profile: unknown }>; send(method: string, params?: object): Promise<void> };
 type SpeedPage = Omit<Page, 'context'> & { context(): { newCDPSession(page: SpeedPage): Promise<CDP>; browser(): { newBrowserCDPSession(): Promise<CDP>; version(): string } } };
@@ -17,9 +18,9 @@ type SpeedFixture = { page: SpeedPage; composer: Locator; open(id: string): Prom
 const { fixture, THREADS }: { fixture(options: object): Promise<SpeedFixture>; THREADS: object[] } = require('./parity-fixture.cts');
 type HistoryItem = { id: string; type: string; content?: { type: string; text: string }[]; [key: string]: unknown };
 type Phase = { ms: number; taskOccupancyMs: number; scriptMs: number; layoutMs: number; longTasks: LongTask[]; commits: Record<string, number>[] };
-type Sample = { samples: number[]; p95: number; max: number; deltas?: number };
+type Sample = { timings: InputTiming[]; samples: number[]; p95: number; max: number; deltas?: number };
 type Cpu = { atMs: number; uncertaintyMs: number; processes: ProcessSample[] };
-type Report = { label: string; large: boolean; at: string; items: number; bytes: number; browser: string; phases: Record<string, Phase>; typing?: Sample; streaming?: Sample; scroll?: { samples: number[]; top: number; p95?: number; dropped?: number }; idleStateBefore?: unknown; idleStateAfter?: unknown; idleCpu?: { before: Cpu; after: Cpu; measurement: string; ms?: number; elapsedMs?: number }; idleCpuPercent?: number; idleTaskOccupancyPercent?: number; domNodes?: number | undefined };
+type Report = { navigationStartUs?: number; label: string; large: boolean; at: string; items: number; bytes: number; browser: string; phases: Record<string, Phase>; typing?: Sample; streaming?: Sample; scroll?: { samples: number[]; top: number; p95?: number; dropped?: number }; idleStateBefore?: unknown; idleStateAfter?: unknown; idleCpu?: { before: Cpu; after: Cpu; measurement: string; ms?: number; elapsedMs?: number }; idleCpuPercent?: number; idleTaskOccupancyPercent?: number; domNodes?: number | undefined };
 
 const COUNT = 600; // Five items per turn, including large command output and a real diff.
 const large = process.env.ELPIS_SPEED_LARGE === '1';
@@ -91,8 +92,11 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
     window.__speedInput = [];
     document.addEventListener('input', event => {
       if ((event.target as Element).getAttribute('aria-label') !== 'Message Elpis') return;
-      const at = performance.now();
-      requestAnimationFrame(() => requestAnimationFrame(() => window.__speedInput.push(performance.now() - at)));
+      const inputMs = performance.now();
+      requestAnimationFrame(() => {
+        const firstFrameMs = performance.now();
+        requestAnimationFrame(() => window.__speedInput.push({ inputMs, firstFrameMs, secondFrameMs: performance.now() }));
+      });
     }, true);
   });
   const metrics = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(({ name, value }) => [name, value]));
@@ -122,6 +126,9 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
   const report: Report = { label, large, at: new Date().toISOString(), items: history.length, bytes: Buffer.byteLength(JSON.stringify(history)), browser: page.context().browser().version(), phases: {} };
   const phase = async (name: string, action: () => Promise<void>) => {
     const before = await metrics();
+    // Add page-relative milliseconds × 1000 to this origin to compare inputs and long tasks
+    // with the CPU profile's monotonic startTime + cumulative timeDeltas (microseconds).
+    if (name === 'typing' && before.NavigationStart !== undefined) report.navigationStartUs = before.NavigationStart * 1_000_000;
     const start = await page.evaluate(() => ({ at: performance.now(), commits: window.__speedCommits.length }));
     // CPU sampling and its eight-second restart add work to an otherwise idle renderer.
     const profiling = name !== 'idle';
@@ -166,9 +173,10 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
       await page.evaluate(() => { window.__speedInput = []; });
       await page.keyboard.type(text, { delay: 35 });
       await paint();
-      const samples = await page.evaluate(() => window.__speedInput);
+      const timings = await page.evaluate(() => window.__speedInput);
+      const samples = timings.map(({ inputMs, secondFrameMs }) => secondFrameMs - inputMs);
       assert.equal(samples.length, text.length, 'every real input reaches a paint');
-      return { samples, p95: p95(samples), max: Math.max(...samples) };
+      return { timings, samples, p95: p95(samples), max: Math.max(...samples) };
     };
     await phase('typing', async () => { report.typing = await type('measure typing latency'); });
     assert.equal(await composer.inputValue(), 'measure typing latency');

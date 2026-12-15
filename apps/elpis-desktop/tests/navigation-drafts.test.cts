@@ -28,6 +28,7 @@ async function fixture(t: import('node:test').TestContext, keepAcrossReloads = f
   const threads = ['a', 'b'].map(id => ({ id, name: `Draft chat ${id.toUpperCase()}`, model: 'sol', modelProvider: 'openai', cwd: '/tmp/draft-fixture', status: { type: 'idle' }, desktopAccess: { mode: 'direct', writable: true } }));
   const settings = { version: 'fixture-v1', main: { model: 'sol', provider: 'openai' }, providers: [{ id: 'openai', displayName: 'OpenAI' }], write: { available: true }, background: { model: 'sol', provider: 'openai' }, memory: { generate: true, use: true, extractionModel: 'sol', consolidationModel: null }, smartPrune: { enabled: true, explicitOverride: { available: false } } };
   const control: { failEdits: boolean; failAnswers: boolean; holdEdit?: boolean; holdAnswer?: boolean; releaseEdit?: () => void; releaseAnswer?: () => void; sharedIds?: boolean; bodyA?: string; bodyB?: string } = { failEdits: true, failAnswers: true };
+  const revisions = new Map<string, { turnId: string; text: string }>();
   const emit = (type: string, data: unknown) => { for (const client of clients) client.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`); };
   const server = http.createServer((req, res) => { void (async () => {
     assert.ok(req.url); const url = new URL(req.url, 'http://fixture'), pathname = url.pathname;
@@ -37,10 +38,12 @@ async function fixture(t: import('node:test').TestContext, keepAcrossReloads = f
       let raw = ''; for await (const chunk of req) raw += chunk;
       const body = raw ? JSON.parse(raw) : {}; posts.push({ path: pathname, body });
       if (pathname.endsWith('/resume')) return json({ thread: threads.find(thread => pathname.includes(`/threads/${thread.id}/`)), activeTurnId: null });
+      if (pathname.endsWith('/turns')) return json({ turn: { id: 'second-send' } });
       if (pathname.endsWith('/revert')) {
         if (control.holdEdit) { control.holdEdit = false; await new Promise<void>(resolve => { control.releaseEdit = resolve; }); }
         if (control.failEdits) return json({ error: 'Fixture edit failed' }, 503);
         const threadId = pathname.split('/')[3], turn = { id: `replacement-${threadId}` };
+        if (threadId) revisions.set(threadId, { turnId: turn.id, text: body.text });
         emit('message', { method: 'turn/completed', params: { threadId, turn: { ...turn, status: 'completed' } } });
         return json({ turn });
       }
@@ -61,6 +64,8 @@ async function fixture(t: import('node:test').TestContext, keepAcrossReloads = f
     if (pathname.startsWith('/api/threads/')) {
       const thread = threads.find(item => item.id === pathname.split('/')[3]); assert.ok(thread);
       const suffix = control.sharedIds ? 'shared' : thread.id;
+      const revision = revisions.get(thread.id);
+      if (revision) return json({ thread, data: [{ turnId: revision.turnId, turnStatus: 'completed', item: { id: 'recorded', type: 'userMessage', content: [{ type: 'text', text: control[thread.id === 'a' ? 'bodyA' : 'bodyB'] ?? revision.text }] } }], nextCursor: null });
       return json({ thread, data: [{ turnId: `turn-${suffix}`, turnStatus: 'completed', item: { id: `reply-${suffix}`, type: 'agentMessage', text: `Reply ${thread.id.toUpperCase()}` } }, { turnId: `turn-${suffix}`, turnStatus: 'completed', item: { id: `user-${suffix}`, type: 'userMessage', content: [{ type: 'text', text: control[`body${thread.id.toUpperCase()}` as 'bodyA' | 'bodyB'] || `Original ${thread.id.toUpperCase()}` }] } }], nextCursor: null });
     }
     const file = path.join(staticOut, pathname === '/' ? 'index.html' : pathname);
@@ -138,8 +143,8 @@ test('unsent inline edits survive navigation, failures and chat switches; cancel
   assert.deepEqual(posts.filter(post => post.path === '/api/threads/a/revert').map(post => post.body), Array(2).fill({ beforeTurnId: 'turn-a', text: 'Failed revision A' }));
   await expect(edit).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Stop response', exact: true })).toHaveCount(0);
-  await reopenChat(page); await expect(page.locator('.user-turn')).toContainText('Original A'); await expect(edit).toHaveCount(0);
-  await page.getByRole('button', { name: 'Edit message', exact: true }).click(); await expect(edit).toHaveValue('Original A');
+  await reopenChat(page); await expect(page.locator('.user-turn')).toContainText('Failed revision A'); await expect(edit).toHaveCount(0);
+  await page.getByRole('button', { name: 'Edit message', exact: true }).click(); await expect(edit).toHaveValue('Failed revision A');
   await open('b'); await expect(edit).toHaveValue('Revision B');
   assert.equal(posts.filter(post => post.path.endsWith('/turns')).length, 0);
 });
@@ -177,23 +182,48 @@ test('question answers survive chat and Needs-input navigation, retain failures 
   assert.equal(await page.evaluate(() => (Reflect.get(window, '__draftStorageWrites') as StorageWrite[]).some(write => write.kind === 'desktop' && write.key === 'elpis-last-chat')), true);
 });
 
-test('a delayed edit stays disabled across navigation and preserves the other chat even when item IDs match', async t => {
+test('a delayed edit appears once and cannot be resubmitted across navigation and preserves the other chat even when item IDs match', async t => {
   const { page, open, control, posts } = await fixture(t);
   control.sharedIds = true; control.failEdits = false; control.holdEdit = true;
   const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
   await open('a'); await page.getByRole('button', { name: 'Edit message', exact: true }).click(); await edit.fill('Submitted revision A');
   await page.getByRole('form', { name: 'Edit message', exact: true }).getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => posts.filter(post => post.path === '/api/threads/a/revert').length).toBe(1);
-  await expect(edit).toBeDisabled(); await open('b'); await expect(edit).toHaveCount(0);
+  const submitted = page.locator('.user-turn').filter({ hasText: 'Submitted revision A' });
+  await expect(submitted).toHaveCount(1); await expect(edit).toHaveCount(0);
+  await open('b'); await expect(submitted).toHaveCount(0); await expect(edit).toHaveCount(0);
   await page.getByRole('button', { name: 'Edit message', exact: true }).click(); await expect(edit).toHaveValue('Original B'); await edit.fill('Revision B');
-  await open('a'); await expect(edit).toHaveValue('Submitted revision A'); await expect(edit).toBeDisabled();
-  await expect(page.getByRole('form', { name: 'Edit message', exact: true }).getByRole('button', { name: 'Sending…', exact: true })).toBeDisabled();
-  await page.getByRole('form', { name: 'Edit message', exact: true }).evaluate((form: HTMLElement) => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  await open('a'); await expect(submitted).toHaveCount(1); await expect(edit).toHaveCount(0);
+  await submitted.locator('.message-body').dblclick();
+  await expect(edit).toHaveCount(0); await expect(submitted.getByRole('button', { name: 'Edit message', exact: true })).toHaveCount(0);
   assert.equal(posts.filter(post => post.path === '/api/threads/a/revert').length, 1);
   await open('b'); await expect(edit).toHaveValue('Revision B'); await expect(edit).toBeEnabled(); await edit.fill('Newer revision B');
   const response = page.waitForResponse((result: { url(): string; status(): number }) => result.url().endsWith('/api/threads/a/revert') && result.status() === 200);
   assert.ok(control.releaseEdit); control.releaseEdit(); await response; await expect(edit).toHaveValue('Newer revision B');
-  await open('a'); await expect(edit).toHaveCount(0); await page.getByRole('button', { name: 'Edit message', exact: true }).click(); await expect(edit).toHaveValue('Original A'); await edit.fill('Unsent after acknowledgement');
+  await open('a'); await expect(edit).toHaveCount(0); await page.getByRole('button', { name: 'Edit message', exact: true }).click(); await expect(edit).toHaveValue('Submitted revision A'); await edit.fill('Unsent after acknowledgement');
   control.bodyA = 'Fresh source A'; await reopenChat(page); await expect(edit).toHaveValue('Unsent after acknowledgement');
   assert.deepEqual(posts.filter(post => post.path.endsWith('/revert')), [{ path: '/api/threads/a/revert', body: { beforeTurnId: 'turn-shared', text: 'Submitted revision A' } }]);
+});
+
+test('sending in another chat leaves a pending edit visible and a late refusal restores its draft', async t => {
+  const { page, open, control, posts } = await fixture(t);
+  control.holdEdit = true;
+  const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+  const composer = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
+  await open('a');
+  await composer.fill('Separate composer A');
+  await page.getByRole('button', { name: 'Edit message', exact: true }).click();
+  await edit.fill('Pending revision A'); await edit.press('Enter');
+  await expect.poll(() => posts.filter(post => post.path.endsWith('/revert')).length).toBe(1);
+  await open('b');
+  await composer.fill('New message B'); await composer.press('Enter');
+  await expect.poll(() => posts.filter(post => post.path === '/api/threads/b/turns').length).toBe(1);
+  await open('a');
+  await expect(page.locator('.user-turn')).toContainText('Pending revision A');
+  await expect(edit).toHaveCount(0);
+  assert.ok(control.releaseEdit); control.releaseEdit();
+  await expect(edit).toHaveValue('Pending revision A');
+  await expect(page.getByRole('form', { name: 'Edit message' }).getByRole('alert')).toContainText('Fixture edit failed');
+  await expect(composer).toHaveValue('Separate composer A');
+  await expect(page.locator('.user-turn').filter({ hasText: 'New message B' })).toHaveCount(0);
 });

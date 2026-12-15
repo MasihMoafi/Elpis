@@ -138,7 +138,7 @@ export async function impl_saveSettings(this: DesktopClient, clientState: Client
   }
   if (input.options !== undefined) {
     try {
-      edits.push(...optionEdits(input.options, current.managed, current.permissionProfiles));
+      edits.push(...optionEdits(input.options, current.managed, current.permissionProfiles, current.agents.source));
     } catch (error) {
       const failure = error as Error;
       throw new BridgeError(failure.message, /managed/.test(failure.message) ? 403 : 400);

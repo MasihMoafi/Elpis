@@ -187,3 +187,53 @@ test('the router shows one animated working mark while its send is still in flig
     await mark.waitFor({ state: 'hidden' });
   } finally { held.resolve({ __http: 409, error: 'Closing fixture' }); await f.close(); }
 });
+
+test('switching away during Clear keeps the pending text and file with the fresh Elpis chat', async () => {
+  const original = chat('elpis', 'Elpis', { motherAgent: true });
+  const fresh = chat('fresh', 'Elpis', { motherAgent: true, previousElpisChatId: original.id });
+  const held = Promise.withResolvers<object>();
+  const f = await fixture({
+    threads: [original, chat('chat-a', 'Ordinary chat'), fresh],
+    routes: {
+      '/api/threads/elpis': () => ({ thread: original, data: [
+        { turnId: 'earlier', item: { id: 'm1', type: 'agentMessage', text: 'Original message' } },
+      ], nextCursor: null }),
+      '/api/mother-agent/clear': () => held.promise,
+    },
+  });
+  try {
+    const { page, composer } = f;
+    const elpis = page.locator('aside.sidebar button[data-nav-page="mother"]');
+    const originalMessage = page.getByText('Original message', { exact: true });
+    const file = page.getByRole('button', { name: 'Remove notes.txt', exact: true });
+    await elpis.click();
+    await originalMessage.waitFor();
+    await page.getByRole('button', { name: 'Clear chat', exact: true }).dblclick();
+    await page.getByRole('button', { name: 'Clearing…' }).waitFor();
+    await composer.fill('Draft for the fresh chat');
+    await page.getByLabel('Choose files', { exact: true }).setInputFiles({
+      name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Fresh notes'),
+    });
+    await file.waitFor();
+    await composer.press('Enter');
+    await f.open('chat-a');
+    await composer.fill('Other chat draft');
+    held.resolve({ thread: fresh });
+    await page.locator('aside.sidebar .thread-row[data-thread-id="elpis"]').waitFor();
+    assert.equal(await f.shown(), 'chat-a');
+    assert.equal(await composer.inputValue(), 'Other chat draft');
+    assert.equal(await file.isVisible(), false);
+    await elpis.click();
+    const previous = page.getByRole('button', { name: 'Previous chat', exact: true });
+    await previous.waitFor();
+    assert.equal(await composer.inputValue(), 'Draft for the fresh chat');
+    await file.waitFor();
+    await previous.click();
+    await originalMessage.waitFor();
+    assert.equal(await composer.inputValue(), '');
+    assert.equal(await file.isVisible(), false);
+    assert.equal(f.posts.filter((post: { path: string }) => post.path === '/api/mother-agent/clear').length, 1);
+    assert.equal(f.posts.some((post: { path: string }) => post.path.endsWith('/turns')), false);
+    assert.deepEqual(f.errors, []);
+  } finally { held.resolve({ __http: 409, error: 'Closing fixture' }); await f.close(); }
+});

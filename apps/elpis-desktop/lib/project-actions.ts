@@ -145,9 +145,7 @@ export function createProjectActions({
     projectChatSave.current = saved;
     return saved;
   }
-  /** A move into or out of a project, from Move to project… or a drag, as one step Ctrl+Z takes back (lib/chat-undo.ts):
-   * each moved chat returns to its project and sidebar parent. A move that changes no chat's project (a reorder) is not
-   * recorded. */
+  /** Record changes to the parent or project as one move. Skip pure reorders. */
   async function moveChats(
     threadIds: string[],
     destination: string | null | undefined,
@@ -163,13 +161,22 @@ export function createProjectActions({
       parent: parents[id] ?? null,
     }));
     await assignProject(threadIds, destination, parentId, arrangeGroups);
-    if (destination === undefined || before.every(item => item.project === destination)) return;
+    const changedProject = destination !== undefined && before.some(item => item.project !== destination);
+    if (!changedProject && before.every(item => item.parent === (parentId ?? null))) return;
     const name = (id: string | null) => projects.find(item => item.id === id)?.name ?? "a project";
     const chat = before.length === 1 ? threadsRef.current.find(item => item.id === before[0]!.id) : undefined;
     const what = chat ? `“${title(chat)}”` : `${before.length} chats`;
+    const parent = parentId && threadsRef.current.find(item => item.id === parentId);
+    const label = parentId
+      ? `moved ${what} under ${parent ? `“${title(parent)}”` : "another chat"}`
+      : destination
+        ? `moved ${what} to ${name(destination)}`
+        : changedProject
+          ? `moved ${what} out of ${name(before[0]!.project)}`
+          : `moved ${what} to the top level`;
     recordChatStep({
       kind: "move",
-      label: destination ? `moved ${what} to ${name(destination)}` : `moved ${what} out of ${name(before[0]!.project)}`,
+      label,
       undo: () => putBack(before),
       redo: () => assignProject(threadIds, destination, parentId, arrangeGroups),
     });

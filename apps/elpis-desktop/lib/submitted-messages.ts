@@ -10,6 +10,8 @@ export type SubmittedMessage = {
   previousKeys: string[];
   turnId?: string;
   newTurn: boolean;
+  // Hide only the old branch while an inline edit is in flight. Its entries remain intact for refusal.
+  replaces?: ReadonlySet<string>;
   failed?: boolean;
   recorded?: string | undefined;
 };
@@ -83,6 +85,9 @@ export function withSubmittedMessages(entries: Entry[], submissions: SubmittedMe
   for (const sent of submissions) {
     if (sent.scope !== scope) continue;
     const found = matchingEntry(entries, sent, used);
+    const replaced = sent.replaces;
+    if (replaced?.size && !sent.failed && (!sent.recorded || found))
+      result = result.filter(entry => !replaced.has(entry.turnId));
     earlier.add(sent.key);
     if (found && sent.newTurn) {
       used.add(entryKey(found));

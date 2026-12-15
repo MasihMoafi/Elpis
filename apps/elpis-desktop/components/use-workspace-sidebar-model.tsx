@@ -101,7 +101,6 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     updateGroups,
     foldsRef,
     changeFolds,
-    assignProject,
     newProjectFrom,
     renameThread,
     searchTerm,
@@ -256,7 +255,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     marked,
     setMarked,
     setError,
-    assignProject,
+    moveChats: previous.projectActions.moveChats,
     newProjectFrom,
   });
   const { movingIds, canNest, placementReveal, revealPlacement, nestChats, organizationActions } = placement;

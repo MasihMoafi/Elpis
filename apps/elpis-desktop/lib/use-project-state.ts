@@ -11,9 +11,7 @@ export function useProjectState(selected: Thread | null) {
   const [projectChats, setProjectChats] = useState<Record<string, string>>({});
   const projectChatsRef = useRef(projectChats),
     projectChatSave = useRef(Promise.resolve());
-  const [projectMove, setProjectMove] = useState<Thread[] | null>(null);
   const [newProjectFor, setNewProjectFor] = useState<Thread[] | null>(null);
-  const [nestTargets, setNestTargets] = useState<Thread[] | null>(null);
   const projectRequest = useRef(0);
   const [check, setProjectCheck] = useState<{ project: Project; ready: Promise<void>; error?: string } | null>(null);
   const [workflowChanging, setWorkflowChanging] = useState(false);
@@ -38,12 +36,8 @@ export function useProjectState(selected: Thread | null) {
     setProjectChats,
     projectChatsRef,
     projectChatSave,
-    projectMove,
-    setProjectMove,
     newProjectFor,
     setNewProjectFor,
-    nestTargets,
-    setNestTargets,
     projectChanging,
     projectRequest,
     setProjectCheck,

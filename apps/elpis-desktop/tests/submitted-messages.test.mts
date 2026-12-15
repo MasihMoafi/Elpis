@@ -116,3 +116,17 @@ test('a turn’s original submission cannot duplicate a later steering echo when
   assert.deepEqual(rendered.map(e => e.item.id), ['ask', 'work', 'echo']);
   assert.equal(rendered[2]?.clientKey, 'follow');
 });
+
+test('an edit masks the old branch even if its recording beats acknowledgement, and refusal restores it', () => {
+  const older = entry('older', 'keep', 'Again'), old = entry('old', 'old-user', 'Original');
+  const later = entry('later', 'later-user', 'Replaced too');
+  const before = [older, old, later];
+  const pending = sent({ replaces: new Set(['old', 'later']), previousKeys: before.map(entryKey) });
+  const visible = withSubmittedMessages(before, [pending], 'chat');
+  assert.deepEqual(visible.map(e => e.item.id), ['keep', 'local']);
+  assert.deepEqual(withSubmittedMessages(before, [{ ...pending, failed: true }], 'chat'), before);
+  const echo = entry('new', 'recorded', 'Again'), live = [...before, echo];
+  const remembered = rememberSubmittedMessages(live, [pending], 'chat');
+  assert.deepEqual(withSubmittedMessages(live, remembered, 'chat').map(e => e.item.id), ['keep', 'recorded']);
+  assert.deepEqual(withSubmittedMessages(before, remembered, 'chat'), before, 'restoring an older branch revives no pending copy');
+});

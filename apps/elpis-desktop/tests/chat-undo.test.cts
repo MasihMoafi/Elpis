@@ -90,7 +90,7 @@ test('Ctrl+Z takes a chat moved into a project back to Recents; Ctrl+Shift+Z mov
   const recents = page.locator('aside.sidebar section[aria-label="Recents"]');
   try {
     await action(page, 'chat-b', 'Move to project…');
-    await page.getByRole('alertdialog', { name: 'Move chat to project' }).getByRole('button', { name: PROJECT.name, exact: true }).click();
+    await page.getByRole('menu', { name: 'Move to project…' }).getByRole('menuitem', { name: PROJECT.name, exact: true }).click();
     await inProject.locator('.thread-row[data-thread-id="chat-b"]').waitFor();
     await focusPage(page);
     await page.keyboard.press('Control+z');
@@ -157,6 +157,30 @@ test('in the message box Ctrl+Z and Ctrl+Shift+Z undo and redo the typing, never
     assert.equal(await nameOf(page, 'chat-b'), 'Docs, second draft', 'the chat keeps its new name');
     assert.equal(names['chat-b'], 'Docs, second draft');
     assert.equal(posted(f, /\/rename$/).length, 1, 'only the one rename reached the bridge');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a keyboard move under another chat without a project change can be undone and redone', async () => {
+  const { f } = await open();
+  const { page } = f;
+  try {
+    await row(page, 'chat-b').click({ button: 'right' });
+    const trigger = await threadMenuItem(page, 'Put under…');
+    await trigger.press('ArrowRight');
+    const menu = page.getByRole('menu', { name: 'Put under…', exact: true });
+    await menu.getByRole('menuitem', { name: 'Fix the parser', exact: true }).waitFor();
+    await eventually(async () => assert.ok(await menu.evaluate(element => element.contains(document.activeElement))));
+    await page.keyboard.press('f');
+    await page.keyboard.press('Enter');
+    const nested = page.locator('aside.sidebar .thread-row.child[data-thread-id="chat-b"]');
+    await nested.waitFor();
+    await focusPage(page);
+    await page.keyboard.press('Control+z');
+    await nested.waitFor({ state: 'detached' });
+    await row(page, 'chat-b').waitFor();
+    await page.keyboard.press('Control+Shift+z');
+    await nested.waitFor();
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

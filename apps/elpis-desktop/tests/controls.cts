@@ -203,6 +203,14 @@ async function rowAction(page: Page, row: Locator, chat: string, item: string) {
   await row.hover(); await row.getByRole('button', { name: `Actions for ${chat}`, exact: true }).click();
   await page.getByRole('menuitem', { name: item, exact: true }).click();
 }
+/** Escape backs out one level at a time. Wait for each exiting popup before addressing its parent. */
+async function dismissThreadMenu(page: Page) {
+  const menus = page.getByRole('menu');
+  for (let count = await menus.count(); count > 0; count = await menus.count()) {
+    await page.keyboard.press('Escape');
+    await menus.nth(count - 1).waitFor({ state: 'hidden' });
+  }
+}
 /** Opens the shared chat menu's named submenu before finding its action. */
 async function threadMenuItem(page: Page, name: string | RegExp) {
   const opening: Record<string, string> = { 'Open in Elpis TUI': 'Elpis TUI', 'Open session in split view': 'Split view', 'Open session in new window': 'New window' };
@@ -242,4 +250,4 @@ async function reopenChat(page: Page) {
   await page.locator(`.thread-row[data-thread-id="${id}"] .thread-link`).first().click();
 }
 
-module.exports = { reopenChat, untilTrue, scrollToLoadEarlier, openPatterns, rowAction, threadMenuItem, LOGO_ACCENT, assertDialogActionsExplained, captureReview, chooseOption, chooseTheme, controlValue, guardDesktopStore, leaveSettings, openSettings, optionsCut, oranges, unapprovedOranges, sidebar, widenSidePanel };
+module.exports = { reopenChat, untilTrue, scrollToLoadEarlier, openPatterns, rowAction, threadMenuItem, dismissThreadMenu, LOGO_ACCENT, assertDialogActionsExplained, captureReview, chooseOption, chooseTheme, controlValue, guardDesktopStore, leaveSettings, openSettings, optionsCut, oranges, unapprovedOranges, sidebar, widenSidePanel };

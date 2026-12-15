@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require(process.env.ELPIS_PLAYWRIGHT_PACKAGE || 'playwright');
 const { fakeDesktop } = require('./fake-desktop.cts');
-const { captureReview, threadMenuItem } = require('./controls.cts');
+const { captureReview, threadMenuItem, dismissThreadMenu } = require('./controls.cts');
 const { assertCollectionIcon } = require('./collection-icon-assertions.cts');
 type Project = { id: string; name: string; cwd: string };
 type Thread = { id: string; name: string; cwd: string; model: string; modelProvider: string; status: { type: string }; parentThreadId?: string; agentNickname?: string };
@@ -132,18 +132,20 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
     assert.equal(await second.locator('.thread-row').count(), 0);
     await row('alpha').getByRole('button', { name: 'Actions for Alpha', exact: true }).click();
     await (await threadMenuItem(page, 'Move to project…')).click();
-    const picker = page.getByRole('alertdialog', { name: 'Move chat to project' });
+    const picker = page.getByRole('menu', { name: 'Move to project…', exact: true });
     await page.evaluate(() => { const storage = window.elpisDesktop?.storage; if (!storage) throw Error('Desktop storage is unavailable'); storage.saveItem = () => new Promise((_, reject) => {
       Object.assign(window, { rejectMove: () => reject(Error('Project membership save failed')) });
     }); });
-    await picker.getByRole('button', { name: 'Second project', exact: true }).click();
+    await picker.getByRole('menuitem', { name: 'Second project', exact: true }).click();
     await second.locator('.thread-row[data-thread-id="alpha"]').waitFor();
     await page.evaluate(() => (window as typeof window & { rejectMove(): void }).rejectMove());
-    await picker.getByRole('alert').filter({ hasText: 'Project membership save failed' }).waitFor();
+    await page.getByRole('alert').filter({ hasText: 'Project membership save failed' }).waitFor();
     assert.equal(await first.locator('.thread-row[data-thread-id="alpha"]').count(), 1, 'failed saves retain the previous membership');
     assert.equal(await second.locator('.thread-row').count(), 0);
     await page.evaluate(() => { const storage = window.elpisDesktop?.storage; if (!storage) throw Error('Desktop storage is unavailable'); delete storage.saveItem; });
-    await picker.getByRole('button', { name: 'Second project', exact: true }).click();
+    await row('alpha').getByRole('button', { name: 'Actions for Alpha', exact: true }).click();
+    await (await threadMenuItem(page, 'Move to project…')).click();
+    await picker.getByRole('menuitem', { name: 'Second project', exact: true }).click();
     await second.locator('.thread-row[data-thread-id="alpha"]').waitFor();
     assert.equal(await first.locator('.thread-row').count(), 0, 'moving removes the former membership');
     assert.equal(await sidebar.locator('.thread-row[data-thread-id="alpha"]').count(), 1, 'moving between projects must not leave a global copy');
@@ -153,7 +155,7 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
 
     await row('alpha').getByRole('button', { name: 'Actions for Alpha', exact: true }).click();
     await (await threadMenuItem(page, 'Move to project…')).click();
-    await picker.getByRole('button', { name: 'No project', exact: true }).click();
+    await picker.getByRole('menuitem', { name: 'No project', exact: true }).click();
     await waitForCount('.project-group .thread-row[data-thread-id="alpha"]', 0);
     await row('alpha').dragTo(second.locator('.project-row'));
     await second.locator('.thread-row[data-thread-id="alpha"]').waitFor();
@@ -263,7 +265,7 @@ test('projects: explicit membership, drag, menu moves, persistence, and unscoped
         await (await threadMenuItem(page, 'Move to project…')).click();
         await picker.waitFor();
         await page.screenshot({ path: process.env.ELPIS_PROJECT_SCREENSHOT.replace('.png', `-${theme}.png`) });
-        await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await dismissThreadMenu(page);
       }
     }
     await page.evaluate(() => {

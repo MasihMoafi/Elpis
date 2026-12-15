@@ -41,6 +41,7 @@ export const CONFIG_OPTIONS = {
   developerInstructions: { keyPath: "developer_instructions", text: 32000 },
   projectRootMarkers: { keyPath: "project_root_markers", names: 16 },
   worktreeRoot: { keyPath: "desktop.git-worktree-root", absolutePath: 4096 },
+  subagentLimit: { keyPath: "agents.max_concurrent_threads_per_session" },
   automaticPruning: { keyPath: "features.automatic_context_pruning", values: [true, false] },
 };
 const configValue = (config: Config, keyPath: string) =>
@@ -77,6 +78,7 @@ function optionSnapshot(config: Config, profiles: boolean) {
   return {
     reasoningEffort: string(config.model_reasoning_effort),
     defaultPermissions: defaultPermissions(config, profiles),
+    subagentLimit: configuredSubagents(config).limit,
     webSearch: string(config.web_search),
     verbosity: string(config.model_verbosity),
     reasoningSummary: string(config.model_reasoning_summary),
@@ -89,7 +91,12 @@ function optionSnapshot(config: Config, profiles: boolean) {
 /** Native edits for the submitted options; rejects anything outside CONFIG_OPTIONS or managed policy. Default
  * permissions write approval policy, reviewer and sandbox together; with `profiles`, the sandbox is saved as the
  * built-in permission profile the engine reads instead of `sandbox_mode`. */
-export function optionEdits(input: unknown, managed: { allowedWebSearchModes?: unknown } = {}, profiles = false) {
+export function optionEdits(
+  input: unknown,
+  managed: { allowedWebSearchModes?: unknown } = {},
+  profiles = false,
+  source?: string,
+) {
   if (
     !input ||
     typeof input !== "object" ||
@@ -99,6 +106,15 @@ export function optionEdits(input: unknown, managed: { allowedWebSearchModes?: u
     throw new Error("Unsupported setting");
   return Object.entries(input).flatMap(([name, value]) => {
     const option = (CONFIG_OPTIONS as Record<string, Option>)[name]!;
+    if (name === "subagentLimit") {
+      if (value !== null && (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 ||
+        value >= Number.MAX_SAFE_INTEGER))
+        throw new Error("Choose a whole number of subagents greater than zero");
+      // A pre-existing v2-specific override takes precedence over the shared key and includes the coordinator.
+      if (source === V2_LIMIT)
+        return { keyPath: V2_LIMIT, value: value === null ? null : value + 1, mergeStrategy: "replace" };
+      return { keyPath: option.keyPath, value, mergeStrategy: "replace" };
+    }
     if (name === "defaultPermissions") {
       const preset = PERMISSION_PRESETS[value as keyof typeof PERMISSION_PRESETS];
       if (!option.values!.includes(value) || !preset) throw new Error("Choose one of the listed values");
@@ -156,25 +172,27 @@ const needsKey = (definition: Definition, saved: Set<string>, id: string, env: N
   !saved.has(id) &&
   !(typeof env[definition!.env_key as string] === "string" && env[definition!.env_key as string]!.trim());
 
-/** How many agents a work graph may use (codex-rs core/src/tools/handlers/work_graphs.rs, core/src/config/mod.rs): up
- * to 256 in one graph, and at once no more than the session's agent threads: agents.max_threads (6 by default), or
- * with multi-agent v2 its threads per session less the chat itself (4 by default); never more than 32. */
-function agentLimits(config: Config) {
+const V2_LIMIT = "features.multi_agent_v2.max_concurrent_threads_per_session";
+function configuredSubagents(config: Config) {
   const count = (value: unknown) =>
-      typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null,
-    v2 = config.features?.multi_agent_v2;
-  if (v2 === true || (v2 && typeof v2 === "object" && v2.enabled !== false)) {
-    const session =
-      count((v2 as { max_concurrent_threads_per_session?: unknown })?.max_concurrent_threads_per_session) ??
-      (count(config.agents?.max_concurrent_threads_per_session) ?? 3) + 1;
-    return { graph: 256, atOnce: Math.min(32, Math.max(0, session - 1)), source: "features.multi_agent_v2" };
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 1 ? value : null;
+  const feature = config.features?.multi_agent_v2;
+  const v2 = feature === true || (!!feature && typeof feature === "object" && feature.enabled !== false);
+  if (v2 && typeof feature === "object") {
+    const total = count(feature.max_concurrent_threads_per_session);
+    if (total !== null) return { limit: total - 1, source: V2_LIMIT, v2 };
   }
-  const threads = count(config.agents?.max_threads);
-  return {
-    graph: 256,
-    atOnce: Math.min(32, threads ?? 6),
-    source: threads === null ? "Elpis default" : "agents.max_threads",
-  };
+  const key = CONFIG_OPTIONS.subagentLimit.keyPath;
+  const shared = count(config.agents?.max_concurrent_threads_per_session);
+  if (shared !== null) return { limit: shared, source: key, v2 };
+  const legacy = count(config.agents?.max_threads);
+  return { limit: legacy, source: legacy === null ? "Elpis default" : "agents.max_threads", v2 };
+}
+
+/** Work graphs have their own runtime ceiling. Never apply it to the saved chat preference. */
+function agentLimits(config: Config) {
+  const { limit, source, v2 } = configuredSubagents(config);
+  return { graph: 256, atOnce: Math.min(32, limit ?? (v2 ? 3 : 6)), source };
 }
 
 /** The version of the user's config layer: the one a write must quote. */

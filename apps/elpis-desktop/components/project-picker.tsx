@@ -1,7 +1,5 @@
 "use client";
-export { MoveChatDialog } from "./project-move-dialog";
-import { message } from "./project-move-dialog";
-export { message } from "./project-move-dialog";
+import { plainMessage } from "@/lib/error-text.mts";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { Check, Laptop, X } from "lucide-react";
 import { BranchIcon, FolderIcon, PlusIcon } from "@/components/elpis-icons";
@@ -14,6 +12,11 @@ import { MoreMenu, RightClickMenu, type MenuAction } from "@/components/action-m
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader } from "@/components/ui/alert-dialog";
 import { api } from "@/lib/api";
 import type { Project } from "@/lib/projects";
+
+export const message = (e: unknown) =>
+  plainMessage(
+    e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(e),
+  );
 
 export function ProjectMenu({
   projects,

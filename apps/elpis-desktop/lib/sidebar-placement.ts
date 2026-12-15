@@ -1,6 +1,8 @@
 import type { Dispatch, SetStateAction } from "react";
 import { agentParentId } from "@/lib/agent-runs.mts";
-import type { Thread } from "@/lib/api";
+import { title, type Thread } from "@/lib/api";
+import type { MenuAction } from "@/components/action-menu";
+import { message } from "@/components/project-picker";
 import { chatSelectionRoots, chatSubtree, sidebarParents, type ChatGroups } from "@/lib/chat-groups";
 import type { createProjectActions } from "@/lib/project-actions";
 import type { useChildConversations } from "@/lib/use-child-conversations";
@@ -21,7 +23,7 @@ type Inputs = {
   marked: string[];
   setMarked: Setter<string[]>;
   setError: Setter<string>;
-  assignProject: ReturnType<typeof createProjectActions>["assignProject"];
+  moveChats: ReturnType<typeof createProjectActions>["moveChats"];
   newProjectFrom: ReturnType<typeof createProjectActions>["newProjectFrom"];
 };
 
@@ -34,7 +36,7 @@ export function createSidebarPlacement({
   pins,
   marked,
   setError,
-  assignProject,
+  moveChats,
   newProjectFrom,
 }: Inputs) {
   const {
@@ -46,19 +48,17 @@ export function createSidebarPlacement({
     sidebarThreads,
     originOf,
   } = model;
-  const { projectChatsRef, setProjectMove, setNestTargets } = projectState;
+  const { projectChatsRef, projects } = projectState;
   const { setExpanded, checkedChildren, loadChildren } = children;
   /** "Move to group" for these chats (the row's chat, or the selection it belongs to), as Claude's session menu has it.
    * Only top-level chats are grouped; an agent's chat stays under its parent. */
   const movingIds = (id: string) => chatSelectionRoots(marked.includes(id) ? marked : [id], treeParents);
-  function canNest(ids: string[], parent: string) {
-    return (
-      ordinaryIds.has(parent) &&
-      ids.length > 0 &&
-      ids.every(id => ordinaryIds.has(id)) &&
-      !chatSubtree(ids, treeParents).includes(parent)
-    );
+  function eligibleParent(ids: string[]) {
+    const excluded = new Set(chatSubtree(ids, treeParents));
+    const valid = ids.length > 0 && ids.every(id => ordinaryIds.has(id));
+    return (parent: string) => valid && ordinaryIds.has(parent) && !excluded.has(parent);
   }
+  const canNest = (ids: string[], parent: string) => eligibleParent(ids)(parent);
   function placementReveal(target: string, state: ChatGroups, memberships: Record<string, string>, moved: string[]) {
     const parents = sidebarParents(Object.keys(nativeParents), state, nativeParents),
       opened: Record<string, boolean> = {};
@@ -119,24 +119,41 @@ export function createSidebarPlacement({
       });
   }
   async function nestChats(ids: string[], parent: string) {
-    await assignProject(ids, projectChatsRef.current[parent] ?? null, parent);
+    await moveChats(ids, projectChatsRef.current[parent] ?? null, parent);
     if (!checkedChildren.current.has(parent)) void loadChildren(parent, undefined, false);
+  }
+  const failed = (cause: unknown) => setError(message(cause));
+  function parentDestinations(chats: Thread[]): MenuAction[] {
+    const ids = chatSelectionRoots(chats.map(chat => chat.id), treeParents);
+    const eligible = eligibleParent(ids);
+    const choices = model.ordinaryThreads.filter(chat => eligible(chat.id)).map(chat => ({
+      id: chat.id,
+      label: title(chat),
+      current: ids.every(id => treeParents[id] === chat.id),
+      run: () => void nestChats(ids, chat.id).catch(failed),
+    }));
+    return choices.length ? choices : [
+      { id: "empty", label: "No other chat outside this selection", disabled: true, run: () => {} },
+    ];
+  }
+  function projectDestinations(chats: Thread[]): MenuAction[] {
+    const ids = chats.map(chat => chat.id);
+    const choice = (project: string | null, label: string): MenuAction => ({
+      id: project === null ? "none" : `project:${project}`,
+      label,
+      current: ids.every(id => (projectChatsRef.current[id] ?? null) === project),
+      run: () => void moveChats(ids, project).catch(failed),
+    });
+    return [...projects.map(project => choice(project.id, project.name)), choice(null, "No project")];
   }
   function organizationActions(thread: Thread) {
     if (!ordinaryIds.has(thread.id)) return {};
     return {
-      onMoveToProject: setProjectMove,
+      projectDestinations,
       onNewProject: newProjectFrom,
-      onPutUnder: setNestTargets,
+      parentDestinations,
       ...(movingIds(thread.id).some(id => treeParents[id])
-        ? {
-            onTakeOut: (chats: Thread[]) => {
-              void assignProject(
-                chats.map(chat => chat.id),
-                undefined,
-              ).catch(cause => setError(String(cause)));
-            },
-          }
+        ? { onTakeOut: (chats: Thread[]) => void moveChats(chats.map(chat => chat.id), undefined).catch(failed) }
         : {}),
     };
   }

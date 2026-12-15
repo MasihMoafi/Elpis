@@ -17,9 +17,9 @@ import { title, type Thread } from "@/lib/api";
 import { CONVERSATION_COLOURS, useConversationColour, type ConversationColour } from "@/components/conversation-colour";
 
 type Props = {
-  onMoveToProject?: (threads: Thread[]) => void;
+  projectDestinations?: (threads: Thread[]) => MenuAction[];
   onNewProject?: (threads: Thread[]) => void;
-  onPutUnder?: (threads: Thread[]) => void;
+  parentDestinations?: (threads: Thread[]) => MenuAction[];
   onTakeOut?: (threads: Thread[]) => void;
   thread: Thread;
   /** Deletes after this menu's own confirmation. */
@@ -78,9 +78,9 @@ export function ThreadActions({
   onOpenSplit,
   onOpenWindow,
   attention,
-  onMoveToProject,
+  projectDestinations,
   onNewProject,
-  onPutUnder,
+  parentDestinations,
   onTakeOut,
 }: Props) {
   const conversationColour = useConversationColour(thread.id);
@@ -161,21 +161,23 @@ export function ThreadActions({
       }
     : undefined;
   const organization: (MenuAction | undefined)[] = [
-    onPutUnder
+    parentDestinations
       ? {
           id: "put-under",
           label: "Put under…",
           icon: <FolderInput size={14} />,
-          run: () => onPutUnder(many ?? [thread]),
+          run: () => {},
+          items: () => parentDestinations(many ?? [thread]),
         }
       : undefined,
     onTakeOut ? { id: "take-out", label: "Take out", run: () => onTakeOut(many ?? [thread]) } : undefined,
-    onMoveToProject
+    projectDestinations
       ? {
           id: "project",
           label: "Move to project…",
           icon: <FolderInput size={14} />,
-          run: () => onMoveToProject(many ?? [thread]),
+          run: () => {},
+          items: () => projectDestinations(many ?? [thread]),
         }
       : undefined,
     onNewProject

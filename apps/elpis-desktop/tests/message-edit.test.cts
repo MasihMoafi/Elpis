@@ -11,7 +11,7 @@ const user = (turnId: string, id: string, text: string) => ({ turnId, item: { id
 const reply = (turnId: string, text: string) => ({ turnId, item: { id: `reply-${turnId}`, type: 'agentMessage', text } });
 type Locator = { locator(selector: string): Locator; filter(options: object): Locator; getByRole(role: string, options?: object): Locator; click(): Promise<void>; dblclick(): Promise<void>; fill(value: string): Promise<void>; press(value: string): Promise<void>; inputValue(): Promise<string>; innerText(): Promise<string>; count(): Promise<number>; waitFor(): Promise<void> };
 type Page = { locator(selector: string): Locator; getByRole(role: string, options: object): Locator; getByText(text: string, options: object): Locator };
-type Fixture = { page: Page; composer: Locator; posts: { path: string; body: unknown }[]; errors: unknown[]; open(id: string): Promise<void>; close(): Promise<void> };
+type Fixture = { emit(event: string, data: object): void; page: Page; composer: Locator; posts: { path: string; body: unknown }[]; errors: unknown[]; open(id: string): Promise<void>; close(): Promise<void> };
 type History = (ReturnType<typeof user> | ReturnType<typeof reply>)[];
 type Control = { history: History; allow(): void };
 const thread = { id: 'chat-a', name: 'Fix the parser', cwd: CWD, model: 'claude-opus-5-5', modelProvider: 'anthropic-credits', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } };
@@ -106,3 +106,34 @@ test('the potentially incomplete first turn and a complete turn with delivered f
   assert.equal(f.posts.filter(post => post.path.endsWith('/revert')).length, 0);
   assert.equal(await page.locator('.user-turn').count(), 3, 'the restriction never changes history');
 }));
+
+test('Send shows the edit once through a held replacement, acknowledgement and delayed recording', async t => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  t.after(() => release());
+  await using(t, { '/api/threads/chat-a/revert': async () => { await held; return { turn: { id: 'edited-turn' } }; } }, async f => {
+    const { page } = f;
+    const revised = 'Revised prompt • فارسی';
+    const bubble = page.locator('.user-turn').filter({ hasText: revised });
+    const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+    const pencil = bubble.getByRole('button', { name: 'Edit message', exact: true });
+    await page.locator('.user-turn').filter({ hasText: PROMPT }).locator('.message-body').dblclick();
+    await edit.fill(revised);
+    await edit.press('Enter');
+    await bubble.waitFor();
+    assert.equal(await edit.count(), 0);
+    assert.equal(await pencil.count(), 0);
+    assert.equal(await page.locator('.user-turn').count(), 2);
+    const versions = () => f.posts.filter(post => post.path.endsWith('/versions')).length;
+    const before = versions();
+    release();
+    await eventually(async () => assert.ok(versions() > before, 'the edit has been acknowledged'));
+    assert.equal(await bubble.count(), 1);
+    assert.equal(await pencil.count(), 0);
+    f.emit('message', { method: 'item/started', params: { threadId: 'chat-a', ...user('edited-turn', 'recorded', revised) } });
+    await pencil.waitFor();
+    assert.equal(await bubble.count(), 1);
+    assert.equal(await page.locator('.user-turn').count(), 2);
+    assert.equal(f.posts.filter(post => post.path.endsWith('/revert')).length, 1);
+  });
+});

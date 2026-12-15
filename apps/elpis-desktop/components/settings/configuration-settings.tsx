@@ -19,6 +19,7 @@ import { PERMISSION_MODES } from "@/components/composer-controls";
 import { permissionAllowed } from "../../bridge/permission-presets.mts";
 import { ModelSettings, CatalogNotice, PrunerSettings, useModelCatalog } from "@/components/settings/maintenance";
 
+import { SubagentLimit } from "@/components/settings/subagent-limit";
 import { MotherAgentSettings } from "@/components/settings/mother-settings";
 
 const OPTIONS: {
@@ -250,6 +251,7 @@ export function ConfigurationSettings({ onOpenMother }: { onOpenMother?: (() => 
             </SettingsGroup>
             <NetworkSettings settings={settings} />
             <ConfigOptionsGroup settings={settings} />
+            <SubagentLimit settings={settings} />
             <CatalogNotice error={error} />
             <ModelSettings value={settings} models={models} />
             <MotherAgentSettings onOpenMother={onOpenMother} settings={settings} models={models} />

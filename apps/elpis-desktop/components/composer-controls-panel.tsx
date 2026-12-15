@@ -155,6 +155,7 @@ export function ComposerControls({
       <div className="composer-right">
         {!selected?.motherAgent && <ContextUsage {...(selected ? { threadId: selected.id } : {})} />}
         <ModelPicker
+          showInitialLoading
           catalogState={options.catalogState}
           returnFocus={composerRef}
           choices={modelChoices}

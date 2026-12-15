@@ -1,5 +1,6 @@
 import type React from "react";
-import { CalendarClock, PanelLeft } from "lucide-react";
+import { useState } from "react";
+import { CalendarClock, PanelLeft, SlidersHorizontal } from "lucide-react";
 import { BrandWordmark } from "@/components/brand-wordmark";
 import { NewChatIcon, SettingsIcon, ThemeIcon } from "@/components/elpis-icons";
 import { ReorderItem, type useReorder } from "@/components/reorder";
@@ -8,10 +9,19 @@ import { UsagePanel } from "@/components/provider-usage";
 import { ResizeEdge } from "@/components/resize-edge";
 import type { SettingsDestination } from "@/components/settings-view";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { SearchField } from "@/components/ui/search-field";
 import type { Thread } from "@/lib/api";
 import type { createChatNavigation } from "@/lib/chat-navigation";
 import type { useAppPreferences } from "@/lib/preferences";
+import { SIDEBAR_SECTIONS, setSidebarSection } from "@/lib/sidebar-sections";
 import { shortcutHint, shortcutTitle } from "@/lib/shortcuts";
 import { SIDEBAR, type useAppearance } from "@/lib/use-appearance";
 import type { useLoveActivity } from "@/lib/use-love-activity";
@@ -42,6 +52,42 @@ type Props = {
   newChat: ReturnType<typeof createChatNavigation>["newChat"];
   children: React.ReactNode;
 };
+
+function SidebarSections({ preferences }: Pick<Props, "preferences">) {
+  const [error, setError] = useState("");
+  return (
+    <DropdownMenu onOpenChange={() => setError("")}>
+      <DropdownMenuTrigger
+        render={<Button variant="ghost" size="icon-sm" aria-label="Sidebar sections" title="Sidebar sections" />}
+      >
+        <SlidersHorizontal aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-(--available-height) w-48 overflow-y-auto">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Sidebar sections</DropdownMenuLabel>
+          {SIDEBAR_SECTIONS.map(([key, title]) => (
+            <DropdownMenuCheckboxItem
+              key={key}
+              checked={preferences[key]}
+              closeOnClick={false}
+              onCheckedChange={visible => {
+                try {
+                  setSidebarSection(key, visible);
+                  setError("");
+                } catch {
+                  setError(`Could not save ${title}. Try again.`);
+                }
+              }}
+            >
+              {title}
+            </DropdownMenuCheckboxItem>
+          ))}
+        </DropdownMenuGroup>
+        {error && <p role="alert" className="px-2 text-xs text-destructive">{error}</p>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 export function WorkspaceSidebar({
   sidebar,
@@ -79,16 +125,19 @@ export function WorkspaceSidebar({
         >
           <BrandWordmark dark={dark} width={73} height={36} />
         </Button>
-        <Button
-          className="sidebar-toggle"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Close sidebar"
-          title={shortcutTitle("Close sidebar", "sidebar", preferences)}
-          onClick={() => showSidebar(false)}
-        >
-          <PanelLeft size={16} />
-        </Button>
+        <div className="ms-auto flex items-center gap-1">
+          <SidebarSections preferences={preferences} />
+          <Button
+            className="sidebar-toggle"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close sidebar"
+            title={shortcutTitle("Close sidebar", "sidebar", preferences)}
+            onClick={() => showSidebar(false)}
+          >
+            <PanelLeft size={16} />
+          </Button>
+        </div>
       </div>
       <nav className="nav-list" aria-label="Workspace">
         <Button

@@ -166,8 +166,7 @@ test('the sidebar lists only main chats; children sit folded under them; organiz
 
   await t.test('Put under nests a chat under another and leaves the list', async () => {
     await settle(); await action('Guest', 'Put under…');
-    await page.getByRole('combobox', { name: 'Parent chat' }).click(); await page.getByRole('option', { name: 'Host', exact: true }).click();
-    await page.getByRole('button', { name: 'Put under', exact: true }).click();
+    await page.getByRole('menu', { name: 'Put under…' }).getByRole('menuitem', { name: 'Host', exact: true }).click();
     await eventually(async () => assert.ok(!(await topRows(section('Recents'))).includes('Guest')));
     await noError('put under');
   });
@@ -192,8 +191,7 @@ test('the sidebar lists only main chats; children sit folded under them; organiz
     await eventually(async () => { const list = await archived(); for (const name of ['Mother agent', 'Agent two', 'Legacy agent']) assert.ok(list.includes(name), `${name} is archived`); });
     assert.deepEqual((await listed()).filter(name => ['Mother agent', 'Agent two', 'Legacy agent'].includes(name)), [], 'nothing of the mother stays live');
     await action('Old guest', 'Put under…');
-    await page.getByRole('combobox', { name: 'Parent chat' }).click(); await page.getByRole('option', { name: 'Old host', exact: true }).click();
-    await page.getByRole('button', { name: 'Put under', exact: true }).click();
+    await page.getByRole('menu', { name: 'Put under…' }).getByRole('menuitem', { name: 'Old host', exact: true }).click();
     await eventually(async () => assert.ok(!(await topRows(section('Recents'))).includes('Old guest')));
     await row('Old host').click({ button: 'right' }); await page.getByRole('menuitem', { name: /^Delete/ }).click();
     const dialog = page.getByRole('alertdialog'); await dialog.getByRole('button', { name: 'Delete', exact: true }).click(); await dialog.waitFor({ state: 'detached' });

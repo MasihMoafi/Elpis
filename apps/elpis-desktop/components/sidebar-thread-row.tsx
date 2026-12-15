@@ -54,7 +54,7 @@ type Inputs = {
   openSessionWindow: (thread?: Thread) => void;
   organizationActions: (
     thread: Thread,
-  ) => Pick<ThreadProps, "onMoveToProject" | "onNewProject" | "onPutUnder" | "onTakeOut">;
+  ) => Pick<ThreadProps, "projectDestinations" | "onNewProject" | "parentDestinations" | "onTakeOut">;
   attentionFor: (id: string) => NonNullable<ThreadProps["attention"]>;
   chatsOf: (ids: string[]) => Thread[];
   movingIds: (id: string) => string[];

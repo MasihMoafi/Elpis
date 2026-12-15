@@ -154,7 +154,7 @@ export function createChatSend({
       stickToBottom.current = true;
       announceScrollIntent();
       setSubmissions(previous => [
-        ...previous.filter(sent => sent.scope === originalId),
+        ...previous.filter(sent => sent.scope === originalId || (sent.replaces && !sent.recorded)),
         {
           key: submissionKey,
           scope: originalId,

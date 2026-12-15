@@ -10,7 +10,6 @@ import type { useComposerState } from "@/lib/use-composer-state";
 import type { useComposerAttachments } from "@/lib/use-composer-attachments";
 import type { useDraftStore } from "@/lib/use-drafts";
 import type { useRewindState } from "@/lib/use-rewind-state";
-import type { useModelCatalog } from "@/lib/model-catalog";
 import type { createMessageActions } from "@/lib/message-actions";
 
 type Props = {
@@ -21,7 +20,7 @@ type Props = {
   attachments: ReturnType<typeof useComposerAttachments>;
   drafts: ReturnType<typeof useDraftStore>;
   rewind: ReturnType<typeof useRewindState>;
-  catalog: ReturnType<typeof useModelCatalog>;
+  loadingModels: boolean;
   activeTurn: string | undefined;
   switchRewind: ReturnType<typeof createMessageActions>["switchRewind"];
   editDraft: (value: string) => void;
@@ -35,7 +34,7 @@ export function WorkspaceAlertArea({
   attachments,
   drafts,
   rewind,
-  catalog,
+  loadingModels,
   activeTurn,
   switchRewind,
   editDraft,
@@ -43,8 +42,7 @@ export function WorkspaceAlertArea({
   const { error, setError } = notices;
   const { selected } = session,
     { connected, ready, connectionStatus, runtimeNotices, setRuntimeNotices } = runtime;
-  const { rewindActions, rewindBusy } = rewind,
-    { models, loading: catalogLoading, error: catalogError } = catalog;
+  const { rewindActions, rewindBusy } = rewind;
   const connection = !ready || !connected ? connectionStatus : undefined;
   const visibleError = error && !(refusedOffline(error) && !connected) ? error : undefined;
   const conversationError = selected ? runtimeNotices[selected.id] : undefined;
@@ -71,7 +69,7 @@ export function WorkspaceAlertArea({
       }
       {...(visibleError !== undefined ? { error: visibleError } : {})}
       onDismissError={() => setError("")}
-      loadingModels={catalogLoading && !catalogError && !models.length}
+      loadingModels={loadingModels}
       {...(conversationError !== undefined ? { conversationError } : {})}
       onDismissConversationError={() => selected && setRuntimeNotices(prev => without(prev, selected.id))}
       recovery={

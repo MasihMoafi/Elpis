@@ -1,5 +1,5 @@
 import { isReplyDelta } from "@/lib/live-events";
-import { useMemo, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useMemo, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { ChatMessage } from "@/components/chat-message";
 import { ImageReplyProvider, type ReplyImage } from "@/components/image-reply";
 import { MatildaAutoVoice } from "@/components/matilda-auto-voice";
@@ -79,6 +79,8 @@ export function useConversationTranscript({
   voiceBusy,
   loveSpotAudioReason,
 }: Inputs) {
+  // The submitted bubble unmounts the editor. Keep a refusal with its draft across that transition.
+  const [editErrors, setEditErrors] = useState<Record<string, string>>({});
   // The transcript redraws only when what it shows changes; its handlers read the current render through `live`.
   const conversation = useMemo(
     () => (
@@ -126,13 +128,20 @@ export function useConversationTranscript({
                 ? () => live.current.beginReply(e)
                 : undefined;
             const mediaBase = selected ? mediaUrl(selected.id, e) : undefined;
-            const editDraft = messageEdits[editKey];
+            const editDraft = pendingDrafts[editKey] ? undefined : messageEdits[editKey];
             const onEdit =
               !e.clientPending &&
               editable &&
               e.item.type === "userMessage" &&
               editableMessage(replacementOptions.get(e.turnId), e.item.id)
-                ? (text: string) => live.current.replaceFrom(e.turnId, text, editKey)
+                ? async (text: string) => {
+                    setEditErrors(previous => without(previous, editKey));
+                    try {
+                      await live.current.replaceFrom(e.turnId, text, editKey);
+                    } catch (error) {
+                      setEditErrors(previous => ({ ...previous, [editKey]: errorText(error) }));
+                    }
+                  }
                 : undefined;
             const editBlockedReason =
               editable && e.item.type === "userMessage"
@@ -196,11 +205,15 @@ export function useConversationTranscript({
                 onOpenThread={id => live.current.openById(id)}
                 {...(editDraft !== undefined ? { editDraft } : {})}
                 editPending={!!pendingDrafts[editKey]}
+                editError={editErrors[editKey]}
                 onEditDraftChange={value => {
                   live.current.setMessageEdits(previous =>
                     value === null ? without(previous, editKey) : { ...previous, [editKey]: value },
                   );
-                  if (value === null) live.current.focusComposer();
+                  if (value === null) {
+                    setEditErrors(previous => without(previous, editKey));
+                    live.current.focusComposer();
+                  }
                 }}
                 {...(onEdit ? { onEdit } : {})}
                 {...(editBlockedReason !== undefined ? { editBlockedReason } : {})}
@@ -227,6 +240,7 @@ export function useConversationTranscript({
       openChanges,
       threads,
       messageEdits,
+      editErrors,
       pendingDrafts,
       editable,
       replaceable,

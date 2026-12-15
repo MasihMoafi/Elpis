@@ -11,8 +11,8 @@ import { SidebarProjects } from "@/components/sidebar-projects";
 import { Button } from "@/components/ui/button";
 import type { Thread } from "@/lib/api";
 import type { useBrowserPins } from "@/lib/browser-pins";
-import { recordChatStep } from "@/lib/chat-undo";
-import { savePreferences, type useAppPreferences } from "@/lib/preferences";
+import type { useAppPreferences } from "@/lib/preferences";
+import { setSidebarSection } from "@/lib/sidebar-sections";
 import type { createProjectActions } from "@/lib/project-actions";
 import type { useConversationList } from "@/lib/use-conversation-list";
 import type { useProjectState } from "@/lib/use-project-state";
@@ -209,16 +209,10 @@ export function SidebarChatList({
               size="icon-xs"
               className="section-hide"
               aria-label="Hide Workflows from the sidebar"
-              title="Hide Workflows from the sidebar · Settings → General shows them again"
+              title="Hide Workflows from the sidebar · Restore in Sidebar sections"
               onClick={() => {
                 try {
-                  savePreferences({ sidebarWorkflows: false });
-                  recordChatStep({
-                    kind: "visibility",
-                    label: "hid Workflows from the sidebar",
-                    undo: () => Promise.resolve(savePreferences({ sidebarWorkflows: true })),
-                    redo: () => Promise.resolve(savePreferences({ sidebarWorkflows: false })),
-                  });
+                  setSidebarSection("sidebarWorkflows", false);
                   threadList.current?.focus();
                 } catch {
                   /* the section stays */

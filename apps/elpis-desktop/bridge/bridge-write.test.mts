@@ -180,6 +180,7 @@ test("settings pages read and write only listed native options, respecting manag
   configRead.config.memories.disable_on_external_context = true;
   const settings = await client.settings();
   assert.deepEqual(settings.options, {
+    subagentLimit: null,
     reasoningEffort: null,
     defaultPermissions: "custom",
     webSearch: null,
@@ -428,4 +429,32 @@ test("a model list that cannot be read leaves the subscriptions unknown, not sig
     "notConnected",
   );
   client.close();
+});
+
+test("the configured subagent count excludes the coordinator and preserves the engine override", async t => {
+  const { client, socket, configRead } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  Object.assign(configRead.config, { agents: { max_concurrent_threads_per_session: 8 } });
+  const shared = await client.settings();
+  assert.equal(shared.options.subagentLimit, 8);
+  assert.equal(shared.agents.atOnce, 8);
+  const save = (subagentLimit: number | null) =>
+    client.saveSettings({ version: "user-version", options: { subagentLimit } });
+  const writes = () => socket.sent.filter(row => row.method === "config/batchWrite").map(row => row.params);
+  for (const invalid of [0, -1, 1.5]) await assert.rejects(save(invalid), /whole number/);
+  assert.equal(writes().length, 0);
+  await save(7);
+  const expected = (keyPath: string, value: number | null) => ({
+    expectedVersion: "user-version",
+    reloadUserConfig: false,
+    edits: [{ keyPath, value, mergeStrategy: "replace" }],
+  });
+  assert.deepEqual(writes().at(-1), expected("agents.max_concurrent_threads_per_session", 7));
+  await save(null);
+  assert.deepEqual(writes().at(-1), expected("agents.max_concurrent_threads_per_session", null));
+  Object.assign(configRead.config.features, { multi_agent_v2: { max_concurrent_threads_per_session: 5 } });
+  assert.equal((await client.settings()).options.subagentLimit, 4);
+  await save(9);
+  assert.deepEqual(writes().at(-1), expected("features.multi_agent_v2.max_concurrent_threads_per_session", 10));
 });

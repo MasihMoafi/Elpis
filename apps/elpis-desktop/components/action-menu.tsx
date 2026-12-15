@@ -1,7 +1,7 @@
 "use client";
 
 import { cloneElement, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
-import { MoreHorizontal } from "lucide-react";
+import { Check, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
@@ -27,7 +27,10 @@ export type MenuAction = {
   hint?: string;
   destructive?: boolean;
   run: () => void;
-  items?: MenuAction[];
+  /** Resolve long lists only when the submenu mounts, never once for every sidebar row. */
+  items?: MenuAction[] | (() => MenuAction[]);
+  current?: boolean;
+  disabled?: boolean;
   checked?: boolean;
   separated?: boolean;
 };
@@ -43,10 +46,11 @@ function runs(actions: MenuAction[]) {
   return out;
 }
 
-function ActionItems({ actions }: { actions: MenuAction[] }) {
+function ActionItems({ actions }: { actions: NonNullable<MenuAction["items"]> }) {
+  const entries = typeof actions === "function" ? actions() : actions;
   return (
     <>
-      {runs(actions).map(run => {
+      {runs(entries).map(run => {
         const [first] = run;
         if (!first) return null;
         const line = first.separated ? <DropdownMenuSeparator /> : null;
@@ -74,7 +78,13 @@ function ActionItems({ actions }: { actions: MenuAction[] }) {
                 {first.icon}
                 {first.label}
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-56">
+              <DropdownMenuSubContent
+                className={
+                  typeof first.items === "function"
+                    ? "w-80 max-h-(--available-height) overflow-y-auto overscroll-contain"
+                    : "w-56"
+                }
+              >
                 <ActionItems actions={first.items} />
               </DropdownMenuSubContent>
             </DropdownMenuSub>
@@ -91,11 +101,16 @@ function ActionItem({ action, line }: { action: MenuAction; line: ReactNode }) {
       {line}
       <DropdownMenuItem
         variant={action.destructive ? "destructive" : "default"}
+        disabled={!!(action.disabled || action.current)}
+        aria-current={action.current}
         onClick={action.run}
         data-hint={action.hint?.toLowerCase()}
       >
         {action.icon}
-        {action.label}
+        {action.current !== undefined ? (
+          <span dir="auto" className="min-w-0 wrap-anywhere">{action.label}</span>
+        ) : action.label}
+        {action.current && <Check aria-hidden="true" className="hud-menu-check" />}
         {action.hint && (
           <kbd aria-hidden="true" className="kbd-hint">
             {action.hint}
@@ -112,6 +127,8 @@ export const letterKey = (event: KeyboardEvent<HTMLElement>) =>
 
 /** The key shown beside an item picks it, as a click does (D for Delete, as in Claude's chat menu). */
 function hintKeys(event: KeyboardEvent<HTMLElement>) {
+  // A portalled submenu owns its typeahead, even when the letter is a shortcut in the root.
+  if (!event.currentTarget.contains(event.target as Node)) return;
   if (event.ctrlKey || event.metaKey || event.altKey || (event.key.length !== 1 && event.key !== "F2")) return;
   const item = event.currentTarget.querySelector<HTMLElement>(`[data-hint="${CSS.escape(letterKey(event))}"]`);
   if (!item) return;

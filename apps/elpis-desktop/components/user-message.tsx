@@ -150,6 +150,7 @@ export function UserMessage({
   editDraft,
   onEditDraftChange,
   editPending,
+  editError,
   time,
   onReply,
   reference,
@@ -173,6 +174,7 @@ export function UserMessage({
   editNote?: string | undefined;
   editDraft?: string | undefined;
   onEditDraftChange?: ((value: string | null) => void) | undefined;
+  editError?: string | undefined;
   editPending?: boolean | undefined;
   time?: number | undefined;
 }) {
@@ -260,9 +262,9 @@ export function UserMessage({
                 : "Sending replaces this message and everything after it."
             } The earlier version stays one click away.`}
         </p>
-        {error && (
+        {(editError || error) && (
           <p role="alert" className="text-sm text-destructive">
-            {error}
+            {editError || error}
           </p>
         )}
         <div className="flex justify-end gap-2">

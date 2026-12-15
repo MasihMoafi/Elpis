@@ -2,7 +2,7 @@
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchField } from "@/components/ui/search-field";
@@ -27,7 +27,7 @@ import {
   type Model,
 } from "@/lib/api";
 import { providerLogin } from "@/lib/provider-login";
-import { catalogFor, refreshModelCatalog, useModelCatalog, useProviderCatalogs } from "@/lib/model-catalog";
+import { catalogFor, isLoadingFirstModelList, refreshModelCatalog, useModelCatalog, useProviderCatalogs } from "@/lib/model-catalog";
 import { errorText } from "@/lib/error-text.mts";
 import { modelLogo } from "@/lib/model-logos";
 
@@ -174,6 +174,7 @@ export function ModelPicker({
   choiceId,
   defaultModel,
   placeholder = "Choose model",
+  showInitialLoading = false,
   disabled,
   allowCustom = true,
   onChange,
@@ -188,6 +189,7 @@ export function ModelPicker({
   choiceId: string;
   defaultModel?: string | null;
   placeholder?: string;
+  showInitialLoading?: boolean;
   disabled: boolean;
   allowCustom?: boolean;
   onChange: (choice: { model: string; choiceId: string }) => void;
@@ -205,6 +207,8 @@ export function ModelPicker({
   const [keysSaved, setKeysSaved] = useState<string[]>([]);
   // Every open lists the models live: the engine's list (shared) and each connection's own.
   const engine = useModelCatalog();
+  // The open menu reports its own progress.
+  const loadingLabel = showInitialLoading && !open && isLoadingFirstModelList(engine) ? "Loading models…" : undefined;
   // A tab chosen before the connections arrived (the engine's lone unnamed one) is gone once they do: it reads as All
   // (5 Nov: opened early, the menu showed no models and loaded none).
   const tab = chosenTab === "all" || choices.some(choice => choice.id === chosenTab) ? chosenTab : "all";
@@ -330,16 +334,21 @@ export function ModelPicker({
     >
       <ComboboxTrigger
         role="combobox"
-        aria-label="Model"
+        aria-label={loadingLabel ?? "Model"}
+        aria-busy={loadingLabel ? true : undefined}
         disabled={disabled}
         data-value={model}
-        title={[currentLabel, currentProvider].filter(Boolean).join(" · ")}
+        title={loadingLabel ?? [currentLabel, currentProvider].filter(Boolean).join(" · ")}
         className="model-picker-trigger model-select"
       >
         {currentModel && <Logo model={currentModel} name={currentLabel} />}
         <span className="model-trigger-label">{currentModel ? currentLabel : placeholder}</span>
         {currentProvider && <span className="model-trigger-provider">{currentProvider}</span>}
-        <ChevronDown size={16} />
+        {loadingLabel ? (
+          <LoaderCircle size={16} aria-hidden="true" className="motion-safe:animate-spin" />
+        ) : (
+          <ChevronDown size={16} />
+        )}
       </ComboboxTrigger>
       <ComboboxContent
         finalFocus={() => (picked.current && returnFocus?.current) || true}

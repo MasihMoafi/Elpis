@@ -23,6 +23,11 @@ const readList: ListReader = path => import("./api.ts").then(module => module.ap
 
 export type ModelCatalogState = { models: Model[]; loading: boolean; error: string };
 
+/** Account refreshes keep the last list in place, and failed requests retry quietly. */
+export function isLoadingFirstModelList(catalog: ModelCatalogState) {
+  return catalog.loading && !catalog.error && !catalog.models.length;
+}
+
 let state: ModelCatalogState = { models: [], loading: false, error: "" };
 let latest = 0;
 let retry: ReturnType<typeof setTimeout> | undefined;

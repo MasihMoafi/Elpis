@@ -16,6 +16,7 @@ export type Memory = {
   consolidationModel: string | null;
 };
 export type ConfigOptions = {
+  subagentLimit?: number | null;
   reasoningEffort?: string | null;
   defaultPermissions: string | null;
   webSearch: string | null;

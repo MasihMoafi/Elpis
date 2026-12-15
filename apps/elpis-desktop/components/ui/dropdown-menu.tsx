@@ -95,15 +95,15 @@ function DropdownMenuRadioGroup(props: MenuPrimitive.RadioGroup.Props) {
   return <MenuPrimitive.RadioGroup data-slot="dropdown-menu-radio-group" {...props} />;
 }
 
+const choiceClass =
+  "hud-menu-item hud-menu-choice cursor-default text-sm outline-none select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:size-4";
+
 /** One choice of a radio group; the chosen one carries a check at the right edge. */
 function DropdownMenuRadioItem({ className, children, ...props }: MenuPrimitive.RadioItem.Props) {
   return (
     <MenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-item"
-      className={cn(
-        "hud-menu-item hud-menu-choice cursor-default text-sm outline-none select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:size-4",
-        className,
-      )}
+      className={cn(choiceClass, className)}
       {...props}
     >
       {children}
@@ -111,6 +111,21 @@ function DropdownMenuRadioItem({ className, children, ...props }: MenuPrimitive.
         <Check aria-hidden="true" />
       </MenuPrimitive.RadioItemIndicator>
     </MenuPrimitive.RadioItem>
+  );
+}
+
+function DropdownMenuCheckboxItem({ className, children, ...props }: MenuPrimitive.CheckboxItem.Props) {
+  return (
+    <MenuPrimitive.CheckboxItem
+      data-slot="dropdown-menu-checkbox-item"
+      className={cn(choiceClass, className)}
+      {...props}
+    >
+      {children}
+      <MenuPrimitive.CheckboxItemIndicator className="hud-menu-check" keepMounted={false}>
+        <Check aria-hidden="true" />
+      </MenuPrimitive.CheckboxItemIndicator>
+    </MenuPrimitive.CheckboxItem>
   );
 }
 
@@ -147,6 +162,7 @@ function DropdownMenuSubContent({
 
 export {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
