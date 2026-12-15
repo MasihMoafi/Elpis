@@ -13,6 +13,7 @@ test('TLS smoke check requires HTTP authentication and a real unknown-authority 
     ['reject', true],
     ['session-id-only', false],
     ['exit-before-handshake', false],
+    ['disconnect', false],
     ['trust-websocket', false],
     ['trust-https', false],
   ] as const) {
@@ -35,6 +36,8 @@ if mode == "trust-" + transport:
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
 with socket.create_connection(("127.0.0.1", int(port[1]))) as peer:
+    if mode == "disconnect":
+        sys.exit("TLSV1_ALERT_UNKNOWN_CA")  # Only the peer can prove rejection.
     try:
         context.wrap_socket(peer, server_hostname="127.0.0.1")
     except ssl.SSLCertVerificationError:
