@@ -168,7 +168,7 @@ jobs:
         run: |
           cargo test --profile dev-small --locked -p codex-core --lib -- elpis_live_capacity elpis_open_chat_refreshes_helper_limit execution_guards_ residency_slot_reservation_
           cargo test --profile dev-small --locked -p codex-goal-extension --test goal_extension_backend -- stream_disconnect
-          cargo test --profile dev-small --locked -p codex-tui --lib -- pending_resume_picker_draws resume_picker_uses_latest_filter
+          cargo test --profile dev-small --locked -p codex-tui --lib -- pending_resume_picker_draws resume_picker_uses_latest_filter resume_handoff_shows_the_accepted_title_only_for_in_app_resume
       - name: Retain compiler outputs
         if: always() && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

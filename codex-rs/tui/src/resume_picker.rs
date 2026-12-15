@@ -612,7 +612,7 @@ async fn run_session_picker_with_loader(
     // Poll startup only after the loading frame is visible. Closing the picker drops it.
     let mut startup = Box::pin(futures::stream::once(prepare_loader));
 
-    loop {
+    let selection = loop {
         tokio::select! {
             Some(ev) = tui_events.next() => {
                 alt.tui.clipboard.poll();
@@ -635,7 +635,7 @@ async fn run_session_picker_with_loader(
                             continue;
                         }
                         if let Some(sel) = state.handle_key(key).await? {
-                            return Ok(sel);
+                            break sel;
                         }
                     }
                     TuiEvent::Paste(pasted) => {
@@ -653,7 +653,11 @@ async fn run_session_picker_with_loader(
                         }
                     }
                     TuiEvent::FocusLost => state.pointer.cancel(),
-                    TuiEvent::Mouse(mouse) => if let Some(selection)=state.pointer_selection(mouse){return Ok(selection);},
+                    TuiEvent::Mouse(mouse) => {
+                        if let Some(selection) = state.pointer_selection(mouse) {
+                            break selection;
+                        }
+                    }
                 }
             }
             Some(result) = startup.next() => {
@@ -662,15 +666,49 @@ async fn run_session_picker_with_loader(
             }
             Some(event) = background_events.next() => {
                 if let Some(selection) = state.handle_background_event(event).await? {
-                    return Ok(selection);
+                    break selection;
                 }
             }
-            else => break,
+            else => break SessionSelection::StartFresh,
         }
-    }
+    };
 
-    // Fallback – treat as cancel/new
-    Ok(SessionSelection::StartFresh)
+    // Restore the chat viewport first. The app cannot process scheduled frames while it
+    // awaits folder checks and history, and only the picker has the selected row's title.
+    drop(alt);
+    draw_resume_handoff(tui, &state, &selection)?;
+    Ok(selection)
+}
+
+fn draw_resume_handoff(
+    tui: &mut Tui,
+    state: &PickerState,
+    selection: &SessionSelection,
+) -> std::io::Result<()> {
+    let (SessionPickerLaunchContext::ExistingSession { .. }, SessionSelection::Resume(target)) =
+        (state.launch_context, selection)
+    else {
+        return Ok(());
+    };
+    let title = state
+        .filtered_rows
+        .iter()
+        .find(|row| row.thread_id == Some(target.thread_id))
+        .map(Row::display_preview);
+    let height = if tui.is_owned_screen() { u16::MAX } else { 2 };
+    tui.draw(height, |frame| {
+        let area = frame.area();
+        let mut lines = vec![Line::from("Resuming session…".bold())];
+        if let Some(title) = title {
+            lines.push(Line::from(session_title_span(
+                truncate_text(title, usize::from(area.width)),
+                Some(target.thread_id),
+                state.use_theme_colors,
+                /*is_selected*/ true,
+            )));
+        }
+        frame.render_widget_ref(&ratatui::widgets::Paragraph::new(lines), area);
+    })
 }
 
 fn raw_reasoning_visibility(config: &Config) -> RawReasoningVisibility {
@@ -4281,6 +4319,43 @@ mod tests {
                 ..
             })) if selected_thread_id == thread_id && cwd == Path::new("/tmp/saved-cwd")
         ));
+    }
+
+    #[tokio::test]
+    async fn resume_handoff_shows_the_accepted_title_only_for_in_app_resume() -> Result<()> {
+        let (mut state, _) = local_db_first_state();
+        let mut row = make_row("/tmp/session", "2025-01-01T00:00:00Z", "First message");
+        row.thread_id = Some(ThreadId::new());
+        row.thread_name = Some("Selected task".to_string());
+        state.filtered_rows.push(row);
+        let selection = state
+            .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .await?
+            .expect("Enter accepts the selected row");
+        let mut tui = crate::tui::test_support::make_test_tui_with_size(Size::new(
+            /*width*/ 24, /*height*/ 8,
+        ))?;
+        let frame_text = |tui: &Tui| {
+            crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal)
+                .content
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>()
+        };
+        let before = frame_text(&tui);
+        draw_resume_handoff(&mut tui, &state, &selection)?;
+        assert_eq!(frame_text(&tui), before);
+        state.launch_context = SessionPickerLaunchContext::ExistingSession {
+            current_thread_id: None,
+        };
+        draw_resume_handoff(&mut tui, &state, &SessionSelection::StartFresh)?;
+        assert_eq!(frame_text(&tui), before);
+        draw_resume_handoff(&mut tui, &state, &selection)?;
+        let rendered = frame_text(&tui);
+        assert!(rendered.contains("Resuming session…"));
+        assert!(rendered.contains("Selected task"));
+        assert!(!rendered.contains("First message"));
+        Ok(())
     }
 
     #[test]
