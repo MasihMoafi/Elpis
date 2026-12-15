@@ -60,16 +60,39 @@
    servers: "hold one consistent design pattern. don't you see how these are too close?"). */
 .settings-stack { display:grid; gap:12px; min-width:0; margin-bottom:24px; }
 .settings-page .search-field:has(+ .settings-group) { margin-bottom:var(--page-section-gap); }
-/* Archived chats: Select all and the selection's actions above the list, in the rows' column (row padding plus its
- * card's border); a checkbox before each row, 16px from its words like every row gap. */
-.archived-bulk { display:flex; align-items:center; gap:8px; min-height:36px; margin:12px 0 8px; padding-inline:17px; }
-.archived-check { display:flex; align-items:center; gap:16px; margin-right:auto; font-size:var(--text-base); color:var(--muted-foreground); cursor:pointer; }
+/* Keep the card border separate from row padding so both snap identically at fractional zoom. */
+.archived-chats { container:archive / inline-size; }
+.archived-bulk { display:flex; flex-wrap:wrap; align-items:center; gap:var(--settings-field-gap); min-height:36px; margin:12px 0 8px; border-inline:1px solid transparent; padding-inline:16px; }
+.archived-check { display:flex; align-items:center; gap:16px; font-size:var(--text-sm); color:var(--muted-foreground); cursor:pointer; }
 .archived-check input, .archived-row-check { width:16px; height:16px; flex:0 0 auto; cursor:pointer; }
+.archived-chats .settings-row-control { margin-inline-start:auto; max-width:100%; justify-content:flex-end; }
+/* Keep the checkbox beside its chat when there is only room for actions on the next line. */
+.archived-row .settings-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px 16px; }
+@container archive (max-width:380px) {
+  .archived-row .settings-row { grid-template-columns:auto minmax(0,1fr); }
+  .archived-row .settings-row-control { grid-column:1 / -1; }
+}
 /* Fields use the shared Button's default size; switches, icon actions and segmented choices keep their own shape. */
 .settings-page { --settings-control-h:32px; --settings-field-gap:8px; }
 .settings-field-stack { display:grid; min-width:0; gap:var(--settings-field-gap); }
 .settings-row.stacked .settings-field-stack { width:100%; }
 .settings-field-stack > .segmented { justify-self:start; }
+/* Keep a model's optional help and custom field below its trigger, without resizing its peers. */
+.settings-model-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:var(--settings-field-gap); min-width:0; width:100%; }
+.settings-model-controls .settings-choice { width:100%; min-width:0; }
+.settings-model-controls [data-slot="select-value"] { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.settings-model-controls .settings-field-stack { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
+.settings-row-control:has(> .settings-model-controls) { width:100%; container-type:inline-size; }
+.settings-row-control > .settings-model-controls:not(:has(.settings-field-stack)) { grid-template-columns:repeat(2,minmax(0,1fr)) auto; }
+.settings-row-control > .settings-model-controls > [data-slot="button"] { grid-column:-2; }
+/* Below two standard Settings choices and their gap, use a single column. */
+@container (width < 368px) {
+  .settings-row-control > .settings-model-controls,
+  .settings-row-control > .settings-model-controls:not(:has(.settings-field-stack)) { grid-template-columns:minmax(0,1fr); }
+}
+.settings-model-forms { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:12px; }
+.settings-model-forms > .field { grid-row:span 2; grid-template-rows:subgrid; align-items:start; }
+.settings-model-forms .settings-model-controls { grid-template-columns:minmax(0,1fr) auto; }
 .settings-page .field { gap:var(--settings-field-gap); }
 .settings-page details > :not(summary) { margin-top:var(--settings-field-gap); }
 .settings-page :is([data-slot="input"], [data-slot="select-trigger"], .model-picker-trigger, .search-field) { height:var(--settings-control-h); min-height:var(--settings-control-h); font-size:var(--text-sm); }

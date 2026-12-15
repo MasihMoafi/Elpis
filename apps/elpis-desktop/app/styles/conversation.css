@@ -517,7 +517,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .thread-link:focus-visible { outline:none; }
 .thread-row:has(.thread-link:focus-visible) { outline:1px solid color-mix(in oklch, var(--primary) 40%, transparent); outline-offset:-1px; }
 .thread-row.selected { background:var(--selected); }
-.thread-bookmark { position:absolute; right:7px; top:50%; transform:translateY(-50%); color:var(--primary); pointer-events:none; }
+.thread-bookmark { position:absolute; inset-inline-end:0; width:var(--sidebar-action-size); display:grid; place-items:center; color:var(--primary); pointer-events:none; }
 .thread-row:has(.thread-bookmark) .thread-actions { opacity:0; }
 .thread-row:has(.thread-bookmark):is(:hover, :focus-within, [data-popup-open], :has(.thread-actions[aria-expanded="true"])) .thread-actions { opacity:1; }
 .thread-row:is(:hover, :focus-within, [data-popup-open], :has(.thread-actions[aria-expanded="true"])) .thread-bookmark { visibility:hidden; }

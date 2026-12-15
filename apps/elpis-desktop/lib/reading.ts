@@ -1,7 +1,4 @@
-// Reading options (Settings → Appearance), as Claude's desktop app has them: the transcript's text size and width, the
-// interface font and a code font. They become CSS variables on the document (components/use-workspace-controller.tsx), read by app/globals.css and
-// the terminal. No value imports, so the node tests load this file as it is.
-
+// AppearanceTokens applies these reading preferences to every renderer window.
 export type ReadingStep = "s" | "m" | "l";
 export type InterfaceFont = "sans" | "serif";
 export type ChatFont = "default" | "sans" | "serif" | "mono" | "system";
@@ -15,8 +12,16 @@ export type Reading = {
   codeSize: ReadingStep;
 };
 
-export const SANS = 'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+const SYSTEM = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+export const SANS = `Inter, ${SYSTEM}`;
+const SERIF = "var(--serif)";
 export const MONO = '"JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace';
+const CHAT_FONTS: Record<Exclude<ChatFont, "default">, string> = {
+  sans: SANS,
+  serif: SERIF,
+  mono: MONO,
+  system: SYSTEM,
+};
 /** Medium is ChatGPT's thread size (14px text, specs/chatgpt-chat-style.md); Narrow keeps the 740px column. */
 const SIZES: Record<ReadingStep, string> = { s: "13px", m: "14px", l: "16px" };
 const WIDTHS: Record<ReadingStep, string> = { s: "740px", m: "900px", l: "1100px" };
@@ -34,6 +39,8 @@ const step = (value: unknown, fallback: ReadingStep): ReadingStep =>
   value === "s" || value === "m" || value === "l" ? value : fallback;
 /** The CSS variables for these choices; a value that is not one of the choices, or a refused font name, is the default. */
 export function readingStyle(choices: { [K in keyof Reading]?: unknown }): Record<string, string> {
+  const ui = choices.interfaceFont === "serif" ? SERIF : SANS;
+  const chat = choices.chatFont;
   const code =
     typeof choices.codeFont === "string" && !codeFontProblem(choices.codeFont) ? choices.codeFont.trim() : "";
   return {
@@ -41,8 +48,8 @@ export function readingStyle(choices: { [K in keyof Reading]?: unknown }): Recor
     "--code-size": { s: "12px", m: "13px", l: "16px" }[step(choices.codeSize, "m")],
     "--transcript-size": SIZES[step(choices.transcriptSize, "m")],
     "--transcript-width": WIDTHS[step(choices.transcriptWidth, "s")],
-    "--ui-font": SANS,
-    "--chat-font": SANS,
+    "--ui-font": ui,
+    "--chat-font": typeof chat === "string" && Object.hasOwn(CHAT_FONTS, chat) ? CHAT_FONTS[chat as keyof typeof CHAT_FONTS] : ui,
     "--mono": code ? `"${code}", ${MONO}` : MONO,
   };
 }

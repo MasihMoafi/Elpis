@@ -16,10 +16,9 @@ test('the defaults are today’s look: 14px transcript, 740px columns, the sans 
   assert.match(MONO, /^"JetBrains Mono".*monospace$/);
 });
 
-test('text size and width each have three steps; the interface stays Inter', () => {
+test('text size and width each have three steps', () => {
   assert.deepEqual(['s', 'm', 'l'].map(transcriptSize => readingStyle({ ...defaults, transcriptSize })['--transcript-size']), ['13px', '14px', '16px']);
   assert.deepEqual(['s', 'm', 'l'].map(transcriptWidth => readingStyle({ ...defaults, transcriptWidth })['--transcript-width']), ['740px', '900px', '1100px']);
-  assert.equal(readingStyle({ ...defaults, interfaceFont: 'serif' })['--ui-font'], SANS);
 });
 
 test('a code font goes first, quoted, before the usual monospace fonts', () => {
@@ -39,9 +38,14 @@ test('unknown stored values fall back to the defaults', () => {
   assert.deepEqual(readingStyle({ transcriptSize: 'xl', transcriptWidth: 7, interfaceFont: 'comic', codeFont: null }), readingStyle(defaults));
 });
 
-test('legacy font choices normalize to Inter without changing the code font', () => {
-  const style = (chatFont: string) => readingStyle({ ...defaults, interfaceFont: 'serif', codeFont: 'Custom Mono', chatFont });
-  for (const choice of ['default', 'sans', 'serif', 'mono', 'system', 'bad']) assert.equal(style(choice)['--chat-font'], SANS);
+test('chat follows the interface unless overridden and keeps the code font independent', () => {
+  const style = (chatFont: unknown) => readingStyle({ interfaceFont: 'serif', codeFont: 'Custom Mono', chatFont });
+  const serif = style('default')['--ui-font'];
+  assert.notEqual(serif, SANS);
+  for (const choice of ['default', 'serif', 'bad', '__proto__', null, ['mono']]) assert.equal(style(choice)['--chat-font'], serif);
+  assert.equal(style('sans')['--chat-font'], SANS);
+  assert.match(style('system')['--chat-font'], /^system-ui/);
+  assert.equal(style('mono')['--chat-font'], MONO);
   assert.equal(style('mono')['--mono'], `"Custom Mono", ${MONO}`);
-  assert.equal(style('sans')['--ui-font'], SANS);
+  assert.equal(style('sans')['--ui-font'], serif);
 });

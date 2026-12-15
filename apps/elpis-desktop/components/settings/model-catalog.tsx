@@ -105,6 +105,7 @@ export function ModelChoice({
   catalogStatus,
   disabled,
   inheritLabel,
+  paired = false,
   onChange,
 }: {
   label: string;
@@ -114,24 +115,26 @@ export function ModelChoice({
   catalogStatus?: string | undefined;
   disabled: boolean;
   inheritLabel?: string | undefined;
+  /** Keep the menu aligned with its peers when only custom entry is available. */
+  paired?: boolean;
   onChange: (value: string | null) => void;
 }) {
   return (
     <div role="group" aria-label={`${label} choices`} className="settings-field-stack text-sm">
-      {models.length ? (
+      {models.length || paired ? (
         <OptionSelect
           aria-label={label}
           className="settings-choice"
           value={value ?? ""}
           onChange={event => onChange(event.target.value || null)}
-          disabled={disabled}
+          disabled={disabled || !models.length}
         >
           {inheritLabel ? (
             <option value="">{inheritLabel}</option>
           ) : (
             !value && (
               <option value="" disabled>
-                Choose a model
+                {models.length ? "Choose a model" : "No model chosen"}
               </option>
             )
           )}
@@ -162,7 +165,7 @@ export function ModelChoice({
             : `No model catalog is available for ${provider}.`}
         </p>
         <Input
-          aria-label={models.length ? `Custom ${label}` : label}
+          aria-label={models.length || paired ? `Custom ${label}` : label}
           value={value ?? ""}
           onChange={event => onChange(event.target.value.trim() || null)}
           placeholder="Model name supplied by this connection"

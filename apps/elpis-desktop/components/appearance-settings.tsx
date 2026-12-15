@@ -24,7 +24,7 @@ import {
   type CustomTheme,
   type ThemeColor,
 } from "@/lib/theme-palettes";
-import { codeFontProblem, type ReadingStep } from "@/lib/reading";
+import { codeFontProblem, type ChatFont, type InterfaceFont, type ReadingStep } from "@/lib/reading";
 import { errorText } from "@/lib/error-text.mts";
 
 export type ThemeChoice = "system" | "light" | "dark";
@@ -43,6 +43,17 @@ const WIDTHS: { value: ReadingStep; label: string }[] = [
   { value: "m", label: "Medium" },
   { value: "l", label: "Wide" },
 ];
+const INTERFACE_FONTS: { value: InterfaceFont; label: string }[] = [
+  { value: "sans", label: "Inter (default)" },
+  { value: "serif", label: "Serif" },
+];
+const CHAT_FONTS: { value: ChatFont; label: string }[] = [
+  { value: "default", label: "Match interface" },
+  { value: "sans", label: "Inter" },
+  { value: "serif", label: "Serif" },
+  { value: "mono", label: "Monospace" },
+  { value: "system", label: "System" },
+];
 const ACCENTS: { value: Accent; label: string }[] = [
   { value: "amber", label: "Amber (default)" },
   { value: "blue", label: "Blue" },
@@ -54,7 +65,7 @@ const ACCENTS: { value: Accent; label: string }[] = [
 ];
 
 /** Theme for this app window (System follows the operating system and changes with it), and reading options:
- * transcript text size and width plus the code font (lib/reading.ts). All saved on this device. */
+ * transcript width, text sizes and fonts (lib/reading.ts). All saved on this device. */
 export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onTheme: (theme: ThemeChoice) => void }) {
   const preferences = usePreferences();
   const [notice, setNotice] = useState("");
@@ -127,6 +138,25 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
             />
           </SettingRow>
         )}
+        <SettingRow title="Interface font" description="Menus, sidebars and panels.">
+          <Choice
+            label="Interface font"
+            value={preferences.interfaceFont}
+            options={INTERFACE_FONTS}
+            onChange={interfaceFont => save({ interfaceFont })}
+          />
+        </SettingRow>
+        <SettingRow
+          title="Chat font"
+          description={<span className="chat-font-preview">Messages and the text you type.</span>}
+        >
+          <Choice
+            label="Chat font"
+            value={preferences.chatFont}
+            options={CHAT_FONTS}
+            onChange={chatFont => save({ chatFont })}
+          />
+        </SettingRow>
         <SettingRow title="Transcript text size" description="Size of the conversation transcript text.">
           <Segmented
             label="Transcript text size"

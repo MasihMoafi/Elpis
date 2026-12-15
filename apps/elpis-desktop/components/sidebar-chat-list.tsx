@@ -166,7 +166,7 @@ export function SidebarChatList({
               <div key={pin.url} className="thread-row">
                 <Button
                   variant="ghost"
-                  className="thread-name w-full justify-start"
+                  className="thread-name min-w-0 flex-1 justify-start"
                   title={`${pin.title}\n${pin.url}\nOpen in this chat’s browser`}
                   onClick={() => {
                     show("chat");

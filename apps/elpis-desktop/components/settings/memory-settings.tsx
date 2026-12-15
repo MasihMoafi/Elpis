@@ -110,7 +110,7 @@ export function PrunerSettings({ value, models }: { value: ElpisSettings; models
             )
           }
         >
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="settings-model-controls">
             <OptionSelect
               aria-label="Pruning provider"
               className="settings-choice"
@@ -125,6 +125,7 @@ export function PrunerSettings({ value, models }: { value: ElpisSettings; models
             </OptionSelect>
             {current.mode === "explicit" && (
               <ModelChoice
+                paired
                 label="Pruning model"
                 value={current.model || null}
                 models={catalogs.forProvider(current.provider || null)}
@@ -321,10 +322,11 @@ export function MemorySettings({
           title="Memory models"
           description="Extraction summarizes each chat into memories; consolidation merges them into the saved set."
         >
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="settings-model-controls">
             {(["extractionModel", "consolidationModel"] as const).map(key => (
               <ModelChoice
                 key={key}
+                paired
                 label={key === "extractionModel" ? "Memory extraction model" : "Memory consolidation model"}
                 value={memory[key]}
                 models={catalogs.mainModels}

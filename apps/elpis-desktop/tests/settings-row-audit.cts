@@ -78,7 +78,8 @@ function measureRows() {
     const control = row.querySelector<HTMLElement>('.settings-row-control'), style = getComputedStyle(row), rect = box(row);
     const controls = [...(control?.querySelectorAll<HTMLElement>('[data-slot="button"], [data-slot="select-trigger"], [data-slot="input"], [data-slot="switch"], [data-slot="segment"]') ?? [])].filter(visible).map(element => ({ slot: element.dataset.slot, size: element.dataset.size, text: text(element), ...type(element), ...box(element), centreOffset: box(element).y + box(element).height / 2 - (rect.y + rect.height / 2) }));
     const disclosure = control?.querySelector('details');
-    const controlBox = control && box(disclosure?.closest('[role="group"]') ?? control);
+    // A disclosure can be one field in a compound control. Measure the complete set of peers.
+    const controlBox = control && box(disclosure?.closest('.settings-model-controls') ?? disclosure?.closest('[role="group"]') ?? control);
     const multilineControl = Boolean(disclosure);
     return { title: title?.textContent, shared: shared(row), actions: row.classList.contains('settings-actions'), stacked: row.classList.contains('stacked'), controlBox, multilineControl, ...rect,
       padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft], titleStyle: title && type(title), titleBox: title && box(title), descriptionStyle: description && type(description), descriptionBox: description && box(description), scopeStyle: scope && type(scope), baselineOffset: scope && title ? baseline(scope) - baseline(title) : null, controls };

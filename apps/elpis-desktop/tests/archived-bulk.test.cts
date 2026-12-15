@@ -66,7 +66,28 @@ test('archived chats: select all across pages, delete all after one confirmation
     assert.deepEqual(restored.sort(), ['old-1', 'old-2']);
 
     // Select all covers the chats not loaded yet; Delete asks once, then deletes them all.
-    await list.getByRole('checkbox', { name: 'Select all', exact: true }).check();
+    const all = list.getByRole('checkbox', { name: 'Select all', exact: true });
+    await all.press('Space');
+    await list.getByRole('button', { name: 'Delete 128', exact: true }).waitFor();
+    await page.keyboard.press('Tab');
+    assert.ok(await list.getByRole('button', { name: 'Unarchive 128', exact: true }).evaluate((el: Element) => el === document.activeElement));
+    for (const width of [1440, 360]) {
+      await page.setViewportSize({ width, height: 1000 });
+      const layout = await list.evaluate((root: HTMLElement) => {
+        const box = (selector: string) => root.querySelector(selector)!.getBoundingClientRect();
+        const bulk = box('.archived-bulk input'), check = box('.archived-row input');
+        const text = box('.archived-row .settings-row-text');
+        const edge = box('.archived-row .settings-row-control').right;
+        const buttons = Array.from(root.querySelectorAll('.archived-bulk button'), button => button.getBoundingClientRect());
+        return {
+          aligned: Math.abs(bulk.left - check.left) < 0.1 && Math.abs(buttons.at(-1)!.right - edge) < 0.1,
+          beside: check.right < text.left && check.top < text.bottom && check.bottom > text.top,
+          fits: buttons.every(button => button.left >= bulk.left && button.right <= root.getBoundingClientRect().right),
+        };
+      });
+      assert.deepEqual(layout, { aligned: true, beside: true, fits: true }, `archive at ${width}px`);
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await list.getByRole('button', { name: 'Delete 128', exact: true }).click();
     await dialog.getByText('Delete 128 chats?').waitFor();
     // Two clicks can arrive in one render before React paints the busy state. They still make one request per chat.

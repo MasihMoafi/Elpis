@@ -214,8 +214,8 @@ export function WorkspaceSidebar({
             <Button data-nav-action="" variant="ghost" aria-label="Schedule" title="Schedule automations"
               aria-current={view === "canvas" && scheduleTab ? "page" : undefined}
               onClick={() => { pages.setWorkflowTab("scheduled"); show("canvas"); }}>
-              <CalendarClock size={16} />
               {sidebarWidth >= 240 && "Schedule"}
+              <CalendarClock size={16} />
             </Button>
           </div>;
         })}

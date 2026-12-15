@@ -1,12 +1,8 @@
-// Reading options in Settings → Appearance, as Claude's desktop app has them: Transcript text size (Small, Medium,
-// Large), Transcript width (Narrow, Medium, Wide), and Code font (code, diffs and the terminal). Saved on
-// this device with the other preferences. The exported UI against tests/parity-fixture.cts, a mock bridge with no
-// engine or model. Captures go to $ELPIS_PARITY_SHOTS when it is set.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { fixture } = require('./parity-fixture.cts');
-const { openSettings, leaveSettings } = require('./controls.cts');
+const { openSettings, leaveSettings, chooseOption, captureReview } = require('./controls.cts');
 
 const PREFERENCES = 'elpis-preferences-v1';
 type Locator = { first(): Locator; evaluate<T>(fn: (element: Element, name: keyof CSSStyleDeclaration) => T, name: keyof CSSStyleDeclaration): Promise<T>; locator(selector: string): Locator; innerText(): Promise<string>; allInnerTexts(): Promise<string[]>; getByRole(role: string, options?: { name: string; exact?: boolean }): Locator; getByText(text: string, options?: { exact?: boolean }): Locator; click(): Promise<void>; waitFor(): Promise<void>; inputValue(): Promise<string>; fill(value: string): Promise<void>; press(key: string): Promise<void>; count(): Promise<number> };
@@ -64,6 +60,50 @@ test('Appearance offers the reading options; Large and Wide change the transcrip
     await leaveSettings(page);
     assert.equal(await style(reply(page), 'fontSize'), '13px');
     assert.equal(await style(page.locator('.chat-content'), 'maxWidth'), '900px');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('chat and interface fonts preview immediately, survive reload and reset independently', async () => {
+  const f = await fixture({ width: 1280, height: 900 }), { page } = f;
+  try {
+    await f.open('chat-a');
+    const font = (locator: Locator) => style(locator, 'fontFamily');
+    const sidebar = page.locator('aside.sidebar .thread-title');
+    const code = page.locator('.chat-content code');
+    const original = await font(reply(page)), originalCode = await font(code);
+    await openSettings(page);
+    await page.getByLabel('Search settings', { exact: true }).fill('font');
+    await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
+    const ui = page.getByRole('combobox', { name: 'Interface font' });
+    const chat = page.getByRole('combobox', { name: 'Chat font' });
+    const preview = page.getByText('Messages and the text you type.', { exact: true });
+    await ui.press('Enter');
+    await page.waitForFunction(() => Boolean(document.activeElement?.closest('[role=listbox]')));
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await eventually(async () => assert.match(await font(preview), /, serif$/));
+    const serif = await font(preview);
+    await chooseOption(chat, 'system');
+    await eventually(async () => assert.match(await font(preview), /^system-ui/));
+    await captureReview(page, 'appearance-fonts');
+    await leaveSettings(page);
+    const checkFonts = async () => {
+      for (const text of [reply(page), prompt(page), f.composer]) assert.match(await font(text), /^system-ui/);
+      assert.equal(await font(sidebar), serif);
+      assert.equal(await font(code), originalCode);
+    };
+    await checkFonts();
+    await page.reload();
+    await f.open('chat-a');
+    await checkFonts();
+    await appearance(page);
+    await chooseOption(chat, 'default');
+    assert.equal(await font(preview), serif);
+    await chooseOption(ui, 'sans');
+    await leaveSettings(page);
+    assert.equal(await font(reply(page)), original);
+    assert.equal(await font(sidebar), original);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

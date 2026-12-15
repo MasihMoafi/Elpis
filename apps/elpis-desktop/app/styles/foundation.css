@@ -161,13 +161,22 @@ button:disabled { cursor:not-allowed; }
 /* The intro must not interrupt a navigation click. A starting split pane still shows its read-only composer. */
 .app-shell[data-starting] > .sidebar { visibility:hidden; }
 .app-shell { display:grid; grid-template-columns:var(--sidebar-width, 256px) minmax(0,1fr); height:100dvh; overflow:hidden; background:var(--background); color:var(--foreground); }
-.sidebar { position:relative; background:var(--sidebar); border-right:1px solid var(--hairline); display:flex; flex-direction:column; min-height:0; padding:10px 8px 8px; gap:6px; }
-.brand { font-size:var(--text-base); font-weight:600; letter-spacing:-.01em; padding:4px 8px 8px; display:flex; align-items:center; gap:8px; }
+/* Align the last icon with the edge of the shortcut hints. The two ghost button sizes
+   scale with the interface while the navigation glyphs keep their fixed size. */
+.sidebar {
+  container-type:inline-size;
+  --sidebar-inset:8px;
+  --sidebar-action-center:calc(var(--sidebar-inset) + var(--icon-size) / 2);
+  --sidebar-action-size:calc(6 * var(--spacing));
+  --sidebar-action-inset:calc(var(--sidebar-action-center) - var(--sidebar-action-size) / 2);
+  position:relative; background:var(--sidebar); border-right:1px solid var(--hairline); display:flex; flex-direction:column; min-height:0; padding:10px var(--sidebar-inset) 8px; gap:6px;
+}
+.brand { font-size:var(--text-base); font-weight:600; letter-spacing:-.01em; padding:4px var(--sidebar-inset) 8px; padding-inline-end:calc(var(--sidebar-action-center) - 3.5 * var(--spacing)); display:flex; align-items:center; gap:8px; }
 /* Never a sideways scrollbar (10 Nov screenshot: at a 200px sidebar the shortcut labels were 4px too wide). */
-.nav-list { display:grid; gap:2px; min-height:0; overflow:hidden auto; }
+.nav-list { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; min-height:0; overflow:hidden auto; }
 .nav-list button { min-width:0; overflow:hidden; }
 /* Navigation rows: the sidebar's and Settings' (which takes the sidebar's place) are one item. */
-.nav-list button, .settings-nav button[role="tab"], .back-link { justify-content:flex-start; width:100%; gap:8px; height:var(--row-h); padding:0 8px; border:0; background:none; color:var(--foreground); font-size:var(--text-sm); font-weight:450; text-align:left; }
+.nav-list button, .settings-nav button[role="tab"], .back-link { justify-content:flex-start; width:100%; gap:8px; height:var(--row-h); padding:0 var(--sidebar-inset, 8px); border:0; background:none; color:var(--foreground); font-size:var(--text-sm); font-weight:450; text-align:left; }
 .nav-list button:hover, .settings-nav button[role="tab"]:hover, .back-link:hover { background:var(--hover); }
 /* These rows fill a scrolling column, which clips an outline drawn outside them: the focus ring is drawn inside (web-dev: one source). */
 .nav-list button:focus-visible, .settings-nav button[role="tab"]:focus-visible, .back-link:focus-visible { outline-offset:-2px; }
@@ -178,7 +187,7 @@ button:disabled { cursor:not-allowed; }
 @keyframes pulse { 50% { opacity:.35; } }
 @keyframes spin { to { transform:rotate(360deg); } }
 /* Search fields: one component (components/ui/search-field.tsx), one look, wherever they are. */
-/* The magnifier and text line up with the navigation rows' icons and labels (same 8px inset, 18px icon, 10px gap). */
+/* The magnifier and text line up with the navigation icons and labels. */
 .search-field { display:flex; align-items:center; gap:8px; height:var(--row-h); padding:0 8px; background:var(--hover); color:var(--muted-foreground); min-width:0; cursor:text; }
 .search-field > svg { flex-shrink:0; width:var(--icon-size); height:var(--icon-size); }
 .search-field input { flex:1; min-width:0; height:100%; padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; font-size:var(--text-sm); color:var(--foreground); }
@@ -186,17 +195,22 @@ button:disabled { cursor:not-allowed; }
 .search-field:focus-within { outline:1.5px solid color-mix(in oklch, var(--primary), transparent 40%); }
 .search-field.bare { height:40px; padding:0 10px 0 8px; border-radius:0; background:none; border-bottom:1px solid var(--border); }
 .search-field.bare:focus-within { outline:none; }
-.sidebar > .search-field { margin:4px 0 2px; }
+.sidebar > .search-field { margin:4px 0 2px; padding-inline:var(--sidebar-inset); }
 /* Keys: a keycap in shortcut lists, a quiet hint beside a field or menu item. */
 .kbd { display:inline-flex; align-items:center; height:22px; padding:0 7px; border:1px solid var(--border); border-bottom-width:2px; background:var(--background); font:500 var(--text-small)/1 var(--ui-font, Inter, system-ui, sans-serif); color:var(--foreground); white-space:nowrap; }
 .kbd-hint, [data-shortcut]::after { flex-shrink:0; margin-left:auto; padding-left:12px; font:500 var(--text-small)/1 var(--mono); color:var(--subtle-foreground); white-space:nowrap; }
 [data-shortcut]::after { content:attr(data-shortcut); }
-.thread-list { overflow-x:hidden; overflow-y:auto; flex:1; min-height:0; margin:0 -4px 0 -8px; padding:0 4px 0 8px; scroll-snap-type:y mandatory; }
+/* Let each scrollbar use the outer gutter. The rows size to the sidebar content box
+   whether Chromium draws a scrollbar, overlays one or hides it. Leave room for the selection glow. */
+.sidebar > :is(.nav-list, .thread-list) { margin-inline-end:calc(-1 * var(--scrollbar-size)); }
+.nav-list > * { max-inline-size:100cqi; }
+.thread-list > * { max-inline-size:calc(100cqi - var(--sidebar-action-inset)); }
+.thread-list { overflow-x:hidden; overflow-y:auto; flex:1; min-height:0; margin-inline-start:calc(-1 * var(--sidebar-inset)); padding-inline-start:var(--sidebar-inset); scroll-snap-type:y mandatory; }
 /* Rows, the "More …" buttons and every section heading (Agent runs too) are snap points, so scrolling to the end can
    always reach the last of them, even when its section is folded. */
 .thread-list :is(.thread-row, .sidebar-group-row, .sidebar-group-empty, .thread-more, .section-label-row, section > :first-child) { scroll-snap-align:start; scroll-snap-stop:always; }
 /* Every row is a whole number of --row-h, so a scroll stop never cuts one and neither list edge moves (useSteadyRowList). */
-.thread-list .section-label-row { height:var(--row-h); padding:0 8px; }
+.thread-list .section-label-row { height:var(--row-h); padding:0; padding-inline-start:var(--sidebar-inset); }
 .thread-list .thread-link { display:flex; align-items:center; gap:8px; }
 .thread-list .thread-link > .thread-title, .thread-list .agent-identity-text > .thread-title { flex:0 1 auto; min-width:0; }
 .thread-list .thread-link > :not(.thread-title, .agent-identity), .thread-list .agent-identity-text > :not(.thread-title) { flex:0 1 auto; min-width:0; max-width:45%; }
@@ -219,7 +233,7 @@ button:disabled { cursor:not-allowed; }
 .account-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:450; }
 .account-plan { flex-shrink:0; color:var(--muted-foreground); }
 .account-plan::before { content:"· "; }
-.sidebar-status { display:flex; align-items:center; justify-content:space-between; padding:0 4px 2px 8px; }
+.sidebar-status { display:flex; align-items:center; justify-content:space-between; padding:0 var(--sidebar-action-inset) 2px var(--sidebar-inset); }
 .sidebar-status .status-line { color:var(--subtle-foreground); font-size:var(--text-small); }
 .header-action { order:3; }
 .workspace { display:flex; flex-direction:column; min-width:0; min-height:0; position:relative; }
@@ -295,7 +309,7 @@ button:disabled { cursor:not-allowed; }
 .chat-scroll { scrollbar-gutter:stable; --chat-top-inset:var(--thread-inset); flex:1; min-height:0;
   overflow-x:hidden; overflow-y:auto; padding:var(--chat-top-inset) 32px 12px; scroll-timeline:--chat-scroll y; }
 /* One chat font role for main/side transcripts, messages in panels and both composers. */
-.chat-content, .side-chat-content, .message, .composer textarea, .side-chat-form textarea { font-family:var(--chat-font, var(--ui-font)); }
+.chat-content, .side-chat-content, .message, .composer textarea, .side-chat-form textarea, .chat-font-preview { font-family:var(--chat-font, var(--ui-font)); }
 /* Settings → Appearance sets the transcript text size and the columns' width (lib/reading.ts); these are the defaults. */
 .chat-content { max-width:var(--transcript-width, 740px); min-width:0; margin:auto; line-height:1.625;
   font-size:var(--transcript-size, 14px); overflow-wrap:anywhere; }
@@ -527,7 +541,7 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .brand-home { flex:0 0 auto; }
 /* The mark is not a row: no tinted box appears behind it (Masih, 23 Oct: "the light orange shadow behind the elpis shouldn't show to the user"). */
 .brand .brand-home:hover, .brand .brand-home:active, .brand .brand-home[aria-expanded="true"] { background:transparent; }
-.thread-row { display:flex; align-items:center; gap:2px; min-width:0; padding-right:2px; min-height:var(--row-h); }
+.thread-row { display:flex; align-items:center; gap:2px; min-width:0; min-height:var(--row-h); }
 .thread-row:hover, .thread-row[data-popup-open] { background:var(--hover); }
 .thread-row.child .thread-link { color:var(--muted-foreground); }
 .thread-row.child.active .thread-link, .thread-row.child:hover .thread-link { color:var(--foreground); }

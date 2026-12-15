@@ -124,6 +124,31 @@ test('middle-click on a sidebar chat opens it in its own tab; an open chat bring
   await eventually(async () => assert.deepEqual(await names(), ['Fix the parser', 'Plan the release']), 'a plain click replaces only the shown tab');
 }));
 
+test('a divider separates idle tabs without covering the active chat glow', () => fixture(async ({ page, link }) => {
+  const browserPage = page as unknown as import('playwright-core').Page;
+  await link('chat-one').click();
+  await link('chat-two').click({ button: 'middle' });
+  await link('chat-three').click({ button: 'middle' });
+  const tabs = browserPage.getByRole('tablist', { name: 'Chat tabs' }).getByRole('tab');
+  await tabs.nth(2).waitFor();
+  // Compare just the gap before the last tab as the pointer enters it.
+  const gap = async () => {
+    const box = await tabs.nth(2).locator('..').boundingBox();
+    assert.ok(box);
+    return browserPage.screenshot({ animations: 'disabled', clip: {
+      x: Math.round(box.x) - 2, y: Math.round(box.y + box.height / 2) - 2, width: 2, height: 4,
+    } });
+  };
+  await tabs.nth(0).click();
+  const idle = await gap();
+  await tabs.nth(2).hover();
+  assert.notDeepEqual(await gap(), idle, 'the divider between idle tabs clears on hover');
+  await tabs.nth(1).click();
+  const active = await gap();
+  await tabs.nth(2).hover();
+  assert.deepEqual(await gap(), active, 'the active edge stays clear with or without hover');
+}));
+
 test('chat tabs toggle, extend and add ranges; close others keeps the group without deleting chats', () => fixture(async ({ page, link, strip, names, posts }) => {
   await link('chat-one').click();
   await link('chat-two').click({ button: 'middle' });

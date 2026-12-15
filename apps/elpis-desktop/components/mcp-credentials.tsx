@@ -226,7 +226,7 @@ export function RagSettings({
             );
           })}
         </dl>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="settings-model-forms">
           <form
             className="field"
             onSubmit={e => {
@@ -235,8 +235,9 @@ export function RagSettings({
             }}
           >
             Change answer model (OpenRouter)
-            <div className="flex gap-2">
+            <div className="settings-model-controls">
               <ModelChoice
+                paired
                 label="RAG answer model"
                 value={answer || stage("generation")?.model || null}
                 models={read.answerModels}
@@ -261,8 +262,9 @@ export function RagSettings({
             }}
           >
             Change reranker
-            <div className="flex gap-2">
+            <div className="settings-model-controls">
               <ModelChoice
+                paired
                 label="RAG reranker"
                 value={reranker || stage("reranking")?.model || null}
                 models={[...LOCAL_RERANKERS, ...read.rerankModels]}

@@ -62,6 +62,44 @@ for (const thread of threads) {
   routes[`/api/threads/${thread.id}/resume`] = () => ({ thread, activeTurnId: null });
 }
 
+test('sidebar actions stay in one column when Schedule gains its label and the list starts scrolling', async () => {
+  const f = await fixture({ height: 1280, showScrollbars: true, routes, storage: { 'elpis-sidebar-width': '200' } });
+  try {
+    const { page } = f;
+    const sidebar = page.locator('aside.sidebar');
+    const row = sidebar.locator('.thread-row').first();
+    const check = async (width: number, scrolling: boolean) => {
+      assert.equal((await sidebar.boundingBox()).width, width);
+      assert.equal(await sidebar.getByRole('button', { name: 'Schedule', exact: true }).innerText(), width === 200 ? '' : 'Schedule');
+      await settledSidebar(page);
+      const positions = await sidebar.evaluate((root: HTMLElement) => {
+        const list = root.querySelector('.thread-list')!;
+        const centre = (selector: string) => {
+          const box = root.querySelector(selector)!.getBoundingClientRect();
+          return box.left + box.width / 2;
+        };
+        return {
+          scrolling: list.scrollHeight > list.clientHeight,
+          collapse: centre('.sidebar-toggle svg'),
+          schedule: centre('[aria-label="Schedule"] svg'),
+          menu: centre('.thread-actions svg'),
+          filter: centre('.group-sort svg'),
+          settings: centre('[aria-label="Settings"] svg'),
+        };
+      });
+      assert.equal(positions.scrolling, scrolling);
+      const { collapse, schedule, menu, filter, settings } = positions;
+      for (const x of [schedule, menu, filter, settings]) assert.ok(Math.abs(x - collapse) <= .5, JSON.stringify(positions));
+    };
+    await row.hover();
+    await check(200, false);
+    await sidebar.getByRole('separator', { name: 'Resize sidebar' }).dblclick();
+    await page.setViewportSize({ width: 1130, height: 660 });
+    await row.locator('.thread-actions').focus();
+    await check(256, true);
+  } finally { await f.close(); }
+});
+
 test('section icons keep headings accessible, fold with the keyboard and survive reload at minimum width', async () => {
   const chats = [
     { ...chat('chat-a', 'drills'), forkedFromId: 'original' },

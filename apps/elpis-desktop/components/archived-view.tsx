@@ -115,7 +115,7 @@ export function ArchivedView({ onUnarchived, onDelete }: Props) {
   }
   // The ChatGPT app's archived list: one card of rows, each with the chat's name and its actions on the right.
   return (
-    <div aria-label="Archived conversations">
+    <div className="archived-chats" aria-label="Archived conversations">
       <SettingsHeader title="Archived chats" />
       <SearchField
         aria-label="Search archived chats"
@@ -149,7 +149,7 @@ export function ArchivedView({ onUnarchived, onDelete }: Props) {
             Select all
           </label>
           {picked.length > 0 && (
-            <>
+            <div className="settings-row-control">
               <Button variant="outline" disabled={!!busy} onClick={() => void unarchivePicked()}>
                 <ArchiveRestore />
                 Unarchive {picked.length}
@@ -158,7 +158,7 @@ export function ArchivedView({ onUnarchived, onDelete }: Props) {
                 <Trash2 />
                 Delete {picked.length}
               </Button>
-            </>
+            </div>
           )}
         </div>
       )}
