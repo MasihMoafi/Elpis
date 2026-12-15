@@ -15,12 +15,15 @@ test('in the sidebar an arrow opens the page it reaches, but never New chat, the
     await nav(page).getByRole('button', { name: 'Customize', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.workspace-header h1')?.textContent === 'Customize');
     await page.keyboard.press('ArrowUp');
-    // Observability sits between Love Spot and Customize since 5 Nov.
     await page.waitForFunction(() => document.querySelector('.workspace-header h1')?.textContent === 'Observability');
     assert.equal(await page.evaluate(() => (document.activeElement?.textContent ?? '').trim()), 'Observability', 'focus is on the page it opened');
     assert.equal(await page.evaluate(() => document.activeElement ? getComputedStyle(document.activeElement).outlineOffset : ''), '-2px', 'the focus ring is drawn inside the row, where the column does not clip it');
-    for (let stroke = 0; stroke < 5; stroke++) await page.keyboard.press('ArrowUp');
-    assert.equal(await page.evaluate(() => (document.activeElement?.textContent ?? '').trim().replace(/Ctrl\+N$/, '')), 'New chat', 'five more arrows, including Mother, reach New chat');
+    const rows = page.locator('aside.sidebar nav[aria-label="Workspace"] :is(.new-chat, [data-nav-page])');
+    const labels = (await rows.allInnerTexts()).map(label => label.trim());
+    const distance = labels.indexOf('Observability');
+    assert.ok(distance > 0 && labels.slice(0, distance).includes('Ledger'), 'Ledger is in the return path');
+    for (let stroke = 0; stroke < distance; stroke++) await page.keyboard.press('ArrowUp');
+    assert.equal(await page.evaluate(() => (document.activeElement?.textContent ?? '').trim().replace(/Ctrl\+N$/, '')), 'New chat', 'arrows reach New chat through every preceding page');
     await page.waitForTimeout(400);
     assert.equal(await title(page).innerText(), 'Observability', 'pages passed in quick strokes do not open, and New chat is not activated');
     assert.deepEqual(f.errors, []);
