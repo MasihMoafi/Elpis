@@ -492,6 +492,7 @@ function createLoveSpotImpl({
         sources[noticeKey(id, noticeText(message))] = sourceThreadId;
         await atomic(sourceFile, JSON.stringify(Object.fromEntries(Object.entries(sources).slice(-1000))));
       });
+      else await fs.mkdir(inbox, { recursive: true });
       await atomic(path.join(inbox, id + ".txt"), message);
     },
     matildaSettings,

@@ -57,7 +57,9 @@ for (const colorScheme of ['light']) test(`what Masih writes or draws on the boa
     assert.ok(copied?.elements?.some(e => e.id === 'love-reply-turn-1'), 'her reply is on the board he is looking at');
     assert.equal(f.turns[0].text, completed, 'only the complete pasted and typed message is sent');
     assert.match(persona(f.turns[0]), /senior product designer/, 'the protocol she works by goes with it');
-    assert.equal(f.chats[0].name, 'Love Spot'); assert.match(f.chats[0].instructions, /You are Matilda/); assert.match(f.chats[0].instructions, /no chat box/, 'she knows the board is where she talks');
+    assert.equal(f.chats[0].name, 'Love Spot'); assert.match(f.chats[0].instructions, /You are Matilda/);
+    assert.match(f.chats[0].instructions, /shared drawing board and in a pinned chat/);
+    assert.doesNotMatch(f.chats[0].instructions, /no chat box/);
     const note = live.find(e => e.id === 'love-reply-turn-1'), face = live.find(e => e.id === 'love-face-turn-1');
     if (!note || !face) throw new Error('Matilda reply or face missing from the board');
     assert.equal(note.text, 'A flower for you.'); assert.equal(face.type, 'image'); assert.ok(scene.files[face.fileId], 'her face is in the drawing');

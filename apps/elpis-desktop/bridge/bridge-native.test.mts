@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { startDesktopServer } from "./server.mts";
-import { required, ROOT, CHILD, CREATED, FORK, fixture } from "./bridge.fixtures.mts";
+import { required, ROOT, CHILD, fixture } from "./bridge.fixtures.mts";
 
 test("live voice delivers SDP privately and ends the native call when its window disconnects", async t => {
   const { client, socket } = fixture();
@@ -181,21 +181,24 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
     runs: [],
     rule: "DTSTART;TZID=UTC:20260101T080000\nRRULE:FREQ=DAILY",
   };
+  // The fake engine reserves its CREATED and FORK identifiers for new engine calls.
+  const ordinaryId = "20000000-0000-0000-0000-000000000001";
+  const scheduledId = "20000000-0000-0000-0000-000000000002";
   const owner = "10000000-0000-0000-0000-000000000001";
   await fs.mkdir(path.join(home, "matilda-review"));
   await fs.writeFile(path.join(home, "matilda-review", "owner.json"), JSON.stringify({ automationId: owner }));
   const tasks = [
     { ...task, id: owner, threadId: ROOT },
-    { ...task, id: "10000000-0000-0000-0000-000000000002", threadId: FORK },
+    { ...task, id: "10000000-0000-0000-0000-000000000002", threadId: scheduledId },
   ];
   await fs.writeFile(automationsFile, JSON.stringify({ version: 1, tasks }));
   const { client, threads } = fixture({ threadListPaging: true });
+  await client.initialize();
   const reviewer = required(threads.get(ROOT));
   reviewer.name = task.title;
   reviewer.preview = "Private review instructions";
-  threads.set(CREATED, { ...reviewer, id: CREATED, preview: "Ordinary chat" });
-  threads.set(FORK, { ...reviewer, id: FORK, preview: "Another schedule" });
-  await client.initialize();
+  threads.set(ordinaryId, { ...reviewer, id: ordinaryId, preview: "Ordinary chat" });
+  threads.set(scheduledId, { ...reviewer, id: scheduledId, preview: "Another schedule" });
   const app = await startDesktopServer({ client, elpisHome: home, automationsFile });
   t.after(async () => {
     await app.close();
@@ -229,16 +232,19 @@ test("chat pages and search skip Matilda’s private reviewer and its agents, ke
     });
     assert.equal(resumed.status, 410);
   }
-  assert.equal((await (await history(CREATED)).json()).thread.id, CREATED);
+  assert.equal((await (await history(ordinaryId)).json()).thread.id, ordinaryId);
   const first = await list("limit=1");
-  assert.deepEqual(first.ids, [CREATED]);
+  assert.deepEqual(first.ids, [ordinaryId]);
   assert.ok(first.next);
-  assert.deepEqual(await list("limit=1&cursor=" + encodeURIComponent(first.next)), { ids: [FORK], next: null });
+  assert.deepEqual(await list("limit=1&cursor=" + encodeURIComponent(first.next)), { ids: [scheduledId], next: null });
   // The next page starts with the reviewer's child, even though its parent was on a different page.
-  assert.deepEqual((await list("includeAgentRuns=true&limit=1&cursor=1")).ids, [CREATED]);
-  assert.deepEqual((await list("includeAgentRuns=true")).ids, [CREATED, FORK]);
+  assert.deepEqual((await list("includeAgentRuns=true&limit=1&cursor=1")).ids, [ordinaryId]);
+  assert.deepEqual((await list("includeAgentRuns=true")).ids, [ordinaryId, scheduledId]);
   assert.deepEqual((await list("ancestorThreadId=" + ROOT)).ids, []);
-  assert.deepEqual((await list("searchTerm=Matilda")).ids, [CREATED, FORK]);
+  assert.equal(threads.get(ordinaryId)?.name, task.title, "the ordinary namesake keeps its title");
+  const matches = await client.listThreads({ searchTerm: "Matilda" });
+  assert.deepEqual(matches.data.map(row => row.id), [ROOT, ordinaryId, scheduledId], "the engine supplies both ordinary matches and the reviewer");
+  assert.deepEqual((await list("searchTerm=Matilda")).ids, [ordinaryId, scheduledId]);
   assert.deepEqual((await list("searchTerm=Private")).ids, []);
   reviewer.archived = true;
   assert.deepEqual((await list("archived=true")).ids, []);
