@@ -29,7 +29,7 @@ const userMessage = (text: string, threadId = CHAT) => ({
 function fixture({
   name = null,
   models = ["gpt-5.6-luna", "gpt-5.5"],
-  answer = '{"title":"“Fix the login bug.”"}',
+  answer = '{"title":"“login.”"}',
   thread = {},
 }: { name?: string | null; models?: string[]; answer?: string; thread?: object } = {}) {
   const bus = new EventEmitter(),
@@ -93,17 +93,17 @@ function fixture({
   return { client: client as unknown as DesktopClient, chat, starts, turns, renames, release };
 }
 
-test("the first message names the chat on gpt-5.6-luna at low effort, as the TUI does", async () => {
+test("the first message gives the chat one topic word using the existing low-effort request", async () => {
   const f = fixture();
   f.release();
   const titles = createThreadTitles(f.client);
   await titles.event(userMessage("## Open tabs: auth.py\n## My request for Codex:\n  Fix the login bug in auth.py"));
-  assert.deepEqual(f.renames, [[CHAT, "Fix the login bug"]], "quotes and the full stop are trimmed");
+  assert.deepEqual(f.renames, [[CHAT, "login"]], "quotes and the full stop are trimmed");
   assert.equal(f.turns[0]!.input[0]!.text, `${TITLE_INSTRUCTIONS}\n\nUser prompt:\nFix the login bug in auth.py`);
   assert.equal(f.turns[0]!.effort, "low");
   assert.deepEqual(f.turns[0]!.outputSchema, {
     type: "object",
-    properties: { title: { type: "string", minLength: 1, maxLength: 36 } },
+    properties: { title: { type: "string", minLength: 1, maxLength: 36, pattern: "^\\S+$" } },
     required: ["title"],
     additionalProperties: false,
   });
@@ -124,16 +124,24 @@ test("the first message names the chat on gpt-5.6-luna at low effort, as the TUI
   assert.equal(f.starts.length, 1, "a named chat is not titled again");
 });
 
-test("the title prompt is capped at 960 bytes without splitting a character, and long titles at 36 characters", async () => {
+test("the title request stays within 960 bytes and accepts a single Persian topic", async () => {
   const prompt = titlePrompt("سلام ".repeat(400));
   assert.ok(Buffer.byteLength(prompt) <= 960 && Buffer.byteLength(prompt) > 940);
   assert.ok(!prompt.includes("�"));
-  const f = fixture({
-    answer: '{"title":"Refactor the entire authentication module for the new single sign-on flow"}',
-  });
+  const f = fixture({ answer: '{"title":"یادگیری"}' });
   f.release();
-  await createThreadTitles(f.client).event(userMessage("Refactor auth"));
-  assert.equal(f.renames[0]![1], "Refactor the entire authentication m");
+  await createThreadTitles(f.client).event(userMessage("یادگیری و تمرین"));
+  assert.deepEqual(f.renames, [[CHAT, "یادگیری"]]);
+});
+
+test("a malformed topic leaves the current label alone without a retry", async () => {
+  for (const title of ["Fix the login bug", "two\nlines", "?", "x".repeat(37)]) {
+    const f = fixture({ answer: JSON.stringify({ title }) });
+    f.release();
+    await createThreadTitles(f.client).event(userMessage("Fix the login bug"));
+    assert.deepEqual(f.renames, []);
+    assert.equal(f.turns.length, 1);
+  }
 });
 
 test("an existing name is kept: a named chat gets no title turn, and a name given meanwhile is not replaced", async () => {
@@ -169,7 +177,7 @@ test("without gpt-5.6-luna in the catalog the chat's own model titles it, at its
   assert.equal(f.starts[0]!.model, "claude/sonnet");
   assert.equal(f.starts[0]!.modelProvider, "claude");
   assert.equal(f.turns[0]!.effort, undefined);
-  assert.deepEqual(f.renames, [[CHAT, "Fix the login bug"]]);
+  assert.deepEqual(f.renames, [[CHAT, "login"]]);
 });
 
 test("nothing else starts a title: replies, other events, agent runs, chats made by another chat, empty messages", async () => {

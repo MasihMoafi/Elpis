@@ -19,12 +19,12 @@ const TITLE_MAX_CHARS = 36,
   TIMEOUT_MS = 30000;
 const PROMPT_REQUEST_BEGIN = "## My request for Codex:";
 export const TITLE_INSTRUCTIONS =
-  `Generate a concise, single-line task title of at most ${TITLE_MAX_CHARS} characters and under five words where possible. ` +
-  "Start with an imperative verb. Capitalize only the first word unless the user's language, proper nouns, acronyms, or code terms require otherwise. " +
-  "Preserve ticket references exactly. Write in the user's language. Do not use quotes, markdown, or trailing punctuation. Do not answer the request.";
+  `Name this chat with one distinctive topic word of at most ${TITLE_MAX_CHARS} characters. ` +
+  "Prefer the project name or a specific noun, such as geometry, invoices or Python. Use the user's language. " +
+  "Preserve proper names and identifiers. Otherwise use lowercase. No spaces, quotes, markdown or trailing punctuation. Do not answer the request.";
 const TITLE_SCHEMA = {
   type: "object",
-  properties: { title: { type: "string", minLength: 1, maxLength: TITLE_MAX_CHARS } },
+  properties: { title: { type: "string", minLength: 1, maxLength: TITLE_MAX_CHARS, pattern: "^\\S+$" } },
   required: ["title"],
   additionalProperties: false,
 };
@@ -46,7 +46,7 @@ export function titlePrompt(userMessage: string) {
   }
   return `${prefix}${kept}`;
 }
-/** The model's {title}, unquoted, on one line, without trailing punctuation, at most 36 characters; else null. */
+/** Providers may ignore the schema. Never turn a sentence into an arbitrary first word. */
 function parseTitle(response: string) {
   if (!response.trimStart().startsWith("{")) return null;
   let answer;
@@ -59,12 +59,11 @@ function parseTitle(response: string) {
   const title = answer.title
     .trim()
     .replace(/^["'`“”‘’]+|["'`“”‘’]+$/g, "")
-    .split(/\s+/)
-    .filter(Boolean)
-    .join(" ")
     .replace(/[.?!]+$/, "")
-    .trimEnd();
-  return title ? Array.from(title).slice(0, TITLE_MAX_CHARS).join("") : null;
+    .trim();
+  return title && !/\s/u.test(title) && /[\p{L}\p{N}]/u.test(title) && Array.from(title).length <= TITLE_MAX_CHARS
+    ? title
+    : null;
 }
 
 /** Follows the engine's events (`event`), and names a chat Masih started when its first message arrives. */
