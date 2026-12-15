@@ -2,7 +2,7 @@
 import type { ProviderApi } from './lib/mock-provider.cts';
 import type { RpcApi } from './lib/rpc.cts';
 
-type Turn = { id: string; status: string; error?: unknown };
+type Turn = { id: string; status: string; error?: { codexErrorInfo?: unknown } | null };
 type Goal = { objective: string; status: string };
 
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
@@ -15,6 +15,7 @@ const { Provider, message, call }: ProviderApi = require('./lib/mock-provider.ct
 
 const provider = new Provider();
 const completed = new Map<string, Turn[]>();
+const capacityFailures = new Set<string>();
 const finish = (id: string) => call(id, 'update_goal', { status: 'complete' });
 
 async function run(binary: string, home: string) {
@@ -38,6 +39,8 @@ goals=true
 sqlite=true
 code_mode=false
 automatic_context_pruning=false
+[tools.update_plan]
+enabled=true
 [memories]
 generate_memories=false
 use_memories=false
@@ -46,6 +49,8 @@ name="Goal fixture"
 base_url=${JSON.stringify(provider.url)}
 wire_api="responses"
 requires_openai_auth=false
+request_max_retries=0
+stream_max_retries=0
 [projects.${JSON.stringify(cwd)}]
 trust_level="trusted"
 `);
@@ -62,8 +67,15 @@ trust_level="trusted"
     for (;;) {
       if (provider.error) throw provider.error;
       assert(!server.closed, `Server disconnected before ${label}`);
-      for (const turns of completed.values()) {
-        for (const turn of turns) assert.equal(turn.status, 'completed', JSON.stringify(turn));
+      for (const [threadId, turns] of completed) {
+        for (const [index, turn] of turns.entries()) {
+          if (index === 0 && capacityFailures.has(threadId)) {
+            assert.equal(turn.status, 'failed', JSON.stringify(turn));
+            assert.equal(turn.error?.codexErrorInfo, 'serverOverloaded', JSON.stringify(turn));
+          } else {
+            assert.equal(turn.status, 'completed', JSON.stringify(turn));
+          }
+        }
       }
       if (ready()) return;
       assert(Date.now() < deadline, `Timed out waiting for ${label} after ${provider.requests.length} requests`);
@@ -76,6 +88,14 @@ trust_level="trusted"
     completed.set(thread.id, turns);
     await server.request('thread/goal/set', { threadId: thread.id, objective, status: 'active' });
     return { threadId: thread.id, turns };
+  }
+  async function rejectCapacity() {
+    await waitFor('request to reject at capacity', () => provider.hanging.size === 1);
+    const [response] = provider.hanging;
+    assert(response);
+    provider.hanging.delete(response);
+    response.writeHead(503, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ error: { code: 'server_is_overloaded' } }));
   }
   async function checkGoal(threadId: string, objective: string, status: string) {
     const { goal } = await server.request('thread/goal/get', { threadId }) as { goal: Goal };
@@ -132,8 +152,56 @@ trust_level="trusted"
     assert.equal(first.turns.length, 2);
     assert.equal(second.turns.length, 2);
     assert.equal(provider.requests.length, 7);
+
+    const planned = 'Verify receipt 643.';
+    const step = 'Inspect the receipt register for entry 643.';
+    provider.actions.push(call('receipt-plan', 'update_plan', {
+      plan: [{ step, status: 'in_progress' }],
+    }), request => {
+      assert(Array.isArray(request.input) && request.input.some(item =>
+        item.type === 'function_call_output' && item.call_id === 'receipt-plan' && item.output === 'Plan updated'));
+      return { hang: true };
+    });
+    const interrupted = await start(planned);
+    capacityFailures.add(interrupted.threadId);
+    await rejectCapacity();
+    await waitFor('failed turn after successful plan update', () => interrupted.turns.length === 1);
+    await checkGoal(interrupted.threadId, planned, 'blocked');
+
+    // Keep the blocked thread open while a separate goal proves that clean failures can recover.
+    const clean = 'Verify manifest 801.';
+    provider.actions.push(request => {
+      assert(JSON.stringify(request.input).includes(clean));
+      return { hang: true };
+    }, finish('manifest-complete'), message('Manifest verified.'));
+    const fresh = await start(clean);
+    capacityFailures.add(fresh.threadId);
+    await rejectCapacity();
+    await waitFor('automatic recovery before any tool work', () => fresh.turns.length >= 2);
+    assert.equal(fresh.turns.length, 2);
+    assert.notEqual(fresh.turns[0]!.id, fresh.turns[1]!.id);
+    await checkGoal(fresh.threadId, clean, 'complete');
+    await checkGoal(interrupted.threadId, planned, 'blocked');
+    assert.equal(interrupted.turns.length, 1);
+    assert.equal(provider.requests.length, 12);
+
+    const failedTurn = interrupted.turns[0]!.id;
+    provider.actions.push(request => {
+      assert(Array.isArray(request.input));
+      assert(request.input.some(item => item.type === 'function_call' && item.call_id === 'receipt-plan'
+        && item.arguments.includes(step)));
+      assert(request.input.some(item => item.type === 'message' && item.content.some((part: { text?: string }) =>
+        part.text?.includes(planned) && part.text.includes(`<turn_id>${failedTurn}</turn_id>`)
+        && part.text.includes('Never repeat an action whose effects remain uncertain'))));
+      return finish('receipt-complete');
+    }, message('Receipt verified.'));
+    await server.request('thread/goal/set', { threadId: interrupted.threadId, status: 'active', origin: 'user' });
+    await waitFor('explicit recovery after plan update', () => interrupted.turns.length >= 2);
+    await checkGoal(interrupted.threadId, planned, 'complete');
+    assert.equal(interrupted.turns.length, 2);
+    assert.equal(provider.requests.length, 14);
     if (provider.error) throw provider.error;
-    console.log('PASS unfinished work continues, completed work stops, and a stale completion cannot close an edited goal');
+    console.log('PASS unfinished work continues, stale completion is rejected, and only clean capacity failures retry automatically');
   } finally {
     server.dispose();
     const force = setTimeout(() => server.child.kill('SIGKILL'), 3000);
