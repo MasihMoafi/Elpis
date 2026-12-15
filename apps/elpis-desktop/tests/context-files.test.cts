@@ -180,7 +180,7 @@ test('Ledger cancels pending files across chats and ignores their late reply', a
   try {
     await f.open('chat-a'); await f.page.getByRole('button', { name: 'Context window: 25% used', exact: true }).click(); await requested;
     await f.page.getByRole('button', { name: 'Loading context window…', exact: true }).waitFor();
-    const cancelled = f.page.waitForEvent('requestfailed', { predicate: request => request.url().endsWith('/api/threads/chat-a/session-context') });
+    const cancelled = f.page.waitForEvent('requestfailed', { predicate: request => new URL(request.url()).pathname === '/api/threads/chat-a/session-context' });
     await f.page.keyboard.press('Escape'); const failure = (await cancelled).failure(); assert.ok(failure); assert.match(failure.errorText, /aborted/i);
     await f.page.getByRole('button', { name: 'Loading context window…', exact: true }).waitFor({ state: 'hidden' }); assert.equal(await popupOf(f.page).isVisible(), false);
     await f.open('chat-b');
@@ -197,7 +197,7 @@ test('Ledger times out a stalled initial read, exposes Retry and ignores the lat
     '/api/threads/chat-a/session-context': async () => { if (++reads === 1) { const old = structuredClone(rows); asked(); await new Promise<void>(resolve => { gate.release = resolve; }); return { files: old }; } return { files: rows }; },
   } });
   try {
-    await f.open('chat-a'); const timedOut = f.page.waitForEvent('requestfailed', { predicate: request => request.url().endsWith('/api/threads/chat-a/session-context'), timeout: 14000 });
+    await f.open('chat-a'); const timedOut = f.page.waitForEvent('requestfailed', { predicate: request => new URL(request.url()).pathname === '/api/threads/chat-a/session-context', timeout: 14000 });
     await f.page.locator('.composer .context-ring').click(); await requested;
     const busy = f.page.getByRole('button', { name: 'Loading context window…', exact: true }); assert.equal(await busy.getAttribute('aria-busy'), 'true'); assert.equal(await busy.innerText(), '…');
     await popupOf(f.page).getByRole('alert').waitFor({ timeout: 14000 }); const failure = (await timedOut).failure(); assert.ok(failure); assert.match(failure.errorText, /aborted/i); assert.match(await popupOf(f.page).innerText(), /Reading context took too long/); assert.match(await popupOf(f.page).innerText(), /Context usage unavailable/);

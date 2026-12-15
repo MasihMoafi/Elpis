@@ -288,7 +288,7 @@ export async function handleThreadRoutes(
       return true;
     }
     if (action === "session-context" && method === "GET") {
-      json(response, 200, await client.sessionContext(id));
+      json(response, 200, await client.sessionContext(id, url.searchParams.get("scope") === "portable" ? "portable" : "full"));
       return true;
     }
     throw new BridgeError("Method is not allowed", 405);

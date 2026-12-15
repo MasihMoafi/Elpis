@@ -354,8 +354,8 @@ export class DesktopClient extends EventEmitter {
   async setGoal(id?: unknown, input?: unknown) {
     return clientContext.impl_setGoal.call(this, this.#state, id, input);
   }
-  async sessionContext(id?: unknown) {
-    return clientContext.impl_sessionContext.call(this, this.#state, id);
+  async sessionContext(id?: unknown, scope: "portable" | "full" = "full") {
+    return clientContext.impl_sessionContext.call(this, this.#state, id, scope);
   }
   async setContextFile(id?: unknown, input?: unknown) {
     return clientContext.impl_setContextFile.call(this, this.#state, id, input);

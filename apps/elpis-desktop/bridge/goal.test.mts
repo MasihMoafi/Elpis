@@ -10,7 +10,7 @@ import { sessionContextFiles } from "./session-context.mts";
 
 const ID = "00000000-0000-0000-0000-0000000000a1";
 const scratch = os.tmpdir();
-function runtime(cwd: string, writable = true) {
+function runtime(cwd: string, writable = true, transcript?: string) {
   let goal: { threadId: string; objective: string; status: string } | null = null;
   const calls: { method: string }[] = [];
   const socket = Object.assign(new EventEmitter(), {
@@ -25,7 +25,7 @@ function runtime(cwd: string, writable = true) {
           result = {};
           break;
         case "thread/read":
-          result = { thread: { id: ID, cwd, status: { type: "idle" }, source: "cli", canAcceptDirectInput: writable } };
+          result = { thread: { id: ID, cwd, path: transcript, status: { type: "idle" }, source: "cli", canAcceptDirectInput: writable } };
           break;
         case "thread/contextFiles/list":
           result = { files: [] };
@@ -132,7 +132,7 @@ test("session context never invents a project checkpoint, even if an old file ex
   );
 });
 
-test("context lists recorded sources and selected skills, never the available catalog or assistant quotations; appended records refresh it", async () => {
+test("context lists recorded sources and selected skills, never the available catalog or assistant quotations; appended records refresh it", async t => {
   const cwd = await fs.mkdtemp(path.join(scratch, "goal-sources-")),
     file = path.join(cwd, "rollout.jsonl");
   const rules = path.join(cwd, "CLAUDE.md"),
@@ -168,6 +168,13 @@ test("context lists recorded sources and selected skills, never the available ca
       reason: "Excluded by the user",
     },
   ];
+  const { client } = runtime(cwd, false, file);
+  t.after(() => client.close());
+  await client.initialize();
+  const popup = await client.sessionContext(ID, "portable");
+  assert.equal(popup.writable, false);
+  assert.deepEqual(popup.files, []);
+  assert.ok((await client.sessionContext(ID)).files.some(row => row.path === recorded));
   const read = () => sessionContextFiles({ cwd, path: file }, engine);
   let result = await read();
   assert.equal(result.files.filter(row => row.path === rules).length, 1);

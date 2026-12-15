@@ -89,12 +89,12 @@ export function ContextFiles({
   threadId,
   onOpenFile,
   onReady,
-  showEmptyGoal = false,
+  surface,
 }: {
   threadId: string;
   onOpenFile: () => void;
   onReady?: () => void;
-  showEmptyGoal?: boolean;
+  surface: "panel" | "popup";
 }) {
   const [sources, setSources] = useState<Sources | null>(null),
     [error, setError] = useState("");
@@ -104,7 +104,7 @@ export function ContextFiles({
     reading = useRef(false);
   const readController = useRef<AbortController | null>(null);
   const base = `/threads/${encodeURIComponent(threadId)}`;
-  const endpoint = `${base}/session-context`;
+  const endpoint = `${base}/session-context${surface === "popup" ? "?scope=portable" : ""}`;
   const refresh = useCallback(async () => {
     if (writing.current || reading.current) return;
     reading.current = true;
@@ -195,7 +195,7 @@ export function ContextFiles({
           </Button>
         </div>
       )}
-      {sources && (showEmptyGoal || sources.goal) && (
+      {sources && (surface === "panel" || sources.goal) && (
         <section aria-label="Goal">
           <h3 className="context-files-heading">GOAL</h3>
           {sources.goal ? (

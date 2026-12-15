@@ -69,7 +69,12 @@ export async function impl_setGoal(this: DesktopClient, clientState: ClientState
   });
 }
 
-export async function impl_sessionContext(this: DesktopClient, clientState: ClientState, id: unknown) {
+export async function impl_sessionContext(
+  this: DesktopClient,
+  clientState: ClientState,
+  id: unknown,
+  scope: "portable" | "full",
+) {
   threadId(id);
   const [{ thread }, sources, { goal }] = await Promise.all([
     internal_rpc(this, clientState, "thread/read", { threadId: id, includeTurns: false }),
@@ -78,7 +83,8 @@ export async function impl_sessionContext(this: DesktopClient, clientState: Clie
   ]);
   if (thread?.id !== id) throw new BridgeError("Elpis returned another thread", 502);
   return {
-    ...(await sessionContextFiles(thread, sources.files)),
+    // Only the file browser needs historical sources. Avoid replaying the transcript on a ring click.
+    ...(scope === "portable" ? { files: sources.files } : await sessionContextFiles(thread, sources.files)),
     ...(sources.note ? { note: sources.note } : {}),
     goal,
     writable: internal_decorate.call(this, clientState, thread).desktopAccess.writable,

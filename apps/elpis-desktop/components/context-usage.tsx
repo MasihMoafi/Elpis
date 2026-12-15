@@ -61,7 +61,7 @@ export function ContextPanel({ threadId }: { threadId?: string }) {
   return (
     <div className="context-panel">
       {threadId ? (
-        <ContextFiles key={threadId} threadId={threadId} showEmptyGoal onOpenFile={() => {}} />
+        <ContextFiles key={threadId} threadId={threadId} surface="panel" onOpenFile={() => {}} />
       ) : (
         <p className="context-ledger-note">Open a chat to see its goal and context.</p>
       )}
@@ -319,6 +319,7 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
           <ContextFiles
             key={threadId}
             threadId={threadId}
+            surface="popup"
             onOpenFile={() => setOpened(false)}
             onReady={markFilesReady}
           />
