@@ -15,6 +15,7 @@ type State = {
   current: string;
   action: string;
   tips: Record<string, string | null>;
+  continuation?: { turnId: string; inherited: string[] };
   invalid?: boolean;
   hidden?: boolean;
 };
@@ -74,6 +75,8 @@ export class RewindHistory {
     if (state && !state.invalid) {
       state.invalid = true;
       await this.save(state);
+      if (state.current === id && state.prefix === id && state.continuation)
+        return { original: state.original, ...state.continuation };
     }
   }
   async hide(id: string, hidden: boolean) {
@@ -101,7 +104,12 @@ export class RewindHistory {
     }
     return [...ids];
   }
-  async restore(thread: Thread, beforeTurnId: string, restoreFiles: (id: string) => Promise<unknown>) {
+  async restore(
+    thread: Thread,
+    beforeTurnId: string,
+    restoreFiles: (id: string) => Promise<unknown>,
+    inherited?: string[],
+  ) {
     const tip = await this.tip(thread.id);
     const fork = await this.rpc("thread/fork", {
       threadId: thread.id,
@@ -128,6 +136,7 @@ export class RewindHistory {
         prefix: forkThread.id,
         current: forkThread.id,
         action: "undo",
+        ...(inherited ? { continuation: { turnId: beforeTurnId, inherited } } : {}),
         tips: { [thread.id]: tip, [forkThread.id]: prefixTip },
       };
       await this.save(state);

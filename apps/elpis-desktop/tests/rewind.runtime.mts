@@ -74,6 +74,14 @@ try {
       await send(`CONTINUED_${mode}`, `CONTINUED_REPLY_${mode}`);
       assert.doesNotMatch(JSON.stringify(provider.requests.at(-1).body.input), new RegExp(`SECOND_${mode}`));
       await page.getByRole('button', { name: 'Undo rewind', exact: true }).waitFor({ state: 'hidden' });
+      await send(`FOLLOWUP_${mode}`, `FOLLOWUP_REPLY_${mode}`);
+      const versionButton = (prompt: string, name: string) =>
+        page.locator('.message.user', { hasText: prompt }).getByRole('button', { name, exact: true });
+      await versionButton(`CONTINUED_${mode}`, 'Previous version').click();
+      await page.getByText(`THIRD_REPLY_${mode}`, { exact: true }).waitFor();
+      await versionButton(`SECOND_${mode}`, 'Next version').click();
+      await page.getByText(`FOLLOWUP_REPLY_${mode}`, { exact: true }).waitFor();
+      assert.equal(await fs.readFile(path.join(cwd, 'code.txt'), 'utf8'), kept);
     }
     assert.equal(git('rev-parse', 'HEAD'), head); assert.equal(git('show', ':code.txt'), index);
     console.log(`PASS native ${mode}: snapshot, transcript, history continuation, HEAD/index`);

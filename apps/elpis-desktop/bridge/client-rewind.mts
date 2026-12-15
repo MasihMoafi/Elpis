@@ -103,7 +103,7 @@ export async function impl_revert(this: DesktopClient, clientState: ClientState,
         throw new BridgeError("The running turn has not stopped. Try editing again.", 409);
     }
     // As ChatGPT does, the chat as it was stays one click away (‹ 1/2 ›): an archived copy keeps it.
-    const moved = await internal_turnIdsFrom.call(this, clientState, id, beforeTurnId);
+    const { moved } = await internal_turnIdsFrom.call(this, clientState, id, beforeTurnId);
     const copy = await internal_keepVersion.call(this, clientState, thread);
     try {
       await internal_rpc(this, clientState, "thread/revert", { threadId: id, beforeTurnId });
@@ -145,7 +145,7 @@ async function internal_turnIdsFrom(this: DesktopClient, clientState: ClientStat
     seen.add(cursor);
   }
   const at = ids.indexOf(fromTurnId);
-  return at < 0 ? [fromTurnId] : ids.slice(at);
+  return at < 0 ? { earlier: [], moved: [fromTurnId] } : { earlier: ids.slice(0, at), moved: ids.slice(at) };
 }
 
 export type ForkableThread = {
@@ -213,8 +213,7 @@ export async function impl_versions(
       await internal_rpc(this, clientState, "thread/archive", { threadId: target }).catch(() => {});
       throw error;
     }
-    await clientState.versions.list(id as string, false);
-    await clientState.versions.list(target, true);
+    await clientState.versions.switched(id as string, target);
     await internal_attach.call(this, clientState, target);
     return { thread: internal_decorate.call(this, clientState, result.thread) };
   });
@@ -222,12 +221,15 @@ export async function impl_versions(
 
 /** Claude's restore scopes. File checkpoints are bridge-owned; native forks keep Undo/Redo lossless. */
 export async function impl_rewind(this: DesktopClient, clientState: ClientState, id?: unknown, raw?: unknown) {
-  const body = object(raw, ["action", "beforeTurnId", "mode", "version"]) as {
+  const body = object(raw, ["action", "beforeTurnId", "mode", "version", "keepVersion"]) as {
     action?: unknown;
     beforeTurnId?: unknown;
     mode?: unknown;
     version?: unknown;
+    keepVersion?: unknown;
   };
+  if (body.keepVersion !== undefined && typeof body.keepVersion !== "boolean")
+    throw new BridgeError("Choose whether to keep the previous version.");
   if (!["preview", "status", "restore", "undo", "redo"].includes(body.action as string))
     throw new BridgeError("Choose a rewind action.");
   return internal_mutate(clientState, id, async () => {
@@ -260,10 +262,22 @@ export async function impl_rewind(this: DesktopClient, clientState: ClientState,
         await files();
         return { rewound: true, mode: body.mode };
       }
+      // Delete also uses restore, but must never resurface a deleted prompt as a version.
+      let inherited: string[] | undefined;
+      if (body.keepVersion) {
+        const versions = await clientState.versions.of(thread.id);
+        inherited = [];
+        if (versions.length) {
+          const { earlier } = await internal_turnIdsFrom.call(this, clientState, id, turn);
+          const retained = new Set(earlier);
+          inherited = versions.map(version => version.turnId).filter(id => retained.has(id));
+        }
+      }
       const result = await clientState.rewindHistory.restore(
         thread as Parameters<typeof clientState.rewindHistory.restore>[0],
         turn,
         files,
+        inherited,
       );
       return {
         ...result,
@@ -295,7 +309,7 @@ export async function internal_startTurn(
   clientState: ClientState,
   thread: { id: string; cwd?: string | undefined; model?: unknown },
   params: Record<string, unknown> & { model?: unknown; additionalContext?: Record<string, unknown> | undefined },
-  source?: "inbox",
+  source?: "inbox" | "send",
 ) {
   // Snapshot before turn/start can execute tools. Non-Git or oversized folders still support conversation rewind.
   const pending = `pending-${randomUUID()}`;
@@ -306,14 +320,18 @@ export async function internal_startTurn(
   } catch {
     /* Preview reports unavailable. */
   }
-  const additionalContext = await delegationContext(this, clientState, thread.id, source);
+  const additionalContext = await delegationContext(this, clientState, thread.id, source === "inbox" ? source : undefined);
   const result = await internal_rpc(this, clientState, "turn/start", {
     ...params, additionalContext: { ...params.additionalContext, ...additionalContext },
   });
   const model = typeof params.model === "string" && params.model.trim() ? params.model : thread.model;
   if (result.turn?.id && typeof model === "string" && model.trim())
     clientState.liveTurnModels.set(`${thread.id}:${result.turn.id}`, model);
-  await clientState.rewindHistory.invalidate(thread.id);
+  const continuation = await clientState.rewindHistory.invalidate(thread.id);
+  if (source === "send" && result.turn?.id && continuation) {
+    const { original, turnId, inherited } = continuation;
+    await clientState.versions.continued(original, turnId, thread.id, result.turn.id, inherited);
+  }
   if (snapshot && result.turn?.id)
     await clientState.rewindSnapshots.alias(thread.id, pending, result.turn.id).catch(() => {});
   return result;

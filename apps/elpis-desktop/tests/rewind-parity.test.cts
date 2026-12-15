@@ -39,7 +39,11 @@ for (const mode of ['both', 'conversation', 'code'] as const) test(`rewind ${mod
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click(); assert.equal(f.posts.filter(p => p.body.action === 'restore').length, 0);
     const again = await openRewind(f); await chooseRestore(again, mode);
     await again.getByRole('button', { name: 'Rewind', exact: true }).click(); await again.waitFor({ state: 'hidden' });
-    assert.deepEqual(f.posts.find(p => p.body.action === 'restore')?.body, { action: 'restore', beforeTurnId: 't3', mode, ...(mode === 'conversation' ? {} : { version: 'checked' }) });
+    assert.deepEqual(f.posts.find(p => p.body.action === 'restore')?.body, {
+      action: 'restore', beforeTurnId: 't3', mode,
+      ...(mode === 'code' ? {} : { keepVersion: true }),
+      ...(mode === 'conversation' ? {} : { version: 'checked' }),
+    });
     if (mode === 'code') { await f.page.getByText('All green.', { exact: true }).waitFor(); assert.equal(await f.composer.inputValue(), ''); }
     else {
       await f.page.getByText('All green.', { exact: true }).waitFor({ state: 'hidden' }); assert.equal(await f.composer.inputValue(), 'Add tests.');

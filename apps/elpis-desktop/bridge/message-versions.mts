@@ -2,8 +2,30 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
-type Version = { threadId: string; turnId: string };
+// Shared earlier turns can appear on several branches. threadId is the last one visited.
+type Version = { threadId: string; turnId: string; branches?: string[] };
 type VersionState = { groups: Version[][]; listed: string[] };
+
+function contains(version: Version, id: string) {
+  return version.threadId === id || version.branches?.includes(id);
+}
+
+function prefer(version: Version, id: string) {
+  if (version.threadId === id) return;
+  version.branches = [version.threadId, ...(version.branches ?? []).filter(other => other !== id)];
+  version.threadId = id;
+}
+
+function appendVersion(state: VersionState, original: Version, threadId: string, turnId: string | null | undefined) {
+  let group = state.groups.find(versions =>
+    versions.some(version => contains(version, original.threadId) && version.turnId === original.turnId),
+  );
+  if (!group) {
+    group = [original];
+    state.groups.push(group);
+  }
+  if (turnId) group.push({ threadId, turnId });
+}
 
 /** ChatGPT's ‹ 1/2 › on an edited message. Editing keeps the chat as it was in an archived copy (a native fork), so every
  * version of a message is a chat: `groups` lists them oldest first as { threadId, turnId }. `listed` holds chats the
@@ -45,17 +67,35 @@ export class MessageVersions {
   record(threadId: string, turnId: string, copyId: string, newTurnId: string | null | undefined, moved: string[]) {
     const movedIds = new Set(moved);
     return this.update(state => {
-      for (const group of state.groups)
-        for (const version of group)
-          if (version.threadId === threadId && movedIds.has(version.turnId)) version.threadId = copyId;
-      let group = state.groups.find(versions =>
-        versions.some(version => version.threadId === copyId && version.turnId === turnId),
-      );
-      if (!group) {
-        group = [{ threadId: copyId, turnId }];
-        state.groups.push(group);
+      for (const version of state.groups.flat()) {
+        if (!contains(version, threadId)) continue;
+        prefer(version, threadId);
+        if (movedIds.has(version.turnId)) version.threadId = copyId;
+        else (version.branches ??= []).push(copyId);
       }
-      if (newTurnId) group.push({ threadId, turnId: newTurnId });
+      appendVersion(state, { threadId: copyId, turnId }, threadId, newTurnId);
+    });
+  }
+  /** A rewind keeps the original chat intact. Its first new prompt starts a sibling version. */
+  continued(original: string, turnId: string, prefix: string, newTurnId: string, inherited: string[]) {
+    return this.update(state => {
+      const retained = new Set(inherited);
+      for (const version of state.groups.flat()) {
+        if (!contains(version, original)) continue;
+        if (version.turnId === turnId) prefer(version, original);
+        else if (retained.has(version.turnId)) prefer(version, prefix);
+      }
+      appendVersion(state, { threadId: original, turnId }, prefix, newTurnId);
+    });
+  }
+  switched(from: string, to: string) {
+    return this.update(state => {
+      for (const version of state.groups.flat()) {
+        if (contains(version, to)) prefer(version, to);
+        else if (contains(version, from)) prefer(version, from);
+      }
+      state.listed = state.listed.filter(id => id !== from && id !== to);
+      state.listed.push(to);
     });
   }
   /** The versions shown under this chat's messages: [{ turnId, index, count, previous, next }]. */
@@ -63,7 +103,7 @@ export class MessageVersions {
     const { groups } = await this.read();
     return groups.flatMap(group =>
       group.flatMap((version, at) =>
-        version.threadId === threadId
+        contains(version, threadId)
           ? [
               {
                 turnId: version.turnId,

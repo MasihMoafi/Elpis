@@ -129,7 +129,7 @@ async function internal_send(this: DesktopClient, clientState: ClientState, id: 
       }
       if (thread.status?.type === "active")
         throw new BridgeError("This conversation is running. Use Steer with its active turn ID.", 409);
-      return internal_startTurn.call(this, clientState, thread, { threadId: id, input, ...overrides });
+      return internal_startTurn.call(this, clientState, thread, { threadId: id, input, ...overrides }, "send");
     },
     true,
   );

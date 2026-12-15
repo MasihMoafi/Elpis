@@ -162,7 +162,13 @@ export function createMessageActions({
     if (!thread) return;
     const prompt = replacementOptions.get(turnId);
     const restored = await switchRewind(
-      { action: "restore", beforeTurnId: turnId, mode, ...(version ? { version } : {}) },
+      {
+        action: "restore",
+        beforeTurnId: turnId,
+        mode,
+        ...(mode !== "code" ? { keepVersion: true } : {}),
+        ...(version ? { version } : {}),
+      },
       mode === "code",
     );
     if (!restored) return;
@@ -202,7 +208,7 @@ export function createMessageActions({
     await loadThread(next);
   }
   async function switchRewind(
-    body: { action: string; beforeTurnId?: string; mode?: RestoreMode; version?: string },
+    body: { action: string; beforeTurnId?: string; mode?: RestoreMode; version?: string; keepVersion?: boolean },
     filesOnly = false,
   ) {
     const thread = selectedRef.current;

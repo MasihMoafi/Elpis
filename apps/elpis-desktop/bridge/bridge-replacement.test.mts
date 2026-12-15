@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { MessageVersions } from "./message-versions.mts";
 import { required, ROOT, CHILD, FORK, fixture } from "./bridge.fixtures.mts";
 
 test("editing while working interrupts before replacing the selected turn", async () => {
@@ -491,4 +492,92 @@ test("Claude MCP import previews safely, rejects stale and duplicate entries, an
     socket.sent.some(row => row.method === "config/mcpServer/reload"),
     false,
   );
+});
+
+test("a conversation rewind followed by two sends keeps both branches reachable without replaying either", async () => {
+  const { client, threads, socket } = fixture();
+  try {
+    await client.initialize();
+    await client.rewind(ROOT, { action: "restore", beforeTurnId: "turn-1", mode: "conversation", keepVersion: true });
+    await client.send(FORK, { text: "Revised prompt" });
+    required(threads.get(FORK)).status = { type: "idle" };
+    await client.send(FORK, { text: "Follow-up" });
+    required(threads.get(FORK)).status = { type: "idle" };
+    assert.equal(await client.rewind(FORK, { action: "status" }), null);
+    assert.deepEqual((await client.versions(FORK, { action: "list" })).versions, [
+      { turnId: "new-turn", index: 2, count: 2, previous: ROOT },
+    ]);
+    await client.versions(FORK, { action: "switch", threadId: ROOT });
+    assert.deepEqual((await client.versions(ROOT, { action: "list" })).versions, [
+      { turnId: "turn-1", index: 1, count: 2, next: FORK },
+    ]);
+    await client.versions(ROOT, { action: "switch", threadId: FORK });
+    assert.equal(threads.get(ROOT)?.archived, true);
+    assert.ok(!threads.get(FORK)?.archived);
+    assert.equal(socket.sent.filter(row => row.method === "turn/start").length, 2);
+    assert.ok(!socket.sent.some(row => row.method === "thread/revert" || row.method === "thread/delete"));
+  } finally {
+    client.close();
+  }
+});
+
+test("a rejected send leaves Undo available and creates no version", async () => {
+  const { client, socket } = fixture();
+  try {
+    await client.initialize();
+    await client.rewind(ROOT, { action: "restore", beforeTurnId: "turn-1", mode: "conversation", keepVersion: true });
+    const send = socket.send;
+    socket.send = raw => {
+      const request = JSON.parse(raw);
+      if (request.method !== "turn/start") return send(raw);
+      queueMicrotask(() => socket.emit("message", JSON.stringify({
+        id: request.id, error: { code: -32000, message: "Turn rejected" },
+      })));
+    };
+    await assert.rejects(client.send(FORK, { text: "Revised prompt" }), /Turn rejected/);
+    assert.deepEqual(await client.rewind(FORK, { action: "status" }), { action: "undo" });
+    for (const id of [ROOT, FORK]) assert.deepEqual((await client.versions(id, { action: "list" })).versions, []);
+  } finally {
+    client.close();
+  }
+});
+
+test("sending after Delete or Undo does not create an alternate version", async t => {
+  for (const deleting of [true, false])
+    await t.test(deleting ? "Delete" : "Undo", async () => {
+      const { client } = fixture();
+      try {
+        await client.initialize();
+        await client.rewind(ROOT, {
+          action: "restore", beforeTurnId: "turn-1", mode: "conversation", ...(deleting ? {} : { keepVersion: true }),
+        });
+        if (!deleting) await client.rewind(FORK, { action: "undo" });
+        await client.send(deleting ? FORK : ROOT, { text: "Another question" });
+        for (const id of [ROOT, FORK]) assert.deepEqual((await client.versions(id, { action: "list" })).versions, []);
+      } finally {
+        client.close();
+      }
+    });
+});
+
+test("returning through an earlier edit reopens the specific continuation just left, even after restart", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "edit-versions-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const file = path.join(home, "versions.json");
+  const history = new MessageVersions(file);
+  await history.record("live", "first", "original", "first-edit", ["first"]);
+  await history.record("live", "second", "old-second", "second-edit", ["second"]);
+  assert.deepEqual(await history.of("old-second"), [
+    { turnId: "first-edit", index: 2, count: 2, previous: "original" },
+    { turnId: "second", index: 1, count: 2, next: "live" },
+  ]);
+  await history.switched("old-second", "original");
+  const reopened = new MessageVersions(file);
+  assert.deepEqual(await reopened.of("original"), [
+    { turnId: "first", index: 1, count: 2, next: "old-second" },
+  ]);
+  await reopened.switched("original", "old-second");
+  await reopened.switched("old-second", "live");
+  await reopened.switched("live", "original");
+  assert.equal((await reopened.of("original"))[0]?.next, "live");
 });
