@@ -10,7 +10,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { checkLedgerStep } from "../project-ledger.mts";
 import { BridgeError } from "../validate.mts";
-import { workflowWorktrees } from "../workflow-worktrees.mts";
+import { WorkflowScopeError, workflowWorktrees } from "../workflow-worktrees.mts";
 import type { StoredTask, WorkflowRecord, Root, WorkflowOptions } from "./types.mts";
 import { ended, settled } from "./status.mts";
 import { projectFolder } from "./validation.mts";
@@ -252,6 +252,8 @@ export function createExecution({
               completed = await attempt();
             } catch (error) {
               task.failureReason = (error as Error).message;
+              // A Ledger boundary violation must remain visible, even when automatic repair is enabled.
+              if (task.ledgerRevision && error instanceof WorkflowScopeError) throw error;
               // A failed check goes back to its step first (below); Mother is asked only once that fix is spent.
               if (fixable(task, error)) throw error;
               // A subscription without quota is his decision (wait, or choose another model); the Mother cannot change it,

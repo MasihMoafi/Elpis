@@ -223,3 +223,22 @@ test("a fresh window reuses completed Ledger evidence until the assignment chang
   assert.equal(result.status, "succeeded", result.error ?? undefined);
   assert.notEqual(result.tasks[0]?.ledgerRevision, done.tasks[0]?.ledgerRevision);
 });
+
+test("an out-of-scope Ledger file stays available without an automatic retry", async t => {
+  const change = { file: "stray.txt", text: "preserve this work" };
+  const f = ledgerFixture(t, { env: { workflowFake: {
+    writer: { FAKE_ACP_WRITE: JSON.stringify(change) },
+  } } });
+  await f.client.initialize();
+  writeLedger(f.dir, prerequisite, entry);
+  const run = await f.finished((await f.run([ledgerWriter, ledgerCheck])).graphId);
+  const writer = run.tasks[0]!;
+  assert.equal(run.status, "failed");
+  assert.match(writer.failureReason ?? "", /outside its write scopes: stray.txt/);
+  assert.ok(writer.cwd);
+  assert.equal(fs.readFileSync(path.join(writer.cwd, change.file), "utf8"), change.text);
+  assert.equal(fs.existsSync(path.join(f.dir, change.file)), false);
+  assert.equal(f.log("writer").filter(row => row.method === "session/prompt").length, 1);
+  assert.equal(f.log("Mother agent").length, 0);
+  assert.equal(f.log("check").length, 0);
+});

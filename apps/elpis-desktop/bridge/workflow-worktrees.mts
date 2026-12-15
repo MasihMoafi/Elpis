@@ -4,6 +4,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { BridgeError } from "./validate.mts";
 
+export class WorkflowScopeError extends BridgeError {}
+
 type Review = { path: string; source: string; base: string; branch: string; commit: string };
 type Task = {
   ledgerRevision?: string;
@@ -291,7 +293,7 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
         changed = await listChanged();
       }
       if (changed.some(name => !inScope(name, scopes)))
-        throw new BridgeError(
+        throw new WorkflowScopeError(
           `“${task.title}” changed files outside its write scopes: ${changed.filter(name => !inScope(name, scopes)).join(", ")}. Kept at ${made.root}`,
           409,
         );
