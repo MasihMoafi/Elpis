@@ -46,6 +46,7 @@ const preferenceTypes: Record<string, string | readonly string[]> = {
   quickEntryShortcut: "string",
   confirmDeleteChats: "boolean",
   inputNotifications: "boolean",
+  zenMode: "boolean",
   notificationSound: "boolean",
   codeFont: "string",
   customThemes: "string",
@@ -59,7 +60,7 @@ const preferenceTypes: Record<string, string | readonly string[]> = {
   settingsPageOrder: "string",
   settingsPageGroups: "string",
   shortcutBindings: "string",
-};
+} satisfies Record<keyof import("../lib/preferences.ts").Preferences, string | readonly string[]>;
 function preferencePatch(value: unknown) {
   return (
     value &&
