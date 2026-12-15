@@ -5,7 +5,7 @@
 #    and v0.5.1 and v0.5.2 did not start there (12 Nov).
 # 2. One HTTPS request from the engine to api.openai.com with a made-up key must end in an HTTP answer (401),
 #    on this machine and in an archlinux:latest container: the built-in OpenSSL must find the system's
-#    certificates. A control with no certificates must fail, so the check can fail.
+#    certificates. Each transport must also reject a self-signed loopback certificate.
 #   check-engine-openssl.sh --tls ENGINE   only part 2, on this machine (the container runs this)
 #   ELPIS_TLS_ARCH=0                       skip the Arch container (no Docker)
 set -euo pipefail
@@ -15,30 +15,72 @@ answer='(^|[[:space:]:])401([[:space:]]|$)|Unauthorized|invalid_api_key|Incorrec
 # sends its request over HTTPS only, through the built-in OpenSSL (native-tls), which is what this check is for.
 https_only=(-c model_provider=tlscheck
   -c 'model_providers.tlscheck={name="TLS check",base_url="https://api.openai.com/v1",env_key="CODEX_API_KEY",wire_api="responses"}')
-transport=()
-tls_request() { # tls_request ENGINE [VAR=value...]: the engine's output for one model request
-  local engine=$1 home; shift; home=$(mktemp -d)
-  env -i PATH=/usr/bin:/bin HOME="$home" ELPIS_HOME="$home/.elpis-next" CODEX_API_KEY=sk-elpis-tls-check-not-a-key "$@" \
-    timeout 60 "$engine" exec --skip-git-repo-check -C "$home" ${transport[@]+"${transport[@]}"} 'Reply with OK.' </dev/null 2>&1 || true
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+tls_request() { # tls_request ENGINE: the engine's output for one model request
+  local engine=$1 home; home=$(mktemp -d "$scratch/home.XXXXXX")
+  env -i PATH=/usr/bin:/bin HOME="$home" ELPIS_HOME="$home/.elpis-next" CODEX_API_KEY=sk-elpis-tls-check-not-a-key \
+    timeout -k 2 60 "$engine" exec --skip-git-repo-check -C "$home" ${transport[@]+"${transport[@]}"} 'Reply with OK.' </dev/null 2>&1 || true
 }
 tls_check() { # tls_check ENGINE LABEL: both transports
-  transport=(); tls_check_one "$1" "$2 (WebSocket, then HTTPS)"
-  transport=("${https_only[@]}"); tls_check_one "$1" "$2 (HTTPS only, built-in OpenSSL)"
+  local ws http failed=0
+  tls_check_one "$1" "$2 (WebSocket, then HTTPS)" & ws=$!
+  tls_check_one "$1" "$2 (HTTPS only, built-in OpenSSL)" "${https_only[@]}" & http=$!
+  wait "$ws" || failed=1
+  wait "$http" || failed=1
+  return "$failed"
 }
-tls_check_one() { # tls_check_one ENGINE LABEL
-  local out control
+tls_check_one() { # tls_check_one ENGINE LABEL [provider arguments...]
+  local out home
+  local -a transport=("${@:3}")
   out=$(tls_request "$1")
   echo "$2: $(grep -Eo "$answer|[^ ]*(certificate|handshake)[^.]*" <<<"$out" | head -n 2 | tr '\n' ' ')"
   grep -Eq "$answer" <<<"$out" || { echo "FAIL: no HTTP answer on $2" >&2; tail -n 20 <<<"$out" >&2; return 1; }
-  # openssl-probe ignores a path that does not exist and finds the system's certificates anyway, so the
-  # control names an empty file and an empty folder that do exist.
-  local none; none=$(mktemp -d); : > "$none/none.pem"; mkdir "$none/certs"
-  control=$(tls_request "$1" SSL_CERT_FILE="$none/none.pem" SSL_CERT_DIR="$none/certs")
-  if grep -Eq "$answer" <<<"$control"; then
-    echo "FAIL: on $2 the request was answered with no certificates, so this check proves nothing" >&2
-    tail -n 20 <<<"$control" >&2; return 1
-  fi
-  echo "$2 control with no certificates: $(grep -Ei 'certificate|handshake|verify' <<<"$control" | head -n 1 | cut -c1-240)"
+  # An empty CA file can trigger a fallback to system roots. Instead, require the
+  # peer to receive the actual unknown-CA alert, then stop before the engine retries.
+  home=$(mktemp -d "$scratch/control.XXXXXX")
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+    -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 -addext basicConstraints=CA:FALSE \
+    -keyout "$home/key" -out "$home/cert"
+  env -i PATH=/usr/bin:/bin HOME="$home" ELPIS_HOME="$home/.elpis-next" CODEX_API_KEY=sk-elpis-tls-check-not-a-key \
+    timeout -k 2 30 python3 - "$1" "$2" "${transport[@]}" <<'PY'
+import os, socket, ssl, subprocess, sys
+
+engine, label, *provider = sys.argv[1:]
+home = os.environ["HOME"]
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(home + "/cert", home + "/key")
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    listener.settimeout(0.2)
+    url = f"https://127.0.0.1:{listener.getsockname()[1]}/v1"
+    if provider:
+        provider = [arg.replace("https://api.openai.com/v1", url) for arg in provider]
+    else:
+        provider = ["-c", "openai_base_url=" + url]
+    cmd = [engine, "exec", "--skip-git-repo-check", "-C", home, *provider, "Reply with OK."]
+    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as child:
+        try:
+            while True:
+                try:
+                    peer, _ = listener.accept()
+                    break
+                except socket.timeout:
+                    if child.poll() is not None:
+                        sys.exit(f"FAIL: {label} exited before the TLS handshake")
+            with peer:
+                peer.settimeout(5)
+                try:
+                    with context.wrap_socket(peer, server_side=True):
+                        sys.exit(f"FAIL: {label} trusted a self-signed certificate")
+                except ssl.SSLError as error:
+                    if error.reason != "TLSV1_ALERT_UNKNOWN_CA":
+                        raise
+                    print(f"{label} rejected the untrusted certificate: {error.reason}")
+        finally:
+            child.kill()
+PY
 }
 
 if [[ ${1:-} == --tls ]]; then tls_check "$2" "$3"; exit; fi
@@ -58,7 +100,7 @@ tls_check "$engine" "$(. /etc/os-release && echo "$PRETTY_NAME")"
 if [[ ${ELPIS_TLS_ARCH:-1} != 0 ]]; then
   script=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
   docker run --rm -v "$dir:/e:ro" -v "$script:/check.sh:ro" archlinux:latest \
-    bash -c "pacman -Syu --noconfirm --needed openssl >/dev/null && pacman -Q openssl && ! ls /usr/lib/libssl.so.3 2>/dev/null \
+    bash -c "pacman -Syu --noconfirm --needed openssl python >/dev/null && pacman -Q openssl && ! ls /usr/lib/libssl.so.3 2>/dev/null \
       && /e/$(basename "$engine") --version && bash /check.sh --tls /e/$(basename "$engine") 'Arch'"
 fi
 echo "OK: no shipped binary needs a system OpenSSL, and TLS answers"
