@@ -8,7 +8,7 @@ on:
         required: true
         default: full
         type: choice
-        options: [check, follow-check, goals, continuity, compaction, ui, full, build]
+        options: [check, follow-check, goals, continuity, routing, compaction, ui, full, build]
       ui_filter:
         description: 'Optional Rust test-name filter for UI-only diagnostics; full verification always runs every test'
         required: false
@@ -85,7 +85,7 @@ jobs:
           key: ${{ steps.schema_cache.outputs.cache-primary-key }}
 
   check:
-    if: github.event_name == 'workflow_dispatch' && (inputs.verification == 'check' || inputs.verification == 'follow-check' || inputs.verification == 'compaction' || inputs.verification == 'goals' || inputs.verification == 'continuity')
+    if: github.event_name == 'workflow_dispatch' && (inputs.verification == 'check' || inputs.verification == 'follow-check' || inputs.verification == 'compaction' || inputs.verification == 'goals' || inputs.verification == 'continuity' || inputs.verification == 'routing')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -134,6 +134,13 @@ jobs:
             codex-rs/target
           key: elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
           restore-keys: elpis-parity-check-${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-
+      - name: Verify workspace selection and recovery with a mock backend
+        if: inputs.verification == 'routing'
+        working-directory: codex-rs
+        env:
+          CARGO_BUILD_JOBS: '4'
+          CARGO_INCREMENTAL: '0'
+        run: cargo test --profile dev-small --locked -p codex-app-server --test all -- workspace_routing:: websocket_read_only_follow_delivers_child_events_across_connections_and_reconnect
       - name: Check session startup, queued input and compacted history
         if: inputs.verification == 'continuity'
         working-directory: codex-rs
