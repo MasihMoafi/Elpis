@@ -104,7 +104,8 @@ test('sidebar: projects, toggle, D to delete, arrows, Ctrl/Shift selection, hove
 
     // 3. Row hover shows only the "…" menu, which holds Pin, Bookmark and Archive (R83, 27 Oct: no duplicate inline actions); showing agents is a worded menu item, offered only to a chat that has agents.
     await row('alpha').hover();
-    assert.deepEqual(await row('alpha').getByRole('button').evaluateAll((buttons: HTMLElement[]) => buttons.map(button => button.getAttribute('aria-label') || (button.textContent ?? '').trim())), ['Alpha', 'Actions for Alpha']);
+    assert.deepEqual(await row('alpha').getByRole('button').evaluateAll((buttons: HTMLElement[]) => buttons.map(button => button.getAttribute('aria-label') || (button.textContent ?? '').trim())),
+      ['Read. Mark as unread', 'Alpha', 'Actions for Alpha'], 'the permanent read toggle is separate from the hover menu');
     await row('alpha').getByRole('button', { name: 'Actions for Alpha', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Rename', exact: true }).waitFor();
     for (const item of ['Pin', 'Bookmark', 'Archive']) assert.equal(await page.getByRole('menuitem', { name: item, exact: true }).count(), 1, `${item} is in the row's menu`);
