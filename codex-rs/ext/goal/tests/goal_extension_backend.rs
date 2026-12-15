@@ -872,6 +872,106 @@ async fn turn_error_blocks_goal() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn capacity_rejection_allows_only_one_clean_continuation_across_resume() -> anyhow::Result<()> {
+    let runtime = test_runtime().await?;
+    let thread_id = test_thread_id()?;
+    seed_thread_metadata(runtime.as_ref(), thread_id).await?;
+    let goals = runtime.thread_goals();
+    goals
+        .replace_thread_goal(
+            thread_id,
+            "check pending work",
+            codex_state::ThreadGoalStatus::Active,
+            Some(100),
+        )
+        .await?;
+    for (turn_id, expected) in [
+        ("first", codex_state::ThreadGoalStatus::Active),
+        ("second", codex_state::ThreadGoalStatus::Blocked),
+    ] {
+        let harness = GoalExtensionHarness::new(runtime.clone(), thread_id).await?;
+        harness.resume_thread().await;
+        harness.start_turn(turn_id, &TokenUsage::default()).await;
+        harness
+            .notify_turn_error(turn_id, CodexErr::ServerOverloaded)
+            .await;
+        harness.stop_turn(turn_id).await;
+        let (goal, interrupted) = goals
+            .get_thread_goal_with_recovery(thread_id)
+            .await?
+            .expect("saved goal");
+        assert_eq!(goal.status, expected);
+        assert_eq!(interrupted.as_deref(), Some(turn_id));
+        assert_eq!(goal.tokens_used, 0);
+        harness.stop_thread().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn capacity_rejection_after_possible_work_or_pause_cannot_retry() -> anyhow::Result<()> {
+    let runtime = test_runtime().await?;
+    let thread_id = test_thread_id()?;
+    seed_thread_metadata(runtime.as_ref(), thread_id).await?;
+    let goals = runtime.thread_goals();
+    let harness = GoalExtensionHarness::new(runtime.clone(), thread_id).await?;
+    for turn_id in ["tool", "late", "usage", "paused", "disconnect"] {
+        goals
+            .replace_thread_goal(
+                thread_id,
+                "submit work",
+                codex_state::ThreadGoalStatus::Active,
+                Some(100),
+            )
+            .await?;
+        harness.start_turn(turn_id, &TokenUsage::default()).await;
+        match turn_id {
+            "tool" => {
+                harness
+                    .notify_tool_finish_with_outcome(
+                        turn_id,
+                        "submit",
+                        "remote_submit",
+                        ToolCallOutcome::Aborted,
+                    )
+                    .await;
+            }
+            "usage" => {
+                harness
+                    .record_token_usage(turn_id, &input_token_usage(12))
+                    .await;
+            }
+            "paused" => {
+                goals.pause_active_thread_goal(thread_id).await?;
+            }
+            _ => {}
+        }
+        let error = if turn_id == "disconnect" {
+            CodexErr::Stream("disconnected".into())
+        } else {
+            CodexErr::ServerOverloaded
+        };
+        harness.notify_turn_error(turn_id, error).await;
+        if turn_id == "late" {
+            harness.notify_tool_finish(turn_id, "late", "submit").await;
+        }
+        harness.stop_turn(turn_id).await;
+        let (goal, interrupted) = goals
+            .get_thread_goal_with_recovery(thread_id)
+            .await?
+            .expect("saved goal");
+        if turn_id == "paused" {
+            assert_eq!(goal.status, codex_state::ThreadGoalStatus::Paused);
+            assert_eq!(interrupted, None);
+        } else {
+            assert_eq!(goal.status, codex_state::ThreadGoalStatus::Blocked);
+            assert_eq!(interrupted.as_deref(), Some(turn_id));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn stream_disconnect_preserves_progress_for_explicit_resume() -> anyhow::Result<()> {
     let runtime = test_runtime().await?;
     let thread_id = test_thread_id()?;

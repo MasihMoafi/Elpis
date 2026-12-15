@@ -437,6 +437,36 @@ WHERE thread_id = ?
         self.get_thread_goal(thread_id).await
     }
 
+    /// Reserve one automatic recovery per goal, including across runtime restarts.
+    /// Never replace an earlier interruption that may still need reconciliation.
+    pub async fn reserve_thread_goal_recovery(
+        &self,
+        thread_id: ThreadId,
+        expected_goal_id: &str,
+        expected_objective: &str,
+        turn_id: &str,
+    ) -> anyhow::Result<bool> {
+        let result = sqlx::query(
+            r#"
+UPDATE thread_goals
+SET interrupted_turn_id = ?, updated_at_ms = ?
+WHERE thread_id = ?
+  AND goal_id = ?
+  AND objective = ?
+  AND status = 'active'
+  AND interrupted_turn_id IS NULL
+            "#,
+        )
+        .bind(turn_id)
+        .bind(datetime_to_epoch_millis(Utc::now()))
+        .bind(thread_id.to_string())
+        .bind(expected_goal_id)
+        .bind(expected_objective)
+        .execute(self.pool.as_ref())
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
     /// A delayed turn must never stop a revised or replaced goal or override a user pause.
     pub async fn stop_thread_goal_for_turn(
         &self,

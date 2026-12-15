@@ -8,6 +8,7 @@ use codex_core::ThreadManager;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
 use codex_core::TurnStartOptions;
+use codex_extension_api::ThreadIdleCause;
 use codex_protocol::ThreadId;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::ThreadGoal;
@@ -39,6 +40,7 @@ pub(crate) struct GoalRuntimeConfig {
 
 pub(crate) enum ActiveGoalStopReason {
     TurnError,
+    CapacityRejected,
     UsageLimit,
     ExecutionUnavailable { expected_goal_id: String },
     EmptyResponse,
@@ -166,7 +168,7 @@ impl GoalRuntimeHandle {
             return Ok(());
         }
         // Invalidate the old turn before the persisted objective/status changes.
-        self.inner.accounting_state.reset_empty_responses();
+        self.inner.accounting_state.invalidate_continuation();
 
         if let Some(turn_id) = self.inner.accounting_state.current_turn_id() {
             self.account_active_goal_progress(
@@ -197,7 +199,7 @@ impl GoalRuntimeHandle {
             return Ok(());
         }
 
-        self.inner.accounting_state.reset_empty_responses();
+        self.inner.accounting_state.invalidate_continuation();
         let replaced_existing_goal = previous_goal
             .as_ref()
             .is_some_and(|previous_goal| previous_goal.goal_id != goal.goal_id);
@@ -233,7 +235,7 @@ impl GoalRuntimeHandle {
                     let item = objective_updated_steering_item(&protocol_goal_from_state(goal));
                     self.inject_active_turn_steering(item).await;
                 }
-                self.continue_if_idle().await?;
+                self.continue_if_idle(ThreadIdleCause::Completed).await?;
             }
             codex_state::ThreadGoalStatus::BudgetLimited => {
                 if self.inner.accounting_state.current_turn_id().is_none() {
@@ -288,13 +290,21 @@ impl GoalRuntimeHandle {
         else {
             return Ok(());
         };
+        let recover_capacity = matches!(&reason, ActiveGoalStopReason::CapacityRejected)
+            && self.tools_available()
+            && self
+                .inner
+                .accounting_state
+                .can_recover_capacity_rejection(turn_id);
         let interrupted_turn_id = matches!(
             &reason,
-            ActiveGoalStopReason::TurnError | ActiveGoalStopReason::UsageLimit
+            ActiveGoalStopReason::TurnError
+                | ActiveGoalStopReason::CapacityRejected
+                | ActiveGoalStopReason::UsageLimit
         )
         .then_some(turn_id);
         let (event_name, status) = match reason {
-            ActiveGoalStopReason::TurnError => {
+            ActiveGoalStopReason::TurnError | ActiveGoalStopReason::CapacityRejected => {
                 ("turn-error", codex_state::ThreadGoalStatus::Blocked)
             }
             ActiveGoalStopReason::UsageLimit => {
@@ -349,6 +359,25 @@ impl GoalRuntimeHandle {
                 && status == codex_state::ThreadGoalStatus::UsageLimited);
         if !can_stop {
             self.inner.accounting_state.clear_active_goal();
+            return Ok(());
+        }
+        if recover_capacity
+            && self
+                .inner
+                .state_dbs
+                .thread_goals()
+                .reserve_thread_goal_recovery(
+                    self.thread_id(),
+                    &turn_goal.goal_id,
+                    &turn_goal.objective,
+                    turn_id,
+                )
+                .await
+                .map_err(|err| err.to_string())?
+        {
+            self.inner
+                .accounting_state
+                .set_pending_recovery(turn_id, turn_goal);
             return Ok(());
         }
         let previous_status = Some(active_goal.status);
@@ -410,7 +439,7 @@ impl GoalRuntimeHandle {
         Ok(())
     }
 
-    pub(crate) async fn continue_if_idle(&self) -> Result<(), String> {
+    pub(crate) async fn continue_if_idle(&self, cause: ThreadIdleCause) -> Result<(), String> {
         if !self.tools_available() {
             self.inner.accounting_state.clear_active_goal();
             return Ok(());
@@ -453,6 +482,18 @@ impl GoalRuntimeHandle {
         if goal.status != codex_state::ThreadGoalStatus::Active {
             self.inner.accounting_state.clear_active_goal();
             return Ok(());
+        }
+        match self.inner.accounting_state.take_pending_recovery() {
+            Some((turn_id, expected)) => {
+                if interrupted_turn_id.as_deref() != Some(turn_id.as_str())
+                    || goal.goal_id != expected.goal_id
+                    || goal.objective != expected.objective
+                {
+                    return Ok(());
+                }
+            }
+            None if cause == ThreadIdleCause::Failed => return Ok(()),
+            None => {}
         }
         let start_options = thread
             .thread_extension_data()
