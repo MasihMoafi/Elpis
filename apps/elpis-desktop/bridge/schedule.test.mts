@@ -852,3 +852,54 @@ test("pausing after a send starts keeps that delivery and does not rearm the pau
     assert.equal(task!.runs.length, 1);
   } finally { release(); await schedule.close(); }
 });
+
+test("run history keeps independent chats by default and the failed delivery's own chat after a restart", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-run-history-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const h = harness(at(2026, 11, 4, 8));
+  const options = { file: path.join(directory, "tasks.json"), now: h.now, timers: h.timers, client: h.client };
+  const schedule = createSchedule(options);
+  const task = await schedule.create({ title: "Report", prompt: "Check", rule: rule("20261101T090000", "FREQ=DAILY") });
+  assert.equal(task.target, "new");
+  await schedule.runNow(task.id);
+  h.client.send = async () => { throw new Error("Send failed"); };
+  await schedule.runNow(task.id);
+  await schedule.update(task.id, { target: "matilda", title: "Reminder" });
+  await schedule.close();
+  const restored = createSchedule(options);
+  t.after(() => restored.close());
+  const [saved] = await restored.list();
+  assert.deepEqual(saved!.runs.map(run => [run.title, run.target, run.threadId, run.error]), [
+    ["Report", "new", "chat-2", "Send failed"],
+    ["Report", "new", "chat-1", null],
+  ]);
+  assert.equal(saved!.nextRunAt, task.nextRunAt);
+});
+
+test("only the scheduled turn in a reused chat can settle its run, without saving reply content", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-run-result-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const h = harness(at(2026, 11, 4, 8));
+  let sent = 0;
+  const event = (threadId: string, id: string, status: string) => ({
+    method: "turn/completed", params: { threadId, turn: { id, status, items: [{ text: "private reply" }] } },
+  });
+  const client = { ...h.client, async send(threadId: string): Promise<{ turn: { id: string } }> {
+    const id = String(++sent);
+    if (sent === 2) await schedule.event(event(threadId, id, "failed"));
+    return { turn: { id } };
+  } };
+  const file = path.join(directory, "tasks.json");
+  const schedule = createSchedule({ file, now: h.now, timers: h.timers, client });
+  const task = await schedule.create({ title: "Report", prompt: "Check", target: "reuse", rule: rule("20261101T090000", "FREQ=DAILY") });
+  await schedule.runNow(task.id);
+  await schedule.runNow(task.id);
+  await schedule.event(event("another-chat", "1", "completed"));
+  await schedule.event(event("chat-1", "manual", "completed"));
+  const history = async () => (await schedule.list())[0]!.runs.map(run => [run.threadId, run.result]);
+  assert.deepEqual(await history(), [["chat-1", "failed"], ["chat-1", undefined]]);
+  await schedule.event(event("chat-1", "1", "completed"));
+  assert.deepEqual(await history(), [["chat-1", "failed"], ["chat-1", "completed"]]);
+  await schedule.close();
+  assert.doesNotMatch(await fs.readFile(file, "utf8"), /private reply/);
+});

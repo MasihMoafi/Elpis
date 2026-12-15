@@ -5,7 +5,7 @@
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
 }
-.ledger-flow h2 { margin: 0; }
+.roadmap-body .ledger-flow h2 { margin: 0; }
 .ledger-flow h3, .ledger-flow p, .ledger-flow [role="status"] { color: var(--muted-foreground); }
 .ledger-flow h3 { font-size: var(--text-xs); }
 .ledger-flow > p { margin-top: 4px; }

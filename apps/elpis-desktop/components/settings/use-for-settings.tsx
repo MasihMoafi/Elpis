@@ -11,9 +11,7 @@ import { editable, saveSettings, useElpisSettings } from "@/lib/settings-store";
 import { speechModelUnavailable } from "@/lib/speech-model.mts";
 
 export type KeyProvider = { id: string; name: string; baseUrl: string | null; auth: { keySet: boolean } };
-type Choice =
-  | { source: null; model: null; voice: null }
-  | { source: string; model: string | null; voice: string | null };
+type Choice = { source: string; model: string | null; voice: string | null };
 type Model = { model: string; displayName?: string | null; voices?: string[]; isDefault?: boolean };
 type Mcp = {
   version: string | null;
@@ -36,10 +34,9 @@ const FEATURES: [Feature, string][] = [
   ["live", "Live voice"],
   ["dictation", "Dictation"],
 ];
-const NO_SPEECH: Choice = { source: null, model: null, voice: null };
+const DEFAULT_SPEECH: Choice = { source: "local", model: null, voice: null };
 
 function readChoice(value: Choice): Choice {
-  if (value?.source === null && value.model === null && value.voice === null) return value;
   if (
     !value ||
     typeof value.source !== "string" ||
@@ -115,8 +112,8 @@ const catalogRoute = (feature: Feature, id: string) =>
   `/models?provider=${encodeURIComponent(id)}${feature === "chat" ? "" : `&outputModality=${feature === "speech" ? "speech" : "transcription"}`}`;
 
 /** The checkboxes under each API key: a ticked feature uses that key. Every choice saves into its existing owner
- * (Configuration's main model, the read aloud preference, WhisperType), so one feature is on at most one key, and
- * unticking clears read aloud or restores the default for chat and dictation. */
+ * (Configuration's main model, the read aloud preference, WhisperType), so one feature is on at most one key, and an
+ * unticked feature returns to its default: ChatGPT for chat, the local voice for read aloud, Automatic for dictation. */
 export function useKeyUses({
   providers,
   refreshKey,
@@ -285,10 +282,9 @@ export function useKeyUses({
         return `Chat is back on ChatGPT (${fallback.displayName || fallback.model}).`;
       }
       if (feature === "speech") {
-        setSpeech(readChoice(await api<Choice>("/read-aloud/settings", NO_SPEECH)));
-        if (drafted(provider, feature)) setDraft(null);
+        setSpeech(readChoice(await api<Choice>("/read-aloud/settings", DEFAULT_SPEECH)));
         window.dispatchEvent(new Event("elpis-read-aloud-settings"));
-        return "No voice selected for Read aloud.";
+        return "Read aloud is back on the local GPU voice.";
       }
       setMcp(
         readMcp(
@@ -351,12 +347,7 @@ export function useKeyUses({
               ...change,
             });
           return (
-            <div
-              key={feature}
-              className="key-use"
-              data-feature={feature}
-              {...(feature === "speech" && openrouter(provider) ? { tabIndex: -1, "data-voice-setup": provider.auth.keySet ? "ready" : "missing-key" } : {})}
-            >
+            <div key={feature} className="key-use" data-feature={feature}>
               <label className="key-use-label">
                 <Checkbox
                   aria-label={`Use ${provider.name} for ${label}`}

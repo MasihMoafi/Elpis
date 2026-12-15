@@ -7,6 +7,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { DEFAULT_SCHEDULE_TARGET, type ScheduledRun as Run, type ScheduleTarget } from "../lib/scheduled-run.mts";
 import { BridgeError, object, projectFolder, text, threadId as chatId } from "./validate.mts";
 import { describeRule, legacyRule, nextRun, parseRule, sameRule } from "./schedule-rules.mts";
 import {
@@ -19,14 +20,17 @@ import {
 
 type Board = { nodes: unknown[] };
 type Workflow = { id: string; name: string; board?: Board | undefined };
-type Run = { at: number; scheduledFor: number | null; threadId: string | null; error: string | null };
+type TurnEvent = {
+  method?: string;
+  params?: { threadId?: unknown; turnId?: unknown; turn?: { id?: unknown; status?: unknown } };
+};
 type Task = {
   id: string;
   title: string;
   prompt: string;
   cwd: string | null;
   rule: string;
-  target: string;
+  target: ScheduleTarget;
   status: string;
   threadId: string | null;
   runs: Run[];
@@ -213,8 +217,31 @@ export function createSchedule({
     arm();
   }
 
+  // A fast turn may finish before send returns its ID. Buffer only outcomes for chats currently sending.
+  const sending = new Map<Run, Map<string, NonNullable<Run["result"]>>>();
+  async function event({ method, params }: TurnEvent) {
+    if (closed || (method !== "turn/completed" && method !== "turn/aborted")) return;
+    const threadId = params?.threadId, id = params?.turn?.id ?? params?.turnId;
+    if (typeof threadId !== "string" || typeof id !== "string") return;
+    const result = method === "turn/aborted" ? "interrupted" : params?.turn?.status;
+    if (result !== "completed" && result !== "failed" && result !== "interrupted") return;
+    for (const [run, early] of sending) {
+      if (run.threadId !== threadId) continue;
+      if (run.turnId === id) run.result = result;
+      else if (!run.turnId) early.set(id, result);
+    }
+    for (const task of tasks) {
+      const run = task.runs?.find(item => item.threadId === threadId && item.turnId === id);
+      if (run && !run.result) {
+        run.result = result;
+        await save();
+        return;
+      }
+    }
+  }
+
   /** Local checks do not start a conversation or wait for a model. */
-  async function deliver(task: Task, revision: number) {
+  async function deliver(task: Task, revision: number, record: Run) {
     const check = () => {
       if (!tasks.includes(task) || (revisions.get(task) ?? 0) !== revision) throw CANCELLED;
     };
@@ -275,7 +302,18 @@ export function createSchedule({
       if (typeof threadId !== "string") throw new Error("Elpis did not start a chat for it");
       if (task.target === "reuse") task.threadId = threadId;
     }
-    await client.send(threadId, { text: task.prompt, automatic: true, ...(route?.effort ? { effort: route.effort } : {}) });
+    record.threadId = threadId;
+    const early = new Map<string, NonNullable<Run["result"]>>();
+    sending.set(record, early);
+    const sent = await client.send(threadId, {
+      text: task.prompt, automatic: true, ...(route?.effort ? { effort: route.effort } : {}),
+    }) as { turn?: { id?: unknown } } | undefined;
+    const turnId = sent?.turn?.id;
+    if (typeof turnId === "string" && turnId) {
+      record.turnId = turnId;
+      const result = early.get(turnId);
+      if (result) record.result = result;
+    }
     return threadId;
   }
 
@@ -283,16 +321,19 @@ export function createSchedule({
   function run(task: Task, scheduledFor: number | null) {
     const revision = revisions.get(task) ?? 0;
     const work = (async () => {
-      const record: Run = { at: now(), scheduledFor, threadId: null, error: null };
+      const record: Run = { at: now(), scheduledFor, title: task.title, target: task.target, threadId: null, error: null };
       try {
-        record.threadId = await deliver(task, revision);
+        record.threadId = await deliver(task, revision, record);
       } catch (error) {
         if (error === STOPPED || error === CANCELLED) return shown(task);
         record.error = error instanceof Error ? error.message : String(error);
         // The kept chat was deleted: the next run starts a new one.
-        if (task.target === "reuse" && /not found|no longer exists|unknown thread/i.test(record.error))
+        if (/not found|no longer exists|unknown thread/i.test(record.error) && record.threadId === task.threadId) {
           task.threadId = null;
+          record.threadId = null;
+        }
       }
+      sending.delete(record);
       task.runs = [record, ...(task.runs ?? [])].slice(0, RUN_LIMIT);
       task.lastRunAt = record.at;
       if (scheduledFor != null && (revisions.get(task) ?? 0) === revision) {
@@ -323,10 +364,10 @@ export function createSchedule({
     if (input.cwd !== undefined) value.cwd = (projectFolder(input.cwd || null) ?? null) as string | null;
     if (!partial || input.rule !== undefined) value.rule = parseRule(input.rule);
     if (!partial || input.target !== undefined) {
-      const target = input.target ?? "reuse";
+      const target = input.target ?? DEFAULT_SCHEDULE_TARGET;
       if (!TARGETS.includes(target as string))
         throw new BridgeError("Choose a chat, Matilda’s pin or the Telegram check.");
-      value.target = target as string;
+      value.target = target as ScheduleTarget;
     }
     // A workflow scheduled from the Workflows board (6 Nov): which one, by its id and name; its request is the prompt.
     if (input.workflow !== undefined) {
@@ -400,6 +441,7 @@ export function createSchedule({
   }
 
   return {
+    event,
     async list() {
       await loaded;
       return [...tasks].sort((a, b) => b.createdAt - a.createdAt).map(shown);

@@ -97,6 +97,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
       <div className="roadmap-status">
         {!!chats.length && <span><strong>{chats.length}</strong> chat checkpoints</span>}
         {!!steps.length && <span><strong>{count("Verified")} / {steps.length}</strong> verified</span>}
+        <strong>Recorded runs</strong>
         <span>{count("In progress")} in progress</span>
         <span>{count("Blocked")} blocked</span>
         <span>{count("Needs evidence")} {count("Needs evidence") === 1 ? "needs" : "need"} evidence</span>

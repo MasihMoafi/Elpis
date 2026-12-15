@@ -1,8 +1,9 @@
 "use strict";
 
-type Chat = { manual: boolean; replies: Record<string, boolean>; dismissed?: string[]; plan?: string };
+type Chat = { blocked?: true; manual: boolean; replies: Record<string, boolean>; dismissed?: string[]; plan?: string };
 type State = { version: 2; chats: Record<string, Chat> };
 type Op =
+  | { kind: "goal"; id: string; blocked: boolean }
   | { kind: "complete"; id: string; turn: string; read: boolean; plan: boolean }
   | { kind: "read"; id: string; manual: boolean; turn?: string }
   | { kind: "unread"; id: string }
@@ -14,6 +15,7 @@ function operationImpl(value: unknown): value is Op {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const v = value as Record<string, unknown>;
   if (!id(v.id)) return false;
+  if (v.kind === "goal") return typeof v.blocked === "boolean";
   if (v.kind === "complete") return id(v.turn) && typeof v.read === "boolean" && typeof v.plan === "boolean";
   if (v.kind === "read") return typeof v.manual === "boolean" && (v.turn === undefined || id(v.turn));
   if (v.kind === "clearPlan") return v.turn === undefined || id(v.turn);
@@ -31,7 +33,7 @@ function parse(raw: string | null): State {
       if (c.replies && typeof c.replies === "object" && !Array.isArray(c.replies))
         for (const [turn, read] of Object.entries(c.replies)) if (id(turn) && typeof read === "boolean") replies[turn] = read;
       const dismissed = Array.isArray(c.dismissed) ? c.dismissed.filter(id) : [];
-      chats[key] = { manual: c.manual === true, replies, ...(dismissed.length ? { dismissed } : {}), ...(id(c.plan) ? { plan: c.plan } : {}) };
+      chats[key] = { ...(c.blocked === true ? { blocked: true } : {}), manual: c.manual === true, replies, ...(dismissed.length ? { dismissed } : {}), ...(id(c.plan) ? { plan: c.plan } : {}) };
     }
   } else {
     if (Array.isArray(value.unread)) for (const key of value.unread) if (id(key)) chats[key] = { manual: true, replies: {} };
@@ -45,8 +47,13 @@ function parse(raw: string | null): State {
 }
 function applyImpl(raw: string | null, op: Op): string {
   if (!operationImpl(op)) throw Error("Unsupported attention operation");
-  const state = parse(raw), chat = state.chats[op.id] ??= { manual: false, replies: Object.create(null) };
-  if (op.kind === "complete") {
+  const state = parse(raw);
+  if (op.kind === "goal" && raw && !!state.chats[op.id]?.blocked === op.blocked) return raw;
+  const chat = state.chats[op.id] ??= { manual: false, replies: Object.create(null) };
+  if (op.kind === "goal") {
+    if (op.blocked) chat.blocked = true;
+    else delete chat.blocked;
+  } else if (op.kind === "complete") {
     chat.replies[op.turn] = chat.replies[op.turn] === true || op.read;
     if (op.plan && !chat.dismissed?.includes(op.turn)) chat.plan = op.turn;
   } else if (op.kind === "read") {
@@ -64,18 +71,20 @@ function applyImpl(raw: string | null, op: Op): string {
   return JSON.stringify({ ...state, unread, plans });
 }
 function project(state: State) {
+  const blocked: string[] = [];
   const unread: string[] = [], plans: Record<string, string> = {}, pending: Record<string, string[]> = {};
   for (const [key, chat] of Object.entries(state.chats)) {
+    if (chat.blocked) blocked.push(key);
     const turns = Object.entries(chat.replies).filter(([, read]) => !read).map(([turn]) => turn);
     if (turns.length) pending[key] = turns;
     if (chat.manual || turns.length) unread.push(key);
     if (chat.plan) plans[key] = chat.plan;
   }
-  return { unread, plans, pending };
+  return { unread, plans, pending, blocked };
 }
 function viewImpl(raw: string | null) { return project(parse(raw)); }
 module.exports = { operation: operationImpl, apply: applyImpl, view: viewImpl };
 export type { Op };
 export declare const operation: (value: unknown) => value is Op;
 export declare const apply: (raw: string | null, op: Op) => string;
-export declare const view: (raw: string | null) => { unread: string[]; plans: Record<string, string>; pending: Record<string, string[]> };
+export declare const view: (raw: string | null) => { blocked: string[]; unread: string[]; plans: Record<string, string>; pending: Record<string, string[]> };

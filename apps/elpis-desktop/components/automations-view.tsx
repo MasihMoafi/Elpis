@@ -38,8 +38,8 @@ import { useElpisSettings } from "@/lib/settings-store";
 import { errorText } from "@/lib/error-text.mts";
 import type { Project } from "@/lib/projects";
 import type { CanvasGraph } from "@/lib/canvas";
+import { DEFAULT_SCHEDULE_TARGET, type ScheduledRun as Run, type ScheduleTarget } from "@/lib/scheduled-run.mts";
 
-type Run = { at: number; scheduledFor: number | null; threadId: string | null; error: string | null };
 /** `rule` is RFC 5545 text, one DTSTART and one RRULE (bridge/schedule-rules.mjs). */
 /** A workflow scheduled from the Workflows board: its id and name, and on creation the board it replays. */
 export type ScheduledWorkflow = { id: string; name: string; board?: CanvasGraph };
@@ -49,7 +49,7 @@ export type Automation = {
   prompt: string;
   cwd: string | null;
   rule: string;
-  target: "reuse" | "new" | "telegram" | "matilda";
+  target: ScheduleTarget;
   status: "active" | "paused" | "ended";
   workflow?: ScheduledWorkflow | null;
   /** The chat it keeps using, once there is one. */
@@ -94,7 +94,7 @@ const blank = (from?: WorkflowPrefill | null): Draft => ({
   title: from?.name ?? "",
   prompt: from?.request ?? "",
   cwd: from?.cwd ?? "",
-  target: "reuse",
+  target: DEFAULT_SCHEDULE_TARGET,
   workflow: from ? { id: from.id, name: from.name, board: from.board } : null,
   model: "",
   choiceId: "",
@@ -123,14 +123,46 @@ function modelOf(task: Automation, models: Model[], threads: Thread[]) {
   const named = [modelLabel(task.model, models), task.effort].filter(Boolean).join(" · ");
   return { badge: named, line: `on ${named}` };
 }
-const when = (ms: number) =>
+const when = (ms: number, seconds = false) =>
   new Date(ms).toLocaleString(undefined, {
     weekday: "short",
     day: "numeric",
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
+    ...(seconds ? { second: "2-digit" } : {}),
   });
+
+function RunHistoryRow({ run, title, onOpenChat }: { run: Run; title: string; onOpenChat: (id: string) => void }) {
+  const { threadId, result, error } = run;
+  const outcome = error ? null
+    : result === "completed" ? "Reply completed · outcome unverified"
+    : result === "failed" ? "Reply failed"
+    : result === "interrupted" ? "Reply interrupted"
+    : threadId ? "Started · outcome unverified"
+    : run.target === "telegram" ? "Checked locally"
+    : run.target === "matilda" ? "Queued for Matilda"
+    : "No chat recorded";
+  return (
+    <li>
+      <div>
+        {run.title && run.title !== title && <strong dir="auto">{run.title}</strong>}
+        <div>
+          {run.scheduledFor === null ? `Manual run · ${when(run.at, true)}`
+            : `Scheduled ${when(run.scheduledFor)} · Attempted ${when(run.at, true)}`}
+        </div>
+        <span className={error || result === "failed" ? "automation-run-error" : "automation-meta"}>
+          {error || outcome}
+        </span>
+      </div>
+      {threadId && (
+        <Button size="xs" variant="ghost" onClick={() => onOpenChat(threadId)}>
+          Open chat
+        </Button>
+      )}
+    </li>
+  );
+}
 
 /** The timing comes first. The actions stay within reach even for a long instruction or custom rule. */
 function AutomationForm({
@@ -549,21 +581,13 @@ export function AutomationsView({
                     <h4 className="automation-runs-title">Runs</h4>
                     {task.runs.length ? (
                       <ul className="automation-runs">
-                        {task.runs.map(run => (
-                          <li key={run.at}>
-                            <span>
-                              {when(run.at)}
-                              {run.scheduledFor === null ? " · run now" : ""}
-                            </span>
-                            {run.error ? (
-                              <span className="automation-run-error">{run.error}</span>
-                            ) : run.threadId ? (
-                                <Button size="xs" variant="ghost" onClick={() => onOpenChat(run.threadId!)}>
-                                  Open chat
-                                </Button>
-                            ) : task.target === "telegram" ? <span>Checked locally</span>
-                              : task.target === "matilda" ? <span>Queued for Matilda</span> : null}
-                          </li>
+                        {task.runs.map((run, index) => (
+                          <RunHistoryRow
+                            key={`${run.threadId}-${run.turnId ?? `${run.at}-${index}`}`}
+                            run={run}
+                            title={task.title}
+                            onOpenChat={onOpenChat}
+                          />
                         ))}
                       </ul>
                     ) : (

@@ -25,9 +25,13 @@ export type WorkflowRun = {
     sessionId?: string;
     threads?: string[];
     status?: string;
+    evidence?: string[];
+    routing?: { attempts?: { status?: string; reason?: string }[] };
   }[];
   mother?: { threads?: string[]; assignedThreadId?: string; sessionId?: string };
 };
+export type WorkflowTask = NonNullable<WorkflowRun["tasks"]>[number];
+export const workflowOwner = (task: WorkflowTask) => task.assignedThreadId || task.threads?.at(-1);
 type Identities = Record<string, WorkflowIdentity>;
 const KEY = "elpis-workflow-identities-v1";
 /** Every chat a run's steps and Mother agent opened, each once, in run order: they fold under the run's chat (SPEC OM1). The

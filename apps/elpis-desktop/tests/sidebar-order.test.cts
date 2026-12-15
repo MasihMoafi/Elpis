@@ -52,6 +52,44 @@ test('new chats share a list refresh and retry when status changes precede stora
   } finally { await f.close(); }
 });
 
+test('short turns show work in place and sustained work rises after the pointer leaves', async () => {
+  const active = chat('chat-d', 10);
+  const chats = [chat('chat-a', 40, { type: 'active' }), chat('idle-a', 30), chat('idle-b', 20), active];
+  const f = await open(chats, {}, {
+    [`/api/threads/${active.id}/resume`]: () => ({ thread: active, activeTurnId: null }),
+  }), { page } = f;
+  try {
+    await page.clock.install();
+    await f.open(active.id);
+    await page.mouse.move(700, 300);
+    await page.clock.fastForward(500);
+    const recents = section(page, 'Recents');
+    const before = chats.map(thread => thread.id);
+    const status = async (type: string) => {
+      active.status = { type };
+      f.emit('message', { method: 'thread/status/changed', params: { threadId: active.id, status: active.status } });
+      await eventually(async () => assert.equal(await row(page, active.id).locator('.thread-dot').getAttribute('data-state'),
+        type === 'active' ? 'working' : 'idle'));
+    };
+    await eventually(async () => assert.deepEqual(await ids(recents), before));
+    await status('active');
+    assert.deepEqual(await ids(recents), before);
+    await page.clock.fastForward(11_000);
+    assert.deepEqual(await ids(recents), before);
+    await status('idle');
+    assert.deepEqual(await ids(recents), before);
+    await status('active');
+    await page.clock.fastForward(6_000);
+    assert.deepEqual(await ids(recents), before, 'a previous turn cannot promote the next one');
+    await row(page, active.id).hover();
+    await page.clock.fastForward(12_000);
+    assert.deepEqual(await ids(recents), before, 'the selected row stays under the pointer');
+    await page.mouse.move(700, 300);
+    await eventually(async () => assert.deepEqual(await ids(recents), ['chat-a', 'chat-d', 'idle-a', 'idle-b']));
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 for (const sortBy of ['recency', 'manual']) test(`working ungrouped chats rise above idle chats while the pointer is over the sidebar (${sortBy})`, async () => {
   const chats = [chat('chat-a', 50, { type: 'active' }), chat('idle-a', 40), chat('idle-b', 30), chat('chat-d', 20), chat('idle-c', 10)];
   const groups = { groups: [], members: {}, groupBy: 'none', sortBy, collapsed: [], order: [...chats.map(item => item.id), ...Array.from({ length: 299 }, (_, index) => `old-${index}`)] };

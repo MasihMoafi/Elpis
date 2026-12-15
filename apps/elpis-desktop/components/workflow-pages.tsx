@@ -70,10 +70,10 @@ export function WorkflowPages({
   } = pages;
   // The board lays itself out when it first shows: mounted hidden behind the Map, it packed every agent into one
   // corner. So it mounts the first time Board opens, and then stays, so its draft survives the other views.
-  const [boardOpened, setBoardOpened] = useState(workflowTab === "board");
+  const [boardOpened, setBoardOpened] = useState(false);
   useEffect(() => {
-    if (workflowTab === "board") setBoardOpened(true);
-  }, [workflowTab]);
+    if (view === "canvas" && workflowTab === "board") setBoardOpened(true);
+  }, [view, workflowTab]);
   // Keep the editable delivery board separate from the user's saved Board and from automatic replays.
   const deliveryDrafts = useRef(new Map<string, CanvasGraph>());
   const [delivery, setDelivery] = useState<{

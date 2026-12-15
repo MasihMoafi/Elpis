@@ -20,14 +20,12 @@ export function ReadAloud({
   enabled,
   available = READ_ALOUD_AUDIO.available,
   unavailableReason,
-  onSetup,
   children,
 }: {
   threadId?: string;
   enabled: boolean;
   available?: boolean;
   unavailableReason?: string | undefined;
-  onSetup?: () => void;
   children: ReactNode;
 }) {
   const [active, setActive] = useState<string | null>(null);
@@ -35,16 +33,6 @@ export function ReadAloud({
   const pausedRef = useRef(false);
   const [error, setError] = useState<Speech["error"]>(null);
   const source = useReadAloudSource();
-  const needsSetup = source.source === null && !!onSetup;
-  useEffect(() => {
-    if (!error?.setup) return;
-    if (source.available) {
-      setError(null);
-      return;
-    }
-    const timer = setTimeout(() => setError(null), 12_000);
-    return () => clearTimeout(timer);
-  }, [error, source.available]);
   const speedKey = "elpis-read-aloud-speed";
   const [chosenSpeed, updateSpeed] = useState<number | null>(() => {
     try {
@@ -276,11 +264,7 @@ export function ReadAloud({
     // A reply's text uses the selected source; only Matilda's live board voice uses the call below.
     if (text !== undefined) {
       if (source.available) return speakFile(id, text, literal);
-      setError({
-        id,
-        message: needsSetup ? "No voice selected for Read aloud." : source.reason || "The selected read aloud source is unavailable. Check Models & accounts.",
-        ...(onSetup ? { setup: () => { setError(null); onSetup(); } } : {}),
-      });
+      setError({ id, message: "The selected read aloud source is unavailable. Check Models & accounts." });
       return;
     }
     if (!available) return;
@@ -535,7 +519,7 @@ export function ReadAloud({
   return (
     <SpeechContext.Provider
       value={
-        !background && (unavailableReason || !(available || source.available || local.current || (onSetup && source.source !== undefined)))
+        !background && (unavailableReason || !(available || source.available || local.current))
           ? null
           : {
               active: background ? null : active,
@@ -543,12 +527,11 @@ export function ReadAloud({
               paused,
               canPause: !!local.current,
               error,
-              needsSetup,
               play: (id, text, literal) => play(id, text, literal),
               stream: id => void play(id),
               live: id => {
                 if (source.available) return openLive(id);
-                setError({ id, message: source.reason || "The selected read aloud source is unavailable. Check Models & accounts." });
+                setError({ id, message: "The selected read aloud source is unavailable. Check Models & accounts." });
                 return null;
               },
               stop,

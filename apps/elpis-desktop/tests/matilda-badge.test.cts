@@ -285,3 +285,46 @@ test('Zen hides routine replies, keeps decisions and conversation, and survives 
   await answer.waitFor();
   assert.deepEqual(f.errors, []);
 });
+
+test('Matilda keeps one local blocker per source and opens the owner without sending anything', async (t: import('node:test').TestContext) => {
+  const f = await loveSpotFixture({
+    configureClient(client: import('./love-spot-test-types.mts').LoveSpotClient) {
+      Object.assign(client, { workflowHistory: async () => ({ data: [{
+        id: 'run', rootThreadId: 'source', status: 'running', chatHosted: true, tasks: [
+          { id: 'a', title: 'Build', status: 'failed', assignedThreadId: 'worker',
+            failureReason: 'private log', routing: { attempts: [{ reason: 'private response' }] }, evidence: ['private screenshot'] },
+          { id: 'b', status: 'blocked', dependsOn: ['a'] },
+          { id: 'c', status: 'blocked', dependsOn: ['a'] },
+        ],
+      }] }) });
+    },
+  });
+  t.after(() => f.close());
+  const { page } = f;
+  f.chats.push({ id: 'source', name: 'Release' }, { id: 'worker', name: 'Build owner' });
+  await page.reload();
+  await page.getByRole('button', { name: 'Pin Matilda', exact: true }).click();
+  await page.getByRole('region', { name: 'Pinned Matilda' }).getByRole('button', { name: 'Chat with Matilda' }).click();
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+  const inbox = mini.getByRole('region', { name: 'Zen inbox' });
+  await mini.getByRole('switch', { name: 'Zen mode' }).click();
+  const owner = inbox.getByRole('button', { name: /Build owner/ });
+  await owner.waitFor();
+  assert.match(await owner.innerText(), /1 attempt · 1 evidence item/);
+  const goal = (status: string) => f.emitter.emit('event', { type: 'message', data: {
+    method: 'thread/goal/updated', params: { threadId: 'source', goal: { status, objective: 'private objective' } },
+  } });
+  goal('blocked');
+  goal('blocked');
+  await inbox.getByText('Goal blocked', { exact: true }).waitFor();
+  assert.equal(await inbox.getByRole('button').count(), 2);
+  assert.doesNotMatch(await mini.innerText(), /private/);
+  if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, 'matilda-blockers.png') });
+  goal('active');
+  await inbox.getByText('Goal blocked', { exact: true }).waitFor({ state: 'hidden' });
+  await owner.click();
+  await mini.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => localStorage.getItem('elpis-last-chat') === 'worker');
+  assert.equal(f.turns.length, 0);
+  assert.deepEqual(f.errors, []);
+});

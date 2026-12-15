@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronUp,
   Copy,
+  EyeOff,
   FileText,
   Pencil,
   Reply,
@@ -60,10 +61,12 @@ export const rewindAction = (rewind?: () => void): MessageAction[] =>
   rewind ? [{ id: "rewind", label: "Rewind to here", icon: <Undo2 size={14} />, menuOnly: true, run: rewind }] : [];
 
 /** Delete: this exchange (the newest) or this exchange and those after it; Undo brings them back until the next send. */
-export type DeleteControl = { label: string; run: () => void };
+export type DeleteControl = { label: string; run: () => void } | { hide: () => void };
 
 export const deleteAction = (remove?: DeleteControl): MessageAction[] =>
-  remove ? [{ id: "delete", label: remove.label, icon: <Trash2 size={14} />, menuOnly: true, run: remove.run }] : [];
+  !remove ? [] : "hide" in remove
+    ? [{ id: "hide", label: "Hide this message in this chat", icon: <EyeOff size={14} />, menuOnly: true, run: remove.hide }]
+    : [{ id: "delete", label: remove.label, icon: <Trash2 size={14} />, menuOnly: true, run: remove.run }];
 
 export const menuActions = (actions: MessageAction[]): MenuAction[] =>
   actions

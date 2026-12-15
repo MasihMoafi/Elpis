@@ -6,48 +6,6 @@ import path from "node:path";
 import { required, fixture } from "./bridge.fixtures.mts";
 import { useForSpeechFixture } from "./bridge-speech.fixtures.mts";
 
-const unsetSpeech = { source: null, model: null, voice: null };
-const localSpeech = { source: "local", model: null, voice: null };
-
-test("Read aloud waits for a choice even with an installed voice and a configured provider", async t => {
-  const f = await useForSpeechFixture(t),
-    request = await f.start();
-  assert.deepEqual(await (await request("/read-aloud/settings")).json(), unsetSpeech);
-  const status = await (await request("/read-aloud")).json();
-  assert.equal(status.source, null);
-  assert.equal(status.available, false);
-  assert.match(status.reason, /choose a read aloud source/i);
-  assert.deepEqual(await (await request("/read-aloud/voices")).json(), { voices: [], defaultVoice: null });
-  for (const route of ["/read-aloud", "/read-aloud/prepare"]) {
-    const response = await request(route, { text: "No voice was selected." });
-    assert.equal(response.status, 409);
-    assert.equal((await response.json()).error, status.reason);
-  }
-  assert.equal(f.voices.mock.callCount(), 0, "enumerating local voices can start a worker");
-  assert.deepEqual(f.local, []);
-  assert.deepEqual(f.fetches, []);
-});
-
-test("Clearing a speech provider survives restart without enabling local playback", async t => {
-  const f = await useForSpeechFixture(t);
-  let request = await f.start();
-  assert.equal(
-    (await request("/read-aloud/settings", { source: "openrouter", model: "fish-audio/drama-3", voice: null })).status,
-    200,
-  );
-  const before = await (await request("/read-aloud")).json();
-  assert.equal(before.available, true);
-  assert.deepEqual(await (await request("/read-aloud/settings", unsetSpeech)).json(), unsetSpeech);
-  assert.equal((await request("/read-aloud", { text: "Queued earlier.", revision: before.revision })).status, 409);
-  await f.stop();
-  request = await f.start();
-  assert.deepEqual(await (await request("/read-aloud/settings")).json(), unsetSpeech);
-  assert.equal((await (await request("/read-aloud")).json()).available, false);
-  assert.equal((await request("/read-aloud", { text: "After restart." })).status, 409);
-  assert.deepEqual(f.local, []);
-  assert.deepEqual(f.fetches, []);
-});
-
 test("Use for read aloud sends the selected OpenRouter model and saved key and returns MP3", async t => {
   const f = await useForSpeechFixture(t),
     request = await f.start();
@@ -136,14 +94,10 @@ test("Use for local read aloud survives a bridge restart and never calls the API
   assert.equal((await request("/read-aloud", { text: "API before switching." })).status, 200);
   assert.equal(f.fetches.length, 1, "the API source was active before the switch");
   f.fetches.length = 0;
-  assert.equal((await request("/read-aloud/settings", localSpeech)).status, 200);
+  assert.equal((await request("/read-aloud/settings", { source: "local", model: null, voice: null })).status, 200);
   await f.stop();
   request = await f.start();
   assert.equal((await (await request("/read-aloud/settings")).json()).source, "local");
-  assert.deepEqual(await (await request("/read-aloud/voices")).json(), {
-    voices: ["fixture-voice"],
-    defaultVoice: "fixture-voice",
-  });
   const response = await request("/read-aloud", { text: "Local reply." });
   assert.equal(response.status, 200);
   assert.equal(Buffer.from(await response.arrayBuffer()).toString(), "local-wav");
@@ -173,7 +127,6 @@ test("Use for retains the chosen OpenRouter model across a bridge restart", asyn
 test("Use for refuses a stale read aloud request instead of switching source mid-reply", async t => {
   const f = await useForSpeechFixture(t),
     request = await f.start();
-  assert.equal((await request("/read-aloud/settings", localSpeech)).status, 200);
   const before = await (await request("/read-aloud")).json();
   assert.equal(typeof before.revision, "string");
   assert.equal(
@@ -189,7 +142,6 @@ test("Use for refuses a stale read aloud request instead of switching source mid
 test("Use for limits speech to 4000 characters and refuses PCM-only models", async t => {
   const f = await useForSpeechFixture(t),
     request = await f.start();
-  assert.equal((await request("/read-aloud/settings", localSpeech)).status, 200);
   const unsupported = await request("/read-aloud/settings", {
     source: "openrouter",
     model: "heygen/heygen-voice-1-turbo:free",
@@ -206,7 +158,6 @@ test("Use for limits speech to 4000 characters and refuses PCM-only models", asy
 test("Use for refuses an unproven custom speech source without changing the current choice", async t => {
   const f = await useForSpeechFixture(t),
     request = await f.start();
-  assert.equal((await request("/read-aloud/settings", localSpeech)).status, 200);
   const result = await request("/read-aloud/settings", { source: "api-other", model: "other/model", voice: null });
   assert.equal(result.status, 400);
   assert.match((await result.json()).error, /does not support read aloud/i);

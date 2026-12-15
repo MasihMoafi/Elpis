@@ -212,22 +212,41 @@ export function useSidebarThreads({
   const ownChat = (thread: Thread) =>
     placedByHim(thread) || (!isAgentRun(thread) && !agentParentId(thread) && originOf(thread) !== "Workflows");
   const sortedChats = sortChats(sidebarThreads.filter(isTreeChat), chatGroups.sortBy, title, chatGroups.order);
+  // A short turn in the open chat should not send its row up the list and straight back down.
+  // Arm the delay only for chats seen at rest, never for a running chat opened from another row.
+  const current = sortedChats.find(thread => thread.id === selected?.id);
+  const selectedId = current?.id;
+  const working = !!current && sidebarState(current) === "working";
+  const [deferredId, setDeferredId] = useState<string>();
+  const [elapsed, setElapsed] = useState(false);
+  useEffect(() => {
+    setElapsed(false);
+    if (!working || deferredId !== selectedId) {
+      setDeferredId(working ? undefined : selectedId);
+      return;
+    }
+    const timer = setTimeout(() => setElapsed(true), 15_000);
+    return () => clearTimeout(timer);
+  }, [selectedId, working, deferredId]);
+  const orderState = (thread: Thread) =>
+    thread.id === deferredId && thread.id === selectedId && working ? "idle" : sidebarState(thread);
   const chatListOrder = useChatListOrder(
     prioritizeChats(sortedChats, thread =>
-      sidebarState(thread) === "working" ? "working" : needsYou(thread) ? "waiting" : sidebarState(thread),
+      orderState(thread) === "working" ? "working" : needsYou(thread) ? "waiting" : orderState(thread),
     ),
   );
+  useEffect(() => {
+    if (elapsed && !chatListOrder.holding && working) setDeferredId(undefined);
+  }, [elapsed, chatListOrder.holding, working]);
   releaseChatOrder.current = chatListOrder.release;
-  // Hover holds ordinary rows still, but a newly working chat must still rise immediately. Once it finishes with an unread
-  // reply (or needs him) it stays risen, right after the working chats, until the hold ends (1 Nov: "the unread chat that's
-  // just finished should show after the working chats; no idle chat should sit in between them").
+  // Background work still rises under the pointer. Keep newly finished unread replies just below it until release.
   const roseWhileHeld = useRef(new Set<string>());
   if (!chatListOrder.holding) roseWhileHeld.current.clear();
   else
     for (const thread of chatListOrder.chats)
-      if (sidebarState(thread) === "working") roseWhileHeld.current.add(thread.id);
+      if (orderState(thread) === "working") roseWhileHeld.current.add(thread.id);
   const ordinaryThreads = prioritizeChats(chatListOrder.chats, thread =>
-    sidebarState(thread) === "working"
+    orderState(thread) === "working"
       ? "working"
       : roseWhileHeld.current.has(thread.id) && (needsYou(thread) || sidebarState(thread) === "unread")
         ? "waiting"
@@ -393,6 +412,7 @@ export function useSidebarThreads({
     searchedThreads,
     unreadIds,
     sidebarState,
+    orderState,
     needsYou,
     ownChat,
     chatListOrder,

@@ -21,3 +21,25 @@ test('members are each chat once, in run order, with checks and the Mother marke
   assert.deepEqual(workflowMembers(run('running', tasks, { mother: { sessionId: 't-m' } })), [
     { threadId: 't-a', title: 'Write' }, { threadId: 't-c', title: 'Check', check: true }, { threadId: 't-d', title: 'Step' }, { threadId: 't-m', title: 'Mother agent', mother: true }]);
 });
+
+test('blocked work keeps the failed prerequisite owner and evidence, without relaying private details', async () => {
+  const { workflowBlockers } = await import('../lib/workflow-blockers.ts');
+  const tasks = [
+    { id: 'a', status: 'failed', title: 'Build', assignedThreadId: 'owner', failureReason: 'private log',
+      routing: { attempts: [{ reason: 'private response' }] }, evidence: ['private screenshot'] },
+    { id: 'b', status: 'blocked', dependsOn: ['a'] },
+    { id: 'c', status: 'blocked', dependsOn: ['b'] },
+    { id: 'd', status: 'running' },
+  ];
+  const blocked = run('running', tasks, { startedAt: 1 });
+  const result = workflowBlockers([blocked, blocked]);
+  assert.deepEqual([...result.values()], [{
+    source: 'owner', root: 'root', runId: 'run-1', task: 'Build', attempts: 1, evidence: 1, reason: 'Prerequisite failed',
+  }]);
+  assert.equal(workflowBlockers([run('failed', [tasks[0]!])]).size, 0);
+  assert.equal(workflowBlockers([run('cancelled', tasks)]).size, 0);
+  const resumed = run('succeeded', [], { id: 'new', startedAt: 2 });
+  for (const order of [[blocked, resumed], [resumed, blocked]]) assert.equal(workflowBlockers(order).size, 0);
+  const direct = run('blocked', [{ id: 'independent', status: 'blocked', threads: ['first', 'last'] }]);
+  assert.equal(workflowBlockers([direct]).get('last')?.reason, 'Task blocked');
+});

@@ -1,7 +1,8 @@
 import type { RecordedTask, RecordedWorkflow } from "../components/workflow-chat";
 import type { Exchange } from "../bridge/roadmap-messages.mts";
 
-export const owner = (task: RecordedTask) => task.assignedThreadId || task.threads?.at(-1);
+import { workflowOwner as owner } from "./workflow-identity";
+export { owner };
 const passed = (task: RecordedTask) => task.status === "succeeded" || task.status === "completed";
 const stopped = (task: RecordedTask) => ["failed", "blocked", "cancelled", "stopped"].includes(task.status ?? "");
 

@@ -3,7 +3,7 @@ import { apply, view, type Op } from "./attention-state.cts";
 
 const KEY = "elpis-chat-attention-v1";
 const CHANGE = "elpis:attention-changed";
-export type Attention = { unread: string[]; plans: Record<string, string>; pending: Record<string, string[]> };
+export type Attention = { blocked?: string[]; unread: string[]; plans: Record<string, string>; pending: Record<string, string[]> };
 
 // A manual compaction has no reply. A normal turn can compact as just one of its steps.
 // The engine often sends an empty items array at completion, so include earlier events.

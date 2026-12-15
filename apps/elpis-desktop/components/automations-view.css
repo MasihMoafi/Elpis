@@ -19,7 +19,7 @@
 .automation-actions { display:flex; flex-wrap:wrap; gap:4px; }
 .automation-runs-title { margin:4px 0 0; font-size:var(--text-xs); font-weight:600; color:var(--muted-foreground); }
 .automation-runs { display:grid; gap:2px; margin:0; padding:0; list-style:none; font-size:var(--text-xs); }
-.automation-runs li { display:flex; align-items:center; gap:8px; min-height:26px; }
+.automation-runs li { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-block:4px; overflow-wrap:anywhere; }
 .automation-route { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:6px; min-width:0; }
 .automation-run-error { color:var(--destructive); overflow-wrap:anywhere; }
 /* The footer is outside the scrolling fields so long prompts and errors never hide the actions. */

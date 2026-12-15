@@ -11,7 +11,7 @@ import {
   type Thread,
 } from "@/lib/api";
 import type { Op } from "./attention-state.cts";
-import { trackCompactions } from "@/lib/attention";
+import { readAttention, trackCompactions } from "@/lib/attention";
 import { agentParentId } from "@/lib/agent-runs.mts";
 import { agentUpdates } from "@/lib/agents";
 import { accountUpdates } from "@/lib/account-events";
@@ -121,6 +121,14 @@ export function useRuntimeEvents({
       id => hidden.current.has(id) || threadsRef.current.some(thread => thread.id === id),
       refreshThreads,
     );
+    const goalRevisions = new Map<string, number>();
+    const blockedGoals = new Set(readAttention().blocked);
+    function recordGoal(id: string, blocked: boolean) {
+      if (blocked === blockedGoals.has(id)) return;
+      if (blocked) blockedGoals.add(id);
+      else blockedGoals.delete(id);
+      attentionOp({ kind: "goal", id, blocked });
+    }
     let recovery = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined,
       retryDelay = 500;
@@ -141,6 +149,17 @@ export function useRuntimeEvents({
       const ids = new Set(tabsRef.current.tabs.flatMap(tab => (tab.threadId ? [tab.threadId] : [])));
       if (thread) ids.add(thread.id);
       const current = () => !disposed && attempt === recovery;
+      // A goal may have resumed while this window was away. Only check known blockers,
+      // and never let a slow read overwrite a newer goal event.
+      for (const id of blockedGoals) {
+        const revision = goalRevisions.get(id);
+        void api<{ goal?: { status: string } | null }>(`/threads/${encodeURIComponent(id)}/goal`)
+          .then(({ goal }) => {
+            if (current() && goalRevisions.get(id) === revision && (goal === null || (goal?.status && goal.status !== "blocked")))
+              recordGoal(id, false);
+          })
+          .catch(() => {}); // An unavailable goal is not proof of recovery.
+      }
       // Reconcile the gap between the initial reads and subscribing, without holding up navigation.
       setAccountRefresh(value => value + 1);
       // The first connection often arrives while the startup read still occupies a browser connection.
@@ -276,8 +295,14 @@ export function useRuntimeEvents({
         events.onerror = disconnected;
         events.addEventListener("message", event => {
           const { method, params } = JSON.parse(event.data);
-          if (method === "thread/goal/updated" || method === "thread/goal/cleared")
-            window.dispatchEvent(new CustomEvent("elpis:goal-updated", { detail: { threadId: params.threadId } }));
+          if (method === "thread/goal/updated" || method === "thread/goal/cleared") {
+            const id = params.threadId;
+            if (typeof id === "string" && (method === "thread/goal/cleared" || typeof params.goal?.status === "string")) {
+              goalRevisions.set(id, (goalRevisions.get(id) ?? 0) + 1);
+              recordGoal(id, method === "thread/goal/updated" && params.goal.status === "blocked");
+            }
+            window.dispatchEvent(new CustomEvent("elpis:goal-updated", { detail: { threadId: id } }));
+          }
           if ((method === "item/started" || method === "item/completed") && params.turnId && params.item?.type)
             compactions.observe(params.turnId, params.item.type);
           const maintenance = method === "turn/completed" && compactions.finish(params.turn.id, params.turn.items ?? []);

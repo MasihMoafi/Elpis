@@ -268,3 +268,78 @@ test('an automation keeps the model and effort chosen in its editor, the card na
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('each run opens its own chat after editing the schedule, without another send', async () => {
+  const f = await loveSpotFixture({ automations: true, colorScheme: 'dark' });
+  try {
+    const { page } = f;
+    await page.setViewportSize({ width: 900, height: 680 });
+    const schedule = page.locator('.nav-list').getByRole('button', { name: 'Schedule', exact: true });
+    await schedule.click();
+    await page.getByRole('button', { name: 'New automation', exact: true }).click();
+    await page.getByLabel('Automation name', { exact: true }).fill('گزارش Daily');
+    const instruction = page.getByLabel('Automation instruction', { exact: true });
+    await instruction.fill('First check');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    const row = page.locator('.automation');
+    const runs = row.locator('.automation-runs li');
+    const run = row.getByRole('button', { name: 'Run now', exact: true });
+    await run.click();
+    await runs.first().waitFor();
+    await row.getByRole('button', { name: 'Edit', exact: true }).click();
+    await instruction.fill('Second check');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await run.click();
+    await runs.nth(1).waitFor();
+    assert.equal(f.chats.length, 2);
+    await require('./controls.cts').captureReview(page, 'schedule-history');
+    for (const [index, prompt] of [[1, 'First check'], [0, 'Second check']] as const) {
+      if (index === 0) {
+        await schedule.click();
+        await row.locator('.automation-summary').click();
+      }
+      const open = runs.nth(index).getByRole('button', { name: 'Open chat', exact: true });
+      await open.press('Enter');
+      await page.locator('.message').filter({ hasText: prompt }).waitFor();
+      assert.equal(await page.locator('.message').filter({ hasText: index ? 'Second check' : 'First check' }).count(), 0);
+    }
+    assert.equal(f.turns.length, 2);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a failed send in an explicitly reused chat keeps the link and the earlier reply', async () => {
+  let sends = 0;
+  const f = await loveSpotFixture({
+    automations: true, reply: 'Earlier evidence',
+    configureClient(client: { send: (id: string, body: unknown) => Promise<unknown> }) {
+      const send = client.send;
+      client.send = async (id, body) => {
+        if (++sends === 2) throw new Error('Delivery refused');
+        return send(id, body);
+      };
+    },
+  });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Schedule', exact: true }).click();
+    await page.getByRole('button', { name: 'New automation', exact: true }).click();
+    await page.getByLabel('Automation name', { exact: true }).fill('Daily log');
+    await page.getByLabel('Automation instruction', { exact: true }).fill('Check the build');
+    await require('./controls.cts').chooseOption(page.getByRole('combobox', { name: 'Run in' }), 'reuse');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    const row = page.locator('.automation');
+    const run = row.getByRole('button', { name: 'Run now', exact: true });
+    await run.click();
+    await row.getByRole('button', { name: 'Open chat', exact: true }).waitFor();
+    await run.click();
+    const failed = row.locator('.automation-runs li').filter({ hasText: 'Delivery refused' });
+    await failed.waitFor();
+    assert.equal(f.chats.length, 1);
+    await require('./controls.cts').captureReview(page, 'schedule-reused-failure');
+    await failed.getByRole('button', { name: 'Open chat', exact: true }).click();
+    await page.locator('.message').filter({ hasText: 'Earlier evidence' }).waitFor();
+    assert.equal(sends, 2);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

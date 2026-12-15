@@ -410,6 +410,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     : undefined;
   const chatConversation = useConversationTranscript({
     live,
+    displayedThreadId: session.displayedThreadId,
     selected,
     shownEntries,
     activeTurn: activeTurn ?? pendingRouterTurn,

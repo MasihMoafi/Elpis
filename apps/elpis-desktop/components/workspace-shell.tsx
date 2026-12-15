@@ -380,7 +380,6 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                   <ReadAloud
                     {...(readingChat ? { threadId: readingChat.id } : {})}
                     enabled={workspace.runtime.connected && !!readingChat}
-                    onSetup={() => workspace.openSettings("read-aloud")}
                     {...(readingChat && agentName(readingChat) === "Matilda" ? { available: LOVE_SPOT_AUDIO.readAloudAvailable } : {})}
                     unavailableReason={workspace.loveSpotAudioReason}
                   >

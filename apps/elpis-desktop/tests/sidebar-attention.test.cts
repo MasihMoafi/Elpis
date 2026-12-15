@@ -115,7 +115,7 @@ test('a selected chat is unread on another page; a new turn clears a plan waitin
   } finally { await f.close(); }
 });
 
-test('a Love Spot reply that arrives while the Love Spot board is open is read; another chat\'s reply is not', async () => {
+test('opening the board leaves ordinary chat replies unread even when their chat is called Love Spot', async () => {
   const matilda = { ...THREADS[0], id: 'matilda-chat', name: 'Love Spot', preview: 'Love Spot' };
   const f = await fixture({ threads: [...THREADS, matilda] }), { page } = f;
   try {
@@ -123,7 +123,8 @@ test('a Love Spot reply that arrives while the Love Spot board is open is read; 
     await page.locator('section.love-spot').waitFor();
     finish(f, 'matilda-chat', 'matilda-reply'); finish(f, 'chat-b', 'tb');
     await eventually(async () => assert.equal(await dot(page, 'chat-b').getAttribute('data-state'), 'unread'));
-    assert.equal(await dot(page, 'matilda-chat').count(), 0, 'Matilda\'s reply on the open board is read');
+    assert.equal(await dot(page, 'matilda-chat').getAttribute('data-state'), 'unread');
+    assert.equal(await page.locator('.love-unread').count(), 0, 'ordinary chat messages never light up the board');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

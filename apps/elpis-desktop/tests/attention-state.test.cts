@@ -54,3 +54,18 @@ test('displaying an older reply does not mark a newer unloaded reply read', () =
   state = apply(state, { kind: 'read', id: 'a', turn: 'new', manual: false });
   assert.deepEqual(view(state).unread, []);
 });
+
+test('blocked goals survive reading and duplicate events, then clear independently of unread replies', () => {
+  const block = { kind: 'goal', id: 'a', blocked: true, objective: 'private objective' };
+  let saved = apply(null, block);
+  assert.equal(saved.includes('private objective'), false);
+  assert.equal(apply(saved, block), saved);
+  saved = apply(saved, { kind: 'read', id: 'a', manual: true });
+  saved = apply(saved, { ...block, id: 'b' });
+  assert.deepEqual(view(saved).blocked, ['a', 'b']);
+  saved = apply(saved, { kind: 'unread', id: 'a' });
+  saved = apply(saved, { ...block, blocked: false });
+  assert.deepEqual(view(saved).blocked, ['b']);
+  assert.deepEqual(view(saved).unread, ['a']);
+  assert.throws(() => apply(saved, { ...block, blocked: 'false' }));
+});

@@ -1,6 +1,8 @@
 import { isReplyDelta } from "@/lib/live-events";
 import { useMemo, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { ChatMessage } from "@/components/chat-message";
+import { Button } from "@/components/ui/button";
+import { useHiddenMessages } from "@/lib/use-hidden-messages";
+import { ChatMessage, type DeleteControl } from "@/components/chat-message";
 import { ImageReplyProvider, type ReplyImage } from "@/components/image-reply";
 import { MatildaAutoVoice } from "@/components/matilda-auto-voice";
 import { SelectionReply } from "@/components/message-reply";
@@ -36,6 +38,7 @@ type Handlers = {
 };
 type Inputs = {
   live: RefObject<Handlers>;
+  displayedThreadId: string | null;
   selected: Thread | null;
   shownEntries: Entry[];
   activeTurn: string | undefined;
@@ -59,6 +62,7 @@ type Inputs = {
 
 export function useConversationTranscript({
   live,
+  displayedThreadId,
   selected,
   shownEntries,
   activeTurn,
@@ -79,6 +83,8 @@ export function useConversationTranscript({
   voiceBusy,
   loveSpotAudioReason,
 }: Inputs) {
+  const continued = !!selected?.forkedFromId && !selected.motherAgent && !readOnlyRun;
+  const hidden = useHiddenMessages(displayedThreadId ?? undefined);
   // The submitted bubble unmounts the editor. Keep a refusal with its draft across that transition.
   const [editErrors, setEditErrors] = useState<Record<string, string>>({});
   // The transcript redraws only when what it shows changes; its handlers read the current render through `live`.
@@ -116,6 +122,16 @@ export function useConversationTranscript({
           mediaOf={e => (selected ? mediaUrl(selected.id, e) : undefined)}
           renderItem={e => {
             const editKey = JSON.stringify([selected?.id, e.turnId, e.item.id]);
+            const reference = entryKey(e);
+            const changeVisibility = (hide: boolean) =>
+              void hidden.change(reference, hide).catch(() => live.current.setError("Could not save message visibility on this device."));
+            if (hidden.ids?.has(reference))
+              return (
+                <div key={editKey} className="context-event" role="status">
+                  <span>Hidden only in this chat on this device.</span>{" "}
+                  <Button variant="link" size="xs" onClick={() => changeVisibility(false)}>Undo</Button>
+                </div>
+              );
             // The Elpis chat's messages are the router's: an edit sends the message again, and it has no turn to
             // rewind, delete from or fork at.
             const elpis = !!selected?.motherAgent;
@@ -169,15 +185,21 @@ export function useConversationTranscript({
               !elpis && !e.clientPending && replaceable && e.item.type === "userMessage" && e.item.id !== newestPrompt
                 ? () => live.current.setRewindTurn(e.turnId)
                 : undefined;
-            const onDelete =
-              !elpis && !e.clientPending && replaceable && e.item.type === "userMessage"
-                ? {
-                    label: e.item.id === newestPrompt ? "Delete message" : "Delete from here",
-                    run: () => {
-                      live.current.deleteFrom(e.turnId).catch(error => live.current.setError(String(errorText(error))));
-                    },
-                  }
-                : undefined;
+            let onDelete: DeleteControl | undefined;
+            if (selected && displayedThreadId === selected.id && !elpis && !e.clientPending) {
+              if (continued) {
+                if (e.item.type === "userMessage" ||
+                    (e.item.type === "agentMessage" && e.turnId !== activeTurn && e.item.status !== "inProgress"))
+                  onDelete = { hide: () => changeVisibility(true) };
+              } else if (replaceable && e.item.type === "userMessage") {
+                onDelete = {
+                  label: e.item.id === newestPrompt ? "Delete message" : "Delete from here",
+                  run: () => {
+                    live.current.deleteFrom(e.turnId).catch(error => live.current.setError(String(errorText(error))));
+                  },
+                };
+              }
+            }
             const onRegenerate =
               regenerate && e.item.id === regenerate.replyId
                 ? () => {
@@ -197,7 +219,7 @@ export function useConversationTranscript({
                   (e.turnId !== activeTurn || e.completedAtMs !== undefined) &&
                   e.item.status !== "inProgress"
                 }
-                reference={entryKey(e)}
+                reference={reference}
                 {...(onReply ? { onReply } : {})}
                 {...(mediaBase !== undefined ? { mediaBase } : {})}
                 threads={threads}
@@ -234,6 +256,9 @@ export function useConversationTranscript({
     ),
     [
       shownEntries,
+      hidden,
+      displayedThreadId,
+      continued,
       activeTurn,
       desktop,
       selected,

@@ -151,9 +151,9 @@ const TABS = [
   },
 ] as const;
 export type Tab = (typeof TABS)[number]["id"];
-export type SettingsDestination = Tab | ConfigSectionId | "sections" | "read-aloud";
+export type SettingsDestination = Tab | ConfigSectionId | "sections";
 const settingsTab = (destination: SettingsDestination): Tab =>
-  destination === "read-aloud" ? "providers" : TABS.find(page => page.id === destination)?.id ?? configDestination(destination);
+  TABS.find(page => page.id === destination)?.id ?? configDestination(destination);
 // Pages that edit the shared Elpis config snapshot refresh it when opened, so their saves use the current version.
 const CONFIG_PAGES: Tab[] = ["general", "personalization", "git", "worktrees", "configuration"];
 
@@ -289,7 +289,6 @@ export function SettingsView({
             <ProvidersSettings
               refreshKey={accountRefresh}
               active={active && tab === "providers"}
-              {...(initialTab === "read-aloud" ? { speechNavigation: navigationKey } : {})}
               {...(onProvidersChanged ? { onChanged: onProvidersChanged } : {})}
             />
             {threadId && onChatModel && (

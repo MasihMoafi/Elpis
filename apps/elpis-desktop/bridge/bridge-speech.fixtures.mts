@@ -19,8 +19,6 @@ export async function useForSpeechFixture(
     local: string[] = [];
   const kokoro = {
     available: () => true,
-    defaultVoice: "fixture-voice",
-    voices: t.mock.fn(async () => ["fixture-voice"]),
     close() {},
     async speak(value: string) {
       local.push(value);
@@ -133,6 +131,5 @@ export async function useForSpeechFixture(
     },
     fetches,
     local,
-    voices: kokoro.voices,
   };
 }

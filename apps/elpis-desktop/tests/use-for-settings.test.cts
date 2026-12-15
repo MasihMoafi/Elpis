@@ -123,12 +123,12 @@ test('a server on this computer can take chat without a key, but not hosted spee
   assert.equal(app.box(local, 'Read aloud').props.disabled, true);
 });
 
-test('unticking read aloud clears the choice without selecting another voice', async () => {
+test('unticking read aloud returns it to local Kokoro', async () => {
   const app = harness({ speech: { source: 'openrouter', model: 'fish/voice', voice: null } });
   await app.settle();
   assert.equal(app.box(ROUTER, 'Read aloud').props.checked, true);
   await app.tick(ROUTER, 'Read aloud', false);
-  assert.deepEqual(app.posts, [{ route: '/read-aloud/settings', body: { source: null, model: null, voice: null } }]);
+  assert.deepEqual(app.posts, [{ route: '/read-aloud/settings', body: { source: 'local', model: null, voice: null } }]);
   assert.equal(app.box(ROUTER, 'Read aloud').props.checked, false);
 });
 

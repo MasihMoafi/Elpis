@@ -21,6 +21,7 @@ export const productionFiles = [
   "bridge/read-aloud-provider.mts",
   "lib/speech-model.mts",
   "bridge/schedule.mts",
+  "lib/scheduled-run.mts",
   "bridge/schedule-rules.mts",
   "bridge/schedule-mcp.mts",
   "bridge/kokoro-worker.py",

@@ -17,7 +17,6 @@ test("the shared reader changing voices invalidates both replay keys and unplaye
     stream: async () => { throw Error("No synthesis expected"); },
     speak: async () => { throw Error("No synthesis expected"); },
   }, provider: async () => { throw Error("No provider expected"); } });
-  await reader.save({ source: "local", model: null, voice: null });
   const { revision } = await reader.status();
   const { url } = await reader.prepare({ text: "Hello.", revision });
   selected = "second";
@@ -39,7 +38,6 @@ test("streaming reads are single-use and a changed source cannot play prepared a
     speak: async () => { throw Error("A streaming voice must not wait for a complete file"); },
     stream: async (text, _voice, _signal, speed) => { spoken.push({ text, speed }); return Readable.from([Buffer.from("audio")]); },
   }, provider: async () => { throw Error("No network provider should be called"); } });
-  await reader.save({ source: "local", model: null, voice: null });
   const status = await reader.status();
   assert.equal(voiceListings, 0, "passive status must not start a GPU worker to enumerate voices");
   assert.equal(spoken.length, 0);
@@ -61,9 +59,6 @@ test("streaming reads are single-use and a changed source cannot play prepared a
   const stale = await reader.prepare({ text: "Obsolete." });
   await reader.save({ source: "local", model: null, voice: "qwen_aiden" });
   await assert.rejects(reader.stream(stale.url.split("/").at(-1)!, new AbortController().signal), /changed/);
-  const queued = await reader.prepare({ text: "Queued before clearing." });
-  await reader.save({ source: null, model: null, voice: null });
-  await assert.rejects(reader.stream(queued.url.split("/").at(-1)!, new AbortController().signal), /changed/);
   assert.equal(spoken.length, 1);
 });
 

@@ -213,7 +213,10 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
   // A chat Masih starts is named from its first message, as the TUI names it.
   const titles = createThreadTitles(client);
   client.on("event", (value: { type?: string; data?: unknown }) => {
-    if (value.type === "message") void titles.event(value.data as Parameters<typeof titles.event>[0]);
+    if (value.type !== "message" || !value.data) return;
+    void titles.event(value.data as Parameters<typeof titles.event>[0]);
+    if (automations) void automations.event(value.data as Parameters<typeof automations.event>[0])
+      .catch(() => console.error("Could not save the scheduled run result."));
   });
   // The Map shows a chat in its first turn even when it started before the Map was opened (W2).
   followChats(client);

@@ -2,7 +2,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { fixture } = require('./parity-fixture.cts');
+const { fixture, CWD } = require('./parity-fixture.cts');
+const { captureReview } = require('./controls.cts');
 const { assertUiFit } = require('./ui-fit.cts');
 
 type Locator = { click(options?: object): Promise<void>; press(key: string): Promise<void>; innerText(): Promise<string>; inputValue(): Promise<string>; getAttribute(name: string): Promise<string | null>; count(): Promise<number>; waitFor(options?: object): Promise<void>; allInnerTexts(): Promise<string[]>; locator(selector: string, options?: object): Locator; getByRole(role: string, options?: object): Locator; getByText(text: string | RegExp, options?: object): Locator; getByLabel(text: string, options?: object): Locator; page(): Page };
@@ -214,4 +215,84 @@ test('Regenerate reply acknowledges immediately without claiming the replacement
     await f.page.getByText('All green.', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(f.posts.filter(p => p.path === '/api/threads/chat-a/revert').length, 1);
   } finally { releaseRevert(); await f.close(); }
+});
+
+test('a continued chat hides just one message locally, across reload, and leaves the source intact', async () => {
+  const source = { id: 'chat-b', name: 'Original', cwd: CWD, status: { type: 'idle' } };
+  const f = await fixture({
+    threads: [{ ...source, id: 'chat-a', name: 'drills', forkedFromId: source.id }, source],
+    routes: { '/api/threads/chat-b': () => ({ thread: source, data: [
+      { turnId: 't3', item: { id: 'u-t3', type: 'userMessage', content: [{ type: 'text', text: 'Add tests.' }] } },
+    ], nextCursor: null }) },
+  });
+  const { page } = f;
+  try {
+    await f.open('chat-a');
+    const prompt = page.locator('.message.user', { hasText: 'Add tests.' });
+    await prompt.click({ button: 'right' });
+    assert.equal(await page.getByRole('menuitem', { name: 'Delete from here' }).count(), 0);
+    await page.getByRole('menuitem', { name: 'Hide this message in this chat', exact: true }).click();
+    await prompt.waitFor({ state: 'detached' });
+    await page.locator('.message.agent', { hasText: 'Added three tests.' }).waitFor();
+    await page.getByText('All green.', { exact: true }).waitFor();
+    await f.open('chat-b');
+    await prompt.waitFor();
+    await f.open('chat-a');
+    await page.reload();
+    await f.open('chat-a');
+    await page.getByText('Hidden only in this chat on this device.', { exact: true }).waitFor();
+    assert.equal(await prompt.count(), 0);
+    await page.getByText('Hidden only in this chat on this device.', { exact: true }).scrollIntoViewIfNeeded();
+    await captureReview(page, 'continued-hidden-message');
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await prompt.waitFor();
+    assert.equal(f.posts.some(({ path, body }: { path: string; body: { action?: string } }) =>
+      path.endsWith('/revert') || path.endsWith('/turns') || body?.action === 'restore'), false);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a continued chat can hide a finished reply while a later turn runs, with keyboard undo and redo', async () => {
+  const f = await fixture({ running: true, threads: [
+    { id: 'chat-a', name: 'drills', cwd: CWD, forkedFromId: 'original', status: { type: 'active' } },
+  ] });
+  const { page } = f;
+  try {
+    await f.open('chat-a');
+    const hide = page.getByRole('menuitem', { name: 'Hide this message in this chat', exact: true });
+    await page.locator('.message.agent', { hasText: 'All green.' }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Copy text', exact: true }).waitFor();
+    assert.equal(await hide.count(), 0);
+    await page.keyboard.press('Escape');
+    const reply = page.locator('.message.agent', { hasText: 'Added three tests.' });
+    await reply.hover();
+    await reply.getByRole('button', { name: 'More message actions' }).click();
+    await hide.waitFor();
+    await captureReview(page, 'continued-hide-reply-menu');
+    await hide.click();
+    await reply.waitFor({ state: 'detached' });
+    await page.locator('.message.user', { hasText: 'Add tests.' }).click();
+    await page.keyboard.press('Control+z');
+    await reply.waitFor();
+    await page.keyboard.press('Control+Shift+z');
+    await reply.waitFor({ state: 'detached' });
+    await page.getByText('All green.', { exact: true }).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a failed local hide keeps the message visible without falling back to rewind', async () => {
+  const f = await fixture({ threads: [
+    { id: 'chat-a', name: 'drills', cwd: CWD, forkedFromId: 'original', status: { type: 'idle' } },
+  ], storage: { 'elpis-hidden-messages-v1:chat-a': 'invalid' } });
+  try {
+    await f.open('chat-a');
+    const prompt = f.page.locator('.message.user', { hasText: 'Run them.' });
+    await prompt.click({ button: 'right' });
+    await f.page.getByRole('menuitem', { name: 'Hide this message in this chat', exact: true }).click();
+    await f.page.getByText('Could not save message visibility on this device.', { exact: true }).waitFor();
+    await prompt.waitFor();
+    assert.equal(f.posts.some(({ body }: { body: { action?: string } }) => body?.action === 'restore'), false);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
 });

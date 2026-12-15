@@ -159,7 +159,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     sidebarThreads,
     nativeParents,
     treeParents,
-    sidebarState,
+    orderState,
     needsYou,
     ordinaryThreads,
     ordinaryIds,
@@ -284,7 +284,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     nestChats,
     searchTerm,
     needsYou,
-    sidebarState,
+    sidebarState: orderState,
     setError,
   });
   const threadRow = createSidebarThreadRow({
