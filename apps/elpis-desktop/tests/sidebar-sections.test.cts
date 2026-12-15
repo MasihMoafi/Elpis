@@ -326,7 +326,10 @@ test('long sidebar lists keep every visible chat row and heading whole at rest, 
 test('command and chat arrows share spacing and the read button leaves the whole arrow clickable', async () => {
   const parent = chat('chat-a', 'Planning');
   const child = { ...chat('child', 'Research'), parentThreadId: parent.id };
-  const command = { id: 'check', type: 'commandExecution', command: 'pwd', cwd: CWD, status: 'completed', exitCode: 0, aggregatedOutput: CWD, commandActions: [{ type: 'unknown', command: 'pwd' }] };
+  const command = {
+    id: 'check', type: 'commandExecution', command: 'pwd', cwd: CWD, status: 'completed',
+    exitCode: 0, aggregatedOutput: CWD, commandActions: [{ type: 'unknown', command: 'pwd' }],
+  };
   const f = await fixture({ height: 960, storage: { 'elpis-sidebar-width': '200' },
     threads: [parent, child, chat('chat-b', 'Notes')], chat: [['t1', 'Check the directory', 'Done.', [command]]] });
   try {
