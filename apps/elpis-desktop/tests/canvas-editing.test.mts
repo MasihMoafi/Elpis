@@ -95,3 +95,30 @@ test('one Ledger delivery keeps all twelve writers and their checks behind one r
   ordinary.maxAgents = 12;
   assert.equal(parts(ordinary).father.length, 4);
 });
+
+test('Ledger previews automatic routes without pinning a writer or its check', async () => {
+  const { ledgerBoard, ledgerDefaultLabel } = await import('../components/agents-canvas/ledger-board.ts');
+  const { ledgerFlow } = await import('../lib/ledger-flow.ts');
+  const graph = ledgerBoard(ledgerFlow({ tasks: [{
+    id: 'item', status: 'Open', title: 'Search', area: 'Service', note: '', priority: 1, scope: ['lib/search'], needs: [],
+  }] }).tasks);
+  const root = { model: 'claude/opus', displayName: 'Opus' };
+  const child = { model: 'agy/gemini-3.8-flash-medium', displayName: 'Gemini Flash' };
+  assert.equal(ledgerDefaultLabel([root, child], graph.mother, []), 'Auto · Gemini Flash');
+  assert.equal(ledgerDefaultLabel([root], graph.mother, []), 'Auto · Opus');
+  assert.equal(ledgerDefaultLabel([], graph.mother, []), 'Chosen at launch');
+  assert.equal(ledgerDefaultLabel([{ model: 'claude/sonnet', displayName: 'Sonnet' }], graph.mother, []), 'Chosen at launch');
+  graph.mother = { brief: '', model: 'custom', provider: 'office' };
+  assert.equal(ledgerDefaultLabel([root], graph.mother, [
+    { model: 'custom', provider: 'office', label: 'Office model' },
+  ]), 'Auto · Office model');
+  assert.equal(ledgerDefaultLabel([root, child], graph.mother, []), 'Auto · Gemini Flash');
+  assert.deepEqual(tasks(graph).map(task => [task.kind, task.model]), [['implement', undefined], ['verify', undefined]]);
+  const writer = graph.nodes.find(node => node.type === 'agent');
+  assert.ok(writer?.type === 'agent');
+  writer.data.model = 'chosen';
+  writer.data.provider = 'personal';
+  assert.deepEqual(tasks(graph).map(task => [task.kind, task.model, task.provider]), [
+    ['implement', 'chosen', 'personal'], ['verify', 'chosen', 'personal'],
+  ]);
+});

@@ -16,6 +16,7 @@ import {
 } from "@/lib/canvas";
 import { HandleEnd, MotherData } from "./types";
 import { over, ended } from "./run-state";
+import { ledgerDefaultLabel } from "./ledger-board";
 import { useCanvasElements } from "./use-canvas-elements";
 import { canvasNodeChanges } from "./canvas-node-changes";
 import { canvasPlacement } from "./canvas-placement";
@@ -86,9 +87,13 @@ export function useCanvasBoardModel(previous: CanvasState) {
       ? ended(run.status)
       : "idle";
   const fatherState: MotherData["run"] = run?.father?.threadId ? ended(run.father.status) : "idle";
+  const ledgerDefault = agents.some(node => node.data.ledgerTaskId)
+    ? ledgerDefaultLabel(models, graph.mother, catalog)
+    : undefined;
   const modelLabel = (data: AgentData) => {
     if (data.join) return "Elpis";
-    if (!data.model) return "Default model";
+    if (!data.model && data.ledgerTaskId && data.provider) return "Choose a model";
+    if (!data.model) return data.ledgerTaskId && ledgerDefault ? ledgerDefault : "Default model";
     const found = catalog.find(item => item.model === data.model && item.provider === canonicalProvider(data.provider));
     // A subscription's model (agy/…, claude/…) is named by the engine's own list (28 Oct: a card read "agy/gemini-3.8-flash-high").
     return found?.label ?? models.find(item => item.model === data.model)?.displayName ?? data.model;
@@ -300,6 +305,7 @@ export function useCanvasBoardModel(previous: CanvasState) {
   });
   return {
     ...previous,
+    ledgerDefault,
     done,
     runState,
     modelLabel,

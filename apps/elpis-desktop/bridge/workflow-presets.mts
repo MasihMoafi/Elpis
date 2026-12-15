@@ -1,6 +1,7 @@
 import { BridgeError, text } from "./validate.mts";
+import { MOTHER_ROUTE } from "./workflow-models.mts";
 
-export const MOTHER_MODEL = "claude/opus";
+export const MOTHER_MODEL = MOTHER_ROUTE.model;
 const SOL = "gpt-6.1-sol",
   GEMINI = "agy/gemini-4-argon-high";
 export const WORKFLOW_PRESETS = [

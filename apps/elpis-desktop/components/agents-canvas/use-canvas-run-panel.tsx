@@ -149,9 +149,9 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
   const subscribed = models.filter(
     item => subscriptionOf(item.model) && !catalog.some(entry => entry.model === item.model),
   );
-  const modelOptions = (provider?: string | null) => [
+  const modelOptions = (provider?: string | null, defaultLabel = "Default model") => [
     <option key="" value="">
-      Default model
+      {defaultLabel}
     </option>,
     ...catalog
       .filter(item => provider === undefined || item.provider === provider)

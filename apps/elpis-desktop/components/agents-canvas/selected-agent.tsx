@@ -29,6 +29,7 @@ export function SelectedAgent({
   modelPatch,
   subscriptionOptions,
   modelOptions,
+  ledgerDefault,
   selectedModel,
   cwd,
   project,
@@ -58,6 +59,7 @@ export function SelectedAgent({
   | "modelPatch"
   | "subscriptionOptions"
   | "modelOptions"
+  | "ledgerDefault"
   | "selectedModel"
   | "cwd"
   | "project"
@@ -69,6 +71,9 @@ export function SelectedAgent({
   | "remove"
   | "setSelection"
 > & { selected: Extract<CanvasNode, { type: "agent" }> }) {
+  const ledger = Boolean(selected.data.ledgerTaskId);
+  const automatic = ledger && !selected.data.model && !selected.data.provider;
+  const providerValue = subscriptionOf(selected.data.model)?.prefix ?? canonicalProvider(selected.data.provider) ?? "";
   return (
     <aside className="canvas-side" aria-label="Selected agent">
       <p className="hud-menu-title">
@@ -117,8 +122,13 @@ export function SelectedAgent({
         Provider
         <OptionSelect
           aria-label="Provider"
-          value={subscriptionOf(selected.data.model)?.prefix ?? canonicalProvider(selected.data.provider) ?? ""}
+          value={automatic ? "workflow-auto/" : providerValue}
           onChange={event => {
+            if (ledger && event.target.value === "workflow-auto/") {
+              pendingProviderDefaults.current.delete(selected.id);
+              edit(modelPatch(""));
+              return;
+            }
             const subscription = subscriptions.find(choice => choice.id === event.target.value);
             if (subscription) {
               pendingProviderDefaults.current.delete(selected.id);
@@ -143,6 +153,7 @@ export function SelectedAgent({
             });
           }}
         >
+          {ledger && <option value="workflow-auto/">Automatic</option>}
           {choices.map(choice => (
             <option key={choice.id} value={choice.provider ?? ""}>
               {choice.label}
@@ -156,7 +167,7 @@ export function SelectedAgent({
         </OptionSelect>
       </label>
       <label>
-        Model
+        {ledger ? "Model for writer and check" : "Model"}
         <OptionSelect
           aria-label="Model"
           title={modelLabel(selected.data)}
@@ -177,7 +188,10 @@ export function SelectedAgent({
         >
           {subscriptionOf(selected.data.model)
             ? subscriptionOptions(subscriptionOf(selected.data.model)!.prefix)
-            : modelOptions(canonicalProvider(selected.data.provider))}
+            : modelOptions(
+                automatic ? undefined : canonicalProvider(selected.data.provider),
+                automatic ? ledgerDefault : undefined,
+              )}
           {selected.data.model && !selectedModel && !subscriptionOf(selected.data.model) && (
             <option value={choiceKey(selected.data)}>{selected.data.model}</option>
           )}

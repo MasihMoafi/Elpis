@@ -12,6 +12,7 @@ export function SelectedAgents({
   modelPatch,
   mixed,
   modelOptions,
+  ledgerDefault,
   cwd,
   project,
   commonFolders,
@@ -27,6 +28,7 @@ export function SelectedAgents({
   | "modelPatch"
   | "mixed"
   | "modelOptions"
+  | "ledgerDefault"
   | "cwd"
   | "project"
   | "commonFolders"
@@ -34,19 +36,20 @@ export function SelectedAgents({
   | "remove"
   | "setSelection"
 >) {
+  const ledger = chosen.every(node => node.data.ledgerTaskId);
   return (
     <aside className="canvas-side" aria-label="Selected agents">
       <p className="hud-menu-title">{chosen.length} agents selected</p>
       <p className="canvas-help">{chosen.map(node => node.data.title || "Untitled").join(", ")}</p>
       <label>
-        Model
+        {ledger ? "Model for writers and checks" : "Model"}
         <OptionSelect
           aria-label="Model"
           value={shared(choiceKey)}
           onChange={event => edit(modelPatch(event.target.value))}
         >
           {mixed}
-          {modelOptions()}
+          {modelOptions(undefined, ledger ? ledgerDefault : undefined)}
         </OptionSelect>
       </label>
       <FolderPicker cwd={cwd} {...project} value={commonFolders} onChange={setCommonFolders} />

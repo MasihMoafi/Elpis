@@ -1,5 +1,23 @@
+import { MOTHER_ROUTE, workflowDefaults } from "../../bridge/workflow-models.mts";
+import type { Model } from "@/lib/api";
+import type { CatalogModel, MotherSettings } from "@/lib/canvas";
 import { agent, arrange, MAX_AGENTS, nameFrom, withMother, type CanvasGraph } from "@/lib/canvas";
 import { ledgerAssignment, ledgerFlow, overlapsScope, scopedLeaf, type LedgerFlowTask } from "@/lib/ledger-flow";
+
+/** The bridge resolves automatic tasks again at launch. Never save a preview as a model override. */
+export function ledgerDefaultLabel(
+  models: Pick<Model, "model" | "displayName">[],
+  mother: MotherSettings | undefined,
+  catalog: Pick<CatalogModel, "model" | "provider" | "label">[],
+) {
+  const child = workflowDefaults(models).child;
+  const model = child?.model ?? (mother?.model || MOTHER_ROUTE.model);
+  const provider = !child && mother?.model && mother.provider;
+  const label = provider
+    ? catalog.find(item => item.provider === provider && item.model === model)?.label
+    : models.find(item => item.model === model)?.displayName;
+  return label ? `Auto · ${label}` : "Chosen at launch";
+}
 
 const boundaries = [
   "Use remote workers only for builds, tests and other sustained work. If unavailable, report the missing evidence.",
