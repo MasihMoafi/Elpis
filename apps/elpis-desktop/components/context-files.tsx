@@ -89,12 +89,12 @@ export function ContextFiles({
   threadId,
   onOpenFile,
   onReady,
-  session = false,
+  showEmptyGoal = false,
 }: {
   threadId: string;
   onOpenFile: () => void;
   onReady?: () => void;
-  session?: boolean;
+  showEmptyGoal?: boolean;
 }) {
   const [sources, setSources] = useState<Sources | null>(null),
     [error, setError] = useState("");
@@ -104,7 +104,7 @@ export function ContextFiles({
     reading = useRef(false);
   const readController = useRef<AbortController | null>(null);
   const base = `/threads/${encodeURIComponent(threadId)}`;
-  const endpoint = `${base}/${session ? "session-context" : "context-files"}`;
+  const endpoint = `${base}/session-context`;
   const refresh = useCallback(async () => {
     if (writing.current || reading.current) return;
     reading.current = true;
@@ -166,8 +166,8 @@ export function ContextFiles({
   const save = async (file: ContextFile, included: boolean) => {
     if (!file.selectable) return;
     await write(file.path, async () => {
-      const result = await api<unknown>(`${base}/context-files`, { path: file.path, included });
-      return session ? readContext<unknown>(endpoint) : result;
+      await api<unknown>(`${base}/context-files`, { path: file.path, included });
+      return readContext<unknown>(endpoint);
     });
   };
   const open = (file: ContextFile) => {
@@ -195,7 +195,7 @@ export function ContextFiles({
           </Button>
         </div>
       )}
-      {session && sources && (
+      {sources && (showEmptyGoal || sources.goal) && (
         <section aria-label="Goal">
           <h3 className="context-files-heading">GOAL</h3>
           {sources.goal ? (

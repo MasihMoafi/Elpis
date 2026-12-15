@@ -30,7 +30,19 @@ for (const colorScheme of ['light']) test(`goal slash and right Context tab: set
   const panel = f.page.getByRole('region', { name: 'Side panel', exact: true });
   const command = async (value: string) => { await f.composer.fill(value); await f.composer.press('Enter'); };
   try {
-    await f.open('chat-a'); await f.composer.fill('/go');
+    await f.open('chat-a');
+    goal = { objective: 'Continue the original work', status: 'blocked' };
+    const ledger = f.page.getByRole('dialog', { name: 'Context window usage' });
+    await f.page.locator('.composer .context-ring').click();
+    await ledger.getByRole('button', { name: 'Resume goal' }).click();
+    await ledger.getByRole('button', { name: 'Pause goal' }).waitFor();
+    assert.deepEqual(goal, { objective: 'Continue the original work', status: 'active' });
+    await f.page.keyboard.press('Escape');
+    await command('/context');
+    await ledger.getByRole('button', { name: 'Pause goal' }).click();
+    await ledger.getByRole('button', { name: 'Resume goal' }).waitFor();
+    await f.page.keyboard.press('Escape');
+    await f.composer.fill('/go');
     await f.page.getByRole('option', { name: /\/goal/ }).waitFor();
     await command('/goal Finish the parser and verify Persian متن wrapping.');
     await panel.getByText('Finish the parser and verify Persian متن wrapping.', { exact: true }).waitFor();

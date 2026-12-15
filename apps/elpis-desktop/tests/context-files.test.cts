@@ -138,7 +138,7 @@ async function assertStableOpening(page: Page, label: string) {
 for (const [colorScheme, width, height] of [['light', 900, 520]] as const) test(
   `Ledger stable opening: ${colorScheme} ${width}×${height}, delayed pointer and immediate keyboard`, async () => {
     const gate: { release?: () => void } = {}; let requested = () => {}, reads = 0; const held = new Promise<void>(resolve => { requested = resolve; });
-    const f = await fixture({ staticDir: process.env.A20_STATIC_DIR || undefined, width, height, colorScheme, routes: { ...contextRoutes(), '/api/threads/chat-a/context-files': async () => { if (++reads === 1) { requested(); await new Promise<void>(resolve => { gate.release = resolve; }); } return { files: files() }; } } });
+    const f = await fixture({ staticDir: process.env.A20_STATIC_DIR || undefined, width, height, colorScheme, routes: { ...contextRoutes(), '/api/threads/chat-a/session-context': async () => { if (++reads === 1) { requested(); await new Promise<void>(resolve => { gate.release = resolve; }); } return { files: files() }; } } });
     try {
       await f.open('chat-a'); const ring = f.page.getByRole('button', { name: 'Context window: 25% used', exact: true, includeHidden: true }); await ring.waitFor({ state: 'attached' });
       assert.equal(await ring.isVisible(), true, 'the context icon stays available in narrow composers');
@@ -158,7 +158,7 @@ test('Ledger waits for initial usage, reveals at stable bounds, and stops file p
   const gate: { release?: () => void } = {}; let asked = () => {}, reads = 0; const requested = new Promise<void>(resolve => { asked = resolve; }), routes = contextRoutes();
   const f = await fixture({ routes: { ...routes,
     '/api/threads/chat-a/context': async () => { asked(); await new Promise<void>(resolve => { gate.release = resolve; }); return routes['/api/threads/chat-a/context'](); },
-    '/api/threads/chat-a/context-files': () => { reads++; return { files: files() }; },
+    '/api/threads/chat-a/session-context': () => { reads++; return { files: files() }; },
   } });
   try {
     await f.open('chat-a'); await requested;
@@ -173,14 +173,14 @@ test('Ledger waits for initial usage, reveals at stable bounds, and stops file p
 test('Ledger cancels pending files across chats and ignores their late reply', async () => {
   const gate: { release?: () => void } = {}; let asked = () => {}, reads = 0; const requested = new Promise<void>(resolve => { asked = resolve; });
   const f = await fixture({ routes: { ...contextRoutes(),
-    '/api/threads/chat-a/context-files': async () => { reads++; asked(); await new Promise<void>(resolve => { gate.release = resolve; }); return { files: files() }; },
+    '/api/threads/chat-a/session-context': async () => { reads++; asked(); await new Promise<void>(resolve => { gate.release = resolve; }); return { files: files() }; },
     '/api/threads/chat-b/context': () => ({ threadId: 'chat-b' }),
-    '/api/threads/chat-b/context-files': () => ({ files: [{ ...files()[1], name: 'Chat B memory.md', path: '/tmp/chat-b-memory.md' }] }),
+    '/api/threads/chat-b/session-context': () => ({ files: [{ ...files()[1], name: 'Chat B memory.md', path: '/tmp/chat-b-memory.md' }] }),
   } });
   try {
     await f.open('chat-a'); await f.page.getByRole('button', { name: 'Context window: 25% used', exact: true }).click(); await requested;
     await f.page.getByRole('button', { name: 'Loading context window…', exact: true }).waitFor();
-    const cancelled = f.page.waitForEvent('requestfailed', { predicate: request => request.url().endsWith('/api/threads/chat-a/context-files') });
+    const cancelled = f.page.waitForEvent('requestfailed', { predicate: request => request.url().endsWith('/api/threads/chat-a/session-context') });
     await f.page.keyboard.press('Escape'); const failure = (await cancelled).failure(); assert.ok(failure); assert.match(failure.errorText, /aborted/i);
     await f.page.getByRole('button', { name: 'Loading context window…', exact: true }).waitFor({ state: 'hidden' }); assert.equal(await popupOf(f.page).isVisible(), false);
     await f.open('chat-b');
@@ -194,10 +194,10 @@ test('Ledger times out a stalled initial read, exposes Retry and ignores the lat
   const gate: { release?: () => void } = {}; let asked = () => {}, reads = 0; const requested = new Promise<void>(resolve => { asked = resolve; }), rows = files();
   const f = await fixture({ routes: { ...contextRoutes(),
     '/api/threads/chat-a/context': () => ({ threadId: 'wrong-chat' }),
-    '/api/threads/chat-a/context-files': async () => { if (++reads === 1) { const old = structuredClone(rows); asked(); await new Promise<void>(resolve => { gate.release = resolve; }); return { files: old }; } return { files: rows }; },
+    '/api/threads/chat-a/session-context': async () => { if (++reads === 1) { const old = structuredClone(rows); asked(); await new Promise<void>(resolve => { gate.release = resolve; }); return { files: old }; } return { files: rows }; },
   } });
   try {
-    await f.open('chat-a'); const timedOut = f.page.waitForEvent('requestfailed', { predicate: request => request.url().endsWith('/api/threads/chat-a/context-files'), timeout: 14000 });
+    await f.open('chat-a'); const timedOut = f.page.waitForEvent('requestfailed', { predicate: request => request.url().endsWith('/api/threads/chat-a/session-context'), timeout: 14000 });
     await f.page.locator('.composer .context-ring').click(); await requested;
     const busy = f.page.getByRole('button', { name: 'Loading context window…', exact: true }); assert.equal(await busy.getAttribute('aria-busy'), 'true'); assert.equal(await busy.innerText(), '…');
     await popupOf(f.page).getByRole('alert').waitFor({ timeout: 14000 }); const failure = (await timedOut).failure(); assert.ok(failure); assert.match(failure.errorText, /aborted/i); assert.match(await popupOf(f.page).innerText(), /Reading context took too long/); assert.match(await popupOf(f.page).innerText(), /Context usage unavailable/);
@@ -244,7 +244,8 @@ for (const colorScheme of colorSchemes) for (const [width, height] of [[900, 700
   });
 test('Ledger shows a refused save, keeps admission, and refreshes an external change while open', async () => {
   const rows = files(); let reads = 0;
-  const f = await fixture({ routes: { ...contextRoutes(), '/api/threads/chat-a/context-files': body => { if (body) return { __http: 409, error: 'Source changed; reopen Ledger.' }; reads++; return { files: rows }; } } });
+  const f = await fixture({ routes: { ...contextRoutes(), '/api/threads/chat-a/context-files': () => ({ __http: 409, error: 'Source changed; reopen Ledger.' }),
+    '/api/threads/chat-a/session-context': () => { reads++; return { files: rows }; } } });
   try {
     await open(f); const popup = popupOf(f.page), toggle = popup.getByRole('switch', { name: 'Include GOAL.md', exact: true });
     await toggle.click(); await popup.getByRole('alert').waitFor(); assert.match(await popup.getByRole('alert').innerText(), /Source changed/); assert.equal(await toggle.getAttribute('aria-checked'), 'true');
@@ -255,7 +256,7 @@ test('Ledger shows a refused save, keeps admission, and refreshes an external ch
 });
 test('Ledger reports unavailable context files with retry, and a new chat never shows the previous files', async () => {
   let failed = true;
-  const f = await fixture({ routes: { ...contextRoutes(), '/api/threads/chat-a/context-files': () => failed ? { __http: 502, error: 'Context files unavailable' } : { files: files() }, '/api/threads/chat-b/context-files': () => ({ files: [] }) } });
+  const f = await fixture({ routes: { ...contextRoutes(), '/api/threads/chat-a/session-context': () => failed ? { __http: 502, error: 'Context files unavailable' } : { files: files() }, '/api/threads/chat-b/session-context': () => ({ files: [] }) } });
   try {
     await f.open('chat-a'); await f.page.locator('.composer .context-ring').click(); const popup = popupOf(f.page);
     await popup.getByRole('alert').waitFor(); failed = false; await popup.getByRole('button', { name: 'Retry context files' }).click(); await popup.getByRole('switch', { name: 'Include GOAL.md', exact: true }).waitFor();
@@ -265,7 +266,7 @@ test('Ledger reports unavailable context files with retry, and a new chat never 
 
 test('Ledger rejects a malformed source response and recovers without losing the usage display', async () => {
   let malformed = true;
-  const f = await fixture({ routes: { ...contextRoutes(), '/api/threads/chat-a/context-files': () => malformed ? { files: [{ name: 'GOAL.md' }] } : { files: files() } } });
+  const f = await fixture({ routes: { ...contextRoutes(), '/api/threads/chat-a/session-context': () => malformed ? { files: [{ name: 'GOAL.md' }] } : { files: files() } } });
   try {
     await f.open('chat-a'); await f.page.locator('.composer .context-ring').click(); const popup = popupOf(f.page);
     await popup.getByRole('alert').waitFor(); assert.match(await popup.getByRole('alert').innerText(), /Context files unavailable/);
@@ -277,8 +278,9 @@ test('Ledger rejects a malformed source response and recovers without losing the
 test('Ledger applies every row returned by a switch and ignores a stale read racing its save', async () => {
   const rows = files(), gate: { release?: () => void } = {}; let reads = 0, loading = () => {};
   const requested = new Promise<void>(resolve => { loading = resolve; });
-  const f = await fixture({ routes: { ...contextRoutes(), '/api/threads/chat-a/context-files': async body => {
+  const f = await fixture({ routes: { ...contextRoutes(), '/api/threads/chat-a/context-files': body => {
     if (body) { rows[0].included = body.included; rows[2].included = body.included; return { files: rows }; }
+  }, '/api/threads/chat-a/session-context': async () => {
     if (++reads === 2) { const old = structuredClone(rows); loading(); return new Promise(resolve => { gate.release = () => resolve({ files: old }); }); }
     return { files: rows };
   } } });

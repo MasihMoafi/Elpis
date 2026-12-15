@@ -8,6 +8,7 @@ function contextRoutes() {
   const rows = files();
   return {
     '/api/threads/chat-a/context': () => ({ threadId: 'chat-a', ledger: { used: 50000, window: 200000, categories: [{ id: 'toolResults', label: 'Tool results', tokens: 50000 }] } }),
+    '/api/threads/chat-a/session-context': () => ({ files: rows, goal: null }),
     '/api/threads/chat-a/context-files': (body?: { path: string; included: boolean }) => { if (body) { const row = rows.find(row => row.path === body.path); if (!row) throw new Error(`Unknown context file: ${body.path}`); row.included = body.included; } return { files: rows }; },
   };
 }
