@@ -330,7 +330,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
       conversations.patchThread(original.id, { motherAgent: false });
       conversations.upsertThread(result.thread);
       moveClearedChatDraft(
-        original.id, result.thread.id, selectedRef.current?.id === original.id, draftStore, composer, attachmentState,
+        original.id, result.thread.id, selectedRef.current?.id, draftStore, composer, attachmentState,
       );
       if (selectedRef.current?.id === original.id && viewRef.current === "chat") {
         // The new chat is already created. Let it accept input while history and live updates connect.

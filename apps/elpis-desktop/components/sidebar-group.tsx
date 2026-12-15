@@ -1,7 +1,7 @@
 "use client";
 
 import type { HTMLAttributes, ReactElement, ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Folders, Globe, Heart, History, Pin, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 /** The class names each kind adds beside the shared `sidebar-group*` ones (a project's are the ones it always had). */
@@ -92,8 +92,25 @@ export function SidebarGroup({
   );
 }
 
-/** A section heading (Projects, Pinned, Recents) that folds its list, with the chevron a project row has. */
-export function SectionToggle({ name, count, open, onToggle }: { name: string; count?: number | undefined; open: boolean; onToggle: () => void }) {
+const sectionHeadings = {
+  pinned: ["Pinned", Pin],
+  projects: ["Projects", Folders],
+  browser: ["Browser", Globe],
+  love: ["Love Spot", Heart],
+  workflows: ["Workflows", Workflow],
+  recents: ["Recents", History],
+} as const;
+
+export type Foldable = (section: keyof typeof sectionHeadings, count: number) => ReactNode;
+
+export function SectionToggle({ section, icons, count, open, onToggle }: {
+  section: keyof typeof sectionHeadings;
+  icons: boolean;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const [name, Icon] = sectionHeadings[section];
   return (
     <div className="section-label">
       <Button
@@ -102,13 +119,14 @@ export function SectionToggle({ name, count, open, onToggle }: { name: string; c
         size="logo"
         className="section-toggle"
         aria-label={name}
-        aria-description={count === undefined ? undefined : `${count} items`}
+        title={icons ? name : undefined}
+        aria-description={`${count} ${count === 1 ? "item" : "items"}`}
         aria-expanded={open}
         onClick={onToggle}
       >
         <ChevronRight size={14} className="section-chevron" aria-hidden="true" />
-        {name}
-        {count !== undefined && <span className="section-count" aria-hidden="true">{count}</span>}
+        {icons ? <Icon aria-hidden="true" /> : name}
+        <span className="section-count" aria-hidden="true">{count}</span>
       </Button>
     </div>
   );

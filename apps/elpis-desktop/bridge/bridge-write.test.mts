@@ -447,7 +447,7 @@ test("the configured subagent count excludes the coordinator and preserves the e
   await save(7);
   const expected = (keyPath: string, value: number | null) => ({
     expectedVersion: "user-version",
-    reloadUserConfig: false,
+    reloadUserConfig: true,
     edits: [{ keyPath, value, mergeStrategy: "replace" }],
   });
   assert.deepEqual(writes().at(-1), expected("agents.max_concurrent_threads_per_session", 7));

@@ -145,3 +145,77 @@ test('Send shows the edit once through a held replacement, acknowledgement and d
     assert.equal(f.posts.filter(post => post.path.endsWith('/revert')).length, 1);
   });
 });
+
+test('editing an earlier version while working hides the old branch immediately and recovers a refused draft', async t => {
+  const file = 'File: notes.txt\nKeep this attachment';
+  const attached = (turnId: string, text: string) => {
+    const entry = user(turnId, turnId + '-user', text);
+    const attachment = { type: 'text', text: file, text_elements: [
+      { byteRange: { start: 0, end: Buffer.byteLength(file) }, placeholder: 'Attachment: notes.txt' },
+    ] };
+    entry.item.content.push(attachment);
+    return entry;
+  };
+  const history = [
+    user('earlier', 'earlier-user', 'Earlier input'), reply('earlier', 'Earlier reply'),
+    attached('middle', PROMPT), reply('middle', 'Old answer'),
+  ];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  t.after(() => release());
+  let attempts = 0;
+  await using(t, {
+    '/api/threads/chat-a': () => ({ thread, data: [...history].reverse(), nextCursor: 'older-page' }),
+    '/api/threads/chat-a/versions': () => ({ versions: [
+      { turnId: 'middle', index: 2, count: 2, previous: 'older-version' },
+    ] }),
+    '/api/threads/chat-a/revert': async () => {
+      if (++attempts > 1) return { turn: { id: 'retry' } };
+      await held;
+      return { __http: 503, error: 'Replacement refused' };
+    },
+  }, async f => {
+    const { page, composer } = f;
+    const turn = (text: string) => page.locator('.user-turn').filter({ hasText: text });
+    const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+    const revised = 'Revised earlier prompt';
+    const retry = 'Corrected after refusal';
+    await turn(PROMPT).getByRole('group', { name: 'Message versions' }).waitFor();
+    f.emit('message', { method: 'turn/started', params: { threadId: 'chat-a', turn: { id: 'later' } } });
+    f.emit('message', { method: 'item/started', params: { threadId: 'chat-a', ...user('later', 'later-user', 'Later request') } });
+    await turn('Later request').waitFor();
+    await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+    await composer.fill('Separate composer draft');
+    await turn(PROMPT).locator('.message-body').dblclick();
+    assert.equal(await edit.inputValue(), PROMPT);
+    await edit.fill(revised);
+    await edit.press('Enter');
+    assert.equal(await edit.count(), 0, 'Enter closes the editor before the engine responds');
+    assert.equal(await turn(revised).count(), 1);
+    await eventually(async () => assert.equal(attempts, 1));
+    await turn(revised).getByRole('list', { name: 'Message attachments' }).filter({ hasText: 'notes.txt' }).waitFor();
+    assert.equal(await turn('Later request').count(), 0);
+    assert.equal(await page.getByText('Old answer', { exact: true }).count(), 0);
+    assert.equal(await page.getByText('Earlier reply', { exact: true }).count(), 1);
+    await turn(revised).locator('.message-body').dblclick();
+    assert.equal(await edit.count(), 0, 'a pending bubble cannot submit another edit');
+    assert.equal(attempts, 1);
+
+    release();
+    await page.getByRole('alert', {}).filter({ hasText: 'Replacement refused' }).waitFor();
+    assert.equal(await edit.inputValue(), revised);
+    assert.equal(await turn('Later request').count(), 1);
+    assert.equal(await page.getByText('Old answer', { exact: true }).count(), 1);
+    await edit.fill(retry);
+    await edit.press('Enter');
+    await eventually(async () => assert.equal(attempts, 2));
+    f.emit('message', { method: 'item/started', params: { threadId: 'chat-a', ...attached('retry', retry) } });
+    await turn(retry).getByRole('button', { name: 'Edit message', exact: true }).waitFor();
+    assert.equal(await turn(retry).count(), 1);
+    assert.equal(await page.locator('.user-turn').count(), 2);
+    assert.equal(await composer.inputValue(), 'Separate composer draft');
+    assert.deepEqual(f.posts.filter(post => post.path.endsWith('/revert')).map(post => post.body), [
+      { beforeTurnId: 'middle', text: revised }, { beforeTurnId: 'middle', text: retry },
+    ]);
+  });
+});

@@ -35,6 +35,7 @@ const preferenceTypes: Record<string, string | readonly string[]> = {
   showContextUsage: "boolean",
   showAgentRuns: "boolean",
   colorfulChats: "boolean",
+  sidebarSectionIcons: "boolean",
   sidebarProjects: "boolean",
   sidebarPinned: "boolean",
   sidebarRecents: "boolean",

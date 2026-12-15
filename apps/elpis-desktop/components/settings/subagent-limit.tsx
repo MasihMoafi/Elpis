@@ -24,13 +24,13 @@ export function SubagentLimit({ settings }: { settings: ElpisSettings }) {
         throw new Error("Another configuration overrides this limit. Reload settings to see the active value.");
       setDraft(null);
     },
-    "Saved for new chats. Open chats keep their existing limit.",
+    "Saved. Running helpers can finish.",
   );
   return (
     <SettingsGroup title="Subagents">
       <SettingRow
         title="Parallel subagents"
-        description="How many helpers can work at once in a new chat. The main chat is counted separately."
+        description="How many helpers can work at once. The main chat is counted separately."
       >
         <Input
           type="number"

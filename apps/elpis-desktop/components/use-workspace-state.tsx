@@ -63,6 +63,7 @@ export function useWorkspaceState() {
   const sidebarStateStores = useWorkspaceSidebarState(
     session,
     options,
+    preferences.sidebarSectionIcons,
     thread => forward.openSplit(thread),
     (thread, focusDraft) => forward.openThread(thread, focusDraft),
   );

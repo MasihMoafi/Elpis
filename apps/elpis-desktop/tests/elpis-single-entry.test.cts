@@ -237,3 +237,44 @@ test('switching away during Clear keeps the pending text and file with the fresh
     assert.deepEqual(f.errors, []);
   } finally { held.resolve({ __http: 409, error: 'Closing fixture' }); await f.close(); }
 });
+
+for (const existing of ['', 'Already writing here']) {
+  test(`Clear resolves with the fresh chat already open and its composer ${existing ? 'occupied' : 'empty'}`, async () => {
+    const original = chat('elpis', 'Elpis', { motherAgent: true });
+    const fresh = chat('fresh', 'New conversation');
+    const held = Promise.withResolvers<object>();
+    const f = await fixture({
+      threads: [original, chat('chat-a', 'Ordinary chat'), fresh],
+      routes: {
+        '/api/threads/elpis': () => ({ thread: original, data: [
+          { turnId: 'earlier', item: { id: 'm1', type: 'agentMessage', text: 'Original message' } },
+        ], nextCursor: null }),
+        '/api/mother-agent/clear': () => held.promise,
+      },
+    });
+    try {
+      const { page, composer } = f;
+      const elpis = page.locator('aside.sidebar button[data-nav-page="mother"]');
+      await elpis.click();
+      await page.getByText('Original message', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Clear chat', exact: true }).click();
+      await page.getByRole('button', { name: 'Clearing…' }).waitFor();
+      await composer.fill('Draft during Clear');
+      await f.open('fresh');
+      if (existing) await composer.fill(existing);
+      held.resolve({ thread: { ...fresh, motherAgent: true, previousElpisChatId: original.id } });
+      await page.locator('aside.sidebar .thread-row[data-thread-id="elpis"]').waitFor();
+      assert.equal(await composer.inputValue(), existing || 'Draft during Clear');
+      if (existing) {
+        await page.getByText('Recover unsent message', { exact: true }).click();
+        await page.getByText('Draft during Clear', { exact: true }).waitFor();
+        await composer.fill('');
+        await page.getByRole('button', { name: 'Use in composer' }).click();
+      }
+      await f.open('chat-a');
+      await elpis.click();
+      assert.equal(await composer.inputValue(), 'Draft during Clear');
+      assert.deepEqual(f.errors, []);
+    } finally { held.resolve({ __http: 409, error: 'Closing fixture' }); await f.close(); }
+  });
+}

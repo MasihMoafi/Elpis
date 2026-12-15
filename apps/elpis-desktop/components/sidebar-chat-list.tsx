@@ -7,6 +7,7 @@ import { AgentsIcon, BrowserIcon, PinIcon } from "@/components/elpis-icons";
 import { LoadOnScroll } from "@/components/load-on-scroll";
 import { PendingImprovements } from "@/components/improvement-activity";
 import type { useReorder } from "@/components/reorder";
+import type { Foldable } from "@/components/sidebar-group";
 import { SidebarProjects } from "@/components/sidebar-projects";
 import { Button } from "@/components/ui/button";
 import type { Thread } from "@/lib/api";
@@ -42,7 +43,7 @@ type Props = {
   setCollapsedProjects: ReturnType<typeof useSidebarFolds>["setCollapsedProjects"];
   chatReorder: ReturnType<typeof useReorder>;
   projectReorder: ReturnType<typeof useReorder>;
-  foldable: (key: string, name: string, count?: number) => React.ReactNode;
+  foldable: Foldable;
   addProject: ReturnType<typeof createProjectActions>["addProject"];
   removeProject: ReturnType<typeof createProjectActions>["removeProject"];
   selectProject: ReturnType<typeof createProjectActions>["selectProject"];
@@ -132,7 +133,7 @@ export function SidebarChatList({
       )}
       {pinnedChats.length > 0 && (
         <section aria-label="Pinned">
-          <div className="section-label-row">{foldable("pinned", "Pinned", pinnedChats.length)}</div>
+          <div className="section-label-row">{foldable("pinned", pinnedChats.length)}</div>
           {(searchTerm || !collapsedSections.pinned) && pinnedChats.map(chatRows)}
         </section>
       )}
@@ -159,7 +160,7 @@ export function SidebarChatList({
       )}
       {!searchTerm && preferences.sidebarBrowser && browserPins.pins.length > 0 && (
         <section aria-label="Pinned browser pages">
-          <div className="section-label-row">{foldable("browser", "Browser", browserPins.pins.length)}</div>
+          <div className="section-label-row">{foldable("browser", browserPins.pins.length)}</div>
           {!collapsedSections.browser &&
             browserPins.pins.map(pin => (
               <div key={pin.url} className="thread-row">
@@ -190,7 +191,7 @@ export function SidebarChatList({
       )}
       {loveChats.length > 0 && (
         <section role="group" aria-label="Love Spot">
-          <div className="section-label-row">{foldable("love", "Love Spot", loveChats.length)}</div>
+          <div className="section-label-row">{foldable("love", loveChats.length)}</div>
           {!collapsedSections.love &&
             loveChats.map(thread => (
               <div key={thread.id}>
@@ -203,7 +204,7 @@ export function SidebarChatList({
       {workflowChats.length > 0 && (
         <section role="group" aria-label="Workflows">
           <div className="section-label-row">
-            {foldable("workflows", "Workflows", workflowChats.length)}
+            {foldable("workflows", workflowChats.length)}
             <Button
               variant="ghost"
               size="icon-xs"
@@ -231,7 +232,7 @@ export function SidebarChatList({
           {...(!searchTerm ? chatReorder.targetProps("recents", true) : {})}
         >
           <div className="section-label-row" {...(grouped ? chatReorder.targetProps("recents", true) : {})}>
-            {searchTerm ? <div className="section-label">Results</div> : foldable("recents", "Recents", recentChats.length)}
+            {searchTerm ? <div className="section-label">Results</div> : foldable("recents", recentChats.length)}
             {markRead}
             {!searchTerm && (
               <GroupAndSortMenu
@@ -284,13 +285,15 @@ export function SidebarChatList({
               variant="ghost"
               size="sm"
               className="min-w-0 flex-1 justify-start text-muted-foreground"
+              aria-label={`Agent runs (${agentRuns.length + unlinked.length})`}
+              title={preferences.sidebarSectionIcons ? "Agent runs" : undefined}
               aria-expanded={agentRunsOpen}
               aria-controls="agent-runs"
               onClick={() => setAgentRunsOpen(open => !open)}
             >
               <ChevronRight size={13} className={agentRunsOpen ? "rotate-90" : undefined} />
               <AgentsIcon size={14} />
-              Agent runs ({agentRuns.length + unlinked.length})
+              {!preferences.sidebarSectionIcons && "Agent runs "}({agentRuns.length + unlinked.length})
             </Button>
             <MoreMenu actions={runActions} label="Agent runs actions" title="Hide Agent runs or delete their history" />
           </RightClickMenu>

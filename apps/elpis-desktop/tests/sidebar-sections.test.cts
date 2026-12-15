@@ -1,6 +1,7 @@
 // Masih, 23 Oct (screenshot of the sidebar): "I should be able to collapse these as well"; then "When I say change one thing I want it to apply to all those similar elements in the UI." So: every section heading of the sidebar folds, and a new heading that does not breaks this test.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const { fixture, CWD } = require('./parity-fixture.cts');
 const { chooseTheme, leaveSettings, openSettings } = require('./controls.cts');
 
@@ -60,6 +61,61 @@ for (const thread of threads) {
   routes[`/api/threads/${thread.id}`] = () => ({ thread, data: [], nextCursor: null });
   routes[`/api/threads/${thread.id}/resume`] = () => ({ thread, activeTurnId: null });
 }
+
+test('section icons keep headings accessible, fold with the keyboard and survive reload at minimum width', async () => {
+  const chats = [
+    { ...chat('chat-a', 'drills'), forkedFromId: 'original' },
+    chat('chat-b', 'Love Spot · Draft'),
+    chat('chat-c', 'A recent chat'),
+  ];
+  const f = await fixture({ threads: chats, height: 960, storage: {
+    'elpis-sidebar-width': '200',
+    'elpis-pinned-chats-v1': JSON.stringify(['chat-a']),
+    'elpis-projects-v1': JSON.stringify({ projects: [{ id: 'notes', name: 'Notes', cwd: CWD }], selectedId: null }),
+  } });
+  try {
+    const { page } = f;
+    const sidebar = page.locator('aside.sidebar');
+    const heading = (name: string) => sidebar.locator('.thread-list').getByRole('button', { name, exact: true });
+    const changeMode = async () => {
+      await sidebar.getByRole('button', { name: 'Sidebar sections' }).click();
+      await page.getByRole('menuitemcheckbox', { name: 'Use section icons' }).click();
+      await page.keyboard.press('Escape');
+    };
+    const pinned = heading('Pinned');
+    const link = sidebar.locator('[data-thread-id="chat-a"] .thread-link');
+    await link.waitFor();
+    assert.equal((await sidebar.boundingBox())?.width, 200);
+    assert.equal(await link.innerText(), 'drills');
+    assert.equal(await pinned.getAttribute('title'), 'Pinned');
+    for (const name of ['Pinned', 'Love Spot', 'Projects', 'Recents']) {
+      const button = heading(name);
+      await button.hover();
+      assert.equal(await button.getAttribute('title'), name);
+      assert.ok(!new RegExp(name, 'i').test(await button.innerText()));
+      assert.ok(await button.locator('svg:not(.section-chevron)').boundingBox(), name);
+    }
+    if (process.env.ELPIS_REVIEW_SHOTS) {
+      await sidebar.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, 'sidebar-section-icons.png'), animations: 'disabled' });
+    }
+    await pinned.press('Enter');
+    await link.waitFor({ state: 'detached' });
+    assert.equal((await pinned.innerText()).trim(), '1');
+    await page.reload();
+    await pinned.waitFor();
+    assert.equal(await pinned.getAttribute('aria-expanded'), 'false');
+    assert.equal(await pinned.getAttribute('title'), 'Pinned');
+    await pinned.press('Space');
+    await link.waitFor();
+    assert.equal(await link.innerText(), 'drills');
+    await changeMode();
+    assert.match(await pinned.innerText(), /Pinned/i);
+    await page.reload();
+    await pinned.waitFor();
+    assert.match(await pinned.innerText(), /Pinned/i);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 test('Colorful gives sidebar titles stable colours without changing manual choices or activity', async () => {
   const f = await fixture({ routes, height: 900, storage: {

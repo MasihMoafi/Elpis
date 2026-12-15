@@ -57,12 +57,12 @@ for (const colorScheme of ['light', 'dark']) test(`recorded spawned agents nest 
     for (const [thread, depth] of [[child, 1], [grandchild, 2], [helper, 2]] as const) {
       assert.ok(await branch(thread.id).boundingBox(), 'a subagent has a visible branch mark even without chat colours');
       assert.equal(await allRows(thread.id).count(), 1, 'each agent has exactly one sidebar row');
-      assert.equal(await row(page, thread.id).evaluate(el => getComputedStyle(el).paddingLeft), '0px');
+      assert.equal(await row(page, thread.id).evaluate(el => getComputedStyle(el).paddingLeft), `${depth * 14}px`);
       const owner = depth === 2 ? child : parent;
       const label = await row(page, thread.id).locator('.thread-title').boundingBox();
       const ownerLabel = await row(page, owner.id).locator('.thread-title').boundingBox();
       assert.ok(label && ownerLabel);
-      assert.equal(label.x - ownerLabel.x, 0, 'nested names keep the same leading edge at every depth');
+      assert.equal(label.x - ownerLabel.x, 14, 'each generation indents the name by one step');
     }
     const icon = row(page, child.id).getByRole('img', { name: 'OpenAI', exact: true });
     assert.equal(await icon.evaluate(el => (el as HTMLImageElement).naturalWidth > 0), true);

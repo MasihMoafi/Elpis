@@ -7,6 +7,7 @@ type Options = {
   height?: number;
   colorScheme?: string;
   showScrollbars?: boolean;
+  nativeClipboard?: boolean;
   chat?: Turn[];
   routes?: Record<string, () => object>;
 };
@@ -40,6 +41,30 @@ async function using(options: Options, run: (f: Fixture) => Promise<void>) {
     await f.close();
   }
 }
+
+test('quoted display math renders without quote markers and selected formulas copy once', async () => {
+  const equation = '4a^3 + 2b^3 = c^3.';
+  const reply = [
+    'Given \\(x\\) and $x^3$, compare:',
+    `> \\[\n> ${equation}\n> \\]`,
+    '> $$\n> x > 2\n> $$',
+    'Code: `\\(z\\)`.',
+  ].join('\n\n');
+  await using({ chat: [['t1', 'Check formulas', reply]], nativeClipboard: true }, async ({ page }) => {
+    const body = page.locator('.message.agent .markdown').first();
+    await body.locator('.katex').first().waitFor();
+    const displays = body.locator('blockquote .katex-display');
+    assert.deepEqual(await displays.locator('math annotation').allTextContents(), [equation, 'x > 2']);
+    assert.doesNotMatch(await displays.first().locator('.katex-html').innerText(), />/);
+    assert.match(await displays.last().locator('.katex-html').innerText(), />/);
+    assert.equal(await body.locator('code').innerText(), '\\(z\\)');
+    await body.selectText();
+    await page.keyboard.press('ControlOrMeta+c');
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(copied.replace(/\s+/g, ' ').trim(),
+      `Given $x$ and $x^3$, compare: $$${equation}$$ $$x > 2$$ Code: \\(z\\).`);
+  });
+});
 
 test('wide display KaTeX stays contained and never scrolls .chat-scroll sideways', async () => {
   const rtlQuote = '> آرش، کاورلتر JISA و جدول مقایسه رو اصلاح کردم و فایل‌ها رو برات می‌فرستم.';

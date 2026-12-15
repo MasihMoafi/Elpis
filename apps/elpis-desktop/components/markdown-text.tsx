@@ -172,6 +172,33 @@ const urlTransform = (url: string) => (url.startsWith("file:///") ? url : defaul
 const PLUGINS = [remarkGfm, remarkMath, linkFilePaths];
 const noImage = ({ alt }: React.ComponentProps<"img">) => (alt ? <span>{alt}</span> : null);
 
+// KaTeX renders both accessible MathML and visual HTML. Copy one TeX expression
+// per formula, including when a drag starts or ends inside a superscript.
+function copyMath(event: React.ClipboardEvent<HTMLDivElement>) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0).cloneRange();
+  const formula = (node: Node) =>
+    (node instanceof Element ? node : node.parentElement)?.closest(".katex-display, .katex");
+  const start = formula(range.startContainer);
+  const end = formula(range.endContainer);
+  if (start) range.setStartBefore(start.closest(".katex-display") ?? start);
+  if (end) range.setEndAfter(end.closest(".katex-display") ?? end);
+
+  const copy = document.createElement("div");
+  copy.append(range.cloneContents());
+  const annotations = copy.querySelectorAll('.katex-mathml annotation[encoding="application/x-tex"]');
+  if (!annotations.length) return;
+  event.clipboardData.setData("text/html", copy.innerHTML);
+  for (const annotation of annotations) {
+    const display = annotation.closest(".katex-display");
+    const delimiter = display ? "$$" : "$";
+    (display ?? annotation.closest(".katex"))?.replaceWith(delimiter + annotation.textContent + delimiter);
+  }
+  event.clipboardData.setData("text/plain", copy.textContent);
+  event.preventDefault();
+}
+
 type MarkdownProps = { text: string; file?: { cwd: string; path: string }; allowImages?: boolean };
 function MarkdownBody({
   text,
@@ -224,7 +251,7 @@ function MarkdownBody({
     };
   }, [file?.cwd, file?.path, allowImages, copyCode, source]);
   return (
-    <div className="markdown">
+    <div className="markdown" onCopy={copyMath}>
       <Markdown remarkPlugins={PLUGINS} rehypePlugins={HIGHLIGHT} components={rendered} urlTransform={urlTransform}>
         {source}
       </Markdown>

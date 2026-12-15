@@ -2,7 +2,7 @@ import type React from "react";
 import { FolderIcon, PlusIcon } from "@/components/elpis-icons";
 import { ProjectActions } from "@/components/project-picker";
 import { ReorderItem, type useReorder } from "@/components/reorder";
-import { SidebarGroup } from "@/components/sidebar-group";
+import { SidebarGroup, type Foldable } from "@/components/sidebar-group";
 import { Button } from "@/components/ui/button";
 import type { Thread } from "@/lib/api";
 import type { createProjectActions } from "@/lib/project-actions";
@@ -20,7 +20,7 @@ type Props = {
   chatReorder: ReturnType<typeof useReorder>;
   projectReorder: ReturnType<typeof useReorder>;
   setCollapsedProjects: ReturnType<typeof useSidebarFolds>["setCollapsedProjects"];
-  foldable: (key: string, name: string, count?: number) => React.ReactNode;
+  foldable: Foldable;
   addProject: ReturnType<typeof createProjectActions>["addProject"];
   removeProject: ReturnType<typeof createProjectActions>["removeProject"];
   selectProject: ReturnType<typeof createProjectActions>["selectProject"];
@@ -52,7 +52,7 @@ export function SidebarProjects({
   return (
     <section aria-label="Projects">
       <div className="section-label-row">
-        {projects.length > 0 && foldable("projects", "Projects", projects.length)}
+        {projects.length > 0 && foldable("projects", projects.length)}
         <Button
           variant="ghost"
           size={projects.length ? "icon-xs" : "sm"}

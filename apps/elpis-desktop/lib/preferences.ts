@@ -21,6 +21,7 @@ export type Preferences = {
   showContextUsage: boolean;
   showAgentRuns: boolean;
   colorfulChats: boolean;
+  sidebarSectionIcons: boolean;
   sidebarProjects: boolean;
   sidebarPinned: boolean;
   sidebarRecents: boolean;
@@ -88,6 +89,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   showContextUsage: true,
   showAgentRuns: false,
   colorfulChats: false,
+  sidebarSectionIcons: true,
   sidebarProjects: true,
   sidebarPinned: true,
   sidebarRecents: true,

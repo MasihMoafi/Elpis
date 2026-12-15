@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { SectionToggle } from "@/components/sidebar-group";
+import { SectionToggle, type Foldable } from "@/components/sidebar-group";
 import { useBookmarks, useChatAttention, usePins, useSidebarFolds, useChatGroups } from "@/lib/use-sidebar-state";
 import { useWorkspaceDialogState } from "@/lib/use-workspace-dialog-state";
 import { useWorkspaceNotices } from "@/lib/use-workspace-notices";
@@ -11,6 +11,7 @@ import type { Thread } from "@/lib/api";
 export function useWorkspaceSidebarState(
   session: ReturnType<typeof useConversationSession>,
   options: ReturnType<typeof useConversationOptions>,
+  sidebarSectionIcons: boolean,
   openSplit: (thread: Thread) => void,
   openThread: (thread: Thread, focusDraft: boolean) => Promise<void>,
 ) {
@@ -32,9 +33,10 @@ export function useWorkspaceSidebarState(
     collapsedProjects = folds.projects,
     collapsedSections = folds.sections;
   /** The heading of a sidebar section: every one of them folds its list the same way. */
-  const foldable = (key: string, name: string, count?: number) => (
+  const foldable: Foldable = (key, count) => (
     <SectionToggle
-      name={name}
+      section={key}
+      icons={sidebarSectionIcons}
       count={count}
       open={!collapsedSections[key]}
       onToggle={() =>

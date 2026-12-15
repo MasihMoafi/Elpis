@@ -15,12 +15,13 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SearchField } from "@/components/ui/search-field";
 import type { Thread } from "@/lib/api";
 import type { createChatNavigation } from "@/lib/chat-navigation";
-import type { useAppPreferences } from "@/lib/preferences";
+import { savePreferences, type useAppPreferences } from "@/lib/preferences";
 import { SIDEBAR_SECTIONS, setSidebarSection } from "@/lib/sidebar-sections";
 import { shortcutHint, shortcutTitle } from "@/lib/shortcuts";
 import { SIDEBAR, type useAppearance } from "@/lib/use-appearance";
@@ -83,6 +84,21 @@ function SidebarSections({ preferences }: Pick<Props, "preferences">) {
             </DropdownMenuCheckboxItem>
           ))}
         </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem
+          checked={preferences.sidebarSectionIcons}
+          closeOnClick={false}
+          onCheckedChange={sidebarSectionIcons => {
+            try {
+              savePreferences({ sidebarSectionIcons });
+              setError("");
+            } catch {
+              setError("Could not save section icons. Try again.");
+            }
+          }}
+        >
+          Use section icons
+        </DropdownMenuCheckboxItem>
         {error && <p role="alert" className="px-2 text-xs text-destructive">{error}</p>}
       </DropdownMenuContent>
     </DropdownMenu>

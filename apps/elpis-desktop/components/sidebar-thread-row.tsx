@@ -243,6 +243,7 @@ export function createSidebarThreadRow({
             </span>
             <button
               data-slot="chat-row"
+              aria-description={thread.forkedFromId ? "Continued agent chat" : undefined}
               className="thread-link"
               data-conversation-colour={colorfulChats ? WORKFLOW_COLOURS[chatIdentity(thread.id).colour % WORKFLOW_COLOURS.length] : undefined}
               onPointerEnter={() => prefetchThread(thread)}
@@ -293,7 +294,6 @@ export function createSidebarThreadRow({
                   {origin}
                 </span>
               )}
-              {thread.forkedFromId && <span className="thread-nickname">Continued agent chat</span>}
             </button>
             {providerIcon && (
               <span className="conversation-activity-slot">{statusIndicator}</span>

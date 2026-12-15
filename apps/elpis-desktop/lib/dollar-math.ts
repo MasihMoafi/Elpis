@@ -36,6 +36,19 @@ function money(part: string): string {
   return [...part].map((char, at) => (escaped.has(at) ? "\\$" : char)).join("");
 }
 
+// Let Markdown consume the quote prefix on each line. Moving the opening fence outside
+// the quote would turn the remaining prefixes into greater-than signs inside the formula.
+function bracketDisplay(match: string, math: string, offset: number, source: string): string {
+  const line = source.slice(source.lastIndexOf("\n", offset - 1) + 1, offset);
+  const quote = line.match(/^[ \t]*(?:>[ \t]*)+/)?.[0];
+  if (!quote) return `\n$$\n${math.trim()}\n$$\n`;
+  const open = line === quote ? "$$" : `\n${quote}$$`;
+  const body = /^[ \t]*\r?\n/.test(math) ? math : `\n${quote}${math.trimStart()}`;
+  const content = /\n[ \t]*(?:>[ \t]*)+$/.test(body) ? body : `${body.trimEnd()}\n${quote}`;
+  const rest = source[offset + match.length];
+  return open + content + "$$" + (rest && rest !== "\n" && rest !== "\r" ? `\n${quote}` : "");
+}
+
 /** Models write math as \( … \) and \[ … \] as often as $ … $ and $$ … $$; remark-math reads only dollars, so the
  * bracket forms become dollars everywhere except inside code, a line that is only $$ … $$ is a display formula, and
  * a dollar of an amount of money is no formula. */
@@ -48,8 +61,9 @@ export function dollarMath(text: string): string {
         ? part
         : money(
             part
-              .replace(/^[ \t]*\$\$([^\n]+?)\$\$[ \t]*$/gm, (_, math: string) => `$$\n${math.trim()}\n$$`)
-              .replace(/\\\[([\s\S]+?)\\\]/g, (_, math: string) => `\n$$\n${math.trim()}\n$$\n`)
+              .replace(/^([ \t]*(?:>[ \t]*)*)\$\$([^\n]+?)\$\$[ \t]*$/gm, (_, prefix: string, math: string) =>
+                `${prefix}$$\n${prefix}${math.trim()}\n${prefix}$$`)
+              .replace(/\\\[([\s\S]+?)\\\]/g, bracketDisplay)
               .replace(/\\\(([\s\S]+?)\\\)/g, (_, math: string) => `$${math.trim()}$`),
           ),
     )

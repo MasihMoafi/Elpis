@@ -111,14 +111,14 @@ test('Parallel subagents preserves a rejected draft, saves a helper count and re
     assert.equal(await field.inputValue(), '9');
     reject = false;
     await field.press('Enter');
-    await f.page.getByText('Saved for new chats.', { exact: false }).first().waitFor();
+    await f.page.getByText('Saved. Running helpers can finish.', { exact: false }).first().waitFor();
     assert.equal(saved, 9);
     await f.page.reload();
     await open();
     assert.equal(await field.inputValue(), '9');
     const group = f.page.locator('.settings-group').filter({ has: field });
     await group.getByRole('button', { name: 'Use default', exact: true }).click();
-    await f.page.getByText('Saved for new chats.', { exact: false }).first().waitFor();
+    await f.page.getByText('Saved. Running helpers can finish.', { exact: false }).first().waitFor();
     assert.equal(saved, null);
     assert.equal(await field.inputValue(), '');
   } finally { await f.close(); }

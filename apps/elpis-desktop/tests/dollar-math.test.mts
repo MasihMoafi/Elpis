@@ -11,6 +11,16 @@ test('bracket math becomes dollar math and a $$ line becomes a display block', (
   assert.equal(dollarMath('Plain $a^2$ stays.'), 'Plain $a^2$ stays.', 'single dollars are already what remark-math reads');
 });
 
+test('display math stays inside its Markdown quote and retains real comparisons', () => {
+  const display = '> $$\n> 4a^3 + 2b^3 = c^3.\n> $$';
+  assert.equal(dollarMath(display), display);
+  assert.equal(dollarMath('> \\[\n> 4a^3 + 2b^3 = c^3.\n> \\]'), display);
+  assert.equal(dollarMath('> $$4a^3 + 2b^3 = c^3.$$'), display);
+  assert.equal(dollarMath('> > \\[ x > 2 \\]'), '> > $$\n> > x > 2\n> > $$');
+  assert.equal(dollarMath('> \\(x^3 > y\\)'), '> $x^3 > y$');
+  assert.equal(dollarMath('> \\[\n> x > 2'), '> \\[\n> x > 2');
+});
+
 test('inline code and fenced code keep their source', () => {
   assert.equal(dollarMath('Code stays code: `\\(x\\)` and `$y$`, but \\(z\\) is math.'), 'Code stays code: `\\(x\\)` and `$y$`, but $z$ is math.');
   const fenced = '```\n\\[ not math \\]\n$$ also not $$\n```';

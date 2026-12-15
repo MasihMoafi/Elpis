@@ -161,7 +161,7 @@ export async function impl_saveSettings(this: DesktopClient, clientState: Client
   await internal_rpc(this, clientState, "config/batchWrite", {
     edits,
     expectedVersion: input.version,
-    reloadUserConfig: false,
+    reloadUserConfig: typeof input.options === "object" && input.options !== null && Object.hasOwn(input.options, "subagentLimit"),
   });
   clientState.catalog = null;
   return this.settings();

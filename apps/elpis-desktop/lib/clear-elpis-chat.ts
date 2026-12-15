@@ -3,15 +3,16 @@ import type { useComposerState } from "./use-composer-state";
 import type { useDraftStore } from "./use-drafts";
 
 // While Clear is in flight, navigation saves the pending draft under the original chat.
-// Only read or reset the live composer if it still belongs to that chat.
+// Keep the live composer in sync if either end of the move is already open.
 export function moveClearedChatDraft(
   original: string,
   fresh: string,
-  stillSelected: boolean,
+  selectedId: string | undefined,
   drafts: ReturnType<typeof useDraftStore>,
   composer: ReturnType<typeof useComposerState>,
   attachments: ReturnType<typeof useComposerAttachments>,
 ) {
+  const stillSelected = selectedId === original;
   const text = stillSelected ? composer.textRef.current : drafts.savedDraft(original);
   const files = stillSelected ? attachments.attachmentsRef.current : drafts.savedAttachments(original);
   if (!text && !files.length) return;
@@ -27,5 +28,9 @@ export function moveClearedChatDraft(
     composer.setText("");
     composer.pickedMentions.current.clear();
     attachments.setAttachments([]);
+  } else if (selectedId === target) {
+    composer.setText(text);
+    composer.pickedMentions.current = new Map(mentions.map(mention => [mention.path, mention]));
+    attachments.setAttachments(files);
   }
 }
