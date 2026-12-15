@@ -105,6 +105,21 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
         <SettingRow title="Theme" description="Use light or dark, or follow your system.">
           <Segmented label="Theme" value={theme} options={OPTIONS} onChange={onTheme} />
         </SettingRow>
+        <SettingRow
+          title="Corner style"
+          description="Rounded gives controls smooth edges. Sharp and Cut keep straight edges."
+        >
+          <Segmented
+            label="Corner style"
+            value={preferences.cornerStyle}
+            options={[
+              { value: "cut", label: "Cut" },
+              { value: "sharp", label: "Sharp" },
+              { value: "rounded", label: "Rounded" },
+            ]}
+            onChange={cornerStyle => save({ cornerStyle })}
+          />
+        </SettingRow>
         <SettingRow title="Colorful" description="Give each sidebar chat a stable title colour. Colours you choose take priority.">
           <Switch
             aria-label="Colorful"
@@ -179,18 +194,6 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
             value={preferences.codeSize}
             options={SIZES}
             onChange={codeSize => save({ codeSize })}
-          />
-        </SettingRow>
-        <SettingRow title="Corner style" description="Corners of controls and panels across the app.">
-          <Segmented
-            label="Corner style"
-            value={preferences.cornerStyle}
-            options={[
-              { value: "cut", label: "Cut" },
-              { value: "sharp", label: "Sharp" },
-              { value: "rounded", label: "Rounded" },
-            ]}
-            onChange={cornerStyle => save({ cornerStyle })}
           />
         </SettingRow>
         <SettingRow title="Transcript width" description="Maximum width of the transcript and composer columns.">

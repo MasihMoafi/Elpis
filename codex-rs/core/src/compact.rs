@@ -814,7 +814,9 @@ async fn drain_to_completed(
         };
         match event {
             Ok(ResponseEvent::OutputItemDone(item)) => {
-                if let Some(text) = last_assistant_message_from_item(&item, /*plan_mode*/ false) {
+                if let Some(text) =
+                    last_assistant_message_from_item(&item, /*plan_mode*/ false)
+                {
                     summary = Some(text);
                 }
                 // Post-turn output enters history only through a successful replacement.

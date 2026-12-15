@@ -38,7 +38,7 @@ export function codeFontProblem(name: string): string | null {
 const step = (value: unknown, fallback: ReadingStep): ReadingStep =>
   value === "s" || value === "m" || value === "l" ? value : fallback;
 /** The CSS variables for these choices; a value that is not one of the choices, or a refused font name, is the default. */
-export function readingStyle(choices: { [K in keyof Reading]?: unknown }): Record<string, string> {
+export function readingStyle(choices: { [K in keyof Reading]?: unknown }) {
   const ui = choices.interfaceFont === "serif" ? SERIF : SANS;
   const chat = choices.chatFont;
   const code =

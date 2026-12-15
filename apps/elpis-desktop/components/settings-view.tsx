@@ -1,7 +1,7 @@
 "use client";
 
 import "@/components/settings/settings.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSteadyRowList } from "@/lib/whole-rows";
 import { AppearanceSettings, type ThemeChoice } from "@/components/appearance-settings";
 import { ArchivedView } from "@/components/archived-view";
@@ -74,7 +74,8 @@ const TABS = [
     label: "Appearance",
     group: "personal",
     Icon: ThemeIcon,
-    words: "theme dark light system colour color colorful sidebar chats fonts interface transcript size width code",
+    words:
+      "theme dark light system corners style smooth edges rounded sharp cut palette accent colour color colorful sidebar chats fonts interface transcript size width code",
   },
   {
     id: "voice",
@@ -224,6 +225,10 @@ export function SettingsView({
   );
   const visibleGroups = groups.filter(group => shown.some(item => item.group === group.id));
   const [tab, setTab] = useState<Tab>(() => settingsTab(initialTab));
+  // The tabs share a scroll container. A long page must not hide the next page's first controls.
+  useLayoutEffect(() => {
+    if (settingsPage.current) settingsPage.current.scrollTop = 0;
+  }, [tab]);
   const [visited, setVisited] = useState<Tab[]>(() => [settingsTab(initialTab)]);
   const selectTab = (destination: SettingsDestination) => {
     const next = settingsTab(destination);

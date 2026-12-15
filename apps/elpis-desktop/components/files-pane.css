@@ -27,13 +27,13 @@
 .tree-head { display:flex; align-items:center; gap:2px; flex-shrink:0; padding:8px 6px 6px 8px; }
 .tree-filter { flex:1; min-width:0; height:32px; }
 .tree-list { flex:1; min-height:0; overflow:auto; padding:2px 0 8px; outline:none; }
-.tree-row { display:flex; align-items:center; gap:4px; min-height:28px; padding-inline-end:10px; font-size:var(--text-sm); color:var(--foreground); cursor:pointer; white-space:nowrap; outline:none; }
+.tree-row { display:flex; align-items:center; gap:var(--disclosure-gap); min-height:28px; padding-inline-end:10px; font-size:var(--text-sm); color:var(--foreground); cursor:pointer; white-space:nowrap; outline:none; }
 .tree-row:hover { background:var(--hover); }
 .tree-row[aria-selected="true"] { background:var(--selected); }
 .tree-row[aria-current="true"] .tree-name { font-weight:600; }
 .tree-row:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
 .tree-row[data-flash] { background:color-mix(in oklab, var(--context) 28%, transparent); transition:background .3s; }
-.tree-chevron { flex-shrink:0; width:14px; height:14px; color:var(--muted-foreground); transition:transform .12s; }
+.tree-chevron { flex-shrink:0; width:var(--disclosure-size); height:var(--disclosure-size); color:var(--muted-foreground); transition:transform .12s; }
 .tree-chevron.open { transform:rotate(90deg); }
 .tree-icon { flex-shrink:0; color:var(--muted-foreground); }
 .tree-name { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }

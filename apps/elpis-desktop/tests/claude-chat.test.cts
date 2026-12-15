@@ -1,6 +1,6 @@
 // The chat as Claude's desktop app has it: Back and Forward between chats and pages, a message menu (copy, rewind,
 // edit, fork), a rail of ticks that marks each prompt, a side panel whose header lines up with the chat tabs while the
-// message box keeps one row, and a tight gap under each reply. Local bridge fixture with a fake desktop; no engine.
+// message box keeps one row, and clear space around message actions. Local bridge fixture with a fake desktop; no engine.
 const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 type Locator = {
@@ -246,7 +246,55 @@ for (const colorScheme of ['light']) {
   }));
 }
 
-// 19 Oct (d9f2a0ff4): hover actions hang under a message, so the gap to the next one holds the 28px buttons plus air.
+test('message actions keep clear of the next prompt, reply and folded work on hover and focus', () => using({
+  width: 900, height: 900, colorScheme: 'dark',
+  chat: [
+    ['first', 'Check the document.', 'I found two headings.', [], null],
+    ['second', 'عنوان دوم را بررسی کن.', 'The headings match.', [
+      { id: 'progress', type: 'agentMessage', text: 'Checking the second heading.' },
+      { id: 'search', type: 'mcpToolCall', server: 'files', tool: 'search', status: 'completed', arguments: {} },
+    ], null],
+  ],
+}, async f => {
+  const { page } = f;
+  await f.open('chat-a');
+  const more = page.locator('.user-turn').last().getByRole('button', { name: 'More message actions', exact: true });
+  const gaps = () => page.evaluate(() => {
+    const box = (selector: string) => {
+      const rect = document.querySelector(selector)?.getBoundingClientRect();
+      if (!rect?.height) throw Error(`Missing visible ${selector}`);
+      return rect;
+    };
+    const prompt = box('.turn + .turn .message.user');
+    const actions = box('.turn + .turn .user-turn .message-actions');
+    const replyActions = box('.message.agent .message-actions');
+    return {
+      promptToActions: actions.top - prompt.bottom,
+      actionsToWork: box('.worked-for > summary').top - actions.bottom,
+      actionsToReply: box('.message.agent .message-body').top - box('.user-turn .message-actions').bottom,
+      replyToActions: replyActions.top - box('.message.agent .message-body').bottom,
+      actionsToPrompt: prompt.top - replyActions.bottom,
+    };
+  });
+  const rest = await gaps();
+  assert.deepEqual(rest, { promptToActions: 12, actionsToWork: 16, actionsToReply: 16, replyToActions: 12, actionsToPrompt: 16 });
+  await more.hover();
+  assert.deepEqual(await gaps(), rest);
+  await page.mouse.move(4, 4);
+  await more.focus();
+  assert.deepEqual(await gaps(), rest);
+  await page.locator('.worked-for > summary').click();
+  const work = page.locator('.worked-for-body');
+  await work.locator('.activity-group').waitFor();
+  const compact = await work.evaluate(root => {
+    const message = root.querySelector('.message.agent')!;
+    const next = root.querySelector('.activity-group')!.getBoundingClientRect();
+    return { gap: next.top - message.getBoundingClientRect().bottom, buttons: message.querySelector('.message-actions')?.getClientRects().length ?? 0 };
+  });
+  assert.equal(compact.buttons, 0);
+  assert.ok(compact.gap >= 8 && compact.gap <= 12, `mid-turn activity stays compact (${compact.gap}px)`);
+}));
+
 test('the new surfaces paint no orange in the light theme: the @ picker, the + menu, a message menu, the prompt rail, the back buttons and the side panel', () => using({ colorScheme: 'light', storage: { 'elpis-preferences-v1': JSON.stringify({ accent: 'blue' }) } }, async f => {
   const { page, composer } = f;
   await f.open('chat-a');

@@ -322,3 +322,47 @@ test('long sidebar lists keep every visible chat row and heading whole at rest, 
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('command and chat arrows share spacing and the read button leaves the whole arrow clickable', async () => {
+  const parent = chat('chat-a', 'Planning');
+  const child = { ...chat('child', 'Research'), parentThreadId: parent.id };
+  const command = { id: 'check', type: 'commandExecution', command: 'pwd', cwd: CWD, status: 'completed', exitCode: 0, aggregatedOutput: CWD, commandActions: [{ type: 'unknown', command: 'pwd' }] };
+  const f = await fixture({ height: 960, storage: { 'elpis-sidebar-width': '200' },
+    threads: [parent, child, chat('chat-b', 'Notes')], chat: [['t1', 'Check the directory', 'Done.', [command]]] });
+  try {
+    const { page } = f;
+    await f.open(parent.id);
+    await page.locator('.worked-for > summary').click();
+    const summary = page.locator('.activity-group > summary');
+    await summary.hover();
+    const row = page.locator('.thread-row[data-thread-id="chat-a"]');
+    const toggle = row.getByRole('button', { name: /agents in Planning/ });
+    await toggle.hover();
+    const spacing = (container: import('playwright-core').Locator, icon: string, next: string) =>
+      container.evaluate((element, [icon, next]) => {
+        const box = element.getBoundingClientRect();
+        const arrow = element.querySelector(icon)!.getBoundingClientRect();
+        const neighbour = element.querySelector(next)!.getBoundingClientRect();
+        return [arrow.width, arrow.left - box.left, arrow.top - box.top, box.bottom - arrow.bottom, neighbour.left - arrow.right] as const;
+      }, [icon, next] as const);
+    const commandSpacing = await spacing(summary, 'svg', '.activity-group-label');
+    assert.ok(commandSpacing[4] > 0 && commandSpacing[2] === commandSpacing[3], JSON.stringify(commandSpacing));
+    const check = async () => {
+      assert.deepEqual(await spacing(row, 'button[aria-expanded] svg', '.conversation-state-slot'), commandSpacing);
+      const leaf = page.locator('.thread-row[data-thread-id="chat-b"]');
+      for (const selector of ['.thread-dot', '.thread-title']) {
+        assert.equal((await row.locator(selector).boundingBox()).x, (await leaf.locator(selector).boundingBox()).x);
+      }
+    };
+    await check();
+    const box = await toggle.boundingBox();
+    await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2);
+    const nested = page.locator('.thread-row[data-thread-id="child"]');
+    await nested.waitFor();
+    await check();
+    await toggle.press('Space');
+    await nested.waitFor({ state: 'detached' });
+    await check();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

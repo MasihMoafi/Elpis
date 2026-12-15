@@ -2245,11 +2245,13 @@ async fn elpis_open_chat_refreshes_helper_limit_and_ignores_stale_updates() {
             .new_turn_with_default_settings(format!("helpers-{helpers}"), Default::default())
             .await;
         assert_eq!(
-            turn.config.effective_agent_max_threads(MultiAgentVersion::V2),
+            turn.config
+                .effective_agent_max_threads(MultiAgentVersion::V2),
             Some(helpers)
         );
         assert_eq!(
-            turn.config.effective_agent_max_threads(MultiAgentVersion::V1),
+            turn.config
+                .effective_agent_max_threads(MultiAgentVersion::V1),
             Some(helpers)
         );
         assert_eq!(

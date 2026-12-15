@@ -315,7 +315,10 @@ impl GoalRuntimeHandle {
                 if accounting_goal_id != expected_goal_id {
                     return Ok(());
                 }
-                ("execution-unavailable", codex_state::ThreadGoalStatus::Blocked)
+                (
+                    "execution-unavailable",
+                    codex_state::ThreadGoalStatus::Blocked,
+                )
             }
         };
         self.account_active_goal_progress(

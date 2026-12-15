@@ -224,6 +224,7 @@ export function createSidebarThreadRow({
               <Button
                 variant="ghost"
                 size="icon-xs"
+                className="thread-disclosure"
                 aria-label={`${open ? "Collapse" : "Expand"} ${branchName} in ${name}`}
                 aria-expanded={!!open}
                 title={`${open ? "Collapse" : "Expand"} ${branchName} in ${name}`}

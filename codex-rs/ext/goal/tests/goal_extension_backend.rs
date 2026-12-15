@@ -889,7 +889,9 @@ async fn stream_disconnect_preserves_progress_for_explicit_resume() -> anyhow::R
     harness
         .record_token_usage("turn-1", &input_token_usage(23))
         .await;
-    harness.notify_tool_finish("turn-1", "call-1", "shell").await;
+    harness
+        .notify_tool_finish("turn-1", "call-1", "shell")
+        .await;
     harness
         .notify_turn_error(
             "turn-1",
@@ -917,7 +919,10 @@ async fn stream_disconnect_preserves_progress_for_explicit_resume() -> anyhow::R
             std::future::ready(Ok(())),
         )
         .await?;
-    let resumed = goals.get_thread_goal(thread_id).await?.expect("resumed goal");
+    let resumed = goals
+        .get_thread_goal(thread_id)
+        .await?
+        .expect("resumed goal");
     assert_eq!(resumed.status, codex_state::ThreadGoalStatus::Active);
     assert_eq!(resumed.goal_id, original.goal_id);
     assert_eq!(resumed.objective, original.objective);

@@ -50,7 +50,11 @@ fn elpis_live_capacity_keeps_active_permits_and_changes_admission_in_place() {
     let sibling = control.clone();
     let source = SessionSource::SubAgent(SubAgentSource::Other("worker".to_string()));
     let admit = || sibling.ensure_execution_capacity(MultiAgentVersion::V2, &source);
-    let guard = || control.execution_guard(MultiAgentVersion::V2, &source).unwrap();
+    let guard = || {
+        control
+            .execution_guard(MultiAgentVersion::V2, &source)
+            .unwrap()
+    };
     let first = guard();
     assert!(admit().is_err());
     control.runtime.refresh_agent_capacity(5);

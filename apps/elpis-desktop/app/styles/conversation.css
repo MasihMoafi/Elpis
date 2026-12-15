@@ -73,9 +73,8 @@
 .field select { width:100%; height:36px; border:1px solid var(--border); padding:0 10px; background:var(--background); color:var(--foreground); font-size:var(--text-base); font-weight:400; }
 @media(max-width:760px) { .mobile-brand { display:block; } }
 /* Chat parity: your messages can be copied and edited; code blocks carry their own copy button. */
-.user-turn { position:relative; display:flex; flex-direction:column; align-items:flex-end; margin-bottom:28px; min-width:0; }
+.user-turn { position:relative; display:flex; flex-direction:column; align-items:flex-end; min-width:0; }
 .user-turn .message.user { margin-bottom:0; }
-.user-turn .message-actions { left:auto; right:0; }
 .message-actions .copy-status { font-size:var(--text-xs); }
 /* The folded viewport scrolls independently. At either edge the transcript takes over. */
 .message.user .message-body[data-clamped] { max-height:288px; overflow-y:auto; }
@@ -218,11 +217,9 @@
 .hud-label { line-height:1; }
 /* Long chats: a turn off screen skips style, layout and paint until it nears the view (the browser's own
  * virtualisation, so find, selection and scroll position keep working); the size it last had holds its place. */
-/* A reply's last line sits 44px above the next prompt, as in ChatGPT: its final reply's 40px (components/message-actions.css) and 4px here. */
 /* Transcript defers old turns in large histories. Mounted turns need their real height on the first frame. */
 .turn { margin-bottom:4px; min-width:0; }
 .turn-time { text-align:center; color:var(--muted-foreground); font-size:var(--text-small, 13px); margin:28px 0 20px; }
-.turn .user-turn { margin-bottom:24px; }
 .message.agent { position:relative; margin-bottom:18px; }
 /* Agent work, as Claude's desktop app shows it (components/transcript.tsx, chat-message.tsx CommandStep): a finished
  * run of tools is one muted row with a chevron; a running step is a sentence with dots and a timer; an opened command
@@ -230,7 +227,7 @@
 :root { --code-ink:#b3261e; --sh-command:#1f5fbf; --sh-string:#1a7f37; --sh-variable:#8241c8; }
 .dark { --code-ink:#ff8b7d; --sh-command:#7cb7ff; --sh-string:#8bd49c; --sh-variable:#c9a2ff; }
 .activity-group { margin:-3px 0 9px; }
-.activity-group > summary { display:flex; align-items:center; gap:8px; width:fit-content; max-width:100%; padding:3px 8px 3px 4px; margin-left:-4px; cursor:pointer; font-size:var(--text-base); color:var(--muted-foreground); transition:color .12s, background .12s; }
+.activity-group > summary { width:fit-content; max-width:100%; min-height:var(--row-h); padding:3px var(--disclosure-inset); margin-inline-start:-4px; font-size:var(--text-base); color:var(--muted-foreground); transition:color .12s, background .12s; }
 .activity-group > summary:hover { color:var(--foreground); background:var(--hover); }
 .activity-group[open] > summary { position:sticky; top:calc(-1 * var(--chat-top-inset, 0px)); z-index:1; width:100%; background:var(--background); }
 .activity-group[open] > summary:hover { background:var(--hover); }
@@ -481,13 +478,11 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
   --branch-indent:min(calc(attr(data-depth type(<number>), 0) * 14px), 20%);
   padding-inline-start:var(--branch-indent);
 }
-.thread-row > button[aria-expanded]:first-child {
-  position:absolute; inset-inline-start:calc(6.5px + var(--branch-indent, 0px));
-  width:14px; background:transparent; box-shadow:none;
+.thread-disclosure {
+  position:absolute; inset-inline-start:calc(var(--disclosure-inset) + var(--branch-indent, 0px));
+  width:var(--disclosure-size); background:transparent; box-shadow:none;
 }
-/* The cropped viewBox keeps the same drawn caret inside an 8px box, clear of the active rail. */
-.thread-row > button[aria-expanded]:first-child svg { width:14px; height:14px; }
-.thread-row > button[aria-expanded]:first-child:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+.thread-disclosure:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
 /* Keep the chat list's native drag image and solid source row. Reordering a button is not a button press. */
 [data-reorder] { transition:none; translate:none; }
 [data-reorder][data-drop="before"] { box-shadow:inset 0 2px 0 0 var(--primary); }

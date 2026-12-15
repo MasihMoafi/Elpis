@@ -993,7 +993,8 @@ async fn failed_session_header_never_publishes_an_empty_rollout() -> std::io::Re
     let home = TempDir::new()?;
     let rollout_path = home.path().join("rollout.jsonl");
     let thread_id = ThreadId::default();
-    let RolloutItem::SessionMeta(header) = paginated_session_meta_item(thread_id, home.path()) else {
+    let RolloutItem::SessionMeta(header) = paginated_session_meta_item(thread_id, home.path())
+    else {
         unreachable!();
     };
     let mut state = RolloutWriterState {

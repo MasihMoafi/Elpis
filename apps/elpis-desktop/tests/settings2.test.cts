@@ -35,6 +35,48 @@ async function shot(page: ShotPage, name: string) {
   await fs.mkdir(process.env.ELPIS_SETTINGS2_SHOTS, { recursive: true });
   await page.screenshot({ path: path.join(process.env.ELPIS_SETTINGS2_SHOTS, `${name}.png`) });
 }
+test('Appearance opens at the top after scrolling and finds corner styles by name or smooth edges', async (t: TestContext) => {
+  const { page: p } = await setup(t, 'dark');
+  await p.setViewportSize({ width: 1000, height: 520 });
+  await visit(p, 'Keyboard shortcuts');
+  await p.getByRole('button', { name: /^Turn off shortcut for / }).last().scrollIntoViewIfNeeded();
+  await visit(p, 'Appearance');
+  const panel = p.getByRole('tabpanel', { name: 'Appearance' });
+  const corners = panel.getByRole('radiogroup', { name: 'Corner style' });
+  const theme = panel.getByRole('radiogroup', { name: 'Theme', exact: true });
+  for (const control of [theme, corners]) {
+    assert.ok(await control.evaluate((element: Element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), 'Theme and Corner style are reachable without scrolling');
+  }
+  await shot(p, 'appearance-short-dark');
+  await visit(p, 'General');
+  const search = p.getByLabel('Search settings', { exact: true });
+  for (const query of ['smooth edges', 'rounded', 'sharp', 'cut', 'corner style']) {
+    await search.fill(query);
+    await p.getByRole('tab', { name: 'Appearance', selected: true }).waitFor();
+    await corners.waitFor();
+    await theme.waitFor({ state: 'hidden' });
+  }
+  await search.fill('');
+  await theme.waitFor();
+  for (const name of ['Rounded', 'Sharp', 'Cut']) {
+    const option = corners.getByRole('radio', { name, exact: true });
+    await option.press('Space');
+    await corners.getByRole('radio', { name, checked: true }).waitFor();
+    await p.locator(`html[data-corners="${name.toLowerCase()}"]`).waitFor();
+    const radii = await panel.evaluate((root: Element) => {
+      const corners = (selector: string) => {
+        const css = getComputedStyle(root.querySelector(selector)!);
+        return [parseFloat(css.borderTopLeftRadius) > 0, parseFloat(css.borderTopRightRadius) > 0];
+      };
+      return [corners('.settings-rows'), corners('[role="combobox"]')];
+    });
+    for (const pair of radii) assert.deepEqual(pair, [name !== 'Sharp', name === 'Rounded'], name);
+  }
+});
+
 for (const theme of ['light']) {
   test(`SETTINGS2: file editors preserve drafts, save both files, reject conflicts (${theme})`, async (t: TestContext) => {
     const f = await setup(t, theme), p = f.page;
@@ -78,6 +120,7 @@ for (const theme of ['light']) {
       await p.reload(); await openSettings(p); await visit(p, 'Appearance');
       for (const label of ['Interface size', 'Code size']) assert.equal(await p.getByRole('radiogroup', { name: label, exact: true }).getByRole('radio', { name: 'Large', exact: true }).getAttribute('aria-checked'), 'true');
       assert.equal(await p.locator('html').getAttribute('data-corners'), 'rounded');
+      await p.getByRole('radiogroup', { name: 'Corner style' }).getByRole('radio', { name: 'Rounded', checked: true }).waitFor();
       await visit(p, 'General');
       assert.equal(await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--code-size').trim()), '16px');
       assert.equal(await p.evaluate(() => getComputedStyle(document.documentElement).fontSize), '18px');

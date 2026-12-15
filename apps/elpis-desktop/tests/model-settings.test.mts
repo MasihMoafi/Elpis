@@ -275,8 +275,11 @@ test('inherited provider uses main catalog while unknown providers are never fet
     const background=fixture(MAINTENANCE,'BackgroundSettings',{value,models}), pruner=fixture(MAINTENANCE,'PrunerSettings',{value,models});
     assert.deepEqual(values(control(background.render(),'Background model')),['','gpt-6-sol']);background.effects();
     const tree=pruner.render();pruner.effects();
-    assert.equal(control(tree,'Pruning model').props.value,'old-model');
-    assert.deepEqual(values(control(tree,'Pruning model')),[]);
+    const saved = control(tree, 'Pruning model');
+    assert.equal(saved.props.value, 'old-model');
+    assert.equal(saved.props.disabled, true, 'the missing provider offers no selectable catalog');
+    assert.deepEqual(values(saved), ['', 'old-model'], 'only the inherited and saved values remain');
+    assert.equal(control(tree, 'Custom Pruning model').props.value, 'old-model');
     assert.deepEqual(calls,[]);
     background.dispose();pruner.dispose();
   } finally {globalThis.fetch=original;}

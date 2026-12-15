@@ -2,7 +2,7 @@
    bordered card under it. Commands, tools, searches, edits and reasoning all draw it. */
 .step { margin:6px 0 12px; }
 .step-head { display:flex; align-items:baseline; gap:12px; min-height:28px; padding:2px 6px; margin-inline-start:-6px; font-size:var(--text-sm); color:var(--muted-foreground); }
-summary.step-head { cursor:pointer; transition:color .12s, background .12s; }
+summary.step-head { gap:var(--disclosure-gap); cursor:pointer; transition:color .12s, background .12s; }
 summary.step-head:hover { color:var(--foreground); background:var(--hover); }
 summary.step-head:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
 .step-title { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }

@@ -57,6 +57,7 @@ html { font-size:var(--interface-size, 16px); }
  * 14; Tailwind's text-xs/sm/base read them too), one icon size per row, 28px composer controls, a 52px header, and pages
  * in Settings' rhythm (48px top, 20px under the header, 24px between sections, one 860px column). */
 :root { --text-xs:0.75rem; --text-sm:0.8125rem; --text-base:0.875rem; --text-heading:1.125rem; --text-title:1.75rem; --icon-size:16px; --control-h:28px; --scrollbar-size:8px; --row-h:34px; --header-h:52px; --heading-row-gap:15px;
+  --disclosure-size:14px; --disclosure-gap:4px; --disclosure-inset:8px;
   --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:20px; --page-section-gap:24px;
   --reply-line-height:1.45; --reply-paragraph-gap:.725em;
   --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
@@ -153,7 +154,8 @@ button, select { cursor:pointer; }
 summary { list-style:none; }
 summary::marker { content:""; }
 summary::-webkit-details-marker { display:none; }
-.disclosure-summary { display:flex; align-items:center; gap:8px; cursor:pointer; min-width:0; overflow-wrap:anywhere; }
+.disclosure-summary { display:flex; align-items:center; gap:var(--disclosure-gap); cursor:pointer; min-width:0; overflow-wrap:anywhere; }
+.disclosure-chevron, .section-chevron, .sidebar-group-chevron, .thread-disclosure svg { width:var(--disclosure-size); height:var(--disclosure-size); }
 .disclosure-chevron { flex:none; align-self:center; color:var(--muted-foreground); }
 details[open] > .disclosure-summary > .disclosure-chevron { transform:rotate(90deg); }
 button:disabled { cursor:not-allowed; }
@@ -210,7 +212,7 @@ button:disabled { cursor:not-allowed; }
    always reach the last of them, even when its section is folded. */
 .thread-list :is(.thread-row, .sidebar-group-row, .sidebar-group-empty, .thread-more, .section-label-row, section > :first-child) { scroll-snap-align:start; scroll-snap-stop:always; }
 /* Every row is a whole number of --row-h, so a scroll stop never cuts one and neither list edge moves (useSteadyRowList). */
-.thread-list .section-label-row { height:var(--row-h); padding:0; padding-inline-start:var(--sidebar-inset); }
+.thread-list .section-label-row { height:var(--row-h); padding:0; padding-inline-start:var(--disclosure-inset); }
 .thread-list .thread-link { display:flex; align-items:center; gap:8px; }
 .thread-list .thread-link > .thread-title, .thread-list .agent-identity-text > .thread-title { flex:0 1 auto; min-width:0; }
 .thread-list .thread-link > :not(.thread-title, .agent-identity), .thread-list .agent-identity-text > :not(.thread-title) { flex:0 1 auto; min-width:0; max-width:45%; }
@@ -218,7 +220,7 @@ button:disabled { cursor:not-allowed; }
 .thread-list .thread-row { height:var(--row-h); }
 .thread-list .thread-more { min-height:var(--row-h); }
 .thread-list .project-group, .thread-list .sidebar-group { margin-bottom:0; }
-.thread-link { min-width:0; flex:1; text-align:left; background:none; border:0; padding:7px 4px 7px 8px; border-radius:7px; display:block; color:inherit; font-size:var(--text-sm); line-height:20px; }
+.thread-link { min-width:0; flex:1; text-align:left; background:none; border:0; padding:7px 4px; padding-inline-start:calc(var(--disclosure-gap) - var(--thread-gap)); border-radius:7px; display:block; color:inherit; font-size:var(--text-sm); line-height:20px; }
 .thread-link span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; }
 /* In the sidebar tree the agent mark follows the name, so names step by the same indent as their status dots. */
 /* The badge sits in one right-hand column, whatever the title's width; the name truncates before it. */
@@ -500,8 +502,7 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .activity-heading:hover { background:var(--hover); color:var(--foreground); }
 .activity-heading svg { flex-shrink:0; color:var(--muted-foreground); }
 .activity-heading > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
-/* The action buttons hang in the room their message keeps under it (components/message-actions.css). */
-.message-actions { display:flex; align-items:center; gap:2px; position:absolute; top:100%; left:0;
+.message-actions { display:flex; align-items:center;
   max-width:100%; color:var(--subtle-foreground); }
 .message-model { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; padding-inline:4px;
   font-size:var(--text-xs); line-height:var(--control-h); white-space:nowrap; }
@@ -541,7 +542,7 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .brand-home { flex:0 0 auto; }
 /* The mark is not a row: no tinted box appears behind it (Masih, 23 Oct: "the light orange shadow behind the elpis shouldn't show to the user"). */
 .brand .brand-home:hover, .brand .brand-home:active, .brand .brand-home[aria-expanded="true"] { background:transparent; }
-.thread-row { display:flex; align-items:center; gap:2px; min-width:0; min-height:var(--row-h); }
+.thread-row { --thread-gap:2px; display:flex; align-items:center; gap:var(--thread-gap); min-width:0; min-height:var(--row-h); }
 .thread-row:hover, .thread-row[data-popup-open] { background:var(--hover); }
 .thread-row.child .thread-link { color:var(--muted-foreground); }
 .thread-row.child.active .thread-link, .thread-row.child:hover .thread-link { color:var(--foreground); }

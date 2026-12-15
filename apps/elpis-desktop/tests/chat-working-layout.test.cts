@@ -88,3 +88,32 @@ for (const [count, colorScheme] of [[1, 'light'], [12, 'dark']] as const) {
     } finally { await f.close(); }
   });
 }
+
+test('the last prompt keeps its actions clear of Working and the interrupted-turn notice', async () => {
+  const thread = { id: 'chat-a', name: 'Pending reply', cwd: '/tmp/parity-fixture', status: { type: 'active' } };
+  const f = await fixture({
+    width: 800, height: 700, running: true,
+    routes: { '/api/threads/chat-a': () => ({ thread, nextCursor: null, data: [
+      { turnId: 't4', item: { id: 'pending', type: 'userMessage', content: [{ type: 'text', text: 'Please continue.' }] } },
+      { turnId: 't3', item: { id: 'previous', type: 'agentMessage', text: 'An earlier reply. '.repeat(400) } },
+    ] }) },
+  });
+  try {
+    const page = f.page as unknown as Page;
+    await page.locator('.thread-row[data-thread-id="chat-a"] .thread-link').click();
+    const actions = page.locator('.user-turn .message-actions');
+    await actions.getByRole('button', { name: 'More message actions' }).waitFor();
+    await page.locator('.composer-working .turn-working').waitFor();
+    const distance = (selector: string) => actions.evaluate((row, next) => {
+      const after = document.querySelector(next)!.getBoundingClientRect();
+      return after.top - row.getBoundingClientRect().bottom;
+    }, selector);
+    await page.locator('.chat-scroll').evaluate(scroll => { scroll.scrollTop = scroll.scrollHeight; });
+    const working = await distance('.composer-working .turn-working');
+    assert.ok(working >= 8 && working <= 24, `the actions stay close to and clear of Working (${working}px)`);
+    f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'interrupted' } } });
+    await page.locator('.turn-stopped').waitFor();
+    assert.equal(await distance('.turn-stopped'), 16, 'the stopped notice leaves room under the prompt actions');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

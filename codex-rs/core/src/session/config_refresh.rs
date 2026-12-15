@@ -174,7 +174,10 @@ impl Session {
             if outcome == ConfigRefreshOutcome::Published
                 && !matches!(scope, RuntimeConfigRefresh::Mcp)
                 && state.session_configuration.parent_thread_id.is_none()
-                && !state.session_configuration.session_source.is_non_root_agent()
+                && !state
+                    .session_configuration
+                    .session_source
+                    .is_non_root_agent()
                 && let Some(helpers) = config.effective_agent_max_threads(MultiAgentVersion::V2)
             {
                 self.services
