@@ -211,13 +211,15 @@ test('a refused delete restores the optimistically hidden row and reports the fa
   assert.equal(await f.composer.inputValue(), 'Keep this draft');
 });
 
+const defaultPages = ['Lab', 'Workflows', 'Love Spot', 'Ledger', 'Elpis', 'Observability', 'Customize'];
+
 for (const colorScheme of ['light']) test(`sidebar arrows cover navigation, Search, projects and Recents with Enter activation (${colorScheme})`, async t => {
   const f = await fixture({ colorScheme, storage: { 'elpis-projects-v1': JSON.stringify({ projects: [{ id: 'parser', name: 'Parser project', cwd: CWD }], selectedId: null }) } });
   t.after(async () => { await f.close(); assert.deepEqual(f.errors, []); });
   const { page } = f, nav = page.locator('aside.sidebar');
   await page.locator('.startup-splash').waitFor({ state: 'detached' });
   const start = nav.getByRole('button', { name: 'New chat', exact: true }); await start.focus();
-  for (const name of ['Lab', 'Workflows', 'Love Spot', 'Elpis', 'Observability', 'Customize']) {
+  for (const name of defaultPages) {
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.evaluate(() => String(document.activeElement?.textContent).trim()), name);
   }
@@ -299,7 +301,7 @@ test('sidebar pages reorder by drag and drop and by Alt+Arrow, and keep their or
   await page.locator('.startup-splash').waitFor({ state: 'detached' });
   const order = () => nav.locator('.new-chat, [data-nav-page]').allInnerTexts().then(names => names.map(name => name.trim()));
   assert.deepEqual(await order(),
-      ['New chat', 'Lab', 'Workflows', 'Love Spot', 'Ledger', 'Elpis', 'Observability', 'Customize']);
+      ['New chat', ...defaultPages]);
   await nav.getByRole('button', { name: 'Love Spot', exact: true }).dragTo(nav.getByRole('button', { name: 'Lab', exact: true }), { targetPosition: { x: 20, y: 4 } });
   assert.deepEqual(await order(),
       ['New chat', 'Love Spot', 'Lab', 'Workflows', 'Ledger', 'Elpis', 'Observability', 'Customize'], 'dropped on the top half of Lab, it goes above Lab');
