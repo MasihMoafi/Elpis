@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { ROOT, task, fixture, fatherPart } from "./workflow-acp.fixtures.mts";
+import { ROOT, task, fixture, fatherPart, pause } from "./workflow-acp.fixtures.mts";
 
 const prerequisite = {
   id: "base", title: "Base", area: "App", priority: 1, note: "", needs: [], status: "Installed", receipt: "build-1",
@@ -82,4 +82,37 @@ test("a legacy Ledger journal cannot authorize a new launch", async t => {
   await assert.rejects(f.client.resumeWorkflow(id, {}), { status: 409 });
   assert.equal(f.log("writer").length, 0);
   assert.equal(fs.existsSync(path.join(f.dir, "src")), false);
+});
+
+test("a changed queued task never starts and its independent neighbor can finish", async t => {
+  const f = fixture(t, { env: { workflowFake: {} } });
+  await f.client.initialize();
+  const release = path.join(f.dir, "release");
+  f.fakeEnv!.workflowFake!.writer = { FAKE_ACP_HOLD_TOOL: "1", FAKE_ACP_TOOL_RELEASE: release };
+  const make = (id: string) => {
+    const row = { ...assignment, id, scope: [id] };
+    const writer = {
+      ...task(id, [], JSON.stringify(row)), kind: "implement", ledgerTaskId: id, writeScopes: [id, "agents/" + id],
+    };
+    const check = { ...task(id + "-check", [id]), kind: "verify", writeScopes: ["agents/" + id + "/check"] };
+    return { row: { ...entry, ...row }, tasks: [writer, check] };
+  };
+  const queued = make("queued");
+  const other = make("independent");
+  writeLedger(f.dir, prerequisite, entry, queued.row, other.row);
+  const team = [ledgerWriter, ledgerCheck, ...queued.tasks, ...other.tasks];
+  const { graphId } = await f.run(team, { maxConcurrency: 1 });
+  const began = () => f.log("writer").some(row => row.method === "session/prompt");
+  try {
+    for (let n = 0; n < 300 && !began(); n++) await pause(20);
+    assert.ok(began());
+    writeLedger(f.dir, prerequisite, entry, { ...queued.row, status: "Blocked" }, other.row);
+  } finally {
+    fs.writeFileSync(release, "");
+  }
+  const done = await f.finished(graphId);
+  assert.equal(done.status, "failed");
+  assert.match(done.tasks.find(item => item.id === "queued")?.failureReason ?? "", /changed or is no longer ready/);
+  assert.equal(f.log("queued").length, 0);
+  assert.equal(done.tasks.find(item => item.id === "independent-check")?.status, "succeeded");
 });

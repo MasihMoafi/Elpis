@@ -8,6 +8,7 @@ import type { createReplanning } from "./create-replanning.mts";
 import type { createReview } from "./create-review.mts";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { checkLedgerStep } from "../project-ledger.mts";
 import { BridgeError } from "../validate.mts";
 import { workflowWorktrees } from "../workflow-worktrees.mts";
 import type { StoredTask, WorkflowRecord, Root, WorkflowOptions } from "./types.mts";
@@ -246,6 +247,7 @@ export function createExecution({
               return { result, changes };
             };
             let completed;
+            await checkLedgerStep(record, task);
             try {
               completed = await attempt();
             } catch (error) {
@@ -265,8 +267,10 @@ export function createExecution({
                 task.scopeFixed = true;
                 task.supervisorInstruction = `You saved ${misplaced} outside your allowed folders (${task.writeScopes.join(", ")}). Move ${misplaced.includes(",") ? "them" : "it"} into ${task.writeScopes[0]} with the same name, leave nothing outside your allowed folders, and change nothing else.`;
               }
+              await checkLedgerStep(record, task);
               completed = await attempt();
             }
+            if (task.kind === "verify") await checkLedgerStep(record, task);
             const { result, changes } = completed;
             const passed = await spill(record, task, round, result.answer);
             answers.set(task.id, passed);

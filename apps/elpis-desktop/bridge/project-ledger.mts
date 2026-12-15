@@ -4,7 +4,7 @@ import { open, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { ledgerAssignment, ledgerFlow, scopedLeaf } from "../lib/ledger-flow.ts";
 import { BridgeError } from "./validate.mts";
-import type { WorkflowParams } from "./workflow-acp/types.mts";
+import type { StoredTask, WorkflowRecord, WorkflowParams } from "./workflow-acp/types.mts";
 
 /** Only this plain data file in the selected repository. Never serve project HTML. */
 export async function readProjectLedger(root: string) {
@@ -95,4 +95,12 @@ export async function checkLedgerRevisions(
   }
   if (run.tasks.length !== writers.length * 2)
     throw new BridgeError("Remove extra steps from the Ledger team.", 409);
+}
+
+// Recheck only the affected writer and its check. An unrelated edit must not interrupt the team.
+export function checkLedgerStep(record: WorkflowRecord, step: StoredTask) {
+  const writer = step.kind === "verify" ? record.tasks.find(item => item.id === step.dependsOn[0]) : step;
+  if (!writer?.ledgerRevision) return;
+  const tasks = record.tasks.filter(item => item === writer || (item.kind === "verify" && item.dependsOn.includes(writer.id)));
+  return checkLedgerRevisions(record.projectCwd, { ...record, tasks }, "resume");
 }
