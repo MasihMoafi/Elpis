@@ -18,7 +18,8 @@ test('a saved order with Observability keeps its place, and a saved Observabilit
       if (reload) await f.page.reload();
       await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
       const pages = order.flatMap(id => id === 'canvas' ? [names[id], 'Schedule'] : [names[id]]);
-      assert.deepEqual(await labels(f.page), ['New chat', ...pages, 'Elpis'], 'Schedule stays with Workflows and the saved order survives');
+      assert.deepEqual(await labels(f.page), ['New chat', ...pages, 'Ledger', 'Elpis'],
+        'Ledger follows the saved pages and Schedule stays with Workflows');
       await f.open('chat-a');
       assert.equal(await f.composer.isVisible(), true);
     }

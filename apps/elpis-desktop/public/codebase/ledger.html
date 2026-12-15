@@ -214,17 +214,18 @@ async function show(data){
   if(slice==='shipped')return shipped(t);
   return true;
  }
- function relations(ids){
-  return ids.map(id=>'<button class="rel" data-go="'+id+'"><b>'+(checked(index.get(id))?'✓':'↗')+'</b>'+esc(index.get(id).title)+'</button>').join('');
+ function relations(ids,alsoNeeds=[],parent=null){
+  return ids.map(id=>'<button class="rel" data-go="'+id+'"><b>'+(checked(index.get(id))?'✓':'↗')+'</b>'+esc(index.get(id).title)+(alsoNeeds.includes(id)?' · requires this':id===parent?' · parent':'')+'</button>').join('');
  }
  function detail(){
    const t=selected,after=downstream.get(t.id),parts=children.get(t.id),parallel=alongside(t);
+   const other=after.filter(id=>!parts.includes(id)),required=t.needs.includes(t.parent);
    $('detail').innerHTML='<div class="meta">'+pr(t)+flag(t)+'</div><h2>'+esc(t.title)+'</h2><span class="source">'+esc(t.area)+' &nbsp; / &nbsp; '+esc(t.id)+'</span><p>'+esc(t.note)+'</p>'+
    '<div class="rule"></div>'+
-   (t.parent?'<span class="label">Part of</span>'+relations([t.parent]):'')+
-   (parts.length?'<span class="label">Subtasks · '+parts.length+'</span>'+relations(parts):'')+
-   '<span class="label">Needs first · '+t.needs.length+'</span>'+(relations(t.needs)||'<small>No prerequisite recorded</small>')+
-   '<span class="label">Unlocks · '+after.length+'</span>'+(relations(after)||'<small>No dependent task recorded</small>')+
+   (t.parent&&!required?'<span class="label">Part of</span>'+relations([t.parent]):'')+
+   (parts.length?'<span class="label">Subtasks · '+parts.length+'</span>'+relations(parts,after):'')+
+   '<span class="label">Needs first · '+t.needs.length+'</span>'+(relations(t.needs,[],t.parent)||'<small>No prerequisite recorded</small>')+
+   (other.length||!after.length?'<span class="label">Unlocks · '+other.length+'</span>'+(relations(other)||'<small>No dependent task recorded</small>'):'')+
    (linked(t)?'<button class="primary" data-trace="'+t.id+'">Trace this path</button>':'')+
    (parallel.length?'<div id="parallel"><span class="label">Can run alongside</span>'+relations(parallel)+
      '<small>No shared prerequisites or overlapping work paths recorded.</small></div>':'')+

@@ -358,9 +358,10 @@ test('Ledger separates grouping from prerequisites and suggests only independent
     const template = await page.evaluate(async () => (await fetch('/codebase/ledger.html')).text());
     const task = (id: string, scope: string[], needs: string[] = [], status = 'Open', parent?: string) =>
       ({ id, title: id, scope, needs, status, parent, area: 'Editor', note: '', priority: 1 });
+    const group = task('group', ['editor']);
     const tasks = [
       task('base', [], [], 'Live'), task('prior', [], ['base'], 'Installed'),
-      task('group', ['editor']), task('draft', ['editor/input'], ['prior'], 'Verify', 'group'),
+      group, task('draft', ['editor/input'], ['prior'], 'Verify', 'group'),
       task('nested', ['editor/input/history']), task('shared', ['report'], ['base']),
       task('unknown', []), task('waiting', ['theme'], ['draft']), task('decision', ['api'], [], 'Decision'),
       task('ready', ['terminal']), task('collision', ['terminal/bin']),
@@ -374,7 +375,7 @@ test('Ledger separates grouping from prerequisites and suggests only independent
     await page.getByRole('button', { name: 'Trace this path' }).click();
     assert.equal(await page.locator('#graph [data-pick=group]').count(), 0);
     assert.equal(await page.locator('#graph [data-pick=base]').count(), 1);
-    tasks[2].parent = 'draft';
+    group.parent = 'draft';
     await page.goto('about:blank');
     await show();
     await page.getByText(/Circular parent/).waitFor();
