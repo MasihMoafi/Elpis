@@ -98,6 +98,18 @@ export function createComposerHandlers({
       return;
     }
     if (mention.onKeyDown(e) || slash.onKeyDown(e) || promptKeys.onKeyDown(e)) return;
+    if (e.defaultPrevented) return;
+    // A held queue shortcut must never flush the draft it just queued.
+    if (
+      e.key === "Enter" && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey &&
+      !e.currentTarget.value && !textRef.current && !attachmentsRef.current.length &&
+      !attachmentsState.attaching && !attachmentsState.readingFiles.current
+    ) {
+      e.preventDefault();
+      if (!e.repeat && !e.nativeEvent.isComposing && e.keyCode !== 229 && !composer.dictating && !composer.voiceBusy)
+        void send(undefined, "send-all");
+      return;
+    }
     // Shift+Tab cycles the permission mode.
     if (e.key === "Tab" && e.shiftKey && plain) {
       e.preventDefault();

@@ -5,7 +5,7 @@ import type { PermissionMode } from "@/components/composer-controls";
 import { api, title, type ProviderChoice, type Thread } from "@/lib/api";
 import type { ChatTabs } from "@/lib/chat-tabs";
 import { errorText } from "@/lib/error-text.mts";
-import { queueFollowUp, type FollowUpOptions } from "@/lib/follow-ups";
+import { queueFollowUp, sendAllFollowUps, type FollowUpOptions } from "@/lib/follow-ups";
 import { usedMentions } from "@/lib/mentions";
 import { newChatFolder, type Preferences } from "@/lib/preferences";
 import { entryKey, submittedContent, type SubmittedMessage } from "@/lib/submitted-messages";
@@ -98,8 +98,17 @@ export function createChatSend({
   const { ready, connected, markTurnStarted, setRuntimeNotices } = runtime;
   const { attaching, attachmentsRef, setAttachments } = attachments;
   const { saveDraft, savedDraft, saveAttachments, savedAttachments } = drafts;
-  return async function send(own?: string, followUp?: Preferences["followUp"]) {
+  return async function send(own?: string, followUp?: Preferences["followUp"] | "send-all") {
     if (!ready || !connected || readOnlyRun) return;
+    if (followUp === "send-all") {
+      if (!selected || session.loading || selectedRef.current?.id !== selected.id) return;
+      try {
+        await sendAllFollowUps(selected.id, activeTurn);
+      } catch (error) {
+        if (selectedRef.current?.id === selected.id) setError(errorText(error));
+      }
+      return;
+    }
     if (own === undefined && (attaching || attachments.readingFiles.current)) {
       const owner = selectedRef.current?.id || newDraftKey.current;
       const revision = request.current, draft = textRef.current;

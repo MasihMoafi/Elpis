@@ -56,6 +56,31 @@ test('Enter sends into the running turn, Ctrl+Enter queues that one message, and
   assert.equal(await sendButton(page).getAttribute('title'), 'Queue for later (Enter or Alt+Enter)\nSend now (Ctrl+Enter)');
 }));
 
+test('Ctrl+Enter queues each draft, then sends the whole queue once from the empty composer', () => using({}, async f => {
+  await queueMany(f, 'first', 'second');
+  const all = f.page.getByRole('button', { name: 'Send all', exact: true });
+  assert.equal(await all.getAttribute('aria-keyshortcuts'), 'Control+Enter');
+  await f.page.evaluate(() => document.activeElement?.dispatchEvent(
+    new KeyboardEvent('keydown', { bubbles: true, ctrlKey: true, key: 'Enter', repeat: true }),
+  ));
+  await queueMany(f, 'third');
+  assert.deepEqual(steered(f), []);
+  await f.page.keyboard.press('Control+Enter');
+  await queueList(f.page).waitFor({ state: 'detached' });
+  assert.deepEqual(steered(f), ['first', 'second', 'third']);
+  await f.page.keyboard.press('Control+Enter');
+  assert.deepEqual(steered(f), ['first', 'second', 'third']);
+}));
+
+test('empty Ctrl+Enter sends a single queued message with Queue preferred', () => using({}, async f => {
+  await choose(f, 'Queue');
+  await type(f, 'only one', 'Enter');
+  await queueList(f.page).getByText('only one').waitFor();
+  await f.page.keyboard.press('Control+Enter');
+  await queueList(f.page).waitFor({ state: 'detached' });
+  assert.deepEqual(steered(f), ['only one']);
+}));
+
 test('Alt+Enter queues without steering under either follow-up preference', () => using({}, async f => {
   await type(f, 'later one', 'Alt+Enter');
   await queueList(f.page).getByText('later one', { exact: true }).waitFor();

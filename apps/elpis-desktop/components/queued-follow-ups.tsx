@@ -25,7 +25,8 @@ type Props = {
   onEdit?: (item: FollowUp) => void;
 };
 
-function Action({ label, children, disabled, run, expanded }: {
+function Action({ label, children, disabled, run, expanded, sendQueue }: {
+  sendQueue?: boolean;
   label: string;
   children: ReactNode;
   disabled?: boolean;
@@ -33,12 +34,13 @@ function Action({ label, children, disabled, run, expanded }: {
   expanded?: boolean;
 }) {
   return (
-    <Tooltip content={label}>
+    <Tooltip content={sendQueue ? `${label} (Ctrl+Enter in the empty composer)` : label}>
       <Button
         type="button"
         variant="ghost"
         size="icon-sm"
         aria-label={label}
+        aria-keyshortcuts={sendQueue ? "Control+Enter" : undefined}
         aria-expanded={expanded}
         disabled={!!disabled}
         onClick={event => run(event.currentTarget)}
@@ -84,7 +86,7 @@ function Tray({
           <span className="min-w-0 flex-1 truncate text-muted-foreground" dir="auto">
             {!open && items[0] && preview(items[0])}
           </span>
-          <Action label="Send all" disabled={busy || !!sendDisabled} run={origin => send(origin)}>
+          <Action label="Send all" sendQueue disabled={busy || !!sendDisabled} run={origin => send(origin)}>
             {busy ? <LoaderCircle className="motion-safe:animate-spin" /> : <SendHorizontal />}
           </Action>
           <Action label={open ? "Collapse queued messages" : "Expand queued messages"} expanded={open} run={() => setOpen(!open)}>
@@ -103,7 +105,7 @@ function Tray({
               <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-words" dir="auto" title={preview(item)}>
                 {preview(item)}
               </span>
-              <Action label="Send now" disabled={busy || !!sendDisabled} run={origin => send(origin, item)}>
+              <Action label="Send now" sendQueue={!multiple} disabled={busy || !!sendDisabled} run={origin => send(origin, item)}>
                 {sending === item.id ? <LoaderCircle className="motion-safe:animate-spin" /> : <CornerDownLeft />}
               </Action>
               {onEdit && (
