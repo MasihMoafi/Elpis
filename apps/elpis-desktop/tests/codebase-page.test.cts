@@ -495,7 +495,8 @@ test('Ledger prepares independent work on a separate Board and keeps blocked wor
   }, routes: {
     ...routes(PROJECTS.map(item => ({ ...item, hasLedger: true })), project),
     '/api/codebase/ledger': () => ({ tasks: [
-      { ...task('Drafts'), status: changed ? 'Blocked' : 'Open' }, task('Search'), task('History', ['Drafts']),
+      task('Group'), { ...task('Drafts'), parent: 'Group', status: changed ? 'Blocked' : 'Open' },
+      task('Search'), task('History', ['Drafts']),
       { ...task('Nested'), scope: ['src/Drafts/history'] },
       { ...task('Outside'), scope: ['../other'] },
       { ...task('Unknown'), scope: [] },
@@ -514,6 +515,23 @@ test('Ledger prepares independent work on a separate Board and keeps blocked wor
     await openCodebase(page);
     await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
     const flow = page.getByRole('region', { name: 'Project delivery' });
+    const open = flow.getByRole('button', { name: /^Open\s*6$/ });
+    await open.waitFor();
+    await flow.getByRole('button', { name: /^Blocked\s*1$/ }).waitFor();
+    await flow.getByText(/2 agents ready to implement/).waitFor();
+    const choose = flow.getByRole('combobox', { name: 'Choose a task' });
+    await choose.click();
+    await page.getByRole('option', { name: /Group.*Groups child tasks/ }).waitFor();
+    await page.getByRole('option', { name: /Outside.*Invalid project paths/ }).waitFor();
+    await page.getByRole('option', { name: /Unknown.*No paths assigned/ }).click();
+    await flow.getByText(/No paths assigned/).waitFor();
+    assert.equal(await flow.getByRole('button', { name: /Prepare on Board/ }).count(), 0);
+    await choose.click();
+    await page.getByRole('option', { name: /Nested.*Overlaps Drafts/ }).click();
+    await flow.getByRole('heading', { name: 'Nested' }).waitFor();
+    await flow.getByRole('button', { name: /Prepare on Board.*2/ }).waitFor();
+    await flow.getByRole('button', { name: /Search/ }).waitFor();
+    await open.click();
     await flow.getByRole('button', { name: /History/ }).click();
     assert.equal(await flow.getByRole('button', { name: /Prepare on Board/ }).count(), 0);
     await flow.getByRole('button', { name: /Drafts/ }).click();

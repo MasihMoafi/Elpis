@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const priorities = ["Critical", "High", "Normal", "Later"];
 const stages = [
-  ["ready", "Ready"], ["review", "Needs review"], ["release", "Release check"],
+  ["ready", "Open"], ["review", "Needs review"], ["release", "Release check"],
   ["decision", "Needs decision"], ["blocked", "Blocked"], ["other", "Other"], ["done", "Completed"],
 ] as const;
 type Stage = typeof stages[number][0];

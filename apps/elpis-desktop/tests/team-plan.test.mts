@@ -90,3 +90,24 @@ test("a report directory or an unsafe path never becomes a Ledger assignment", (
   const flow = ledgerFlow({ tasks: paths.map((path, i) => ({ ...task(String(i)), scope: [path] })) });
   assert.deepEqual(teamPlan(flow, 8).ready, []);
 });
+
+test("an alternative can replace two conflicting assignments without making held tasks runnable", () => {
+  const flow = ledgerFlow({ tasks: [
+    task("parent"), { ...task("first"), parent: "parent", scope: ["src/a"] },
+    { ...task("second"), scope: ["src/b"] }, { ...task("alternative"), scope: ["src"] },
+    { ...task("unknown"), scope: [] }, { ...task("dependent"), needs: ["first"] },
+  ] });
+  const plan = teamPlan(flow, 4);
+  assert.deepEqual(ids(plan.batch), ["first", "second"]);
+  assert.match(plan.hints.get("alternative")!, /Overlaps first/);
+  const alternative = teamPlan(flow, 4, flow.tasks.find(task => task.id === "alternative"));
+  assert.deepEqual(ids(alternative.ready), ["alternative"]);
+  assert.deepEqual(ids(alternative.batch), ["alternative"]);
+  assert.match(alternative.hints.get("second")!, /Overlaps alternative/);
+  assert.equal(alternative.suggested?.id, "first");
+  for (const id of ["parent", "unknown", "dependent"]) {
+    const held = teamPlan(flow, 4, flow.tasks.find(task => task.id === id));
+    assert.deepEqual(held.batch, []);
+    assert.deepEqual(ids(held.ready), ["first", "second"]);
+  }
+});

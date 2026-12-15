@@ -60,15 +60,13 @@ function Delivery({ flow: source, root, runs, prepare, receipts }: Props & { flo
   const byId = useMemo(() => new Map(flow.tasks.map(task => [task.id, task])), [flow]);
   const capacity = workflowCapacity(useElpisSettings().data);
   const limit = Math.min(capacity.atOnce, Math.floor(capacity.graph / TASKS_PER_AGENT));
-  const plan = useMemo(() => teamPlan(flow, limit), [flow, limit]);
-  const suggested = plan.ready[0];
   const explicit = byId.get(picked);
+  const plan = useMemo(() => teamPlan(flow, limit, explicit), [flow, limit, explicit]);
+  const { suggested, batch } = plan;
   const selected = explicit ?? suggested ?? flow.groups.find(group => group.tasks.length)?.tasks[0];
   if (!selected) return <p>Add tasks to <code>.elpis-ledger.json</code> in this project to see its delivery plan.</p>;
   const group = flow.groups.find(item => item.id === selected.group)!;
-  const batch = explicit ? implementationBatch(flow, explicit, limit) : plan.ready;
   const deferred = !explicit && !batch.length && limit > 0 && implementationBatch(flow, selected, 1).length > 0;
-  const readyCount = batch.length || plan.ready.length;
   const parallel = batch.slice(1);
   const dependents = flow.tasks.filter(task => task.needs.includes(selected.id));
   const needs = selected.needs.map(id => byId.get(id)!);
@@ -88,7 +86,7 @@ function Delivery({ flow: source, root, runs, prepare, receipts }: Props & { flo
   }
   return <>
     <p aria-label="Team plan">
-      {agentCount(readyCount)} ready to implement · {plan.review.length} awaiting review · {plan.release.length} awaiting release
+      {agentCount(plan.ready.length)} ready to implement · {plan.review.length} awaiting review · {plan.release.length} awaiting release
     </p>
     <div className="ledger-stages" role="group" aria-label="Delivery stages">
       {flow.groups.map(stage => {
@@ -112,13 +110,14 @@ function Delivery({ flow: source, root, runs, prepare, receipts }: Props & { flo
           <h3>{group.label}</h3>
           {group.tasks.length > 1 && <OptionSelect aria-label="Choose a task" size="sm" value={selected.id}
             className="max-w-full min-w-0" onChange={event => pick(event.target.value)}>
-            {group.tasks.map(task => <option key={task.id} value={task.id}>{task.id + " · " + task.title}</option>)}
+            {group.tasks.map(task => <option key={task.id} value={task.id} data-hint={plan.hints.get(task.id)}>{task.id + " · " + task.title}</option>)}
           </OptionSelect>}
         </div>
         <div aria-live="polite">
           <h4 dir="auto">{selected.title}</h4>
           <p><bdi>{selected.area}</bdi> · {selected.priorityLabel} · {selected.status}</p>
           {selected.holdReason && <p>{selected.holdReason}</p>}
+          {!batch.length && plan.hints.has(selected.id) && <p>{plan.hints.get(selected.id)}</p>}
           {selected.note && <p className="ledger-note" dir="auto">{selected.note}</p>}
           {!!selected.scope.length && <p><code>{selected.scope.join(", ")}</code></p>}
         </div>
@@ -136,9 +135,7 @@ function Delivery({ flow: source, root, runs, prepare, receipts }: Props & { flo
       <CopyAssignments key={selected.id} root={root} tasks={batch} />
     </div>}
     {!limit && <p>No workflow slots are available.</p>}
-    {limit > 0 && selected.group === "ready" && !batch.length &&
-      (deferred ? <p>Higher-priority work is unfinished. Select Ready to prepare this task anyway.</p> :
-        <p>Choose an individual task with assigned paths to prepare it on the Board.</p>)}
+    {deferred && <Button size="sm" variant="outline" onClick={() => pick(selected.id)}>Include this task anyway</Button>}
     {(selected.group === "review" || selected.group === "release") &&
       <p>The coordinator handles review and release checks.</p>}
   </>;
