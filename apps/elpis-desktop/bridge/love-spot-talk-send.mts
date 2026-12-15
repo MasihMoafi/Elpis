@@ -77,7 +77,7 @@ const textFile = (id: string, name: string, content: string): Attachment => ({
 });
 
 /** The text files that go with each message to her: the board's notes, any app action, her persona and how to paint. */
-export function messageAttachments(scene: Scene, unchanged: boolean, action: unknown, persona: string | undefined) {
+export function messageAttachments(scene: Scene, unchanged: boolean, action: unknown, persona: string | undefined, pinned = false) {
   const notes = scene.elements
     .filter(e => e.type === "text" && !e.isDeleted)
     .map(e => ({
@@ -85,11 +85,14 @@ export function messageAttachments(scene: Scene, unchanged: boolean, action: unk
       text: e.originalText || e.text || "",
     }));
   const seen = unchanged ? "\nThe drawing is as it was in the last picture you saw." : "";
+  const context = pinned
+    ? "Masih is messaging you in your pinned chat. Respond to his words directly. Board notes are background only. Discuss a drawing only when relevant."
+    : "Masih is writing or drawing on the shared Love Spot board.";
   const attachments = [
     textFile(
       "love-spot-notes",
       "Love Spot notes.txt",
-      `Current Love Spot board notes (by colour):\n${JSON.stringify(notes)}${seen}`,
+      `Current Love Spot board notes (by colour):\n${JSON.stringify(notes)}${seen}\n${context}`,
     ),
   ];
   if (action)

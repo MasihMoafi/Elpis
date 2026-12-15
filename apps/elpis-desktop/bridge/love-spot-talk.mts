@@ -496,7 +496,7 @@ export function createLoveSpotTalk({
         const drawn = drawing(board.scene),
           unchanged = !!threadId && seen.get(threadId) === drawn;
         const action = await companion?.command(body.text, board.scene.page.session);
-        const attachments: Attachment[] = messageAttachments(board.scene, unchanged, action, body.persona);
+        const attachments: Attachment[] = messageAttachments(board.scene, unchanged, action, body.persona, pinned);
         attachments.push(...images);
         // The board sends the revision it exported and must match it; the small chat elsewhere sends none and gets the
         // picture only while it still shows the drawing.

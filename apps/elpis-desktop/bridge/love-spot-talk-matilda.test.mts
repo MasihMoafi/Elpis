@@ -216,6 +216,7 @@ test("Talk is Matilda: who she is goes with every message, and only as text she 
   const f = await fixture(t);
   await f.talk.send({ text: "Hello", model: "text", persona: "Masih's partner." });
   assert.match(f.created[0]!.instructions, /You are Matilda/);
+  assert.match(f.sent[0]!.attachments[0]!.text ?? "", /writing or drawing on the shared Love Spot board/);
   assert.match(f.created[0]!.instructions, /```excalidraw/);
   assert.deepEqual(
     f.sent[0]!.attachments.filter(a => a.name === "Who you are.txt").map(a => [a.type, a.text]),
@@ -434,6 +435,7 @@ test("pinned images start a conversation and follow-ups steer it while board sen
   Object.assign(f.client, { steer: async (...args: unknown[]) => { calls.push(args); return { turnId: "turn-1" }; } });
   await f.talk.send({ pinned: true, text: "", attachments: [image] });
   assert.ok(f.sent[0]!.attachments.some(part => part.dataUrl === image.dataUrl));
+  assert.match(f.sent[0]!.attachments[0]!.text ?? "", /messaging you in your pinned chat/);
   await assert.rejects(f.talk.send({ text: "board" }), /already replying/);
   await f.talk.send({ pinned: true, text: "Change direction", attachments: [image] });
   assert.deepEqual(calls, [["chat", { expectedTurnId: "turn-1", text: "Change direction", attachments: [image] }]]);
