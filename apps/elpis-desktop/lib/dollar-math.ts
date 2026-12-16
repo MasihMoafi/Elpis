@@ -16,7 +16,9 @@ function money(part: string): string {
   const dollars: number[] = [];
   for (let at = 0; at < part.length; at++) {
     if (!single(at)) continue;
-    if (AMOUNT.test(part.slice(at + 1, at + 40))) escaped.add(at);
+    // A compact fraction with its own closing dollar ($1/x$) is not a rate ($5/month).
+    const amount = AMOUNT.test(part.slice(at + 1, at + 40));
+    if (amount && !/^\d+(?:\.\d+)?\/[^\s$]+\$(?!\d)/.test(part.slice(at + 1))) escaped.add(at);
     else dollars.push(at);
   }
   for (let i = 0; i < dollars.length; i++) {
@@ -33,7 +35,8 @@ function money(part: string): string {
     else i += close + 1;
   }
   if (!escaped.size) return part;
-  return [...part].map((char, at) => (escaped.has(at) ? "\\$" : char)).join("");
+  // replace offsets use the same UTF-16 indices as the scan, including after emoji.
+  return part.replace(/\$/g, (char, at: number) => escaped.has(at) ? "\\$" : char);
 }
 
 // Let Markdown consume the quote prefix on each line. Moving the opening fence outside
@@ -54,18 +57,36 @@ function bracketDisplay(match: string, math: string, offset: number, source: str
  * a dollar of an amount of money is no formula. */
 export function dollarMath(text: string): string {
   if (!text.includes("\\(") && !text.includes("\\[") && !text.includes("$")) return text;
-  return text
-    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
-    .map((part, index) =>
-      index % 2
-        ? part
-        : money(
-            part
-              .replace(/^([ \t]*(?:>[ \t]*)*)\$\$([^\n]+?)\$\$[ \t]*$/gm, (_, prefix: string, math: string) =>
-                `${prefix}$$\n${prefix}${math.trim()}\n${prefix}$$`)
-              .replace(/\\\[([\s\S]+?)\\\]/g, bracketDisplay)
-              .replace(/\\\(([\s\S]+?)\\\)/g, (_, math: string) => `$${math.trim()}$`),
-          ),
-    )
-    .join("");
+  // Fences can contain shorter runs of the marker. While streaming, leave
+  // everything after an unclosed fence untouched, including partial formulas.
+  const code = /^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})([^\n]*)|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\3(?!`)/gm;
+  let fence: string | undefined;
+  let result = "";
+  let start = 0;
+  for (const match of text.matchAll(code)) {
+    const marker = match[1];
+    if (fence) {
+      if (!marker?.startsWith(fence) || match[2]?.trim()) continue;
+      fence = undefined;
+    } else {
+      result += prose(text.slice(start, match.index));
+      start = match.index;
+      fence = marker;
+      if (fence) continue;
+    }
+    const end = match.index + match[0].length;
+    result += text.slice(start, end);
+    start = end;
+  }
+  return result + (fence ? text.slice(start) : prose(text.slice(start)));
+}
+
+function prose(part: string): string {
+  // Only original dollars can mean currency. Explicit \(1/x\) and \(2 x\)
+  // would otherwise look like a price per unit or an amount followed by a word.
+  return money(part)
+    .replace(/^([ \t]*(?:>[ \t]*)*)\$\$([^\n]+?)\$\$[ \t]*$/gm, (_, prefix: string, math: string) =>
+      `${prefix}$$\n${prefix}${math.trim()}\n${prefix}$$`)
+    .replace(/\\\[([\s\S]+?)\\\]/g, bracketDisplay)
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_, math: string) => `$${math.trim()}$`);
 }

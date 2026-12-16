@@ -346,17 +346,19 @@ export function ApprovalCard({
 
 /** request_user_input: each question's options as numbered radios plus "Other" (your own answer), as Claude's
  * AskUserQuestion card has them. The number keys answer the first unanswered question, then move to the next. */
-function QuestionCard({
+export function QuestionCard({
   questions,
   answers,
   onChange,
   onSubmit,
+  onCollapse,
   ...card
 }: {
   questions: Question[];
   answers: QuestionAnswers;
   onChange: (id: string, value: string[]) => void;
   onSubmit: () => void;
+  onCollapse?: () => void;
   busy: boolean;
   error: string;
   globalKeys?: boolean;
@@ -409,9 +411,12 @@ function QuestionCard({
         },
       }}
       actions={
-        <Button size="sm" disabled={card.busy || !complete} onClick={onSubmit}>
-          Submit
-        </Button>
+        <>
+          {onCollapse && <Button variant="ghost" size="sm" onClick={onCollapse}>Later</Button>}
+          <Button size="sm" disabled={card.busy || !complete} onClick={onSubmit}>
+            Submit
+          </Button>
+        </>
       }
     >
       {questions.map((question, at) => {

@@ -465,6 +465,7 @@
     "tests/composer-consistency.test.cts",
     "tests/chat-feedback.test.cts",
     "tests/question-replies.test.cts",
+    "tests/chat-question-history.test.cts",
     "tests/prompt-rail.test.cts",
     "tests/chat-local-images.test.cts",
     "tests/scroll-to-bottom.test.cts",

@@ -43,3 +43,21 @@ test('an amount of money is not a formula; a real formula beside one still is', 
   assert.equal(dollarMath('Already escaped \\$5 stays, and `$5 in code` stays.'), 'Already escaped \\$5 stays, and `$5 in code` stays.');
   assert.equal(dollarMath('$$\\sum_{k=0}^{n} k$$'), '$$\n\\sum_{k=0}^{n} k\n$$', 'display formulas are untouched');
 });
+
+test('explicit inline math bypasses currency guesses, including when a stream closes the delimiter', () => {
+  const start = '🧮 $5 each. مقدار \\(1/x';
+  assert.equal(dollarMath(start), '🧮 \\$5 each. مقدار \\(1/x');
+  assert.equal(dollarMath(start + '\\) and \\(2 x + 1\\).'), '🧮 \\$5 each. مقدار $1/x$ and $2 x + 1$.');
+  assert.equal(dollarMath('Cost $5/month. Compare $1/x$.'), 'Cost \\$5/month. Compare $1/x$.');
+  for (const prefix of ['', '🧮 ', '👩‍💻 ', 'مقدار ']) {
+    assert.equal(dollarMath(prefix + '$5 and $a^2$ then $6.'), prefix + '\\$5 and $a^2$ then \\$6.');
+  }
+});
+
+test('code spans and open or closed tilde fences keep literal prices and delimiters', () => {
+  const code = '``a ` \\(x\\) $5 ` b``';
+  const fence = '~~~tex\n\\[ x^2 \\]\n$5 and $6';
+  assert.equal(dollarMath(code + ' \\(y\\)'), code + ' $y$');
+  assert.equal(dollarMath(fence), fence);
+  assert.equal(dollarMath(fence + '\n~~~\n\\(z\\)'), fence + '\n~~~\n$z$');
+});

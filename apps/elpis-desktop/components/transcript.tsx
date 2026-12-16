@@ -15,6 +15,7 @@ import { CreatedFiles } from "@/components/file-cards";
 import { TurnChanges } from "@/components/edit-rows";
 
 import { messageDomId } from "@/lib/message-reply";
+import { isAsyncQuestion } from "@/lib/question-reply";
 import { entryKey } from "@/lib/submitted-messages";
 import { showTurnTime, turnTime } from "@/lib/turn-time";
 
@@ -308,10 +309,11 @@ function Turn({
   const finalReply = active ? -1 : plan >= 0 && (lastReply < 0 || plan < lastReply) ? plan : lastReply;
   // Work before the final answer folds away, but never past a message the person sent while it ran.
   const lastSent = findLastIndex(work.slice(0, Math.max(finalReply, 0)), entry => entry.item.type === "userMessage");
-  const beforeCompaction = work.findIndex(entry => isCompaction(entry.item));
+  // A later answer must not bury an earlier question inside the work log.
+  const firstVisible = work.findIndex(entry => isCompaction(entry.item) || isAsyncQuestion(entry.item));
   const foldEnd = Math.min(
     lastSent >= 0 ? lastSent : finalReply,
-    beforeCompaction < 0 ? work.length : beforeCompaction,
+    firstVisible < 0 ? work.length : firstVisible,
   );
   const folded = foldEnd > 0 ? work.slice(0, foldEnd) : [];
   const visible = foldEnd > 0 ? work.slice(foldEnd) : work;

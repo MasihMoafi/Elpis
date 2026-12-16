@@ -1,3 +1,4 @@
+import { AsyncQuestions } from "@/components/async-questions";
 import type React from "react";
 import { BackgroundProcesses } from "@/components/background-processes";
 import { BranchChip } from "@/components/branch-chip";
@@ -191,6 +192,12 @@ export function WorkspaceComposer({
           <BackgroundProcesses key={selected.id} threadId={selected.id} active={!!activeTurn} entries={entries} />
         </div>
       )}
+      <AsyncQuestions
+        entries={entries}
+        threadId={!readOnlyRun && selected && selected.id === session.displayedThreadId ? selected.id : null}
+        busy={!ready || !connected || loading || busy || clearing}
+        send={send}
+      />
       <QueuedFollowUps
         {...(selected ? { threadId: selected.id } : {})}
         {...(activeTurn !== undefined ? { activeTurnId: activeTurn } : {})}

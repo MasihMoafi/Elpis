@@ -16,6 +16,7 @@ type Fixture = {
   composer: Locator;
   errors: string[];
   open(id: string): Promise<void>;
+  emit(event: string, data: unknown): void;
   close(): Promise<void>;
 };
 const { test }: typeof import('node:test') = require('node:test');
@@ -65,6 +66,39 @@ test('quoted display math renders without quote markers and selected formulas co
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     assert.equal(copied.replace(/\s+/g, ' ').trim(),
       `Given $x$ and $x^3$, compare: $$${equation}$$ $$x > 2$$ Code: \\(z\\).`);
+  });
+});
+
+test('streamed and saved formulas render beside emoji, currency and literal code', async () => {
+  const prefix = '🧮 $5 each. مقدار \\(1/x';
+  const suffix = '\\) and \\(2 x + 1\\).\n\n~~~tex\n\\(z\\) $5\n~~~';
+  const reply = prefix + suffix;
+  const chat: Turn[] = [['t1', 'Saved example', reply], ['t2', 'Continue', 'Ready']];
+  await using({ chat }, async ({ page, open, emit }) => {
+    const verify = async (body: Locator) => {
+      await body.locator('.katex-html').nth(1).waitFor();
+      assert.deepEqual(await body.locator('math annotation').allTextContents(), ['1/x', '2 x + 1']);
+      assert.match(await body.innerText(), /🧮 \$5 each/);
+      assert.equal((await body.locator('code').innerText()).trim(), '\\(z\\) $5');
+    };
+    const messages = page.locator('.message.agent .markdown');
+    await open('chat-b');
+    await open('chat-a');
+    await verify(messages.first());
+    const send = (method: string, value: object) =>
+      emit('message', { method, params: { threadId: 'chat-a', turnId: 'live', ...value } });
+    send('turn/started', { turn: { id: 'live' } });
+    const item = { type: 'agentMessage', id: 'answer', text: prefix, status: 'inProgress' };
+    send('item/started', { item });
+    const live = messages.nth(2);
+    await live.getByText(/1\/x/).waitFor();
+    assert.equal(await live.locator('.katex').count(), 0);
+    send('item/agentMessage/delta', { itemId: item.id, delta: suffix });
+    await live.locator('code').filter({ hasText: '$5' }).waitFor();
+    await verify(live);
+    send('item/completed', { item: { ...item, text: reply + '\n\nFinished', status: 'completed' } });
+    await live.getByText('Finished', { exact: true }).waitFor();
+    await verify(live);
   });
 });
 

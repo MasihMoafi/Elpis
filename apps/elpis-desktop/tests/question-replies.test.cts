@@ -4,10 +4,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 type Bounds = { x: number; width: number };
 type Locator = { locator(selector: string): Locator; nth(index: number): Locator; last(): Locator; getByText(text: string, options: object): Locator; getByRole(role: string, options: object): Locator; count(): Promise<number>; innerText(): Promise<string>; inputValue(): Promise<string>; waitFor(options?: object): Promise<void>; click(): Promise<void>; fill(text: string): Promise<void>; press(key: string): Promise<void>; evaluate<T>(fn: (node: Element) => T): Promise<T>; boundingBox(): Promise<Bounds | null> };
-type Page = Locator & { screenshot(options: { path: string }): Promise<void>; waitForFunction(fn: () => boolean): Promise<void> };
+type Page = Locator & { waitForResponse(predicate: (response: { url(): string }) => boolean): Promise<unknown>; screenshot(options: { path: string }): Promise<void>; waitForFunction(fn: () => boolean): Promise<void> };
 type Post = { path: string; body: { text: string; beforeTurnId?: string } };
-type Fixture = { page: Page; composer: Locator; errors: string[]; posts: Post[]; open(id: string): Promise<void>; close(): Promise<void>; copied(): Promise<string> };
-type Options = { colorScheme?: string; chat?: string[][]; routes?: Record<string, () => object> };
+type Fixture = { emit(event: string, data: unknown): void; page: Page; composer: Locator; errors: string[]; posts: Post[]; open(id: string): Promise<void>; close(): Promise<void>; copied(): Promise<string> };
+type Options = { colorScheme?: string; running?: boolean; chat?: [string, string, string, unknown[]?][]; routes?: Record<string, () => object> };
 const { fixture } = require('./parity-fixture.cts') as { fixture(options: Options & { height: number }): Promise<Fixture> };
 
 const first = {
@@ -110,5 +110,80 @@ test('an intentional edit sends the readable revised message', async t => {
   await f.page.getByRole('form', { name: 'Edit message', exact: true }).getByRole('button', { name: 'Send', exact: true }).click();
   await edit.waitFor({ state: 'hidden' });
   assert.deepEqual(f.posts.find(post => post.path.endsWith('/revert'))?.body, { beforeTurnId: 'reply', text: revised });
+  assert.deepEqual(f.errors, []);
+});
+
+const ask = {
+  id: 'ask', type: 'agentMessage', delivery: 'async', phase: 'final_answer',
+  text: 'Which audience?\n- Team\n- Customers',
+  questions: [{ title: 'Which audience?', options: ['Team', 'Customers'] }],
+};
+const audience = { questionItemId: '["request_user_input_async","ask",0]', question: 'Which audience?', answer: 'Customers' };
+const cardOf = (f: Fixture) => f.page.locator('.async-questions [data-decision-card]');
+async function submitAnswer(f: Fixture, route: 'turns' | 'steer') {
+  await Promise.all([
+    f.page.waitForResponse(response => response.url().endsWith(`/api/threads/chat-a/${route}`)),
+    cardOf(f).getByRole('button', { name: 'Submit' }).click(),
+  ]);
+}
+const emitItem = (f: Fixture, item: object) =>
+  f.emit('message', { method: 'item/completed', params: { threadId: 'chat-a', turnId: 't4', item } });
+
+test('an async choice sends only on Submit, steering the running chat without clearing its draft', async t => {
+  const f = await using(t, { running: true, routes: { '/api/threads/chat-a/steer': () => ({ turnId: 't4' }) } });
+  await f.composer.fill('Unrelated draft');
+  emitItem(f, ask);
+  const card = cardOf(f);
+  await card.getByRole('radio', { name: 'Customers' }).click();
+  assert.equal(f.posts.some(post => /\/(steer|turns)$/.test(post.path)), false);
+  await fs.mkdir('/tmp/a86-shots', { recursive: true });
+  await f.page.screenshot({ path: '/tmp/a86-shots/async-question.png' });
+  await submitAnswer(f, 'steer');
+  await f.page.locator('.message.user').last().getByText('Customers', { exact: true }).waitFor();
+  assert.deepEqual(f.posts.filter(post => post.path.endsWith('/steer')).map(post => post.body.text), [envelope([audience])]);
+  assert.equal(await f.composer.inputValue(), 'Unrelated draft');
+  await card.waitFor({ state: 'hidden' });
+  assert.deepEqual(f.errors, []);
+});
+
+test('a late question stays actionable after completion and accepts a custom answer', async t => {
+  const f = await using(t);
+  f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'completed', items: [] } } });
+  emitItem(f, ask);
+  emitItem(f, ask);
+  const card = cardOf(f);
+  await card.getByRole('radio', { name: 'Other' }).click();
+  await card.getByRole('textbox', { name: 'Other answer: Which audience?' }).fill('همکاران');
+  await submitAnswer(f, 'turns');
+  await f.page.locator('.message.user').last().getByText('همکاران', { exact: true }).waitFor();
+  assert.deepEqual(f.posts.filter(post => post.path.endsWith('/turns')).map(post => post.body.text),
+    [envelope([{ ...audience, answer: 'همکاران' }])]);
+  assert.deepEqual(f.errors, []);
+});
+
+test('restored questions survive navigation, excluding already answered siblings and unrelated older requests', async t => {
+  const batch = { ...ask, questions: [...ask.questions, { title: 'What language?', options: null }] };
+  const f = await using(t, { chat: [
+    ['old', 'Earlier request', 'Old result', [{ ...ask, id: 'stale' }]],
+    ['current', 'Write the announcement', 'Finished writing.', [batch]],
+    ['partial', envelope([audience]), 'Thanks for the audience.'],
+  ] });
+  const card = cardOf(f);
+  const answer = card.getByRole('textbox', { name: 'Answer: What language?' });
+  await answer.fill('فارسی');
+  await card.getByRole('button', { name: 'Later' }).click();
+  await f.page.getByRole('button', { name: 'Answer question', exact: true }).click();
+  assert.equal(await answer.inputValue(), 'فارسی');
+  assert.equal(await card.getByRole('radio', { name: 'Team' }).count(), 0);
+  await f.open('chat-b');
+  await card.waitFor({ state: 'hidden' });
+  await f.open('chat-a');
+  await answer.waitFor();
+  assert.equal(await answer.inputValue(), 'فارسی');
+  await submitAnswer(f, 'turns');
+  await f.page.locator('.message.user').last().getByText('فارسی', { exact: true }).waitFor();
+  await card.waitFor({ state: 'hidden' });
+  assert.deepEqual(f.posts.filter(post => post.path.endsWith('/turns')).map(post => post.body.text),
+    [envelope([{ questionItemId: '["request_user_input_async","ask",1]', question: 'What language?', answer: 'فارسی' }])]);
   assert.deepEqual(f.errors, []);
 });
