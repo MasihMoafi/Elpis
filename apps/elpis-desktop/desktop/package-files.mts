@@ -21,6 +21,7 @@ export const productionFiles = [
   "bridge/read-aloud-provider.mts",
   "lib/speech-model.mts",
   "bridge/schedule.mts",
+  "bridge/scheduled-inputs.mts",
   "lib/scheduled-run.mts",
   "bridge/schedule-rules.mts",
   "bridge/schedule-mcp.mts",
