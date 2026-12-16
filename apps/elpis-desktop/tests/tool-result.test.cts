@@ -61,7 +61,8 @@ test('a command opens the first existing brace alternative and never its suffix'
     '/api/files/dir': (_, url) => ({ data: url.searchParams.get('cwd') === folder ? [{ name: 'SKILL.md', dir: false }] : [] }),
     '/api/file': (_, url) => {
       reads.push(url.searchParams.get('cwd') + '/' + url.searchParams.get('path'));
-      return { content: 'first\nsecond', size: 12, mtimeMs: 1 };
+      const content = url.searchParams.get('path') === 'SKILL.md' ? '# Skill instructions' : 'first\nsecond';
+      return { content, size: content.length, mtimeMs: 1 };
     },
   } });
   const page = f.page as unknown as Page;
@@ -77,7 +78,8 @@ test('a command opens the first existing brace alternative and never its suffix'
     await output.getByRole('alert').waitFor();
     assert.deepEqual(reads, []);
     await script.getByRole('button', { name: pattern, exact: true }).press('Enter');
-    await page.getByRole('textbox', { name: 'Contents of ' + folder + '/SKILL.md' }).waitFor();
+    const skill = page.getByRole('article', { name: 'Preview of ' + folder + '/SKILL.md', exact: true });
+    await skill.getByRole('heading', { name: 'Skill instructions', exact: true }).waitFor();
     assert.deepEqual(reads, [folder + '/SKILL.md']);
     await output.getByRole('button', { name: '/tmp/simple/file.md:2' }).click();
     await page.getByRole('textbox', { name: 'Contents of /tmp/simple/file.md' }).waitFor();

@@ -290,7 +290,7 @@ for (const width of [320, 1000]) test(`pinned dictation leaves room to write and
   await stop.click();
   await transcribing.waitFor();
   assert.ok(await transcribing.isEnabled());
-  assert.equal(await transcribing.getAttribute('title'), 'Cancel dictation');
+  assert.equal(await transcribing.getAttribute('aria-description'), 'Cancel dictation');
   assert.ok(await send.isDisabled());
   assert.equal(await mini.getByText('Transcribing…', { exact: true }).isVisible(), false);
   if (process.env.ELPIS_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/matilda-transcribing-${width}.png` });
