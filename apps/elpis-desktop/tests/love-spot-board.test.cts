@@ -129,9 +129,11 @@ test('turning replies off during a handover does not resurrect that drawing', { 
     });
     await f.draw(f.page); await f.waitFor(() => held, 'the picture handover did not start', 20000);
     const replies = f.page.getByRole('switch', { name: 'Matilda', exact: true });
-    await replies.click(); assert.equal(await replies.getAttribute('aria-checked'), 'false');
+    await replies.click(); await f.page.getByRole('switch', { name: 'Matilda', exact: true, checked: false }).waitFor();
+    assert.equal(await replies.getAttribute('aria-checked'), 'false');
     released(); await f.page.waitForTimeout(1000);
-    await replies.click(); assert.equal(await replies.getAttribute('aria-checked'), 'true');
+    await replies.click(); await f.page.getByRole('switch', { name: 'Matilda', exact: true, checked: true }).waitFor();
+    assert.equal(await replies.getAttribute('aria-checked'), 'true');
     await f.page.waitForTimeout(1200);
     assert.equal(f.turns.length, 0, 'the disabled batch stayed cleared');
   } finally { released(); await f.close(); }
