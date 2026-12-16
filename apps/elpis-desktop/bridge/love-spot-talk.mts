@@ -76,6 +76,7 @@ export function createLoveSpotTalk({
     provider: null,
   };
   const finished = new Set<string>();
+  const voiceListeners = new Set<() => void>();
   const listeners = new Set<(value: ReturnType<typeof snapshot> & { heartReaction?: HeartReaction }) => void>(),
     parts = new Map<string, Map<string, Item>>(),
     turnPages = new Map<string, { page: Page; boardQuestion: boolean }>(),
@@ -111,7 +112,9 @@ export function createLoveSpotTalk({
     matilda,
   });
   const publish = (heartReaction?: HeartReaction) => {
-    if (!closed) for (const listen of listeners) listen(heartReaction ? { ...snapshot(), heartReaction } : snapshot());
+    if (closed) return;
+    for (const listen of voiceListeners) listen();
+    for (const listen of listeners) listen(heartReaction ? { ...snapshot(), heartReaction } : snapshot());
   };
   /** Board writes happen in order; a failed one is reported and the next still runs. */
   const queueReply = (args: Parameters<Store["reply"]>, failure = "") => {
@@ -589,6 +592,19 @@ export function createLoveSpotTalk({
         publish();
       }
     },
+    // A board subscriber needs live mute changes without loading the chat or copying its transcript.
+    watchVoice(listen: (value: { type: "matilda"; voice: { muted: boolean; enabled: boolean }; activeTurnId: string | null }) => void) {
+      let previous: { muted: boolean; enabled: boolean; turn: string | null } | undefined;
+      const send = () => {
+        const { muted, enabled } = talkVoice.state();
+        if (previous?.muted === muted && previous.enabled === enabled && previous.turn === activeTurnId) return;
+        previous = { muted, enabled, turn: activeTurnId };
+        listen({ type: "matilda", voice: { muted, enabled }, activeTurnId });
+      };
+      voiceListeners.add(send);
+      if (loaded) send();
+      return () => voiceListeners.delete(send);
+    },
     async watch(listen: (value: ReturnType<typeof snapshot> & { heartReaction?: HeartReaction }) => void) {
       await load();
       listeners.add(listen);
@@ -603,6 +619,7 @@ export function createLoveSpotTalk({
       writer.cancel();
       client.off("event", event);
       listeners.clear();
+      voiceListeners.clear();
     },
   };
 }

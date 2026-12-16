@@ -78,6 +78,33 @@ for (const colorScheme of ['light'] as const) test(`Love Spot hides unavailable 
   } finally { await f.close(); }
 });
 
+test('two board windows can still load a drawing and change the pinned chat mute', async () => {
+  const f = await loveSpotFixture({ configureClient: client => { client.voiceStatus = async () => ({ available: false }); } });
+  try {
+    const { page } = f;
+    await f.open(page);
+    const other = await f.newPage();
+    await f.open(other);
+    await page.getByRole('button', { name: 'Pin Matilda', exact: true }).click();
+    await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+    const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+    const speaking = (on: boolean) => mini.locator(`button[aria-label="Speak Matilda's replies"][aria-pressed="${on}"]:enabled`);
+    await speaking(true).waitFor();
+    for (const enabled of [false, true]) {
+      await other.evaluate(async enabled => {
+        const response = await fetch('/api/love-spot/voice/settings', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+        });
+        if (!response.ok) throw Error('Could not change the mute in the other window');
+      }, enabled);
+      await speaking(enabled).waitFor();
+    }
+    await f.draw(other);
+    await f.waitFor(scene => scene.elements.some(item => item.type === 'rectangle'), 'the second window could not save');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 // Defined only while subscription speech is reliable: a skipped test fails the renderer gate (scripts/renderer-artifact-gate.mts).
 if (require('../lib/love-spot-audio.mts').READ_ALOUD_AUDIO.available) for (const sound of [true, false]) test(`Read aloud verifies actual sound before completion (sound=${sound})`, async () => {
   const streams = new Set<ServerResponse>();

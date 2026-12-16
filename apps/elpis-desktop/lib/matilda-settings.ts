@@ -33,7 +33,7 @@ export function useMatildaSettings() {
       stop = subscribeLoveSpotEvents(event => {
         try {
           const data = JSON.parse(event.data);
-          if (live && data?.type === "matilda") confirm(data.matilda);
+          if (live && data?.type === "matilda" && data.matilda) confirm(data.matilda);
         } catch {
           /* not a settings update */
         }

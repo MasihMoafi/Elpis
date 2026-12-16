@@ -124,7 +124,7 @@ test('small chat dictates into the draft and remembers whether to speak new repl
   await mini.locator('button[aria-pressed="false"]:enabled[aria-label^="Speak Matilda"]').waitFor();
   assert.equal(muted, true, 'the bridge owns the mute even without a live voice connection');
   muted = false;
-  f.emitLoveTalk({ entries, busy, voice: voice() });
+  f.emitLove({ type: 'matilda', voice: voice() });
   await mini.locator('button[aria-pressed="true"][aria-label^="Speak Matilda"]').waitFor();
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
   assert.deepEqual(voiced, ['Hello there.'], 'another window unmuting never replays history');

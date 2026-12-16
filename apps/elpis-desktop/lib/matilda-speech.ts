@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { api, signedIn, unreadable } from "@/lib/api";
-import { subscribeLoveSpotTalk } from "@/lib/love-spot-talk-events";
+import { subscribeLoveSpotEvents } from "@/lib/love-spot-events";
 import { readPreferences } from "@/lib/preferences";
 import { errorText } from "@/lib/error-text.mts";
 
@@ -34,10 +34,12 @@ function subscribe(listener: () => void) {
       if (!ready || mine !== generation) return;
       const migrate = !migrated && !readPreferences().speakMatildaReplies;
       let received = false;
-      unsubscribe = subscribeLoveSpotTalk(event => {
+      // Two windows already hold runtime and board event streams. Opening a conversation stream just for
+      // speech in each would occupy all six HTTP/1.1 connections and stall the editor's remaining requests.
+      unsubscribe = subscribeLoveSpotEvents(event => {
         try {
           const value = JSON.parse(event.data);
-          if (!value?.voice || saving || (migrate && !migrated)) return;
+          if (value?.type !== "matilda" || !value.voice || saving || (migrate && !migrated)) return;
           accept(value.voice, value.activeTurnId ?? null);
           received = true;
         } catch { /* A later snapshot will refresh the setting. */ }

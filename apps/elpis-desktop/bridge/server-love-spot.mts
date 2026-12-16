@@ -145,18 +145,22 @@ export async function handleLoveSpotRoutes(
       Connection: "keep-alive",
     });
     loveStreams.add(response);
-    const stop = await loveSpot.watch((value: { type?: string; revision?: string }) => {
+    const write = (value: { type?: string; revision?: string }) => {
       if (value.type === "scene") {
         if (bootstrap !== null && value.revision === bootstrap) return;
         bootstrap = null;
       }
       if (response.writableLength > 64 * 1024 * 1024) response.destroy();
       else response.write(`${hint === null ? "" : "id: love-spot\n"}data: ${JSON.stringify(value)}\n\n`);
-    });
+    };
+    const stopVoice = loveTalk.watchVoice(write);
     response.on("close", () => {
-      stop();
+      stopVoice();
       loveStreams.delete(response);
     });
+    const stop = await loveSpot.watch(write);
+    if (response.destroyed) stop();
+    else response.on("close", stop);
     return true;
   }
   return false;
