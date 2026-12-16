@@ -142,8 +142,10 @@ export async function impl_listThreads(this: DesktopClient, clientState: ClientS
     .filter(thread => {
       if (!searchTerm || !thread.preview) return true;
       const visible = clientState.scheduledInputs.project(thread);
-      return !!visible.preview ||
-        `${visible.name ?? ""} ${visible.agentNickname ?? ""}`.toLowerCase().includes(searchTerm.trim().toLowerCase());
+      const term = searchTerm.trim().toLowerCase();
+      return !!visible.preview || [visible.name, visible.agentNickname].some(
+        value => typeof value === "string" && value.toLowerCase().includes(term),
+      );
     })
     .map((thread: ListedThread) => internal_decorate.call(this, clientState, thread))
     .filter(thread => thread.desktopAccess.mode !== "unavailable" || thread.status?.type === "active");
