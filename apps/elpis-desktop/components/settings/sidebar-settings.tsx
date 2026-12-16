@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
 import { ReorderItem, useReorder } from "@/components/reorder";
 import { SettingRow, SettingsDisclosure, SettingsNotice } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
+import { OptionSelect } from "@/components/ui/option-select";
 import { Switch } from "@/components/ui/switch";
 import { errorText } from "@/lib/error-text.mts";
 import { move } from "@/lib/nav-order";
@@ -15,10 +16,19 @@ import {
   orderedSidebarPages,
   resetSidebarPages,
   saveSidebarPageOrder,
-  setSidebarPageVisible,
+  setSidebarPageDisplay,
   setSidebarSection,
+  sidebarPageDisplay,
   sidebarPageVisible,
+  type SidebarPageDisplay,
+  type SidebarPageKey,
 } from "@/lib/sidebar-sections";
+
+const displayOptions = [
+  ["labeled", "Icon and text"],
+  ["icon", "Icon only"],
+  ["hidden", "Hidden"],
+] as const satisfies readonly (readonly [SidebarPageDisplay, string])[];
 
 export function SidebarSettings() {
   const preferences = usePreferences();
@@ -35,6 +45,21 @@ export function SidebarSettings() {
     } catch (cause) {
       setError(errorText(cause, "Could not save sidebar settings. Try again."));
     }
+  }
+  function displayChoice(id: SidebarPageKey, name: string) {
+    return (
+      <OptionSelect
+        id={`sidebar-page-${id}`}
+        aria-label={`${name} sidebar display`}
+        value={sidebarPageDisplay(preferences, id)}
+        onChange={event => {
+          const choice = displayOptions.find(([value]) => value === event.target.value);
+          if (choice) save(() => setSidebarPageDisplay(id, choice[0]));
+        }}
+      >
+        {displayOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </OptionSelect>
+    );
   }
   function movePage(id: string, place: Parameters<typeof move>[2]) {
     save(() => saveSidebarPageOrder(move(ids, id, place)));
@@ -62,8 +87,12 @@ export function SidebarSettings() {
         <Fragment key={id}>
           <ReorderItem reorder={reorder} itemId={id} render={<div />}>
             <SettingRow
-              leading={<GripVertical aria-hidden="true" className="size-4 shrink-0 cursor-grab text-muted-foreground" />}
-              title={<label htmlFor={`sidebar-page-${id}`}>{name}</label>}
+              title={
+                <label htmlFor={`sidebar-page-${id}`} className="flex items-center gap-2">
+                  <GripVertical aria-hidden="true" className="size-4 shrink-0 cursor-grab text-muted-foreground" />
+                  {name}
+                </label>
+              }
             >
               <div className="flex items-center gap-1 pe-1">
                 {([-1, 1] as const).map(by => {
@@ -84,12 +113,7 @@ export function SidebarSettings() {
                   );
                 })}
               </div>
-              <Switch
-                id={`sidebar-page-${id}`}
-                aria-label={`Show ${name} page in the sidebar`}
-                checked={sidebarPageVisible(preferences, id)}
-                onCheckedChange={value => save(() => setSidebarPageVisible(id, value))}
-              />
+              {displayChoice(id, name)}
             </SettingRow>
           </ReorderItem>
           {id === "canvas" && (
@@ -97,12 +121,7 @@ export function SidebarSettings() {
               title={<label htmlFor="sidebar-page-schedule">{SCHEDULE_LABEL}</label>}
               description={`Appears beside ${name}. Showing it also shows ${name}.`}
             >
-              <Switch
-                id="sidebar-page-schedule"
-                aria-label={`Show ${SCHEDULE_LABEL} in the sidebar`}
-                checked={schedule}
-                onCheckedChange={value => save(() => setSidebarPageVisible("schedule", value))}
-              />
+              {displayChoice("schedule", SCHEDULE_LABEL)}
             </SettingRow>
           )}
         </Fragment>

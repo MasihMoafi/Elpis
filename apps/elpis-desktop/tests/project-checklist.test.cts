@@ -27,6 +27,29 @@ test('Ledger exports only matching evidence and reveals a hidden prerequisite be
     const category = ledger.getByRole('combobox', { name: 'Category' });
     const proof = ledger.locator('.ledger-totals [data-slice="verify"]');
 
+    await rows.first().waitFor();
+    await page.setViewportSize({ width: 690, height: 780 });
+    const initial = await ledger.evaluate(async (panel: HTMLElement) => {
+      await document.fonts.ready;
+      const controls = panel.querySelectorAll('.ledger-totals [data-slice], .ledger-rows button[data-pick]');
+      const visible = await new Promise<Element[]>(resolve => {
+        const observer = new IntersectionObserver(entries => {
+          observer.disconnect();
+          resolve(entries.filter(entry => entry.intersectionRatio >= 0.999).map(entry => entry.target));
+        });
+        controls.forEach(control => observer.observe(control));
+      });
+      return {
+        scroll: [window.scrollY, panel.scrollTop, panel.querySelector('.ledger-rows')?.scrollTop],
+        totals: visible.filter(el => el.hasAttribute('data-slice')).length,
+        tasks: visible.filter(el => el.hasAttribute('data-pick')).length,
+      };
+    });
+    assert.deepEqual(initial.scroll, [0, 0, 0]);
+    assert.equal(initial.totals, 4);
+    assert.ok(initial.tasks >= 2, 'at least two complete task buttons fit before scrolling at 690 by 780');
+    await page.setViewportSize({ width: 1400, height: 900 });
+
     await row('base').click();
     await page.keyboard.press('/');
     await page.keyboard.type('RESTART');

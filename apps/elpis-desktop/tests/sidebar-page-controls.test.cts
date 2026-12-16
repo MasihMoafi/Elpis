@@ -3,11 +3,18 @@ import type { TestContext } from 'node:test';
 const { test }: typeof import('node:test') = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
-const { openSettings, leaveSettings } = require('./controls.cts');
+const { openSettings, leaveSettings, chooseOption } = require('./controls.cts');
 
 const pages = ['Lab', 'Workflows', 'Schedule', 'Love Spot', 'Ledger', 'Elpis', 'Observability', 'Customize'];
 async function sidebarPages(t: TestContext) {
-  const f = await fixture({ height: 980, storage: {
+  const f = await fixture({ height: 980, routes: {
+    '/api/experiment-lab': () => ({ record: null, entries: [] }),
+    '/api/customize': () => ({
+      skills: { data: [], errors: [] },
+      plugins: { data: [], write: { available: false } },
+      connectors: { data: [], write: { available: false } },
+    }),
+  }, storage: {
     'elpis-pinned-chats-v1': JSON.stringify(['chat-b']),
     'elpis-preferences-v1': JSON.stringify({ sidebarProjects: false }),
   } });
@@ -20,11 +27,13 @@ async function sidebarPages(t: TestContext) {
     const sections = page.locator('details[aria-label="Sidebar sections"]');
     await sections.waitFor();
     if (await sections.getAttribute('open') === null) await sections.locator('summary').press('Enter');
-    await toggle('Lab').waitFor();
+    await display('Lab').waitFor();
   };
-  const toggle = (name: string) => page.getByRole('switch', {
-    name: name === 'Schedule' ? 'Show Schedule in the sidebar' : `Show ${name} page in the sidebar`, exact: true,
-  });
+  const display = (name: string) => page.getByRole('combobox', { name: `${name} sidebar display`, exact: true });
+  const choose = async (name: string, label: 'Icon and text' | 'Icon only' | 'Hidden') => {
+    await chooseOption(display(name), { label });
+    assert.equal(await display(name).innerText(), label);
+  };
   const check = async (expected: string[]) => {
     await sidebar.locator('section[aria-label="Pinned"] [data-thread-id="chat-b"]').waitFor();
     await sidebar.locator('section[aria-label="Recents"] [data-thread-id="chat-a"]').waitFor();
@@ -35,17 +44,17 @@ async function sidebarPages(t: TestContext) {
     await page.getByRole('menuitem', { name: 'Pages', exact: true }).click();
     return page.getByRole('menu', { name: 'Pages', exact: true });
   };
-  return { page, nav, settings, toggle, check, quickMenu };
+  return { page, nav, settings, display, choose, check, quickMenu };
 }
 
 test('General can hide Schedule separately and every page while keeping New chat and chat groups', async t => {
-  const { page, settings, toggle, check } = await sidebarPages(t);
+  const { page, settings, choose, check } = await sidebarPages(t);
   await settings();
-  await toggle('Schedule').click();
+  await choose('Schedule', 'Hidden');
   await leaveSettings(page);
   await check(pages.filter(name => name !== 'Schedule'));
   await settings();
-  for (const name of pages.filter(name => name !== 'Schedule')) await toggle(name).click();
+  for (const name of pages.filter(name => name !== 'Schedule')) await choose(name, 'Hidden');
   await leaveSettings(page);
   await check([]);
   await page.reload();
@@ -53,25 +62,25 @@ test('General can hide Schedule separately and every page while keeping New chat
 });
 
 test('keyboard reordering keeps a hidden page in its original slot across reload', async t => {
-  const { page, nav, settings, toggle, check } = await sidebarPages(t);
+  const { page, nav, settings, choose, check } = await sidebarPages(t);
   await settings();
-  await toggle('Love Spot').click();
+  await choose('Love Spot', 'Hidden');
   await leaveSettings(page);
   await nav.getByRole('button', { name: 'Ledger', exact: true }).press('Alt+ArrowUp');
   await page.reload();
   await check(['Lab', 'Ledger', 'Workflows', 'Schedule', 'Elpis', 'Observability', 'Customize']);
   await settings();
-  await toggle('Love Spot').click();
+  await choose('Love Spot', 'Icon and text');
   await leaveSettings(page);
   await check(['Lab', 'Ledger', 'Love Spot', 'Workflows', 'Schedule', 'Elpis', 'Observability', 'Customize']);
 });
 
 test('Pages submenu restores individual pages and resets page order without resetting chat groups', async t => {
-  const { page, settings, toggle, check, quickMenu } = await sidebarPages(t);
+  const { page, settings, display, choose, check, quickMenu } = await sidebarPages(t);
   await settings();
   await page.getByRole('button', { name: 'Move Ledger up', exact: true }).click();
-  await toggle('Lab').click();
-  await toggle('Schedule').click();
+  await choose('Lab', 'Hidden');
+  await choose('Schedule', 'Hidden');
   await leaveSettings(page);
   await check(['Workflows', 'Ledger', 'Love Spot', 'Elpis', 'Observability', 'Customize']);
   const menu = await quickMenu();
@@ -79,14 +88,69 @@ test('Pages submenu restores individual pages and resets page order without rese
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await settings();
-  assert.equal(await toggle('Lab').getAttribute('aria-checked'), 'true');
-  assert.equal(await toggle('Schedule').getAttribute('aria-checked'), 'false');
+  assert.equal(await display('Lab').innerText(), 'Icon and text');
+  assert.equal(await display('Schedule').innerText(), 'Hidden');
   await leaveSettings(page);
   await (await quickMenu()).getByRole('menuitem', { name: 'Reset pages', exact: true }).click();
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await check(pages);
   await settings();
-  assert.equal(await toggle('Schedule').getAttribute('aria-checked'), 'true');
+  assert.equal(await display('Schedule').innerText(), 'Icon and text');
   assert.equal(await page.getByRole('switch', { name: 'Show Projects in the sidebar', exact: true }).getAttribute('aria-checked'), 'false');
+});
+
+test('keyboard display choices survive reload, retain page access and reset to labeled buttons', async t => {
+  const { page, nav, settings, display, choose, check, quickMenu } = await sidebarPages(t);
+  await settings();
+  const keyboardChoice = async (name: string, keys: string[], label: string) => {
+    const trigger = display(name);
+    await trigger.press('Enter');
+    const list = page.getByRole('listbox');
+    await list.waitFor();
+    assert.deepEqual(await list.getByRole('option').allInnerTexts(), ['Icon and text', 'Icon only', 'Hidden']);
+    for (const key of keys) await page.keyboard.press(key);
+    await page.keyboard.press('Enter');
+    await list.waitFor({ state: 'detached' });
+    assert.equal(await trigger.innerText(), label);
+  };
+  await keyboardChoice('Lab', ['Home', 'ArrowDown'], 'Icon only');
+  await keyboardChoice('Customize', ['End'], 'Hidden');
+  await choose('Schedule', 'Icon only');
+  await leaveSettings(page);
+  await page.reload();
+  await page.locator('.startup-splash').waitFor({ state: 'detached' });
+  const button = (name: string) => nav.getByRole('button', { name, exact: true });
+  const menu = await quickMenu();
+  const lab = menu.getByRole('menuitemcheckbox', { name: 'Lab', exact: true });
+  assert.equal(await lab.getAttribute('aria-checked'), 'true');
+  await lab.click();
+  await page.locator('aside.sidebar nav [aria-label="Lab"]').waitFor({ state: 'detached' });
+  assert.equal(await lab.getAttribute('aria-checked'), 'false');
+  await lab.click();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  for (const name of ['Lab', 'Schedule']) {
+    const icon = button(name);
+    await icon.hover();
+    assert.equal((await icon.innerText()).trim(), '');
+    assert.ok((await icon.getAttribute('title'))?.startsWith(name));
+    assert.ok(await icon.locator('svg').first().isVisible());
+  }
+  assert.equal(await button('Customize').count(), 0);
+  await button('Lab').click();
+  await page.getByRole('heading', { name: 'Lab', exact: true }).first().waitFor();
+  await page.keyboard.press('Control+u');
+  await page.getByRole('radiogroup', { name: 'Customize', exact: true }).waitFor();
+  assert.equal(await button('Customize').count(), 0, 'shortcut navigation must not unhide a page');
+  await settings();
+  assert.equal(await display('Lab').innerText(), 'Icon only');
+  assert.equal(await display('Schedule').innerText(), 'Icon only');
+  assert.equal(await display('Customize').innerText(), 'Hidden');
+  await keyboardChoice('Customize', ['Home'], 'Icon and text');
+  await page.getByRole('button', { name: 'Reset pages', exact: true }).click();
+  await leaveSettings(page);
+  await page.reload();
+  await check(pages);
 });

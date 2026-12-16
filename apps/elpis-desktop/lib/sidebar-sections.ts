@@ -30,7 +30,8 @@ export function setSidebarSection(key: (typeof SIDEBAR_SECTIONS)[number][0], vis
 export type SidebarPageId = (typeof NAV_PAGES)[number]["id"];
 export const SCHEDULE_LABEL = "Schedule";
 export type SidebarPageKey = SidebarPageId | "schedule";
-type PagePreferences = Pick<Preferences, "navOrder" | "hiddenPages">;
+export type SidebarPageDisplay = "labeled" | "icon" | "hidden";
+type PagePreferences = Pick<Preferences, "navOrder" | "hiddenPages" | "sidebarIconPages">;
 
 export function orderedSidebarPages({ navOrder }: Pick<PagePreferences, "navOrder">) {
   return arrange(NAV_PAGES, navOrder.split(","));
@@ -41,13 +42,21 @@ export function sidebarPageVisible({ hiddenPages }: Pick<PagePreferences, "hidde
   return !hidden.includes(key) && (key !== "schedule" || !hidden.includes("canvas"));
 }
 
+function visibleDisplay(prefs: PagePreferences, key: SidebarPageKey) {
+  return prefs.sidebarIconPages.split(",").includes(key) ? "icon" : "labeled";
+}
+
+export function sidebarPageDisplay(prefs: PagePreferences, key: SidebarPageKey): SidebarPageDisplay {
+  return sidebarPageVisible(prefs, key) ? visibleDisplay(prefs, key) : "hidden";
+}
+
 function changePages(
   kind: "visibility" | "move",
   label: string,
   previous: Partial<PagePreferences>,
   next: Partial<PagePreferences>,
 ) {
-  if (previous.navOrder === next.navOrder && previous.hiddenPages === next.hiddenPages) return;
+  if (previous.navOrder === next.navOrder && previous.hiddenPages === next.hiddenPages && previous.sidebarIconPages === next.sidebarIconPages) return;
   savePreferences(next);
   recordChatStep({
     kind,
@@ -57,20 +66,31 @@ function changePages(
   });
 }
 
+/** Quick hide and restore keep the last visible appearance. */
 export function setSidebarPageVisible(key: SidebarPageKey, visible: boolean) {
+  setSidebarPageDisplay(key, visible ? visibleDisplay(readPreferences(), key) : "hidden");
+}
+
+export function setSidebarPageDisplay(key: SidebarPageKey, display: SidebarPageDisplay) {
   const prefs = readPreferences();
-  if (sidebarPageVisible(prefs, key) === visible) return;
+  const previous = sidebarPageDisplay(prefs, key);
+  if (previous === display) return;
   const hidden = new Set(prefs.hiddenPages.split(",").filter(Boolean));
-  if (visible) {
+  const icons = new Set(prefs.sidebarIconPages.split(",").filter(Boolean));
+  if (display === "hidden") hidden.add(key);
+  else {
     hidden.delete(key);
     if (key === "schedule") hidden.delete("canvas");
-  } else hidden.add(key);
+    if (display === "icon") icons.add(key);
+    else icons.delete(key);
+  }
   const title = key === "schedule" ? SCHEDULE_LABEL : PAGE_NAMES[key];
+  const action = display === "hidden" ? "hid" : previous === "hidden" ? "showed" : "changed";
   changePages(
     "visibility",
-    visible ? `showed ${title} in the sidebar` : `hid ${title} from the sidebar`,
-    { hiddenPages: prefs.hiddenPages },
-    { hiddenPages: [...hidden].join(",") },
+    `${action} ${title} in the sidebar`,
+    { hiddenPages: prefs.hiddenPages, sidebarIconPages: prefs.sidebarIconPages },
+    { hiddenPages: [...hidden].join(","), sidebarIconPages: [...icons].join(",") },
   );
 }
 
@@ -87,6 +107,6 @@ export function saveSidebarPageOrder(ids: readonly string[]) {
 }
 
 export function resetSidebarPages() {
-  const { navOrder, hiddenPages } = readPreferences();
-  changePages("visibility", "reset sidebar pages", { navOrder, hiddenPages }, { navOrder: "", hiddenPages: "" });
+  const { navOrder, hiddenPages, sidebarIconPages } = readPreferences();
+  changePages("visibility", "reset sidebar pages", { navOrder, hiddenPages, sidebarIconPages }, { navOrder: "", hiddenPages: "", sidebarIconPages: "" });
 }

@@ -35,8 +35,7 @@ export function LedgerHeader({ name, asOf, tasks, view, onView, onRefresh, refre
   return (
     <header className="ledger-header">
       <div className="ledger-heading">
-        <div className="ledger-project" dir="auto">{name}</div>
-        <h1>Project ledger</h1>
+        <h1 className="ledger-project" dir="auto" title={name}>{name}</h1>
         <div className="ledger-stamp">{[asOf, "Read-only"].filter(Boolean).join(" · ")}</div>
       </div>
       <div className="ledger-actions">

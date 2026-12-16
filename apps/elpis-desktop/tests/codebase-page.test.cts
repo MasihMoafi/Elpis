@@ -129,6 +129,86 @@ test('a week reveals its files and read-only Ledger keeps the project and prereq
   } finally { await f.close(); }
 });
 
+test('standalone Codebase keeps Churn and Ledger reachable through browser history and the back button', async () => {
+  const root = '/work/demo';
+  const f = await fixture({ desktop: false, routes: {
+    ...routes(PROJECTS, root),
+    '/api/codebase/ledger': (_: unknown, url: URL) => ({
+      name: url.searchParams.get('root'),
+      tasks: [{ id: 'release', title: 'Review release', area: 'Delivery', priority: 0, status: 'Open', note: '', needs: [] }],
+    }),
+  } });
+  try {
+    const { page } = f;
+    const url = new URL('/codebase/report.html?root=' + encodeURIComponent(root) + '#churn', page.url());
+    await page.goto(url.href);
+    const churn = page.getByRole('main', { name: 'Churn', exact: true });
+    const openLedger = page.getByRole('button', { name: 'Ledger', exact: true });
+    const ledger = page.getByRole('region', { name: 'Project ledger', exact: true });
+    await churn.waitFor();
+    await openLedger.click();
+    await ledger.getByText(root, { exact: true }).waitFor();
+    await ledger.getByRole('radio', { name: 'Checklist', checked: true }).waitFor();
+    await ledger.getByRole('radio', { name: 'Dependencies', exact: true }).click();
+    await ledger.locator('.ledger-dependencies [data-pick=release]').waitFor();
+    await page.goBack();
+    await churn.waitFor();
+    await openLedger.and(page.locator(':focus')).waitFor();
+    assert.equal(page.url(), url.href);
+    await page.goForward();
+    await ledger.getByText(root, { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Back to Codebase', exact: true }).click();
+    await churn.waitFor();
+    assert.equal(page.url(), url.href);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('old Ledger bookmarks open the requested native view without loading a report or trapping browser Back', async () => {
+  const name = 'Design + QA #2 & tools';
+  const root = '/work/' + name;
+  const reports: (string | null)[] = [];
+  const f = await fixture({ desktop: false, routes: {
+    '/api/codebase/report': (_: unknown, url: URL) => {
+      reports.push(url.searchParams.get('root'));
+      return report(name);
+    },
+    '/api/codebase/ledger': (_: unknown, url: URL) => ({
+      name: url.searchParams.get('root'),
+      tasks: [{ id: 'release', title: 'Review release', area: 'Delivery', priority: 0, status: 'Open', note: '', needs: [] }],
+    }),
+  } });
+  try {
+    const { page } = f;
+    const origin = new URL(page.url()).origin;
+    for (const [hash, view] of [['#ledger', 'Checklist'], ['#dependencies', 'Dependencies']] as const) {
+      const previous = reports.length;
+      const start = origin + '/codebase/report.html';
+      await page.goto(start);
+      const legacy = origin + '/codebase/ledger.html?root=' + encodeURIComponent(root);
+      await page.goto(legacy + (hash === '#ledger' ? '' : hash), { waitUntil: 'commit' });
+      const ledger = page.getByRole('region', { name: 'Project ledger', exact: true });
+      await ledger.getByRole('radio', { name: view, exact: true, checked: true }).waitFor();
+      await ledger.getByText(root, { exact: true }).waitFor();
+      const landed = new URL(page.url());
+      assert.equal(landed.origin, origin);
+      assert.equal(landed.pathname, '/codebase/report.html');
+      assert.equal(landed.searchParams.get('root'), root);
+      assert.equal(landed.hash, hash);
+      assert.equal(reports.length, previous);
+      await page.goBack();
+      assert.equal(page.url(), start, 'the redirect must replace the old bookmark in history');
+      await page.goForward();
+      await ledger.getByRole('radio', { name: view, exact: true, checked: true }).waitFor();
+      assert.equal(reports.length, previous);
+      await page.getByRole('button', { name: 'Back to Codebase', exact: true }).click();
+      await page.getByRole('main', { name: 'Code', exact: true }).waitFor();
+      assert.deepEqual(reports.slice(previous), [root]);
+    }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Observability shows the project of the chosen chat: code, churn for chosen dates and readiness with its evidence', async () => {
   const f = await fixture({ width: 1300, height: 850, routes: routes(PROJECTS, '/work/demo') });
   try {

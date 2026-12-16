@@ -69,6 +69,8 @@ export type Preferences = {
   navOrder: string;
   /** Pages left out of the sidebar and the command menu: ids joined by commas. Empty here; the packaged app seeds "experimentLab,canvas" (desktop/preferences.cjs) until those pages work, and their code and tests stay. */
   hiddenPages: string;
+  /** Sidebar pages shown as icons only, stored as comma-separated page ids. */
+  sidebarIconPages: string;
   /** What Elpis calls the user. profileAsked is true once the name prompt was answered or skipped; the renderer default is true
    * (no prompt) and the packaged app seeds false (desktop/preferences.cjs) so it asks once. */
   profileName: string;
@@ -127,6 +129,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   selectedPalette: "elpis",
   navOrder: "",
   hiddenPages: "",
+  sidebarIconPages: "",
   profileName: "",
   profileAsked: true,
   settingsSectionOrder: "",

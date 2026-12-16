@@ -5,7 +5,7 @@
 *{box-sizing:border-box}
 :root{color-scheme:dark;--bg:#10131c;--panel:#171c28;--hilite:#212b40;--line:#293043;--fg:#edf1fb;--sub:#adb8cf;--tint:#95acff;--good:#68d7b4;--red:#ff717c;--orange:#ffb558;--blue:#85aeff;--gray:#a8aaca}
 :root.light{color-scheme:light;--bg:#fafbff;--panel:#fff;--hilite:#eef2ff;--line:#dae0ef;--fg:#1a253b;--sub:#536180;--tint:#4454b0;--good:#037357;--red:#c32b40;--orange:#a04a00;--blue:#245ca2;--gray:#696684}
-/* Saved ledgers run without a desktop host. Embedded ledgers follow its appearance below. */
+/* Saved ledgers run without a desktop host. */
 :root{--ui-font:Inter,system-ui,sans-serif;--mono:ui-monospace,monospace;--text-xs:.75rem;--text-sm:.8125rem;--text-base:.875rem;--text-heading:1.125rem;--text-title:1.75rem;--label-track:.14em;--cut-sm:4px;--cut:7px;--cut-lg:10px}
 body{margin:0;background:var(--bg);color:var(--fg);font:var(--text-base)/1.5 var(--ui-font)}
 button,input,select{color:inherit;font:inherit}button,select{cursor:pointer;background:none;border:0;padding:7px 10px}
@@ -106,35 +106,8 @@ const esc=v=>String(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const colors=['var(--red)','var(--orange)','var(--blue)','var(--gray)'], levels=['Critical','High','Normal','Later'];
 // Elpis previews local files over loopback. A snapshot owns its embedded data on either transport.
 const snapshot=JSON.parse($('seed').textContent);
-const inApp=snapshot===null&&location.protocol!=='file:';
-const root=new URLSearchParams(location.search).get('root')||'';
-function followTheme(){
-  if(!inApp||window.parent===window)return;
-  const host=parent.document.documentElement;
-  const sync=()=>{
-    const page=document.documentElement;
-    page.classList.toggle('light',!host.classList.contains('dark'));
-    const palette=parent.getComputedStyle(host);
-    page.style.fontSize=palette.fontSize;
-    page.style.fontFeatureSettings=parent.getComputedStyle(parent.document.body).fontFeatureSettings;
-    for(const token of ['ui-font','mono','text-xs','text-sm','text-base','text-heading','text-title','label-track',
-                        'cut','cut-sm','cut-lg','corner-shape','corner-radius','corner-radius-sm','corner-radius-lg','project-control-h'])
-      page.style.setProperty('--'+token,palette.getPropertyValue('--'+token));
-    for(const [name,source] of Object.entries({bg:'background',panel:'card',line:'border',fg:'foreground',sub:'muted-foreground'}))
-      page.style.setProperty('--'+name,palette.getPropertyValue('--'+source));
-    page.style.setProperty('--tint','color-mix(in srgb,'+palette.getPropertyValue('--primary')+' '+(page.classList.contains('light')?52:85)+'%,var(--fg))');
-    page.style.setProperty('--hilite','color-mix(in srgb,var(--tint) 14%,var(--panel))');
-  };
-  sync();
-  new MutationObserver(sync).observe(host,{attributes:true,attributeFilter:['class','style','data-accent','data-custom-palette','data-corners']});
-}
-async function load(){
-  if(!inApp)return snapshot;
-  if(!root)throw Error('Choose a project to open its ledger.');
-  const result=await fetch('/api/codebase/ledger?root='+encodeURIComponent(root));
-  if(!result.ok)throw Error('Cannot read this ledger. Choose a listed project with a valid ledger file.');
-  return result.json();
-}
+const root=new URLSearchParams(location.search).get('root');
+const desktop=location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.pathname==='/codebase/ledger.html';
 async function show(data){
  if(!data?.tasks?.length){
   $('overview').textContent='This project has no ledger yet. Add .elpis-ledger.json at its root, then reopen Ledger.';
@@ -336,6 +309,14 @@ async function show(data){
  };
  $('app').hidden=false;$('overview').hidden=true;render();
 }
-followTheme();
-load().then(show).catch(error=>{$('app').hidden=true;$('overview').hidden=false;$('overview').textContent=error.message});
+if(snapshot===null&&desktop&&root){
+  const report=new URL('/codebase/report.html',location.origin);
+  report.searchParams.set('root',root);
+  report.hash=location.hash==='#dependencies'?'dependencies':'ledger';
+  location.replace(report.href);
+}else if(snapshot===null){
+  $('overview').textContent='Choose a project to open its ledger.';
+}else{
+  show(snapshot).catch(error=>{$('app').hidden=true;$('overview').hidden=false;$('overview').textContent=error.message});
+}
 </script></body></html>

@@ -13,7 +13,7 @@ import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summar
 import { dependencyPath } from "@/lib/ledger-dependencies";
 import { loadChecklist, type ProjectChecklist } from "@/lib/project-checklist";
 
-export function ProjectLedger({ root }: { root: string }) {
+export function ProjectLedger({ root, initialView = "checklist" }: { root: string; initialView?: LedgerView }) {
   const [data, setData] = useState<ProjectChecklist>();
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(true);
@@ -48,17 +48,18 @@ export function ProjectLedger({ root }: { root: string }) {
       </SettingsNotice>
     );
   }
-  return <LedgerContent data={data} error={error} refreshing={refreshing} onRefresh={refresh} />;
+  return <LedgerContent initialView={initialView} data={data} error={error} refreshing={refreshing} onRefresh={refresh} />;
 }
 
-function LedgerContent({ data, error, refreshing, onRefresh }: {
+function LedgerContent({ initialView, data, error, refreshing, onRefresh }: {
+  initialView: LedgerView;
   data: ProjectChecklist;
   error: string;
   refreshing: boolean;
   onRefresh: () => void;
 }) {
   const { tasks } = data;
-  const [view, setView] = useState<LedgerView>("checklist");
+  const [view, setView] = useState<LedgerView>(initialView);
   const [filters, setFilters] = useState(emptyFilter);
   const [picked, setPicked] = useState(() => tasks.find(task => task.priority === 0 && task.group !== "done")?.id);
   const [trace, setTrace] = useState<string>();

@@ -59,6 +59,7 @@ const preferenceTypes: Record<string, PreferenceRule> = {
   selectedPalette: "string",
   navOrder: "string",
   hiddenPages: "string",
+  sidebarIconPages: "string",
   profileName: "string",
   profileAsked: "boolean",
   settingsSectionOrder: "string",

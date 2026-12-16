@@ -32,6 +32,7 @@ import {
   SCHEDULE_LABEL,
   setSidebarPageVisible,
   setSidebarSection,
+  sidebarPageDisplay,
   sidebarPageVisible,
   SIDEBAR_SECTIONS,
   type SidebarPageKey,
@@ -159,6 +160,7 @@ export function WorkspaceSidebar({
   const { dark, setTheme, sidebarWidth, resizeSidebar } = appearance;
   const { view } = pages;
   const showSchedule = sidebarPageVisible(preferences, "schedule");
+  const labelSchedule = sidebarWidth >= 240 && sidebarPageDisplay(preferences, "schedule") !== "icon";
   const { accountRefresh, connected } = runtime;
   return (
     <aside className={`sidebar${sidebar ? " open" : ""}`} aria-label="Workspace navigation" onKeyDown={sidebarKeys}>
@@ -201,8 +203,10 @@ export function WorkspaceSidebar({
           New chat
         </Button>
         {arrangedPages.map(page => {
+          const iconOnly = sidebarPageDisplay(preferences, page.id) === "icon";
           const scheduleTab = page.id === "canvas" && pages.workflowTab === "scheduled";
           const shortcut = shownPageShortcut(page.id) ?? "";
+          const showShortcut = !iconOnly && !(page.id === "canvas" && showSchedule && sidebarWidth < 304);
           const row = <ReorderItem
             key={page.id}
             reorder={pageReorder}
@@ -215,7 +219,7 @@ export function WorkspaceSidebar({
                 className={page.id === "loveSpot" ? "accent-scope" : undefined}
                 aria-label={page.name}
                 aria-description={page.id === "loveSpot" && loveActivity.unread ? "Unread board reply" : undefined}
-                data-shortcut={page.id === "canvas" && showSchedule && sidebarWidth < 304 ? undefined : shortcutHint(shortcut, preferences)}
+                data-shortcut={showShortcut ? shortcutHint(shortcut, preferences) : undefined}
                 aria-current={
                   (view === page.id && (!scheduleTab || !showSchedule)) || (page.id === "mother" && view === "chat" && selected?.motherAgent)
                     ? "page"
@@ -228,7 +232,7 @@ export function WorkspaceSidebar({
                 title={`${shortcutTitle(page.name, shortcut, preferences)} (drag, or Alt+Up/Down, to reorder)`}
               >
                 <page.Icon size={16} />
-                {page.name}
+                {!iconOnly && page.name}
                 {page.id === "loveSpot" && loveActivity.unread > 0 && (
                   <span className="love-unread" role="status" aria-label="Unread board reply" />
                 )}
@@ -241,7 +245,7 @@ export function WorkspaceSidebar({
             <Button data-nav-action="" variant="ghost" aria-label={SCHEDULE_LABEL} title="Schedule automations"
               aria-current={view === "canvas" && scheduleTab ? "page" : undefined}
               onClick={() => { pages.setWorkflowTab("scheduled"); show("canvas"); }}>
-              {sidebarWidth >= 240 && SCHEDULE_LABEL}
+              {labelSchedule && SCHEDULE_LABEL}
               <CalendarClock size={16} />
             </Button>
           </div>;

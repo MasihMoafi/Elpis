@@ -119,6 +119,21 @@ test("chat and Settings widths persist separately and invalid patches cannot rep
   assert.deepEqual(reopened(), { ...expected, transcriptWidthPx: 0 });
 });
 
+test("sidebar icons persist independently of saved page order and hidden pages", async t => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "elpis-sidebar-icons-"));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const file = path.join(folder, "workspace.json");
+  const key = "elpis-preferences-v1";
+  const store = createStateStore(file);
+  const original = { navOrder: "ledger,canvas", hiddenPages: "experimentLab" };
+  await store.set(key, JSON.stringify(original));
+  await store.patch({ key, baseRevision: 1, changes: { sidebarIconPages: "ledger,canvas" } });
+  await assert.rejects(store.patch({ key, baseRevision: 2, changes: { sidebarIconPages: false } }), /Unsupported/);
+  assert.deepEqual(JSON.parse(createStateStore(file).read()[key]), { ...original, sidebarIconPages: "ledger,canvas" });
+  await store.patch({ key, baseRevision: 2, changes: { sidebarIconPages: "" } });
+  assert.deepEqual(JSON.parse(createStateStore(file).read()[key]), { ...original, sidebarIconPages: "" });
+});
+
 test("A70: Settings orders and cross-group membership survive reopening the real desktop store", async () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "elpis-settings-order-")), "workspace.json");
   const key = "elpis-preferences-v1",
