@@ -42,6 +42,7 @@ export type Options = {
   sessionId?: string;
   onChange?: () => void;
   presented?: boolean;
+  mayPresentAgentPage?: () => boolean;
 };
 export type Command = {
   action: string;

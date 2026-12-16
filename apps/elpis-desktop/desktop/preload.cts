@@ -140,6 +140,7 @@ contextBridge.exposeInMainWorld("elpisDesktop", {
       return () => ipcRenderer.removeListener("elpis:updates:changed", listener);
     },
   },
+  setZenFocus: (enabled, threadId) => ipcRenderer.send("elpis:zen-focus", enabled, threadId),
   openSessionWindow: threadId => ipcRenderer.invoke("elpis:session-window", threadId).then(checked),
   ...(typeof process !== "undefined" && process.platform === "linux" && { windowControls: {
     perform: (action: "minimize" | "toggle-maximize" | "close") => ipcRenderer.invoke("elpis:window-control", action),

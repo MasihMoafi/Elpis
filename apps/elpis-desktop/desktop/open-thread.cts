@@ -49,7 +49,7 @@ function createOpener(channel: string, accept: (value: unknown) => string | null
         if (!trustedBrowserSender(event, host.webContents, origin)) return null;
         const value = pending;
         pending = null;
-        return value;
+        return value === null ? null : accept(value);
       });
       return () => {
         if (window === host) window = null;
@@ -60,7 +60,11 @@ function createOpener(channel: string, accept: (value: unknown) => string | null
 }
 
 /** The chat the TUI asked for. */
-const createThreadOpenerImpl = (initial: unknown = null) => createOpener("elpis:open-thread", threadIdImpl, initial);
+const createThreadOpenerImpl = (initial: unknown = null, allows: (id: string) => boolean = () => true) =>
+  createOpener("elpis:open-thread", value => {
+    const id = threadIdImpl(value);
+    return id && allows(id) ? id : null;
+  }, initial);
 /** A new chat from Quick Entry (sent with its text) or the tray (empty), at most what the composer holds. */
 const createNewChatOpenerImpl = () =>
   createOpener("elpis:new-chat", text => (typeof text === "string" && text.length <= 16384 ? text : null));

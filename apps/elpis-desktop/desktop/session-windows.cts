@@ -32,6 +32,7 @@ const TITLE_BAR = {
 /** All session windows use one bridge URL and one workspace store. No window owns the engine. */
 function createSessionWindowsImpl({
   electron,
+  commandHome,
   url,
   store,
   browserAgentSocket,
@@ -47,6 +48,7 @@ function createSessionWindowsImpl({
   loveSpotApp = false,
 }: {
   electron: typeof import("electron");
+  commandHome?: string | undefined;
   url: string;
   loveSpotApp?: boolean;
   store: StateStore;
@@ -96,7 +98,9 @@ function createSessionWindowsImpl({
   const savedText = new WeakSet<BrowserWindow>();
   const openers = new Map<BrowserWindow, WindowOpeners>();
   const windowIpc = createWindowIpc(globalIpc);
-  const browsers = createBrowserSessions({ store, browserAgentSocket });
+  const { createZenFocus }: typeof import("./zen-focus.cts") = require("./zen-focus.cts");
+  const zen = createZenFocus(commandHome);
+  const browsers = createBrowserSessions({ store, browserAgentSocket, mayPresent: zen.allows });
   const documents = createDocuments();
   browserAgentSocket?.setDocuments((id: unknown, name: unknown, args: unknown) => documents.call(id, name, args));
   const screenCapture = createScreenCapture({ desktopCapturer: electron.desktopCapturer, Menu });
@@ -192,9 +196,15 @@ function createSessionWindowsImpl({
       openExternal: (url: string) => shell.openExternal(url),
     });
     window.on("focus", () => {
+      zen.focus(window);
       onFocused?.(window, openers.get(window));
     });
-    const threads = createThreadOpener(threadId);
+    const reportZen = (event: Electron.IpcMainEvent, enabled: unknown, id: unknown) => {
+      if (!workflows && !loveSpot && trustedBrowserSender(event, window.webContents, origin))
+        zen.update(window, enabled, id);
+    };
+    ipcMain.on("elpis:zen-focus", reportZen);
+    const threads = createThreadOpener(threadId, zen.allows);
     const newChats = createNewChatOpener();
     openers.set(window, { threads, newChats, loveSpot, workflows });
     if (newSession) newChats.queue("");
@@ -323,6 +333,8 @@ function createSessionWindowsImpl({
       disposeScreenCapture();
       disposeFiles();
       disposeTerminal();
+      ipcMain.removeListener("elpis:zen-focus", reportZen);
+      zen.release(window);
       disposeThreads();
       disposeNewChats();
       disposeQuickEntry();

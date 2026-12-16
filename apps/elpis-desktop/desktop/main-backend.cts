@@ -100,6 +100,7 @@ function createMainBackendImpl({
   const confirmedClose = new WeakSet<import("electron").BrowserWindow>();
   let window: import("electron").BrowserWindow | undefined;
   let opening: Promise<void> | null | undefined;
+  let commandHome: string | undefined;
   let openingChat: Promise<import("electron").BrowserWindow> | null | undefined;
 
   // Settings → General → Confirm before closing. Returns false when the person keeps the window.
@@ -133,6 +134,7 @@ function createMainBackendImpl({
       const { DesktopClient, existingSocket, elpisHome } = await import(
         pathToFileURL(path.join(appDir, "../bridge/client.mts")).href
       );
+      commandHome = elpisHome();
       const { ensureInstalledRuntime, selectedDesktopEngine, engineAt } = await import(
         pathToFileURL(path.join(appDir, "runtime.mts")).href
       );
@@ -208,6 +210,7 @@ function createMainBackendImpl({
       const sessionWindows: SessionWindows = createSessionWindows({
         electron,
         url: server.url,
+        commandHome,
         store: state.getStore(),
         browserAgentSocket: state.getBrowserAgentSocket(),
         quickEntry: state.getQuickEntry(),

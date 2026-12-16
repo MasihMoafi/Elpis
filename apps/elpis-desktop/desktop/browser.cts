@@ -31,6 +31,7 @@ function createBrowserImpl({
   sessionId,
   onChange,
   presented = true,
+  mayPresentAgentPage = () => true,
 }: Options) {
   const tabs = new Map<string, Tab>();
   let activeId: string | null = null,
@@ -297,7 +298,7 @@ function createBrowserImpl({
     }
     initialize();
     if (!tab.agent) select(tab.id, focus);
-    else if (active()) place();
+    else if (active() || !mayPresentAgentPage()) place();
     else select(tab.id, null);
     if (restoring) {
       tab.url = target;

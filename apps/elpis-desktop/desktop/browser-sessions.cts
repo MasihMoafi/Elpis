@@ -34,7 +34,9 @@ const valid = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z
 function createBrowserSessionsImpl({
   store,
   browserAgentSocket,
+  mayPresent = () => true,
 }: {
+  mayPresent?: (id: string) => boolean;
   store: StateStore;
   browserAgentSocket?: Awaited<ReturnType<typeof import("./browser-agent.cts").startBrowserAgentSocket>> | undefined;
 }) {
@@ -100,6 +102,7 @@ function createBrowserSessionsImpl({
       ipcMain: ipcMain as unknown as IpcMain,
       sessionId: id,
       presented: false,
+      mayPresentAgentPage: () => mayPresent(id),
       onChange: () => {
         if (entry.restored) schedule();
         for (const window of windows) if (window.entry === entry && entry.owner !== window) window.notify();

@@ -61,7 +61,7 @@ test("a destroyed sign-in popup closes safely after Electron detaches its webCon
   await new Promise<void>(resolve => setImmediate(resolve));
 });
 
-function identityFixture(requireBlank = false, initialFailure?: Error) {
+function identityFixture(requireBlank = false, initialFailure?: Error, mayPresentAgentPage = () => true) {
   let release!: () => void;
   let blankLoaded = false;
   const identity = new Promise<void>(resolve => {
@@ -172,6 +172,7 @@ function identityFixture(requireBlank = false, initialFailure?: Error) {
   };
   const handlers = new Map<string, (event: unknown, input: unknown) => Promise<unknown>>();
   const browser = createBrowser({
+    mayPresentAgentPage,
     host,
     WebContentsView: View,
     session,
@@ -492,5 +493,19 @@ test("an agent screenshot wakes a hidden tab inside its own window, then hides i
     release();
     await new Promise<void>(resolve => setImmediate(resolve));
     browser.dispose();
+  }
+});
+
+test("Zen keeps background agent pages hidden and allows the selected chat to show a page", () => {
+  for (const allowed of [false, true]) {
+    const { browser, release } = identityFixture(false, undefined, () => allowed);
+    try {
+      browser.open("https://example.com/", { agent: true });
+      assert.equal(browser.snapshot().visible, allowed);
+      assert.equal(browser.snapshot().tabs.length, 1);
+    } finally {
+      release();
+      browser.dispose();
+    }
   }
 });

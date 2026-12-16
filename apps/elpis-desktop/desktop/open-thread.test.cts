@@ -37,7 +37,8 @@ test("a chat named at start-up or by a second launch opens once in the running w
     handle: (name: string, handler: (event: unknown) => unknown) => handlers.set(name, handler),
     removeHandler: (name: string) => handlers.delete(name),
   };
-  const threads = createThreadOpener(id);
+  let permitted = true;
+  const threads = createThreadOpener(id, () => permitted);
   const window = host();
   const dispose = threads.attach({
     host: window.host,
@@ -51,6 +52,9 @@ test("a chat named at start-up or by a second launch opens once in the running w
   assert.deepEqual(window.sent, [["elpis:open-thread"]]);
   assert.equal(await take({ sender: {}, senderFrame: {} }), null, "another page cannot read it");
   assert.equal(await take(window.event), "second-chat");
+  permitted = false;
+  threads.queue("background");
+  assert.equal(await take(window.event), null);
   threads.queue("bad id; rm");
   assert.equal(window.sent.length, 1);
   dispose();
@@ -145,4 +149,40 @@ test("a new chat waits in the main process until the page takes it; only text th
   assert.deepEqual(window.sent, [["elpis:new-chat"]]);
   assert.equal(await take(window.event), "");
   assert.equal(await take({ sender: {}, senderFrame: {} }), null);
+});
+
+test("Zen pins one window, follows an explicit chat change and releases the command guard", () => {
+  const { createZenFocus }: typeof import("./zen-focus.cts") = require("./zen-focus.cts");
+  const home = fs.mkdtempSync(require("node:path").join(require("node:os").tmpdir(), "zen-"));
+  const file = require("node:path").join(home, "zen-focus.json");
+  const focus = createZenFocus(home);
+  const windowFor = (focused: boolean) => ({
+    pinned: false, isDestroyed: () => false, isFocused: () => focused,
+    setAlwaysOnTop(value: boolean) { this.pinned = value; },
+  });
+  const a = windowFor(true), b = windowFor(false);
+  try {
+    focus.update(a, true, id);
+    focus.update(b, true, "background");
+    assert.equal(a.pinned, true);
+    assert.equal(b.pinned, false);
+    assert.equal(focus.allows("background"), false);
+    assert.equal(focus.allows(id), true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { pid: process.pid, threadId: id });
+    focus.focus(b);
+    assert.equal(a.pinned, false);
+    assert.equal(b.pinned, true);
+    assert.equal(focus.allows("background"), true);
+    focus.update(b, true, null);
+    assert.equal(focus.allows("background"), false);
+    focus.update(b, false, null);
+    assert.equal(b.pinned, false);
+    assert.equal(focus.allows(id), true);
+    assert.equal(fs.existsSync(file), false);
+    focus.update(a, true, id);
+    focus.release(a);
+    assert.equal(fs.existsSync(file), false);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });

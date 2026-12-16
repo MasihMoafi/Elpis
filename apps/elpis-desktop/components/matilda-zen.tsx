@@ -30,6 +30,10 @@ export function useZen() {
 export function MatildaZen({ workspace, children }: { workspace: WorkspaceController; children: ReactNode }) {
   const { preferences, sidebarModel, attention, waitingIds, openThread } = workspace;
   const { workflowRuns, sidebarThreads, setOpenedRunId } = sidebarModel;
+  const chatId = workspace.view === "chat" ? workspace.selected?.id ?? null : null;
+  useEffect(() => {
+    window.elpisDesktop?.setZenFocus?.(preferences.zenMode, chatId);
+  }, [preferences.zenMode, chatId]);
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || document.fullscreenElement !== document.documentElement) return;

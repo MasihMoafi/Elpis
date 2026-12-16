@@ -171,6 +171,7 @@ export const productionFiles = [
   "desktop/app-updates.cts",
   "desktop/wayland-ime.cts",
   "desktop/session-windows.cts",
+  "desktop/zen-focus.cts",
   "desktop/window-ipc.cts",
   "desktop/media-policy.cts",
   "desktop/preferences.cts",
