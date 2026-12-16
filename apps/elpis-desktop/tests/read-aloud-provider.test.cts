@@ -25,6 +25,7 @@ function fixture(streamPlayer?: StreamPlayer, preferredSpeed?: number) {
       : { available, streaming: !!streamPlayer, nativeTempo: preferredSpeed !== undefined, preferredSpeed },
   }
     : id === '@/lib/projects' ? { appStorage: () => global.localStorage }
+    : id === '@/lib/matilda-speech' ? { useMatildaSpeech: () => ({ muted: false, pending: false }) }
     : id === '@/lib/remote-audio' ? { playRemoteAudio: () => ({}) }
     : id === '@/lib/streaming-audio' ? { playStreamingAudio: streamPlayer ?? (() => { throw Error('This fixture uses the nonstreaming provider'); }) }
     : id === '@/lib/love-spot-audio' ? { READ_ALOUD_AUDIO: { available: false } }
