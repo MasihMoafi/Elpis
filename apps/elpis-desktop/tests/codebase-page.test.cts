@@ -79,22 +79,25 @@ test('a week reveals its files and read-only Ledger keeps the project and prereq
     await changes.locator('.source-weeks button').first().click();
     await changes.getByText('No recorded edits in this week.').waitFor();
     await frame.getByRole('button', { name: 'Ledger', exact: true }).click();
-    const ledger = p.frameLocator('iframe[title="Project ledger"]');
-    await ledger.locator('#project').filter({ hasText: '/work/demo' }).waitFor();
-    const mark = ledger.locator('#rows [data-mark=one]');
+    const ledger = p.locator('.project-ledger');
+    await ledger.locator('.ledger-project').filter({ hasText: '/work/demo' }).waitFor();
+    const mark = ledger.locator('.ledger-rows [data-mark=one]');
     assert.equal(await mark.isDisabled(), true);
-    await mark.evaluate((input: HTMLInputElement) => input.click());
+    await mark.evaluate((control: HTMLElement) => control.click());
     assert.equal(await mark.isChecked(), false);
     await ledger.getByRole('button', { name: 'Trace this path' }).click();
-    await ledger.locator('#graph [data-pick=two]').waitFor();
-    await ledger.getByRole('button', { name: 'Checklist' }).click();
+    const graph = p.frameLocator('iframe[title="Project ledger"]');
+    await graph.locator('#graph [data-pick=two]').click();
+    await graph.getByRole('button', { name: 'Checklist' }).click();
+    await ledger.getByRole('button', { name: /Retry sending/, pressed: true }).waitFor();
+    await ledger.getByText('Reconnect', { exact: true }).waitFor();
     const selectProject = async (name: string) => {
       await p.getByRole('combobox', { name: 'Project' }).click();
       await p.locator(`[data-project-root="/work/${name}"]`).click();
-      await ledger.locator('#project').filter({ hasText: '/work/' + name }).waitFor();
+      await ledger.locator('.ledger-project').filter({ hasText: '/work/' + name }).waitFor();
     };
     await selectProject('other');
-    assert.equal(await ledger.locator('#rows [data-mark=one]').isChecked(), false);
+    assert.equal(await mark.isChecked(), false);
     await selectProject('demo');
     assert.equal(await mark.isChecked(), false);
     assert.deepEqual(f.errors, []);
@@ -331,9 +334,9 @@ test('the sidebar Ledger opens a project with tasks even when Code remembers an 
   try {
     const { page } = f;
     await page.locator('.nav-list').getByRole('button', { name: 'Ledger', exact: true }).click();
-    const frame = page.frameLocator('iframe[title="Project ledger"]');
-    await frame.locator('#project').filter({ hasText: '/work/demo' }).waitFor();
-    await frame.locator('#rows [data-mark=todo]').waitFor();
+    const ledger = page.locator('.project-ledger');
+    await ledger.locator('.ledger-project').filter({ hasText: '/work/demo' }).waitFor();
+    await ledger.locator('.ledger-rows [data-mark=todo]').waitFor();
     assert.equal(await page.getByRole('combobox', { name: 'Project' }).innerText(), 'demo');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
@@ -355,17 +358,17 @@ for (const colorScheme of ['light', 'dark']) test(`Ledger keeps the project and 
   try {
     const { page } = f;
     await page.locator('.nav-list').getByRole('button', { name: 'Ledger', exact: true }).click();
-    const frame = page.frameLocator('iframe[title="Project ledger"]');
-    await frame.getByText('Review queue', { exact: true }).first().waitFor();
+    const ledger = page.locator('.project-ledger');
+    await ledger.getByText('Review queue', { exact: true }).first().waitFor();
     for (const width of [1450, 780]) {
       await page.setViewportSize({ width, height: 850 });
       const [label, chooser] = await boxes(page.locator('.observability-bar'), ':scope > span, [aria-label="Project"]') as [Box, Box];
       assert.ok(Math.abs(label[2] + label[3] / 2 - chooser[2] - chooser[3] / 2) <= 1, 'Project stays centered beside a long selection');
       const [arrow] = await boxes(page.locator('.observability-bar'), '[aria-label="Project"] > svg') as [Box];
       assert.equal(arrow[1] - arrow[0], arrow[3], 'A long project name must not squeeze the arrow');
-      const filters = await boxes(frame.locator('.toolbar'), ':scope > *');
+      const filters = await boxes(ledger.locator('.ledger-filters'), ':scope > .search-field, :scope > button');
       assert.deepEqual(filters.map(box => box[3]), Array(5).fill(chooser[3]));
-      const [title, stamp] = await boxes(frame.locator('header'), 'h1, #stamp') as [Box, Box];
+      const [title, stamp] = await boxes(ledger.locator('.ledger-header'), 'h1, .ledger-stamp') as [Box, Box];
       assert.ok(stamp[0] === title[0] && stamp[2] >= title[2] + title[3] - 1, 'Date stays under the title');
     }
     const appearance = (el: HTMLElement) => {
@@ -375,12 +378,12 @@ for (const colorScheme of ['light', 'dark']) test(`Ledger keeps the project and 
     const chooser = page.getByRole('combobox', { name: 'Project' });
     for (const corners of ['cut', 'sharp', 'rounded', 'cut']) {
       await page.evaluate((value: string) => { document.documentElement.dataset.corners = value; }, corners);
-      assert.deepEqual(await frame.getByRole('combobox', { name: 'Category' }).evaluate(appearance), await chooser.evaluate(appearance));
+      assert.deepEqual(await ledger.getByRole('combobox', { name: 'Category' }).evaluate(appearance), await chooser.evaluate(appearance));
     }
-    await frame.getByRole('searchbox').fill('absent');
-    await frame.getByText(/No matches/).waitFor();
-    await frame.getByRole('button', { name: 'Reset' }).click();
-    await frame.locator('#rows [data-mark=todo]').waitFor();
+    await ledger.getByRole('searchbox').fill('absent');
+    await ledger.getByText(/No matches/).waitFor();
+    await ledger.getByRole('button', { name: 'Reset' }).click();
+    await ledger.locator('.ledger-rows [data-mark=todo]').waitFor();
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

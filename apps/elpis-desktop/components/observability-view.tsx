@@ -15,6 +15,7 @@ import {
   ComboboxTrigger,
 } from "@/components/ui/combobox";
 import { CodebaseProjectPicker, useCodebaseProject } from "@/components/codebase-project-picker";
+import { ProjectLedger } from "@/components/project-ledger";
 import { SmartPruneLog } from "@/components/smart-prune-log";
 import { api, title, type Thread } from "@/lib/api";
 
@@ -179,8 +180,12 @@ export function ObservabilityView({
       {page === "prune" && <SmartPruneLog />}
       {projectPage && (
         codebase.root ? (
-          <iframe key={page + codebase.root} title={page === "ledger" ? "Project ledger" : "Codebase"}
-            src={`/codebase/${page === "ledger" ? "ledger" : "report"}.html?root=${encodeURIComponent(codebase.root)}`} />
+          page === "ledger" ? (
+            <ProjectLedger key={codebase.root} root={codebase.root} />
+          ) : (
+            <iframe key={page + codebase.root} title="Codebase"
+              src={`/codebase/report.html?root=${encodeURIComponent(codebase.root)}`} />
+          )
         ) : codebase.loading ? <SettingsNotice>Loading projects…</SettingsNotice> : (
           <SettingsNotice>
             {picked

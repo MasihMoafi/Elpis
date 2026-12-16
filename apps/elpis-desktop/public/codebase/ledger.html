@@ -108,6 +108,20 @@ const colors=['var(--red)','var(--orange)','var(--blue)','var(--gray)'], levels=
 const snapshot=JSON.parse($('seed').textContent);
 const inApp=snapshot===null&&location.protocol!=='file:';
 const root=new URLSearchParams(location.search).get('root')||'';
+// Only the desktop dependency frame opts in. Snapshots keep both views locally.
+const host=inApp&&location.hash==='#dependencies'?window.frameElement:null;
+const entry=host?.dataset.ledgerView?JSON.parse(host.dataset.ledgerView):null;
+function checklist(selected,filters){
+  host.dispatchEvent(new CustomEvent('ledger-checklist',{detail:{selected,filters}}));
+}
+function overview(message){
+  $('overview').textContent=message;
+  if(!entry)return;
+  const back=document.createElement('button');
+  back.className='edge';back.textContent='Back to checklist';
+  back.onclick=()=>checklist(entry.selected,entry.filters);
+  $('overview').append(' ',back);
+}
 function followTheme(){
   if(!inApp||window.parent===window)return;
   const host=parent.document.documentElement;
@@ -137,7 +151,7 @@ async function load(){
 }
 async function show(data){
  if(!data?.tasks?.length){
-  $('overview').textContent='This project has no ledger yet. Add .elpis-ledger.json at its root, then reopen Ledger.';
+  overview('This project has no ledger yet. Add .elpis-ledger.json at its root, then reopen Ledger.');
   return;
  }
  const tasks=data.tasks,index=new Map(),areas=new Map();
@@ -204,9 +218,17 @@ async function show(data){
  const flag=t=>'<span class="flag '+(shipped(t)?'done':t.status==='Blocked'?'stop':['Verify','Tested'].includes(t.status)?'verify':t.status==='Decision'?'hold':'')+'">'+esc(t.status)+'</span>';
  const press=(el,on)=>el.setAttribute('aria-pressed',String(on));
  let selected=tasks.find(t=>t.priority===0&&!shipped(t))||tasks[0],mode=location.hash==='#dependencies'?'map':'list',slice='',family='';
+ const initial=entry&&index.get(entry.selected);
+ if(initial)selected=initial;
  const opt=(id,v,title)=>$(id).add(new Option(title,v));
  [...areas.keys()].forEach(a=>opt('cat',a,a));levels.forEach((v,i)=>opt('rank',i,v));
  [...new Set(tasks.map(t=>t.status))].sort().forEach(s=>opt('phase',s,s));
+ if(initial&&entry.trace)family=initial.id;
+ else if(entry){
+   const filters=entry.filters;
+   $('find').value=filters.query;$('cat').value=filters.area;
+   $('rank').value=filters.priority;$('phase').value=filters.status;slice=filters.slice;
+ }
  $('project').textContent=data.name||'Workspace';$('stamp').textContent=[data.asOf,'Read-only'].filter(Boolean).join(' · ');
  document.title=(data.name||'Workspace')+' · Ledger';
  function stats(){
@@ -289,7 +311,12 @@ async function show(data){
  }
  function reset(){family='';slice='';for(const id of ['cat','rank','phase','find'])$(id).value=''}
  function focusRow(){document.querySelector('[data-id="'+selected.id+'"]')?.scrollIntoView({block:'nearest',inline:'nearest'})}
- $('list').onclick=()=>{mode='list';family='';render()};
+ $('list').onclick=()=>{
+   if(entry)return checklist($('detail').hidden?'':selected.id,{
+     query:$('find').value,area:$('cat').value,priority:$('rank').value,status:$('phase').value,slice
+   });
+   mode='list';family='';render();
+ };
  $('map').onclick=()=>{mode='map';family='';render()};
  $('reset').onclick=()=>{reset();render()};
  for(const id of ['cat','phase','rank','find'])$(id).oninput=()=>{family='';render()};
@@ -314,7 +341,9 @@ async function show(data){
    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/markdown'}));a.download='Project ledger.md';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
  };
  $('app').hidden=false;$('overview').hidden=true;render();
+ if(initial)focusRow();
 }
 followTheme();
-load().then(show).catch(error=>{$('app').hidden=true;$('overview').hidden=false;$('overview').textContent=error.message});
+if(entry)overview($('overview').textContent);
+load().then(show).catch(error=>{$('app').hidden=true;$('overview').hidden=false;overview(error.message)});
 </script></body></html>
