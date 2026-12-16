@@ -3,7 +3,7 @@
    Changes tab's (13px), the code 13px on a 20px line. */
 
 /* A path in a reply: a button drawn as the words it is made of, underlined by dots until it is hovered. */
-.file-ref { display:inline; padding:0; border:0; font:inherit; color:inherit; background:transparent; text-align:inherit; cursor:pointer; border-radius:4px; text-decoration:underline dotted; text-decoration-color:var(--muted-foreground); text-underline-offset:3px; }
+.file-ref { display:inline; padding:0; border:0; font:inherit; color:inherit; background:transparent; text-align:inherit; cursor:pointer; border-radius:var(--corner-radius-sm, 4px); text-decoration:underline dotted; text-decoration-color:var(--muted-foreground); text-underline-offset:3px; }
 .file-ref:hover { text-decoration-style:solid; text-decoration-color:var(--foreground); background:var(--hover); }
 .file-ref:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
 .file-ref-error { margin-inline-start:8px; font-size:var(--text-sm); color:var(--destructive); }

@@ -61,7 +61,7 @@
 .love-spot-screenshots-list { display: flex; gap: 8px; overflow-x: auto; list-style: none; margin: 0; padding: 2px; }
 .love-spot-screenshots-list li { position: relative; flex: 0 0 132px; min-width: 0; }
 .love-spot-screenshot { display: flex; flex-direction: column; gap: 4px; width: 100%; height: auto; padding: 4px; }
-.love-spot-screenshot img { width: 100%; height: 64px; object-fit: contain; border-radius: 4px; background: var(--muted); }
+.love-spot-screenshot img { width: 100%; height: 64px; object-fit: contain; border-radius: var(--corner-radius-sm, 4px); background: var(--muted); }
 .love-spot-screenshot span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-small); }
 .love-spot-screenshot-dismiss { position: absolute; top: 2px; right: 2px; background: var(--background); }
 .love-spot-tools .dictation-status:empty { display: none; }
