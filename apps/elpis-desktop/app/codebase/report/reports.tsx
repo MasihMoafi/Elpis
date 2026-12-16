@@ -1,9 +1,12 @@
-import { useState, type ReactNode } from "react";
+import { CalendarDays } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
 import type { CodebaseReport } from "@/bridge/codebase.mts";
-import { SettingsEmpty, SettingsGroup } from "@/components/settings/rows";
+import { DatePicker } from "@/components/schedule-pickers";
+import { Segmented, SettingsEmpty, SettingsGroup } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ChangeTimeline } from "./change-timeline";
 
 type ProjectReport = { report: CodebaseReport };
@@ -24,7 +27,7 @@ function ReportTable({ headers, rows, label }: {
   return <table aria-label={label} className="report-table">
     <thead><tr>{headers.map(name => <th scope="col" key={name}>{name}</th>)}</tr></thead>
     <tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) =>
-      <td data-field={headers[j]} key={headers[j]}>{cell}</td>)}</tr>)}</tbody>
+      <td data-field={headers[j]} key={headers[j]}><div className="report-value">{cell}</div></td>)}</tr>)}</tbody>
   </table>;
 }
 
@@ -65,6 +68,33 @@ export function Docs({ report }: ProjectReport) {
 const day = (offset: number) => new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10);
 const ranges = [["30 days", 30], ["3 months", 91], ["6 months", 182], ["All time", 0]] as const;
 
+function validDay(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value && value <= day(0);
+}
+
+function DateField({ label, value, onChange }: { label: string; value: string; onChange: (date: string) => void }) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const valid = validDay(value);
+  return <div className="report-date">
+    <label htmlFor={id}>{label}</label>
+    <div>
+      <Input id={id} placeholder="YYYY-MM-DD" aria-invalid={!valid} value={value}
+        onChange={event => onChange(event.target.value)} />
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger render={<Button variant="ghost" size="icon-sm" />} aria-label={label + " calendar"} title={label + " calendar"}>
+          <CalendarDays aria-hidden="true" />
+        </PopoverTrigger>
+        <PopoverContent className="schedule-picker-panel" aria-label={label + " calendar"}>
+          {open && <DatePicker value={valid ? value : day(0)} onPick={date => { onChange(date); setOpen(false); }} />}
+        </PopoverContent>
+      </Popover>
+    </div>
+  </div>;
+}
+
 function churn(report: CodebaseReport, from: string, to: string) {
   const sums = new Map<string, { size: number; lines: number; changes: number }>();
   for (const [date, edits] of report.churnLog) {
@@ -84,8 +114,9 @@ function churn(report: CodebaseReport, from: string, to: string) {
 export function Churn({ report }: ProjectReport) {
   const [from, setFrom] = useState(day(29)), [to, setTo] = useState(day(0));
   const [preset, setPreset] = useState<number | null>(30);
-  const invalid = !from || !to || from > to;
-  const rows = [...churn(report, from, to)].sort((a, b) => b[1].lines - a[1].lines).slice(0, 12);
+  const invalidDate = !validDay(from) || !validDay(to);
+  const invalid = invalidDate || from > to;
+  const rows = invalid ? [] : [...churn(report, from, to)].sort((a, b) => b[1].lines - a[1].lines).slice(0, 12);
   const over = rows.filter(([, row]) => row.lines >= 1.5 * row.size).length;
   function pick(days: number) {
     setFrom(days ? day(days - 1) : report.churnLog.reduce((first, [date]) => date < first ? date : first, day(0)));
@@ -98,12 +129,13 @@ export function Churn({ report }: ProjectReport) {
       Churn counts lines added and removed. Compare it with each file’s size today.
     </Heading>
     <div className="range">
-      <label>From <Input type="date" value={from} max={day(0)} onChange={e => { setPreset(null); setFrom(e.target.value); }} /></label>
-      <label>To <Input type="date" value={to} max={day(0)} onChange={e => { setPreset(null); setTo(e.target.value); }} /></label>
-      <div className="toggle" role="group" aria-label="Dates">{ranges.map(([name, days]) =>
-        <Button key={days} size="sm" variant="ghost" aria-pressed={preset === days} onClick={() => pick(days)}>{name}</Button>)}</div>
+      <DateField label="From" value={from} onChange={date => { setPreset(null); setFrom(date); }} />
+      <DateField label="To" value={to} onChange={date => { setPreset(null); setTo(date); }} />
+      <Segmented label="Dates" value={preset === null ? "" : String(preset)}
+        options={ranges.map(([label, days]) => ({ label, value: String(days) }))} onChange={value => pick(Number(value))} />
     </div>
-    {invalid ? <p role="alert">Choose both dates with the start on or before the end.</p> :
+    {invalidDate ? <p role="alert">Use YYYY-MM-DD for both dates, up to today.</p> :
+      invalid ? <p role="alert">Choose both dates with the start on or before the end.</p> :
       !rows.length ? <p role="status">No changes in these dates.</p> :
       <ReportTable label="Size today against churn" headers={["File", "Size", "Churn", "Changes", "Times over"]}
         rows={rows.map(([file, row]) => [file, <Bar key="size" value={row.size} max={maximum} />,
@@ -133,8 +165,21 @@ export function Worktrees({ report: { worktrees, git, name } }: ProjectReport) {
   </>;
 }
 
+function DesktopChecks({ report }: ProjectReport) {
+  const { verification, verificationFailure, commit } = report;
+  const failed = verificationFailure?.files;
+  const title = failed?.length ? "Desktop checks failed" : verification ? "Desktop test results" : "Test outcome unknown";
+  return <SettingsGroup title={title}>
+    <p className="p-4 wrap-anywhere">{failed?.length
+      ? `The test report at ${commit} records failures in ${failed.join(", ")}.`
+      : verification
+        ? `${count(verification.passed, "test")} passed in ${count(verification.files, "file")} at ${commit}. Local edits are outside this result.`
+        : "No complete desktop test report matches this commit."}</p>
+  </SettingsGroup>;
+}
+
 export function Review({ report }: ProjectReport) {
-  const { review, verification } = report;
+  const { review } = report;
   const edits = churn(report, day(29), day(0));
   const changes = (file: string) => edits.get(file)?.changes ?? 0;
   const items = [...(review?.items ?? [])].sort((a, b) => changes(b.file) - changes(a.file));
@@ -143,11 +188,7 @@ export function Review({ report }: ProjectReport) {
       {review?.previous ? "Since " + review.previous.slice(0, 10) + ". " : "No comparable complete scan yet. "}
       {review && `${fmt(review.scanned)} files read · ${fmt(review.skipped)} skipped. `}Renames can clear a finding.
     </Heading>
-    <SettingsGroup title={verification ? "Desktop checks" : "Test outcome unknown"}>
-      <p className="p-4">{verification
-        ? `${fmt(verification.passed)} checks passed in ${verification.files} files at ${report.commit}. Local edits are outside this result.`
-        : "No matching desktop test receipt for this commit."}</p>
-    </SettingsGroup>
+    <DesktopChecks report={report} />
     {review && <SettingsGroup title={count(items.length, "review suggestion")} description="Working files, most edited first. Repeated blocks and function sizes are estimates.">
       {items.length > 0 ? <ReportTable label="Review suggestions" headers={["Location", "Indicator", "Count", "Function or match", "Commits in 30 days"]}
         rows={items.slice(0, 100).map(row => [row.file + ":" + row.line, row.kind, row.value, row.subject, changes(row.file)])} />
@@ -157,25 +198,36 @@ export function Review({ report }: ProjectReport) {
   </>;
 }
 
+// The original check names also identify entries in saved comparison reports.
+const setupLabels = new Map([
+  ["A formatter or linter is set up", "Formatter or linter settings"],
+  ["Type checking is configured", "Type checker settings or typed language manifest"],
+  ["A build or run command is written down", "Build script or project manifest"],
+  ["Dependencies are locked", "Dependency lock file"],
+  ["The language version is pinned", "Language version file"],
+  ["Tests exist", "Test files"],
+  ["A test command is written down", "Test script, test settings or language manifest"],
+  ["Environment variables are documented", "Example environment file"],
+  ["A reproducible dev environment", "Container or Nix configuration"],
+  ["Automatic dependency updates", "Dependency update settings"],
+]);
+
 export function Readiness({ report }: ProjectReport) {
   const groups = report.pillars.map(([title, checks]) => ({ title, checks, met: checks.filter(c => c[1] === 1).length }));
-  const total = groups.reduce((sum, g) => sum + g.checks.length, 0);
-  const met = groups.reduce((sum, g) => sum + g.met, 0);
-  const weak = groups.filter(g => g.met < g.checks.length).sort((a, b) => a.met / a.checks.length - b.met / b.checks.length)
-    .slice(0, 2).map(group => group.title);
-  const mark = (v: number) => <span className={v ? "text-success" : "text-destructive"}>{v ? "Met" : "Not met"}</span>;
+  const mark = (v: number) => v ? "Met" : "Not met";
   return <>
-    <Heading title={`${report.name} meets ${met} of ${total} readiness checks`}>
-      {weak.length > 0 && "Lowest scores · " + weak.join(" · ") + ". "}See Code review for test results.
+    <Heading title={`${report.name} · Repository setup`}>
+      These indicators come from tracked files and configuration. They do not establish how the app behaves or renders.
     </Heading>
-    {report.previous && <SettingsGroup title={(report.changed.length ? "Changed since the report of " : "No readiness answers changed since ") + report.previous.slice(0, 10)}>
+    <DesktopChecks report={report} />
+    {report.previous && <SettingsGroup title={(report.changed.length ? "Changed since the report of " : "No setup changes since ") + report.previous.slice(0, 10)}>
       {!!report.changed.length && <ReportTable label="Changes since the last report" headers={["Check", "Was", "Is now"]}
-        rows={report.changed.map(c => [c.check, mark(c.from), mark(c.to)])} />}
+        rows={report.changed.map(c => [setupLabels.get(c.check) ?? c.check, mark(c.from), mark(c.to)])} />}
     </SettingsGroup>}
     <ReportTable label="Checks met per pillar" headers={["Area", "Checks met"]} rows={groups.map(g => [
       g.title, <Bar key={g.title} value={g.met} max={g.checks.length} label={g.met + " of " + g.checks.length} />])} />
     {groups.map(g => <SettingsGroup key={g.title} title={g.title + " · " + g.met + " of " + g.checks.length}>
-      <ReportTable label={g.title} headers={["Check", "Result", "Evidence"]} rows={g.checks.map(([t, v, e]) => [t, mark(v), e])} />
+      <ReportTable label={g.title} headers={["Check", "Result", "Evidence"]} rows={g.checks.map(([t, v, e]) => [setupLabels.get(t) ?? t, mark(v), e])} />
     </SettingsGroup>)}
   </>;
 }

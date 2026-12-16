@@ -46,11 +46,11 @@ export function ChangeTimeline({ report }: { report: CodebaseReport }) {
   return <section className="source-activity" aria-label="Source changes by week">
     <div className="source-head">
       <div><h2>Where changes concentrate</h2><p>Lines added and removed in current source files · one bar per day</p></div>
-      <Button variant="ghost" size="content" onClick={() => pick(busiest)}>Peak week · {range(weeks[busiest]!.from)}</Button>
+      <Button variant="outline" size="content" onClick={() => pick(busiest)}>Peak week · {range(weeks[busiest]!.from)}</Button>
     </div>
     <div className="source-weeks">
       {weeks.map(({ from, total, days }, i) => (
-        <Button key={from} variant="ghost" size="content" aria-pressed={i === selected} onClick={() => pick(i)}
+        <Button key={from} variant="surface" aria-pressed={i === selected} onClick={() => pick(i)}
           title={range(from) + " · " + fmt(total) + " lines changed"}
           aria-label={range(from) + " · " + fmt(total) + " lines changed"}>
           <span className="source-days" aria-hidden="true">
@@ -76,9 +76,9 @@ export function ChangeTimeline({ report }: { report: CodebaseReport }) {
           <span className="source-share" title={Math.round(100 * lines / week.total) + "% of this week"}>
             <i style={{ width: (100 * lines / week.total) + "%" }} />
           </span>
-          <strong>{fmt(lines)}</strong>
-          <span>{fmt(commits)}</span>
-          <span title={fmt(size) + " lines in the current file"}>{size ? (lines / size).toFixed(1) + "×" : "—"}</span>
+          <strong data-field="Lines">{fmt(lines)}</strong>
+          <span data-field="Commits">{fmt(commits)}</span>
+          <span data-field="× size" title={fmt(size) + " lines in the current file"}>{size ? (lines / size).toFixed(1) + "×" : "—"}</span>
         </div>;
       })}
       <p>{leaders.length ? "Size is measured today. Repeated edits count each time. A moved file can appear as new." : "No recorded edits in this week."}</p>

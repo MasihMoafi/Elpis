@@ -223,26 +223,43 @@ test('old Ledger bookmarks open the requested native view without loading a repo
   } finally { await f.close(); }
 });
 
-test('Observability shows the project of the chosen chat: code, churn for chosen dates and readiness with its evidence', async () => {
+test('Observability shows code, churn for chosen dates and repository setup evidence for the selected project', async () => {
   const f = await fixture({ width: 1300, height: 850, routes: routes(PROJECTS, '/work/demo') });
   try {
     const { page } = f;
     await openCodebase(page);
     const frame = page.frameLocator('iframe[title="Codebase"]');
     await heading(page, 'demo holds 5,100 lines of code and data · 82% is in src').waitFor();
-    await frame.getByRole('button', { name: /^Churn/ }).click();
+    await frame.getByRole('button', { name: 'Code', exact: true }).press('Tab');
+    const churn = frame.getByRole('button', { name: 'Churn', exact: true });
+    assert.ok(await churn.evaluate((el: HTMLElement) => el === document.activeElement));
+    await page.keyboard.press('Enter');
     await frame.getByRole('heading', { level: 1 }).filter({ hasText: /Churn reached 1.5× file size in 1 of 1 file/ }).waitFor();
     await frame.getByText('620', { exact: true }).first().waitFor();
-    assert.equal(await frame.getByRole('button', { name: '30 days', exact: true }).getAttribute('aria-pressed'), 'true');
-    await frame.getByRole('button', { name: 'All time', exact: true }).click();
+    const dates = frame.getByRole('radiogroup', { name: 'Dates' });
+    const month = dates.getByRole('radio', { name: '30 days', exact: true });
+    assert.equal(await month.getAttribute('aria-checked'), 'true');
+    await month.press('End');
+    await dates.getByRole('radio', { name: 'All time', exact: true, checked: true }).waitFor();
     await frame.getByRole('cell', { name: '660', exact: true }).waitFor();
-    assert.equal(await frame.getByRole('button', { name: '30 days', exact: true }).getAttribute('aria-pressed'), 'false');
+    assert.equal(await month.getAttribute('aria-checked'), 'false');
     // The date fields and the presets are 32 px controls, 8 px apart inside a group and 16 px between groups.
-    const range = await boxes(frame.locator('.range'), 'input, .toggle');
+    const range = await boxes(frame.locator('.range'), 'input, [role="radiogroup"]');
     assert.deepEqual(range.map(([, , , height]) => height), [32, 32, 32]);
     // Whether the presets fit beside the dates depends on the font; beside them or below, they keep clear of them.
     const [, to, presets] = range as [Box, Box, Box];
     assert.ok(presets[2] === to[2] ? presets[0] - to[1] >= 16 : presets[2] - (to[2] + to[3]) >= 8, `presets clear of the dates: ${JSON.stringify(range)}`);
+    const start = frame.getByRole('textbox', { name: 'From', exact: true });
+    await start.fill('2026-02-30');
+    await frame.getByRole('alert').filter({ hasText: 'YYYY-MM-DD' }).waitFor();
+    assert.equal(await dates.getByRole('radio', { checked: true }).count(), 0);
+    await start.fill('2026-01-05');
+    const calendar = frame.getByRole('button', { name: 'From calendar' });
+    await calendar.press('Enter');
+    await frame.getByRole('gridcell', { selected: true, name: '5', exact: true }).press('ArrowRight');
+    await page.keyboard.press('Enter');
+    assert.equal(await start.inputValue(), '2026-01-06');
+    await frame.getByRole('cell', { name: '620', exact: true }).waitFor();
     await frame.getByRole('button', { name: /^Code review/ }).click();
     await heading(page, '1 new · 2 cleared · 0 still present').waitFor();
     await frame.getByText('Test outcome unknown', { exact: true }).waitFor();
@@ -250,9 +267,9 @@ test('Observability shows the project of the chosen chat: code, churn for chosen
     await frame.getByRole('button', { name: /^Worktrees/ }).click();
     await frame.getByText('Ignored', { exact: true }).waitFor();
     await frame.getByText('Outside', { exact: true }).waitFor();
-    await frame.getByRole('button', { name: /^Readiness/ }).click();
-    await heading(page, 'demo meets 2 of 3 readiness checks').waitFor();
-    await frame.getByText(/Lowest scores · Documentation/).waitFor();
+    await frame.getByRole('button', { name: 'Repository setup' }).click();
+    await heading(page, 'demo · Repository setup').waitFor();
+    await frame.getByText(/They do not establish how the app behaves or renders/).waitFor();
     await frame.getByText('no AGENTS.md or CLAUDE.md in Git: a fresh clone has none', { exact: true }).waitFor();
     await frame.getByText('Changed since the report of 2026-11-01', { exact: true }).waitFor();
     // The bar: chooser and page switch are one 32 px row, 12 px apart; the switch never wraps.
@@ -317,12 +334,18 @@ test('with no Git project in any chat, the page keeps the plain sentence and the
 });
 
 test('each report opens in sight with reachable navigation', async () => {
-  const f = await fixture({ width: 1100, height: 760, routes: routes(PROJECTS, '/work/demo') });
+  const file = 'src/' + 'long-folder-name/'.repeat(5) + 'ویرایش.ts';
+  const copies = Array.from({ length: 10 }, (_, index) => `copy-${index}/${file}`);
+  const f = await fixture({ width: 1100, height: 760, routes: {
+    ...routes(PROJECTS, '/work/demo'),
+    '/api/codebase/report': () => ({ ...report('demo'), churnFiles: [[file, 300]],
+      dups: [{ files: copies, bytes: 2048, kind: 'media' }] }),
+  } });
   try {
     await openCodebase(f.page);
     const frame = f.page.frameLocator('iframe[title="Codebase"]');
     const section = (name: string) => frame.getByRole('button', { name, exact: true });
-    for (const name of ['Code', 'Churn', 'Docs', 'Worktrees', 'Code review', 'Readiness', 'Duplicates']) {
+    for (const name of ['Code', 'Churn', 'Docs', 'Worktrees', 'Code review', 'Repository setup', 'Duplicates']) {
       await section(name).click();
       await frame.getByRole('main', { name, exact: true }).waitFor();
       const title = frame.getByRole('heading', { level: 1 });
@@ -342,6 +365,63 @@ test('each report opens in sight with reachable navigation', async () => {
       await f.page.setViewportSize({ width, height: 760 });
       await assertReachable(frame.getByRole('navigation').getByRole('button'), 'Report navigation at ' + width);
     }
+    await f.page.setViewportSize({ width: 360, height: 700 });
+    const main = frame.getByRole('main');
+    const nav = frame.getByRole('navigation', { name: 'Codebase sections' });
+    const bounds = await nav.boundingBox();
+    const paths = frame.getByRole('table', { name: 'Identical files' }).getByText(/copy-\d+\/src\//);
+    const starts = await paths.evaluateAll((items: HTMLElement[]) => items.map(item => item.getBoundingClientRect().left));
+    assert.equal(starts.length, copies.length);
+    assert.equal(new Set(starts).size, 1, 'all paths in one cell stay in the value column');
+    await paths.last().scrollIntoViewIfNeeded();
+    assert.ok(await main.evaluate((el: HTMLElement) => el.scrollTop > 0));
+    assert.deepEqual(await nav.boundingBox(), bounds, 'navigation stays in place over a long list');
+    const picker = nav.getByRole('combobox', { name: 'Report section' });
+    const choose = async (name: string) => {
+      await picker.click();
+      await frame.getByRole('option', { name, exact: true }).click();
+    };
+    const navControls = await boxes(nav, 'button:not(.report-tab)');
+    assert.ok(navControls.every(([, , top, height]) =>
+      Math.abs(top + height / 2 - navControls[0]![2] - navControls[0]![3] / 2) <= 1), 'the section picker and actions stay on one line');
+    await choose('Code');
+    await frame.getByRole('main', { name: 'Code', exact: true }).waitFor();
+    assert.equal(await main.evaluate((el: HTMLElement) => el.scrollTop), 0);
+    const fullPath = main.getByText(file, { exact: true });
+    await fullPath.waitFor();
+    assert.ok(await fullPath.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1), 'the whole file path wraps');
+    assert.equal(await main.getByRole('button', { name: /lines changed$/ }).count(), 8);
+    for (const name of ['Churn', 'Worktrees', 'Code review', 'Repository setup', 'Duplicates']) {
+      await choose(name);
+      await frame.getByRole('main', { name, exact: true }).waitFor();
+      assert.ok(await main.evaluate((el: HTMLElement) =>
+        [el, ...el.querySelectorAll('.settings-rows, .report-table, .source-activity, .range')].every(item =>
+          item.scrollWidth <= item.clientWidth + 1)), name + ' fits a narrow pane without clipping');
+    }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Code review and repository setup distinguish a matching test result from a failed run', async () => {
+  const f = await fixture({ desktop: false, routes: {
+    '/api/codebase/report': (_body: unknown, url: URL) => {
+      const failed = url.searchParams.get('root') === '/work/other';
+      return { ...report(failed ? 'other' : 'demo'),
+        verification: failed ? null : { files: 1, passed: 1 },
+        verificationFailure: failed ? { files: ['tests/editor.test.cts'] } : null };
+    },
+  } });
+  try {
+    const { page } = f;
+    const origin = new URL(page.url()).origin;
+    await page.goto(origin + '/codebase/report.html?root=%2Fwork%2Fdemo#review');
+    await page.getByText('Desktop test results', { exact: true }).waitFor();
+    await page.getByText(/1 test passed in 1 file at abc1234/).waitFor();
+    await page.goto(origin + '/codebase/report.html?root=%2Fwork%2Fother#ready');
+    await page.getByRole('heading', { name: 'other · Repository setup' }).waitFor();
+    await page.getByText('Desktop checks failed', { exact: true }).waitFor();
+    await page.getByText(/records failures in tests\/editor\.test\.cts/).waitFor();
+    assert.equal(await page.getByText(/test passed|Test outcome unknown/).count(), 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

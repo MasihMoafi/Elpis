@@ -1,5 +1,5 @@
 /**
- * What a project's code holds, how it changes and how ready it is for coding agents: the data of the Codebase page
+ * What a project's code holds, how it changes and which setup files it has: the data of the Codebase page
  * (docs/specs/codebase-dashboard.md). It works for any project that has Git. It reads the project and writes nothing
  * in it; each report's readiness checks are kept under the Elpis home, so the next report can say what changed.
  */
@@ -40,7 +40,8 @@ export type CodebaseReport = {
   review: Awaited<ReturnType<typeof remember>>["review"];
   git: Awaited<ReturnType<typeof gitInventory>>["details"];
   root: string;
-  verification: Awaited<ReturnType<typeof verification>>;
+  verification: { passed: number; files: number } | null;
+  verificationFailure?: { files: string[] };
   name: string;
   commit: string;
   date: string;
@@ -240,23 +241,35 @@ async function gitInventory(root: string) {
 }
 
 /** Summarize the existing desktop test receipt. It describes the commit only. */
-async function verification(root: string, commit: string) {
-  if (!commit) return null;
+async function verification(root: string, commit: string): Promise<Pick<CodebaseReport, "verification" | "verificationFailure">> {
+  const unknown = { verification: null };
+  if (!commit) return unknown;
   try {
     const file = path.join(root, "apps/elpis-desktop/out", receiptName);
     const receipt = JSON.parse(await readFile(file, "utf8"));
     if (receipt.schemaVersion !== 1 || receipt.commit !== (await git(root, "rev-parse", "HEAD")).trim()
-        || !receipt.commit.startsWith(commit) || !Array.isArray(receipt.files) || !receipt.files.length) return null;
+        || !receipt.commit.startsWith(commit) || !Array.isArray(receipt.files) || !receipt.files.length) return unknown;
+    // A partial run can identify failures, but only a complete result can report passes.
+    const failed: string[] = [];
+    for (const result of receipt.files) {
+      if (typeof result?.name !== "string" || !result.name.trim()) continue;
+      if ((typeof result.error === "string" && result.error.trim()) ||
+          (Number.isSafeInteger(result.fail) && result.fail > 0)) failed.push(result.name);
+    }
+    if (failed.length) return { verification: null, verificationFailure: { files: failed } };
+    if ("shardIndex" in receipt || "shardCount" in receipt || receipt.errors?.length || receipt.error) return unknown;
     let passed = 0;
     for (const result of receipt.files) {
       if (!Number.isSafeInteger(result.tests) || result.tests <= 0 || result.tests !== result.pass
           || [result.fail, result.skipped, result.cancelled, result.todo].some(count => count !== 0)
-          || !result.cases?.length || !result.name) return null;
+          || result.error || typeof result.name !== "string" || !result.name.trim()
+          || !Array.isArray(result.cases) || !result.cases.every((value: unknown) => typeof value === "string")
+          || !result.cases.some((value: string) => value.trim() && value !== result.name && !value.endsWith(`/${result.name}`))) return unknown;
       passed += result.pass;
     }
-    return { passed, files: receipt.files.length };
+    return { verification: { passed, files: receipt.files.length } };
   } catch {
-    return null;
+    return unknown;
   }
 }
 
@@ -601,7 +614,7 @@ export async function codebaseReport(cwd: string, home: string): Promise<Codebas
     dups,
     worktrees: inventory.rows,
     git: inventory.details,
-    verification: verified,
+    ...verified,
     root,
     pillars,
     ...(await remember(home, root, commit, pillars, scan)),

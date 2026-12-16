@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CodebaseReport } from "@/bridge/codebase.mts";
 import type { LedgerView } from "@/components/ledger-navigation";
 import { ProjectLedger } from "@/components/project-ledger";
+import { Choice } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { Churn, Code, Docs, Duplicates, Readiness, Review, Worktrees } from "./reports";
@@ -16,7 +17,7 @@ const pages = [
   { id: "docs", title: "Docs", View: Docs },
   { id: "worktrees", title: "Worktrees", View: Worktrees },
   { id: "review", title: "Code review", View: Review },
-  { id: "ready", title: "Readiness", View: Readiness },
+  { id: "ready", title: "Repository setup", View: Readiness },
   { id: "dups", title: "Duplicates", View: Duplicates },
 ] as const;
 
@@ -37,16 +38,16 @@ function Project({ report, hidden }: { report: CodebaseReport; hidden: boolean }
   return (
     <div className="codebase" hidden={hidden}>
       <nav aria-label="Codebase sections"><div>
+        <Choice label="Report section" value={active.id}
+          options={pages.map(page => ({ value: page.id, label: page.title }))}
+          onChange={id => open(pages.find(page => page.id === id) ?? pages[0])} />
         {pages.map(page => (
           <Button
             key={page.id}
+            className="report-tab"
             variant="ghost"
             size="sm"
             aria-current={page === active ? "page" : undefined}
-            tabIndex={page === active ? 0 : -1}
-            onFocus={event => {
-              if (event.currentTarget.matches(":focus-visible") && page !== active) open(page);
-            }}
             onClick={() => open(page)}
           >
             {page.title}

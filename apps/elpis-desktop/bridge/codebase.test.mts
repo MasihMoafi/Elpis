@@ -122,6 +122,7 @@ test("readiness stays separate from review findings and unknown verification", a
   assert.equal(report.review.items[0]?.file, "src/wide.ts");
   assert.equal(report.review.previous, null);
   assert.equal(report.verification, null);
+  assert.equal(report.verificationFailure, undefined);
   p.write("src/wide.ts", "function small(a) {}\n");
   p.write("src/new.ts", "function other(a,b,c,d,e) {}\n");
   p.git("2026-07-03", "add", "src/new.ts");
@@ -144,20 +145,37 @@ test("ignored paths and unmerged history survive a clean status", async t => {
   assert.equal(report.git.checkouts[0]?.outside, 1);
 });
 
-test("only a matching desktop receipt reports executed checks", async t => {
+test("desktop evidence distinguishes failed files, completed tests and unknown outcomes without grading setup", async t => {
   const p = project();
   t.after(p.done);
   const commit = p.git("2026-07-01", "rev-parse", "HEAD").toString().trim();
   const file = "apps/elpis-desktop/out/.elpis-ui-receipt.json";
   const result = { name: "example", cases: ["a"], tests: 1, pass: 1, fail: 0, skipped: 0, cancelled: 0, todo: 0 };
-  const write = (revision: string, skipped: number) =>
-    p.write(file, JSON.stringify({ schemaVersion: 1, commit: revision, files: [{ ...result, skipped }] }));
-  write(commit, 0);
-  assert.deepEqual((await codebaseReport(p.root, p.home)).verification, { passed: 1, files: 1 });
-  write(commit, 1);
-  assert.equal((await codebaseReport(p.root, p.home)).verification, null);
-  write(commit.slice(0, 7), 0);
-  assert.equal((await codebaseReport(p.root, p.home)).verification, null);
+  const reportFor = (files: unknown[], extra = {}) => {
+    p.write(file, JSON.stringify({ schemaVersion: 1, commit, files, ...extra }));
+    return codebaseReport(p.root, p.home);
+  };
+  const passed = await reportFor([result]);
+  assert.deepEqual(passed.verification, { passed: 1, files: 1 });
+  assert.equal(passed.verificationFailure, undefined);
+
+  const failure = { ...result, name: "layout", pass: 0, fail: 1 };
+  const failed = await reportFor([result, failure, { name: "render", error: "Timed out" }]);
+  assert.equal(failed.verification, null);
+  assert.deepEqual(failed.verificationFailure, { files: ["layout", "render"] });
+  assert.deepEqual(failed.pillars, passed.pillars);
+  assert.deepEqual(failed.review.items, passed.review.items);
+
+  for (const report of [
+    await reportFor([{ ...result, skipped: 1 }]),
+    await reportFor([{ ...result, cases: [result.name] }]),
+    await reportFor([result], { shardIndex: 0, shardCount: 2 }),
+    await reportFor([result], { commit: commit.slice(0, 7) }),
+    await reportFor([failure], { commit: commit.slice(0, 7) }),
+  ]) {
+    assert.equal(report.verification, null);
+    assert.equal(report.verificationFailure, undefined);
+  }
 });
 
 test("long Python and very long functions stay visible and missing files cannot resolve them", async t => {
