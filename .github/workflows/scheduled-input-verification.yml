@@ -1,0 +1,91 @@
+name: Scheduled input privacy verification
+on:
+  push:
+    branches: [build/internal-prompt-privacy-1216]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+          cache: npm
+          cache-dependency-path: apps/elpis-desktop/package-lock.json
+      - name: Check both failures against the original bridge
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node bridge/build-resources.mts
+          git archive 7610048e6a9ab6b3e3a02b74f67732f183c67d00 bridge | tar -x
+          export ELPIS_HOME="$RUNNER_TEMP/fixture"
+          if node --test --test-reporter=tap --test-name-pattern='scheduled input' bridge/bridge-native.test.mts > "$RUNNER_TEMP/before"; then exit 1; fi
+          cat "$RUNNER_TEMP/before"
+          grep '^# fail 2$' "$RUNNER_TEMP/before"
+          git archive HEAD bridge | tar -x
+      - name: Check live and restored history with the candidate
+        run: |
+          export ELPIS_HOME="$RUNNER_TEMP/fixture"
+          node --test --test-reporter=tap bridge/bridge-native.test.mts bridge/schedule.test.mts
+      - name: Open the client output in the exported desktop renderer
+        run: |
+          npm run -s build
+          npm install --prefix "$RUNNER_TEMP/ui" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          export ELPIS_HOME="$RUNNER_TEMP/fixture" ELPIS_CHROMIUM=/usr/bin/google-chrome
+          export ELPIS_PLAYWRIGHT_PACKAGE="$RUNNER_TEMP/ui/node_modules/playwright-core"
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import fs from "node:fs/promises";
+          import { createRequire } from "node:module";
+          import { fixture, ROOT, wholeTurnHistory } from "./bridge/bridge.fixtures.mts";
+          import { createSchedule } from "./bridge/schedule.mts";
+          const { fixture: open, THREADS } = createRequire(import.meta.url)("./tests/parity-fixture.cts");
+          const file = process.env.RUNNER_TEMP + "/tasks.json";
+          const prompt = "Private scheduled check", choice = "Which date works for you?";
+          const user = (id, text) => ({ id, type: "userMessage", content: [{ type: "text", text }] });
+          const turns = [
+            { id: "human", status: "completed", items: [user("typed", "Keep my appointment"), { id: "reply", type: "agentMessage", text: "Certainly." }] },
+            { id: "check", status: "completed", items: [user("automatic", prompt), user("steer", "Please wait"), { id: "decision", type: "agentMessage", text: choice }] },
+          ];
+          await fs.writeFile(file, JSON.stringify({ tasks: [{
+            id: "task", status: "paused", prompt, target: "reuse", threadId: ROOT,
+            rule: "DTSTART;TZID=UTC:20260101T080000\nRRULE:FREQ=DAILY", runs: [{ threadId: ROOT, turnId: "check" }],
+          }] }));
+          const { client, socket } = fixture();
+          const schedule = createSchedule({ file, client });
+          await client.initialize();
+          await schedule.list();
+          wholeTurnHistory(socket, turns);
+          const history = await client.readThread(ROOT);
+          const f = await open({ width: 1180, height: 720, chat: [["check", "", choice]], routes: {
+            "/api/threads/chat-a": () => ({ ...history, thread: THREADS[0] }),
+            "/api/threads/chat-a/prompts": () => client.readPrompts(ROOT),
+          } });
+          try {
+            for (const stage of ["initial", "reopened"]) {
+              await f.open("chat-a");
+              const body = await f.page.locator("body").innerText();
+              assert.ok(body.includes("Keep my appointment") && body.includes("Please wait") && body.includes(choice));
+              assert.ok(!body.includes(prompt));
+              await f.page.screenshot({ path: process.env.RUNNER_TEMP + "/" + stage + ".png" });
+              await f.open("chat-b");
+            }
+          } finally {
+            await f.close();
+            await schedule.close();
+            client.close();
+          }
+          JS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: synthetic-frames
+          path: ${{ runner.temp }}/*.png
+          retention-days: 1
