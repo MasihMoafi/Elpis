@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import { agentParentId } from "@/lib/agent-runs.mts";
-import { title, type Thread } from "@/lib/api";
+import { isAgent, title, type Thread } from "@/lib/api";
 import type { MenuAction } from "@/components/action-menu";
 import { message } from "@/components/project-picker";
 import { chatSelectionRoots, chatSubtree, sidebarParents, type ChatGroups } from "@/lib/chat-groups";
@@ -126,12 +126,14 @@ export function createSidebarPlacement({
   function parentDestinations(chats: Thread[]): MenuAction[] {
     const ids = chatSelectionRoots(chats.map(chat => chat.id), treeParents);
     const eligible = eligibleParent(ids);
-    const choices = model.ordinaryThreads.filter(chat => eligible(chat.id)).map(chat => ({
-      id: chat.id,
-      label: title(chat),
-      current: ids.every(id => treeParents[id] === chat.id),
-      run: () => void nestChats(ids, chat.id).catch(failed),
-    }));
+    const choices = model.ordinaryThreads
+      .filter(chat => eligible(chat.id) && !isAgent(chat) && !workflowSteps.has(chat.id))
+      .map(chat => ({
+        id: chat.id,
+        label: title(chat),
+        current: ids.every(id => treeParents[id] === chat.id),
+        run: () => void nestChats(ids, chat.id).catch(failed),
+      }));
     return choices.length ? choices : [
       { id: "empty", label: "No other chat outside this selection", disabled: true, run: () => {} },
     ];

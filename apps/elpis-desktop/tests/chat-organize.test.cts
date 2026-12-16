@@ -56,6 +56,7 @@ async function putUnder(page: Page, id: string = children[0], target = 'car-scra
   const menu = page.getByRole('menu', { name: 'Put under…', exact: true });
   await menu.waitFor();
   assert.equal(await page.getByRole('alertdialog').count(), 0);
+  assert.equal(await menu.getByRole('menuitem', { name: /Native worker/ }).count(), 0, 'agents are not parent choices');
   if (theme) { await assertUiFit(menu, 'parent menu fits'); await shot(page, `put-under-${theme}`); }
   await menu.getByRole('menuitem', { name: target, exact: true }).click();
   await menu.waitFor({ state: 'detached' });
@@ -156,7 +157,7 @@ test('workflow descendants and manual branches use the same recursive placement 
     await eventually(async () => assert.equal(await row(page, 'flow-grandchild').getAttribute('data-depth'), '1', 'moving directly back to its original root reveals its owning older run'));
     assert.equal(await runRow('flow-run').getByRole('button', { name: /^Collapse / }).count(), 1);
     assert.equal(await runRow('latest-run').getByRole('button', { name: /^Expand / }).count(), 1);
-    await putUnder(page, 'flow-grandchild', 'flow-step');
+    await drag(page, 'flow-grandchild', 'flow-step');
     await eventually(async () => assert.equal(await row(page, 'flow-grandchild').getAttribute('data-depth'), '2', 'moving back reveals the original workflow run and native parent'));
     assert.equal(await runRow('flow-run').getByRole('button', { name: /^Collapse / }).count(), 1);
     assert.equal(await runRow('latest-run').getByRole('button', { name: /^Expand / }).count(), 1, 'restoring an older step does not open the newer source run');
@@ -166,11 +167,13 @@ test('workflow descendants and manual branches use the same recursive placement 
     await eventually(async () => assert.equal(await row(page, 'flow-grandchild').getAttribute('data-depth'), '0'));
     await runRow('flow-run').getByRole('button', { name: /^Collapse / }).click();
     assert.equal(await row(page, 'flow-step').count(), 0);
-    await putUnder(page, 'cycle-a', 'flow-step');
-    await eventually(async () => assert.equal(await row(page, 'cycle-a').getAttribute('data-depth'), '2', 'Put under opens the hidden destination and its workflow ancestor'));
-    assert.equal(await runRow('flow-run').getByRole('button', { name: /^Collapse / }).count(), 1, 'an older step opens its owning run');
-    assert.equal(await runRow('latest-run').getByRole('button', { name: /^Expand / }).count(), 1, 'opening an older step does not open the newer run');
-    await runRow('flow-run').getByRole('button', { name: /^Collapse / }).click();
+    await action(page, 'cycle-a', 'Put under…');
+    const destinations = page.getByRole('menu', { name: 'Put under…', exact: true });
+    await destinations.getByRole('menuitem', { name: 'flow-root', exact: true }).waitFor();
+    assert.equal(await destinations.getByRole('menuitem', { name: /^(flow-step|flow-grandchild|other-step|latest-step)$/ }).count(), 0,
+      'workflow helpers stay out of the menu even after Take out or collapsing their run');
+    await destinations.getByRole('menuitem', { name: 'manual-branch', exact: true }).click();
+    await eventually(async () => assert.equal(await row(page, 'cycle-a').getAttribute('data-depth'), '2', 'manually nested chats remain valid destinations'));
     await drag(page, 'manual-root', runRow('latest-run'));
     await runRow('latest-run').getByRole('button', { name: /^Collapse / }).waitFor();
     assert.equal(await runRow('flow-run').getByRole('button', { name: /^Expand / }).count(), 1);
