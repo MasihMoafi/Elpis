@@ -58,7 +58,7 @@ html { font-size:var(--interface-size, 16px); }
  * in Settings' rhythm (48px top, 20px under the header, 24px between sections, one 860px column). */
 :root { --text-xs:0.75rem; --text-sm:0.8125rem; --text-base:0.875rem; --text-heading:1.125rem; --text-title:1.75rem; --icon-size:16px; --control-h:28px; --scrollbar-size:8px; --row-h:34px; --header-h:52px; --heading-row-gap:15px;
   --disclosure-size:14px; --disclosure-gap:2px; --icon-label-gap:10px; --disclosure-inset:8px;
-  --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:var(--compact-page-width, 860px); --page-head-gap:20px; --page-section-gap:24px;
+  --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:20px; --page-section-gap:24px;
   --chat-content-inset:13px; --chat-content-block:11px; --chat-control-gap:8px;
   --reply-line-height:1.45; --reply-paragraph-gap:.725em;
   --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
@@ -132,7 +132,11 @@ html { font-size:var(--interface-size, 16px); }
 *::-webkit-scrollbar { width:var(--scrollbar-size); height:var(--scrollbar-size); }
 *::-webkit-scrollbar-track { background:transparent; }
 /* Resolve the fill against the theme once so the panel underneath cannot tint the thumb. */
-:root, .dark { --scroll-thumb:color-mix(in oklab, var(--foreground) 26%, var(--background)); }
+:root, .dark {
+  --scroll-thumb:color-mix(in oklab, var(--foreground) 26%, var(--background));
+  --scroll-thumb-hover:color-mix(in oklab, var(--foreground) 38%, var(--background));
+  --scroll-thumb-active:color-mix(in oklab, var(--foreground) 50%, var(--background));
+}
 :is(svg[data-elpis-add], svg.lucide-plus) { color:var(--muted-foreground); stroke:currentColor; stroke-width:1.25; }
 :is(svg[data-elpis-add], svg.lucide-plus) > path { vector-effect:non-scaling-stroke; }
 /* A filled action needs its contrasting label colour. */
@@ -141,6 +145,8 @@ html { font-size:var(--interface-size, 16px); }
   border:2px solid transparent; border-radius:999px;
   background:var(--scroll-thumb) content-box;
 }
+*::-webkit-scrollbar-thumb:hover { background-color:var(--scroll-thumb-hover); }
+*::-webkit-scrollbar-thumb:active { background-color:var(--scroll-thumb-active); }
 *::-webkit-scrollbar-button { display:none; width:0; height:0; }
 *::-webkit-scrollbar-corner { background:transparent; }
 /* Keep scrollbars inside beveled corners (bottom-right --cut-lg chamfer) on floating/scrollable HUD surfaces. */
@@ -177,6 +183,15 @@ button:disabled { cursor:not-allowed; }
     border-color:transparent;
   }
 }
+/* Keep the outline inside the scrollport as the menu moves to a keyboard selection.
+ * Use the registered highlight, so a stationary pointer cannot light a second row. */
+:root[data-corners="rounded"] .hud-menu[role="menu"] {
+  scroll-padding-block:6px;
+}
+:root[data-corners="rounded"] .hud-menu[role="menu"] .hud-menu-item:focus-visible {
+  background:var(--selected);
+}
+:root[data-corners="rounded"] .hud-menu-item[data-popup-open] { background:var(--selected); }
 /* The title bar has only 3px clear above its buttons and menubar. */
 :where(:root[data-corners="rounded"]) .title-bar :focus-visible { outline-offset:1px; }
 /* The intro must not interrupt a navigation click. A starting split pane still shows its read-only composer. */

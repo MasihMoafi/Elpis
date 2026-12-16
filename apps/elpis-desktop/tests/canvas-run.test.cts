@@ -75,7 +75,8 @@ test('a new workflow can be designed at laptop width while the previous run keep
     await canvas.getByText('Wait for this run to finish before starting another.', { exact: true }).waitFor();
     const request = canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
     assert.equal(await request.isEnabled(), true, 'an active run does not lock the next workflow request');
-    await request.fill('from scratch: prepare the next independent workflow');
+    const nextRequest = 'from scratch: prepare the next independent workflow.\nKeep the current run active.';
+    await request.fill(nextRequest);
     const create = canvas.getByRole('button', { name: 'New workflow', exact: true });
     assert.equal(await create.isEnabled(), true);
     await assertUiFit(canvas.locator('.canvas-header'), 'new workflow remains reachable on a laptop during a run');
@@ -84,7 +85,23 @@ test('a new workflow can be designed at laptop width while the previous run keep
     await assertUiFit(canvas.locator('.canvas-header'), 'the active run and next draft fit together at narrow width');
     const entry = await request.boundingBox(), form = await canvas.getByRole('form', { name: 'New workflow' }).boundingBox();
     assert.ok(entry && form && entry.width >= form.width - 1, 'the next request uses the full row when space is tight');
-    assert.equal(await canvas.getByRole('button', { name: 'Stop run', exact: true }).isEnabled(), true);
+    const stop = canvas.getByRole('button', { name: 'Stop run', exact: true });
+    assert.equal(await stop.isEnabled(), true);
+
+    await fixture.page.setViewportSize({ width: 660, height: 600 });
+    const header = canvas.locator('.canvas-header');
+    assert.ok(await header.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1),
+      'the running board needs no sideways scrolling to reach its actions');
+    await stop.click({ trial: true });
+    await fixture.page.route('**/api/workflows/history', (route: import('playwright-core').Route) => route.fulfill({ json: { data: [] } }));
+    await canvas.getByRole('button', { name: 'History', exact: true }).click();
+    const history = fixture.page.getByRole('region', { name: 'Workflow history' });
+    await history.getByText('No workflows in history.').waitFor();
+    await fixture.page.keyboard.press('Escape');
+    await history.waitFor({ state: 'hidden' });
+    assert.equal(await request.inputValue(), nextRequest);
+    await stop.click({ trial: true });
+    await canvas.locator('.react-flow__pane').waitFor({ state: 'visible' });
     await create.click(); await fixture.agentCount(2, 'the new draft opens');
     assert.equal(fixture.runs.length, 1, 'designing a new workflow does not start another run');
     assert.equal(fixture.runs[0].ended, undefined, 'the previous run is still running');

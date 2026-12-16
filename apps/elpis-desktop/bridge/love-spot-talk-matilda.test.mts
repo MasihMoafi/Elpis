@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createLoveSpotTalk } from "./love-spot-talk.mts";
+import { createLoveSpot } from "./love-spot-store.cts";
 import { agentColor } from "../lib/love-spot.ts";
 import { LOVE_SPOT_AUDIO, READ_ALOUD_AUDIO } from "../lib/love-spot-audio.mts";
 import { splitPainting } from "./love-spot-painting.cts";
@@ -690,4 +691,98 @@ test("local notices reach the existing small chat and board once, without a mode
   assert.deepEqual((await f.talk.read()).entries.map(e => e.item.text), ["Schedule update"]);
   assert.equal((await f.store.read()).scene.elements.filter(e => e.id === "love-reply-" + id).length, 1);
   assert.equal(f.sent.length, 0);
+});
+
+const astra = "gpt-6.3-astra";
+const matildaCatalog = async () => ({
+  data: [
+    { model: "luna" },
+    { model: astra, supportedReasoningEfforts: [{ reasoningEffort: "medium" }, { reasoningEffort: "high" }] },
+    { model: "text", supportedReasoningEfforts: [{ reasoningEffort: "low" }], defaultReasoningEffort: "low" },
+  ],
+  nextCursor: null,
+});
+
+test("the board, pin and fresh chat prefer Astra at medium without changing the app's model or effort", async t => {
+  const f = await fixture(t);
+  const main = { model: "luna", provider: "openai", effort: "low" };
+  Object.assign(f.client, { settings: async () => ({ main }), models: matildaCatalog });
+  await f.talk.send({ text: "On the board" });
+  f.finish();
+  await f.talk.idle();
+  await f.talk.send({ text: "From the pin", pinned: true });
+  f.finish("turn-2");
+  await f.talk.idle();
+  assert.deepEqual(f.sent.map(({ model, effort }) => [model, effort]), [[astra, "medium"], [astra, "medium"]]);
+  f.client.createThread = async value => {
+    f.created.push(value);
+    return { thread: { id: "fresh", ...value } };
+  };
+  await f.talk.startFresh({ threadId: "chat" });
+  assert.deepEqual(f.created.map(request => request.model), [astra, astra]);
+  assert.deepEqual(main, { model: "luna", provider: "openai", effort: "low" });
+});
+
+test("without Astra the pin follows the available main model and can use Astra when it appears", async t => {
+  const f = await fixture(t);
+  await f.talk.send({ text: "First", pinned: true });
+  f.finish();
+  await f.talk.idle();
+  f.client.models = matildaCatalog;
+  await f.talk.send({ text: "Again", pinned: true });
+  assert.deepEqual(f.sent.map(({ model, effort }) => [model, effort]), [["luna", "medium"], [astra, "medium"]]);
+  assert.equal(f.created.length, 1);
+});
+
+test("Matilda's effort survives reopening and a temporary model limitation without choosing a model for her", async t => {
+  const f = await fixture(t);
+  f.client.models = matildaCatalog;
+  await f.talk.setMatilda({ effort: "high" });
+  await assert.rejects(f.talk.setMatilda({ effort: "unknown" }));
+  const reopened = createLoveSpot({ directory: f.directory, screenshots: path.join(f.directory, "shots") });
+  t.after(() => reopened.close());
+  const saved = await reopened.matildaSettings();
+  assert.equal(saved.effort, "high");
+  assert.equal(saved.modelChosen, false);
+  await f.talk.send({ text: "Start", pinned: true });
+  f.finish();
+  await f.talk.idle();
+  await f.talk.setMatilda({ model: "text", provider: "openai" });
+  await f.talk.send({ text: "Use the smaller model" });
+  f.finish("turn-2");
+  await f.talk.idle();
+  await f.talk.setMatilda({ model: astra, provider: "openai" });
+  await f.talk.send({ text: "Resume", pinned: true });
+  assert.deepEqual(f.sent.map(({ model, effort }) => [model, effort]), [
+    [astra, "high"], ["text", "low"], [astra, "high"],
+  ]);
+  assert.equal((await reopened.matildaSettings()).effort, "high");
+});
+
+test("a previous Matilda choice, a deliberate reset and a later selection all take precedence over Astra", async t => {
+  const f = await fixture(t);
+  f.client.models = matildaCatalog;
+  await fs.writeFile(path.join(f.directory, ".matilda-settings.json"), JSON.stringify({ model: "text", provider: "openai" }));
+  await f.talk.send({ text: "Keep my previous choice" });
+  f.finish();
+  await f.talk.idle();
+  await f.talk.setMatilda({ model: null, provider: null });
+  await f.talk.setMatilda({ model: "text", provider: "openai", ifUnchosen: true });
+  await f.talk.send({ text: "Follow the app", pinned: true });
+  f.finish("turn-2");
+  await f.talk.idle();
+  await f.talk.setMatilda({ model: "text", provider: "openai" });
+  await f.talk.send({ text: "Use my new selection" });
+  assert.deepEqual(f.sent.map(item => item.model), ["text", "luna", "text"]);
+});
+
+test("an Astra listing on another provider never opts a new board into that model", async t => {
+  const f = await fixture(t);
+  Object.assign(f.client, {
+    settings: async () => ({ main: { provider: "openrouter", model: "luna" } }),
+    models: matildaCatalog,
+  });
+  await f.talk.send({ text: "Stay on my connection", pinned: true });
+  assert.equal(f.created[0]!.provider ?? "openrouter", "openrouter");
+  assert.equal(f.sent[0]!.model, "luna");
 });

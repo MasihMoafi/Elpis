@@ -235,6 +235,36 @@ test('long questions leave Later, Submit and the expanded draft reachable', asyn
   assert.deepEqual(f.errors, []);
 });
 
+test('number keys reveal Other and the next answer inside a tall card without moving the chat', async t => {
+  const f = await using(t, { width: 920, height: 660, colorScheme: 'dark' });
+  emitItem(f, { ...ask, questions: [
+    { title: 'Which audience?', options: ['Team', 'A longer description of the intended audience. '.repeat(24)] },
+    { title: 'What language?', options: null },
+  ] });
+  const card = cardOf(f);
+  const later = card.getByRole('button', { name: 'Later' });
+  await later.waitFor();
+  const position = () => card.evaluate(node => ({
+    top: node.getBoundingClientRect().top, chat: document.querySelector('.chat-scroll')!.scrollTop, window: window.scrollY,
+  }));
+  const before = await position();
+  const visible = (field: Locator) => field.evaluate(node => {
+    const body = node.closest('.decision-body')!.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    return box.top >= body.top - 1 && box.bottom <= body.bottom + 1;
+  });
+  const next = card.getByRole('textbox', { name: 'Answer: What language?' });
+  assert.equal(await visible(next), false);
+  for (const [key, field] of [['3', card.getByRole('textbox', { name: /Other answer/ })], ['1', next]] as const) {
+    await later.press(key);
+    await f.page.waitForFunction(() => document.activeElement?.matches('.decision-body input') === true);
+    assert.equal(await field.evaluate(node => node === document.activeElement), true);
+    assert.equal(await visible(field), true);
+    assert.deepEqual(await position(), before);
+  }
+  assert.deepEqual(f.errors, []);
+});
+
 test('a late question stays actionable after completion and accepts a custom answer', async t => {
   const f = await using(t);
   f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'completed', items: [] } } });

@@ -52,3 +52,35 @@ test('Narrow Customize keeps descriptions readable and controls reachable across
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('A long catalog error wraps without pushing plugin search out of a narrow pane', async () => {
+  const error = 'Cannot read /catalog/' + 'community'.repeat(16) + '/plugins.json';
+  const f = await fixture({ width: 900, height: 800, routes: {
+    '/api/customize': () => ({ skills: { data: [] }, plugins: { data: [] }, connectors: { data: [] } }),
+    '/api/customize/plugins': (_: unknown, url: URL) => ({
+      plugins: [], marketplaces: [], nextCursor: null, errors: url.searchParams.get('search') === 'calendar' ? [] : [error],
+    }),
+  } });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Customize', exact: true }).click();
+    await page.getByRole('radio', { name: 'Plugins', exact: true }).click();
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.getByRole('button', { name: 'Add plugins', exact: true }).click();
+    const catalog = page.getByRole('region', { name: 'Plugin catalog' });
+    const warning = catalog.getByRole('alert').filter({ hasText: error });
+    await warning.waitFor();
+    assert.ok(await catalog.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1),
+      'A catalog path must not widen the search form');
+    assert.ok(await warning.evaluate((el: HTMLElement) => {
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      return text.getClientRects().length > 1 && el.scrollWidth <= el.clientWidth + 1;
+    }), 'The entire path wraps inside the alert');
+    await catalog.getByRole('textbox', { name: 'Search plugins' }).fill('calendar');
+    await catalog.getByRole('button', { name: 'Search', exact: true }).click();
+    await catalog.getByText('No plugins match this search').waitFor();
+    assert.equal(await warning.count(), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

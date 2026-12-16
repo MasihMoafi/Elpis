@@ -9,7 +9,10 @@ import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
 import { appStorage } from "@/lib/projects";
 import { selectedBoardPortrait } from "@/lib/theme-characters";
 import { useMatilda } from "@/components/love-spot-matilda";
-import { api, chatProvider, providerChoices, subscriptionOf, SUBSCRIPTIONS } from "@/lib/api";
+import { api, chatProvider, subscriptionOf, SUBSCRIPTIONS, type Model } from "@/lib/api";
+import { catalogFor, useProviderCatalogs } from "@/lib/model-catalog";
+import { modelSelection } from "@/lib/model-selection";
+import { LOVE_SPOT_MODEL, loveSpotEffort, preferLoveSpotAstra } from "@/lib/love-spot-model.cts";
 import { LEGACY_MODEL_KEY, legacyModel, MATILDA_CHANGED } from "@/lib/matilda";
 import { useMatildaSettings } from "@/lib/matilda-settings";
 import { lightImage } from "@/lib/love-spot";
@@ -55,9 +58,37 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
     queuedPage,
   } = previous;
   const provider = chatProvider(settings?.main.model, undefined, settings?.main.provider);
+  const shared = useMatildaSettings();
+  const catalogState = useProviderCatalogs();
+  const prefersAstra = settings && shared.settings && preferLoveSpotAstra(settings.main.provider, shared.settings) &&
+    models.some(item => item.model === LOVE_SPOT_MODEL);
+  const model = shared.settings?.model ?? (prefersAstra ? LOVE_SPOT_MODEL : settings?.main.model ?? "");
+  const choiceId = subscriptionOf(model)?.prefix ?? shared.settings?.provider ?? settings?.main.provider ?? "";
+  const { modelChoices, newChoice, knownModel, turnEfforts } = modelSelection({
+    catalogs: catalogState[0], models, providerSettings: settings, selected: null, choiceId, model,
+    effort: shared.settings?.effort ?? "", nextTurn: {},
+  });
+  const effort = loveSpotEffort(shared.settings?.effort, knownModel) ?? "";
+  // A saved connection can reopen before its picker has ever been opened in this window.
+  const [catalogs, setCatalogs] = catalogState;
+  const version = newChoice?.catalogVersion ?? "";
+  const missingProvider = !knownModel && !catalogFor(catalogs, newChoice) && !newChoice?.needsKey &&
+    newChoice?.provider === shared.settings?.provider && newChoice?.provider !== settings?.main.provider
+    ? newChoice?.provider : undefined;
+  useEffect(() => {
+    if (!missingProvider) return;
+    let active = true;
+    void api<{ data: Model[] }>(`/models?provider=${encodeURIComponent(missingProvider)}`).then(({ data }) => {
+      if (!active || !Array.isArray(data)) return;
+      setCatalogs(current => current[choiceId]?.version === version ? current : {
+        ...current, [choiceId]: { version, data, loaded: true, loading: false, error: "" },
+      });
+    }).catch(() => { /* Opening the picker retries the connection with its normal error handling. */ });
+    return () => { active = false; };
+  }, [missingProvider, choiceId, version, setCatalogs]);
   // Any connected model: a model from another connection starts her a new chat (bridge/love-spot-talk.mts).
   // The standalone app may not route Claude or Gemini subscriptions (bridge/love-spot-talk.mts), so it does not offer them.
-  const choices = providerChoices(models, settings).filter(
+  const choices = modelChoices.filter(
     choice => !standaloneApp || !SUBSCRIPTION_CHOICE.test(choice.id),
   );
   useEffect(() => {
@@ -89,8 +120,7 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
   }, [editor]);
   // Matilda answers what he writes or draws; the board is the conversation. `told` reads the notes as they stand when she looks.
   // Masih, 31 Oct: "the agent keeps talking in the love-spot; I was drawing that for you; there should be a disable button there."
-  const shared = useMatildaSettings(),
-    replies = shared.settings?.replies !== false;
+  const replies = shared.settings?.replies !== false;
   const repliesRef = useRef(replies);
   repliesRef.current = replies;
   const migratedReplies = useRef(false);
@@ -303,6 +333,11 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
     ...previous,
     provider,
     choices,
+    model,
+    choiceId,
+    catalogState,
+    effort,
+    efforts: turnEfforts,
     shared,
     chooseReplies,
     matilda,

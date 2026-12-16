@@ -28,7 +28,8 @@
 /* The title keeps the shared left edge of every page (16 px); only the toolbar's side is tighter. */
 .workspace-header:has(> .love-spot-toolbar-host) { gap: 8px; padding-inline: 16px 12px; }
 .workspace-header:has(> .love-spot-toolbar-host) > .header-titles { flex: 0 1 auto; }
-.love-spot-toolbar-host { flex: 1; min-width: 0; order: 2; container: board-tools / inline-size; }
+.love-spot-toolbar-host { flex: 1; min-width: 0; order: 2; }
+.love-spot-toolbar-host, .love-spot:has(> .love-spot-tools) { container: board-tools / inline-size; }
 .love-spot-toolbar-host .love-spot-tools { padding-inline: 0; border: 0; }
 .love-spot-tools .dictation-control { margin: 0; }
 .love-spot-writing[data-active="false"] { display:none; }
@@ -37,11 +38,15 @@
 .love-spot-pages { display:flex; align-items:center; gap:8px; margin-right:auto; }
 .love-spot-pages > [aria-label="Pages"] { max-width:12rem; }
 .love-spot-tools .model-picker-trigger { max-width:18rem; }
+.love-spot-tools [data-composer-control="effort"] { max-width:9rem; }
+.love-spot-tools [data-composer-control="effort"] [data-control-label] { overflow:hidden; text-overflow:ellipsis; }
 .love-spot-tools > [role="status"] { white-space:nowrap; }
 /* The sidebar and zoom determine how much room the controls actually have. */
 @container board-tools (max-width: 64rem) {
   .love-spot-tools .love-spot-label, .love-spot-tools .model-trigger-provider { display:none; }
   .love-spot-tools .model-picker-trigger { max-width:10rem; }
+  .love-spot-tools .effort-long { display:none; }
+  .love-spot-tools .effort-short { display:inline; }
   .love-spot-pages > [aria-label="Pages"] { max-width:9rem; }
 }
 @container board-tools (max-width: 44rem) {
@@ -53,6 +58,11 @@
 @container board-tools (max-width: 34rem) {
   .love-spot-pages > [aria-label="Pages"] { min-width:4rem; max-width:5rem; }
   .love-spot-tools .model-picker-trigger { max-width:6rem; padding-inline:4px; gap:4px; }
+  .love-spot-tools [data-composer-control="effort"] {
+    width:var(--control-h); padding:0; justify-content:center;
+    & [data-control-glyph] { display:block; }
+    & [data-control-label], & > [data-slot="select-value"] + * { display:none; }
+  }
   .love-spot-tools .matilda-switch { font-size:0; gap:0; }
 }
 .love-spot-screenshots { flex-shrink: 0; min-width: 0; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--background); color: var(--foreground); }

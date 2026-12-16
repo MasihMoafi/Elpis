@@ -63,6 +63,8 @@ test('Configuration saves the Codex system proxy choice and respects managed set
     await openSettings(f.page);
     const tab = f.page.getByRole('tab', { name: 'Configuration', exact: true });
     await tab.click();
+    const advanced = f.page.getByRole('group', { name: 'Advanced configuration', exact: true }).locator('summary');
+    await advanced.click();
     const connection = f.page.getByRole('combobox', { name: 'Codex connection' });
     await connection.waitFor();
     assert.equal(await controlValue(connection), 'automatic');
@@ -76,7 +78,7 @@ test('Configuration saves the Codex system proxy choice and respects managed set
     managed = true;
     await f.page.reload();
     await openSettings(f.page);
-    await tab.click(); await connection.waitFor();
+    await tab.click(); await advanced.click(); await connection.waitFor();
     assert.equal(await controlValue(connection), 'direct');
     assert.equal(await connection.isDisabled(), true);
   } finally { await f.close(); }

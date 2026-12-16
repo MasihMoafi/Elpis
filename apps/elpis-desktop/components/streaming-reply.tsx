@@ -37,17 +37,20 @@ export function StreamingReply({ text, live }: { text: string; live: boolean }) 
       return;
     }
     if (queued.current !== null) return;
+    // Keep a burst's largest backlog as the pace floor. Once input pauses, even a
+    // long paste catches up within twelve frames without jumping to the end.
+    let minimumStep = 2;
     const advance = () => {
       queued.current = null;
       const text = latest.current;
       const start = position.current.length;
       const left = text.length - start;
-      if (left <= 3 || left > 4096 || reduced.matches || document.hidden) {
+      if (left <= 3 || reduced.matches || document.hidden) {
         publish(text);
         return;
       }
-      // Smooth a burst over a handful of frames. A continuous stream catches up as its backlog grows.
-      const offset = Math.max(2, Math.ceil(left / 4));
+      minimumStep = Math.max(minimumStep, Math.ceil(left / 12));
+      const offset = Math.max(minimumStep, Math.ceil(left / 4));
       const part = graphemes.segment(text.slice(start)).containing(offset - 1);
       const end = part ? start + part.index + part.segment.length : text.length;
       publish(text.slice(0, end));

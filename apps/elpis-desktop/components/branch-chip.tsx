@@ -46,12 +46,13 @@ export function BranchChip({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
+        data-composer-control="branch"
         className="composer-chip project-chip branch-chip"
         aria-label={`Branch ${branch}`}
         title={branch}
       >
         <BranchIcon size={13} aria-hidden="true" />
-        <span>{branch}</span>
+        <span data-control-label="">{branch}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-56">
         <DropdownMenuItem onClick={() => void copy()}>

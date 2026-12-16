@@ -21,8 +21,11 @@ import { agentColor } from "../lib/love-spot.ts";
 import { boardNoticeId } from "../lib/love-activity.ts";
 import { splitPainting, withoutPainting } from "./love-spot-painting.cts";
 import { LOVE_SPOT_AUDIO } from "../lib/love-spot-audio.mts";
+import loveSpotModel from "../lib/love-spot-model.cts";
 import { replyPortrait } from "./matilda-face.cts";
 import voiceHandoff from "./voice-handoff.cts";
+
+const { LOVE_SPOT_EFFORT, LOVE_SPOT_MODEL, loveSpotEffort, preferLoveSpotAstra } = loveSpotModel;
 
 // Board notices can predate the linked chat or its latest history page. Keep the
 // recorded copy when present, including its real turn ID and original text.
@@ -67,15 +70,34 @@ export function createLoveSpotTalk({
     sendingPage: Page | undefined,
     sendingBoardQuestion = false,
     sendingPortrait: string | undefined;
-  let matilda: {
-    replies: boolean;
-    model: string | null;
-    provider: string | null;
-  } = {
+  let matilda: Awaited<ReturnType<Store["matildaSettings"]>> = {
+    revision: 0,
+    modelChosen: false,
+    effort: LOVE_SPOT_EFFORT,
     replies: true,
     model: null,
     provider: null,
   };
+  async function resolveModel(
+    request: Pick<SendBody, "model" | "provider">,
+    preferences: typeof matilda,
+    purpose: "fresh" | "send",
+  ) {
+    const provider = request.provider ?? preferences.provider ?? undefined;
+    const chosen = request.model ?? preferences.model;
+    if (standalone && SUBSCRIPTION_MODEL.test(chosen ?? "")) throw new BridgeError(SUBSCRIPTION_BLOCKED, 403);
+    if (purpose === "fresh" && chosen)
+      return { model: chosen, provider, connection: provider, selected: undefined };
+    const { main } = await client.settings();
+    const fallback = chosen ?? main.model ?? undefined;
+    if (standalone && SUBSCRIPTION_MODEL.test(fallback ?? "")) throw new BridgeError(SUBSCRIPTION_BLOCKED, 403);
+    const preferAstra = !request.model && !request.provider && preferLoveSpotAstra(main.provider, preferences);
+    const automatic = preferAstra ? await findModel(client, provider, LOVE_SPOT_MODEL, fallback) : undefined;
+    const model = automatic?.model ?? fallback;
+    // A fresh chat has no attachments or effort to negotiate for an explicit model.
+    const selected = !preferAstra && purpose === "send" ? await findModel(client, provider, model) : automatic;
+    return { model, provider, connection: provider ?? main.provider, selected };
+  }
   const finished = new Set<string>();
   const voiceListeners = new Set<() => void>();
   const listeners = new Set<(value: ReturnType<typeof snapshot> & { heartReaction?: HeartReaction }) => void>(),
@@ -326,7 +348,8 @@ export function createLoveSpotTalk({
     return true;
   });
   async function startFresh(input: Record<string, unknown>, missingId?: string) {
-    const { sourceId, model, provider, persona } = freshChatInput(input);
+    const request = freshChatInput(input);
+    const { sourceId, persona } = request;
     await load();
     await work;
 
@@ -341,6 +364,8 @@ export function createLoveSpotTalk({
       if (live.activeTurnId) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
     }
 
+    matilda = await store.matildaSettings();
+    const { model, provider } = await resolveModel(request, matilda, "fresh");
     noticeLookup = await store.noticeLookup();
     const notices = boardNotices((await store.read()).scene);
     let made: Awaited<ReturnType<Client["createThread"]>> | undefined;
@@ -391,11 +416,7 @@ export function createLoveSpotTalk({
         // Only a missing chat warrants replacement. A generic rejected request is ambiguous.
         if (!missingThread(cause, id)) throw cause;
       }
-      const { model, provider } = await store.matildaSettings();
-      const created = await startFresh(
-        { threadId: id, persona, model: model ?? undefined, provider: provider ?? undefined },
-        id,
-      );
+      const created = await startFresh({ threadId: id, persona }, id);
       return created.thread.id;
     },
     /** Replies off: the reply she is writing stops, and her voice with it. */
@@ -466,11 +487,7 @@ export function createLoveSpotTalk({
         throw new BridgeError("Matilda is off. Turn her on to talk to her.", 409);
       const { pinned, attachments: images = [], drawingOnly, pageSession, ...rest } = body;
       body = rest;
-      body = {
-        ...body,
-        model: body.model ?? matilda.model ?? undefined,
-        provider: body.provider ?? matilda.provider ?? undefined,
-      };
+      const preferences = matilda;
       while (sending) {
         if (!pinned) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
         await sending;
@@ -496,15 +513,12 @@ export function createLoveSpotTalk({
           return { ...snapshot(), busy: !!activeTurnId };
         }
         if (activeTurnId) throw new BridgeError("Love Spot is already replying. Wait for this turn.", 409);
-        const settings = await client.settings(),
-          model = body.model || settings.main.model;
-        if (standalone && SUBSCRIPTION_MODEL.test(model ?? "")) throw new BridgeError(SUBSCRIPTION_BLOCKED, 403);
-        const selected = await findModel(client, body.provider, model ?? undefined);
+        const { model, provider, connection, selected } = await resolveModel(body, preferences, "send");
+        const effort = loveSpotEffort(body.effort ?? preferences.effort, selected);
         // A chat keeps its provider. Switching connections starts a new Love Spot chat
         // while preserving the board.
-        const provider = body.provider ?? settings.main.provider;
         const board = await store.read();
-        if (threadId && thread && provider && thread.modelProvider && provider !== thread.modelProvider) {
+        if (threadId && thread && connection && thread.modelProvider && connection !== thread.modelProvider) {
           stale = threadId;
           threadId = null;
           thread = null;
@@ -543,7 +557,7 @@ export function createLoveSpotTalk({
                 cwd,
                 name: "Love Spot",
                 model,
-                ...(body.provider ? { provider: body.provider } : {}),
+                ...(provider ? { provider } : {}),
                 instructions: INSTRUCTIONS,
                 automatic: true,
               });
@@ -569,7 +583,7 @@ export function createLoveSpotTalk({
         const result = (await client.send(threadId, {
           text: body.text,
           model,
-          effort: "low",
+          ...(effort ? { effort } : {}),
           attachments,
           automatic: true,
         })) as { turn: { id: string } };

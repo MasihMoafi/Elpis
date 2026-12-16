@@ -26,7 +26,12 @@ type Page = {
   reload(): Promise<void>;
   screenshot(options: object): Promise<void>;
 };
-type Fixture = { page: Page; composer: Locator; posts: { path: string }[]; errors: unknown[]; turns: [string, string, string, Item[]?][]; open(id: string): Promise<void>; close(): Promise<void>; emit(event: string, data: object): void };
+type Fixture = {
+  page: Page; composer: Locator; posts: { path: string }[]; errors: unknown[];
+  turns: [string, string, string, Item[]?][];
+  open(id: string): Promise<void>; close(): Promise<void>;
+  emit(event: string, data: object): void; disconnectEvents(): void;
+};
 type Thread = { id: string; name: string; preview: string; cwd: string; model: string; modelProvider: string; status: { type: string }; desktopAccess: { writable: boolean; mode: string } };
 const { fixture, THREADS }: { fixture(options: object): Promise<Fixture>; THREADS: Thread[] } = require('./parity-fixture.cts');
 const { scrollToLoadEarlier }: { scrollToLoadEarlier(page: Page): Promise<void> } = require('./controls.cts');
@@ -204,5 +209,63 @@ test('hook prompts stay out of saved and live turns while matching chat messages
   f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'completed' } } });
   await page.locator('.turn-working').waitFor({ state: 'detached' });
   assert.equal(await page.locator('.worked-for').count(), 0, 'completed hooks do not become folded work');
+  assert.deepEqual(f.errors, []);
+});
+
+test('a busy chat recovers a missed command result and reply once after losing the send acknowledgement',
+  { timeout: 30000 }, async t => {
+  const chat = Array.from({ length: 96 }, (_, i) => ['old-' + i, 'Question ' + i, 'Reply ' + i]);
+  const prompt = 'Check the parser again.', draft = 'Keep these notes for later.';
+  const reply = 'All parser checks passed.';
+  const command = {
+    id: 'check-parser', type: 'commandExecution', command: 'check parser', status: 'inProgress',
+    commandActions: [{ type: 'unknown', command: 'check parser' }], aggregatedOutput: '',
+  };
+  let acknowledgement: import('node:http').ServerResponse | undefined;
+  const f = await fixture({ chat, routes: {
+    '/api/threads/chat-a/turns': (_body: unknown, _url: URL, response: import('node:http').ServerResponse) => {
+      acknowledgement = response;
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.write('{"turn":');
+    },
+  } });
+  t.after(async () => { acknowledgement?.destroy(); await f.close(); });
+  await f.open('chat-a');
+  const { page, composer } = f;
+  const sent = page.waitForResponse(response => new URL(response.url()).pathname === '/api/threads/chat-a/turns');
+  await composer.fill(prompt);
+  await composer.press('Enter');
+  await sent;
+  assert.ok(acknowledgement);
+  const turnId = 't-new';
+  const event = (method: string, params: object) => f.emit('message', {
+    method, params: { threadId: 'chat-a', turnId, ...params },
+  });
+  event('turn/started', { turn: { id: turnId } });
+  event('item/completed', { item: { id: 'u-' + turnId, type: 'userMessage', content: [{ type: 'text', text: prompt }] } });
+  event('item/started', { item: command });
+  event('item/commandExecution/outputDelta', { itemId: command.id, delta: 'Checking parser' });
+  await page.locator('.activity-group > summary').click();
+  await page.locator('.step-output').getByText('Checking parser', { exact: true }).waitFor();
+  await composer.fill(draft);
+  acknowledgement.destroy();
+  f.disconnectEvents();
+  await page.getByText('Reconnecting to Elpis').waitFor();
+
+  // The tool and the turn finish while the stream is down. Only the recovery read can reveal them.
+  const result = 'Checking parser\n12 checks passed';
+  f.turns.push([turnId, prompt, reply, [{ ...command, status: 'completed', exitCode: 0, aggregatedOutput: result }]]);
+  const answer = page.locator('.message.agent').getByText(reply, { exact: true });
+  await answer.waitFor({ timeout: 12000 });
+  await page.locator('.turn-working').waitFor({ state: 'detached' });
+  assert.equal(await page.locator('section.turn').count(), chat.length + 1);
+  assert.equal(await page.locator('.message.user').getByText(prompt, { exact: true }).count(), 1);
+  assert.equal(await answer.count(), 1);
+  await page.locator('.worked-for > summary').click();
+  await page.locator('.activity-group > summary').click();
+  await page.locator('.step-output').waitFor();
+  assert.deepEqual(await page.locator('.step-output').allTextContents(), [result]);
+  assert.equal(await composer.inputValue(), draft);
+  assert.equal(f.posts.filter(post => /\/(turns|steer)$/.test(post.path)).length, 1, 'recovery never replays the send');
   assert.deepEqual(f.errors, []);
 });

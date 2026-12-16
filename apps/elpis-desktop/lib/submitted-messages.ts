@@ -1,4 +1,4 @@
-import type { Entry, Item } from "./api";
+import type { Entry, Item, PendingImages } from "./api";
 import type { Attachment } from "./attachments";
 import { isPortraitInstruction } from "../bridge/matilda-face.cts";
 
@@ -13,6 +13,7 @@ export type SubmittedMessage = {
   // Hide only the old branch while an inline edit is in flight. Its entries remain intact for refusal.
   replaces?: ReadonlySet<string>;
   failed?: boolean;
+  pendingImages?: PendingImages | undefined;
   recorded?: string | undefined;
 };
 export const entryKey = (entry: Entry) => JSON.stringify([entry.turnId, entry.item.id]);
@@ -20,7 +21,7 @@ export function submittedContent(text: string, files: Attachment[]): NonNullable
   return [
     ...(text.trim() ? [{ type: "text", text }] : []),
     ...files.map(file => {
-      if (file.type === "image") return { type: "image", url: file.dataUrl };
+      if (file.type === "image") return { type: "image", name: file.name, url: file.dataUrl };
       const contents = `File: ${file.name}\n${file.text}`;
       return {
         type: "text",
@@ -40,9 +41,22 @@ const textParts = (content: Item["content"]) =>
   JSON.stringify(
     content?.filter(part => part.type === "text" && !isPortraitInstruction(part)).map(part => part.text) ?? [],
   );
-const imageCount = (content: Item["content"]) =>
-  content?.filter(part => part.type === "image" || part.type === "localImage").length ?? 0;
+// The bridge forwards the already resized image unchanged. A saved localImage
+// has no comparable bytes, so it can only be matched by position and count.
+const imageSources = (content: Item["content"]) =>
+  (content ?? [])
+    .filter(part => part.type === "image" || part.type === "localImage")
+    .map(part => "url" in part && typeof part.url === "string" && part.url.startsWith("data:image/") ? part.url : undefined);
+function sameImages(recorded: Item["content"], submitted: Item["content"]) {
+  const actual = imageSources(recorded), expected = imageSources(submitted);
+  return actual.length === expected.length &&
+    actual.every((url, index) => !url || !expected[index] || url === expected[index]);
+}
 function matchingEntry(entries: Entry[], sent: SubmittedMessage, used: Set<string>) {
+  // A paste still being read has not reached the server. Its caption alone must
+  // never claim another message. A failed send, however, may already be recorded.
+  const preview = sent.pendingImages;
+  if (preview?.state === "preparing" || (preview?.state === "failed" && preview.files.length)) return;
   return entries.find(
     entry =>
       entry.item.type === "userMessage" &&
@@ -52,7 +66,7 @@ function matchingEntry(entries: Entry[], sent: SubmittedMessage, used: Set<strin
         ? entryKey(entry) === sent.recorded
         : !sent.previousKeys.includes(entryKey(entry)) &&
           textParts(entry.item.content) === textParts(sent.content) &&
-          imageCount(entry.item.content) === imageCount(sent.content)),
+          sameImages(entry.item.content, sent.content)),
   );
 }
 
@@ -72,7 +86,13 @@ export function rememberSubmittedMessages(
     used.add(recorded);
     if (sent.recorded === recorded) return sent;
     changed = true;
-    return { ...sent, recorded, turnId: found.turnId, previousKeys: sent.newTurn ? [] : sent.previousKeys.slice(-1) };
+    return {
+      ...sent,
+      recorded,
+      pendingImages: undefined,
+      turnId: found.turnId,
+      previousKeys: sent.newTurn ? [] : sent.previousKeys.slice(-1),
+    };
   });
   return changed ? next : submissions;
 }
@@ -98,7 +118,7 @@ export function withSubmittedMessages(entries: Entry[], submissions: SubmittedMe
             ? { ...entry, clientTurnKey: sent.key }
             : entry,
       );
-    } else if (found || (!sent.failed && !sent.recorded)) {
+    } else if (found || (!sent.recorded && (!sent.failed || sent.pendingImages?.state === "failed"))) {
       let pending: Entry;
       if (found) {
         const key = entryKey(found);
@@ -111,6 +131,7 @@ export function withSubmittedMessages(entries: Entry[], submissions: SubmittedMe
           clientKey: sent.key,
           ...(sent.newTurn ? { clientTurnKey: sent.key } : {}),
           clientPending: true,
+          ...(sent.pendingImages ? { pendingImages: sent.pendingImages } : {}),
           item: { id: sent.key, type: "userMessage", content: sent.content },
         };
       // A new turn opens with its message; a message sent into a running turn sits right below what was shown when it

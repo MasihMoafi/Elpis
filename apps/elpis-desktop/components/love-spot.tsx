@@ -34,7 +34,7 @@ import { ConfirmDelete } from "@/components/confirm-delete";
 
 import { MatildaWho } from "@/components/love-spot-matilda";
 
-import { subscriptionOf } from "@/lib/api";
+import { LOVE_SPOT_EFFORT } from "@/lib/love-spot-model.cts";
 import { errorText, plainMessage } from "@/lib/error-text.mts";
 
 import { LOVE_SPOT_AUDIO } from "@/lib/love-spot-audio";
@@ -83,6 +83,11 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
     pageName,
     choices,
     models,
+    model,
+    choiceId,
+    catalogState,
+    effort,
+    efforts,
     shared,
     settings,
     setAccountsOpen,
@@ -117,8 +122,7 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
     dark,
   } = useLoveBoardMatilda(useLoveBoardPages(props));
   const [modelError, setModelError] = useState("");
-  const model = shared.settings?.model ?? settings?.main.model ?? "";
-  const choiceId = subscriptionOf(model)?.prefix ?? shared.settings?.provider ?? settings?.main.provider ?? "";
+  const modelDisabled = !shared.settings || !settings || !choices.length;
   // Pages not kept go to the system trash after a week untouched (bridge/love-spot-store.cts, "Page lifecycle").
   const currentKept = !!pages.find(item => item.name === page?.name)?.kept;
   const tools = (
@@ -151,8 +155,9 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
         models,
         model,
         choiceId,
-        disabled: !shared.settings || !settings || !choices.length,
-        allowDefault: !!shared.settings?.model || !!shared.settings?.provider,
+        catalogState,
+        disabled: modelDisabled,
+        allowDefault: !!shared.settings?.model || !!shared.settings?.provider || model !== (settings?.main.model ?? ""),
         allowCustom: false,
         onConfigure: () => setAccountsOpen(true),
         onKeySaved: () => void reloadAccounts(),
@@ -163,6 +168,17 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
           setModelError("");
           void shared.update({ model: value.model || null, provider }).catch(cause => {
             setModelError(plainMessage(errorText(cause, "Could not save Matilda’s model.")));
+          });
+        },
+      }}
+      effort={{
+        efforts,
+        value: effort,
+        disabled: modelDisabled || !efforts.length,
+        onChange: value => {
+          setModelError("");
+          void shared.update({ effort: value || LOVE_SPOT_EFFORT }).catch(cause => {
+            setModelError(plainMessage(errorText(cause, "Could not save Matilda’s reasoning effort.")));
           });
         },
       }}

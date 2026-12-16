@@ -19,7 +19,7 @@ import {
 
 import { Dictation } from "@/components/dictation";
 
-import { ModelPicker } from "@/components/model-picker";
+import { EffortPicker, ModelPicker } from "@/components/model-picker";
 
 import { MatildaSwitch } from "@/components/matilda-switch";
 import { MatildaCharacterPicker } from "@/components/matilda-character-picker";
@@ -57,6 +57,7 @@ type PageControls = {
 type Props = {
   pageControls: PageControls;
   model: ComponentProps<typeof ModelPicker>;
+  effort: ComponentProps<typeof EffortPicker>;
   dictation: ComponentProps<typeof Dictation>;
   replies: ComponentProps<typeof MatildaSwitch>;
   accountsButton: boolean;
@@ -68,6 +69,7 @@ type Props = {
 export function LoveSpotControls({
   pageControls,
   model,
+  effort,
   dictation,
   replies,
   accountsButton,
@@ -260,6 +262,7 @@ export function LoveSpotControls({
       <div role="group" aria-label="Matilda's model">
         <ModelPicker {...model} placeholder="Model" />
       </div>
+      <EffortPicker {...effort} />
       <div role="group" aria-label="Voice note">
         <Dictation {...dictation} />
       </div>

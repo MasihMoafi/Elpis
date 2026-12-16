@@ -10,7 +10,9 @@ const size = (icon: Locator) => icon.evaluate(node => {
 
 for (const colorScheme of ['light', 'dark']) {
   test(`the logo aligns with navigation artwork and toolbar glyphs share a scale in ${colorScheme} mode`, async t => {
-    const f = await fixture({ colorScheme, width: 1280, height: 800 });
+    const f = await fixture({ colorScheme, width: 1280, height: 800, routes: {
+      '/api/threads/chat-a/permissions': (body: unknown) => body,
+    } });
     t.after(f.close);
     const page: Page = f.page;
     await f.open('chat-a');
@@ -25,6 +27,11 @@ for (const colorScheme of ['light', 'dark']) {
     assert.ok(Math.abs(left - first) <= 1, `Visible left edges are ${left} and ${first}`);
 
     const permissions = page.getByRole('button', { name: 'Change permissions', exact: true });
+    await permissions.click();
+    const full = page.getByRole('menuitem').filter({ hasText: 'Full access' });
+    const menuSize = await size(full.locator('svg').first());
+    await full.click();
+    await permissions.and(page.locator('[aria-description="Full access"]')).waitFor();
     const gauge = page.locator('.composer .context-ring-icon');
     const lock = permissions.locator('svg').first();
     const chevron = permissions.locator('svg').last();
@@ -39,10 +46,7 @@ for (const colorScheme of ['light', 'dark']) {
     const stroke = await weight(chevron.locator('path').first());
     const track = await weight(gauge.locator('circle').first());
     assert.ok(stroke > 0 && Math.abs(stroke - track) < 0.1, `Chevron and ring strokes are ${stroke} and ${track}`);
-    await permissions.click();
-    const full = page.getByRole('menuitem').filter({ hasText: 'Full access' });
-    assert.deepEqual(await size(full.locator('svg').first()), scale);
-    await page.keyboard.press('Escape');
+    assert.deepEqual(menuSize, scale);
     assert.deepEqual(f.errors, []);
   });
 }

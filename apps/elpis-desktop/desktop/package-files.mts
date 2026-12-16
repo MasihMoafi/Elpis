@@ -43,6 +43,7 @@ export const productionFiles = [
   "bridge/profile-env.mts",
   "bridge/projection-values.mts",
   "lib/love-spot-audio.mts",
+  "lib/love-spot-model.cts",
   "lib/audio-path.mts",
   "bridge/love-interview.mts",
   "bridge/agent-output.mts",

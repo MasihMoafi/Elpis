@@ -11,7 +11,7 @@ test('SETTINGS2 interface and code sizes have independent steps and reject obsol
 });
 
 test('the defaults are today’s look: 14px transcript, 740px columns, the sans stack, the mono stack', () => {
-  assert.deepEqual(readingStyle(defaults), { '--interface-size': '16px', '--code-size': '13px', '--transcript-size': '14px', '--transcript-width': '740px', '--compact-page-width': '', '--ui-font': SANS, '--chat-font': SANS, '--mono': MONO });
+  assert.deepEqual(readingStyle(defaults), { '--interface-size': '16px', '--code-size': '13px', '--transcript-size': '14px', '--transcript-width': '740px', '--settings-content-width': '860px', '--ui-font': SANS, '--chat-font': SANS, '--mono': MONO });
   assert.match(SANS, /^Inter, system-ui/);
   assert.match(MONO, /^"JetBrains Mono".*monospace$/);
 });
@@ -21,12 +21,19 @@ test('text size and standard width choices keep their original values', () => {
   assert.deepEqual(['s', 'm', 'l'].map(transcriptWidth => readingStyle({ ...defaults, transcriptWidth })['--transcript-width']), ['740px', '900px', '1100px']);
 });
 
-test('Compact narrows chat and pages together, and other widths restore the page default', () => {
-  const compact = readingStyle({ transcriptWidth: 'compact' });
-  assert.equal(compact['--transcript-width'], '600px');
-  assert.equal(compact['--compact-page-width'], '600px');
-  for (const transcriptWidth of ['s', 'm', 'l', 'unknown', null])
-    assert.equal(readingStyle({ transcriptWidth })['--compact-page-width'], '');
+test('custom chat and Settings widths are independent and reset to the saved preset and page default', () => {
+  const widths = (transcriptWidthPx: unknown, settingsWidthPx: unknown) => {
+    const style = readingStyle({ transcriptWidth: 'l', transcriptWidthPx, settingsWidthPx });
+    return [style['--transcript-width'], style['--settings-content-width']];
+  };
+  assert.deepEqual(widths(480, 1600), ['480px', '1600px']);
+  assert.deepEqual(widths(820, -1), ['820px', '100%']);
+  assert.deepEqual(widths(-1, 720), ['100%', '720px']);
+  assert.deepEqual(widths(0, 0), ['1100px', '860px']);
+  assert.deepEqual(widths(0, 540), ['1100px', '540px']);
+  assert.equal(readingStyle({ transcriptWidth: 'compact' })['--transcript-width'], '600px');
+  for (const invalid of [-2, 470, 481, 490.1, 1610, '600', null, NaN, Infinity])
+    assert.deepEqual(widths(invalid, invalid), ['1100px', '860px']);
 });
 
 test('a code font goes first, quoted, before the usual monospace fonts', () => {

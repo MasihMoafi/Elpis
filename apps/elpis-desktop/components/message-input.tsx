@@ -32,6 +32,11 @@ export function MessageInput({
     : [...favorites, ...customEmoji.values()].filter(item =>
       item.key.startsWith(match.query) || item.description.toLowerCase().startsWith(match.query)
     ).map(item => "src" in item ? { ...item, key: item.name } : item);
+  // An exact personal name selects its artwork first. Prefixes retain the usual favorite order.
+  if (match && !match.emoticon) {
+    const exact = options.findIndex(item => item.name === `:${match.query}:`);
+    if (exact > 0) options.unshift(...options.splice(exact, 1));
+  }
   const open = options.length > 0;
   const pick = (index: number) => {
     const option = options[index];

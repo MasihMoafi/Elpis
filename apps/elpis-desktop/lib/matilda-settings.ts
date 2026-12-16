@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { LOVE_SPOT_EFFORT } from "./love-spot-model.cts";
 import { api, signedIn, unreadable } from "@/lib/api";
 import { subscribeLoveSpotEvents } from "@/lib/love-spot-events";
 
@@ -8,9 +9,14 @@ export type MatildaSettings = {
   model: string | null;
   provider: string | null;
   modelChosen: boolean;
+  effort: string;
   revision: number;
 };
-type Change = { replies: boolean } | { model: string | null; provider: string | null; ifUnchosen?: true };
+type Change =
+  | { replies: boolean }
+  | { effort: string }
+  | { model: string | null; provider: string | null; effort?: string }
+  | { model: string; provider: string | null; ifUnchosen: true };
 const path = "/love-spot/matilda";
 
 export function useMatildaSettings() {
@@ -18,7 +24,8 @@ export function useMatildaSettings() {
   // A bootstrap, change event and save acknowledgement can arrive in any order.
   const confirm = useCallback((next: MatildaSettings) => {
     if (typeof next?.replies !== "boolean") throw unreadable("Matilda settings");
-    setSettings(current => current && current.revision > next.revision ? current : next);
+    const received = next.effort ? next : { ...next, effort: LOVE_SPOT_EFFORT };
+    setSettings(current => current && current.revision > received.revision ? current : received);
   }, []);
   useEffect(() => {
     let live = true,

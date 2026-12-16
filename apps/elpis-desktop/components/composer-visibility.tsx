@@ -8,52 +8,55 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
-import { readPreferences, savePreferences, usePreferences, type Preferences } from "@/lib/preferences";
+import {
+  composerLabel,
+  composerVisibility,
+  controls,
+  defaultComposerLabel,
+  setComposerLabel,
+  setComposerVisible,
+  type Control,
+} from "@/lib/composer-display";
+import { DEFAULT_PREFERENCES, readPreferences, savePreferences, usePreferences, type Preferences } from "@/lib/preferences";
 
-const controls = [
-  ["add", "Add files and more"],
-  ["plan", "Plan mode"],
-  ["permissions", "Permissions"],
-  ["context", "Context usage"],
-  ["model", "Model"],
-  ["effort", "Reasoning effort"],
-  ["fast", "Fast mode"],
-  ["voice", "Voice chat"],
-  ["dictation", "Dictation"],
-  ["stop", "Stop response"],
-  ["send", "Send"],
-  ["environment", "Environment"],
-  ["project", "Project name"],
-  ["branch", "Branch"],
-  ["smartPrune", "Smart Prune"],
-  ["subagents", "Subagents"],
-  ["rag", "RAG"],
-] as const;
-type Control = (typeof controls)[number][0];
+export { composerVisibility };
 
-export function composerVisibility({ hiddenComposerControls, showContextUsage }: Preferences) {
-  const hidden = new Set(hiddenComposerControls.split(","));
-  return (key: Control) => key === "context" ? showContextUsage : !hidden.has(key);
-}
+const rowControls = {
+  "composer-controls": ["add", "plan", "permissions", "context", "model", "effort", "fast", "voice", "dictation", "stop", "send"],
+  "composer-tray": ["environment", "project"],
+  "composer-meta": ["project", "branch", "smartPrune", "subagents", "rag"],
+} satisfies Record<string, Control[]>;
 
-/** Visibility only. Commands, shortcuts and the features' actual on/off states are independent. */
-function setVisible(key: Control, visible: boolean) {
-  if (key === "context") return savePreferences({ showContextUsage: visible });
-  const hidden = new Set(readPreferences().hiddenComposerControls.split(",").filter(Boolean));
-  if (visible) hidden.delete(key);
-  else hidden.add(key);
-  savePreferences({ hiddenComposerControls: [...hidden].join(",") });
-}
-
-export function ComposerRow({ className, children }: { className: string; children: ReactNode }) {
-  const visible = composerVisibility(usePreferences());
-  const [error, setError] = useState(false);
+export function ComposerRow({ className, children }: { className: keyof typeof rowControls; children: ReactNode }) {
+  const preferences = usePreferences();
+  const visible = composerVisibility(preferences);
+  const keysFor = (show: boolean) =>
+    rowControls[className].filter(key => composerLabel(preferences, key) === show).join(" ") || undefined;
+  const [error, setError] = useState<"visibility" | "labels" | null>(null);
   const main = className === "composer-controls";
+  const failure = <p role="alert" className="px-2 text-xs text-destructive">Could not save chat controls. Try again.</p>;
+
+  function save(patch: Partial<Preferences>, menu: "visibility" | "labels" = "visibility") {
+    try {
+      savePreferences(patch);
+      setError(null);
+      return true;
+    } catch {
+      setError(menu);
+      return false;
+    }
+  }
+
   return (
-    <ContextMenu onOpenChange={() => setError(false)}>
+    <ContextMenu onOpenChange={() => setError(null)}>
       <ContextMenuTrigger
         className={className}
+        data-labeled-controls={keysFor(true)}
+        data-icon-controls={keysFor(false)}
         {...(main ? {
           tabIndex: 0,
           role: "group",
@@ -65,7 +68,7 @@ export function ComposerRow({ className, children }: { className: string; childr
       >
         {children}
       </ContextMenuTrigger>
-      <ContextMenuContent aria-label="Chat controls" className="max-h-(--available-height) w-56 overflow-y-auto">
+      <ContextMenuContent aria-label="Chat controls" className="w-56">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Show in chat</DropdownMenuLabel>
           {controls.map(([key, label]) => (
@@ -74,12 +77,7 @@ export function ComposerRow({ className, children }: { className: string; childr
               checked={visible(key)}
               closeOnClick={false}
               onCheckedChange={checked => {
-                try {
-                  setVisible(key, checked);
-                  setError(false);
-                } catch {
-                  setError(true);
-                }
+                save(setComposerVisible(readPreferences(), key, checked));
               }}
             >
               {label}
@@ -87,19 +85,40 @@ export function ComposerRow({ className, children }: { className: string; childr
           ))}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
+        <DropdownMenuSub onOpenChange={() => setError(null)}>
+          <DropdownMenuSubTrigger>Show labels</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-56">
+            {controls.map(([key, label]) => (
+              <DropdownMenuCheckboxItem
+                key={key}
+                checked={composerLabel(preferences, key) ?? defaultComposerLabel(key)}
+                closeOnClick={false}
+                onCheckedChange={checked => {
+                  save(setComposerLabel(readPreferences(), key, checked), "labels");
+                }}
+              >
+                {label}
+              </DropdownMenuCheckboxItem>
+            ))}
+            {error === "labels" && failure}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
         <DropdownMenuItem
           onClick={event => {
-            try {
-              savePreferences({ hiddenComposerControls: "", showContextUsage: true });
-            } catch {
-              event.preventDefault();
-              setError(true);
-            }
+            if (!save({ hiddenComposerControls: "", showContextUsage: true })) event.preventDefault();
           }}
         >
           Show all controls
         </DropdownMenuItem>
-        {error && <p role="alert" className="px-2 text-xs text-destructive">Could not save chat controls. Try again.</p>}
+        <DropdownMenuItem
+          onClick={event => {
+            const { hiddenComposerControls, showContextUsage, composerControlLabels } = DEFAULT_PREFERENCES;
+            if (!save({ hiddenComposerControls, showContextUsage, composerControlLabels })) event.preventDefault();
+          }}
+        >
+          Reset controls
+        </DropdownMenuItem>
+        {error === "visibility" && failure}
       </ContextMenuContent>
     </ContextMenu>
   );

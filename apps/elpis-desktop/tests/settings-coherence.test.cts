@@ -61,3 +61,39 @@ test('Settings keeps labels, descriptions and actual controls aligned across sec
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
 });
+
+test('Settings searches whole groups and respects a manually reopened section with an unsaved draft', async () => {
+  const app = await settingsFixture('dark', { staticDir: process.env.ELPIS_RENDERER_OUT });
+  const { page } = app;
+  try {
+    const search = page.getByLabel('Search settings', { exact: true });
+    await search.fill('composer');
+    const general = page.getByRole('tabpanel', { name: 'General', exact: true });
+    await general.getByRole('combobox', { name: 'Send shortcut' }).waitFor();
+    await general.getByRole('radiogroup', { name: 'Follow-up behavior' }).waitFor();
+    await general.getByRole('switch', { name: 'Show context window usage' }).waitFor();
+    await general.getByRole('switch', { name: 'Confirm before deleting chats' }).waitFor({ state: 'hidden' });
+
+    await search.fill('coding markers');
+    const git = page.getByRole('tabpanel', { name: 'Git & worktrees', exact: true });
+    const summary = git.locator('summary').filter({ hasText: 'Project detection' });
+    const markers = git.getByLabel('Project root markers', { exact: true });
+    await markers.fill('.git, .workspace-root');
+    await summary.press('Enter');
+    await markers.waitFor({ state: 'hidden' });
+    await summary.press('Enter');
+    await search.fill('');
+    await markers.waitFor();
+    assert.equal(await markers.inputValue(), '.git, .workspace-root');
+
+    await summary.press('Enter');
+    await markers.waitFor({ state: 'hidden' });
+    await search.fill('project root markers');
+    await markers.waitFor();
+    await search.fill('');
+    await markers.waitFor({ state: 'hidden' });
+    assert.equal(await markers.inputValue(), '.git, .workspace-root');
+    assert.deepEqual(app.posts.filter((post: { path: string }) => post.path === '/api/settings'), []);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});

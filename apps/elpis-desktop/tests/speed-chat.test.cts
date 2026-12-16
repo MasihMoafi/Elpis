@@ -14,13 +14,19 @@ type PresentedKey = { createdMs: number; dispatchWaitMs: number; handlingMs: num
 type InputTiming = { key: KeyTiming | null; inputCreatedMs: number; inputMs: number; bubbledMs: number | null; firstFrameMs: number; secondFrameMs: number };
 declare global { interface Window { __speedCommits: Record<string, number>[]; __speedLong: LongTask[]; __speedInput: InputTiming[]; __speedPresented: PresentedKey[]; __speedFrames: number[]; __speedFrameAt: number; __speedScroll: boolean; __REACT_DEVTOOLS_GLOBAL_HOOK__: { supportsFiber: boolean; renderers: Map<number, unknown>; inject(renderer: unknown): number; onCommitFiberRoot(id: number, root: { current: Fiber }): void; onCommitFiberUnmount(): void } } }
 type ProcessSample = { id: number; cpuTime: number };
-type CDP = { send(method: 'Performance.getMetrics'): Promise<{ metrics: { name: string; value: number }[] }>; send(method: 'SystemInfo.getProcessInfo'): Promise<{ processInfo: (ProcessSample & { type: string })[] }>; send(method: 'Profiler.stop'): Promise<{ profile: unknown }>; send(method: string, params?: object): Promise<void> };
+type SamplingWindow = { startTime: number; timeDeltas?: number[] };
+type CDP = {
+  send(method: 'Performance.getMetrics'): Promise<{ metrics: { name: string; value: number }[] }>;
+  send(method: 'SystemInfo.getProcessInfo'): Promise<{ processInfo: (ProcessSample & { type: string })[] }>;
+  send(method: 'Profiler.stop'): Promise<{ profile: SamplingWindow }>;
+  send(method: string, params?: object): Promise<void>;
+};
 type SpeedPage = Omit<Page, 'context'> & { context(): { newCDPSession(page: SpeedPage): Promise<CDP>; browser(): { newBrowserCDPSession(): Promise<CDP>; version(): string } } };
 type SpeedFixture = { page: SpeedPage; composer: Locator; open(id: string): Promise<void>; emit(type: string, data: unknown): void; errors: string[]; close(): Promise<void> };
 const { fixture, THREADS }: { fixture(options: object): Promise<SpeedFixture>; THREADS: object[] } = require('./parity-fixture.cts');
 type HistoryItem = { id: string; type: string; content?: { type: string; text: string }[]; [key: string]: unknown };
 type Phase = { ms: number; taskOccupancyMs: number; scriptMs: number; layoutMs: number; longTasks: LongTask[]; commits: Record<string, number>[] };
-type Sample = { timings: InputTiming[]; samples: number[]; p95: number; max: number; deltas?: number };
+type Sample = { timings: InputTiming[]; samples: number[]; p95: number; max: number; deltas?: number; evidence?: ReturnType<typeof inputEvidence> };
 type Cpu = { atMs: number; uncertaintyMs: number; processes: ProcessSample[] };
 type Report = { presentedKeys?: PresentedKey[]; navigationStartUs?: number; label: string; large: boolean; at: string; items: number; bytes: number; browser: string; phases: Record<string, Phase>; typing?: Sample; streaming?: Sample; scroll?: { samples: number[]; top: number; p95?: number; dropped?: number }; idleStateBefore?: unknown; idleStateAfter?: unknown; idleCpu?: { before: Cpu; after: Cpu; measurement: string; ms?: number; elapsedMs?: number }; idleCpuPercent?: number; idleTaskOccupancyPercent?: number; domNodes?: number | undefined };
 
@@ -45,6 +51,34 @@ const history = Array.from({ length: COUNT }, (_, i) => {
   ];
 }).flat();
 const p95 = (values: number[]) => [...values].sort((a, b) => a - b)[Math.max(0, Math.ceil(values.length * .95) - 1)] ?? 0;
+
+// Join the clocks after measurement. A sampling gap is evidence of overlap only.
+function inputEvidence(sample: Sample, tasks: LongTask[], presented: PresentedKey[], profiles: SamplingWindow[], originUs?: number) {
+  const describe = (index: number) => {
+    const timing = sample.timings[index];
+    if (!timing?.key || timing.bubbledMs === null) return null;
+    const { key, inputMs, bubbledMs, firstFrameMs, secondFrameMs } = timing;
+    const overlaps = (start: number, end: number) => start < secondFrameMs && end > key.createdMs;
+    let largestGap: { startMs: number; durationMs: number } | null = null;
+    if (originUs !== undefined) for (const { startTime, timeDeltas = [] } of profiles) {
+      let at = (startTime - originUs) / 1000;
+      for (const [i, delta] of timeDeltas.entries()) {
+        const ms = delta / 1000;
+        // The first delta is profiler startup, not the interval between samples.
+        if (i > 0 && ms > (largestGap?.durationMs ?? 0) && overlaps(at, at + ms)) largestGap = { startMs: at, durationMs: ms };
+        at += ms;
+      }
+    }
+    return {
+      index, inputToSecondFrameMs: secondFrameMs - inputMs, dispatchWaitMs: key.capturedMs - key.createdMs,
+      keyToInputMs: inputMs - key.capturedMs, inputHandlingMs: bubbledMs - inputMs,
+      waitForFirstFrameMs: firstFrameMs - bubbledMs, betweenFramesMs: secondFrameMs - firstFrameMs,
+      presented: presented.find(entry => entry.createdMs === key.createdMs) ?? null,
+      longTasks: tasks.filter(task => overlaps(task.start, task.start + task.ms)), largestProfilerGap: largestGap,
+    };
+  };
+  return { first: describe(0), worst: describe(sample.samples.indexOf(sample.max)) };
+}
 
 test('3,000-item chat stays responsive when opening, typing, scrolling, streaming and idle', { timeout: 240_000 }, async t => {
   const label = process.env.ELPIS_SPEED_LABEL || 'current';
@@ -155,6 +189,7 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
   }));
   const paint = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const report: Report = { label, large, at: new Date().toISOString(), items: history.length, bytes: Buffer.byteLength(JSON.stringify(history)), browser: page.context().browser().version(), phases: {} };
+  const profiles: SamplingWindow[] = [];
   const phase = async (name: string, action: () => Promise<void>) => {
     const before = await metrics();
     // Add page-relative milliseconds × 1000 to this origin to compare inputs and long tasks
@@ -165,10 +200,17 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
     const profiling = name !== 'idle';
     if (profiling) await cdp.send('Profiler.start');
     let snapshot = Promise.resolve();
+    const saveProfile = async (suffix: string) => {
+      const { profile } = await cdp.send('Profiler.stop');
+      if (name === 'typing' || name === 'streaming') {
+        const { startTime, timeDeltas = [] } = profile;
+        profiles.push({ startTime, timeDeltas });
+      }
+      await fs.writeFile(path.join(destination, `${label}-${name}${suffix}.cpuprofile`), JSON.stringify(profile));
+    };
     const timer = profiling && setTimeout(() => {
       snapshot = (async () => {
-        const { profile } = await cdp.send('Profiler.stop');
-        await fs.writeFile(path.join(destination, `${label}-${name}-partial.cpuprofile`), JSON.stringify(profile));
+        await saveProfile('-partial');
         await cdp.send('Profiler.start');
       })().catch(() => {});
     }, 8000);
@@ -176,10 +218,7 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
     finally { if (timer) clearTimeout(timer); await snapshot; }
     const end = await page.evaluate(start => ({ at: performance.now(), longTasks: window.__speedLong.filter(e => e.start >= start.at), commits: window.__speedCommits.slice(start.commits) }), start);
     const after = await metrics();
-    if (profiling) {
-      const { profile } = await cdp.send('Profiler.stop');
-      await fs.writeFile(path.join(destination, `${label}-${name}.cpuprofile`), JSON.stringify(profile));
-    }
+    if (profiling) await saveProfile('');
     assert.ok(after.TaskDuration !== undefined && before.TaskDuration !== undefined && after.ScriptDuration !== undefined && before.ScriptDuration !== undefined && after.LayoutDuration !== undefined && before.LayoutDuration !== undefined);
     report.phases[name] = { ms: end.at - start.at, taskOccupancyMs: (after.TaskDuration - before.TaskDuration) * 1000,
       scriptMs: (after.ScriptDuration - before.ScriptDuration) * 1000, layoutMs: (after.LayoutDuration - before.LayoutDuration) * 1000,
@@ -294,8 +333,13 @@ test('3,000-item chat stays responsive when opening, typing, scrolling, streamin
     await t.test('idle budget', () => { const cpu = report.idleCpuPercent; assert.ok(cpu !== undefined); assert.ok(cpu < 3, `idle renderer CPU ${cpu.toFixed(2)}% >= 3%`); });
   } finally {
     report.presentedKeys = await page.evaluate(() => window.__speedPresented).catch(() => []);
+    for (const name of ['typing', 'streaming'] as const) {
+      const sample = report[name];
+      if (sample) sample.evidence = inputEvidence(sample, report.phases[name]?.longTasks ?? [], report.presentedKeys, profiles, report.navigationStartUs);
+    }
     await fs.writeFile(path.join(destination, `${label}.json`), JSON.stringify(report, null, 2));
     console.log('SPEED', JSON.stringify({ label, open: report.phases.open?.ms, typing: report.typing?.p95, scroll: report.scroll?.p95, streaming: report.streaming?.p95,
+      typingMax: report.typing?.max, streamingMax: report.streaming?.max,
       idle: report.idleCpuPercent, idleCpuMs: report.idleCpu?.ms, idleWindowMs: report.idleCpu?.elapsedMs, idleTaskOccupancyPercent: report.idleTaskOccupancyPercent, nodes: report.domNodes }));
     await f.close();
   }

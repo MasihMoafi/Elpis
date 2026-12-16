@@ -20,6 +20,7 @@ const SHRINK_ABOVE = 3.5 * MiB,
   MAX_SIDE = 2048,
   JPEG_QUALITY = 0.85;
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+export const isImageType = (type: string): boolean => imageTypes.has(type);
 const audioTypes = new Set([
   "audio/wav",
   "audio/x-wav",
@@ -75,7 +76,7 @@ export function validateAttachments(value: unknown): Attachment[] {
       /[\u0000-\u001f]/.test(part.name)
     )
       throw Error("The attachment needs a valid file name.");
-    if (part.type === "image" && imageTypes.has(part.mimeType) && typeof part.dataUrl === "string")
+    if (part.type === "image" && isImageType(part.mimeType) && typeof part.dataUrl === "string")
       images += decodedSize(part.dataUrl, part.mimeType);
     else if (
       part.type === "text" &&
@@ -223,7 +224,7 @@ export async function attachmentFromFile(
     pdf: "application/pdf",
   };
   const mimeType = file.type || inferred[file.name.split(".").at(-1)?.toLowerCase() ?? ""] || "";
-  if (imageTypes.has(mimeType)) {
+  if (isImageType(mimeType)) {
     const picture = await shrunk(file, mimeType);
     if (picture.blob.size > IMAGE_LIMIT)
       throw Error(

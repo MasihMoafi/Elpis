@@ -5,7 +5,22 @@ const { fixture } = require('./parity-fixture.cts');
 const { openSettings, leaveSettings, chooseOption, captureReview } = require('./controls.cts');
 
 const PREFERENCES = 'elpis-preferences-v1';
-type Locator = { first(): Locator; evaluate<T>(fn: (element: Element, name: keyof CSSStyleDeclaration) => T, name: keyof CSSStyleDeclaration): Promise<T>; locator(selector: string): Locator; innerText(): Promise<string>; allInnerTexts(): Promise<string[]>; getByRole(role: string, options?: { name: string; exact?: boolean }): Locator; getByText(text: string, options?: { exact?: boolean }): Locator; click(): Promise<void>; waitFor(): Promise<void>; inputValue(): Promise<string>; fill(value: string): Promise<void>; press(key: string): Promise<void>; count(): Promise<number> };
+type Locator = {
+  first(): Locator;
+  evaluate<T>(fn: (element: Element) => T): Promise<T>;
+  evaluate<T>(fn: (element: Element, name: keyof CSSStyleDeclaration) => T, name: keyof CSSStyleDeclaration): Promise<T>;
+  locator(selector: string): Locator;
+  innerText(): Promise<string>;
+  allInnerTexts(): Promise<string[]>;
+  getByRole(role: string, options?: { name: string; exact?: boolean }): Locator;
+  getByText(text: string, options?: { exact?: boolean }): Locator;
+  click(): Promise<void>;
+  waitFor(): Promise<void>;
+  inputValue(): Promise<string>;
+  fill(value: string): Promise<void>;
+  press(key: string): Promise<void>;
+  count(): Promise<number>;
+};
 type Page = { locator(selector: string): Locator; getByRole(role: string, options: { name: string; exact?: boolean }): Locator; evaluate<T>(fn: (key: string) => T, key: string): Promise<T> };
 const style = (locator: Locator, property: keyof CSSStyleDeclaration) => locator.first().evaluate((element, name) => getComputedStyle(element)[name], property);
 const reply = (page: Page) => page.locator('.message.agent .markdown p').first();
@@ -34,7 +49,12 @@ test('Appearance offers the reading options; Large and Wide change the transcrip
     assert.deepEqual(await size.getByRole('radio').allInnerTexts(), ['Small', 'Medium', 'Large']);
     assert.deepEqual(await width.getByRole('radio').allInnerTexts(), ['Compact', 'Narrow', 'Medium', 'Wide']);
     assert.deepEqual([await checked(size), await checked(width)], ['Medium', 'Narrow']);
-    for (const text of ['Size of the conversation transcript text.', 'Chat width is capped at 740px for messages and the composer. Compact also narrows pages.', 'Set a custom monospace font for code and terminal.']) await settings.getByText(text, { exact: true }).waitFor();
+    for (const text of [
+      'Size of the conversation transcript text.',
+      'Messages and the composer use up to 740px.',
+      'Settings pages use up to 860px.',
+      'Set a custom monospace font for code and terminal.',
+    ]) await settings.getByText(text, { exact: true }).waitFor();
     assert.equal(await settings.getByRole('textbox', { name: 'Code font' }).inputValue(), '');
     await size.getByRole('radio', { name: 'Large' }).click();
     await width.getByRole('radio', { name: 'Wide' }).click();
@@ -60,6 +80,51 @@ test('Appearance offers the reading options; Large and Wide change the transcrip
     await leaveSettings(page);
     for (const text of [reply(page), prompt(page), f.composer]) assert.equal(await style(text, 'fontSize'), '13px');
     assert.equal(await style(page.locator('.chat-content'), 'maxWidth'), '900px');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Settings and transcript widths persist and reset independently', async () => {
+  const f = await fixture({ width: 2200, height: 980 }), { page } = f;
+  try {
+    await f.open('chat-a');
+    const measure = (locator: Locator) => locator.evaluate(node => node.getBoundingClientRect().width);
+    const columns = () => Promise.all([measure(page.locator('.chat-content')), measure(page.locator('.composer'))]);
+    assert.deepEqual(await columns(), [740, 740]);
+    const panel = await appearance(page);
+    const checkPanel = (width: number) => eventually(async () => assert.equal(await measure(panel), width));
+    const settings = panel.getByRole('slider', { name: 'Settings width', exact: true });
+    const chat = panel.getByRole('spinbutton', { name: 'Chat width in pixels', exact: true });
+    await checkPanel(860);
+    await chat.fill('970');
+    await chat.press('Enter');
+    await checkPanel(860);
+    await settings.press('ArrowRight');
+    await checkPanel(870);
+    await leaveSettings(page);
+    assert.deepEqual(await columns(), [970, 970]);
+    await page.reload();
+    await f.open('chat-a');
+    assert.deepEqual(await columns(), [970, 970]);
+    await appearance(page);
+    await checkPanel(870);
+    assert.equal(await chat.inputValue(), '970');
+    await panel.getByRole('button', { name: 'Reset chat width' }).click();
+    await checkPanel(870);
+    await leaveSettings(page);
+    assert.deepEqual(await columns(), [740, 740]);
+    await appearance(page);
+    await panel.getByRole('button', { name: 'Use full chat width' }).click();
+    const pixels = panel.getByRole('spinbutton', { name: 'Settings width in pixels', exact: true });
+    await pixels.fill('480');
+    await panel.getByRole('button', { name: 'Use full settings width' }).click();
+    await eventually(async () => assert.ok(await measure(panel) > 1600));
+    await pixels.fill('600');
+    await panel.getByRole('button', { name: 'Reset settings width' }).click();
+    await checkPanel(860);
+    await leaveSettings(page);
+    const [messages, composer] = await columns();
+    assert.ok(messages > 1600 && composer > 1600);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
@@ -156,6 +221,41 @@ test('Code font: a saved name leads code, diffs and the terminal, open or new; a
     assert.equal(await settings.getByRole('textbox', { name: 'Code font' }).inputValue(), '');
     await leaveSettings(page);
     assert.match(await style(page.locator('.chat-content code').first(), 'fontFamily'), /^"JetBrains Mono"/);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a missing chat font falls back to Inter and remains selectable after switching away and reloading', async () => {
+  const name = 'Unavailable Fixture Family';
+  const f = await fixture({
+    width: 1024, height: 768,
+    storage: { [PREFERENCES]: JSON.stringify({ chatFont: 'custom', chatFontName: name }) },
+  });
+  const { page } = f;
+  try {
+    await f.open('chat-a');
+    const fallback = await style(page.locator('aside.sidebar .thread-title'), 'fontFamily');
+    const family = await style(reply(page), 'fontFamily');
+    assert.equal(family, `"${name}", ${fallback}`);
+    const chat = page.getByRole('combobox', { name: 'Chat font', exact: true });
+    await appearance(page);
+    assert.equal(await chat.innerText(), name);
+    await chooseOption(chat, 'custom');
+    const editor = page.getByRole('textbox', { name: 'Chat font name' });
+    assert.equal(await editor.inputValue(), name);
+    await editor.fill('Discard this draft');
+    await editor.press('Escape');
+    await eventually(async () => assert.equal(await chat.evaluate((node: Element) => node === document.activeElement), true));
+    await chooseOption(chat, 'system');
+    await eventually(async () => assert.equal((await saved(page)).chatFont, 'system'));
+    await page.reload();
+    await f.open('chat-a');
+    assert.match(await style(reply(page), 'fontFamily'), /^system-ui/);
+    await appearance(page);
+    await chooseOption(chat, { label: name });
+    await leaveSettings(page);
+    await eventually(async () => assert.equal(await style(reply(page), 'fontFamily'), family));
+    assert.equal(await style(page.locator('aside.sidebar .thread-title'), 'fontFamily'), fallback);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

@@ -54,23 +54,9 @@ const TABS = [
     Icon: SettingsIcon,
     words: [
       "name profile default folder love spot theme sleep confirm delete chats close window speed send shortcut follow-up queue steer context system tray quick entry global hotkey",
-      "sidebar sections",
+      "sidebar sections composer confirmations chat preferences context window usage",
       ...SIDEBAR_SECTIONS.map(([, title]) => title),
     ].join(" "),
-  },
-  {
-    id: "notifications",
-    label: "Notifications",
-    group: "personal",
-    Icon: BellIcon,
-    words: "alerts sound turn approval question",
-  },
-  {
-    id: "import",
-    label: "Import chats",
-    group: "personal",
-    Icon: ChatIcon,
-    words: "import claude code codex bring chats history sessions",
   },
   {
     id: "appearance",
@@ -78,28 +64,14 @@ const TABS = [
     group: "personal",
     Icon: ThemeIcon,
     words:
-      "theme dark light system corners style smooth edges rounded sharp cut palette accent colour color colorful sidebar chats fonts interface transcript size width code",
+      "theme dark light system corners style smooth edges rounded sharp cut palette accent colour color colorful sidebar chats fonts interface transcript text size width code settings pages reading compact wide composer messages",
   },
   {
-    id: "voice",
-    label: "Voice",
+    id: "notifications",
+    label: "Notifications",
     group: "personal",
-    Icon: MicIcon,
-    words: "dictation transcription microphone whisper",
-  },
-  {
-    id: "configuration",
-    label: "Configuration",
-    group: "personal",
-    Icon: FileEditIcon,
-    words: "default model provider new chats approval sandbox web search output reasoning background model smart prune pruning config file",
-  },
-  {
-    id: "personalization",
-    label: "Personalization",
-    group: "personal",
-    Icon: PersonIcon,
-    words: "instructions memories memory",
+    Icon: BellIcon,
+    words: "alerts sound turn completion approvals questions zen mode desktop permission blocked chime when to notify send test",
   },
   {
     id: "shortcuts",
@@ -109,18 +81,18 @@ const TABS = [
     words: "keys hotkeys",
   },
   {
-    id: "usage",
-    label: "Usage & limits",
+    id: "voice",
+    label: "Voice",
     group: "personal",
-    Icon: ContextIcon,
-    words: "limits plan quota",
+    Icon: MicIcon,
+    words: "dictate dictation transcription microphone whispertype fallback voice chat openrouter advanced custom model",
   },
   {
-    id: "providers",
-    label: "Models & accounts",
+    id: "personalization",
+    label: "Personalization",
     group: "personal",
-    Icon: ModelsIcon,
-    words: "providers api key sign in chatgpt anthropic openrouter gemini",
+    Icon: PersonIcon,
+    words: "custom instructions memories memory current chat context ledger",
   },
   {
     id: "about",
@@ -134,7 +106,28 @@ const TABS = [
     label: "MCP servers",
     group: "integrations",
     Icon: ToolIcon,
-    words: "tools servers rag",
+    words: "tools servers rag connectors hosted local import credentials",
+  },
+  {
+    id: "providers",
+    label: "Models & accounts",
+    group: "integrations",
+    Icon: ModelsIcon,
+    words: "providers api key sign in chatgpt anthropic openrouter gemini current chat model advanced connections add api provider",
+  },
+  {
+    id: "usage",
+    label: "Usage & limits",
+    group: "integrations",
+    Icon: ContextIcon,
+    words: "limits plan quota",
+  },
+  {
+    id: "import",
+    label: "Import chats",
+    group: "integrations",
+    Icon: ChatIcon,
+    words: "import claude code codex bring chats history sessions",
   },
   { id: "hooks", label: "Hooks", group: "coding", Icon: WorkflowsIcon, words: "hook trust" },
   {
@@ -143,6 +136,13 @@ const TABS = [
     group: "coding",
     Icon: BranchIcon,
     words: "project detection root markers worktree folder repository",
+  },
+  {
+    id: "configuration",
+    label: "Configuration",
+    group: "coding",
+    Icon: FileEditIcon,
+    words: "default model provider new chats approval sandbox web search output reasoning background model smart prune pruning config file advanced custom configuration network proxy connection permissions conversation defaults",
   },
   {
     id: "archived",
@@ -218,9 +218,10 @@ export function SettingsView({
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   const settingsPage = useRef<HTMLDivElement>(null);
   useSettingsRowFilter(settingsPage, terms);
+  const groupLabel = (id: ConfigSectionId | undefined) => groups.find(group => group.id === id)?.label;
   const shown = pages.filter(item =>
     terms.every(term =>
-      `${item.label} ${item.words} ${groups.find(group => group.id === item.group)?.label}`
+      `${item.label} ${item.words} ${groupLabel(item.group)}`
         .toLowerCase()
         .includes(term),
     ),
@@ -235,9 +236,7 @@ export function SettingsView({
     const sync = () => {
       const sideways = getComputedStyle(tabs).display === "flex";
       setHorizontal(sideways);
-      if (sideways) {
-        tabs.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-      }
+      tabs.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
     };
     const observer = new ResizeObserver(sync);
     observer.observe(tabs);
@@ -251,13 +250,18 @@ export function SettingsView({
   const [visited, setVisited] = useState<Tab[]>(() => [settingsTab(initialTab)]);
   const selectTab = (destination: SettingsDestination) => {
     const next = settingsTab(destination);
+    // Links between pages can lead outside the current search (Voice and MCP servers).
+    if (!shown.some(item => item.id === next)) setQuery("");
     setVisited(previous => (previous.includes(next) ? previous : [...previous, next]));
     setTab(next);
     if (settingsLoaded() && CONFIG_PAGES.includes(next)) reloadSettings().catch(() => {});
   };
   const matches = shown.map(item => item.id).join(" ");
   useEffect(() => {
-    if (query.trim() && !shown.some(item => item.id === tab) && shown[0]) selectTab(shown[0].id);
+    if (!terms.length || !shown[0] || shown.some(item => item.id === tab)) return;
+    // Prefer a page named by the search over an incidental match in another page’s controls.
+    const named = shown.find(item => terms.every(term => item.label.toLowerCase().includes(term)));
+    selectTab((named ?? shown[0]).id);
   }, [query, tab, matches]);
   useEffect(() => {
     setQuery("");
@@ -378,6 +382,18 @@ export function SettingsView({
           value={query}
           maxLength={80}
           onChange={event => setQuery(event.target.value)}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (event.key === "Escape" && query) {
+              event.preventDefault();
+              setQuery("");
+            } else if (event.key === "ArrowDown" || event.key === "Enter") {
+              const selected = list.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+              if (!selected) return;
+              event.preventDefault();
+              selected.focus();
+            }
+          }}
         />
         <div
           ref={list}
@@ -398,6 +414,7 @@ export function SettingsView({
                     role="tab"
                     type="button"
                     id={`settings-tab-${item.id}`}
+                    tabIndex={tab === item.id ? 0 : -1}
                     aria-selected={tab === item.id}
                     aria-controls={`settings-panel-${item.id}`}
                     className={tab === item.id ? "active" : ""}
@@ -410,7 +427,7 @@ export function SettingsView({
               </div>
             );
           })}
-          {!visibleGroups.length && <p className="settings-nav-empty">No setting matches.</p>}
+          {!visibleGroups.length && <p role="status" className="settings-nav-empty">No setting matches.</p>}
         </div>
       </nav>
       <div className="settings-page" ref={settingsPage}>
@@ -420,7 +437,8 @@ export function SettingsView({
             role="tabpanel"
             id={`settings-panel-${section}`}
             aria-labelledby={`settings-tab-${section}`}
-            hidden={tab !== section}
+            data-search-group={groupLabel(pages.find(item => item.id === section)?.group)}
+            hidden={tab !== section || !shown.some(item => item.id === section)}
           >
             <ViewBoundary resetKey={navigationKey}>
               {page(section)}

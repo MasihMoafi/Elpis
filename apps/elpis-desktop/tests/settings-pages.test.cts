@@ -2,6 +2,97 @@ const { openSettings, leaveSettings } = require('./controls.cts');
 // Every Settings page against a local adapter: page order, what each control writes, and narrow layouts. No runtime or model calls.
 const test = require('node:test'), assert = require('node:assert/strict');
 
+test('General keeps composer choices separate from confirmations and folded sidebar controls', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  const { chooseOption, controlValue } = require('./controls.cts');
+  const f = await fixture();
+  try {
+    const { page } = f;
+    await openSettings(page, 'General');
+    const composer = page.getByRole('region', { name: 'Composer', exact: true });
+    const shortcut = composer.getByRole('combobox', { name: 'Send shortcut' });
+    await chooseOption(shortcut, 'modEnter');
+    const confirm = page.getByRole('region', { name: 'Confirmations' }).getByRole('switch', { name: 'Confirm before deleting chats' });
+    const wasChecked = await confirm.isChecked();
+    await confirm.click();
+    await page.setViewportSize({ width: 620, height: 650 });
+    const sidebar = page.getByRole('group', { name: 'Sidebar sections', exact: true });
+    const projects = sidebar.getByRole('switch', { name: 'Show Projects in the sidebar' });
+    assert.equal(await projects.isVisible(), false);
+    await sidebar.locator('summary').press('Enter');
+    await projects.click({ trial: true });
+    await sidebar.locator('summary').press('Space');
+    await projects.waitFor({ state: 'hidden' });
+    assert.equal(await confirm.isChecked(), !wasChecked);
+    assert.equal(await controlValue(shortcut), 'modEnter');
+    await shortcut.click({ trial: true });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Configuration search reveals the advanced network choice and restores the folded view when cleared', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  const { settingsBody } = require('./settings-fixture.cts');
+  const f = await fixture({ routes: {
+    '/api/settings': () => settingsBody({ features: { available: true, data: [
+      { key: 'respect_system_proxy', enabled: false }, { key: 'system_proxy_fallback', enabled: true },
+    ] } }),
+  } });
+  try {
+    const { page } = f;
+    await openSettings(page, 'Configuration');
+    await page.setViewportSize({ width: 680, height: 700 });
+    const defaults = page.getByRole('region', { name: 'Conversation defaults' });
+    const permissions = defaults.getByRole('combobox', { name: 'Default permissions' });
+    await permissions.click({ trial: true });
+    const advanced = page.getByRole('group', { name: 'Advanced configuration', exact: true });
+    const connection = advanced.getByRole('combobox', { name: 'Codex connection' });
+    await advanced.locator('summary').waitFor();
+    assert.equal(await connection.isVisible(), false);
+    const search = page.getByLabel('Search settings', { exact: true });
+    await search.fill('proxy');
+    await connection.click({ trial: true });
+    assert.equal(await permissions.isVisible(), false);
+    await search.clear();
+    await connection.waitFor({ state: 'hidden' });
+    await permissions.click({ trial: true });
+    assert.deepEqual(f.posts.filter((post: { path: string }) => post.path === '/api/settings'), []);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Notifications keeps alert choices reachable while desktop permission changes outside a narrow window', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  const f = await fixture();
+  try {
+    const { page } = f;
+    const permission = (value: NotificationPermission) => page.evaluate((state: NotificationPermission) => {
+      Object.defineProperty(Notification, 'permission', { configurable: true, value: state });
+      window.dispatchEvent(new Event('focus'));
+    }, value);
+    await permission('denied');
+    await openSettings(page, 'Notifications');
+    await page.setViewportSize({ width: 620, height: 650 });
+    const desktop = page.getByRole('region', { name: 'Desktop notifications', exact: true });
+    const send = desktop.getByRole('button', { name: 'Send test' });
+    await desktop.getByText('Blocked', { exact: true }).waitFor();
+    assert.equal(await send.isVisible(), false);
+    const alerts = page.getByRole('region', { name: 'When to notify' });
+    const zen = alerts.getByRole('switch', { name: 'Zen mode' });
+    const wasChecked = await zen.isChecked();
+    await zen.click();
+    const sound = page.getByRole('region', { name: 'Sound', exact: true });
+    await sound.getByRole('radio', { name: 'Chime' }).click({ trial: true });
+    await permission('granted');
+    await send.click({ trial: true });
+    await permission('denied');
+    await send.waitFor({ state: 'hidden' });
+    await desktop.getByText('Blocked', { exact: true }).waitFor();
+    assert.equal(await zen.isChecked(), !wasChecked);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 // ChatGPT's order (27 Oct): Personal, Integrations, Coding, Archived.
 
 test('hosted connector sign-in opens the provider and reports success or failure', async () => {

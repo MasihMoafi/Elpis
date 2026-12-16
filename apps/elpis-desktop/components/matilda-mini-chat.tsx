@@ -306,6 +306,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
   const log = useRef<HTMLDivElement>(null),
     fromBottom = useRef<number | null>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const [statusHost, setStatusHost] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!chat.earlier) return;
     const ids = chat.conversation.entries.filter(notice).map(entry => entry.item.id);
@@ -581,6 +582,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
         <Dictation
           provider={chat.conversation.thread?.modelProvider || "openai"}
           disabled={chat.posting}
+          statusHost={statusHost}
           onBusy={dictationBusy}
           selection={() => ({
             text: draft.current,
@@ -607,6 +609,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
         >
           <SendIcon size={18} />
         </Button>
+        <div className="composer-audio-status" ref={setStatusHost} />
       </form>
     </div>
   );

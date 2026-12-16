@@ -278,3 +278,84 @@ for (const existing of ['', 'Already writing here']) {
     } finally { held.resolve({ __http: 409, error: 'Closing fixture' }); await f.close(); }
   });
 }
+
+for (const occupied of [false, true]) {
+  test(`a file still being read when Clear finishes follows the ${occupied ? 'recovery' : 'fresh'} draft across reload`, async () => {
+    const original = chat('elpis', 'Original conversation');
+    const fresh = chat('fresh', 'Elpis', { motherAgent: true, previousElpisChatId: original.id });
+    const other = chat('chat-a', 'Ordinary chat');
+    const clear = Promise.withResolvers<object>();
+    const extract = Promise.withResolvers<object>();
+    let cleared = false;
+    const source = () => ({ ...original, motherAgent: !cleared });
+    const destination = () => cleared ? fresh : chat('fresh', 'New conversation');
+    const f = await fixture({
+      threads: [original, other, fresh],
+      routes: {
+        '/api/threads': (_body: unknown, url: URL) => ({
+          data: url.searchParams.has('ancestorThreadId') ? [] : [source(), other, destination()], nextCursor: null,
+        }),
+        '/api/threads/elpis': () => ({ thread: source(), data: [
+          { turnId: 'earlier', item: { id: 'm1', type: 'agentMessage', text: 'Original history' } },
+        ], nextCursor: null }),
+        '/api/threads/elpis/resume': () => ({ thread: source(), activeTurnId: null }),
+        '/api/threads/fresh': () => ({ thread: destination(), data: [], nextCursor: null }),
+        '/api/threads/fresh/resume': () => ({ thread: destination(), activeTurnId: null }),
+        '/api/mother-agent/clear': () => clear.promise,
+        '/api/attachments/extract': () => extract.promise,
+      },
+    });
+    try {
+      const { page, composer } = f;
+      if (occupied) {
+        await f.open('fresh');
+        await composer.fill('Existing destination draft');
+      }
+      const elpis = page.locator('aside.sidebar button[data-nav-page="mother"]');
+      const history = page.getByText('Original history', { exact: true });
+      const previous = page.getByRole('button', { name: 'Previous chat', exact: true });
+      const file = page.getByRole('button', { name: 'Remove notes.pdf', exact: true });
+      await elpis.click();
+      await history.waitFor();
+      await page.getByRole('button', { name: 'Clear chat', exact: true }).click();
+      await page.getByRole('button', { name: 'Clearing…' }).waitFor();
+      await page.getByLabel('Choose files', { exact: true }).setInputFiles({
+        name: 'notes.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-synthetic'),
+      });
+      const reading = page.getByText('Reading files…', { exact: true });
+      await reading.waitFor();
+      await composer.press('Enter');
+      cleared = true;
+      clear.resolve({ thread: fresh });
+      await previous.waitFor();
+      await f.open('chat-a');
+      await composer.fill('Unrelated draft');
+      extract.resolve({ attachment: { id: 'pdf-notes', name: 'notes.pdf', type: 'text', mimeType: 'text/plain', text: 'File contents' } });
+      await reading.waitFor({ state: 'hidden' });
+      assert.equal(await file.isVisible(), false);
+      assert.equal(await composer.inputValue(), 'Unrelated draft');
+      await page.reload();
+      await elpis.click();
+      await previous.waitFor();
+      assert.equal(await history.isVisible(), false);
+      if (occupied) {
+        assert.equal(await composer.inputValue(), 'Existing destination draft');
+        assert.equal(await file.isVisible(), false);
+        await page.getByText('Recover unsent message', { exact: true }).click();
+        await page.getByText('Files: notes.pdf', { exact: true }).waitFor();
+        await composer.fill('');
+        await page.getByRole('button', { name: 'Use in composer' }).click();
+      }
+      await file.waitFor();
+      await previous.click();
+      await history.waitFor();
+      assert.equal(await file.isVisible(), false);
+      assert.equal(f.posts.some((post: { path: string }) => post.path.endsWith('/turns')), false);
+      assert.deepEqual(f.errors, []);
+    } finally {
+      clear.resolve({ __http: 409, error: 'Closing fixture' });
+      extract.resolve({ __http: 409, error: 'Closing fixture' });
+      await f.close();
+    }
+  });
+}

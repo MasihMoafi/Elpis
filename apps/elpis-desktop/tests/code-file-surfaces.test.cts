@@ -31,6 +31,7 @@ test('Settings config file opens the visible Files pane', async () => {
   try {
     await openSettings(f.page);
     await f.page.getByRole('tab', { name: 'Configuration', exact: true }).click();
+    await f.page.getByRole('group', { name: 'Advanced configuration', exact: true }).locator('summary').click();
     await f.page.getByRole('button', { name: file, exact: true }).click();
     await contents(f.page).waitFor();
     assert.equal(await f.page.getByRole('region', { name: 'Side panel', exact: true }).isVisible(), true);

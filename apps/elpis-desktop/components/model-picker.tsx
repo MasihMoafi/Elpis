@@ -2,7 +2,7 @@
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Tabs } from "@base-ui/react/tabs";
-import { ChevronDown, LoaderCircle } from "lucide-react";
+import { Brain, ChevronDown, Cpu, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchField } from "@/components/ui/search-field";
@@ -31,10 +31,11 @@ import { catalogFor, isLoadingFirstModelList, refreshModelCatalog, useModelCatal
 import { errorText } from "@/lib/error-text.mts";
 import { modelLogo } from "@/lib/model-logos";
 
-/** The maker's logo before a model's name; nothing for a model of unknown make. */
-function Logo({ model, name }: { model: string; name?: string | undefined }) {
+/** Only the composer needs a fallback glyph for models without a known maker. */
+function Logo({ model, name, fallback }: { model: string; name?: string | undefined; fallback?: boolean }) {
   const logo = modelLogo(model, name);
-  return logo ? <img className={`model-logo${logo.mono ? " mono" : ""}`} src={logo.src} alt="" aria-hidden="true" /> : null;
+  if (logo) return <img className={`model-logo${logo.mono ? " mono" : ""}`} src={logo.src} alt="" aria-hidden="true" />;
+  return fallback ? <Cpu data-control-glyph="" className="hidden" aria-hidden="true" /> : null;
 }
 type Choice = {
   key: string;
@@ -140,9 +141,25 @@ export function EffortPicker({
   disabled: boolean;
   onChange: (effort: string) => void;
 }) {
+  const effortLabel = (effort: string) => (
+    <>
+      <Brain data-control-glyph="" className="hidden" aria-hidden="true" />
+      <span data-control-label="">
+        {effort || (
+          <>
+            <span className="effort-long">Default effort</span>
+            <span className="effort-short">Default</span>
+          </>
+        )}
+      </span>
+    </>
+  );
   return (
     <OptionSelect
       aria-label="Reasoning effort"
+      aria-description={value || "Default effort"}
+      title={`Reasoning effort · ${value || "Default"}`}
+      data-composer-control="effort"
       finalFocus={returnFocus}
       size="sm"
       className="model-select"
@@ -150,14 +167,11 @@ export function EffortPicker({
       onChange={event => onChange(event.target.value)}
       disabled={disabled}
     >
-      <option value="">
-        <span className="effort-long">Default effort</span>
-        <span className="effort-short">Default</span>
-      </option>
-      {value && !efforts.includes(value) && <option value={value}>{value}</option>}
+      <option value="">{effortLabel("")}</option>
+      {value && !efforts.includes(value) && <option value={value}>{effortLabel(value)}</option>}
       {efforts.map(effort => (
         <option key={effort} value={effort}>
-          {effort}
+          {effortLabel(effort)}
         </option>
       ))}
     </OptionSelect>
@@ -298,6 +312,8 @@ export function ModelPicker({
   const current = available.find(item => item.model === currentModel && item.choiceId === connection?.id) ?? null;
   const currentLabel = current?.label || modelLabel(currentModel, models);
   const currentProvider = current?.providerLabel || subscriptionOf(currentModel)?.label || connection?.label;
+  const triggerLabel = currentModel ? currentLabel : placeholder;
+  const triggerDescription = [triggerLabel, currentProvider].filter(Boolean).join(" · ");
   const rows = useMemo(() => tab === "all" ? available : available.filter(item => item.choiceId === tab), [available, tab]);
   const groups = connectionOrder(choices);
   const configured = choices.filter(choice => !!choice.provider);
@@ -340,16 +356,18 @@ export function ModelPicker({
         aria-busy={loadingLabel ? true : undefined}
         disabled={disabled}
         data-value={model}
-        title={loadingLabel ?? [currentLabel, currentProvider].filter(Boolean).join(" · ")}
+        data-composer-control="model"
+        aria-description={triggerDescription}
+        title={loadingLabel ?? triggerDescription}
         className="model-picker-trigger model-select"
       >
-        {currentModel && <Logo model={currentModel} name={currentLabel} />}
-        <span className="model-trigger-label">{currentModel ? currentLabel : placeholder}</span>
-        {currentProvider && <span className="model-trigger-provider">{currentProvider}</span>}
+        <Logo model={currentModel} name={currentLabel} fallback />
+        <span data-control-label="" className="model-trigger-label">{triggerLabel}</span>
+        {currentProvider && <span data-control-label="" className="model-trigger-provider">{currentProvider}</span>}
         {loadingLabel ? (
-          <LoaderCircle size={16} aria-hidden="true" className="motion-safe:animate-spin" />
+          <LoaderCircle data-control-chevron="" size={16} aria-hidden="true" className="motion-safe:animate-spin" />
         ) : (
-          <ChevronDown size={16} />
+          <ChevronDown data-control-chevron="" size={16} aria-hidden="true" />
         )}
       </ComboboxTrigger>
       <ComboboxContent

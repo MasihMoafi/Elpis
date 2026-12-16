@@ -217,6 +217,38 @@
   .composer-controls { gap:var(--chat-control-gap); }
   .composer-pill, .composer .model-select { padding-inline:4px; gap:4px; }
 }
+/* Custom labels must never push a control out of the composer. Let complete controls
+   wrap in the same order as keyboard navigation, keeping each recording group intact. */
+.composer-controls:is([data-labeled-controls], [data-icon-controls~="plan"], [data-icon-controls~="fast"], :not(:has(.composer-plus))) {
+  flex-wrap:wrap;
+  & .model-controls, & .composer-right { flex-wrap:wrap; max-width:100%; }
+  & .composer-right { flex-basis:auto; }
+  & .composer-actions { display:contents; }
+  & .model-picker-trigger { max-width:min(100%, 260px); }
+  & .dictation-buttons { gap:var(--composer-control-gap); }
+}
+.composer-controls[data-labeled-controls~="context"] .context-ring,
+.composer-controls[data-labeled-controls~="fast"] .fast-toggle,
+.composer-controls[data-labeled-controls~="dictation"] [data-composer-control="dictation"],
+.composer-controls[data-labeled-controls~="voice"] [data-composer-control="voice"],
+.composer-controls[data-labeled-controls~="stop"] .stop-button,
+.composer-controls[data-labeled-controls~="send"] .send-button {
+  width:auto; padding-inline:8px; gap:6px; font-size:var(--text-xs);
+}
+.composer-controls[data-labeled-controls~="stop"] .composer-action-label,
+.composer-controls[data-labeled-controls~="plan"] .plan-pill > [data-control-label],
+.composer-controls[data-labeled-controls~="permissions"] .pill-long { display:inline; }
+.composer-controls[data-labeled-controls~="permissions"] .pill-short { display:none; }
+/* Fast normally moves into Add on narrow screens. Keep it reachable when Add is hidden. */
+.composer-controls:not(:has(.composer-plus)) .fast-toggle,
+.composer-controls[data-icon-controls~="fast"] .fast-toggle,
+.composer-controls[data-labeled-controls~="fast"] .fast-toggle,
+.composer-controls[data-labeled-controls~="plan"] .plan-pill,
+.composer-controls[data-icon-controls~="plan"] .plan-pill { display:inline-flex; }
+.composer-controls[data-icon-controls~="stop"] .stop-button,
+.composer-controls[data-icon-controls~="send"] .send-button {
+  width:var(--control-h); padding-inline:0; gap:0;
+}
 /* The @ picker names the file or chat, and says which it is at the right edge. */
 .option-list-kind .slash-description { margin-left:auto; flex-shrink:0; }
 .float-chat-bar { display:flex; align-items:center; gap:8px; flex-shrink:0; height:40px; padding:0 6px 0 14px; border-bottom:1px solid var(--hairline); }

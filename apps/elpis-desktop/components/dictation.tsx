@@ -38,6 +38,7 @@ type Props = {
   onTranscript: (selection: DictationSelection, text: string) => void;
   onBusy: (busy: boolean) => void;
   statusHost?: HTMLElement | null;
+  showLabel?: boolean;
   purpose?: string;
 };
 
@@ -48,6 +49,7 @@ export function Dictation({
   onTranscript,
   onBusy,
   statusHost,
+  showLabel = false,
   purpose = "Inserts text without sending.",
 }: Props) {
   const [route, setRoute] = useState<Route | null>(null);
@@ -236,6 +238,7 @@ export function Dictation({
           size="icon"
           variant={active ? "secondary" : "ghost"}
           disabled={active ? phase !== "recording" : disabled}
+          data-composer-control="dictation"
           aria-disabled={unavailable || undefined}
           aria-label={phase === "recording" ? "Stop recording and transcribe" : "Dictate message"}
           title={active ? label : route?.available ? `Dictate with ${route.label}. ${purpose}` : reason}
@@ -250,6 +253,7 @@ export function Dictation({
           ) : (
             <MicIcon size={16} />
           )}
+          {showLabel && <span data-control-label="">{phase === "recording" ? "Stop" : "Dictate"}</span>}
         </Button>
         {active && (
           <Button type="button" size="icon" variant="ghost" aria-label="Cancel dictation" onClick={cancel}>

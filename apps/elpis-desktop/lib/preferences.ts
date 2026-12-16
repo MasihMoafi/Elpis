@@ -19,6 +19,8 @@ export type Preferences = {
   followUp: "steer" | "queue";
   showContextUsage: boolean;
   hiddenComposerControls: string;
+  /** Per-control label overrides as JSON. Empty keeps the responsive toolbar defaults. */
+  composerControlLabels: string;
   showAgentRuns: boolean;
   colorfulChats: boolean;
   sidebarSectionIcons: boolean;
@@ -42,6 +44,8 @@ export type Preferences = {
   /** Settings → Appearance (lib/reading.ts): transcript text size and width, interface font, code font ("" default). */
   transcriptSize: ReadingStep;
   transcriptWidth: TranscriptWidth;
+  transcriptWidthPx: number;
+  settingsWidthPx: number;
   interfaceFont: InterfaceFont;
   interfaceFontName: string;
   chatFontName: string;
@@ -88,6 +92,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   followUp: "steer",
   showContextUsage: true,
   hiddenComposerControls: "",
+  composerControlLabels: "",
   showAgentRuns: false,
   colorfulChats: false,
   sidebarSectionIcons: true,
@@ -106,6 +111,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   notificationSound: false,
   transcriptSize: "m",
   transcriptWidth: "s",
+  transcriptWidthPx: 0,
+  settingsWidthPx: 0,
   interfaceFont: "sans",
   interfaceFontName: "",
   chatFontName: "",
@@ -178,7 +185,7 @@ export function savePreferences(patch: Partial<Preferences>) {
   const next = parse(JSON.stringify({ ...readPreferences(), ...patch }));
   const storage = window.elpisDesktop?.storage;
   if (storage?.patchItem) {
-    const changes: Record<string, string | boolean> = {};
+    const changes: Record<string, string | boolean | number> = {};
     for (const key of Object.keys(patch) as (keyof Preferences)[])
       if (Object.hasOwn(DEFAULT_PREFERENCES, key)) changes[key] = next[key];
     storage.patchItem(PREFERENCES_KEY, changes);

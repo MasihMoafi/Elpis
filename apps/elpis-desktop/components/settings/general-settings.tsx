@@ -65,7 +65,7 @@ function DefaultFolder({ folder, onSave }: { folder: string; onSave: (folder: st
             {error}
           </span>
         ) : (
-          "Where chats started outside a project run. Projects keep their own folder."
+          "New chats use this folder unless you start them in a project."
         )
       }
     >
@@ -188,69 +188,10 @@ export function GeneralSettings() {
         description="Saved on this device, except Speed, which is saved in the Elpis config."
       />
       {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
-      <SettingsGroup title="Profile">
+      <SettingsGroup title="Profile and default folder">
         <Profile name={preferences.profileName} save={save} />
-      </SettingsGroup>
-      <SettingsGroup>
         <DefaultFolder folder={preferences.defaultFolder} onSave={defaultFolder => save({ defaultFolder })} />
-        <SettingRow
-          title="Change the theme with the Love Spot chat"
-          description="Opening a Love Spot chat switches to its character and theme. Off keeps the theme you chose."
-        >
-          <Switch
-            aria-label="Change the theme with the Love Spot chat"
-            checked={preferences.themeFollowsLoveChat}
-            onCheckedChange={themeFollowsLoveChat => save({ themeFollowsLoveChat })}
-          />
-        </SettingRow>
-        <SettingRow
-          title="Prevent sleep while Elpis is working"
-          description="Keep this computer awake during running turns. Sleep resumes when all turns finish."
-        >
-          <Switch
-            aria-label="Prevent sleep while Elpis is working"
-            checked={preferences.preventSleep}
-            onCheckedChange={preventSleep => save({ preventSleep })}
-          />
-        </SettingRow>
-        <SettingRow
-          title="Confirm before closing the window"
-          description="Ask before Elpis closes. Running chats continue either way."
-        >
-          <Switch
-            aria-label="Confirm before closing the window"
-            checked={preferences.confirmClose}
-            onCheckedChange={confirmClose => save({ confirmClose })}
-          />
-        </SettingRow>
-        <SettingRow
-          title="Confirm before deleting chats"
-          description="Ask before deleting chats, pages, skills or themes. “Don’t show me this again” turns this off."
-        >
-          <Switch
-            aria-label="Confirm before deleting chats"
-            checked={preferences.confirmDeleteChats}
-            onCheckedChange={confirmDeleteChats => save({ confirmDeleteChats })}
-          />
-        </SettingRow>
-        <Speed />
       </SettingsGroup>
-      <SettingsDisclosure
-        title="Sidebar sections"
-        summary={`${SIDEBAR_SECTIONS.filter(([key]) => preferences[key]).length} of ${SIDEBAR_SECTIONS.length} shown`}
-      >
-        {SIDEBAR_SECTIONS.map(([key, title, label]) => (
-          <SettingRow key={key} title={<label htmlFor={key}>{title}</label>}>
-            <Switch
-              id={key}
-              aria-label={label ?? `Show ${title} in the sidebar`}
-              checked={preferences[key]}
-              onCheckedChange={value => attemptSave(() => setSidebarSection(key, value))}
-            />
-          </SettingRow>
-        ))}
-        <p className="settings-group-description px-4 py-2">You can still search hidden chats.</p>
-      </SettingsDisclosure>
       <SettingsGroup title="Composer">
         <SettingRow title="Send shortcut" description="Choose whether Enter sends a message or inserts a new line.">
           <Choice
@@ -285,6 +226,67 @@ export function GeneralSettings() {
           />
         </SettingRow>
       </SettingsGroup>
+      <SettingsGroup title="Confirmations">
+        <SettingRow
+          title="Confirm before closing the window"
+          description="Ask before Elpis closes. Running chats continue either way."
+        >
+          <Switch
+            aria-label="Confirm before closing the window"
+            checked={preferences.confirmClose}
+            onCheckedChange={confirmClose => save({ confirmClose })}
+          />
+        </SettingRow>
+        <SettingRow
+          title="Confirm before deleting chats"
+          description="Ask before deleting chats, pages, skills or themes. “Don’t show me this again” turns this off."
+        >
+          <Switch
+            aria-label="Confirm before deleting chats"
+            checked={preferences.confirmDeleteChats}
+            onCheckedChange={confirmDeleteChats => save({ confirmDeleteChats })}
+          />
+        </SettingRow>
+      </SettingsGroup>
+      <SettingsGroup title="Chat preferences">
+        <Speed />
+        <SettingRow
+          title="Prevent sleep while Elpis is working"
+          description="Keep this computer awake during running turns. Sleep resumes when all turns finish."
+        >
+          <Switch
+            aria-label="Prevent sleep while Elpis is working"
+            checked={preferences.preventSleep}
+            onCheckedChange={preventSleep => save({ preventSleep })}
+          />
+        </SettingRow>
+        <SettingRow
+          title="Change the theme with the Love Spot chat"
+          description="Opening a Love Spot chat switches to its character and theme. Off keeps the theme you chose."
+        >
+          <Switch
+            aria-label="Change the theme with the Love Spot chat"
+            checked={preferences.themeFollowsLoveChat}
+            onCheckedChange={themeFollowsLoveChat => save({ themeFollowsLoveChat })}
+          />
+        </SettingRow>
+      </SettingsGroup>
+      <SettingsDisclosure
+        title="Sidebar sections"
+        summary={`${SIDEBAR_SECTIONS.filter(([key]) => preferences[key]).length} of ${SIDEBAR_SECTIONS.length} shown`}
+      >
+        {SIDEBAR_SECTIONS.map(([key, title, label]) => (
+          <SettingRow key={key} title={<label htmlFor={key}>{title}</label>}>
+            <Switch
+              id={key}
+              aria-label={label ?? `Show ${title} in the sidebar`}
+              checked={preferences[key]}
+              onCheckedChange={value => attemptSave(() => setSidebarSection(key, value))}
+            />
+          </SettingRow>
+        ))}
+        <p className="settings-group-description px-4 py-2">You can still search hidden chats.</p>
+      </SettingsDisclosure>
       <SystemSettings preferences={preferences} save={save} />
     </div>
   );

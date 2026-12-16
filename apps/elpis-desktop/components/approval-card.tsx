@@ -344,6 +344,18 @@ export function ApprovalCard({
   );
 }
 
+/** Keep keyboard focus in view without scrolling the surrounding conversation. */
+function focusAnswer(control: HTMLElement | null | undefined) {
+  if (!control) return;
+  control.focus({ preventScroll: true });
+  const body = control.closest<HTMLElement>(".async-questions .decision-body");
+  if (!body || body.scrollHeight <= body.clientHeight) return;
+  const viewport = body.getBoundingClientRect();
+  const box = control.getBoundingClientRect();
+  if (box.top < viewport.top || box.height > viewport.height) body.scrollTop += box.top - viewport.top;
+  else if (box.bottom > viewport.bottom) body.scrollTop += box.bottom - viewport.bottom;
+}
+
 /** request_user_input: each question's options as numbered radios plus "Other" (your own answer), as Claude's
  * AskUserQuestion card has them. The number keys answer the first unanswered question, then move to the next. */
 export function QuestionCard({
@@ -394,7 +406,7 @@ export function QuestionCard({
       }
       const group = groups.current[next];
       const control = group?.querySelector("input") ?? group?.querySelector<HTMLButtonElement>('[role="radio"]');
-      control?.focus({ preventScroll: true });
+      focusAnswer(control);
     });
   }
   function answerKey(event: KeyboardEvent<HTMLInputElement>, at: number) {
@@ -416,7 +428,7 @@ export function QuestionCard({
     } else {
       onChange(question.id, [OTHER_ANSWER, `user_note: ${state.other}`]);
       setActive(at);
-      if (keyboard) requestAnimationFrame(() => groups.current[at]?.querySelector("input")?.focus({ preventScroll: true }));
+      if (keyboard) requestAnimationFrame(() => focusAnswer(groups.current[at]?.querySelector("input")));
     }
   }
   const current = questions[active],

@@ -1,6 +1,57 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
+const { pasteImage } = require('./paste-image.cts');
+
+test('a pasted screenshot appears on Send and the next draft keeps its first key through reading and upload', async () => {
+  const upload = Promise.withResolvers<void>();
+  const f = await fixture({ routes: {
+    '/api/threads/chat-a/turns': async () => {
+      await upload.promise;
+      return { turn: { id: 'screenshot-turn' } };
+    },
+  } });
+  try {
+    const { page, composer } = f;
+    await f.open('chat-a');
+    await composer.fill('Check this screenshot');
+    const finishReading = await pasteImage(composer, 'screenshot.png', true);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('n');
+    assert.equal(await composer.inputValue(), 'n');
+    const bubble = page.locator('.chat-content .message.user').filter({ hasText: 'Check this screenshot' });
+    await bubble.getByRole('status').filter({ hasText: 'Preparing images…' }).waitFor();
+    const preview = bubble.getByRole('img', { name: 'Image · screenshot.png', exact: true });
+    await preview.waitFor();
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>('.message.user canvas[aria-label="Image · screenshot.png"]');
+      return canvas?.getContext('2d')?.getImageData(0, 0, 1, 1).data[3] === 255;
+    });
+    const turns = () => f.posts.filter(({ path }: { path: string }) => path.endsWith('/turns'));
+    assert.equal(turns().length, 0);
+    const request = page.waitForRequest('**/api/threads/chat-a/turns');
+    await finishReading();
+    await request;
+    await bubble.getByRole('status').filter({ hasText: 'Sending images…' }).waitFor();
+    const image = bubble.locator('img');
+    await image.waitFor();
+    await image.evaluate((img: HTMLImageElement) => img.decode());
+    await page.keyboard.type('ext draft');
+    assert.equal(await composer.inputValue(), 'next draft');
+    upload.resolve();
+    await bubble.getByRole('status').filter({ hasText: 'Sending images…' }).waitFor({ state: 'hidden' });
+    await image.waitFor();
+    assert.equal(await bubble.count(), 1);
+    assert.equal(await composer.inputValue(), 'next draft');
+    assert.equal(turns().length, 1);
+    const { text, attachments } = turns()[0].body;
+    assert.equal(text, 'Check this screenshot');
+    assert.equal(attachments.length, 1);
+    assert.equal(attachments[0].name, 'screenshot.png');
+    assert.equal(attachments[0].dataUrl, await image.getAttribute('src'));
+    assert.deepEqual(f.errors, []);
+  } finally { upload.resolve(); await f.close(); }
+});
 
 test('typing after a sidebar click belongs to that draft even before history arrives', async () => {
   let release!: () => void;
@@ -31,6 +82,43 @@ test('typing after a sidebar click belongs to that draft even before history arr
     await click('chat-b');
     await f.page.keyboard.type('!');
     assert.equal(await f.composer.inputValue(), 'Second draft again!');
+  } finally { release(); await f.close(); }
+});
+
+test('a keyboard-selected chat keeps its first key when history arrives after switching away', async () => {
+  let release!: () => void;
+  const history = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ desktop: true, routes: {
+    '/api/threads/chat-b': async () => {
+      await history;
+      return { thread: { id: 'chat-b', name: 'Write the docs', cwd: '/tmp/parity-fixture' },
+        data: [{ turnId: 'old', item: { id: 'old-reply', type: 'agentMessage', text: 'Delayed second chat' } }], nextCursor: null };
+    },
+  } });
+  try {
+    const { page, composer } = f;
+    const select = async (id: string) => {
+      await page.locator(`.thread-row[data-thread-id="${id}"] .thread-link`).first().press('Enter');
+      await page.locator(`.thread-row.active[data-thread-id="${id}"]`).first().waitFor();
+    };
+    await f.open('chat-a');
+    await composer.fill('Draft A');
+    await select('chat-b');
+    await page.keyboard.press('b');
+    assert.equal(await composer.inputValue(), 'b');
+    await select('chat-a');
+    assert.equal(await composer.inputValue(), 'Draft A');
+    const delayed = page.waitForResponse((response: import('playwright-core').Response) =>
+      new URL(response.url()).pathname === '/api/threads/chat-b');
+    release();
+    await (await delayed).finished();
+    await page.keyboard.press('1');
+    assert.equal(await composer.inputValue(), 'Draft A1');
+    await select('chat-b');
+    await page.getByText('Delayed second chat', { exact: true }).waitFor();
+    assert.equal(await composer.inputValue(), 'b');
+    assert.equal(f.posts.some(({ path }: { path: string }) => path.endsWith('/turns')), false);
+    assert.deepEqual(f.errors, []);
   } finally { release(); await f.close(); }
 });
 

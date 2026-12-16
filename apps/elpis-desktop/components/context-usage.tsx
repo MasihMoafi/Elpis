@@ -11,6 +11,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { ContextFiles, readContext } from "@/components/context-files";
 import { api } from "@/lib/api";
 import { CONTEXT_CHANGED } from "@/lib/live-events";
+import { composerLabel } from "@/lib/composer-display";
 import { usePreferences } from "@/lib/preferences";
 import { errorText } from "@/lib/error-text.mts";
 
@@ -104,7 +105,8 @@ export function ContextRingIcon({ pct, size = 16 }: { pct: number; size?: number
  * the breakdown above it and a second one closes it, as does Escape or a click elsewhere. /context opens it even when the
  * ring is off (Settings → General → Show context window usage). */
 export function ContextUsage({ threadId }: { threadId?: string }) {
-  const { showContextUsage } = usePreferences();
+  const preferences = usePreferences();
+  const { showContextUsage } = preferences;
   const triggerId = useId();
   const ringRef = useRef<HTMLButtonElement>(null);
   const [read, setRead] = useState<{
@@ -278,11 +280,13 @@ export function ContextUsage({ threadId }: { threadId?: string }) {
           id={triggerId}
           data-owner={threadId}
           className="context-ring"
+          data-composer-control="context"
           aria-label={opened && !revealed ? "Loading context window…" : name}
           aria-busy={opened && !revealed}
           title={opened && !revealed ? "Loading context window…" : undefined}
         >
           {opened && !revealed ? <span aria-hidden="true">…</span> : <ContextRingIcon pct={pct} />}
+          {composerLabel(preferences, "context") && <span data-control-label="">Context</span>}
         </PopoverTrigger>
       </Tooltip>
       <PopoverContent

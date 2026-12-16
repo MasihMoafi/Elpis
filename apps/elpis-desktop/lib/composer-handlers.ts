@@ -52,7 +52,7 @@ export function createComposerHandlers({
   const onComposerChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = e.target.value;
     // "!" at the start of an empty box switches to Bash mode, as in the TUI.
-    if (!shellMode && !textRef.current && value.startsWith("!") && !attachmentsRef.current.length) {
+    if (!shellMode && !textRef.current && value.startsWith("!") && !attachmentsRef.current.length && !attachmentsState.readingFiles.current) {
       setShellMode(true);
       promptKeys.cancel();
       editDraft(value.slice(1));

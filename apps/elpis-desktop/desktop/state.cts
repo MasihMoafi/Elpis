@@ -24,7 +24,8 @@ const textJournalPatch = (value: unknown) =>
   typeof value === "object" &&
   !Array.isArray(value) &&
   Object.entries(value).every(([id, entry]) => id.length > 0 && id.length < 500 && typeof entry === "string");
-const preferenceTypes: Record<string, string | readonly string[]> = {
+type PreferenceRule = string | readonly (string | number)[];
+const preferenceTypes: Record<string, PreferenceRule> = {
   selectedCharacter: "string",
   loveChatCharacters: "string",
   themeFollowsLoveChat: "boolean",
@@ -34,6 +35,7 @@ const preferenceTypes: Record<string, string | readonly string[]> = {
   ...PREFERENCE_CHOICES,
   showContextUsage: "boolean",
   hiddenComposerControls: "string",
+  composerControlLabels: "string",
   showAgentRuns: "boolean",
   colorfulChats: "boolean",
   sidebarSectionIcons: "boolean",
@@ -63,7 +65,7 @@ const preferenceTypes: Record<string, string | readonly string[]> = {
   settingsPageOrder: "string",
   settingsPageGroups: "string",
   shortcutBindings: "string",
-} satisfies Record<keyof Preferences, string | readonly string[]>;
+} satisfies Record<keyof Preferences, PreferenceRule>;
 function preferencePatch(value: unknown, writer: number | null | undefined) {
   return (
     value &&

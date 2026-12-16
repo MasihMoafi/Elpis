@@ -74,12 +74,14 @@ export function createChatNavigation({
   const { setItemCursor } = history;
   const { saveDraft, savedDraft, savedMentions } = drafts;
   const { restoreAttachments } = attachments;
-  function openNewChat(draftKey = newDraftKey.current) {
+  function openNewChat(draftKey = newDraftKey.current, intent: "new" | "restore" = "new") {
     saveDraft(selectedRef.current?.id || newDraftKey.current, textRef.current, [...pickedMentions.current.values()]);
-    // A second New chat can reuse this key before the first send has a thread id.
-    session.setSubmissions(previous => previous.some(sent => sent.scope === draftKey)
-      ? previous.filter(sent => sent.scope !== draftKey)
-      : previous);
+    // An explicit New chat can reuse a key before the first send has a thread id.
+    // Reopening the same tab still needs its pending image or its Retry action.
+    session.setSubmissions(previous => {
+      const kept = previous.filter(sent => sent.scope !== draftKey || (intent === "restore" && sent.pendingImages));
+      return kept.length === previous.length ? previous : kept;
+    });
     updateTabs(rememberClearedDraft(tabsRef.current, draftKey));
     newDraftKey.current = draftKey;
     request.current++;
@@ -116,7 +118,7 @@ export function createChatNavigation({
     else {
       setProjectId(null);
       setCwd("");
-      openNewChat(tabDraftKey(tab));
+      openNewChat(tabDraftKey(tab), "restore");
     }
   }
   function showTab(tab: ChatTab) {
@@ -160,7 +162,7 @@ export function createChatNavigation({
     if (target !== "chat") show(target as View);
     else if (threadId === (selectedRef.current?.id ?? null)) show("chat");
     else if (threadId) void loadThread(find(threadId) ?? ({ id: threadId } as Thread));
-    else openNewChat();
+    else openNewChat(newDraftKey.current, "restore");
   }
   /** Middle-click on a chat in the sidebar: its own tab (or the one it already has). */
   function openInNewTab(thread: Thread) {

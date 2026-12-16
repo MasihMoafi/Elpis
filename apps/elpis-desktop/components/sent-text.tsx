@@ -14,11 +14,15 @@ const explicit = new RegExp([
   /(?<![\\$])\$(?![\s$])([^$\n]+?)(?<![\\\s])\$(?![\d$])/.source,
 ].join("|"), "giu");
 
-// Restrict inferred powers to short mathematical operands. Never join separate lines or consume bold prose.
-const power = new RegExp(
-  /(?<![\p{L}\p{N}_.\\$^]|\*\*)([a-zA-Z]|\d+|\([a-zA-Z0-9+\- ]{1,40}\))/u.source +
-  /[ \t]*(?:\*\*|\^)[ \t]*/.source +
-  /(-?\d+|[a-zA-Z]|\([a-zA-Z0-9+\- ]{1,40}\))(?![\p{L}\p{N}_]|\.\d|\*\*|\^)/u.source,
+// Only infer complete, short expressions. A single "<" can be part of a face or ordinary text.
+const expression = new RegExp(
+  /(?<![\p{L}\p{N}_.\\$^]|\*\*)/u.source +
+  "(?:" + [
+    /([a-zA-Z]|\d+|\([a-zA-Z0-9+\- ]{1,40}\))[ \t]*(?:\*\*|\^)[ \t]*(-?\d+|[a-zA-Z]|\([a-zA-Z0-9+\- ]{1,40}\))/.source,
+    /[a-zA-Z][ \t]*(>=|<=)[ \t]*-?\d+(?:\.\d+)?/.source,
+    /[a-zA-Z][ \t]*\*[ \t]*\([ \t]*[a-zA-Z][ \t]*[+\-][ \t]*(?:[a-zA-Z]|\d+)[ \t]*\)/.source,
+  ].join("|") + ")" +
+  /(?![\p{L}\p{N}_]|\.\d|\*\*|\^)/u.source,
   "gu",
 );
 
@@ -37,11 +41,14 @@ function math(source: string, fallback: string, displayMode: boolean) {
 function inferred(text: string) {
   const parts: ReactNode[] = [];
   let at = 0;
-  for (const match of text.matchAll(power)) {
-    const [raw, base, exponent] = match;
+  for (const match of text.matchAll(expression)) {
+    const [raw, base, exponent, comparison] = match;
     if (/[a-z]{2}|\( *\)/i.test(raw)) continue;
+    const source = base ? base + "^{" + exponent + "}"
+      : comparison ? raw.replace(comparison, comparison === ">=" ? "\\ge " : "\\le ")
+      : raw.replace("*", "\\cdot ");
     parts.push(<Fragment key={match.index}>{displaySentEmoji(text.slice(at, match.index))}
-      {math(base + "^{" + exponent + "}", raw, false)}</Fragment>);
+      {math(source, raw, false)}</Fragment>);
     at = match.index + raw.length;
   }
   return <>{parts}{displaySentEmoji(text.slice(at))}</>;

@@ -13,6 +13,11 @@
 }
 
 @container workspace (width < 560px) {
+  /* Long branch names should leave room to read the trajectory below. */
+  .observability-bar > .observability-health {
+    max-height:25vh;
+    overflow-y:auto;
+  }
   .observability[data-view="observability"] > .observability-bar {
     grid-template-columns:minmax(0, 1fr);
   }

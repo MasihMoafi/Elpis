@@ -1,7 +1,7 @@
 // Pinning Matilda keeps her chat available even when replies on the board are off.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { fixture } = require('./parity-fixture.cts');
+const { fixture, PNG } = require('./parity-fixture.cts');
 const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
 
 test('the pinned chat restores the latest exchange while board replies are off', { timeout: 60000 }, async (t: import('node:test').TestContext) => {
@@ -53,6 +53,16 @@ test('the pinned chat restores the latest exchange while board replies are off',
   assert.deepEqual(f.errors, []);
 });
 
+function installMicrophone() {
+  Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
+  Object.defineProperty(window, 'MediaRecorder', { value: class {
+    static isTypeSupported() { return true; }
+    state = 'inactive'; ondataavailable?: (event: { data: Blob }) => void; onstop?: () => void;
+    start() { this.state = 'recording'; }
+    stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob(['audio']) }); this.onstop?.(); }
+  } });
+}
+
 test('small chat dictates into the draft and remembers whether to speak new replies', { timeout: 60000 }, async (t: import('node:test').TestContext) => {
   let pinned = false, turn = 0, busy = false;
   let entries: { turnId: string; item: object }[] = [];
@@ -74,14 +84,8 @@ test('small chat dictates into the draft and remembers whether to speak new repl
     },
   } });
   t.after(() => f.close());
+  await f.page.addInitScript(installMicrophone);
   await f.page.addInitScript(() => {
-    Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
-    Object.defineProperty(window, 'MediaRecorder', { value: class {
-      static isTypeSupported() { return true; }
-      state = 'inactive'; ondataavailable?: (event: { data: Blob }) => void; onstop?: () => void;
-      start() { this.state = 'recording'; }
-      stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob(['audio']) }); this.onstop?.(); }
-    } });
     Object.defineProperty(window, 'Audio', { value: class {
       onended: (() => void) | null = null; onerror: (() => void) | null = null; src = '';
       play() { document.body.dataset.matildaPlaying = 'yes'; return Promise.resolve(); }
@@ -195,6 +199,91 @@ for (const muted of [false, true]) test(
   await mini.getByText(`${first} ${last}`, { exact: true }).waitFor();
   await page.locator(`body[data-played="${muted ? 1 : 2}"]`).waitFor();
   assert.deepEqual(spoken, muted ? [last] : [first, last]);
+  assert.deepEqual(f.errors, []);
+});
+
+for (const width of [320, 1000]) test(`pinned dictation leaves room to write and retry at ${width}px`,
+  { timeout: 60000 }, async (t: import('node:test').TestContext) => {
+  const f = await fixture({ width: 1000, height: 800, storage: {
+    'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif', chatFont: 'serif', interfaceSize: 'l', transcriptSize: 'l' }),
+  }, routes: {
+    '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', reason: '' }),
+    '/api/love-spot/talk': () => ({ busy: false, entries: [] }),
+  } });
+  const page: import('playwright-core').Page = f.page;
+  const fail = Promise.withResolvers<void>();
+  t.after(async () => { fail.resolve(); await f.close(); });
+  await page.evaluate(installMicrophone);
+  let attempts = 0;
+  const error = 'Transcription failed. Check your connection and try recording again.';
+  await page.route('**/api/tools/transcription?*', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, backend: 'fixture', label: 'test' } });
+    if (++attempts === 1) {
+      await fail.promise;
+      return route.fulfill({ status: 503, json: { error } });
+    }
+    await route.fulfill({ json: { text: 'New words.' } });
+  });
+  await page.setViewportSize({ width, height: 800 });
+  await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+  const field = mini.getByRole('textbox', { name: 'Message Matilda' });
+  const start = mini.getByRole('button', { name: 'Dictate message' });
+  const stop = mini.getByRole('button', { name: 'Stop recording and transcribe' });
+  const cancel = mini.getByRole('button', { name: 'Cancel dictation' });
+  const timer = mini.getByRole('status').filter({ hasText: /^Recording \d+:\d{2}$/ });
+  await mini.locator('button[title^="Dictate with test"]').waitFor();
+  await page.evaluate(async () => { await document.fonts.ready; });
+  const idle = await field.evaluate(input => input.getBoundingClientRect().width);
+  const checkLayout = async (label: import('playwright-core').Locator) => {
+    await label.waitFor();
+    const layout = await label.evaluate(status => {
+      const dialog = status.closest('[role="dialog"]')!;
+      const field = dialog.querySelector('textarea')!;
+      const text = field.getBoundingClientRect(), row = status.getBoundingClientRect();
+      const style = getComputedStyle(field);
+      const line = parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      const controls = [...dialog.querySelectorAll('form button')].map(button => button.getBoundingClientRect());
+      const fits = (box: DOMRect) => box.width > 0 && box.left >= -1 && box.right <= innerWidth + 1 && box.top >= 0 && box.bottom <= innerHeight;
+      return {
+        width: text.width, font: style.fontFamily, size: style.fontSize,
+        singleLine: !!field.value || field.scrollHeight <= Math.max(line, parseFloat(style.minHeight)) + 1,
+        separate: row.top >= text.bottom - 1 && controls.every(button =>
+          button.bottom <= row.top + 1 || button.top >= row.bottom - 1 || button.left >= row.right - 1 || button.right <= row.left + 1),
+        fits: [text, row, ...controls].every(fits) && status.scrollWidth <= status.clientWidth + 1 && status.scrollHeight <= status.clientHeight + 1,
+      };
+    });
+    assert.match(layout.font, /, serif$/);
+    assert.equal(layout.size, '16px');
+    assert.ok(layout.width >= idle - 1 && layout.singleLine && layout.separate && layout.fits, JSON.stringify({ idle, layout }));
+  };
+  await start.click();
+  await checkLayout(timer);
+  if (process.env.ELPIS_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/matilda-recording-empty-${width}.png` });
+  assert.equal(await mini.getByRole('button', { name: 'Send to Matilda' }).isDisabled(), true);
+  await cancel.click();
+  const draft = 'Keep the original message and its attached picture. '.repeat(8).trim();
+  await field.fill(draft);
+  await mini.getByLabel('Choose images').setInputFiles({ name: 'drawing.png', mimeType: 'image/png', buffer: PNG });
+  const image = mini.getByRole('img', { name: 'drawing.png' });
+  await image.waitFor();
+  await start.click();
+  await checkLayout(timer);
+  if (process.env.ELPIS_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/matilda-recording-${width}.png` });
+  await stop.click();
+  await checkLayout(mini.getByText('Transcribing…', { exact: true }));
+  fail.resolve();
+  await checkLayout(mini.getByText(error, { exact: true }));
+  assert.equal(await field.inputValue(), draft);
+  assert.ok(await image.isVisible());
+  await field.press('Control+End');
+  await start.click();
+  await checkLayout(timer);
+  await stop.click();
+  await page.waitForFunction(value => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Matilda"]')?.value === value, draft + ' New words.');
+  assert.ok(await image.isVisible());
+  assert.equal(attempts, 2);
+  assert.equal(f.posts.some((post: { path: string }) => post.path === '/api/love-spot/talk'), false);
   assert.deepEqual(f.errors, []);
 });
 

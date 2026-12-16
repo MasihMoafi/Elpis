@@ -281,8 +281,7 @@ for (const message of [
     assert.equal(f.sent.at(-1)!.text, "Are you still there?");
   });
 
-// Masih, 23 Oct: "set her thinking to low so it be faster, and set her to /fast as well".
-test("Matilda thinks at low effort and her chat asks for Fast once; a model without Fast still answers", async t => {
+test("Matilda defaults to medium effort and asks for Fast once even when the model refuses it", async t => {
   const f = await fixture(t);
   await f.talk.send({ text: "Hello", model: "text" });
   f.finish();
@@ -290,7 +289,7 @@ test("Matilda thinks at low effort and her chat asks for Fast once; a model with
   await f.talk.send({ text: "Again", model: "text" });
   assert.deepEqual(
     f.sent.map(item => item.effort),
-    ["low", "low"],
+    ["medium", "medium"],
   );
   assert.deepEqual(f.speeds, [{ id: "chat", enabled: true }], "Fast is asked for once, not on every message");
   const g = await fixture(t, { refuseFast: true });
@@ -324,6 +323,17 @@ test("a model from another connection starts Matilda a new chat; one from the sa
       ["Now on Claude", "claude/sonnet"],
     ],
   );
+});
+
+test("standalone Love Spot refuses a subscription default before looking for an alternative model", async t => {
+  const f = await fixture(t, { standalone: true });
+  Object.assign(f.client, { settings: async () => ({ main: { provider: "openai", model: "claude/sonnet" } }) });
+  const catalog = t.mock.method(f.client, "models");
+  await assert.rejects(f.talk.send({ text: "Hello", pinned: true }), { message: SUBSCRIPTION_BLOCKED });
+  await assert.rejects(f.talk.startFresh({ threadId: "chat" }), { message: SUBSCRIPTION_BLOCKED });
+  assert.equal(catalog.mock.callCount(), 0);
+  assert.equal(f.created.length, 0);
+  assert.equal(f.sent.length, 0);
 });
 
 test("standalone Love Spot uses the chosen account and never a Claude or Gemini subscription", async t => {

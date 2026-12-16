@@ -138,3 +138,48 @@ test('Narrow Settings keeps the selected section in view and separates wide fiel
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Narrow Settings keeps search focus and restores a reachable tab after an unmatched query', async () => {
+  const f = await fixture({ staticDir: process.env.ELPIS_RENDERER_OUT, width: 1100, height: 750, colorScheme: 'dark' });
+  const { page } = f;
+  try {
+    await f.open('chat-a');
+    await openSettings(page);
+    const tabs = page.getByRole('tablist', { name: 'Settings sections' });
+    await tabs.getByRole('tab', { name: 'Archived chats' }).click();
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.locator('.settings-nav [aria-orientation="horizontal"]').waitFor();
+    const search = page.getByLabel('Search settings', { exact: true });
+    const panel = page.locator('.settings-page').getByRole('tabpanel');
+    const focused = (element: HTMLElement) => document.activeElement === element;
+    const visibleTab = async (name: string) => {
+      const current = tabs.getByRole('tab', { name, exact: true, selected: true });
+      await current.waitFor();
+      assert.ok(await current.evaluate((tab: HTMLElement) => {
+        const bounds = tab.closest('[role="tablist"]')!.getBoundingClientRect();
+        const box = tab.getBoundingClientRect();
+        return box.left >= Math.max(0, bounds.left) - 1 && box.right <= Math.min(innerWidth, bounds.right) + 1;
+      }), name + ' stays inside the visible strip');
+      return current;
+    };
+
+    await search.fill('repository');
+    await visibleTab('Git & worktrees');
+    assert.ok(await search.evaluate(focused));
+    await search.fill('unknown-setting-4821');
+    await tabs.getByText('No setting matches.').waitFor();
+    assert.equal(await panel.count(), 0, 'unrelated settings cannot be changed behind an empty search');
+    await page.keyboard.press('Escape');
+    assert.equal(await search.inputValue(), '');
+    assert.ok(await search.evaluate(focused));
+    const git = await visibleTab('Git & worktrees');
+    await panel.waitFor();
+    await page.keyboard.press('ArrowDown');
+    assert.ok(await git.evaluate(focused));
+    for (const [key, name] of [['Home', 'General'], ['End', 'Archived chats']] as const) {
+      await page.keyboard.press(key);
+      assert.ok(await (await visibleTab(name)).evaluate(focused));
+    }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

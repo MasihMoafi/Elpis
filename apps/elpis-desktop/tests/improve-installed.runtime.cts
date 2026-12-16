@@ -30,8 +30,13 @@ const exec = promisify(execFile);
     await page.locator('.app-shell').waitFor(); await page.locator('.startup-splash').waitFor({ state: 'detached' });
     for (const theme of ['light', 'dark']) {
       await chooseTheme(page, theme); await openSettings(page);
-      await page.getByRole('button', { name: /^(Advanced|Configuration)$/, exact: true }).last().click();
+      const configuration = page.getByRole('tab', { name: 'Configuration', exact: true });
+      const legacy = page.getByRole('button', { name: /^(Advanced|Configuration)$/ });
+      await (before ? configuration.or(legacy).last() : configuration).click();
       const row = page.locator('.settings-row').filter({ hasText: 'Open config file' });
+      await row.waitFor({ state: 'attached' });
+      const advanced = page.getByRole('group', { name: 'Advanced configuration', exact: true });
+      if (await advanced.count() && await advanced.getAttribute('open') === null) await advanced.locator('summary').click();
       await row.locator('.settings-row-description').click({ button: 'right' });
       const discovered = page.waitForResponse((response: { url(): string; request(): { method(): string } }) => response.url().endsWith('/api/improvements/source') && response.request().method() === 'GET');
       await page.getByRole('menuitem', { name: 'Change this…', exact: true }).click();

@@ -81,6 +81,62 @@ for (const colorScheme of ['light']) test(`what Masih writes or draws on the boa
   } finally { await f.close(); }
 });
 
+test('Love Spot remembers its own model and effort without changing new chats', { timeout: 60000 }, async () => {
+  const { chooseOption, controlValue }: import('./controls.cts').Controls = require('./controls.cts');
+  const astra = 'gpt-6.3-astra';
+  const data = [['sol', 'GPT-6.1-Sol'], [astra, 'GPT-6.3-Astra'], ['luna', 'GPT-6-Luna']].map(([model, displayName]) => ({
+    id: model, model, displayName, inputModalities: ['text', 'image'],
+    supportedReasoningEfforts: ['low', 'medium', 'high'].map(reasoningEffort => ({ reasoningEffort })),
+  }));
+  const f = await loveSpotFixture({
+    configureClient(client: object) {
+      Object.assign(client, { models: async () => ({ data, nextCursor: null }) });
+    },
+  });
+  try {
+    const page: import('playwright-core').Page = f.page;
+    const chat = page.locator('.empty-chat');
+    const mainModel = chat.getByRole('combobox', { name: 'Model', exact: true });
+    const mainEffort = chat.getByRole('combobox', { name: 'Reasoning effort', exact: true });
+    const mainChoice = async () => {
+      await mainModel.filter({ hasText: /Sol/i }).waitFor();
+      return [await controlValue(mainModel), await controlValue(mainEffort)];
+    };
+    const before = await mainChoice();
+    await f.open(page);
+    const tools = page.locator('.love-spot-tools');
+    const model = tools.getByRole('group', { name: "Matilda's model" }).getByRole('combobox');
+    const effort = tools.getByRole('combobox', { name: 'Reasoning effort', exact: true });
+    const checkBoard = async (choice: string, level: string) => {
+      await model.and(page.locator(`[data-value="${choice}"]`)).waitFor();
+      await effort.and(page.locator(`[data-value="${level}"]`)).waitFor();
+      await model.click({ trial: true });
+      await effort.click({ trial: true });
+    };
+    await checkBoard(astra, 'medium');
+    await write(f, 'What is a prime number?');
+    await answered(f, 1);
+    assert.deepEqual([f.turns[0].model, f.turns[0].effort], [astra, 'medium']);
+
+    await model.click();
+    await page.getByRole('option', { name: /GPT-6-Luna/ }).click();
+    await checkBoard('luna', 'medium');
+    await chooseOption(effort, 'high');
+    await checkBoard('luna', 'high');
+    await page.getByRole('button', { name: 'New chat' }).first().click();
+    assert.deepEqual(await mainChoice(), before);
+    await page.reload();
+    await f.open(page);
+    await checkBoard('luna', 'high');
+    await write(f, 'Is seven prime?', 550);
+    await answered(f, 2);
+    assert.deepEqual([f.turns[1].model, f.turns[1].effort], ['luna', 'high']);
+    await page.getByRole('button', { name: 'New chat' }).first().click();
+    assert.deepEqual(await mainChoice(), before);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('who Matilda is: in the board menu, kept, and sent with what he writes', async () => {
   const f = await loveSpotFixture();
   try {

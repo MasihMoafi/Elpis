@@ -1,0 +1,76 @@
+import type { Locator, Page } from 'playwright-core';
+const { test }: typeof import('node:test') = require('node:test');
+const assert = require('node:assert/strict');
+const { fixture } = require('./parity-fixture.cts');
+
+test('label choices survive hiding and restoring controls, while Reset restores the defaults', async t => {
+  const f = await fixture({
+    width: 1440, height: 980,
+    routes: { '/api/threads/chat-a/permissions': (body: unknown) => body },
+  });
+  t.after(() => f.close());
+  const page: Page = f.page;
+  const bar = page.getByRole('group', { name: 'Chat controls', exact: true });
+  const permissions = bar.getByRole('button', { name: 'Change permissions', exact: true });
+  const add = bar.getByRole('button', { name: 'Add files and more', exact: true });
+  const agents = page.getByRole('group', { name: 'Elpis features' })
+    .getByRole('button', { name: 'Subagents', exact: true });
+  const menu = page.getByRole('menu', { name: 'Chat controls', exact: true });
+  const labels = page.getByRole('menu', { name: 'Show labels', exact: true });
+  const item = (name: string) => menu.getByRole('menuitem', { name, exact: true });
+  async function toggle(list: Locator, name: string, checked: boolean) {
+    const row = list.getByRole('menuitemcheckbox', { name, exact: true });
+    assert.equal(await row.getAttribute('aria-checked'), String(!checked), name);
+    await row.click();
+    assert.equal(await row.getAttribute('aria-checked'), String(checked), name);
+  }
+  async function checkLabels(custom: boolean) {
+    await agents.waitFor();
+    await permissions.waitFor();
+    await add.waitFor();
+    assert.equal((await add.innerText()).trim(), custom ? 'Add' : '');
+    assert.equal((await agents.innerText()).trim(), custom ? '' : 'Subagents');
+    assert.equal(Boolean((await permissions.innerText()).trim()), !custom);
+    assert.equal(await agents.getAttribute('aria-pressed'), 'true');
+  }
+
+  await f.open('chat-a');
+  await checkLabels(false);
+  assert.equal(await permissions.getAttribute('aria-description'), 'Ask for approval');
+  await page.getByRole('button', { name: 'Change folder', exact: true }).click({ button: 'right' });
+  await item('Show labels').click();
+  await toggle(labels, 'Add files and more', true);
+  await toggle(labels, 'Permissions', false);
+  await toggle(labels, 'Subagents', false);
+  await page.keyboard.press('Escape');
+  await labels.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  await checkLabels(true);
+
+  await bar.press('Shift+F10');
+  await toggle(menu, 'Permissions', false);
+  await toggle(menu, 'Subagents', false);
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await f.open('chat-a');
+  await page.getByRole('button', { name: 'Smart Prune', exact: true }).waitFor();
+  assert.equal(await permissions.count(), 0);
+  assert.equal(await agents.count(), 0);
+  await f.composer.fill('Preserve this draft');
+  const saved = page.waitForResponse('**/api/threads/chat-a/permissions');
+  await f.composer.press('Shift+Tab');
+  assert.deepEqual(await (await saved).json(), { permissions: 'auto' });
+  await bar.press('Shift+F10');
+  await item('Show all controls').click();
+  await checkLabels(true);
+  assert.equal(await permissions.getAttribute('aria-description'), 'Approve for me');
+
+  await bar.press('Shift+F10');
+  await toggle(menu, 'Subagents', false);
+  await item('Reset controls').click();
+  await checkLabels(false);
+  assert.equal(await permissions.getAttribute('aria-description'), 'Approve for me');
+  assert.equal(await f.composer.inputValue(), 'Preserve this draft');
+  assert.deepEqual(f.errors, []);
+});

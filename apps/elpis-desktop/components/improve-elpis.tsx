@@ -147,7 +147,7 @@ export function ImproveElpis({ threadId }: { threadId?: string }) {
       pointed.current = element;
       appendContextMenuItem(
         event,
-        <DropdownMenuItem data-slot="change-menuitem" className="elpis-change-menuitem" onClick={() => void begin(element)}>
+        <DropdownMenuItem data-slot="change-menuitem" onClick={() => void begin(element)}>
           {changeLabel}
         </DropdownMenuItem>,
       );

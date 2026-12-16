@@ -85,16 +85,17 @@ test('invalid inline math stays literal beside a valid display equation', t => {
 for (const colorScheme of ['light', 'dark']) {
   const literals = [
     '**bold** x<3 <30 foo:cry :crying',
-    'https://example.org/m**2/:cry',
-    '`m**2 :cry` and ``a ` b <3 m**2``',
+    'count>=2 max*(n+1) x>=2kg $5/month',
+    'https://example.org/m**2/:cry https://example.org/?q=x>=2&sort=n*(n+1)',
+    '`m**2 :cry x>=2 n*(n+1)` and ``a ` b <3 m**2``',
     '```txt\n$x^2$ :D =)))\n```',
   ];
-  const prompt = ['Area m**2 costs $5 and $x^2$ follows.', 'سلام :cry، <3 :D =))) :butt:', ...literals].join('\n');
+  const prompt = ['Area m**2 costs $5 and $x^2$ follows.', 'برای x>=2، حاصل n*(n+1) چیست؟', 'سلام :cry، <3 :D =))) :butt:', ...literals].join('\n');
   test(`sent formulas and emoji preserve literal text and the source for Copy and Edit · ${colorScheme}`, t => using(t, {}, async ({ page }) => {
     const turn = page.locator('.user-turn').filter({ hasText: 'Area' });
     const body = turn.locator('.message-body');
     assert.deepEqual(await body.evaluate(element =>
-      Array.from(element.querySelectorAll('math annotation'), node => node.textContent)), ['m^{2}', 'x^2']);
+      Array.from(element.querySelectorAll('math annotation'), node => node.textContent)), ['m^{2}', 'x^2', 'x\\ge 2', 'n\\cdot (n+1)']);
     const visible = await body.innerText();
     assert.ok(visible.includes('costs $5 and'));
     assert.ok(visible.includes('سلام 😢، ❤️ 😃 🤣'));

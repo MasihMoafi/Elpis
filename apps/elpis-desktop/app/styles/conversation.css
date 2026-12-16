@@ -5,7 +5,7 @@
 .settings-mode .settings-nav { position:static; height:100%; overflow:auto; align-content:start; background:var(--sidebar); border-right:1px solid var(--hairline); padding:10px 8px 16px; gap:6px; }
 .settings-mode .settings-page { max-width:none; height:100%; overflow:auto; padding:var(--page-pad); }
 /* The content column is centred in the space beside the navigation, as in ChatGPT and Claude (27 Oct). */
-.settings-mode .settings-page > :is([role="tabpanel"], .settings-page-header, .settings-group) { max-width:var(--page-content-width); margin-inline:auto; }
+.settings-mode .settings-page > :is([role="tabpanel"], .settings-page-header, .settings-group) { max-width:var(--settings-content-width, var(--page-content-width)); margin-inline:auto; }
 /* "Back to app" and "Back to Agents": one back row, its arrow on the content's left edge. */
 /* Title, search and section headings as in the ChatGPT app's Settings: a bold title with room around it, grey sentence-case
    headings with room above. One rule for every window height (7 and 10 Nov: "too cramped", "all titles in settings"). */
@@ -477,6 +477,34 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .composer-pill, .composer .model-select { height:var(--control-h); font-size:var(--text-xs); }
 .composer-pill:hover:not(:disabled), .composer .model-select:hover:not(:disabled) { background:var(--hover); color:var(--foreground); border-color:var(--hairline); }
 .composer .model-trigger-provider { display:none; }
+/* The row lists only explicit choices. Unlisted controls keep their normal layout. */
+.composer-controls[data-labeled-controls~="add"] .composer-plus { width:auto; padding-inline:8px; gap:6px; font-size:var(--text-xs); }
+[data-labeled-controls~="add"] .composer-plus [data-control-label] { display:inline; }
+[data-icon-controls~="plan"] .plan-pill [data-control-label] { display:none; }
+:is([data-icon-controls~="model"], [data-labeled-controls~="model"]) [data-composer-control="model"] [data-control-glyph],
+:is([data-icon-controls~="effort"], [data-labeled-controls~="effort"]) [data-composer-control="effort"] [data-control-glyph] { display:block; }
+.composer-controls:is([data-icon-controls~="effort"], [data-labeled-controls~="effort"]) [data-composer-control="effort"] [data-slot="select-value"] { display:flex; align-items:center; gap:6px; }
+[data-icon-controls~="effort"] [data-composer-control="effort"] > [data-slot="select-value"] + * { display:none; }
+.feature-chip > [data-control-icon] { display:none; width:var(--icon-size); height:var(--icon-size); }
+:is([data-icon-controls~="smartPrune"], [data-labeled-controls~="smartPrune"]) [data-composer-control="smartPrune"],
+:is([data-icon-controls~="subagents"], [data-labeled-controls~="subagents"]) [data-composer-control="subagents"],
+:is([data-icon-controls~="rag"], [data-labeled-controls~="rag"]) [data-composer-control="rag"] {
+  & > .feature-dot { display:none; }
+  & > [data-control-icon] { display:block; }
+  &[aria-pressed="true"] { background:var(--selected); }
+}
+.composer-controls[data-icon-controls~="permissions"] [data-composer-control="permissions"],
+.composer-controls[data-icon-controls~="model"] [data-composer-control="model"],
+.composer-controls[data-icon-controls~="effort"] [data-composer-control="effort"],
+[data-icon-controls~="project"] [data-composer-control="project"],
+[data-icon-controls~="branch"] [data-composer-control="branch"],
+[data-icon-controls~="environment"] [data-composer-control="environment"],
+[data-icon-controls~="smartPrune"] [data-composer-control="smartPrune"],
+[data-icon-controls~="subagents"] [data-composer-control="subagents"],
+[data-icon-controls~="rag"] [data-composer-control="rag"] {
+  flex:none; width:var(--control-h); min-width:var(--control-h); justify-content:center; padding-inline:0; gap:0;
+  & :is([data-control-label], [data-control-chevron]) { display:none; }
+}
 /* Sidebar */
 /* Group labels in the sidebar and in Settings' navigation. */
 .section-label { display:flex; align-items:center; height:var(--row-h); line-height:1; color:var(--muted-foreground); padding:0 8px; }

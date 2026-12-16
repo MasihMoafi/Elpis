@@ -9,6 +9,7 @@ import {
   SaveFeedback,
   SettingRow,
   SettingsActions,
+  SettingsDisclosure,
   SettingsGroup,
   SettingsHeader,
   MiddlePath,
@@ -81,7 +82,7 @@ const OPTIONS: {
 
 /** The Elpis config file; opened in the Files pane. */
 function ConfigFile() {
-  const [path, setPath] = useState<string | null>(null);
+  const [path, setPath] = useState<string | null>();
   useEffect(() => {
     api<{ configPath?: string | null }>("/mcp")
       .then(value => setPath(value.configPath ?? null))
@@ -91,7 +92,7 @@ function ConfigFile() {
     <SettingRow
       title="Open config file"
       scope="this device"
-      description="Settings on this page are saved here. Other options can be edited in the file."
+      description="The config file stores these settings and additional options for this device."
     >
       <span className={`settings-path${path ? "" : " unset"}`} title={path ?? undefined}>
         {path ? (
@@ -99,7 +100,7 @@ function ConfigFile() {
             <MiddlePath text={path} />
           </FileRefLink>
         ) : (
-          "Not reported"
+          path === undefined ? "Finding file…" : "File path unavailable"
         )}
       </span>
     </SettingRow>
@@ -127,7 +128,7 @@ function DefaultPermissions({
   return (
     <SettingRow
       title="Default permissions"
-      description={`${current ? `${current.description}. ` : ""}Applies to chats without their own choice, including existing chats and the terminal. Automatic agents never ask for approval. The composer’s permissions menu changes one chat; Bypass permissions is chosen there.`}
+      description={`${current ? `${current.description}. ` : ""}Automatic agents never ask for approval. Use the permissions menu in a chat to override this default or choose Bypass permissions.`}
     >
       <Choice
         label="Default permissions"
@@ -150,7 +151,7 @@ function ConfigOptionsGroup({ settings }: { settings: ElpisSettings }) {
       title="Conversation defaults"
       description={
         writable
-          ? "Saved in the Elpis config. Permissions follow chats without their own choice; other defaults apply to new chats."
+          ? "Defaults apply to new chats. Permissions also apply to existing chats and the terminal unless you choose another mode there."
           : settings.write.reason
       }
     >
@@ -195,46 +196,54 @@ function ConfigOptionsGroup({ settings }: { settings: ElpisSettings }) {
   );
 }
 
-function NetworkSettings({ settings }: { settings: ElpisSettings }) {
+function AdvancedConfiguration({ settings }: { settings: ElpisSettings }) {
   const saver = useSaver();
   const features = settings.features;
   const proxy = features?.data.find(feature => feature.key === "respect_system_proxy");
   const fallback = features?.data.find(feature => feature.key === "system_proxy_fallback");
-  if (!features?.available || !proxy || !fallback) return null;
-  const mode = proxy.enabled ? "system" : fallback.enabled ? "automatic" : "direct";
-  const reason = proxy.reason || fallback.reason || (!editable(settings) && settings.write.reason);
+  const network = Boolean(features?.available && proxy && fallback);
+  const mode = proxy?.enabled ? "system" : fallback?.enabled ? "automatic" : "direct";
+  const reason = proxy?.reason || fallback?.reason || (!editable(settings) && settings.write.reason);
   return (
-    <SettingsGroup title="Network">
-      <SettingRow
-        title="Codex connection"
-        description={
-          reason ||
-          "Automatic can retry startup requests through a proxy. Choose Use system proxy for account checks and chats. On Linux, configure the manual proxy in GNOME."
-        }
-      >
-        <Choice
-          label="Codex connection"
-          value={mode}
-          options={[
-            { value: "automatic", label: "Automatic" },
-            { value: "system", label: "Use system proxy" },
-            { value: "direct", label: "Direct" },
-          ]}
-          disabled={Boolean(reason) || !editable(settings) || saver.pending !== null}
-          onChange={next => void saver.run(
-            "network",
-            () => saveSettings("/settings", {
-              version: settings.version,
-              features: { respect_system_proxy: next === "system", system_proxy_fallback: next === "automatic" },
-            }),
-            "Proxy setting saved. Restart the Elpis runtime to apply it.",
-          )}
-        />
-      </SettingRow>
-      {saver.outcome && (
-        <SaveFeedback outcome={saver.outcome} onReload={() => void saver.run("reload", reloadSettings, "Settings reloaded.")} />
+    <SettingsDisclosure title="Advanced configuration" summary={network ? "Config file and network" : "Config file"}>
+      <ConfigFile />
+      {network && (
+        <SettingRow
+          title="Codex connection"
+          description={
+            reason
+              ? `Network proxy settings. ${reason}`
+              : "Automatic can retry startup requests through a proxy. Use the system proxy for account checks and chats. On Linux, set the manual proxy in GNOME network settings."
+          }
+        >
+          <Choice
+            label="Codex connection"
+            value={mode}
+            options={[
+              { value: "automatic", label: "Automatic" },
+              { value: "system", label: "Use system proxy" },
+              { value: "direct", label: "Direct" },
+            ]}
+            disabled={Boolean(reason) || !editable(settings) || saver.pending !== null}
+            onChange={next => void saver.run(
+              "network",
+              () => saveSettings("/settings", {
+                version: settings.version,
+                features: { respect_system_proxy: next === "system", system_proxy_fallback: next === "automatic" },
+              }),
+              "Proxy setting saved. Restart the Elpis runtime to apply it.",
+            )}
+          />
+        </SettingRow>
       )}
-    </SettingsGroup>
+      {network && saver.outcome && (
+        <SettingsActions
+          feedback={
+            <SaveFeedback outcome={saver.outcome} onReload={() => void saver.run("reload", reloadSettings, "Settings reloaded.")} />
+          }
+        />
+      )}
+    </SettingsDisclosure>
   );
 }
 
@@ -246,16 +255,13 @@ export function ConfigurationSettings({ onOpenMother }: { onOpenMother?: (() => 
       <SettingsLoader>
         {settings => (
           <>
-            <SettingsGroup title="Elpis">
-              <ConfigFile />
-            </SettingsGroup>
-            <NetworkSettings settings={settings} />
             <ConfigOptionsGroup settings={settings} />
             <SubagentLimit settings={settings} />
             <CatalogNotice error={error} />
             <ModelSettings value={settings} models={models} />
             <MotherAgentSettings onOpenMother={onOpenMother} settings={settings} models={models} />
             <PrunerSettings value={settings} models={models} />
+            <AdvancedConfiguration settings={settings} />
           </>
         )}
       </SettingsLoader>

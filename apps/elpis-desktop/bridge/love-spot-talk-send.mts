@@ -1,3 +1,4 @@
+import { CONFIG_OPTIONS } from "./elpis-features.mts";
 import { attachmentInput } from "./attachments.mts";
 import { agentColor } from "../lib/love-spot.ts";
 import { PAINTING } from "./love-spot-talk-prompt.mts";
@@ -7,6 +8,7 @@ import type { Client, Entry, Item, Scene } from "./love-spot-talk-types.mts";
 export type SendBody = {
   text: string;
   model?: string | undefined;
+  effort?: string | undefined;
   provider?: string | undefined;
   revision?: string;
   persona?: string;
@@ -17,8 +19,14 @@ export type SendBody = {
   portrait?: string;
 };
 
+function validateEffort(value: unknown) {
+  if (value !== undefined && (typeof value !== "string" || !CONFIG_OPTIONS.reasoningEffort.values.includes(value)))
+    throw new BridgeError("Invalid reasoning effort");
+}
+
 export function validateSendBody(body: SendBody) {
-  object(body, ["text", "model", "provider", "revision", "persona", "pinned", "attachments", "drawingOnly", "pageSession", "portrait"]);
+  object(body, ["text", "model", "provider", "effort", "revision", "persona", "pinned", "attachments", "drawingOnly", "pageSession", "portrait"]);
+  validateEffort(body.effort);
   if (body.portrait !== undefined &&
     (typeof body.portrait !== "string" || body.portrait.length > 700000 ||
       !/^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(body.portrait)))
@@ -40,23 +48,34 @@ export function validateSendBody(body: SendBody) {
 }
 
 /** Reads every model page: an unknown model never gets an unverified image attachment. */
-export async function findModel(client: Client, provider: string | undefined, model: string | undefined) {
-  let cursor, selected;
+export async function findModel(
+  client: Client,
+  provider: string | undefined,
+  model: string | undefined,
+  fallback?: string | null,
+) {
+  let cursor, selected, alternate;
   const cursors = new Set();
   do {
     const catalog = (await client.models({
       ...(provider ? { provider } : {}),
       ...(cursor ? { cursor } : {}),
     })) as {
-      data: { model: string; inputModalities?: string[] }[];
+      data: {
+        model: string;
+        inputModalities?: string[];
+        supportedReasoningEfforts?: { reasoningEffort: string }[];
+        defaultReasoningEffort?: string;
+      }[];
       nextCursor?: string | null;
     };
     selected = catalog.data.find(item => item.model === model);
+    if (fallback) alternate ??= catalog.data.find(item => item.model === fallback);
     cursor = catalog.nextCursor;
     if (cursor && cursors.has(cursor)) throw new BridgeError("Could not read the model list.", 502);
     cursors.add(cursor);
   } while (!selected && cursor);
-  return selected;
+  return selected ?? alternate;
 }
 
 export type Attachment = {
@@ -117,8 +136,9 @@ export const pictureAttachment = (picture: string): Attachment => ({
 });
 
 export function validateMatildaSettings(body: Record<string, unknown>) {
-  object(body, ["replies", "model", "provider", "ifUnchosen"]);
-  if (body.ifUnchosen !== undefined && (body.ifUnchosen !== true || !body.model || "replies" in body))
+  object(body, ["replies", "model", "provider", "effort", "ifUnchosen"]);
+  validateEffort(body.effort);
+  if (body.ifUnchosen !== undefined && (body.ifUnchosen !== true || !body.model || "replies" in body || "effort" in body))
     throw new BridgeError("Invalid Matilda migration");
   if (body.replies !== undefined && typeof body.replies !== "boolean") throw new BridgeError("Invalid Matilda setting");
   for (const key of ["model", "provider"]) if (body[key] !== undefined && body[key] !== null) text(body[key], key, 200);

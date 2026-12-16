@@ -15,11 +15,18 @@ export function moveClearedChatDraft(
   const stillSelected = selectedId === original;
   const text = stillSelected ? composer.textRef.current : drafts.savedDraft(original);
   const files = stillSelected ? attachments.attachmentsRef.current : drafts.savedAttachments(original);
-  if (!text && !files.length) return;
+  const pending = attachments.pendingFileRead.current;
+  if (!text && !files.length && pending?.draftKey !== original) return;
   const mentions = stillSelected ? [...composer.pickedMentions.current.values()] : drafts.savedMentions(original);
-  const occupied = (key: string) => drafts.savedDraft(key) || drafts.savedAttachments(key).length;
+  // The destination may be open with its own image still decoding and no text yet.
+  const occupied = (key: string) => pending?.draftKey === key || drafts.savedDraft(key) || drafts.savedAttachments(key).length;
   const target = occupied(fresh) ? `recovery-${fresh}` : fresh;
   if (target !== fresh && occupied(target)) return; // Leave the draft accessible through Previous chat.
+  if (pending?.draftKey === original) {
+    pending.draftKey = target;
+    pending.chatId = fresh;
+    attachments.sendAfterReading.current = null;
+  }
   drafts.saveDraft(target, text, mentions);
   drafts.saveAttachments(target, files);
   drafts.saveDraft(original, "");

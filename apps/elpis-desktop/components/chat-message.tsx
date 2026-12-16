@@ -46,7 +46,8 @@ import { ImageViewStep } from "@/components/image-view-step";
 import { FilePathText } from "@/components/file-ref";
 import { ItemEdits } from "@/components/edit-rows";
 
-import { unreadable, type Item, type Thread } from "@/lib/api";
+import { unreadable, type Item, type PendingImages, type Thread } from "@/lib/api";
+import { ImageSendStatus, PendingImage, pendingImageFiles } from "@/components/pending-images";
 
 import { plainText } from "@/lib/message-copy";
 import { useReadAloud } from "@/components/read-aloud";
@@ -83,6 +84,7 @@ export function ChatMessage({
   editPending,
   editError,
   mediaBase,
+  pendingImages,
   activityLabel,
   onReply,
   reference,
@@ -113,6 +115,7 @@ export function ChatMessage({
   editError?: string | undefined;
   editPending?: boolean;
   mediaBase?: string;
+  pendingImages?: PendingImages;
   activityLabel?: string;
 }) {
   const speech = useReadAloud();
@@ -126,7 +129,11 @@ export function ChatMessage({
       attached = content
         .map((part, index) => ({ part, index, file: fileAttachment(part) }))
         .filter(({ part, file }) => part.type !== "text" || file),
-      attachments = attached.map(({ part, file }) => file || attachmentLabel(part));
+      previews = pendingImageFiles(pendingImages).map(file => ({
+        file, label: attachmentLabel({ type: "image", name: file.name }),
+      })),
+      previewLabels = previews.map(preview => preview.label),
+      attachments = [...attached.map(({ part, file }) => file || attachmentLabel(part)), ...previewLabels];
     const replies = attached.flatMap(({ part, file }) => {
       const reply = file
         ? readReply({ name: file, type: "text", text: text(part.text).slice(`File: ${file}\n`.length) })
@@ -139,7 +146,7 @@ export function ChatMessage({
           file !== DRAWING_NOTE &&
           (!file || !readReply({ name: file, type: "text", text: text(part.text).slice(`File: ${file}\n`.length) })),
       ),
-      attachmentContent = shown.length ? (
+      attachmentContent = shown.length || pendingImages ? (
         <ul className="mt-2 space-y-3 text-sm" aria-label="Message attachments">
           {shown.map(({ part, index, file }) => (
             <li key={index}>
@@ -153,10 +160,16 @@ export function ChatMessage({
                   </pre>
                 </Disclosure>
               ) : (
-                <RecordedAttachment part={part} index={index} mediaBase={mediaBase} />
+                <RecordedAttachment key={text(part.type)} part={part} index={index} mediaBase={mediaBase} />
               )}
             </li>
           ))}
+          {previews.map(({ file, label }, index) => (
+            <li key={`preview-${index}`}>
+              <PendingImage file={file} label={label} />
+            </li>
+          ))}
+          {pendingImages && <li><ImageSendStatus pending={pendingImages} /></li>}
         </ul>
       ) : undefined;
     const originalBody = routerMessageText(
@@ -215,7 +228,7 @@ export function ChatMessage({
         ))}
         body={body}
         bodyContent={bodyContent}
-        copyText={copyText}
+        copyText={previewLabels.length ? [copyText, ...previewLabels].filter(Boolean).join("\n") : copyText}
         attachments={attachments}
         attachmentContent={attachmentContent}
         onEdit={edit}

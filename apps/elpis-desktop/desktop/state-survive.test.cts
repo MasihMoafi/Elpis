@@ -95,6 +95,30 @@ test("reading options patch the preferences as the renderer saves them; wrong va
     await assert.rejects(store.patch({ key, baseRevision: 1, changes }), /Unsupported/, JSON.stringify(changes));
 });
 
+test("chat and Settings widths persist separately and invalid patches cannot replace either", async t => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "elpis-widths-"));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const file = path.join(folder, "workspace.json");
+  const key = "elpis-preferences-v1";
+  const store = createStateStore(file);
+  const reopened = () => JSON.parse(createStateStore(file).read()[key]);
+  await store.patch({ key, baseRevision: 0, changes: { transcriptWidth: "m", transcriptWidthPx: 620 } });
+  await store.patch({ key, baseRevision: 1, changes: { settingsWidthPx: -1 } });
+  const expected = { transcriptWidth: "m", transcriptWidthPx: 620, settingsWidthPx: -1 };
+  assert.deepEqual(reopened(), expected);
+  for (const changes of [
+    { transcriptWidthPx: 470, settingsWidthPx: 860 },
+    { transcriptWidthPx: 1601 },
+    { settingsWidthPx: 861 },
+    { settingsWidthPx: "720" },
+    { settingsWidthPx: -2 },
+  ])
+    await assert.rejects(store.patch({ key, baseRevision: 2, changes }), /Unsupported/);
+  assert.deepEqual(reopened(), expected);
+  await store.patch({ key, baseRevision: 2, changes: { transcriptWidthPx: 0 } });
+  assert.deepEqual(reopened(), { ...expected, transcriptWidthPx: 0 });
+});
+
 test("A70: Settings orders and cross-group membership survive reopening the real desktop store", async () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "elpis-settings-order-")), "workspace.json");
   const key = "elpis-preferences-v1",

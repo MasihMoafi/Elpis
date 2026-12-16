@@ -17,6 +17,7 @@ export function Voice({
   persistent = false,
   unavailableReason,
   statusHost,
+  showLabel = false,
 }: {
   threadId: string;
   disabled: boolean;
@@ -24,6 +25,7 @@ export function Voice({
   persistent?: boolean;
   unavailableReason?: string;
   statusHost?: HTMLElement | null;
+  showLabel?: boolean;
 }) {
   const live = useLiveVoice();
   const [available, setAvailable] = useState(false);
@@ -86,6 +88,7 @@ export function Voice({
             size="icon"
             variant="ghost"
             disabled={disabled}
+            data-composer-control="voice"
             aria-label="Start voice chat"
             title={
               persistent
@@ -95,6 +98,7 @@ export function Voice({
             onClick={() => live.start(threadId, persistentRef.current ? "board" : "chat")}
           >
             <AudioLines size={16} />
+            {showLabel && <span data-control-label="">Voice</span>}
           </Button>
         ) : (
           <>
@@ -114,11 +118,13 @@ export function Voice({
               type="button"
               size="icon"
               variant="ghost"
+              data-composer-control="voice"
               aria-label="End voice chat"
               title="End voice chat"
               onClick={() => live.end()}
             >
               <PhoneOff size={16} />
+              {showLabel && <span data-control-label="">End call</span>}
             </Button>
           </>
         )}

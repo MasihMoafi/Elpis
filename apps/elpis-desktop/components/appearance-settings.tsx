@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDelete } from "@/components/confirm-delete";
@@ -15,6 +15,7 @@ import {
   SettingsHeader,
   SettingsNotice,
 } from "@/components/settings/rows";
+import { ReadingWidth } from "@/components/settings/reading-width";
 import { savePreferences, usePreferences, type Accent, type Preferences } from "@/lib/preferences";
 import {
   BUILT_IN_THEMES,
@@ -25,7 +26,7 @@ import {
   type CustomTheme,
   type ThemeColor,
 } from "@/lib/theme-palettes";
-import { codeFontProblem, textFont, TRANSCRIPT_WIDTHS, type ChatFont, type ReadingStep, type TranscriptWidth } from "@/lib/reading";
+import { codeFontProblem, textFont, type ChatFont, type ReadingStep } from "@/lib/reading";
 import { errorText } from "@/lib/error-text.mts";
 
 export type ThemeChoice = "system" | "light" | "dark";
@@ -38,12 +39,6 @@ const SIZES: { value: ReadingStep; label: string }[] = [
   { value: "s", label: "Small" },
   { value: "m", label: "Medium" },
   { value: "l", label: "Large" },
-];
-const WIDTHS: { value: TranscriptWidth; label: string }[] = [
-  { value: "compact", label: "Compact" },
-  { value: "s", label: "Narrow" },
-  { value: "m", label: "Medium" },
-  { value: "l", label: "Wide" },
 ];
 // Probe only local faces. The app does not request access to the user's font inventory.
 const LOCAL_FONTS = [
@@ -92,11 +87,14 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
     setNotice("");
     try {
       savePreferences(patch);
+      return true;
     } catch (cause) {
       setNotice(`Could not save this preference: ${errorText(cause)}`);
+      return false;
     }
   };
-  const savedThemes = parseCustomThemes(preferences.customThemes);
+  // Font discovery and unrelated preference changes must not reset an unfinished theme.
+  const savedThemes = useMemo(() => parseCustomThemes(preferences.customThemes), [preferences.customThemes]);
   const themes = [...BUILT_IN_THEMES, ...savedThemes];
   const selectedId = themes.some(item => item.id === preferences.selectedPalette)
     ? preferences.selectedPalette
@@ -119,7 +117,7 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
   return (
     <div aria-label="Appearance">
       <SettingsHeader title="Appearance" description="Saved on this device." />
-      <SettingsGroup>
+      <SettingsGroup title="Colours and shape">
         <SettingRow title="Theme" description="Use light or dark, or follow your system.">
           <Segmented label="Theme" value={theme} options={OPTIONS} onChange={onTheme} />
         </SettingRow>
@@ -146,7 +144,7 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
           />
         </SettingRow>
         <SettingRow title="Colour palette" description="Choose Elpis colours or make and save your own full theme.">
-          <div className="flex w-52 min-w-0 max-w-full flex-col gap-2 [&>.settings-choice]:w-full">
+          <div className="settings-palette-controls flex w-52 min-w-0 max-w-full flex-col gap-2 [&>.settings-choice]:w-full">
             <Choice
               label="Theme palette"
               value={selectedId}
@@ -171,6 +169,12 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
             />
           </SettingRow>
         )}
+      </SettingsGroup>
+      <SettingsGroup title="Layout">
+        <ReadingWidth scope="chat" preferences={preferences} save={save} />
+        <ReadingWidth scope="settings" preferences={preferences} save={save} />
+      </SettingsGroup>
+      <SettingsGroup title="Fonts and text size">
         <SettingRow title="Interface font" description="Menus, sidebars and panels.">
           <FontChoice scope="interface" preferences={preferences} fonts={fonts} save={save} />
         </SettingRow>
@@ -204,17 +208,6 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
             onChange={codeSize => save({ codeSize })}
           />
         </SettingRow>
-        <SettingRow
-          title="Transcript width"
-          description={`Chat width is capped at ${TRANSCRIPT_WIDTHS[preferences.transcriptWidth]} for messages and the composer. Compact also narrows pages.`}
-        >
-          <Segmented
-            label="Transcript width"
-            value={preferences.transcriptWidth}
-            options={WIDTHS}
-            onChange={transcriptWidth => save({ transcriptWidth })}
-          />
-        </SettingRow>
         <CodeFont font={preferences.codeFont} onSave={codeFont => save({ codeFont })} />
       </SettingsGroup>
       {selectedTheme && (
@@ -244,17 +237,21 @@ function FontChoice({
   scope: "interface" | "chat";
   preferences: Preferences;
   fonts: string[];
-  save: (patch: Partial<Preferences>) => void;
+  save: (patch: Partial<Preferences>) => boolean;
 }) {
   const chat = scope === "chat";
   const label = chat ? "Chat font" : "Interface font";
   const choice = chat ? preferences.chatFont : preferences.interfaceFont;
-  const name = chat ? preferences.chatFontName : preferences.interfaceFontName;
+  const name = (chat ? preferences.chatFontName : preferences.interfaceFontName).trim();
+  const triggerId = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const problem = draft === null ? null : codeFontProblem(draft);
-  const families = choice === "custom" && name && !codeFontProblem(name) && !fonts.includes(name)
-    ? [name, ...fonts] : fonts;
+  const saved = name && !codeFontProblem(name) ? name : "";
+  const installed = fonts.find(family => family.toLowerCase() === saved.toLowerCase());
+  const families = saved && !installed ? [saved, ...fonts] : fonts;
+  const fallback = chat ? "default" : "sans";
+  const selectedKey = choice !== "custom" ? choice : saved ? `local:${installed ?? saved}` : fallback;
   const options: { value: ChatFont; label: string; family?: string }[] = [
     ...(chat ? [{ value: "default" as const, label: "Match interface" }] : []),
     { value: "sans", label: chat ? "Inter" : "Inter (default)" },
@@ -265,25 +262,33 @@ function FontChoice({
     { value: "serif", label: "Serif" },
   ];
   const optionKey = (option: (typeof options)[number]) => option.family ? `local:${option.family}` : option.value;
-  function saveName(family: string) {
-    save(chat ? { chatFont: "custom", chatFontName: family } : { interfaceFont: "custom", interfaceFontName: family });
+  function closeDraft() {
     setDraft(null);
+    document.getElementById(triggerId)?.focus();
+  }
+  function saveName(family: string) {
+    const success = save(chat
+      ? { chatFont: "custom", chatFontName: family }
+      : { interfaceFont: "custom", interfaceFontName: family });
+    if (success && draft !== null) closeDraft();
   }
   return (
     <>
       <OptionSelect
+        id={triggerId}
         aria-label={label}
         className="settings-choice"
         finalFocus={input}
-        value={choice === "custom" && families.includes(name) ? `local:${name}` : choice}
+        value={selectedKey}
         onChange={event => {
           const selected = options.find(option => optionKey(option) === event.target.value);
           if (!selected) return;
           if (selected.family) return saveName(selected.family);
           if (selected.value === "custom") return setDraft(name);
-          setDraft(null);
-          if (chat) save({ chatFont: selected.value });
-          else if (selected.value !== "default") save({ interfaceFont: selected.value });
+          const success = chat
+            ? save({ chatFont: selected.value })
+            : selected.value !== "default" && save({ interfaceFont: selected.value });
+          if (success) setDraft(null);
         }}
       >
         {options.map(option => (
@@ -314,14 +319,14 @@ function FontChoice({
             onKeyDown={event => {
               if (event.key === "Escape") {
                 event.stopPropagation();
-                setDraft(null);
+                closeDraft();
               }
             }}
           />
           <Button type="submit" variant="outline" aria-label={`Save ${label.toLowerCase()}`} disabled={!!problem || !draft.trim()}>
             Save
           </Button>
-          <Button type="button" variant="ghost" onClick={() => setDraft(null)}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={closeDraft}>Cancel</Button>
           {problem && <SettingsNotice tone="alert">{problem}</SettingsNotice>}
         </form>
       )}
@@ -354,7 +359,7 @@ function ThemeEditor({
       return (
         <label
           key={key}
-          className="grid min-w-0 grid-cols-[minmax(0,1fr)_36px_minmax(6rem,8rem)] items-center gap-2 text-sm"
+          className="grid min-w-0 settings-theme-color items-center gap-2 text-sm"
         >
           <span>{label}</span>
           <input
@@ -393,14 +398,14 @@ function ThemeEditor({
         title="Light theme colors"
         description="Used when Theme is set to Light, or System follows a light appearance."
       >
-        <div className="grid gap-2 sm:grid-cols-2">{colorFields("light")}</div>
+        <div className="settings-theme-colors">{colorFields("light")}</div>
       </SettingRow>
       <SettingRow
         stacked
         title="Dark theme colors"
         description="Used when Theme is set to Dark, or System follows a dark appearance."
       >
-        <div className="grid gap-2 sm:grid-cols-2">{colorFields("dark")}</div>
+        <div className="settings-theme-colors">{colorFields("dark")}</div>
       </SettingRow>
       {!valid && (
         <p className="text-sm text-destructive" role="alert">

@@ -197,20 +197,19 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     setSlashNotice,
     fastOn,
   );
-  const imageBlocked =
-    attachments.some(part => part.type === "image") &&
-    !!knownModel?.inputModalities &&
-    !knownModel.inputModalities.includes("image");
+  const pendingImages = attachmentState.hasPendingImages(selectedRef.current?.id || newDraftKey.current);
+  const modelRejectsImages = !!knownModel?.inputModalities && !knownModel.inputModalities.includes("image");
+  const imageBlocked = modelRejectsImages && (pendingImages || attachments.some(part => part.type === "image"));
   const canSendFollowUp = !!selected && !!activeTurn && !continues;
   const mutationBusy = busy || previous.rewindState.rewindBusy;
   const sendBlocked =
     !!projectState.draftCheck?.error ||
     (shellMode && projectState.projectChanging) ||
     readOnlyRun ||
-    (!text.trim() && !attachments.length) ||
+    (!text.trim() && !attachments.length && !pendingImages) ||
     (mutationBusy && (!canSendFollowUp || shellMode)) ||
     dictating ||
-    attaching ||
+    (attaching && !pendingImages) ||
     imageBlocked ||
     !ready ||
     !connected ||
@@ -360,6 +359,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     fastNoticeOwner,
     fastSuccess,
     visibleSlashNotice,
+    modelRejectsImages,
     imageBlocked,
     canSendFollowUp,
     sendBlocked,

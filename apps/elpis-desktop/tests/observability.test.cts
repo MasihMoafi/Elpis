@@ -235,6 +235,32 @@ test('Observability shows the selected chat as the Trajectory page, names it, an
   } finally { await f.close(); }
 });
 
+test('a long branch leaves the trajectory and the last project count reachable in a short narrow window', async () => {
+  const branch = 'feature/' + 'long-segment/'.repeat(15) + 'review';
+  const f = await parityFixture({ width: 1280, routes: {
+    '/api/threads/chat-a/git': () => ({ branch, uncommitted: 3, worktrees: 2, unmerged: { local: 1, remote: 4 }, stashes: 7 }),
+  } });
+  try {
+    const { page } = f;
+    await f.open('chat-a');
+    await page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true }).click();
+    const health = page.locator('.observability-health');
+    await health.getByText(branch, { exact: true }).waitFor();
+    await page.setViewportSize({ width: 390, height: 480 });
+    const trajectory = page.locator('iframe[title="Trajectory"]');
+    const box = await trajectory.boundingBox();
+    assert.ok(box && box.height >= 100 && box.y + box.height <= 481, 'The trajectory stays in view');
+    const stashes = health.getByText('7', { exact: true });
+    await stashes.scrollIntoViewIfNeeded();
+    assert.ok(await stashes.evaluate((el: HTMLElement) => {
+      const bounds = el.closest('dl')!.getBoundingClientRect();
+      const count = el.getBoundingClientRect();
+      return count.top >= bounds.top - 1 && count.bottom <= bounds.bottom + 1;
+    }), 'The last project count can be read');
+    await assertReachable(page.locator('.observability-bar button'), 'Page and chat controls remain reachable');
+  } finally { await f.close(); }
+});
+
 test('a Smart Prune report opened from chat closes by mouse or Escape without leaving the conversation', async () => {
   const command = { type: 'commandExecution', id: 'cmd', command: 'inspect', status: 'completed', aggregatedOutput: 'old', exitCode: 0 };
   const prune = { type: 'smartPrune', id: 'record', prune: {

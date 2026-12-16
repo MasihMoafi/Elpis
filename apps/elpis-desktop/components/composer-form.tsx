@@ -178,7 +178,7 @@ export function ComposerForm({
       />
       {attaching && (
         <p role="status" className="px-3 py-2 text-sm text-muted-foreground">
-          Reading files…
+          {attachmentsState.hasPendingImages(draftOwner) ? "Preparing image…" : "Reading files…"}
         </p>
       )}
       {shellMode && (

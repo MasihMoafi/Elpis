@@ -96,6 +96,7 @@ export function PermissionsMenu({
       <DropdownMenu>
         <DropdownMenuTrigger
           data-slot="composer-chip"
+          data-composer-control="permissions"
           className={`composer-pill permissions-${mode} ${dangerous(mode)}`}
           disabled={disabled}
           aria-label="Change permissions"
@@ -103,9 +104,9 @@ export function PermissionsMenu({
           title={`${current.label}. Change permissions (Shift+Tab in the message box cycles Ask, Approve for me and Plan)`}
         >
           <current.Icon size={16} aria-hidden="true" />
-          <span className="pill-long">{current.label}</span>
-          <span className="pill-short">{current.short}</span>
-          <ChevronDown size={16} aria-hidden="true" />
+          <span data-control-label="" className="pill-long">{current.label}</span>
+          <span data-control-label="" className="pill-short">{current.short}</span>
+          <ChevronDown data-control-chevron="" size={16} aria-hidden="true" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="hud-menu w-80">
           {PERMISSION_MODES.map(item => (
@@ -236,6 +237,7 @@ export function PlusMenu({
             variant="ghost"
             size="icon-sm"
             className="composer-plus"
+            data-composer-control="add"
             aria-label="Add files and more"
             title="Add files and more"
             disabled={disabled}
@@ -243,6 +245,7 @@ export function PlusMenu({
         }
       >
         <PlusIcon size={16} />
+        <span data-control-label="" className="hidden">Add</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="hud-menu w-80" finalFocus={returnFocus}>
         <p className="hud-menu-title">Add</p>
@@ -296,9 +299,9 @@ export function PlusMenu({
 /** Shown beside "+" while Plan mode is on; its button turns it off. */
 export function PlanPill({ disabled, onOff }: { disabled?: boolean; onOff: () => void }) {
   return (
-    <span className="composer-pill plan-pill">
+    <span className="composer-pill plan-pill" data-composer-control="plan" title="Plan mode is on">
       <PlanIcon size={14} aria-hidden="true" />
-      <span>Plan</span>
+      <span data-control-label="">Plan</span>
       <button
         data-slot="pill-remove"
         type="button"

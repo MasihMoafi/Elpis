@@ -64,13 +64,14 @@ export function ProjectMenu({
         ) : (
           <DropdownMenuTrigger
             data-slot="composer-chip"
+            data-composer-control="project"
             className="composer-chip project-chip"
             aria-label={label}
-            title={selected?.cwd}
+            title={selected?.cwd || label}
             disabled={disabled || busy}
           >
             <FolderIcon size={13} aria-hidden="true" />
-            <span>{selected?.name || "Work in a project"}</span>
+            <span data-control-label="">{selected?.name || "Work in a project"}</span>
           </DropdownMenuTrigger>
         )}
         <DropdownMenuContent align="start" className="project-menu w-72">
@@ -392,13 +393,14 @@ export function EnvironmentMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         data-slot="composer-chip"
+        data-composer-control="environment"
         className="composer-chip project-chip"
         aria-label="Where this chat works"
         title={worktree ? `A new worktree of ${folder}` : (folder ?? DEFAULT_FOLDER)}
         disabled={disabled}
       >
         <Icon size={13} aria-hidden="true" />
-        <span>{worktree ? "Worktree" : "Local"}</span>
+        <span data-control-label="">{worktree ? "Worktree" : "Local"}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="project-menu w-72">
         <DropdownMenuItem onClick={() => onWorktree(false)}>

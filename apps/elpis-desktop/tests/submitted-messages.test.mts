@@ -71,6 +71,70 @@ test('text files and image-only sends reconcile against recorded attachment cont
   assert.equal(withSubmittedMessages([entry('turn', 'wrong', '')], [sent({ content })], 'chat').length, 2, 'an empty message cannot consume attached files');
 });
 
+test('a pasted picture owns its preview even if an identical caption arrives before decoding', () => {
+  const file = new File(['preview'], 'picture.png', { type: 'image/png' });
+  const other = entry('other', 'caption', 'Again');
+  for (const state of ['preparing', 'failed'] as const) {
+    const pendingImages = { files: [file], state };
+    const draft = { ...sent(), pendingImages, failed: state === 'failed' };
+    const remembered = rememberSubmittedMessages([other], [draft], 'chat');
+    assert.equal(remembered[0]?.recorded, undefined);
+    const rows = withSubmittedMessages([other], remembered, 'chat');
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0]?.item, other.item);
+    assert.equal(rows[1]?.pendingImages?.files[0], file);
+    assert.equal(rows[1]?.pendingImages?.state, state);
+    assert.equal(rows[1]?.clientPending, true);
+    assert.deepEqual(withSubmittedMessages([], remembered, 'another-chat'), []);
+  }
+});
+
+test('an image-only send keeps one bubble when its echo arrives during upload or after a network failure', () => {
+  const content = submittedContent('', [
+    { id: 'pic', name: 'pic.png', type: 'image', mimeType: 'image/png', dataUrl: 'data:image/png;base64,AA==' },
+  ]);
+  const picture = { type: 'image', url: 'data:image/png;base64,AA==' };
+  assert.deepEqual(content, [{ ...picture, name: 'pic.png' }]);
+  const echo = { turnId: 'live', item: { id: 'photo', type: 'userMessage', content: [picture] } };
+  for (const state of ['sending', 'failed'] as const) {
+    const pendingImages = { files: [], state, retry: () => assert.fail('an echo cannot resend an image') };
+    const draft = { ...sent(), content, pendingImages, failed: state === 'failed' };
+    const before = withSubmittedMessages([], [draft], 'chat');
+    assert.equal(before[0]?.pendingImages, pendingImages);
+    assert.equal(before[0]?.item.content, content);
+    const remembered = rememberSubmittedMessages([echo], [draft], 'chat');
+    assert.equal(remembered[0]?.recorded, entryKey(echo));
+    assert.equal(remembered[0]?.pendingImages, undefined);
+    for (const submissions of [[draft], remembered]) {
+      const rows = withSubmittedMessages([echo], submissions, 'chat');
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0]?.item, echo.item);
+      assert.equal(rows[0]?.clientKey, before[0]?.clientKey);
+      assert.equal(rows[0]?.pendingImages, undefined);
+    }
+    assert.deepEqual(withSubmittedMessages([], remembered, 'chat'), []);
+  }
+});
+
+test('out-of-order pictures with the same caption reconcile to their own sent bubbles', () => {
+  const pictures = ['AA==', 'AQ=='].map((bytes, index) => ({
+    ...sent(),
+    key: 'preview-' + index,
+    content: submittedContent('Same caption', [
+      { id: 'pic', name: 'pic.png', type: 'image', mimeType: 'image/png', dataUrl: 'data:image/png;base64,' + bytes },
+    ]),
+  }));
+  const history = pictures.map(({ content }, index) => ({
+    turnId: 'turn-' + index, item: { type: 'userMessage', id: 'picture', content },
+  }));
+  const secondOnly = history.slice(1);
+  const remembered = rememberSubmittedMessages(secondOnly, pictures, 'chat');
+  assert.equal(remembered[0]?.recorded, undefined);
+  assert.equal(remembered[1]?.turnId, 'turn-1');
+  const rows = withSubmittedMessages(history, remembered, 'chat');
+  assert.deepEqual(rows.map(row => [row.turnId, row.clientKey]), [['turn-0', 'preview-0'], ['turn-1', 'preview-1']]);
+});
+
 test('history removal after an observed echo never resurrects a sent prompt', () => {
   const echo = entry('turn', 'user', 'Again'), [observed] = rememberSubmittedMessages([echo], [sent({ turnId: 'turn' })], 'chat');
   assert.ok(observed);

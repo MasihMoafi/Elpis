@@ -14,7 +14,12 @@
    (1 Nov: Delete theme and Save theme sat on the card's corner). */
 .settings-rows > :not([data-slot="settings-row"]):not(:has([data-slot="settings-row"])) { padding:12px 16px; }
 .settings-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 16px; min-height:66px; min-width:0; border-top:1px solid var(--hairline); margin-top:-1px; }
-.settings-disclosure > summary { min-height:var(--header-h); padding:12px 16px; font-size:var(--text-sm); font-weight:500; }
+.settings-disclosure > summary {
+  display:grid; grid-template-columns:auto minmax(0,1fr) fit-content(45%); gap:4px 8px;
+  min-height:var(--header-h); padding:12px 16px; font-size:var(--text-sm); font-weight:500;
+}
+.settings-disclosure > summary > span:last-child { font-size:var(--text-xs); font-weight:400; }
+.settings-disclosure > .settings-row:not(:has(.settings-row-description)) { min-height:var(--header-h); }
 .settings-disclosure > summary:hover { background:var(--muted); }
 .settings-disclosure > summary:focus-visible { outline-offset:-3px; }
 /* Closed details can retain child rectangles in Chromium. Keep folded controls out of arrow navigation. */
@@ -55,8 +60,39 @@
   .settings-page-header, .settings-group-heading { flex-wrap:wrap; row-gap:8px; }
   .settings-row:not(:has(> .settings-row-control > [data-slot="switch"])) { flex-direction:column; align-items:stretch; gap:8px; }
   .settings-row-control { max-width:100%; justify-content:flex-start; }
-  .settings-row-control > .settings-choice { width:100%; }
+  .settings-row-control > :is(.settings-choice, .settings-palette-controls) { width:100%; }
   .settings-row-control .settings-path { max-width:100%; }
+}
+@container settings-panel (width < 22rem) {
+  .settings-disclosure > summary { grid-template-columns:auto minmax(0,1fr); }
+  .settings-disclosure > summary > span:last-child { grid-column:2; }
+}
+/* Keep the exact width beside its slider, with room for four digits and native steppers. */
+.settings-width-controls { container:width-controls / inline-size; display:grid; width:100%; min-width:0; gap:var(--settings-field-gap); }
+.settings-width-track { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:16px; }
+.settings-width-number { display:flex; align-items:center; gap:6px; color:var(--muted-foreground); }
+.settings-width-number input { width:6rem; color:var(--foreground); font-variant-numeric:tabular-nums; }
+.settings-width-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:var(--settings-field-gap); }
+.settings-width-actions > [aria-pressed="true"] { border-color:var(--primary); background:var(--selected); }
+.settings-width-actions .settings-width-options { display:grid; grid-template-columns:repeat(4,1fr); margin-inline-end:auto; }
+@container width-controls (width < 30rem) {
+  .settings-width-actions .settings-width-options { width:100%; }
+}
+@container width-controls (width < 21rem) {
+  .settings-width-actions .settings-width-options { grid-template-columns:repeat(2,1fr); }
+}
+/* Let a long saved palette name shrink before its arrow. */
+.settings-palette-controls [data-slot="select-value"] { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+/* Size the colour editor from the row left after navigation and page insets. */
+.settings-theme-colors {
+  container:theme-colors / inline-size;
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));
+  gap:var(--settings-field-gap); width:100%;
+}
+.settings-theme-color { grid-template-columns:minmax(0,1fr) auto 6rem; overflow-wrap:anywhere; }
+@container theme-colors (width < 16rem) {
+  .settings-theme-color { grid-template-columns:auto minmax(0,1fr); }
+  .settings-theme-color > span { grid-column:1 / -1; }
 }
 .settings-actions { min-height:52px; }
 .settings-actions .settings-notice { margin:0; }
@@ -104,7 +140,7 @@
 .settings-model-forms > .field { grid-row:span 2; grid-template-rows:subgrid; align-items:start; }
 .settings-model-forms .settings-model-controls { grid-template-columns:minmax(0,1fr) auto; }
 .settings-page .field { gap:var(--settings-field-gap); }
-.settings-page details > :not(summary) { margin-top:var(--settings-field-gap); }
+.settings-page details:not(.settings-disclosure) > :not(summary) { margin-top:var(--settings-field-gap); }
 .settings-page :is([data-slot="input"], [data-slot="select-trigger"], .model-picker-trigger, .search-field) { height:var(--settings-control-h); min-height:var(--settings-control-h); font-size:var(--text-sm); }
 .settings-page [data-slot="textarea"] { font-size:var(--text-sm); }
 .settings-page [data-settings-file] { font-size:var(--code-size, 13px); white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -121,23 +157,23 @@
 .key-use-note { font-size:var(--text-xs); color:var(--muted-foreground); }
 /* In a narrow pane the section list becomes one scrolling row above the page, so the page keeps the full width. */
 @container workspace (max-width:760px) {
-  .settings-mode .settings-layout { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+  .settings-mode .page-scroll > .settings-layout { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
   .settings-mode .settings-layout > .settings-nav {
     display:grid; grid-template-columns:auto auto minmax(0,1fr); align-items:center;
     min-width:0; height:auto; max-height:none; overflow:visible; border-right:0;
     border-bottom:1px solid var(--hairline); padding:8px 12px; gap:8px 16px;
   }
   .settings-mode .settings-nav > .settings-title, .settings-mode .settings-nav > .search-field { margin:0; }
-  .settings-mode .settings-nav > [role="tablist"] {
+  .settings-mode .settings-layout > .settings-nav > [role="tablist"] {
     grid-column:1 / -1; display:flex; gap:16px; overflow:auto hidden; scroll-snap-type:none;
     /* The vertical whole-row limit is inline. Leave room for the horizontal scrollbar as well. */
     max-height:none !important;
   }
-  .settings-mode .settings-nav > [role="tablist"] .settings-nav-group { display:flex; flex:none; gap:4px; }
-  .settings-mode .settings-nav > [role="tablist"] :is([role="tab"], .settings-section-link) {
+  .settings-mode .settings-layout > .settings-nav > [role="tablist"] .settings-nav-group { display:flex; flex:none; gap:4px; }
+  .settings-mode .settings-layout > .settings-nav > [role="tablist"] :is([role="tab"], .settings-section-link) {
     width:auto; flex:none; white-space:nowrap; align-items:center; padding-block:0;
   }
-  .settings-mode .settings-page { padding:24px 16px 48px; }
+  .settings-mode .settings-layout > .settings-page { padding:24px 16px 48px; }
 }
 @container workspace (max-width:480px) {
   .settings-mode .settings-layout > .settings-nav { grid-template-columns:auto minmax(0,1fr); }

@@ -2,7 +2,7 @@ import type { Page } from 'playwright-core';
 const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
-const { openSettings, leaveSettings, chooseOption, chooseTheme, untilTrue } = require('./controls.cts');
+const { openSettings, leaveSettings, chooseOption, chooseTheme } = require('./controls.cts');
 
 function rgb(color: string): [number, number, number] {
   const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
@@ -57,7 +57,7 @@ test('Gold keeps the Send arrow dark on bright yellow and reply links readable i
   assert.deepEqual(f.errors, []);
 });
 
-test('Compact fits settings, messages and drafts, survives reload and yields to a narrow window', async t => {
+test('Compact chat leaves Settings at its own width, survives reload and fits a narrow window', async t => {
   const f = await fixture({ width: 1440, height: 900 }), page: Page = f.page;
   t.after(f.close);
   await f.open('chat-a');
@@ -68,7 +68,8 @@ test('Compact fits settings, messages and drafts, survives reload and yields to 
   const width = (selector: string) => page.locator(selector).evaluate(node => node.getBoundingClientRect().width);
   const columns = () => Promise.all([width('.chat-content'), width('.composer')]);
   await widths.getByRole('radio', { name: 'Compact', exact: true }).press('Space');
-  await untilTrue(() => panel.evaluate(node => node.getBoundingClientRect().width === 600), 'Compact narrows settings');
+  await widths.getByRole('radio', { name: 'Compact', checked: true, exact: true }).waitFor();
+  assert.equal(await panel.evaluate(node => node.getBoundingClientRect().width), 860);
   await leaveSettings(page);
   assert.deepEqual(await columns(), [600, 600]);
   await page.reload();
@@ -78,8 +79,8 @@ test('Compact fits settings, messages and drafts, survives reload and yields to 
   for (const size of await columns()) assert.ok(size > 0 && size <= 520, `Fits a narrow window: ${size}`);
   await page.setViewportSize({ width: 1440, height: 900 });
   await openSettings(page, 'Appearance');
+  assert.equal(await panel.evaluate(node => node.getBoundingClientRect().width), 860, 'Settings still has its default width after reload');
   await widths.getByRole('radio', { name: 'Narrow', exact: true }).click();
-  await untilTrue(() => panel.evaluate(node => node.getBoundingClientRect().width === 860), 'Narrow restores settings width');
   await leaveSettings(page);
   assert.deepEqual(await columns(), [740, 740]);
   assert.deepEqual(f.errors, []);

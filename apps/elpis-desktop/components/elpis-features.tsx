@@ -1,8 +1,11 @@
 "use client";
 
+import { BookOpen, Scissors, UsersRound } from "lucide-react";
 import { composerVisibility } from "@/components/composer-visibility";
 import { usePreferences } from "@/lib/preferences";
 import { switchLocked, switchRows, useContextSwitches } from "@/components/context-usage";
+
+const featureIcons = { smartPrune: Scissors, subagents: UsersRound, rag: BookOpen };
 
 /** Elpis's own features under the message box, as the TUI's ledger sits beside its composer: the
  * Smart Prune, Subagents and RAG switches, one click each (the chat accent when on). The Elpis chat has no Subagents
@@ -17,19 +20,23 @@ export function ElpisFeatures({ subagents = true }: { subagents?: boolean }) {
     <div role="group" aria-label="Elpis features" className="elpis-features">
       {rows.map(row => {
         const on = saving === row.field ? !row.on : row.on;
+        const Icon = featureIcons[row.field];
         return (
           <button
             data-slot="feature-chip"
+            data-composer-control={row.field}
             key={row.field}
             type="button"
             className="feature-chip"
+            aria-label={row.label}
             aria-pressed={on}
             disabled={switchLocked(state, saving, row.field)}
             title={`${row.label}: ${error || (!state.write.available && state.write.reason) || (saving === row.field ? row.saving : row.detail)}`}
             onClick={() => void save(row.field, !row.on)}
           >
             <i className="feature-dot" aria-hidden="true" />
-            {row.label}
+            <Icon data-control-icon="" aria-hidden="true" />
+            <span data-control-label="">{row.label}</span>
           </button>
         );
       })}

@@ -11,6 +11,7 @@ const fs: typeof import("node:fs/promises") = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 const { randomUUID } = require("node:crypto");
+const { LOVE_SPOT_EFFORT }: typeof import("../lib/love-spot-model.cts") = require("../lib/love-spot-model.cts");
 const { newer: newerImpl } = require("./love-spot-order.cts") as typeof import("./love-spot-order.cts");
 const { paintElements, splitPainting } =
   require("./love-spot-painting.cts") as typeof import("./love-spot-painting.cts");
@@ -281,7 +282,7 @@ function createLoveSpotImpl({
     return fresh;
   }
   const expiresAt = (modified: number, { since }: { since: number }) => Math.max(modified, since) + PAGE_DAYS * DAY;
-  // The board, small chat and chat tab share Matilda's enabled state and model.
+  // The board, small chat and chat tab share Matilda's enabled state, model and effort.
   // Each app stores these choices with its own board.
   const matildaFile = path.join(directory, ".matilda-settings.json");
   function matildaSettings(update?: Record<string, unknown>) {
@@ -306,9 +307,14 @@ function createLoveSpotImpl({
       value = { ...value, ...change, revision: revision + 1 };
       await atomic(matildaFile, JSON.stringify(value));
     }
+    const effort = typeof value.effort === "string" &&
+      (await import("./elpis-features.mts")).CONFIG_OPTIONS.reasoningEffort.values.includes(value.effort)
+      ? value.effort
+      : LOVE_SPOT_EFFORT;
     const settings = {
       revision: write ? revision + 1 : revision,
       modelChosen: chosen(),
+      effort,
       replies: value.replies !== false,
       model: typeof value.model === "string" ? value.model : null,
       provider: typeof value.provider === "string" ? value.provider : null,

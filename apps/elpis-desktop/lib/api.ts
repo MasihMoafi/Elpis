@@ -38,6 +38,14 @@ export type Item = {
   aggregatedOutput?: string;
   [key: string]: unknown;
 };
+/** Renderer-only previews. Once decoded, the images live in item.content and files is empty. */
+export type PendingImages = {
+  files: readonly File[];
+  state: "preparing" | "sending" | "failed";
+  unconfirmed?: boolean;
+  error?: string;
+  retry?: () => void;
+};
 export type Entry = {
   turnId: string;
   item: Item;
@@ -47,6 +55,7 @@ export type Entry = {
   clientKey?: string;
   clientTurnKey?: string;
   clientPending?: boolean;
+  pendingImages?: PendingImages;
 };
 /** Where the bridge serves an entry's recorded pictures and sounds (`/<index>` after it); it serves only what the
  * chat's record holds. */
@@ -122,6 +131,7 @@ class SessionError extends Error {
   }
 }
 export const goneChat = (error: unknown) => error instanceof RequestError && error.status === 410;
+export const unconfirmedDelivery = (error: unknown) => error instanceof RequestError && error.status === 0;
 export const retryableSessionError = (error: unknown) => error instanceof SessionError && error.retryable;
 export const retryableReadError = (error: unknown) => retryableSessionError(error) ||
   (error instanceof RequestError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500));

@@ -136,3 +136,51 @@ test('built-in palettes change both modes, persist, and can be copied without ed
   await waitToken(page, '--canvas', original);
   assert.deepEqual(f.errors, []);
 });
+
+test('narrow Appearance keeps the palette picker aligned when a long custom name replaces a preset', async (t: import('node:test').TestContext) => {
+  const f = await fixture(), { page } = f; t.after(f.close);
+  await f.open('chat-a');
+  await appearance(page);
+  const palette = page.getByLabel('Theme palette', { exact: true });
+  await page.getByRole('button', { name: 'Create theme', exact: true }).click();
+  const customId = await palette.getAttribute('data-value');
+  assert.ok(customId?.startsWith('theme-'));
+  for (const width of [780, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const fits = await page.getByLabel('Light Background picker', { exact: true }).evaluate((picker: HTMLInputElement) => {
+      const field = picker.closest('label')!;
+      const swatch = picker.getBoundingClientRect();
+      const hex = field.querySelector('[aria-label="Light Background hex"]')!.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(field.querySelector('span')!);
+      return [...text.getClientRects()].every(line => line.right <= swatch.left || line.bottom <= swatch.top)
+        && swatch.right <= hex.left && hex.right <= field.getBoundingClientRect().right + 1 && hex.right <= innerWidth;
+    });
+    assert.ok(fits, `${width}px: Background, its colour swatch and the hex field stay separate`);
+  }
+  const name = 'Evening studio with extra warm contrast';
+  await typeValue(page, 'Theme name', name);
+  await page.getByRole('switch', { name: 'Colorful', exact: true }).click();
+  assert.equal(await page.getByLabel('Theme name', { exact: true }).inputValue(), name, 'another preference keeps the unsaved name');
+  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
+  await chooseOption(palette, 'elpis');
+
+  const edges = (label: string) => page.getByLabel(label, { exact: true }).evaluate((node: HTMLElement) => {
+    const { left, right } = node.getBoundingClientRect();
+    return [Math.round(left), Math.round(right)];
+  });
+  for (const width of [400, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const expected = await edges('Interface font');
+    assert.ok(expected[0] >= 0 && expected[0] < expected[1] && expected[1] <= width);
+    assert.deepEqual(await edges('Chat font'), expected);
+    assert.deepEqual(await edges('Theme palette'), expected, 'default palette lines up with font choices');
+    for (const id of ['palette-paper', customId, 'elpis']) {
+      await chooseOption(palette, id);
+      assert.equal(await palette.getAttribute('data-value'), id);
+      if (id === customId) assert.equal(await palette.innerText(), name);
+      assert.deepEqual(await edges('Theme palette'), expected, `${width}px / ${id}: both edges stay put`);
+    }
+  }
+  assert.deepEqual(f.errors, []);
+});

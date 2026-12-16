@@ -159,14 +159,35 @@ test('heart colors survive selection and show in replies while code stays litera
   await page.keyboard.press('Enter');
   assert.equal(await composer.inputValue(), ':butt_brown:');
 }));
+const personalEmojiAsset = () => ({ __asset: {
+  mimeType: 'image/svg+xml',
+  bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle r="6" cx="6" cy="6"/></svg>'),
+} });
+test('a personal name wins on exact selection while prefixes and bare shortcuts keep the favorite', () => using({
+  chat: [['t1', 'Art :cry: and text :cry', 'Ready.']],
+  routes: {
+    '/api/health': () => ({ connected: true, emoji: ['cry'] }),
+    '/api/emoji/cry': personalEmojiAsset,
+  },
+}, async ({ page, composer }) => {
+  await page.getByRole('img', { name: 'cry', exact: true }).evaluate(node => (node as unknown as HTMLImageElement).decode());
+  await page.getByText('😢', { exact: true }).waitFor();
+  await composer.fill(':cr');
+  await page.keyboard.press('Tab');
+  assert.equal(await composer.inputValue(), '😢');
+  await composer.fill(':cry');
+  await page.keyboard.press('Enter');
+  assert.equal(await composer.inputValue(), ':cry:');
+  await page.keyboard.type(' :cry');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  assert.equal(await composer.inputValue(), ':cry: 😢');
+}));
 test('personal emoji are selectable and render in both directions', () => using({
   chat: [['t1', 'Hello :sun_rise:', 'Hi :sun_rise:'], ['t2', 'Next', 'Ready.']],
   routes: {
     '/api/health': () => ({ connected: true, emoji: ['sun_rise'] }),
-    '/api/emoji/sun_rise': () => ({ __asset: {
-      mimeType: 'image/svg+xml',
-      bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle r="6" cx="6" cy="6"/></svg>'),
-    } }),
+    '/api/emoji/sun_rise': personalEmojiAsset,
   },
 }, async ({ page, composer }) => {
   const icons = page.getByRole('img', { name: 'sun rise' });

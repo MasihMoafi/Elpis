@@ -36,6 +36,7 @@
 .customize .customize-note + .customize-list {
   margin-top: 8px;
 }
-.customize .customize-errors {
+.customize .customize-errors,
+.customize .settings-notice {
   overflow-wrap: anywhere;
 }

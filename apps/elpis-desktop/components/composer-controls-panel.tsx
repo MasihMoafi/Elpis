@@ -14,6 +14,7 @@ import type { Model, ProviderSettings, Thread } from "@/lib/api";
 import { ATTACHMENT_LIMITS } from "@/lib/attachments";
 import type { createCommandActions } from "@/lib/command-actions";
 import type { createConversationSettings } from "@/lib/conversation-settings";
+import { composerLabel } from "@/lib/composer-display";
 import { insertTranscript } from "@/lib/dictation";
 import type { useConversationOptions } from "@/lib/use-conversation-options";
 import type { modelSelection } from "@/lib/model-selection";
@@ -119,6 +120,9 @@ function ControlsRow({
   const { attachments, attaching } = attachmentsState;
   const { projectChanging } = projectState;
   const visible = composerVisibility(preferences);
+  const sendLabel = composerLabel(preferences, "send");
+  const stopLabel = composerLabel(preferences, "stop");
+  const followUp = !!activeTurn && !continues && !shellMode;
   const defaultModel = selected ? null : providerSettings?.main.model;
   return (
     <ComposerRow className="composer-controls">
@@ -207,6 +211,7 @@ function ControlsRow({
             variant="ghost"
             size="icon-sm"
             className="fast-toggle"
+            data-composer-control="fast"
             data-unavailable={fastAvailable ? undefined : ""}
             aria-label="Fast mode"
             aria-pressed={fastAvailable && fastOn}
@@ -221,6 +226,7 @@ function ControlsRow({
             onClick={() => void chooseFast(fastOn ? "off" : "on")}
           >
             <Zap size={16} fill={fastAvailable && fastOn ? "currentColor" : "none"} aria-hidden="true" />
+            {composerLabel(preferences, "fast") && <span data-control-label="">Fast</span>}
           </Button>
         )}
         <div className="composer-actions">
@@ -232,6 +238,7 @@ function ControlsRow({
               persistent={selectedLoveChat}
               {...(loveSpotAudioReason !== undefined ? { unavailableReason: loveSpotAudioReason } : {})}
               statusHost={statusHost}
+              showLabel={composerLabel(preferences, "voice") === true}
               onBusy={setVoiceBusy}
             />
           )}
@@ -241,6 +248,7 @@ function ControlsRow({
               provider={dictationProvider}
               disabled={!ready || !connected || busy || projectChanging || voiceBusy}
               statusHost={statusHost}
+              showLabel={composerLabel(preferences, "dictation") === true}
               onBusy={setDictating}
               selection={() => ({
                 text: textRef.current,
@@ -263,6 +271,7 @@ function ControlsRow({
               size="sm"
               variant="secondary"
               className="stop-button shrink-0 gap-1.5"
+              data-composer-control="stop"
               aria-label="Stop response"
               data-stopping={stopping ? "" : undefined}
               title={
@@ -276,7 +285,9 @@ function ControlsRow({
               }}
             >
               {stopping ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> : <StopIcon size={16} aria-hidden="true" />}
-              <span className="composer-action-label" aria-live="polite">{stopping ? "Stopping…" : "Stop response"}</span>
+              {stopLabel !== false && (
+                <span data-control-label="" className="composer-action-label" aria-live="polite">{stopping ? "Stopping…" : "Stop response"}</span>
+              )}
             </Button>
           )}
           {visible("send") && (
@@ -284,12 +295,18 @@ function ControlsRow({
               type="submit"
               variant="cutPrimary"
               className="send-button"
+              data-composer-control="send"
               size={activeTurn && !continues ? "sm" : "icon"}
               aria-label={shellMode ? "Run shell command" : activeTurn && !continues ? "Send follow-up" : "Send message"}
-              title={activeTurn && !continues ? followUpTooltip(preferences) : undefined}
+              title={followUp ? followUpTooltip(preferences) : shellMode ? "Run shell command" : "Send message"}
               disabled={sendBlocked}
             >
-              {activeTurn && !continues && !shellMode ? (
+              {sendLabel ? (
+                <>
+                  <SendIcon size={18} />
+                  <span data-control-label="">{shellMode ? "Run" : followUp ? "Send follow-up" : "Send"}</span>
+                </>
+              ) : sendLabel === undefined && followUp ? (
                 <>
                   <span className="composer-action-label">Send follow-up</span>
                   <SendIcon size={18} className="followup-send-icon" aria-hidden="true" />
