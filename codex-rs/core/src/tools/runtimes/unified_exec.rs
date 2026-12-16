@@ -65,6 +65,8 @@ use tokio_util::sync::CancellationToken;
 
 mod launch;
 mod snapshot_metrics;
+#[cfg(target_os = "linux")]
+mod zen;
 
 use launch::with_launch_failure_events;
 
@@ -536,8 +538,20 @@ impl<'a> ToolRuntime<UnifiedExecRequest, UnifiedExecAttempt> for UnifiedExecRunt
         {
             command = command_with_path_prepends;
         }
+        let exec_server_env_config = req.exec_server_env_config.clone();
+        #[cfg(target_os = "linux")]
+        let mut exec_server_env_config = exec_server_env_config;
         let mut snapshot_used = false;
         if !environment_is_remote {
+            #[cfg(target_os = "linux")]
+            zen::apply_focus(
+                ctx.step_context.turn.config.codex_home.as_path(),
+                &ctx.session.thread_id.to_string(),
+                &mut env,
+                &mut explicit_env_overrides,
+                exec_server_env_config.as_mut(),
+            )
+            .await;
             let wrapped = maybe_wrap_shell_lc_with_snapshot(
                 &command,
                 shell,
@@ -689,7 +703,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest, UnifiedExecAttempt> for UnifiedExecRunt
                     Some(&req.turn_environment.selection.environment_id),
                 )
                 .map_err(ToolError::Codex)?;
-            exec_env.exec_server_env_config = req.exec_server_env_config.clone();
+            exec_env.exec_server_env_config = exec_server_env_config.clone();
             match zsh_fork::maybe_prepare_unified_exec(req, attempt, ctx, exec_env, zsh_fork_config)
                 .await?
             {
@@ -762,7 +776,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest, UnifiedExecAttempt> for UnifiedExecRunt
                 managed_network,
                 network_proxy_launch,
                 /*environment_id*/ Some(&req.turn_environment.selection.environment_id),
-                req.exec_server_env_config.clone(),
+                exec_server_env_config,
                 req.shell_snapshot.clone(),
                 windows_sandbox_proxy_settings_mode,
                 req.tty,
