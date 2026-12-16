@@ -155,3 +155,36 @@ test('the character picker offers existing characters without a creation action'
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+for (const [saved, name, next] of [
+  ['palette-paper', 'Ice', 'elpis'],
+  ['elpis', 'Matilda', 'palette-paper'],
+  ['', 'Matilda', 'palette-paper'],
+]) test(`chat keeps the portrait of ${saved || 'a worker nicknamed Matilda'} when the companion changes`, async () => {
+  const { fixture, CWD } = require('./parity-fixture.cts');
+  const f = await fixture({
+    threads: [{ id: 'chat-a', name: saved ? 'Love Spot' : 'Review', agentNickname: saved ? null : name, cwd: CWD, status: { type: 'idle' } }],
+    chat: [['one', 'Question', 'A saved reply']],
+    routes: { '/api/characters': () => ({ characters: [] }) },
+    storage: { 'elpis-preferences-v1': JSON.stringify({ loveChatCharacters: JSON.stringify(saved ? { 'chat-a': saved } : {}) }) },
+  });
+  try {
+    const { page } = f;
+    await f.open('chat-a');
+    const row = page.locator('.thread-row[data-thread-id="chat-a"] .thread-title');
+    assert.equal(await row.innerText(), saved ? name : 'Review');
+    const title = page.locator('.title-bar');
+    await title.getByRole('button', { name: 'Character', exact: true }).click();
+    await page.locator(`[data-matilda-character-menu] [data-character-id="${next}"]`).click();
+    if (next === 'palette-paper') await title.locator('img[data-character="Ice"]').waitFor();
+    else await title.locator('img[data-character]').waitFor({ state: 'detached' });
+    const reply = page.locator('.message.agent').filter({ hasText: 'A saved reply' });
+    assert.equal(await reply.locator('.speaker').innerText(), name);
+    if (saved) {
+      const portrait = reply.locator('img:visible');
+      assert.equal(await portrait.getAttribute('alt'), name);
+      assert.equal(await portrait.getAttribute('data-character'), saved === 'elpis' ? null : name);
+    } else assert.equal(await reply.locator('img').count(), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

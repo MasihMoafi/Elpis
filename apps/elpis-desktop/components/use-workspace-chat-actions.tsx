@@ -366,6 +366,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     send,
   });
   const { beginReply, beginImageReply, editQueued } = createReplyActions({
+    speakerFor: previous.speakerFor,
     composer,
     attachmentsState: attachmentState,
     drafts: draftStore,
@@ -409,6 +410,7 @@ export function useWorkspaceChatActions(previous: WorkspaceConversation) {
     ? shownEntries.findLast(entry => entry.clientPending && entry.clientTurnKey)?.turnId
     : undefined;
   const chatConversation = useConversationTranscript({
+    speaker: previous.speaker,
     live,
     displayedThreadId: session.displayedThreadId,
     selected,

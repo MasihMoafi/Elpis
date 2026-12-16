@@ -1,13 +1,13 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { PermissionMode } from "@/components/composer-controls";
-import { agentName, api, type Thread } from "@/lib/api";
+import { api, type Thread } from "@/lib/api";
 import type { createChatNavigation } from "@/lib/chat-navigation";
 import type { createConversationSettings } from "@/lib/conversation-settings";
 import { errorText } from "@/lib/error-text.mts";
 import { savedPersona } from "@/lib/matilda";
 import type { useComposerState } from "@/lib/use-composer-state";
 import type { useConversationList } from "@/lib/use-conversation-list";
-import type { useLoveActivity } from "@/lib/use-love-activity";
+import type { useLoveChatCharacters } from "@/lib/use-love-chat-characters";
 import type { useOpenConversation } from "@/lib/use-open-conversation";
 import type { useProjectState } from "@/lib/use-project-state";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
@@ -17,7 +17,7 @@ type Inputs = {
   conversations: ReturnType<typeof useConversationList>;
   projectState: ReturnType<typeof useProjectState>;
   runtime: ReturnType<typeof useRuntimeState>;
-  loveActivity: ReturnType<typeof useLoveActivity>;
+  speakerFor: ReturnType<typeof useLoveChatCharacters>;
   selectedRef: RefObject<Thread | null>;
   request: RefObject<number>;
   setError: Dispatch<SetStateAction<string>>;
@@ -33,7 +33,7 @@ export function createClearConversation({
   conversations,
   projectState,
   runtime,
-  loveActivity,
+  speakerFor,
   selectedRef,
   request,
   setError,
@@ -49,7 +49,7 @@ export function createClearConversation({
   const { activeTurns } = runtime;
   return async () => {
     const previous = selectedRef.current;
-    if (previous && loveActivity.isLoveChat(previous) && agentName(previous) === "Matilda") {
+    if (previous && speakerFor(previous).kind !== "agent") {
       if (activeTurns[previous.id]) {
         setError("Love Spot is already replying. Wait for this turn.");
         return;

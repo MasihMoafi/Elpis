@@ -8,7 +8,8 @@ import { MatildaAutoVoice } from "@/components/matilda-auto-voice";
 import { SelectionReply } from "@/components/message-reply";
 import { Transcript } from "@/components/transcript";
 import { ViewBoundary } from "@/components/view-boundary";
-import { agentName, mediaUrl, type Entry, type Thread } from "@/lib/api";
+import type { ConversationSpeaker } from "@/lib/use-love-chat-characters";
+import { mediaUrl, type Entry, type Thread } from "@/lib/api";
 import type { createConversationActions } from "@/lib/conversation-actions";
 import { errorText } from "@/lib/error-text.mts";
 import type { createMessageActions } from "@/lib/message-actions";
@@ -37,6 +38,7 @@ type Handlers = {
   beginImageReply: (entry: Entry, image: ReplyImage) => Promise<void>;
 };
 type Inputs = {
+  speaker: ConversationSpeaker;
   live: RefObject<Handlers>;
   displayedThreadId: string | null;
   selected: Thread | null;
@@ -61,6 +63,7 @@ type Inputs = {
 };
 
 export function useConversationTranscript({
+  speaker,
   live,
   displayedThreadId,
   selected,
@@ -223,7 +226,7 @@ export function useConversationTranscript({
                 {...(onReply ? { onReply } : {})}
                 {...(mediaBase !== undefined ? { mediaBase } : {})}
                 threads={threads}
-                speaker={agentName(selected) || "Elpis"}
+                speaker={speaker}
                 onOpenThread={id => live.current.openById(id)}
                 {...(editDraft !== undefined ? { editDraft } : {})}
                 editPending={!!pendingDrafts[editKey]}
@@ -255,6 +258,7 @@ export function useConversationTranscript({
       </ViewBoundary>
     ),
     [
+      speaker,
       shownEntries,
       hidden,
       displayedThreadId,
@@ -280,7 +284,7 @@ export function useConversationTranscript({
   return useMemo(
     () => (
       <>
-        {selected && !loveSpotAudioReason && agentName(selected) === "Matilda" && (
+        {selected && !loveSpotAudioReason && speaker.kind === "matilda" && (
           <MatildaAutoVoice
             key={selected.id}
             threadId={selected.id}
@@ -292,6 +296,6 @@ export function useConversationTranscript({
         {conversation}
       </>
     ),
-    [selected, connected, activeTurn, shownEntries, voiceBusy, conversation, loveSpotAudioReason],
+    [selected, speaker.kind, connected, activeTurn, shownEntries, voiceBusy, conversation, loveSpotAudioReason],
   );
 }

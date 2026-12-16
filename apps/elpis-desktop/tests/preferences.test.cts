@@ -417,3 +417,20 @@ test('queued follow-ups survive a reload or restart and still wait for a complet
   env.values.set('elpis-follow-ups-v1', '{"T":[{"text":42}]}');
   assert.deepEqual(loader()('lib/follow-ups.ts').queuedFollowUps('T'), [], 'a damaged saved queue is ignored, not sent');
 });
+
+test('saved character identity controls portraits and automatic voice even when names collide', () => {
+  browser();
+  const { conversationSpeaker } = loader()('lib/use-love-chat-characters.ts');
+  const custom = { id: 'custom-copy', name: 'Matilda', portrait: { url: 'saved.png' }, themeId: null, personality: '', description: '' };
+  const saved = { ice: 'palette-paper', original: 'elpis', copy: custom.id };
+  const speaker = (id: string, name = 'Love Spot') => conversationSpeaker({ id, name }, saved, [custom]);
+  assert.equal(speaker('ice').name, 'Ice');
+  assert.equal(speaker('ice').kind, 'character');
+  assert.equal(speaker('ice', 'Renamed chat').kind, 'character');
+  assert.deepEqual(speaker('original'), { kind: 'matilda', name: 'Matilda' });
+  assert.deepEqual(speaker('copy'), { kind: 'character', name: 'Matilda', image: 'saved.png' });
+  assert.equal(conversationSpeaker({ id: 'copy', name: 'Love Spot' }, saved, []).kind, 'character');
+  assert.deepEqual(conversationSpeaker({ id: 'worker', agentNickname: 'Matilda' }, saved, []), { kind: 'agent', name: 'Matilda' });
+  assert.equal(speaker('legacy', 'Love Spot · Writer').name, 'Writer');
+  assert.equal(speaker('legacy', 'Love Spot · Matilda').kind, 'matilda');
+});

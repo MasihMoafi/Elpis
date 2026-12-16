@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
-import { agentName, type Entry, type Thread } from "@/lib/api";
+import type { useLoveChatCharacters } from "@/lib/use-love-chat-characters";
+import type { Entry, Thread } from "@/lib/api";
 import { ATTACHMENT_LIMITS, attachmentFromFile, fitAttachments } from "@/lib/attachments";
 import { errorText } from "@/lib/error-text.mts";
 import type { FollowUp } from "@/lib/follow-ups";
@@ -11,6 +12,7 @@ import type { useDraftStore } from "@/lib/use-drafts";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
 
 type Inputs = {
+  speakerFor: ReturnType<typeof useLoveChatCharacters>;
   composer: ReturnType<typeof useComposerState>;
   attachmentsState: ReturnType<typeof useComposerAttachments>;
   drafts: ReturnType<typeof useDraftStore>;
@@ -23,6 +25,7 @@ type Inputs = {
 };
 
 export function createReplyActions({
+  speakerFor,
   composer,
   attachmentsState,
   drafts,
@@ -41,7 +44,7 @@ export function createReplyActions({
     if (!selectedRef.current || readOnlyRun || readingFiles.current) return;
     const attachment = replyAttachment(
       entry,
-      entry.item.type === "userMessage" ? "You" : agentName(selectedRef.current) || "Elpis",
+      entry.item.type === "userMessage" ? "You" : speakerFor(selectedRef.current).name || "Elpis",
       quote,
     );
     const fit = fitAttachments(withoutReplyAttachments(attachmentsRef.current), [attachment]);
@@ -59,7 +62,7 @@ export function createReplyActions({
   async function beginImageReply(entry: Entry, image: ReplyImage) {
     const owner = selectedRef.current?.id;
     if (!owner || readOnlyRun || readingFiles.current) return;
-    const speaker = entry.item.type === "userMessage" ? "You" : agentName(selectedRef.current) || "Elpis";
+    const speaker = entry.item.type === "userMessage" ? "You" : speakerFor(selectedRef.current).name || "Elpis";
     readingFiles.current = true;
     setAttaching(true);
     setFileNotice("");

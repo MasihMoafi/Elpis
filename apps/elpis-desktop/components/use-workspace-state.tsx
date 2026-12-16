@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppearance } from "@/lib/use-appearance";
 import { useComposerHeight } from "@/lib/use-composer-height";
 import { useTranscriptHistory } from "@/lib/use-transcript-history";
@@ -13,6 +13,7 @@ import { useRewindState } from "@/lib/use-rewind-state";
 import { useRemoveThreads } from "@/lib/use-remove-threads";
 import { createBrowserAttachment } from "@/lib/browser-attachments";
 import { useComposerPanels } from "@/lib/use-composer-panels";
+import { useLoveChatCharacters } from "@/lib/use-love-chat-characters";
 import { useLoveWorkspace } from "@/lib/use-love-workspace";
 import { useWorkspacePanels } from "@/lib/use-workspace-panels";
 import { useComposerAttachments } from "@/lib/use-composer-attachments";
@@ -163,6 +164,8 @@ export function useWorkspaceState() {
     send: () => forward.send(),
   });
   useComposerHeight(composerRef, [text, selected?.id, view]);
+  const speakerFor = useLoveChatCharacters(threads, selected, preferences);
+  const speaker = useMemo(() => speakerFor(selected), [speakerFor, selected]);
   const { loveActivity, selectedLoveChat, loveSpotAudioReason } = useLoveWorkspace(
     view,
     ready,
@@ -383,6 +386,8 @@ export function useWorkspaceState() {
     attaching,
     attachFromBrowser,
     loveActivity,
+    speakerFor,
+    speaker,
     selectedLoveChat,
     loveSpotAudioReason,
     finishReplay,

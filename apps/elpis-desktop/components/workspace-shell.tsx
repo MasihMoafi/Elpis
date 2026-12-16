@@ -22,7 +22,7 @@ import { isLoadingFirstModelList } from "@/lib/model-catalog";
 import { agentState } from "@/lib/agents";
 import { SidePanel, sideMinWidth } from "@/components/side-panel";
 import { FloatChatBar, FloatChatPill } from "@/components/float-chat";
-import { title, agentName } from "@/lib/api";
+import { title } from "@/lib/api";
 import { WorkspaceAlertArea } from "@/components/workspace-alert-area";
 import { ActionNotices } from "@/components/workspace-notices";
 import { PAGE_NAMES } from "@/lib/workspace-navigation-pages";
@@ -47,7 +47,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
     floatState = workspace.activeTurn && chatState === "idle" ? "working" : chatState;
   const meta = workspace.selected
     ? [
-        agentName(workspace.selected),
+        workspace.speaker.name,
         workspace.selected.agentRole && workspace.selected.agentRole !== "default"
           ? workspace.selected.agentRole
           : null,
@@ -388,10 +388,8 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                   <ReadAloud
                     {...(readingChat ? { threadId: readingChat.id } : {})}
                     enabled={workspace.runtime.connected && !!readingChat}
-                    matilda={!!readingChat && (readingChat.name === "Love Spot"
-                      ? speaksAsMatilda(workspace.preferences, readingChat.id)
-                      : agentName(readingChat) === "Matilda")}
-                    {...(readingChat && agentName(readingChat) === "Matilda" ? { available: LOVE_SPOT_AUDIO.readAloudAvailable } : {})}
+                    matilda={!!readingChat && workspace.speaker.kind === "matilda"}
+                    {...(readingChat && workspace.speaker.kind !== "agent" ? { available: LOVE_SPOT_AUDIO.readAloudAvailable } : {})}
                     unavailableReason={workspace.loveSpotAudioReason}
                   >
                     {readingHost && createPortal(<ReadingControls />, readingHost)}

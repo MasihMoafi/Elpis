@@ -61,12 +61,13 @@ import { noticeOf } from "@/lib/workflow-notice";
 import { reasoningOf, stepLabel, summarize } from "@/lib/steps";
 // Built into the page, as the board has it: no request that can fail or arrive late (Masih, 23 Oct).
 import { isPortraitInstruction, replyPortrait } from "@/bridge/matilda-face.cts";
-import { MatildaFace } from "@/components/matilda-face";
+import type { ConversationSpeaker } from "@/lib/use-love-chat-characters";
+import { ReplyFace } from "@/components/matilda-face";
 import { runCard } from "@/lib/run-card";
 export function ChatMessage({
   item,
   model,
-  speaker = "Elpis",
+  speaker = { kind: "agent", name: "" },
   threads = [],
   onOpenThread,
   onEdit,
@@ -97,7 +98,7 @@ export function ChatMessage({
   reference?: string;
   item: Item;
   model?: string;
-  speaker?: string;
+  speaker?: ConversationSpeaker;
   threads?: Thread[];
   onOpenThread?: (id: string) => void;
   onEdit?: (text: string) => Promise<void>;
@@ -233,7 +234,7 @@ export function ChatMessage({
   }
   if (item.type === "agentMessage") {
     if (item.text !== undefined && typeof item.text !== "string") throw unreadable("message");
-    const portrait = speaker === "Matilda" ? replyPortrait(item.text) : null;
+    const portrait = speaker.kind !== "agent" ? replyPortrait(item.text) : null;
     if (portrait) item = { ...item, text: portrait.text };
     const speechId = reference ?? item.id,
       speaking = speech?.active === speechId,
@@ -307,7 +308,7 @@ export function ChatMessage({
         actions={menuActions(actions)}
         area={
           <article
-            className={speaker === "Matilda" ? "message agent matilda-message flow-root" : "message agent"}
+            className={speaker.kind !== "agent" ? "message agent matilda-message flow-root" : "message agent"}
             id={reference ? messageDomId(reference) : undefined}
             data-message-reference={onReply ? reference : undefined}
             tabIndex={reference ? -1 : undefined}
@@ -330,14 +331,15 @@ export function ChatMessage({
           />
         }
       >
-        {speaker === "Matilda" && (
-          <MatildaFace
+        {speaker.kind !== "agent" && (
+          <ReplyFace
+            character={speaker.kind === "character" ? speaker : null}
             {...(portrait?.expression === undefined ? {} : { expression: portrait.expression })}
             size={64}
             className="float-left mb-2 mr-4"
           />
         )}
-        {speaker !== "Elpis" && <div className="speaker">{speaker}</div>}
+        {speaker.name && speaker.name !== "Elpis" && <div className="speaker">{speaker.name}</div>}
         <div className="message-body">
           {verdict ? (
             <section
@@ -480,7 +482,7 @@ export function ChatMessage({
   if (event[item.type]) return <div className="context-event">{event[item.type]!()}</div>;
   if (item.type === "exitedReviewMode")
     return (
-      <article className={speaker === "Matilda" ? "message agent matilda-message flow-root" : "message agent"}>
+      <article className={speaker.kind !== "agent" ? "message agent matilda-message flow-root" : "message agent"}>
         <MarkdownText text={typeof item.review === "string" ? item.review : ""} />
       </article>
     );

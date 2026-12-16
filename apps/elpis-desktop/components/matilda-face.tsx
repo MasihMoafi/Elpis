@@ -1,26 +1,27 @@
 import { replyPortrait } from "@/bridge/matilda-face.cts";
 import { useThemeCharacter } from "@/lib/theme-characters";
 
-/** Matilda's face beside a reply, in the clothes of the current theme (white silk in light mode, black in dark). Every chat
- * surface that shows her reply uses this one component, so her look follows the theme everywhere at once. */
-export function MatildaFace({
+type FaceProps = { expression?: string | undefined; size: number; className?: string };
+
+/** The pinned companion follows the current choice. Full chats pass their own saved portrait. */
+export function MatildaFace(props: FaceProps) {
+  const character = useThemeCharacter();
+  return <ReplyFace {...props} character={character} />;
+}
+
+export function ReplyFace({
+  character,
   expression = "listening",
   size,
   className = "",
-}: {
-  expression?: string | undefined;
-  size: number;
-  className?: string;
-}) {
-  const portrait = replyPortrait(`<!--matilda:${expression}-->`),
-    character = useThemeCharacter();
-  // A palette with its own character shows her instead, one picture in light and dark (lib/theme-characters.ts).
-  if (character)
+}: FaceProps & { character: { name: string; image: string | null } | null }) {
+  if (character) {
+    if (!character.image) return null;
     return (
       <span className={`relative block shrink-0 ${className}`} style={{ width: size, height: size }}>
         <img
           src={character.image}
-          alt="Matilda"
+          alt={character.name}
           data-character={character.name}
           width={size}
           height={size}
@@ -28,6 +29,8 @@ export function MatildaFace({
         />
       </span>
     );
+  }
+  const portrait = replyPortrait(`<!--matilda:${expression}-->`);
   return (
     <span className={`relative block shrink-0 ${className}`} style={{ width: size, height: size }}>
       <img

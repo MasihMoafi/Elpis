@@ -122,6 +122,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     forward,
   } = previous;
   const sidebarModel = useSidebarThreads({
+    speakerFor: previous.speakerFor,
     ready,
     connected,
     threads,

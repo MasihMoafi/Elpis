@@ -253,11 +253,6 @@ export function taskFromPath(path: unknown) {
   const task = typeof path === "string" ? path.split("/").filter(Boolean).at(-1)?.replace(/[_-]+/g, " ").trim() : "";
   return task ? task.charAt(0).toUpperCase() + task.slice(1) : "";
 }
-/** Love Spot records the card's name in the conversation title. */
-export function agentName(thread?: Thread | null): string {
-  if (thread?.name === "Love Spot") return "Matilda";
-  return thread?.name?.match(/^Love Spot · (.+)$/u)?.[1]?.trim() || thread?.agentNickname?.trim() || "";
-}
 /** How the terminal names a helper, "Plato [worker]" (tui/src/multi_agents.rs), so the app shows the same agent. */
 export function agentLabel(thread: Thread): string {
   const nickname = thread.agentNickname?.trim(),

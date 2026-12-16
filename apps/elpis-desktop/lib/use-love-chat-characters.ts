@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef } from "react";
-import type { Thread } from "@/lib/api";
+import { isAgent, type Thread } from "@/lib/api";
 import { savePreferences, type Preferences } from "@/lib/preferences";
-import { THEME_CHARACTERS } from "@/lib/theme-characters";
+import type { CustomCharacter } from "./custom-character-types.mts";
+import { customCharacterImage, THEME_CHARACTERS } from "@/lib/theme-characters";
 import { useCustomCharacters } from "@/lib/custom-characters";
 import { characterChoice } from "./character-choice.mts";
 
 /** The name the app gives a Love Spot conversation; the character it was started with is what a person reads. */
-export const LOVE_SPOT_CHAT = "Love Spot";
+const LOVE_SPOT_CHAT = "Love Spot";
 const MATILDA = "elpis";
 
 function savedCharacters(text: string): Record<string, string> {
@@ -22,6 +23,35 @@ function savedCharacters(text: string): Record<string, string> {
   return {};
 }
 
+export type ConversationSpeaker =
+  | { kind: "agent"; name: string }
+  | { kind: "matilda"; name: "Matilda" }
+  | { kind: "character"; name: string; image: string | null };
+
+const isMatilda = (id: string) => !id.startsWith("custom-") && !THEME_CHARACTERS[id];
+const dedicatedChat = (thread: Thread) => !isAgent(thread) && thread.name === LOVE_SPOT_CHAT;
+
+export function conversationSpeaker(
+  thread: Thread | null,
+  saved: Readonly<Record<string, string>>,
+  characters: readonly CustomCharacter[],
+): ConversationSpeaker {
+  const agent = { kind: "agent", name: thread?.agentNickname?.trim() || "" } as const;
+  if (!thread || isAgent(thread)) return agent;
+  const id = Object.hasOwn(saved, thread.id) ? saved[thread.id] : undefined;
+  if (!id && !dedicatedChat(thread)) {
+    const card = thread.name?.match(/^Love Spot · (.+)$/u)?.[1]?.trim();
+    if (card !== "Matilda") return card ? { kind: "agent", name: card } : agent;
+  }
+  if (!id || isMatilda(id)) return { kind: "matilda", name: "Matilda" };
+  const custom = characters.find(item => item.id === id);
+  const character = THEME_CHARACTERS[id];
+  // A custom portrait may still be loading. Never substitute Matilda's face or voice.
+  return custom
+    ? { kind: "character", name: custom.name, image: customCharacterImage(custom) }
+    : { kind: "character", name: character?.name ?? LOVE_SPOT_CHAT, image: character?.image ?? null };
+}
+
 /** The pinned companion follows the current character. A saved chat keeps its own speaker. */
 export function speaksAsMatilda(
   preferences: Pick<Preferences, "loveChatCharacters" | "selectedCharacter" | "selectedPalette">,
@@ -29,7 +59,7 @@ export function speaksAsMatilda(
 ) {
   const saved = threadId && savedCharacters(preferences.loveChatCharacters)[threadId];
   const character = saved || preferences.selectedCharacter || preferences.selectedPalette;
-  return !character.startsWith("custom-") && !THEME_CHARACTERS[character];
+  return isMatilda(character);
 }
 
 /** Each Love Spot chat keeps the character it started with: the newest unrecorded chat takes the current one, older ones were Matilda's. */
@@ -54,21 +84,19 @@ export function useLoveChatCharacters(
 ) {
   const { characters, loaded } = useCustomCharacters();
   const saved = useMemo(() => savedCharacters(preferences.loveChatCharacters), [preferences.loveChatCharacters]);
-  const chats = useMemo(() => threads.filter(thread => thread.name === LOVE_SPOT_CHAT), [threads]);
-  const latest = useRef({ saved, preferences });
-  latest.current = { saved, preferences };
+  const chats = useMemo(() => threads.filter(dedicatedChat), [threads]);
+  const current = preferences.selectedCharacter || preferences.selectedPalette;
+  const assigned = useMemo(() => assignCharacters(chats, saved, current), [chats, saved, current]);
+  const identities = assigned ?? saved;
+  const latest = useRef(preferences);
+  latest.current = preferences;
   useEffect(() => {
-    const assigned = assignCharacters(
-      chats,
-      latest.current.saved,
-      latest.current.preferences.selectedCharacter || latest.current.preferences.selectedPalette,
-    );
     if (assigned) savePreferences({ loveChatCharacters: JSON.stringify(assigned) });
-  }, [chats]);
+  }, [assigned]);
   // Only on opening a chat, so choosing another theme while in it is not undone.
-  const character = selected ? saved[selected.id] : undefined;
+  const character = selected && !isAgent(selected) ? saved[selected.id] : undefined;
   useEffect(() => {
-    const { preferences: now } = latest.current;
+    const now = latest.current;
     if (!character || (character.startsWith("custom-") && !loaded)) return;
     if (character === MATILDA || THEME_CHARACTERS[character] || character.startsWith("custom-")) {
       const patch = characterChoice(character, characters, now.themeFollowsLoveChat);
@@ -79,8 +107,8 @@ export function useLoveChatCharacters(
         savePreferences(patch);
     }
   }, [selected?.id, character, loaded]);
-  return (thread: Pick<Thread, "id">) =>
-    characters.find(item => item.id === saved[thread.id])?.name ??
-    THEME_CHARACTERS[saved[thread.id] ?? MATILDA]?.name ??
-    "Matilda";
+  return useMemo(
+    () => (thread: Thread | null) => conversationSpeaker(thread, identities, characters),
+    [identities, characters],
+  );
 }

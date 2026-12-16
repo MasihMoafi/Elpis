@@ -7,7 +7,7 @@ import { isAgent, isAgentRun, title, type Thread } from "@/lib/api";
 import { groupSections, prioritizeChats, sidebarParents, sortChats, type ChatGroups } from "@/lib/chat-groups";
 import { errorText } from "@/lib/error-text.mts";
 import { chatOrigin } from "@/lib/love-activity";
-import { LOVE_SPOT_CHAT, useLoveChatCharacters } from "@/lib/use-love-chat-characters";
+import type { useLoveChatCharacters } from "@/lib/use-love-chat-characters";
 import { savePreferences, type useAppPreferences } from "@/lib/preferences";
 import { rankBySearch } from "@/lib/search-rank";
 import type { useConversationList } from "@/lib/use-conversation-list";
@@ -19,6 +19,7 @@ import { useWorkflowSidebar } from "@/lib/use-workflow-sidebar";
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 type Inputs = {
+  speakerFor: ReturnType<typeof useLoveChatCharacters>;
   ready: boolean;
   connected: boolean;
   threads: Thread[];
@@ -49,6 +50,7 @@ type Inputs = {
 };
 
 export function useSidebarThreads({
+  speakerFor,
   ready,
   connected,
   threads,
@@ -79,7 +81,6 @@ export function useSidebarThreads({
 }: Inputs) {
   const pins = manualPins;
   const searchTerm = search.searchTerm;
-  const loveChatCharacter = useLoveChatCharacters(threads, selected, preferences);
   const {
     catalog: workflowCatalog,
     runs: workflowRuns,
@@ -390,8 +391,8 @@ export function useSidebarThreads({
         void loadChildren(thread.id, undefined, false);
   });
   const sidebarTitle = (thread: Thread) => {
-    const name = workflowTitle(thread);
-    return name === LOVE_SPOT_CHAT ? loveChatCharacter(thread) : name;
+    const speaker = speakerFor(thread);
+    return speaker.kind === "agent" ? workflowTitle(thread) : speaker.name;
   };
   return {
     workflowCatalog,
