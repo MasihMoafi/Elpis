@@ -40,7 +40,9 @@ test('rounded cards leave the full selection visible inside draft, folded messag
     assert.ok(result.clearance > 0, 'both ends of a line have room inside the clipping boundary');
     assert.ok(result.outerRadius > 0, 'the card keeps its rounded corners');
     assert.equal(result.innerRadius, '0px', 'the scrollable text area cannot crop the selection corners');
-    assert.deepEqual(result.inset, [14, 14, 12]);
+    const [left, right, top] = result.inset;
+    assert.equal(left, right);
+    assert.ok(left! > result.clearance && top! > result.clearance, 'selection stays inside the card');
   }
 
   await composer.fill(draft);

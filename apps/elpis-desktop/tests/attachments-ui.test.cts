@@ -130,6 +130,11 @@ test('pasting five files attaches all five, the same five a drop or the chooser 
   await checkLeadingFile('notes.md');
   await first.getByRole('button', { name: 'Remove notes.md' }).click();
   await checkLeadingFile('first.png');
+  const gap = await f.composer.evaluate(input => {
+    const files = input.closest('.composer')!.querySelector('[data-slot="attachment-chips"]')!;
+    return input.getBoundingClientRect().top - files.getBoundingClientRect().bottom;
+  });
+  assert.equal(gap, 12, 'keep the image row clear of the draft text');
 }));
 
 test('twenty files fit and a pinned companion leaves the overflow notice dismissible', () => using({ routes: {

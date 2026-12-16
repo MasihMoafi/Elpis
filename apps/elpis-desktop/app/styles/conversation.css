@@ -390,7 +390,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 /* Scroll long attachment lists independently so the draft and toolbar stay in view. */
 .composer > [data-slot="attachment-chips"] {
   padding:0 calc(var(--chat-content-inset) - var(--toolbar-inset)) 0 0;
-  margin-bottom:var(--chat-control-gap);
+  margin-bottom:var(--chat-action-gap);
   max-height:min(25dvh, 12.5rem); overflow-y:auto; scroll-padding-block:var(--chat-control-gap);
 }
 .message.user.editing > textarea { border:0; padding-block:0; background:transparent; }

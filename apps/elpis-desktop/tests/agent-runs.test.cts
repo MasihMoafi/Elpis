@@ -72,6 +72,11 @@ for (const colorScheme of ['light', 'dark']) test(`agent model remains visible i
     f.emit('message', { method: 'turn/started', params: { threadId: 'child-run', turn: { id: 'working' } } });
     await known.getByText('Thinking…', { exact: true }).waitFor();
     await known.getByText('GPT-6.1-Sol · high', { exact: true }).waitFor();
+    const sizes = await page.evaluate(() => [
+      '.sidebar .nav-list button', '.sidebar .search-field input', '.sidebar .thread-title',
+      '.team-panel .team-row.root .team-title', '.team-panel .team-list .team-title',
+    ].map(selector => getComputedStyle(document.querySelector(selector)!).fontSize));
+    assert.deepEqual([...new Set(sizes)], ['14px'], 'navigation and agent names share the standard label size');
     assert.equal(await panel.locator('[data-thread-id="exec-run"] .agent-model').count(), 0, 'unknown model is not guessed');
     await known.click();
     await page.getByText(notice, { exact: true }).waitFor();
