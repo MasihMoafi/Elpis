@@ -151,8 +151,9 @@ html { font-size:var(--interface-size, 16px); }
   border:2px solid transparent; border-radius:999px;
   background:color-mix(in srgb, var(--scroll-ink) 90%, transparent) content-box;
 }
-*::-webkit-scrollbar-thumb:hover { background-color:color-mix(in srgb, var(--scroll-thumb-hover) 92%, transparent); }
-*::-webkit-scrollbar-thumb:active { background-color:color-mix(in srgb, var(--scroll-thumb-active) 96%, transparent); }
+/* Keep the same translucent fill when Chromium retains a pane's last hover style. */
+*::-webkit-scrollbar-thumb:hover { box-shadow:inset 0 0 0 1px var(--scroll-thumb-hover); }
+*::-webkit-scrollbar-thumb:active { box-shadow:inset 0 0 0 2px var(--scroll-thumb-active); }
 *::-webkit-scrollbar-button { display:none; width:0; height:0; }
 *::-webkit-scrollbar-corner { background:transparent; }
 /* Keep scrollbars inside beveled corners (bottom-right --cut-lg chamfer) on floating/scrollable HUD surfaces. */
