@@ -1,18 +1,23 @@
 import type { Locator, Page } from 'playwright-core';
 const { test }: typeof import('node:test') = require('node:test');
 const assert = require('node:assert/strict');
-const { fixture } = require('./parity-fixture.cts');
+const { fixture, CWD } = require('./parity-fixture.cts');
 
 test('label choices survive hiding and restoring controls, while Reset restores the defaults', async t => {
   const f = await fixture({
     width: 1440, height: 980,
-    routes: { '/api/threads/chat-a/permissions': (body: unknown) => body },
+    routes: {
+      '/api/threads/chat-a/permissions': (body: unknown) => body,
+      '/api/threads/chat-a/context': () => ({ threadId: 'chat-a', ledger: { used: 250, window: 1000, categories: [] } }),
+    },
   });
   t.after(() => f.close());
   const page: Page = f.page;
   const bar = page.getByRole('group', { name: 'Chat controls', exact: true });
   const permissions = bar.getByRole('button', { name: 'Change permissions', exact: true });
   const add = bar.getByRole('button', { name: 'Add files and more', exact: true });
+  const context = bar.getByRole('button', { name: 'Context window: 25% used', exact: true });
+  const project = page.locator('.composer-meta').getByRole('button', { name: 'Change folder', exact: true });
   const agents = page.getByRole('group', { name: 'Elpis features' })
     .getByRole('button', { name: 'Subagents', exact: true });
   const menu = page.getByRole('menu', { name: 'Chat controls', exact: true });
@@ -28,7 +33,17 @@ test('label choices survive hiding and restoring controls, while Reset restores 
     await agents.waitFor();
     await permissions.waitFor();
     await add.waitFor();
+    await context.waitFor();
+    await project.waitFor();
     assert.equal((await add.innerText()).trim(), custom ? 'Add' : '');
+    assert.equal((await context.innerText()).trim(), custom ? 'Context' : '');
+    assert.equal((await project.innerText()).trim(), custom ? '' : CWD.split('/').at(-1));
+    for (const button of [context, project]) {
+      assert.ok(await button.evaluate(element => {
+        const icon = element.querySelector('svg')?.getBoundingClientRect();
+        return !!icon?.width && element.scrollWidth <= element.clientWidth + 1;
+      }), 'the icon and any requested label fit inside their control');
+    }
     assert.equal((await agents.innerText()).trim(), custom ? '' : 'Subagents');
     assert.equal(Boolean((await permissions.innerText()).trim()), !custom);
     assert.equal(await agents.getAttribute('aria-pressed'), 'true');
@@ -37,10 +52,12 @@ test('label choices survive hiding and restoring controls, while Reset restores 
   await f.open('chat-a');
   await checkLabels(false);
   assert.equal(await permissions.getAttribute('aria-description'), 'Ask for approval');
-  await page.getByRole('button', { name: 'Change folder', exact: true }).click({ button: 'right' });
+  await project.click({ button: 'right' });
   await item('Show labels').click();
   await toggle(labels, 'Add files and more', true);
   await toggle(labels, 'Permissions', false);
+  await toggle(labels, 'Context usage', true);
+  await toggle(labels, 'Project name', false);
   await toggle(labels, 'Subagents', false);
   await page.keyboard.press('Escape');
   await labels.waitFor({ state: 'hidden' });
@@ -50,12 +67,16 @@ test('label choices survive hiding and restoring controls, while Reset restores 
 
   await bar.press('Shift+F10');
   await toggle(menu, 'Permissions', false);
+  await toggle(menu, 'Context usage', false);
+  await toggle(menu, 'Project name', false);
   await toggle(menu, 'Subagents', false);
   await page.keyboard.press('Escape');
   await page.reload();
   await f.open('chat-a');
   await page.getByRole('button', { name: 'Smart Prune', exact: true }).waitFor();
   assert.equal(await permissions.count(), 0);
+  assert.equal(await bar.locator('[data-composer-control="context"]').count(), 0);
+  assert.equal(await project.count(), 0);
   assert.equal(await agents.count(), 0);
   await f.composer.fill('Preserve this draft');
   const saved = page.waitForResponse('**/api/threads/chat-a/permissions');

@@ -85,7 +85,12 @@
 .app-menus, .app-menubar { display:flex; align-items:center; min-width:0; gap:2px; app-region:no-drag; -webkit-app-region:no-drag; }
 .title-bar .app-menu-trigger { height:var(--control-h); padding-inline:10px; color:var(--foreground); }
 .app-menu-content { min-width:220px; }
-@media(max-width:520px) { .title-bar .app-menu-trigger { padding-inline:6px; } }
+@media(max-width:520px) {
+  .title-bar .app-menu-trigger { padding-inline:6px; }
+  /* A zoomed window may have less room than the menu strip. Focus scrolls its commands into view. */
+  .title-bar .app-menus { overflow-x:auto; scrollbar-width:none; height:100%; }
+  .title-bar .app-menubar { flex:none; }
+}
 
 .has-title-bar[data-desktop] .workspace-header > .sidebar-open { display:none !important; }
 .title-bar .sidebar-open-narrow { display:none; }

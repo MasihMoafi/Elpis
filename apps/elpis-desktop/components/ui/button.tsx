@@ -69,12 +69,13 @@ function Button({
   disabledReason: _disabledReason,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants> & { disabledReason?: string }) {
+  const classes = buttonVariants({ variant, size });
   return (
     <ButtonPrimitive
       data-slot="button"
       data-variant={variant ?? "default"}
       data-size={variant === "surface" ? undefined : size ?? "default"}
-      className={cn(buttonVariants({ variant, size, className }))}
+      className={typeof className === "function" ? state => cn(classes, className(state)) : cn(classes, className)}
       {...props}
     />
   );

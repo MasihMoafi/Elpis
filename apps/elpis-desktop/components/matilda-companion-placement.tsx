@@ -6,6 +6,11 @@ import { errorText } from "@/lib/error-text.mts";
 import type { CompanionState } from "./matilda-companion-state";
 import { savedPlace, chromeBottom, BEHIND, sized, FLOAT_KEY, SIZE, watchSavedPlace } from "./matilda-companion-shared";
 
+// Enough room for the switch, a two-line reply and the draft at the normal scale.
+const PANEL_HEIGHT = 180, PANEL_WIDTH = 340, GAP = 12, EDGE = 4;
+const panelWidth = () => Math.min(PANEL_WIDTH, innerWidth - 24);
+const sideRoom = () => panelWidth() + GAP + EDGE;
+
 export function useCompanionPlacement(previous: CompanionState) {
   const { setError, suppressClick, state, profile } = previous;
   // `place` is where she was put, and is what is saved. `shown` fits it to the window and keeps her off native browser
@@ -18,6 +23,7 @@ export function useCompanionPlacement(previous: CompanionState) {
   // A Workflows side panel goes over her: she stays where she was put and is cut off at its edge, so its Done and Run
   // buttons stay clickable (1 Nov: she covered them). Pages keep her place (the stays-put rule).
   const [hidden, setHidden] = useState(0);
+  const [chatBottom, setChatBottom] = useState<number | null>(null);
   const drag = useRef<{
     x: number;
     y: number;
@@ -35,7 +41,7 @@ export function useCompanionPlacement(previous: CompanionState) {
       Math.min(Math.max(Math.round(value), min), Math.max(min, Math.floor(max)));
     const chrome = chromeBottom();
     let left = whole(innerWidth - right - size, 0, innerWidth - size);
-    const top = whole(innerHeight - bottom - size, chrome, innerHeight - size);
+    let top = whole(innerHeight - bottom - size, chrome, innerHeight - size);
     // While she is dragged the page steps aside (browser-panel.tsx), so she follows the pointer over it; on release she
     // settles beside it (10 Nov recording: she jumped away from the pointer and slid under the page).
     // She keeps clear of the whole panel: above its page is the panel's own toolbar, where she sat half-hidden (10 Nov).
@@ -53,6 +59,26 @@ export function useCompanionPlacement(previous: CompanionState) {
         continue;
       left = Math.max(0, Math.floor(pane.left - size - 4));
     }
+    // A compact window has no side gutter for her portrait. Fit above the composer
+    // without saving the temporary position, leaving both rows of actions usable.
+    let limit: number | null = null;
+    if (innerWidth <= 640 && !drag.current?.moved) {
+      for (const form of document.querySelectorAll(".composer-wrap .composer")) {
+        const box = form.getBoundingClientRect();
+        if (!box.width || !box.height || box.left >= left + size || box.right <= left) continue;
+        const controls = form.querySelector(".composer-controls")?.getBoundingClientRect();
+        if (!controls?.height) continue;
+        const ceiling = Math.floor(controls.top) - 8;
+        limit = Math.min(limit ?? ceiling, ceiling);
+        // Keep the draft clear too when there is room above it, including a
+        // side-by-side popup in a short desktop window.
+        const overDraft = Math.floor(box.top) - 8;
+        const beside = Math.max(left, innerWidth - left - size) >= sideRoom();
+        const needed = PANEL_HEIGHT + (beside ? 0 : GAP + EDGE + size);
+        top = Math.min(top, Math.max(chrome, (overDraft - chrome >= needed ? overDraft : ceiling) - size));
+      }
+    }
+    setChatBottom(limit);
     let under = 0;
     for (const element of document.querySelectorAll(BEHIND)) {
       const pane = element.getBoundingClientRect();
@@ -198,7 +224,7 @@ export function useCompanionPlacement(previous: CompanionState) {
     let panes: Element[] = [];
     const resized = new ResizeObserver(() => fit());
     const discover = () => {
-      const next = [...document.querySelectorAll(`.browser-panel, ${BEHIND}`)];
+      const next = [...document.querySelectorAll(`.browser-panel, ${BEHIND}, .composer-wrap, .composer-controls`)];
       if (next.length === panes.length && next.every((pane, i) => pane === panes[i])) return;
       panes = next;
       resized.disconnect();
@@ -228,13 +254,16 @@ export function useCompanionPlacement(previous: CompanionState) {
   const size = place.size,
     chrome = chromeBottom();
   const above = shown.top - chrome,
-    below = typeof window === "undefined" ? 0 : innerHeight - shown.top - size;
+    below = typeof window === "undefined" ? 0 : (chatBottom ?? innerHeight) - shown.top - size;
   const side = heldSide ?? (above < 300 && below > above ? "bottom" : "top");
   // Her chat sits above her (below her near the top), right edges together, inside the window and below the title bar.
   const chatPlace = () => {
-    const width = Math.min(340, innerWidth - 24),
-      gap = 12,
-      edge = 4;
+    const width = panelWidth(), gap = GAP, edge = EDGE;
+    if (chatBottom !== null && side === "top" && above < PANEL_HEIGHT + gap + edge) {
+      const room = sideRoom();
+      const beside = shown.left >= room ? -width - gap : innerWidth - shown.left - size >= room ? size + gap : null;
+      if (beside !== null) return { left: beside, width, bottom: 0, maxHeight: above + size - edge };
+    }
     const left = Math.min(Math.max(shown.left + size - width, edge), innerWidth - edge - width) - shown.left;
     return side === "top"
       ? { left, width, bottom: size + gap, maxHeight: above - gap - edge }

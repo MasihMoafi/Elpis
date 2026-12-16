@@ -89,9 +89,25 @@ test('opening commands keeps one gap between work, continuing text and a mid-tur
   await activity.locator('summary').first().click();
   await activity.locator('.step').nth(1).waitFor();
   const tools = () => gaps(activity, ':scope > summary, .step');
+  const commands = activity.locator('.step');
+  const firstCommand = commands.first();
+  const output = firstCommand.locator('.step-card');
+  const outputGaps = () => commands.evaluateAll(steps => steps.map(step => {
+    const card = step.querySelector('.step-card')?.getBoundingClientRect();
+    const header = step.querySelector('.step-head')!.getBoundingClientRect();
+    return card?.height ? card.top - header.bottom : null;
+  }));
+  await output.waitFor();
+  await commands.nth(1).locator('.step-card').waitFor();
+  assert.deepEqual(await outputGaps(), [8, 8], 'both command results use two spacing units');
   assert.deepEqual(await tools(), [8, 8]);
-  await activity.locator('.step-head').first().click();
-  await activity.locator('.step-card').waitFor();
+  await firstCommand.locator('.step-head').click();
+  await output.waitFor({ state: 'hidden' });
+  assert.deepEqual(await outputGaps(), [null, 8], 'closing the first leaves the second result in place under its heading');
+  assert.deepEqual(await tools(), [8, 8], 'closing the first command keeps one gap');
+  await firstCommand.locator('.step-head').click();
+  await output.waitFor();
+  assert.deepEqual(await outputGaps(), [8, 8], 'both results keep their spacing after reopening');
   assert.deepEqual(await tools(), [8, 8], 'opening the first command keeps the next one close');
   assert.deepEqual(await commentary(), [8, 12, 12]);
   assert.deepEqual(await outer(), [20, 12]);

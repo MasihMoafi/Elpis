@@ -12,7 +12,7 @@ const size = (icon: Locator) => icon.evaluate(node => {
 // SVG client bounds omit the stroke. Include the round joins and check the actual paint.
 const artwork = (icon: Locator) => icon.evaluate(node => {
   const viewport = node.getBoundingClientRect();
-  const paths = [...node.querySelectorAll('path')].map(path => {
+  const paths = [...node.querySelectorAll<SVGGeometryElement>('path, circle.context-ring-track')].map(path => {
     const box = path.getBoundingClientRect(), style = getComputedStyle(path);
     const matrix = path.getScreenCTM()!;
     const radius = style.stroke === 'none' ? 0 : parseFloat(style.strokeWidth) * Math.hypot(matrix.a, matrix.b) / 2;
@@ -27,7 +27,7 @@ const artwork = (icon: Locator) => icon.evaluate(node => {
     clearance: Math.min(left - viewport.left, viewport.right - right, top - viewport.top, viewport.bottom - bottom) };
 });
 
-// The lock is a filled outline. Sample its left wall below the shackle, including both stroke edges.
+// Sample the filled outlines below the lock shackle or folder tab, including both stroke edges.
 const wallWidth = (icon: Locator) => icon.locator('path').first().evaluate(node => {
   const path = node as SVGPathElement, box = path.getBBox(), matrix = path.getScreenCTM()!;
   const scale = Math.hypot(matrix.a, matrix.b);
@@ -65,6 +65,7 @@ for (const colorScheme of ['light', 'dark']) {
     await full.click();
     await permissions.and(page.locator('[aria-description="Full access"]')).waitFor();
     const gauge = page.locator('.composer .context-ring-icon');
+    const folder = page.getByRole('button', { name: 'Change folder', exact: true }).locator('svg').first();
     const lock = permissions.locator('svg').first();
     const chevron = permissions.locator('svg').last();
     const scale = await size(chevron);
@@ -79,21 +80,18 @@ for (const colorScheme of ['light', 'dark']) {
     const track = await weight(gauge.locator('circle').first());
     assert.ok(stroke > 0 && Math.abs(stroke - track) < 0.1, `Chevron and ring strokes are ${stroke} and ${track}`);
     assert.deepEqual(menuSize, scale);
-    const painted = await artwork(lock);
-    for (const mark of [menuLock, painted]) {
+    const checkLock = (mark: typeof menuLock) => {
       assert.ok(mark.clearance >= 0 && mark.inherited, JSON.stringify(mark));
       assert.ok(Math.abs(mark.height - 13.4) < 0.6 && Math.abs(mark.width - 10.2) < 0.6, JSON.stringify(mark));
-    }
+    };
+    checkLock(menuLock);
     await page.waitForFunction(() => {
       const button = document.querySelector('.composer .permissions-full');
       return button && !button.getAnimations().some(animation => animation.playState === 'running');
     });
     const arrow = await artwork(chevron);
     assert.ok(arrow.inherited && arrow.clearance >= 0);
-    assert.equal((await artwork(lock)).color, arrow.color);
     assert.equal(arrow.color, await permissions.evaluate(node => getComputedStyle(node).color));
-    const wall = await wallWidth(lock);
-    assert.ok(Math.abs(wall - stroke) < 0.1, `Lock wall and chevron stroke are ${wall} and ${stroke}`);
     for (const setting of ['Medium', 'Small', 'Large']) {
       if (setting !== 'Medium') {
         await openSettings(page, 'Appearance');
@@ -102,10 +100,24 @@ for (const colorScheme of ['light', 'dark']) {
         await leaveSettings(page);
       }
       const left = await logoLeft();
+      await permissions.and(page.locator('[aria-description="Full access"]')).waitFor();
+      const painted = await artwork(lock), project = await artwork(folder), ring = await artwork(gauge);
+      checkLock(painted);
+      assert.equal(painted.color, (await artwork(chevron)).color);
+      assert.deepEqual(await size(folder), scale);
+      assert.ok(project.clearance >= 0 && project.inherited && Math.abs(project.width - 12.87) < 0.5
+        && Math.abs(project.height - 10.1) < 0.5, JSON.stringify(project));
+      assert.ok(ring.clearance >= 0 && Math.abs(ring.width - 14.67) < 0.1
+        && Math.abs(ring.height - ring.width) < 0.1, JSON.stringify(ring));
+      for (const icon of [lock, folder]) {
+        const wall = await wallWidth(icon);
+        assert.ok(Math.abs(wall - stroke) < 0.12, `${setting}: outline and chevron stroke are ${wall} and ${stroke}`);
+      }
       const first = await artwork(page.locator('aside.sidebar .new-chat svg'));
       const adjacent = await artwork(page.locator('aside.sidebar [data-nav-page="observability"] svg'));
       assert.ok(Math.abs(left - first.left) <= 1, `${setting} visible left edges are ${left} and ${first.left}`);
       assert.equal(first.color, adjacent.color);
+      assert.equal(first.color, project.color);
       assert.equal(first.color, await gauge.locator('.context-ring-track').evaluate(node => getComputedStyle(node).stroke));
       assert.ok(first.inherited && adjacent.inherited && Math.min(first.clearance, adjacent.clearance) >= 0);
       assert.ok(Math.abs(first.width - adjacent.width) <= 2, JSON.stringify({ first, adjacent }));
@@ -113,3 +125,47 @@ for (const colorScheme of ['light', 'dark']) {
     assert.deepEqual(f.errors, []);
   });
 }
+
+test('the narrow title bar keeps the whole wordmark, chat and application menus in reach', async t => {
+  // 600 × 480 at the desktop's default 110% zoom, then a smaller viewport and a return to full width.
+  const f = await fixture({ width: 545, height: 436, chat: [['narrow', 'Check the title.', 'The title matches.']] });
+  t.after(f.close);
+  const page: Page = f.page;
+  await page.addInitScript(() => {
+    if (!window.elpisDesktop) throw Error('Expected desktop bridge');
+    window.elpisDesktop.windowControls = {
+      perform: () => Promise.resolve(),
+      maximized: () => Promise.resolve(false),
+      onMaximized: () => () => {},
+    };
+  });
+  await page.reload();
+  await f.open('chat-a');
+  await page.getByRole('group', { name: 'Window controls' }).waitFor();
+  const help = page.getByRole('menubar', { name: 'Application' }).getByRole('menuitem', { name: 'Help', exact: true });
+  for (const [width, height] of [[545, 436], [327, 636], [700, 600]] as const) {
+    await page.setViewportSize({ width, height });
+    const word = page.locator('.workspace-header .mobile-brand');
+    await word.waitFor();
+    const clipped = await word.evaluate(async svg => {
+      const letters = [...svg.querySelectorAll('.ribbon, .letter')];
+      await Promise.allSettled(letters.flatMap(letter => letter.getAnimations().map(motion => motion.finished)));
+      const mark = svg.getBoundingClientRect();
+      return letters.length === 0 || letters.some(letter => {
+        const box = letter.getBoundingClientRect();
+        return !box.width || getComputedStyle(letter).opacity !== '1' || box.left < mark.left - 0.5 || box.right > mark.right + 0.5;
+      });
+    });
+    assert.equal(clipped, false, `all letters visible at ${width}px`);
+    for (const selector of ['.workspace', '.title-bar', '.window-controls', '.message.user', '.composer']) {
+      const rect = await page.locator(selector).first().boundingBox();
+      assert.ok(rect && rect.x >= -0.5 && rect.x + rect.width <= width + 0.5, `${selector} at ${width}px: ${JSON.stringify(rect)}`);
+    }
+    await help.focus();
+    await page.keyboard.press('Enter');
+    await page.locator('.app-menu-content').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.app-menu-content').waitFor({ state: 'hidden' });
+  }
+  assert.deepEqual(f.errors, []);
+});

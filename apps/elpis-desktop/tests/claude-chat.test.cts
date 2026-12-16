@@ -369,8 +369,13 @@ test('command chevrons align their visible stroke to the reply and nested step e
   await group.click({ position: { x: 2, y: 16 } });
   await step.waitFor();
   await aligned(group, 34);
+  const script = f.page.locator('.step-script');
+  await script.waitFor();
   await aligned(step, 28);
   await step.click({ position: { x: 2, y: 14 } });
-  await f.page.locator('.step-script').waitFor();
+  await script.waitFor({ state: 'hidden' });
+  await aligned(step, 28);
+  await step.click({ position: { x: 2, y: 14 } });
+  await script.waitFor();
   await aligned(step, 28);
 }));

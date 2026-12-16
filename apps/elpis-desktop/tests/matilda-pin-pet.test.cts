@@ -461,3 +461,84 @@ test('a late BB send cannot replace or read over an Outreach conversation', { ti
   assert.deepEqual(spoken.map(({ text, speaker }) => [text, speaker]), [['Introduction ready.', 'matilda']]);
   assert.deepEqual(f.errors, []);
 });
+
+test('both pinned assistants leave the main chat controls reachable in narrow windows', { timeout: 60000 }, async (t: import('node:test').TestContext) => {
+  const f = await fixture({ width: 1200, height: 800, routes: {
+    '/api/love-spot/companion': legacyPin,
+    '/api/love-spot/talk': () => ({ busy: false, entries: [] }),
+    '/api/love-spot/voice/settings': () => ({ muted: true, enabled: false }),
+  } });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const page: import('playwright-core').Page = f.page;
+  const { bb, outreach, home, away } = profileControls(page);
+  const pin = page.getByRole('region', { name: 'Pinned Matilda' });
+  const picker = pin.getByRole('button', { name: 'Character', exact: true });
+  const send = page.getByRole('button', { name: 'Send message', exact: true });
+  await f.composer.fill('Unsent main chat draft');
+  const checkClear = async (open: boolean) => {
+    await send.click({ trial: true });
+    const problems = await page.evaluate(open => {
+      const visible = (el: Element) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+      const controls = [...document.querySelectorAll('.composer-controls, .composer-meta button')].filter(visible);
+      const issues: string[] = [];
+      if (!controls.some(el => el.matches('.composer-controls'))) issues.push('no main controls');
+      if (!controls.some(el => el.matches('.composer-meta button'))) issues.push('no footer buttons');
+      for (const selector of open ? ['.matilda-face', '.matilda-mini-popup'] : ['.matilda-face']) {
+        const panel = document.querySelector(selector)!.getBoundingClientRect();
+        if (panel.left < -1 || panel.right > innerWidth + 1 || panel.top < -1 || panel.bottom > innerHeight + 1) issues.push(selector + ' clipped');
+        for (const element of controls) {
+          const box = element.getBoundingClientRect();
+          if (Math.min(box.right, panel.right) - Math.max(box.left, panel.left) > 0.5 &&
+              Math.min(box.bottom, panel.bottom) - Math.max(box.top, panel.top) > 0.5)
+            issues.push(selector + ' overlaps ' + (element.getAttribute('aria-label') || element.className));
+        }
+      }
+      for (const button of document.querySelectorAll('.composer-controls button, .composer-meta button')) {
+        if (!visible(button)) continue;
+        const box = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        if (hit?.closest('.matilda-float')) issues.push('pin covers ' + button.getAttribute('aria-label'));
+      }
+      return issues;
+    }, open);
+    assert.deepEqual(problems, [], JSON.stringify({ viewport: page.viewportSize(), open, problems }));
+  };
+  for (const viewport of [{ width: 545, height: 436 }, { width: 360, height: 700 }]) {
+    await page.setViewportSize(viewport);
+    for (const [name, dialog, selected] of [['Matilda', home, bb], ['Outreach', away, outreach]] as const) {
+      const portrait = pin.getByRole('button', { name: 'Chat with ' + name, exact: true });
+      if (name === 'Outreach') {
+        await outreach.click();
+        await away.waitFor();
+        await portrait.click();
+        await away.waitFor({ state: 'hidden' });
+      }
+      await portrait.click({ trial: true });
+      await checkClear(false);
+      await portrait.click();
+      await dialog.waitFor();
+      assert.equal(await selected.getAttribute('aria-pressed'), 'true');
+      assert.equal(await picker.count(), name === 'Matilda' ? 1 : 0);
+      const draft = name + ' draft at ' + viewport.width;
+      const field = dialog.getByRole('textbox', { name: 'Message ' + name });
+      await field.fill(draft);
+      await dialog.getByRole('button', { name: 'Send to ' + name }).click({ trial: true });
+      await checkClear(true);
+      if (process.env.ELPIS_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/pin-${name}-${viewport.width}.png` });
+      if (name === 'Outreach') {
+        await page.setViewportSize({ width: 1200, height: 800 });
+        await portrait.click({ trial: true });
+        assert.equal(await selected.getAttribute('aria-pressed'), 'true');
+        assert.equal(await field.inputValue(), draft);
+        await bb.click();
+        assert.equal(await home.getByRole('textbox').inputValue(), 'Matilda draft at ' + viewport.width);
+        await page.keyboard.press('Escape');
+        await home.waitFor({ state: 'hidden' });
+      }
+    }
+  }
+  assert.equal(await f.composer.inputValue(), 'Unsent main chat draft');
+  assert.equal(f.posts.some((post: { path: string }) => ['/api/love-spot/talk', '/api/threads/chat-a/turns'].includes(post.path)), false);
+  assert.deepEqual(f.errors, []);
+});

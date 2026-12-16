@@ -113,7 +113,12 @@ test('the last prompt keeps its actions clear of Working and the interrupted-tur
     assert.ok(working >= 8 && working <= 24, `the actions stay close to and clear of Working (${working}px)`);
     f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'interrupted' } } });
     await page.locator('.turn-stopped').waitFor();
-    assert.equal(await distance('.turn-stopped'), 16, 'the stopped notice leaves room under the prompt actions');
+    const within = await actions.evaluate(row =>
+      row.getBoundingClientRect().top - row.closest('.user-turn')!.querySelector('.message.user')!.getBoundingClientRect().bottom);
+    const stopped = await distance('.turn-stopped');
+    assert.equal(within, 12, 'three spacing units keep actions with their prompt');
+    assert.equal(stopped, 20, 'five spacing units separate the stopped notice from the prompt actions');
+    assert.ok(stopped > within, 'the interrupted status is visually separate from the prompt');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

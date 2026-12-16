@@ -42,7 +42,12 @@ test('a message sent during a running turn has room above it and Working stays c
 } }, async ({ page }) => {
   await page.locator('.turn-working').waitFor();
   const bubble = page.locator('.user-turn').filter({ hasText: 'sent while it ran' });
-  assert.equal(await bubble.evaluate((node: Element) => getComputedStyle(node).marginTop), '24px');
+  const spacing = await bubble.evaluate((node: Element) => ({
+    before: parseFloat(getComputedStyle(node).marginTop),
+    within: node.querySelector('.message-actions')!.getBoundingClientRect().top - node.querySelector('.message.user')!.getBoundingClientRect().bottom,
+  }));
+  assert.deepEqual(spacing, { before: 20, within: 12 }, 'five spacing units before a new prompt and three within it');
+  assert.ok(spacing.before > spacing.within, 'speaker changes stand apart from the prompt’s own actions');
   await page.locator('.chat-scroll').evaluate((node: Element) => { node.scrollTop = node.scrollHeight; });
   await page.waitForTimeout(200);
   const message = await bubble.locator('.message.user').boundingBox(), working = await page.locator('.turn-working').boundingBox();
