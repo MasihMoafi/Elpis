@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArchiveRestore, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { SearchField } from "@/components/ui/search-field";
 import { SettingRow, SettingsEmpty, SettingsHeader, SettingsNotice } from "@/components/settings/rows";
 import { DeleteChatsDialog, ThreadActions } from "@/components/thread-actions";
@@ -139,12 +140,10 @@ export function ArchivedView({ onUnarchived, onDelete }: Props) {
       {!!threads?.length && (
         <div className="archived-bulk">
           <label className="archived-check">
-            <input
-              type="checkbox"
-              className="accent-primary"
+            <Checkbox
               aria-label="Select all"
               checked={selectingAll || (!cursor && picked.length === threads.length)}
-              onChange={event => void selectAll(event.target.checked)}
+              onCheckedChange={checked => void selectAll(Boolean(checked))}
             />
             Select all
           </label>
@@ -176,14 +175,13 @@ export function ArchivedView({ onUnarchived, onDelete }: Props) {
                 <SettingRow
                   title={title(thread)}
                   leading={
-                    <input
-                      type="checkbox"
-                      className="accent-primary archived-row-check"
+                    <Checkbox
+                      className="archived-row-check"
                       aria-label={`Select ${title(thread)}`}
                       checked={picked.includes(thread.id)}
-                      onChange={event =>
+                      onCheckedChange={checked =>
                         setPicked(prev =>
-                          event.target.checked ? [...prev, thread.id] : prev.filter(id => id !== thread.id),
+                          checked ? [...prev, thread.id] : prev.filter(id => id !== thread.id),
                         )
                       }
                     />

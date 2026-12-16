@@ -450,12 +450,13 @@ export function PromptRail({
           const distance = activeIndex < 0 ? -1 : Math.abs(index - activeIndex);
           const bookmarked = bookmarks.has(prompt.turnId);
           return (
-            <button
+            <Button
+              variant="ghost"
+              size="content"
               data-slot="prompt-mark"
               data-distance={distance >= 0 && distance <= 3 ? distance : undefined}
               data-bookmarked={bookmarked || undefined}
               key={prompt.turnId}
-              type="button"
               className="prompt-tick"
               aria-label={"Jump to user message " + (index + 1) + (bookmarked ? ", bookmarked turn" : "")}
               aria-current={prompt.turnId === current ? "true" : undefined}
@@ -465,7 +466,7 @@ export function PromptRail({
               onClick={() => select(prompt)}
             >
               <i aria-hidden="true" />
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -481,9 +482,10 @@ export function PromptRail({
               className="prompt-preview-title block truncate text-left font-medium hover:underline" onClick={() => select(preview)}>
               {firstLine(preview.text)}
             </Button>
-            <button
-              type="button"
-              className="prompt-bookmark btn btn-ghost btn-square btn-xs"
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="prompt-bookmark"
               aria-label={bookmarks.has(preview.turnId) ? "Remove bookmark" : "Bookmark turn"}
               aria-pressed={bookmarks.has(preview.turnId)}
               onClick={event => {
@@ -492,7 +494,7 @@ export function PromptRail({
               }}
             >
               <Bookmark size={16} fill={bookmarks.has(preview.turnId) ? "currentColor" : "none"} aria-hidden="true" />
-            </button>
+            </Button>
           </div>
           {typeof reply === "string" ? (
             <div data-preview-text className="prompt-preview-reply text-muted-foreground">

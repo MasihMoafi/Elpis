@@ -118,7 +118,7 @@
 .markdown :not(pre) > code { unicode-bidi:isolate; }
 .usage-reset { font-size:var(--text-xs); color:var(--muted-foreground); margin:2px 0 0; }
 .usage-value.high { color:var(--warning, #b45309); } .usage-value.critical { color:var(--destructive); }
-.usage-summary { display:grid; grid-template-columns:max-content minmax(0,1fr) max-content; gap:6px; width:100%; margin:0; padding:8px; border:0; background:none; color:var(--foreground); text-align:left; cursor:pointer; }
+.usage-summary { display:grid; grid-template-columns:max-content minmax(0,1fr) max-content; align-items:center; gap:6px; width:100%; min-height:var(--row-h); margin:0; padding:6px 8px; border:0; background:none; color:var(--foreground); text-align:left; cursor:pointer; }
 .usage-summary:hover { background:var(--hover); }
 .usage-row { grid-column:1/-1; display:grid; grid-template-columns:subgrid; align-items:center; font-size:var(--text-xs); }
 .usage-row > :first-child { grid-area:1/1; justify-self:start; }
@@ -198,7 +198,7 @@
 .customize-errors summary { cursor:pointer; }
 /* Segmented choices: Settings' side-by-side options. */
 .segmented { display:inline-flex; flex-wrap:wrap; align-items:center; gap:2px; padding:2px; border-radius:var(--corner-radius, calc(var(--cut) + 1px) 0); corner-shape:var(--corner-shape, bevel); background:var(--muted); }
-.segmented > button { height:calc(var(--control-h) - 4px); padding:0 8px; font-size:var(--text-sm); font-weight:500; color:var(--muted-foreground); }
+.segmented > button { height:var(--control-h); padding:0 8px; font-size:var(--text-sm); font-weight:500; color:var(--muted-foreground); }
 .segmented > button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { background:var(--card); color:var(--foreground); box-shadow:var(--shadow); }
 .agent-state { display:inline-flex; align-items:center; gap:6px; min-width:88px; font-size:var(--text-small); white-space:nowrap; color:var(--muted-foreground); }
 .agent-state i { height:7px; width:7px; border-radius:50%; background:currentColor; opacity:.55; }

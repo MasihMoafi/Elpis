@@ -97,10 +97,11 @@ export function ChoiceRow({
   const id = useId();
   const radio = checked !== undefined;
   return (
-    <button
+    <Button
+      variant="ghost"
+      size="content"
       data-slot="choice"
       ref={rowRef}
-      type="button"
       className="choice"
       data-primary={primary || undefined}
       disabled={disabled}
@@ -132,7 +133,7 @@ export function ChoiceRow({
           {shortcut}
         </span>
       ) : null}
-    </button>
+    </Button>
   );
 }
 

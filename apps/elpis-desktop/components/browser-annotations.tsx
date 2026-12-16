@@ -244,9 +244,10 @@ export function AnnotationDock({
         <ol className="annotation-chips" aria-label="Pending comments">
           {comments.map(item => (
             <li key={item.id}>
-              <button
+              <Button
+                variant="ghost"
+                size="content"
                 data-slot="annotation-pin"
-                type="button"
                 aria-label={`Edit comment ${item.number}: ${item.label}`}
                 title={`${item.label}\n${item.body}`}
                 aria-pressed={(draft?.editing && draft.id === item.id) || undefined}
@@ -257,7 +258,7 @@ export function AnnotationDock({
                 }}
               >
                 {item.number}
-              </button>
+              </Button>
             </li>
           ))}
         </ol>

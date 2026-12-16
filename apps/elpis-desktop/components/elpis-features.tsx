@@ -1,6 +1,7 @@
 "use client";
 
 import { switchLocked, switchRows, useContextSwitches } from "@/components/context-usage";
+import { Button } from "@/components/ui/button";
 
 /** Elpis's own features under the message box, always in view, as the TUI's ledger sits beside its composer: the
  * Smart Prune, Subagents and RAG switches, one click each (the chat accent when on). The Elpis chat has no Subagents
@@ -17,10 +18,11 @@ export function ElpisFeatures({ subagents = true }: { subagents?: boolean }) {
           .map(row => {
             const on = saving === row.field ? !row.on : row.on;
             return (
-              <button
+              <Button
+                variant="ghost"
+                size="content"
                 data-slot="feature-chip"
                 key={row.field}
-                type="button"
                 className="feature-chip"
                 aria-pressed={on}
                 disabled={switchLocked(state, saving, row.field)}
@@ -29,7 +31,7 @@ export function ElpisFeatures({ subagents = true }: { subagents?: boolean }) {
               >
                 <i className="feature-dot" aria-hidden="true" />
                 {row.label}
-              </button>
+              </Button>
             );
           })}
     </div>

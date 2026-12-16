@@ -349,10 +349,10 @@ export function SettingsView({
     <div className="settings-layout">
       <nav className="settings-nav" aria-label="Settings navigation">
         {onBack && (
-          <button data-slot="nav-row" type="button" className="back-link" onClick={onBack}>
+          <Button variant="ghost" size="content" data-slot="nav-row" className="back-link" onClick={onBack}>
             <ArrowLeft size={18} aria-hidden="true" />
             Back to app
-          </button>
+          </Button>
         )}
         <h1 className="settings-title">Settings</h1>
         <SearchField

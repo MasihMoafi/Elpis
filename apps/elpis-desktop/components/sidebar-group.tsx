@@ -64,9 +64,10 @@ export function SidebarGroup({
     <div className={`sidebar-group ${own.group}`} role="group" aria-label={name} {...dropProps}>
       {wrap(<div className={`sidebar-group-row ${own.row}${active ? " active" : ""}`} />, menu => (
         <>
-          <button
+          <Button
+            variant="ghost"
+            size="content"
             data-slot="group-toggle"
-            type="button"
             className={`sidebar-group-toggle ${own.toggle}`}
             aria-expanded={open}
             title={title}
@@ -78,7 +79,7 @@ export function SidebarGroup({
               {name}
             </span>
             {note}
-          </button>
+          </Button>
           <span className={`sidebar-group-actions ${own.actions}`}>{menu}</span>
           {trailing}
         </>

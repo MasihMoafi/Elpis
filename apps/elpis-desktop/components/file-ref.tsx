@@ -2,6 +2,7 @@
 
 import { memo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { RightClickMenu } from "@/components/action-menu";
+import { Button } from "@/components/ui/button";
 import { useFileActions } from "@/components/file-actions";
 import { parseCodeRef, parseHref, resolveRef, withoutTail, type FileRef } from "@/lib/file-refs";
 import { openRef, useHost } from "@/lib/files-pane";
@@ -49,9 +50,10 @@ export function FileRefLink({
       <RightClickMenu
         actions={actions}
         area={
-          <button
+          <Button
+            variant="ghost"
+            size="content"
             data-slot="file-ref"
-            type="button"
             aria-label={label}
             aria-current={current || undefined}
             className={`file-ref ${className}`}

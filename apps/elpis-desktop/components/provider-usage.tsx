@@ -295,9 +295,10 @@ export function UsagePanel({ refreshKey, onOpen }: { refreshKey: number; onOpen:
           || (row.name === "Antigravity" && data.gemini?.state === "available"))
     : [];
   return (
-    <button
+    <Button
+      variant="ghost"
+      size="content"
       data-slot="usage-summary"
-      type="button"
       className="usage-summary"
       aria-label="Usage and limits"
       title="Usage and limits"
@@ -329,6 +330,6 @@ export function UsagePanel({ refreshKey, onOpen }: { refreshKey: number; onOpen:
       {!data && !error && <span className="usage-row-note">Loading usage…</span>}
       {error && <span className="usage-row-note">Usage unavailable</span>}
       {data && !rows.length && <span className="usage-row-note">Usage not reported</span>}
-    </button>
+    </Button>
   );
 }

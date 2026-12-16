@@ -140,9 +140,10 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
         <ContextMenuPrimitive.Trigger className="contents">
           {/* A glass label rather than the system's dark tooltip (5 Nov, Masih: "this should be liquid blur glass"). */}
           <Tooltip content={important ? "Read important notices" : "Chat with Matilda"} detail="Drag to move" suppressed={chatOpen} glass>
-            <button
+            <Button
               ref={faceRef}
-              type="button"
+              variant="ghost"
+              size="content"
               className="matilda-face"
               data-speaking={voice.speaking || undefined}
               aria-label="Chat with Matilda"
@@ -226,7 +227,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
               )}
               {voice.speaking && <span className="matilda-speaking-ring" aria-hidden="true" />}
               {badge}
-            </button>
+            </Button>
           </Tooltip>
         </ContextMenuPrimitive.Trigger>
         <ContextMenuContent>
@@ -246,8 +247,9 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
         )
       )}
       {!alert && note}
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="content"
         className="matilda-resize"
         aria-label="Resize Matilda"
         title="Drag to resize · + and − keys"

@@ -170,8 +170,9 @@ function Lab({ graph }: { graph: CanvasGraph }) {
           <ul className="list">
             {entries.map(entry => (
               <li className="list-row" key={entry.id}>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="content"
                   aria-current={record?.id === entry.id ? "true" : undefined}
                   disabled={busy}
                   onClick={() => void open(entry.id)}
@@ -180,7 +181,7 @@ function Lab({ graph }: { graph: CanvasGraph }) {
                   <small>
                     {new Date(entry.startedAt).toLocaleDateString()} · {entry.status}
                   </small>
-                </button>
+                </Button>
               </li>
             ))}
           </ul>

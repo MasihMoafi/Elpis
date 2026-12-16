@@ -258,16 +258,17 @@ export function ContextFiles({
                     {file.exists === false ? (
                       <span className="context-file-name">{file.name}</span>
                     ) : (
-                      <button
+                      <Button
+                        variant="ghost"
+                        size="content"
                         data-slot="file-name-link"
-                        type="button"
                         className="context-file-name"
                         title={file.path}
                         aria-label={`Open ${file.name}`}
                         onClick={() => open(file)}
                       >
                         <bdi>{file.name}</bdi>
-                      </button>
+                      </Button>
                     )}
                     <div className="context-file-meta">
                       {file.exists === false ? (

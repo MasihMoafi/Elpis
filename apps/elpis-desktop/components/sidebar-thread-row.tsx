@@ -164,8 +164,9 @@ export function createSidebarThreadRow({
     const actions = attentionFor(thread.id);
     const dotLabel = state === "unread" ? "Unread response. Mark as read" : "Read. Mark as unread";
     const statusIndicator = state === "unread" || state === "idle" ? (
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="content"
         data-slot="thread-dot"
         className={`grid size-full cursor-pointer place-items-center border-0 bg-transparent p-0${state === "unread" ? " conversation-status" : ""}`}
         data-state={state}
@@ -174,7 +175,7 @@ export function createSidebarThreadRow({
         onClick={actions.onToggleRead}
       >
         <span aria-hidden="true" className="thread-dot" data-state={state} />
-      </button>
+      </Button>
     ) : (
       <span
         className="thread-dot conversation-status"
@@ -244,7 +245,9 @@ export function createSidebarThreadRow({
             <span className="conversation-state-slot">
               {providerIcon ?? statusIndicator}
             </span>
-            <button
+            <Button
+              variant="ghost"
+              size="content"
               data-slot="chat-row"
               aria-description={thread.forkedFromId ? "Continued agent chat" : undefined}
               className="thread-link"
@@ -297,7 +300,7 @@ export function createSidebarThreadRow({
                   {origin}
                 </span>
               )}
-            </button>
+            </Button>
             {providerIcon && (
               <span className="conversation-activity-slot">{statusIndicator}</span>
             )}

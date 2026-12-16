@@ -60,7 +60,9 @@ export function ChatTeamPanel({
           </Button>
         </span>
       </div>
-      <button
+      <Button
+        variant="ghost"
+        size="content"
         data-slot="team-row"
         className={`team-row root${selected.id === teamRoot.id ? " active" : ""}`}
         onClick={() => void openById(teamRoot.id)}
@@ -70,7 +72,7 @@ export function ChatTeamPanel({
         </span>
         <span className="team-title">{title(teamRoot)}</span>
         <small>Main chat</small>
-      </button>
+      </Button>
       {workingAgentsOnly && !shownTeam.length && (
         <p className="px-2 text-xs text-muted-foreground">No working agents</p>
       )}
@@ -80,7 +82,9 @@ export function ChatTeamPanel({
           detail = state === "working" ? activity[thread.id] : undefined;
         const colourSlot = agentColours.get(thread.id);
         return (
-          <button
+          <Button
+            variant="ghost"
+            size="content"
             data-slot="team-row"
             data-thread-id={thread.id}
             key={thread.id}
@@ -102,7 +106,7 @@ export function ChatTeamPanel({
               {...(runtime ? { role: runtime } : {})}
               detail={detail}
             />
-          </button>
+          </Button>
         );
       })}
     </aside>

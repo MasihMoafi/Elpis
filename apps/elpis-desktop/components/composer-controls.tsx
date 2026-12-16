@@ -299,16 +299,17 @@ export function PlanPill({ disabled, onOff }: { disabled?: boolean; onOff: () =>
     <span className="composer-pill plan-pill">
       <PlanIcon size={14} aria-hidden="true" />
       <span>Plan</span>
-      <button
+      <Button
+        variant="ghost"
+        size="content"
         data-slot="pill-remove"
-        type="button"
         aria-label="Turn plan mode off"
         title="Turn plan mode off"
         disabled={disabled}
         onClick={onOff}
       >
         <X size={12} />
-      </button>
+      </Button>
     </span>
   );
 }

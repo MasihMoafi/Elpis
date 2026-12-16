@@ -2,6 +2,7 @@
 
 import { WorkflowMark } from "@/components/workflow-identity";
 import { type CSSProperties, type PointerEvent } from "react";
+import { Button } from "@/components/ui/button";
 import { CanvasTextEdit } from "@/components/canvas-text-edit";
 import { agentColor, MOTHER, type AgentData } from "@/lib/canvas";
 import { project, type Ground } from "@/lib/iso";
@@ -51,11 +52,12 @@ export function IsoPlaces({ scene }: { scene: IsoScene }) {
                   scene.wireDrag.alongside || scene.wireDrag.edge?.kind === "alongside",
                 );
             return (
-              <button
+              <Button
+                variant="ghost"
+                size="content"
                 data-valid={valid}
                 data-slot="iso-port"
                 key={`${place.id}-${end}`}
-                type="button"
                 className="iso-port"
                 data-kind="agent"
                 data-node={place.id}
@@ -100,8 +102,9 @@ export function IsoPlaces({ scene }: { scene: IsoScene }) {
             const at = scene.screen(place.at),
               origin = scene.screen(fixed.at);
             return (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="content"
                 className="iso-port iso-wire-end"
                 key={`${edge.id}-${end}`}
                 aria-label={`Reconnect ${end} of wire`}
@@ -314,7 +317,9 @@ export function IsoPlaces({ scene }: { scene: IsoScene }) {
               <svg className="iso-flow-leader" aria-hidden="true">
                 <line x1={at.x} y1={at.y} x2={position.x} y2={position.y} />
               </svg>
-              <button
+              <Button
+                variant="ghost"
+                size="content"
                 data-slot="flow-label"
                 className="iso-flow-label"
                 title={wire.label}
@@ -322,7 +327,7 @@ export function IsoPlaces({ scene }: { scene: IsoScene }) {
                 onClick={event => scene.onWireClick(event, wire)}
               >
                 {wire.label}
-              </button>
+              </Button>
             </span>
           );
         })}

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { PlusIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
@@ -218,13 +219,12 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
             )}
             {preview.servers.map(server => (
               <label className="flex items-center gap-2 text-sm" key={server.name}>
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={selected.includes(server.name)}
                   disabled={importing || server.status !== "available"}
-                  onChange={event =>
+                  onCheckedChange={checked =>
                     setSelected(old =>
-                      event.target.checked ? [...old, server.name] : old.filter(name => name !== server.name),
+                      checked ? [...old, server.name] : old.filter(name => name !== server.name),
                     )
                   }
                 />
