@@ -1,0 +1,105 @@
+name: Desktop motion comparison
+on:
+  push:
+    branches: [check/elpis-motion-map-1216]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    env:
+      ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+      ELPIS_CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Compare animations
+        run: |
+          uptime
+          nproc
+          version=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/latest-patch-versions-per-build.json | jq -r '.builds["152.0.7977"].version')
+          if [[ "$version" == 152.* ]]; then
+            curl -fsSL "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/chrome-linux64.zip" -o "$RUNNER_TEMP/chrome.zip"
+            unzip -q "$RUNNER_TEMP/chrome.zip" -d "$RUNNER_TEMP"
+            export ELPIS_CHROMIUM="$RUNNER_TEMP/chrome-linux64/chrome"
+          fi
+          node <<'JS'
+          const {fixture} = require('./tests/parity-fixture.cts')
+          const assert = require('node:assert/strict')
+          ;(async()=>{
+            const threads = Array.from({length:60},(_,i)=>({id:i?'row-'+i:'chat-a',name:'Example chat '+i,status:{type:i===1?'active':'idle'}}))
+            const f = await fixture({running:true,threads,width:1500,height:950})
+            const page = f.page
+            try {
+              await f.open('chat-a')
+              await page.waitForSelector('.elpis-working-mark')
+              const session = await page.context().newCDPSession(page)
+              console.log('BROWSER',await page.evaluate(()=>navigator.userAgent))
+              await session.send('Performance.enable')
+              const metrics = async()=>Object.fromEntries((await session.send('Performance.getMetrics')).metrics.map(m=>[m.name,m.value]))
+              const logo=page.locator('.brand .size-wordmark')
+              await page.waitForTimeout(1400)
+              for(let i=0;i<10;i++){
+                const old=i%2===0
+                const style=await page.addStyleTag({content:old?'.elpis-working-mark{animation:none!important}.elpis-working-rotor{animation:spin 4s linear infinite!important;transform-origin:32px 32px}':'/* built styles */'})
+                await logo.evaluate((svg,old)=>{
+                  const ns='http://www.w3.org/2000/svg'
+                  if(old){
+                    const clip=svg.querySelector('foreignObject').parentElement
+                    window.savedLight=clip.firstElementChild
+                    const gradient=document.createElementNS(ns,'linearGradient')
+                    gradient.id='baseline-shine'
+                    gradient.innerHTML='<stop stop-color="white" stop-opacity="0"/><stop offset=".5" stop-color="white" stop-opacity=".4"/><stop offset="1" stop-color="white" stop-opacity="0"/>'
+                    svg.querySelector('defs').append(gradient)
+                    clip.innerHTML='<rect class="light" x="-60" y="0" width="60" height="128" fill="url(#baseline-shine)"/>'
+                  }else{
+                    svg.querySelector('rect.light').replaceWith(window.savedLight)
+                    svg.querySelector('#baseline-shine').remove()
+                  }
+                },old)
+                const light=logo.locator('.light')
+                if(i<2){
+                  for(const time of [1050,1850]){
+                    await light.evaluate((e,t)=>{const a=e.getAnimations()[0];a.pause();a.currentTime=t},time)
+                    await page.waitForTimeout(100)
+                    const shot=await logo.screenshot()
+                    console.log('FRAME'+i+time,shot.toString('base64'))
+                    if(time===1050)global.still=shot
+                    else assert.ok(!shot.equals(global.still),'sweep must change visible pixels')
+                  }
+                }
+                await light.evaluate(e=>{const a=e.getAnimations()[0];a.currentTime=1050;a.play()})
+                const selector=old?'.elpis-working-rotor':'.elpis-working-mark'
+                const state=()=>page.locator(selector).evaluateAll(els=>els.map(e=>getComputedStyle(e).transform))
+                const before=await state()
+                const a=await metrics()
+                await page.waitForTimeout(1700)
+                const b=await metrics()
+                await page.waitForTimeout(4280)
+                const c=await metrics()
+                const after=await state()
+                assert.ok(before.length && before.length===after.length && before.every((v,j)=>v!==after[j]))
+                console.log('SAMPLE',old?'old':'new',before.length,b.LayoutCount-a.LayoutCount,c.LayoutCount-b.LayoutCount,c.TaskDuration-a.TaskDuration,c.Timestamp-a.Timestamp)
+                await style.evaluate(e=>e.remove())
+              }
+              assert.deepEqual(f.errors,[])
+            } finally {await f.close()}
+          })()
+          JS
+      - name: Check logo and active chats
+        if: always()
+        run: |
+          node --test --test-concurrency=1 --test-name-pattern='section icons keep|wordmark|running chats animate|a running step has|the router shows one animated|working marks select' tests/{sidebar-sections,brand-style-scope,view-boundaries,sidebar-working-mark,step-sentences,elpis-single-entry}.test.cts tests/working-shapes.test.mts
+      - name: Exercise large chat
+        if: always()
+        run: node --test tests/speed-chat.test.cts
