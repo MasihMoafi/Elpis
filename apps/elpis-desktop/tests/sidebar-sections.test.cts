@@ -205,8 +205,12 @@ test('reopening Recents leaves Pinned and Love Spot in place until the user scro
     await first.hover();
     await page.mouse.wheel(0, 120);
     await page.waitForFunction(() => document.querySelector('.thread-list')!.scrollTop > 0);
+    const landed = await list.evaluate((element: HTMLElement) => element.scrollTop);
     await settledSidebar(page);
+    assert.equal(await list.evaluate((element: HTMLElement) => element.scrollTop), landed, 'no extra animation after a wheel tick');
     assert.ok((await positions()).headings[0] < before.top);
+    await page.mouse.wheel(0, -120);
+    await page.waitForFunction(() => document.querySelector('.thread-list')!.scrollTop === 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
