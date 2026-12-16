@@ -4,12 +4,12 @@ import { Background, BackgroundVariant, Controls, MarkerType, ReactFlow, useNode
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from "@xyflow/react";
 import { ArrowLeft, ArrowRight, MessageSquare } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { OptionSelect } from "@/components/ui/option-select";
+import { TeamFilter } from "./team-filter";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { EDGE_TYPES, KeepSpeakersVisible } from "@/components/agents-canvas/edges";
 import { api, type Thread } from "@/lib/api";
-import { keepMeasured, layoutSessions, SESSION_ROW, scopedTeam, teamScopes, type MapNode, type SessionsGraph } from "@/lib/sessions-map";
+import { keepMeasured, layoutSessions, SESSION_ROW, scopedTeam, selectedTeams, teamScopes, type MapNode, type SessionsGraph } from "@/lib/sessions-map";
 import { Button } from "@/components/ui/button";
 import { ExchangeDetails, ExchangeDialogue, useExchanges } from "@/components/roadmap-connections";
 import { connections } from "@/lib/roadmap";
@@ -80,7 +80,7 @@ export function SessionsMap({
   runNames?: Record<string, { name: string }>;
 }) {
   const [keyboardCard, setKeyboardCard] = useState<string>();
-  const [filter, setFilter] = useState({ root: "", value: "all" });
+  const [filter, setFilter] = useState({ root: "", value: "all", leads: [] as string[] });
   const [scopes, setScopes] = useState<ReturnType<typeof teamScopes>>([]);
   const [selectedScope, setSelectedScope] = useState("all");
   const [focused, setFocused] = useState<SessionsGraph | null>(null);
@@ -121,7 +121,10 @@ export function SessionsMap({
         id: run.id, name: named.current?.[run.id]?.name || run.name || "Workflow",
         members: workflowMembers(run).map(member => member.threadId),
       })));
-      const scope = options.find(item => filter.root === teamRoot?.id && filter.value === item.value);
+      const current = filter.root === teamRoot?.id ? filter : undefined;
+      const scope = current?.leads.length ? selectedTeams(options, current.leads)
+        : options.find(item => current?.value === item.value);
+      if (scope && !options.includes(scope)) options.splice(1, 0, scope);
       const family = scopedTeam(full, scope);
       const focus = !showAll && family.nodes.length > 0;
       const value = focus ? family : mergeSessionTeam({ ...read, nodes: read.nodes.map(node => {
@@ -243,13 +246,11 @@ export function SessionsMap({
         <span>Show all chats</span>
         {focused && <span className="max-w-44 truncate text-sm" dir="auto">{focused.nodes[0]?.title}</span>}
         {focused && scopes.length > 1 && (
-          <OptionSelect aria-label="Filter teams" size="sm" className="max-w-60" value={selectedScope}
-            onChange={event => {
+          <TeamFilter scopes={scopes} value={selectedScope}
+            onChange={(value, leads) => {
               select(undefined);
-              setFilter({ root: teamRoot?.id ?? "", value: event.target.value });
-            }}>
-            {scopes.map(scope => <option key={scope.value} value={scope.value}>{scope.label}</option>)}
-          </OptionSelect>
+              setFilter({ root: teamRoot?.id ?? "", value, leads });
+            }} />
         )}
         {focused && (
           <Popover>

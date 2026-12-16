@@ -3,7 +3,7 @@ import test from "node:test";
 import { mergeListedThreads } from "../lib/agents.ts";
 import type { Thread } from "../lib/api.ts";
 import { mergeSessionTeam, sessionTeamMap } from "../lib/session-team-map.ts";
-import { teamScopes, scopedTeam, type MapNode, type SessionsGraph } from "../lib/sessions-map.ts";
+import { teamScopes, selectedTeams, scopedTeam, type MapNode, type SessionsGraph } from "../lib/sessions-map.ts";
 
 const root: Thread = { id: "current", name: "Review", cwd: "/project", status: { type: "idle" } };
 const empty: SessionsGraph = { nodes: [], edges: [] };
@@ -62,6 +62,26 @@ test("five leads and forty-five workers retain their own parents across duplicat
   assert.equal(scopedTeam(family, scopes.find(s => s.value === "solo")).nodes.length, 2);
   assert.equal(scopedTeam(family, scopes.find(s => s.value === "thread:lead-1")).nodes.length, 11);
   assert.equal(family.nodes.length, 52);
+});
+
+test("two same-sized batches can be inspected separately as new children arrive", () => {
+  const groups = Array.from({ length: 10 }, (_, index) => {
+    const lead = child("lead-" + index);
+    return [lead, ...Array.from({ length: 9 }, (_, i) => child(lead.id + "-" + i, lead.id))];
+  });
+  const chosen = groups.filter((_, i) => i % 2 === 0);
+  const picks = chosen.map(group => "thread:" + group[0]!.id);
+  const family = sessionTeamMap(root, groups.flat(), new Set(), empty);
+  const scopes = teamScopes(family);
+  const scope = selectedTeams(scopes, [...picks, picks[0]!, "thread:missing"])!;
+  assert.equal(scope.label, "5 teams · 50 agents");
+  assertTeam(scopedTeam(family, scope), chosen.flat());
+  const extra = child("new-child", "lead-0");
+  const live = sessionTeamMap(root, [...groups.flat(), extra], new Set(), empty);
+  const updated = selectedTeams(teamScopes(live), picks.toReversed())!;
+  assert.equal(updated.value, scope.value);
+  assertTeam(scopedTeam(live, updated), [...chosen.flat(), extra]);
+  assert.equal(selectedTeams(scopes, ["thread:missing"]), undefined);
 });
 
 test("native waiting flags and pending approvals override activity without inventing completion", () => {

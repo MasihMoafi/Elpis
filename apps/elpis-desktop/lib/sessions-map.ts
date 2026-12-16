@@ -62,7 +62,7 @@ export function teamBranches(graph: SessionsGraph, rootId: string, query = "") {
   return { teams: teams.concat(inactiveTeams), solo: solo.concat(inactiveSolo) };
 }
 
-type TeamScope = { value: string; label: string; members: Set<string> };
+export type TeamScope = { value: string; label: string; members: Set<string>; lead?: boolean };
 type RunGroup = { id: string; name: string; members: string[] };
 
 /** A recorded workflow has explicit membership. Ad hoc groups use their actual
@@ -72,10 +72,10 @@ export function teamScopes(graph: SessionsGraph, runs: RunGroup[] = []): TeamSco
   if (!root) return [];
   const { teams, solo } = teamBranches(graph, root.id);
   const scopes: TeamScope[] = [];
-  const add = (value: string, label: string, members: Iterable<string>) => {
+  const add = (value: string, label: string, members: Iterable<string>, lead = false) => {
     const ids = new Set(members);
     ids.add(root.id);
-    if (ids.size > 1) scopes.push({ value, label, members: ids });
+    if (ids.size > 1) scopes.push({ value, label, members: ids, lead });
   };
   add("all", "All agents", graph.nodes.map(node => node.id));
   const byThread = new Map(graph.nodes.map(node => [node.threadId, node.id]));
@@ -100,9 +100,21 @@ export function teamScopes(graph: SessionsGraph, runs: RunGroup[] = []): TeamSco
   }
   if (teams.length) add("solo", "Solo agents", solo.map(node => node.id));
   for (const { node, members, total } of teams) {
-    add(node.id, node.title + " · " + total, [node.id, ...members.map(member => member.id)]);
+    add(node.id, node.title + " · " + total, [node.id, ...members.map(member => member.id)], true);
   }
   return scopes;
+}
+
+/** Rebuild the union from live branches so a new child follows its selected lead. */
+export function selectedTeams(scopes: TeamScope[], leads: readonly string[]): TeamScope | undefined {
+  const chosen = scopes.filter(scope => scope.lead && leads.includes(scope.value));
+  if (chosen.length < 2) return chosen[0];
+  const members = new Set(chosen.flatMap(scope => Array.from(scope.members)));
+  return {
+    value: "picked:" + JSON.stringify(chosen.map(scope => scope.value).sort()),
+    label: chosen.length + " teams · " + (members.size - 1) + " agents",
+    members,
+  };
 }
 
 export function scopedTeam(graph: SessionsGraph, scope?: TeamScope): SessionsGraph {
