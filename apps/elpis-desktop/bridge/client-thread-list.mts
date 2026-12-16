@@ -132,12 +132,19 @@ export async function impl_listThreads(this: DesktopClient, clientState: ClientS
   await internal_loadWorkflowTitles.call(this, clientState, result.data);
   await internal_settleWorking.call(this, clientState, result.data);
   await Promise.all(result.data.map((thread: DecoratedInput) => recordedAgentModel(thread)));
+  await Promise.all(result.data.map(thread => clientState.scheduledInputs.settled(thread.id)));
   // Auto-review's reviewer works in threads of its own; they are not the user's chats.
   const data = result.data
     .filter(
       (thread: ListedThread) =>
         subAgentSource(thread.source)?.other !== "guardian" && (includeAgentRuns || !isAgentRun(thread)),
     )
+    .filter(thread => {
+      if (!searchTerm || !thread.preview) return true;
+      const visible = clientState.scheduledInputs.project(thread);
+      return !!visible.preview ||
+        `${visible.name ?? ""} ${visible.agentNickname ?? ""}`.toLowerCase().includes(searchTerm.trim().toLowerCase());
+    })
     .map((thread: ListedThread) => internal_decorate.call(this, clientState, thread))
     .filter(thread => thread.desktopAccess.mode !== "unavailable" || thread.status?.type === "active");
   // Follow working agents live: only subscribers receive their items, approvals and deltas.

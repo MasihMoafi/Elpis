@@ -173,6 +173,8 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     : null;
   /** @type {Set<import('node:http').ServerResponse>} */
   const loveStreams = new Set<http.ServerResponse>();
+  // Restore delivery receipts before a saved window can request its first history page.
+  await automations?.backgroundThreadIds();
   /** @type {Promise<Awaited<ReturnType<typeof createImprovements>>> | undefined} */
   let improvementStore: Promise<Awaited<ReturnType<typeof createImprovements>>> | undefined;
   const improvements = () =>

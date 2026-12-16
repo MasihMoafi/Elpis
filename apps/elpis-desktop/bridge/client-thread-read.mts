@@ -140,6 +140,7 @@ export async function impl_readThreadMetadata(this: DesktopClient, clientState: 
   await internal_loadWorkflowTitles.call(this, clientState, [thread]);
   await internal_settleWorking.call(this, clientState, [thread]);
   await recordedAgentModel(thread);
+  await clientState.scheduledInputs.settled(thread.id);
   return internal_decorate.call(this, clientState, {
     ...thread,
     archived: isArchivedThread(thread) || !!(await clientState.archiveHistory.read(threadId(id))),
@@ -204,6 +205,7 @@ async function historyPage(
     thread.desktopAccess.reason = "This chat’s source file is missing, and its retained messages could not be recovered. Restore the source file to read or continue this chat.";
     return { data: [], nextCursor: null, earliestHistoryMissing: true };
   });
+  await clientState.scheduledInputs.settled(thread.id);
   const data = thread.desktopAccess.mode === "unavailable" ? items.data : clientState.chatHistory.merge(thread.id, items);
   const inbox = clientState.inbox;
   const last = items.data.at(-1);
@@ -216,7 +218,10 @@ async function historyPage(
     });
     inbox.visible(thread.id, first.data);
   }
-  return { ...items, data: inbox.visible(thread.id, data) };
+  return {
+    ...items,
+    data: inbox.visible(thread.id, data).filter(row => !clientState.scheduledInputs.hidden(thread.id, row.turnId, row.item)),
+  };
 }
 
 export async function impl_readPrompts(this: DesktopClient, clientState: ClientState, id?: unknown) {

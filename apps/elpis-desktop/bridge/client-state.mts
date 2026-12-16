@@ -1,3 +1,4 @@
+import { ScheduledInputs } from "./scheduled-inputs.mts";
 import { InboxTurns } from "./session-mail.mts";
 import type { ArchiveHistory } from "./client-archive-history.mts";
 import type { CustomizePage } from "./customize-page.mts";
@@ -84,6 +85,7 @@ export type ClientStateOptions = {
 // Per-client state shared by the bridge's feature modules.
 export interface ClientState extends ClientStateOptions {}
 export class ClientState {
+  readonly scheduledInputs = new ScheduledInputs();
   readonly inbox: InboxTurns;
   constructor(options: ClientStateOptions) {
     this.inbox = new InboxTurns(options.profileHome);
