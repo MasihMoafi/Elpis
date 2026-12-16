@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { ragMessage } from "./rag-command.mts";
-import type { DecoratedInput, EngineItem } from "./client-thread-decorate.mts";
+import type { EngineItem } from "./client-thread-decorate.mts";
 
 const digest = (text: string) => createHash("sha256").update(text.trim()).digest("base64url");
 
@@ -70,7 +70,12 @@ export class ScheduledInputs {
       digest(part.text) === hash.split(".", 1)[0];
   }
 
-  project<T extends DecoratedInput>(thread: T): T {
+  project<T extends {
+    id: string;
+    preview?: string | null | undefined;
+    name?: string | null | undefined;
+    turns?: { id: string; items: unknown[] }[] | undefined;
+  }>(thread: T): T {
     const turns = this.#receipts.get(thread.id);
     if (!turns) return thread;
     const preview = thread.preview && digest(thread.preview);
