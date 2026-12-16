@@ -278,7 +278,13 @@ test('message actions keep clear of the next prompt, reply and folded work on ho
     };
   });
   const rest = await gaps();
-  assert.deepEqual(rest, { promptToActions: gapsPx.actions, actionsToWork: gapsPx.speaker, actionsToReply: gapsPx.speaker, replyToActions: gapsPx.actions, actionsToPrompt: gapsPx.speaker });
+  assert.deepEqual(rest, {
+    promptToActions: gapsPx.actions,
+    actionsToWork: gapsPx.speaker,
+    actionsToReply: gapsPx.speaker,
+    replyToActions: gapsPx.actions,
+    actionsToPrompt: gapsPx.speaker,
+  });
   await more.hover();
   assert.deepEqual(await gaps(), rest);
   await page.mouse.move(4, 4);

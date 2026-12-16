@@ -143,8 +143,16 @@ test('twenty files fit; of twenty-two the last two are named in one notice and t
   await plus(page).click();
   assert.equal(await page.getByRole('menuitem', { name: /^Add files or photos/ }).getAttribute('aria-disabled'), 'true');
   await page.keyboard.press('Escape');
-  await transfer(page, 'drop', [{ name: 'one-more.txt' }]);
-  await alerts(page).filter({ hasText: 'one-more.txt' }).waitFor();
+  await page.setViewportSize({ width: 540, height: 610 });
+  await transfer(page, 'drop', [
+    { name: 'one-more.txt' },
+    ...Array.from({ length: 19 }, (_, i) => ({ name: 'additional-report-' + i + '.txt' })),
+  ]);
+  const warning = alerts(page).filter({ hasText: 'one-more.txt' });
+  await warning.waitFor();
+  assert.match(await warning.innerText(), /additional-report-18/);
+  await warning.getByRole('button', { name: 'Dismiss file notice' }).click();
+  await warning.waitFor({ state: 'hidden' });
   assert.equal(await chips(page).count(), 20);
   await list(page).getByRole('button', { name: 'Remove file-19.txt', exact: true }).click();
   assert.equal(await chips(page).count(), 19);

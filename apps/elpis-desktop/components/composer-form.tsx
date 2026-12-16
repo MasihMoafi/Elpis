@@ -212,8 +212,8 @@ export function ComposerForm({
         onKeyDown={event => onComposerKeyDown(event, editedBox.current === event.currentTarget)}
       />
       {composerNotice && (
-        <div className="flex items-center gap-2 px-3 text-sm text-destructive" role="alert">
-          <span className="whitespace-pre-line">{composerNotice}</span>
+        <div className="flex min-w-0 items-start gap-2 py-1 text-sm text-destructive" role="alert">
+          <span className="max-h-[min(15dvh,5rem)] min-w-0 overflow-y-auto whitespace-pre-line wrap-anywhere">{composerNotice}</span>
           {fileNotice && (
             <Button
               type="button"
