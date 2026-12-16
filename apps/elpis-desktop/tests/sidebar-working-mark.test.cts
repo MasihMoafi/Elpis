@@ -73,7 +73,7 @@ for (const colorScheme of ['light', 'dark']) {
         const dot = mark?.querySelector('.elpis-working-dot');
         return {
           shape: mark?.getAttribute('data-shape'),
-          rotation: rotor && getComputedStyle(rotor).animationDuration,
+          rotation: mark && getComputedStyle(mark).animationDuration,
           blink: dot && getComputedStyle(dot).animationDuration,
           masks: mark?.querySelectorAll('mask').length,
           spokes: rotor ? [...rotor.querySelectorAll('line')].map(line => ({
