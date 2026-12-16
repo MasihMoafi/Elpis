@@ -294,6 +294,7 @@ test('workflow names reject duplicates; canvas colour and separate sidebar names
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
     await page.getByRole('radio', { name: 'Board', exact: true }).click();
     const canvas = page.getByRole('region', { name: 'Workflows', exact: true }), name = canvas.getByRole('textbox', { name: 'Graph name', exact: true });
+    await openBoardTools(canvas);
     await name.waitFor();
     await name.fill('Research pricing'); await name.press('Tab');
     await canvas.locator('.canvas-header').getByRole('alert').filter({ hasText: 'A workflow with this name already exists.' }).waitFor();
@@ -343,6 +344,7 @@ test('workflow names reject duplicates; canvas colour and separate sidebar names
     assert.notEqual(await markColor(canvas.locator('.canvas-header .workflow-mark').first()), chosenColour, 'the duplicated canvas gets its own intentional colour');
     await page.reload(); await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
     await page.getByRole('radio', { name: 'Board', exact: true }).click();
+    await openBoardTools(canvas);
     await eventually(async () => assert.equal(await name.inputValue(), 'Fix checkout 2'));
     assert.equal(await row(page, 'chat-a').locator('.thread-title').innerText(), 'Fix checkout');
     assert.equal(await row(page, 'root-1').locator('.thread-title').innerText(), 'Fix an import');
@@ -350,6 +352,7 @@ test('workflow names reject duplicates; canvas colour and separate sidebar names
     await name.fill('Typed without leaving the field');
     await page.reload(); await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
     await page.getByRole('radio', { name: 'Board', exact: true }).click();
+    await openBoardTools(canvas);
     await eventually(async () => assert.equal(await name.inputValue(), 'Typed without leaving the field', 'workflow-name typing survives reload before blur'));
     const storedBefore = await page.evaluate(() => localStorage.getItem('elpis-workflow-identities-v1'));
     await page.evaluate(() => { const storage = window.elpisDesktop?.storage; if (!storage) throw Error('Desktop storage unavailable'); const set = storage.setItem; storage.setItem = (key, value) => { if (key === 'elpis-workflow-identities-v1') throw Error('Identity write refused'); set(key, value); }; });
@@ -368,6 +371,7 @@ test('a rename in the sidebar is no board edit: Ctrl+Z on the board undoes his m
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
     await page.getByRole('radio', { name: 'Board', exact: true }).click();
     const canvas = page.getByRole('region', { name: 'Workflows', exact: true }), name = canvas.getByRole('textbox', { name: 'Graph name', exact: true });
+    await openBoardTools(canvas);
     const saved = () => page.evaluate(() => { const value = localStorage.getItem('elpis-workflow-draft-v1'); if (value === null) throw Error('Workflow draft is missing'); return JSON.parse(value) as { name: string; nodes: { id: string; data: { muted?: boolean } }[] }; });
     const muted = async () => { const node = (await saved()).nodes.find(node => node.id === 'writer'); assert.ok(node); return node.data.muted; };
     const off = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
