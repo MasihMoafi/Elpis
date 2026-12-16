@@ -167,7 +167,7 @@ export function createSidebarThreadRow({
       <button
         type="button"
         data-slot="thread-dot"
-        className="grid size-full cursor-pointer place-items-center border-0 bg-transparent p-0"
+        className={`grid size-full cursor-pointer place-items-center border-0 bg-transparent p-0${state === "unread" ? " conversation-status" : ""}`}
         data-state={state}
         aria-label={dotLabel}
         title={dotLabel}
