@@ -666,3 +666,44 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Roadmap follows a check before the team ends and rechecks delivery on return without launching work', async () => {
+  const project = '/work/demo';
+  const check = { id: 'check', title: 'Verify drafts', kind: 'verify', dependsOn: ['write'], status: 'running' };
+  const run = { id: 'team', rootThreadId: 'ledger-root', projectCwd: project, name: 'Team', status: 'running',
+    tasks: [{ id: 'write', title: 'Drafts', ledgerTaskId: 'Drafts', kind: 'implement', dependsOn: [],
+      writeScopes: ['src/Drafts'], status: 'succeeded' }, check] };
+  let stage = 'Verify';
+  const f = await fixture({ width: 1440, height: 900, routes: {
+    ...routes(PROJECTS.map(item => ({ ...item, hasLedger: true })), project),
+    '/api/workflows/history': () => ({ data: [run] }),
+    '/api/codebase/ledger': () => ({ tasks: ['Drafts', 'History'].map((id, index) => ({
+      id, title: id, priority: 1, area: 'Editor', note: '', status: index ? 'Open' : stage,
+      scope: ['src/' + id], needs: index ? ['Drafts'] : [],
+    })) }),
+  } });
+  try {
+    const { page } = f;
+    await openCodebase(page);
+    await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
+    const flow = page.getByRole('region', { name: 'Project delivery' });
+    const prepare = flow.getByRole('button', { name: /Prepare on Board/ });
+    await flow.getByRole('button', { name: /^Needs review\s*1$/ }).waitFor();
+    check.status = 'succeeded';
+    stage = 'Tested';
+    await page.evaluate(() => window.dispatchEvent(new Event('elpis:workflow-history')));
+    await flow.getByRole('button', { name: /^Release check\s*1$/ }).waitFor();
+    assert.equal(await prepare.count(), 0);
+    stage = 'Installed';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await flow.getByRole('heading', { name: 'History', exact: true }).waitFor();
+    await prepare.waitFor();
+    stage = 'Blocked';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await flow.getByRole('button', { name: /^Blocked\s*2$/ }).waitFor();
+    assert.equal(await prepare.count(), 0);
+    assert.deepEqual(f.posts.filter(({ path }: { path: string }) =>
+      /^\/api\/(threads|canvas\/plan|workflows\/(run|.+\/resume))$/.test(path)), []);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

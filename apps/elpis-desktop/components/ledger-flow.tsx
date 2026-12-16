@@ -154,6 +154,13 @@ export function LedgerFlow({ root, runs, prepare, receipts }: Props) {
     [run.id, run.status, run.tasks?.map(task => [task.id, task.status, task.ledgerOutcomeUnknown])]));
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<Flow | string | null>(null);
+  // A release can be recorded outside the desktop without changing any workflow run.
+  useEffect(() => {
+    if (!root) return;
+    const refresh = () => retry(value => value + 1);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [root]);
   useEffect(() => {
     if (!root) return;
     const controller = new AbortController();
