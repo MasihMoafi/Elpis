@@ -59,7 +59,7 @@ html { font-size:var(--interface-size, 16px); }
 :root { --text-xs:0.75rem; --text-sm:0.8125rem; --text-base:0.875rem; --text-heading:1.125rem; --text-title:1.75rem; --icon-size:16px; --control-h:28px; --scrollbar-size:8px; --row-h:34px; --header-h:52px; --heading-row-gap:15px;
   --disclosure-size:14px; --disclosure-gap:2px; --icon-label-gap:10px; --disclosure-inset:8px;
   --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:20px; --page-section-gap:24px;
-  --chat-content-inset:12px; --chat-control-gap:8px;
+  --chat-content-inset:13px; --chat-content-block:11px; --chat-control-gap:8px;
   --reply-line-height:1.45; --reply-paragraph-gap:.725em;
   --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
 .dark { --elevation-composer:0 2px 8px #0000004d, 0 4px 40px 8px #00000033; }

@@ -59,7 +59,7 @@ test('draft, sent message and inline edit keep the same text insets', t => using
   });
   await composer.fill(PROMPT);
   const draft = await geometry(composer);
-  assert.deepEqual(draft, { left: 13, right: 13, top: 6, lineHeight: '22px', fontSize: '14px' });
+  assert.deepEqual(draft, { left: 14, right: 14, top: 12, lineHeight: '22px', fontSize: '14px' });
   const sent = page.locator('.user-turn').filter({ hasText: PROMPT }).locator('.message-body');
   assert.deepEqual(await geometry(sent), draft);
   await sent.dblclick();

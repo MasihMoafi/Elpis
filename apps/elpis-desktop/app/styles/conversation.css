@@ -323,10 +323,9 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .worked-for > summary:hover { color:var(--foreground); }
 .worked-for-body { padding:6px 0 0; }
 
-/* The toolbar sits closer to the edge than the text. */
-.composer, .message.user { --prompt-block:5px; }
-.message.user { padding:var(--prompt-block) var(--chat-content-inset); }
-.composer { --toolbar-inset:var(--chat-control-gap); padding:var(--prompt-block) var(--toolbar-inset) var(--toolbar-inset) var(--chat-content-inset); }
+/* Sent and edited text follow the composer. Its toolbar has a separate inset. */
+.message.user { padding:var(--chat-content-block) var(--chat-content-inset); }
+.composer { --toolbar-inset:var(--chat-control-gap); padding:var(--chat-content-block) var(--toolbar-inset) var(--toolbar-inset) var(--chat-content-inset); }
 .composer textarea { padding-right:calc(var(--chat-content-inset) - var(--toolbar-inset)); }
 .message.user.editing > textarea { border:0; padding:0; background:transparent; }
 .composer textarea, .message.user > :is(.message-body, textarea) { font-size:var(--transcript-size, 14px); line-height:22px; }
