@@ -1,5 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { PanelLeft, Pause, Play, Moon } from "lucide-react";
+import { PanelLeft, Pause, Play, Leaf } from "lucide-react";
 import { StopIcon } from "@/components/elpis-icons";
 import { useReadAloud } from "@/components/read-aloud";
 import { AppMenus } from "@/components/app-menus";
@@ -84,7 +84,7 @@ export function WorkspaceTitleBar({
       title={preferences.zenMode ? "Turn off Zen" : "Pin this window and quiet routine alerts"}
       onClick={() => savePreferences({ zenMode: !preferences.zenMode })}
     >
-      <Moon size={16} aria-hidden="true" />
+      <Leaf size={16} aria-hidden="true" />
       <span className="max-lg:hidden">Zen</span>
     </Button>
   );

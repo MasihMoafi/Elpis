@@ -49,7 +49,8 @@ test('Settings keeps labels, descriptions and actual controls aligned across sec
           aligned(edges.right, reference.right, `${section} / ${name} control`);
         }
         if (section === 'General') {
-          const sidebar = panel.getByRole('region', { name: 'Sidebar', exact: true });
+          const sidebar = panel.locator('details[aria-label="Sidebar sections"]');
+          if (await sidebar.getAttribute('open') === null) await sidebar.locator('summary').click();
           const switches: number[] = await sidebar.getByRole('switch').evaluateAll((controls: Element[]) =>
             controls.map(control => control.getBoundingClientRect().right));
           assert.ok(switches.length > 1, 'Sidebar section switches are visible');

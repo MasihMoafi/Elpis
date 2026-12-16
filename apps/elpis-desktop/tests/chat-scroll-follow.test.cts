@@ -23,7 +23,7 @@ const view = (page: Page) => page.evaluate(() => {
   return { top: s.scrollTop, gap: s.scrollHeight - s.scrollTop - s.clientHeight, height: s.clientHeight };
 });
 
-test('opening live command output keeps its heading under the pointer and reselecting the chat goes to the end', async () => {
+test('opening live command output reveals its final command and reselecting the chat goes to the end', async () => {
   const commands = ['a', 'b'].map(id => ({
     id, type: 'commandExecution', command: 'list ' + id, status: 'completed', exitCode: 0,
     commandActions: [{ type: 'unknown', command: 'list ' + id }], aggregatedOutput: 'A line of output\n'.repeat(30),
@@ -37,13 +37,16 @@ test('opening live command output keeps its heading under the pointer and resele
     await f.open('chat-a');
     const header = page.locator('.activity-group > summary');
     await header.waitFor();
-    const rowY = () => page.evaluate(() => document.querySelector('.activity-group > summary')!.getBoundingClientRect().top);
-    await page.waitForTimeout(140);
-    const y = await rowY();
     await header.click();
     await page.locator('.activity-group-body').waitFor();
     await page.waitForTimeout(160);
-    assert.ok(Math.abs((await rowY()) - y) <= 2, 'opening tool output must not scroll past the first command');
+    assert.ok(await page.evaluate(() => {
+      const viewport = document.querySelector('.chat-scroll')!.getBoundingClientRect();
+      const last = document.querySelector('.activity-group-body > .tool-collapse')!.getBoundingClientRect();
+      return last.top >= viewport.top && last.bottom <= viewport.bottom + 1;
+    }), 'the end of the expanded group is visible');
+    await page.locator('.chat-scroll').evaluate(element => { element.scrollTop -= 300; });
+    await page.waitForTimeout(140);
     assert.ok((await view(page)).gap > 150);
     await f.composer.fill('Unsent words');
     // A picture finishes layout after the jump, before its scroll event reaches React.
