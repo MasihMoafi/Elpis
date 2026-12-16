@@ -13,7 +13,7 @@ import {
   type ProviderSettings,
   type Thread,
 } from "@/lib/api";
-import { historyPath, inReadingOrder } from "@/lib/chat-history";
+import { historyPath, type HistoryPage } from "@/lib/chat-history";
 import { errorText } from "@/lib/error-text.mts";
 import type { modelSelection } from "@/lib/model-selection";
 import { fastServiceTier } from "@/lib/service-tier.mts";
@@ -134,14 +134,22 @@ export function createCommandActions({
   async function exportChat(thread: Thread) {
     try {
       const all: Entry[] = [];
+      const seen = new Set<string>();
       let cursor: string | null = null;
-      do {
-        // Pages come newest first; each older page goes in front.
-        const result: { data: Entry[]; nextCursor: string | null } = await api(historyPath(thread.id, cursor));
-        if (!Array.isArray(result.data)) throw unreadable("conversations");
-        all.unshift(...inReadingOrder(result));
-        cursor = result.nextCursor;
-      } while (cursor && all.length < 100000);
+      for (;;) {
+        const page: HistoryPage = await api(historyPath(thread.id, cursor));
+        if (!Array.isArray(page.data)) throw unreadable("conversations");
+        if (page.earliestHistoryMissing) throw new Error("The start of the conversation is missing.");
+        for (const entry of page.data) all.push(entry);
+        cursor = page.nextCursor;
+        if (cursor === null) break;
+        if (!cursor || typeof cursor !== "string") throw unreadable("conversations");
+        if (seen.has(cursor)) throw new Error("The conversation history repeated a page.");
+        if (all.length >= 100_000) throw new Error("The conversation is too long to export in full.");
+        seen.add(cursor);
+      }
+      // The bridge returns the entire sequence newest first.
+      all.reverse();
       const link = document.createElement("a"),
         file = exportFileName(title(thread));
       link.href = URL.createObjectURL(new Blob([conversationMarkdown(title(thread), all)], { type: "text/markdown" }));

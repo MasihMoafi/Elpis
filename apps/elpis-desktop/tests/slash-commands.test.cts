@@ -10,7 +10,9 @@ const { untilTrue }: { untilTrue(read: () => Promise<unknown>, message: string):
 const root = path.resolve(__dirname, '../out');
 const INIT_PROMPT_FILE = path.resolve(__dirname, '../../../codex-rs/tui/assets/prompt_for_init_command.md');
 type Locator = { locator(selector: string): Locator; getByRole(role: string, options?: object): Locator; filter(options: object): Locator; first(): Locator; waitFor(options?: object): Promise<void>; click(): Promise<void>; count(): Promise<number>; fill(value: string): Promise<void>; press(key: string): Promise<void>; inputValue(): Promise<string>; isVisible(): Promise<boolean>; textContent(): Promise<string | null>; getAttribute(name: string): Promise<string | null>; evaluateAll<T>(fn: (elements: HTMLInputElement[]) => T): Promise<T> };
-type Page = { locator(selector: string, options?: object): Locator; getByRole(role: string, options?: object): Locator; getByText(text: string, options?: object): Locator; setDefaultTimeout(ms: number): void; on(event: string, cb: (error: Error) => void): void; goto(url: string): Promise<void>; evaluate<T>(fn: () => T): Promise<T>; evaluate<T, A>(fn: (arg: A) => T, arg: A): Promise<T>; screenshot(options: object): Promise<void>; route(pattern: string, handler: (route: { fulfill(options: object): Promise<void> }) => Promise<void>): Promise<void>; unroute(pattern: string): Promise<void>; keyboard: { type(text: string): Promise<void>; press(key: string): Promise<void> } };
+type Page = {
+  waitForEvent(event: 'download'): Promise<{ suggestedFilename(): string; path(): Promise<string> }>;
+  locator(selector: string, options?: object): Locator; getByRole(role: string, options?: object): Locator; getByText(text: string, options?: object): Locator; setDefaultTimeout(ms: number): void; on(event: string, cb: (error: Error) => void): void; goto(url: string): Promise<void>; evaluate<T>(fn: () => T): Promise<T>; evaluate<T, A>(fn: (arg: A) => T, arg: A): Promise<T>; screenshot(options: object): Promise<void>; route(pattern: string, handler: (route: { fulfill(options: object): Promise<void> }) => Promise<void>): Promise<void>; unroute(pattern: string): Promise<void>; keyboard: { type(text: string): Promise<void>; press(key: string): Promise<void> } };
 type Browser = { newContext(options: object): Promise<{ newPage(): Promise<Page>; close(): Promise<void> }>; close(): Promise<void> };
 
 const access = { writable: true, mode: 'direct', reason: null };
@@ -108,6 +110,47 @@ const focused = (page: Page) => page.evaluate(() => { const element = document.a
 const focusInside = (page: Page, selector: string) => page.evaluate(selector => !!document.activeElement?.closest(selector), selector);
 /** Typing after a command goes to the composer, wherever the command left the focus. */
 async function typesIntoComposer(page: Page, composer: Locator, text: string) { await page.keyboard.type(text); assert.equal(await composer.inputValue(), text, 'typing goes to the composer'); await composer.fill(''); }
+
+test('/export downloads Persian Markdown in reading order across pages without voice handoffs or tool activity', async () => {
+  const { page, context, openChat, run } = await open();
+  try {
+    await openChat();
+    await page.route('**/api/threads/chat?limit=100', route => route.fulfill({ json: { data: history, nextCursor: 'older' } }));
+    await page.route('**/api/threads/chat?limit=100&cursor=older', route => route.fulfill({ json: { data: [
+      { turnId: 'old', item: { id: 'answer', type: 'agentMessage', text: '**سلام**' } },
+      { turnId: 'old', item: { id: 'tool', type: 'commandExecution', aggregatedOutput: 'private output' } },
+      { turnId: 'old', item: { id: 'voice', type: 'userMessage', content: [{ type: 'text', text: '<realtime_delegation>private</realtime_delegation>' }] } },
+      { turnId: 'old', item: { id: 'ask', type: 'userMessage', content: [{ type: 'text', text: 'درود' }] } },
+    ], nextCursor: null } }));
+    const [download] = await Promise.all([page.waitForEvent('download'), run('/export')]);
+    assert.equal(download.suggestedFilename(), 'cache-chat.md');
+    assert.equal(await fs.readFile(await download.path(), 'utf8'),
+      '# Cache chat\n\n## You\n\nدرود\n\n## Elpis\n\n**سلام**\n\n## You\n\nFix the cache.\n\n## Elpis\n\nThe cache is fixed.\n');
+  } finally { await context.close(); }
+});
+
+for (const [problem, response, message] of [
+  ['a repeated cursor', { json: { data: history, nextCursor: 'older' } }, 'The conversation history repeated a page.'],
+  ['an empty page with a repeated cursor', { json: { data: [], nextCursor: 'older' } }, 'The conversation history repeated a page.'],
+  ['an empty cursor', { json: { data: [], nextCursor: '' } }, 'Elpis sent a reply the app could not read (conversations). Update Elpis and try again.'],
+  ['missing earlier history', { json: { data: [], nextCursor: null, earliestHistoryMissing: true } }, 'The start of the conversation is missing.'],
+  ['a failed history request', { status: 500, json: { error: 'History unavailable.' } }, 'History unavailable.'],
+] as const) {
+  test(`/export reports ${problem} without downloading a partial conversation`, async () => {
+    const { page, context, openChat, run } = await open();
+    try {
+      await openChat();
+      let downloads = 0;
+      page.on('download', () => downloads++);
+      await page.route('**/api/threads/chat?limit=100', route => route.fulfill({ json: { data: history, nextCursor: 'older' } }));
+      await page.route('**/api/threads/chat?limit=100&cursor=older', route => route.fulfill(response));
+      await run('/export');
+      await page.getByText(`Could not export: ${message}`, { exact: true }).waitFor();
+      assert.equal(downloads, 0);
+      assert.equal(await page.getByText('Exported the conversation as').count(), 0);
+    } finally { await context.close(); }
+  });
+}
 
 test('clearing a Matilda chat starts a fresh Love Spot chat in both themes and keeps its old history', async () => {
   showMatilda = true;
