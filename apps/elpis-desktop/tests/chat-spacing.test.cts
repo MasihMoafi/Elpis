@@ -1,6 +1,7 @@
 import type { Locator, Page } from 'playwright-core';
 const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
+const { CHAT_DISTANCES: gapsPx }: typeof import('./chat-distances.cts') = require('./chat-distances.cts');
 const { fixture } = require('./parity-fixture.cts');
 const { openSettings, leaveSettings } = require('./controls.cts');
 
@@ -29,7 +30,7 @@ test('multiline chat keeps action rows closer to their own message at normal and
   t.after(f.close);
   const page: Page = f.page;
   await f.open('chat-a');
-  assert.deepEqual((await messageLayout(page)).gaps, [12, 28, 12, 28, 12, 28, 12]);
+  assert.deepEqual((await messageLayout(page)).gaps, [gapsPx.actions, gapsPx.speaker, gapsPx.actions, gapsPx.speaker, gapsPx.actions, gapsPx.speaker, gapsPx.actions]);
   await openSettings(page, 'Appearance');
   await page.getByRole('radiogroup', { name: 'Interface size', exact: true })
     .getByRole('radio', { name: 'Large', exact: true }).click();
@@ -78,14 +79,14 @@ test('opening commands keeps one gap between work, continuing text and a mid-tur
   const outer = () => gaps(first, '.user-turn .message-actions, .worked-for, [data-reply-end] .message-body');
   const followup = () => gaps(second, '.user-turn .message-actions, .worked-for, .worked-for ~ div .message.user, [data-reply-end] .message-body');
   await second.locator('.user-turn').getByText('Keep the date.', { exact: true }).waitFor();
-  assert.deepEqual(await followup(), [28, 28, 12, 28]);
-  assert.deepEqual(await outer(), [28, 12]);
+  assert.deepEqual(await followup(), [gapsPx.speaker, gapsPx.speaker, gapsPx.actions, gapsPx.speaker]);
+  assert.deepEqual(await outer(), [gapsPx.speaker, gapsPx.actions]);
   await first.locator('.worked-for > summary').click();
   const work = first.locator('.worked-for');
   const activity = work.locator('.activity-group');
   await activity.waitFor();
   const commentary = () => gaps(work, ':scope > summary, .message.agent .message-body, .activity-group');
-  assert.deepEqual(await commentary(), [8, 12, 12]);
+  assert.deepEqual(await commentary(), [gapsPx.step, gapsPx.actions, gapsPx.actions]);
   await activity.locator('summary').first().click();
   await activity.locator('.step').nth(1).waitFor();
   const tools = () => gaps(activity, ':scope > summary, .step');
@@ -115,10 +116,10 @@ test('opening commands keeps one gap between work, continuing text and a mid-tur
   await output.waitFor();
   assert.deepEqual(await outputGaps(), [8, 8], 'both results keep their spacing after reopening');
   assert.deepEqual(await tools(), [8, 8], 'opening the first command keeps the next one close');
-  assert.deepEqual(await commentary(), [8, 12, 12]);
-  assert.deepEqual(await outer(), [28, 12]);
+  assert.deepEqual(await commentary(), [gapsPx.step, gapsPx.actions, gapsPx.actions]);
+  assert.deepEqual(await outer(), [gapsPx.speaker, gapsPx.actions]);
   await second.locator('.worked-for > summary').click();
   await second.getByText('Updating the title.', { exact: true }).waitFor();
-  assert.deepEqual(await followup(), [28, 28, 12, 28]);
+  assert.deepEqual(await followup(), [gapsPx.speaker, gapsPx.speaker, gapsPx.actions, gapsPx.speaker]);
   assert.deepEqual(f.errors, []);
 });

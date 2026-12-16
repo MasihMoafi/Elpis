@@ -105,7 +105,8 @@ for (const colorScheme of ['light']) {
     ]).reverse();
     const thread = { id: 'chat-a', name: 'History', cwd: '/history', model: 'claude/opus' };
     let older = 0;
-    const f = await fixture({ width: 1440, height: 900, chat, routes: {
+    // Keep all three turns and the earlier-page marker in view with the roomier message spacing.
+    const f = await fixture({ width: 1440, height: 1080, chat, routes: {
       '/api/threads/chat-a': async (_: unknown, url: URL) => {
         if (!url.searchParams.has('cursor')) return { thread, data: entries.slice(0, 6), nextCursor: '6' };
         if (++older === 1) {

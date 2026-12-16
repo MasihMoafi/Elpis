@@ -234,6 +234,11 @@ for (const colorScheme of ['light']) for (const width of [390]) {
         assert.ok(row.every(box => box.bottom === first.bottom), 'chips in a row line up');
       }
       assert.equal(fit.scrolls, false, 'the page does not scroll sideways');
+      const clearance = await list(f.page).evaluate(node => {
+        const input = node.closest('.composer')!.querySelector('textarea')!;
+        return input.getBoundingClientRect().top - node.getBoundingClientRect().bottom;
+      });
+      assert.ok(clearance >= 8, 'the attachment scroll area stays clear of the draft');
       await plus(f.page).click({ trial: true });
       await list(f.page).getByRole('button', { name: 'Remove chart.png', exact: true }).click({ trial: true });
       assert.ok(await list(f.page).evaluate(node => node.scrollTop > 0), 'the last attachment is reachable by scrolling the file list');

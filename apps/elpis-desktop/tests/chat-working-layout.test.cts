@@ -2,6 +2,7 @@ import type { Page } from 'playwright-core';
 
 const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
+const { CHAT_DISTANCES: gapsPx }: typeof import('./chat-distances.cts') = require('./chat-distances.cts');
 const { fixture }: typeof import('./parity-fixture.cts') = require('./parity-fixture.cts');
 
 const cases = [
@@ -116,8 +117,8 @@ test('the last prompt keeps its actions clear of Working and the interrupted-tur
     const within = await actions.evaluate(row =>
       row.getBoundingClientRect().top - row.closest('.user-turn')!.querySelector('.message.user')!.getBoundingClientRect().bottom);
     const stopped = await distance('.turn-stopped');
-    assert.equal(within, 12, 'three spacing units keep actions with their prompt');
-    assert.equal(stopped, 20, 'five spacing units separate the stopped notice from the prompt actions');
+    assert.equal(within, gapsPx.actions, 'actions stay with their prompt');
+    assert.equal(stopped, gapsPx.speaker, 'the stopped notice follows the same gap as a reply');
     assert.ok(stopped > within, 'the interrupted status is visually separate from the prompt');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }

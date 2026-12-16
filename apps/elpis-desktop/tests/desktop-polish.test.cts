@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { CHAT_DISTANCES: gapsPx }: typeof import('./chat-distances.cts') = require('./chat-distances.cts');
 const { fixture, TURNS } = require('./parity-fixture.cts');
 
 async function using(options: Record<string, unknown>, run: (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {
@@ -46,7 +47,7 @@ test('a message sent during a running turn has room above it and Working stays c
     before: parseFloat(getComputedStyle(node).marginTop),
     within: node.querySelector('.message-actions')!.getBoundingClientRect().top - node.querySelector('.message.user')!.getBoundingClientRect().bottom,
   }));
-  assert.deepEqual(spacing, { before: 20, within: 12 }, 'five spacing units before a new prompt and three within it');
+  assert.deepEqual(spacing, { before: gapsPx.speaker, within: gapsPx.actions }, 'a mid-turn prompt uses the same spacing as a new turn');
   assert.ok(spacing.before > spacing.within, 'speaker changes stand apart from the prompt’s own actions');
   await page.locator('.chat-scroll').evaluate((node: Element) => { node.scrollTop = node.scrollHeight; });
   await page.waitForTimeout(200);

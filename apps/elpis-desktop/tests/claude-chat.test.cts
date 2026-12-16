@@ -3,6 +3,7 @@
 // message box keeps one row, and clear space around message actions. Local bridge fixture with a fake desktop; no engine.
 const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
+const { CHAT_DISTANCES: gapsPx }: typeof import('./chat-distances.cts') = require('./chat-distances.cts');
 type Locator = {
   locator(selector: string, options?: object): Locator;
   getByRole(role: string, options?: object): Locator;
@@ -277,7 +278,7 @@ test('message actions keep clear of the next prompt, reply and folded work on ho
     };
   });
   const rest = await gaps();
-  assert.deepEqual(rest, { promptToActions: 12, actionsToWork: 20, actionsToReply: 20, replyToActions: 12, actionsToPrompt: 20 });
+  assert.deepEqual(rest, { promptToActions: gapsPx.actions, actionsToWork: gapsPx.speaker, actionsToReply: gapsPx.speaker, replyToActions: gapsPx.actions, actionsToPrompt: gapsPx.speaker });
   await more.hover();
   assert.deepEqual(await gaps(), rest);
   await page.mouse.move(4, 4);
