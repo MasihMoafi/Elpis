@@ -63,7 +63,7 @@ for (const colorScheme of ['light'] as const) test(`Matilda floats out of the ti
   const f = await loveSpotFixture({ colorScheme });
   t.after(() => f.close());
   const page = f.page;
-  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.setViewportSize({ width: 1440, height: 800 });
   await page.locator('.app-menus').waitFor();
   const pin = page.getByRole('button', { name: 'Pin Matilda', exact: true });
   await pin.waitFor({ timeout: 3000 });
@@ -78,11 +78,12 @@ for (const colorScheme of ['light'] as const) test(`Matilda floats out of the ti
   // 28 Oct: "I don't like this to be here" (the title bar). She floats at the bottom right until moved.
   const placed = await presence.boundingBox();
   assert.ok(placed);
-  assert.ok(placed.y > 36 && placed.x + placed.width > 1000 - 120 && placed.y + placed.height > 800 - 120, JSON.stringify(placed));
+  assert.ok(placed.y > 36 && placed.x + placed.width > 1440 - 120 && placed.y + placed.height > 800 - 120, JSON.stringify(placed));
   for (const name of ['Workflows', 'Customize', 'Love Spot']) {
     await page.locator('.nav-list').getByRole('button', { name, exact: true }).click();
     assert.deepEqual(await presence.boundingBox(), placed, name);
   }
+  await page.setViewportSize({ width: 1000, height: 800 });
   const before = (await f.scene()).elements.filter(e => !e.isDeleted).map(e => e.id).sort();
   const avatar = presence.getByRole('button', { name: 'Chat with Matilda', exact: true });
   const mini = page.getByRole('dialog', { name: 'Small chat with Matilda', exact: true });

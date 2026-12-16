@@ -462,7 +462,7 @@ test('a late BB send cannot replace or read over an Outreach conversation', { ti
   assert.deepEqual(f.errors, []);
 });
 
-test('both pinned assistants leave the main chat controls reachable in narrow windows', { timeout: 60000 }, async (t: import('node:test').TestContext) => {
+test('both pinned assistants keep the chat controls reachable with and without a sidebar', { timeout: 60000 }, async (t: import('node:test').TestContext) => {
   const f = await fixture({ width: 1200, height: 800, routes: {
     '/api/love-spot/companion': legacyPin,
     '/api/love-spot/talk': () => ({ busy: false, entries: [] }),
@@ -504,7 +504,12 @@ test('both pinned assistants leave the main chat controls reachable in narrow wi
     }, open);
     assert.deepEqual(problems, [], JSON.stringify({ viewport: page.viewportSize(), open, problems }));
   };
-  for (const viewport of [{ width: 545, height: 436 }, { width: 360, height: 700 }]) {
+  await pin.waitFor();
+  const restingPlace = await pin.boundingBox();
+  assert.ok(restingPlace);
+  // The sidebar can leave less room at 1000px than a collapsed layout has at 700px.
+  for (const viewport of [{ width: 1000, height: 800 }, { width: 800, height: 720 },
+    { width: 545, height: 436 }, { width: 360, height: 700 }]) {
     await page.setViewportSize(viewport);
     for (const [name, dialog, selected] of [['Matilda', home, bb], ['Outreach', away, outreach]] as const) {
       const portrait = pin.getByRole('button', { name: 'Chat with ' + name, exact: true });
@@ -530,6 +535,7 @@ test('both pinned assistants leave the main chat controls reachable in narrow wi
         await page.setViewportSize({ width: 1200, height: 800 });
         await portrait.click({ trial: true });
         assert.equal(await selected.getAttribute('aria-pressed'), 'true');
+        assert.deepEqual(await pin.boundingBox(), restingPlace, 'return to the saved corner when the gutter fits again');
         assert.equal(await field.inputValue(), draft);
         await bb.click();
         assert.equal(await home.getByRole('textbox').inputValue(), 'Matilda draft at ' + viewport.width);

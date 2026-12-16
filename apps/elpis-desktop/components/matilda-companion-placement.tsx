@@ -59,10 +59,10 @@ export function useCompanionPlacement(previous: CompanionState) {
         continue;
       left = Math.max(0, Math.floor(pane.left - size - 4));
     }
-    // A compact window has no side gutter for her portrait. Fit above the composer
-    // without saving the temporary position, leaving both rows of actions usable.
+    // The sidebar, zoom and chat width can leave no gutter even in a wide window.
+    // Fit against the actual composer without overwriting the saved position.
     let limit: number | null = null;
-    if (innerWidth <= 640 && !drag.current?.moved) {
+    if (!drag.current?.moved) {
       for (const form of document.querySelectorAll(".composer-wrap .composer")) {
         const box = form.getBoundingClientRect();
         if (!box.width || !box.height || box.left >= left + size || box.right <= left) continue;
