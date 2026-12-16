@@ -45,12 +45,32 @@ test('rounded cards leave the full selection visible inside draft, folded messag
     assert.ok(left! > result.clearance && top! > result.clearance, 'selection stays inside the card');
   }
 
+  async function checkMessageFocus(field: Locator) {
+    await field.focus();
+    await field.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    const ring = await field.evaluate(node => {
+      const bubble = getComputedStyle(node.closest('.message.user')!);
+      return {
+        focused: node.matches(':focus-visible'),
+        inner: getComputedStyle(node).outlineStyle,
+        outer: bubble.outlineStyle,
+        radius: parseFloat(bubble.borderTopLeftRadius),
+      };
+    });
+    assert.ok(ring.focused && ring.radius > 0, 'keyboard focus returns to the rounded message');
+    assert.equal(ring.inner, 'none', 'no square outline over the selected text');
+    assert.notEqual(ring.outer, 'none', 'the bubble shows keyboard focus');
+  }
+
   await composer.fill(draft);
   await checkSelection(composer, draft);
   const sent = page.locator('.message-body[data-clamped]');
+  await checkMessageFocus(sent);
   await checkSelection(sent, prompt);
   await page.getByRole('button', { name: 'Edit message', exact: true }).click();
   const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+  await checkMessageFocus(edit);
   await checkSelection(edit, prompt);
   await edit.press('Escape');
   assert.equal(await composer.inputValue(), draft);
