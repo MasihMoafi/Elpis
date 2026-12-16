@@ -55,13 +55,14 @@ function useTask(id: string, selected?: Thread) {
   return { assignment, now, status: state && stateLabels[state], identity: thread && agentLabel(thread) };
 }
 
-function short(text: string) {
+function short(text: string, limit = 110) {
   const line = text.replace(/\s+/gu, " ").trim();
   const chars = Array.from(line);
-  return chars.length <= 110 ? line : chars.slice(0, 109).join("").replace(/\s+\S*$/u, "") + "…";
+  return chars.length <= limit ? line : chars.slice(0, limit - 1).join("").replace(/\s+\S*$/u, "") + "…";
 }
 
-export function AgentTaskTooltip({ id, metadata, children, keyboardFocused, taskTitle }: {
+export function AgentTaskTooltip({ id, metadata, children, keyboardFocused, taskTitle, sentence = false }: {
+  sentence?: boolean;
   id: string;
   metadata: string;
   taskTitle?: string | undefined;
@@ -72,7 +73,7 @@ export function AgentTaskTooltip({ id, metadata, children, keyboardFocused, task
   const assignment = loaded || taskTitle;
   return (
     <Tooltip keyboardFocused={keyboardFocused}
-      content={<span className="wrap-anywhere" dir="auto">{assignment ? `Assigned · ${short(assignment)}` : identity || "Agent"}</span>}
+      content={<span className="wrap-anywhere" dir="auto">{assignment ? `Assigned · ${short(assignment, sentence ? 180 : 110)}` : identity || "Agent"}</span>}
       detail={<>
         {now && <span className="block wrap-anywhere text-foreground" dir="auto">Now · {short(now)}</span>}
         <span className="block wrap-anywhere" dir="auto">{[assignment && identity, metadata].filter(Boolean).join(" · ")}</span>

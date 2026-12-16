@@ -41,6 +41,6 @@ export function SessionNode({ id, data }: NodeProps<Node<MapNode>>) {
     </div>
   );
   return agentId ? (
-    <AgentTaskTooltip id={agentId} taskTitle={data.taskTitle} metadata={meta} keyboardFocused={focused === id}>{card}</AgentTaskTooltip>
+    <AgentTaskTooltip sentence id={agentId} taskTitle={data.taskTitle} metadata={meta} keyboardFocused={focused === id}>{card}</AgentTaskTooltip>
   ) : card;
 }

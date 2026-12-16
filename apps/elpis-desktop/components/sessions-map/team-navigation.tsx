@@ -106,7 +106,7 @@ export function TeamNavigation({ graph, rootId, preference }: {
 
   function member(node: MapNode) {
     return (
-      <AgentTaskTooltip key={node.id} id={node.threadId ?? node.id} taskTitle={node.taskTitle} metadata={node.state}>
+      <AgentTaskTooltip sentence key={node.id} id={node.threadId ?? node.id} taskTitle={node.taskTitle} metadata={node.state}>
         <Button type="button" role={role} variant="ghost" size="sm" className="w-full justify-between"
           onClick={() => jump(node.id)} aria-label={node.title} aria-description={node.state}>
           <span dir="auto" className="truncate">{node.title}</span>
@@ -135,7 +135,7 @@ export function TeamNavigation({ graph, rootId, preference }: {
           return (
             <div key={node.id}>
               <div className="flex items-center">
-                <AgentTaskTooltip id={node.threadId ?? node.id} taskTitle={node.taskTitle} metadata={status}>
+                <AgentTaskTooltip sentence id={node.threadId ?? node.id} taskTitle={node.taskTitle} metadata={status}>
                   <Button type="button" role={role} variant="ghost" size="content" className="min-w-0 flex-1 flex-col items-start gap-0 px-2 py-1"
                     onClick={() => jump(node.id)} aria-label={node.title} aria-description={status}>
                     <span dir="auto" className="w-full truncate text-start">{node.title}</span>

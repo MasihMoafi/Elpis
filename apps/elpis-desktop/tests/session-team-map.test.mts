@@ -3,7 +3,7 @@ import test from "node:test";
 import { mergeListedThreads } from "../lib/agents.ts";
 import type { Thread } from "../lib/api.ts";
 import { mergeSessionTeam, sessionTeamMap } from "../lib/session-team-map.ts";
-import type { MapNode, SessionsGraph } from "../lib/sessions-map.ts";
+import { teamScopes, scopedTeam, type MapNode, type SessionsGraph } from "../lib/sessions-map.ts";
 
 const root: Thread = { id: "current", name: "Review", cwd: "/project", status: { type: "idle" } };
 const empty: SessionsGraph = { nodes: [], edges: [] };
@@ -53,6 +53,15 @@ test("five leads and forty-five workers retain their own parents across duplicat
   const graph = sessionTeamMap(root, threads, new Set(), saved);
   assertTeam(graph, team);
   assert.equal(graph.nodes.filter(card => card.state === "working").length, 50);
+  const family = sessionTeamMap(root, [...threads, child("one-off")], new Set(), saved);
+  const scopes = teamScopes(family, [{ id: "check", name: "Review", members: ["worker-0-1", "other-root"] }]);
+  assertTeam(scopedTeam(family, scopes.find(s => s.label === "5 teams of 10")), team);
+  const run = scopedTeam(family, scopes.find(s => s.value === "run:check"));
+  assert.deepEqual(run.nodes.map(node => node.threadId), [root.id, "lead-0", "worker-0-1"]);
+  assert.deepEqual(run.edges, [edge(root.id, "lead-0"), edge("lead-0", "worker-0-1")]);
+  assert.equal(scopedTeam(family, scopes.find(s => s.value === "solo")).nodes.length, 2);
+  assert.equal(scopedTeam(family, scopes.find(s => s.value === "thread:lead-1")).nodes.length, 11);
+  assert.equal(family.nodes.length, 52);
 });
 
 test("native waiting flags and pending approvals override activity without inventing completion", () => {

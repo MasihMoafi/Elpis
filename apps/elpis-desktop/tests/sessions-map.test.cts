@@ -210,6 +210,15 @@ test('Map reuses all three Agents pages and adds live spawns without reopening t
     const button = (name: string) => branches.getByRole('button', { name, exact: true });
     await search.waitFor();
     assert.equal(await map.locator('.react-flow__node').count(), 249);
+    const filter = map.getByRole('combobox', { name: 'Filter teams' });
+    await filter.click();
+    await page.getByRole('option', { name: '5 teams of 10', exact: true }).click();
+    await map.locator('[data-id="thread:agent-203"]').waitFor({ state: 'detached' });
+    assert.equal(await map.locator('.react-flow__node').count(), 51);
+    await filter.click();
+    await page.getByRole('option', { name: 'All agents', exact: true }).click();
+    await map.locator('[data-id="thread:agent-203"]').waitFor();
+    await search.waitFor();
     assert.equal(await button('Solo agents').getAttribute('aria-expanded'), 'false');
     assert.equal(await button('Agent 203').count(), 0);
     await button('Expand Agent 5').press('Enter');

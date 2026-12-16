@@ -95,7 +95,7 @@ test('Map keeps the graph keyboard target and opens its agent only on activation
     const tip = page.getByRole('tooltip').filter({ hasText: step });
     await card.hover();
     await tip.waitFor();
-    assert.match(await tip.innerText(), /Assigned · Verify the parser/);
+    assert.ok((await tip.innerText()).includes(assignment));
     await page.mouse.move(2, 2);
     await tip.waitFor({ state: 'hidden' });
     await card.focus();
