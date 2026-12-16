@@ -11,6 +11,7 @@ const draft = 'Keep this draft — متن من';
 for (const [width, colorScheme] of [[1280, 'light'], [560, 'dark']] as const) {
   test(`a failed Whisper recording wraps below the composer controls at ${width}px and permits retry`, async t => {
     const f = await fixture({ width: 1280, height: 760, colorScheme, routes: {
+      '/api/threads/chat-a/permissions': body => body,
       '/api/tools/transcription': () => ({ available: true, backend: 'local', label: 'Whisper' }),
     } });
     t.after(() => f.close());
@@ -48,6 +49,9 @@ for (const [width, colorScheme] of [[1280, 'light'], [560, 'dark']] as const) {
     await toolbar.locator('.context-ring').waitFor();
     if (width === 1280) await toolbar.locator('.fast-toggle').waitFor();
     const permissions = toolbar.getByRole('button', { name: 'Change permissions' });
+    await permissions.click();
+    await page.getByRole('menuitem').filter({ hasText: 'Full access' }).click();
+    await permissions.and(page.locator('[aria-description="Full access"]')).waitFor();
     assert.equal(await permissions.getAttribute('aria-description'), 'Full access');
     await page.evaluate(async () => { await document.fonts.ready; });
     const buttons = toolbar.locator('button:visible');
@@ -60,6 +64,7 @@ for (const [width, colorScheme] of [[1280, 'light'], [560, 'dark']] as const) {
     await toolbar.getByRole('button', { name: 'Stop recording and transcribe' }).click();
     const error = composer.getByRole('status').filter({ hasText: failure });
     await error.waitFor();
+    assert.equal(await permissions.getAttribute('aria-description'), 'Full access');
     assert.equal(await input.inputValue(), draft);
     assert.deepEqual(await positions(), before, 'the failure must not shift or hide any control');
     const layout = await error.evaluate(element => {
