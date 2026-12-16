@@ -48,6 +48,7 @@ test('the pinned chat restores the latest exchange while board replies are off',
   await mini.getByText('Here now.', { exact: true }).waitFor();
   assert.equal(await mini.getByText('An old question', { exact: true }).count(), 0, 'history closes on reopening');
   await page.keyboard.press('Escape'); await mini.waitFor({ state: 'hidden' });
+  await presence.getByRole('button', { name: 'Chat with Matilda', exact: true }).hover();
   await page.getByRole('button', { name: 'Unpin Matilda', exact: true }).click();
   await page.getByRole('button', { name: 'Pin Matilda', exact: true }).waitFor();
   assert.deepEqual(f.errors, []);
@@ -268,7 +269,7 @@ for (const width of [320, 1000]) test(`pinned dictation leaves room to write and
       };
     });
     assert.match(layout.font, /, serif$/);
-    assert.equal(layout.size, '16px');
+    assert.equal(layout.size, '14.625px', 'the compact field follows the small text scale at large interface size');
     assert.ok(layout.width >= idle - 1 && layout.singleLine && layout.separate && layout.fits, JSON.stringify({ idle, layout }));
   };
   await start.click();

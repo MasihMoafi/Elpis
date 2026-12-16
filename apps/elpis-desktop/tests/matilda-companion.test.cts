@@ -163,7 +163,15 @@ for (const colorScheme of ['light'] as const) test(`Matilda mini chat, mute and 
   const mainBefore = await mainState();
   // 29 Oct, Masih: "I don't like the word mute and there should be an icon".
   assert.equal((await presence.getByRole('button', { name: 'Mute music', exact: true }).innerText()).trim(), '', 'sound is an icon, with no word');
-  await presence.getByRole('button', { name: 'Mute music', exact: true }).click();
+  const mute = presence.getByRole('button', { name: 'Mute music', exact: true });
+  const reachable = () => mute.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  });
+  await page.mouse.move(0, 0);
+  assert.equal(await reachable(), false, 'hidden music controls leave the conversation clickable');
+  await avatar.hover();
+  await mute.click();
   await presence.getByRole('button', { name: 'Unmute music', exact: true }).waitFor();
   assert.equal(await mini.count(), 0, 'mute opens no panel');
   await presence.getByRole('button', { name: 'Unmute music', exact: true }).click();
@@ -173,7 +181,12 @@ for (const colorScheme of ['light'] as const) test(`Matilda mini chat, mute and 
 
   await avatar.click(); await mini.waitFor();
   await page.evaluate(() => navigator.clipboard.writeText('Pasted message'));
-  await field.focus(); await page.keyboard.press('Control+V');
+  await field.focus();
+  await avatar.hover();
+  assert.equal(await reachable(), true, 'the portrait toolbar is available while writing');
+  await field.hover();
+  assert.equal(await reachable(), false);
+  await page.keyboard.press('Control+V');
   await field.press('End'); await field.pressSequentially(' and typed text');
   assert.equal(await field.inputValue(), 'Pasted message and typed text');
   await page.waitForTimeout(650);

@@ -73,13 +73,19 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
       {importantCount > 9 ? "9+" : importantCount}
     </span>
   );
+  const panel = state?.pinned && chatOpen ? chatPlace() : undefined;
+  // A chat directly above or below the portrait occupies the usual toolbar position.
+  const horizontal = panel && panel.bottom !== 0;
+  const controls = horizontal
+    ? (shown.left > (innerWidth - size) / 2 ? "left" : "right")
+    : (shown.top - chrome < 40 ? "below" : "above");
   const floating = state?.pinned && (
     <section
       ref={floatRef}
       aria-label="Pinned Matilda"
       className="matilda-float"
       data-call={voice.shown || undefined}
-      data-controls={shown.top - chrome < 40 ? "below" : "above"}
+      data-controls={controls}
       style={{
         left: shown.left,
         top: shown.top,
@@ -207,7 +213,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
         </ContextMenuContent>
       </ContextMenu>
       {chatOpen ? (
-        <div className="hud-popover matilda-mini-popup accent-scope" data-side={side} style={{ ...chatPlace(), height: panelHeight }}>
+        <div className="hud-popover matilda-mini-popup accent-scope" data-side={side} style={{ ...panel, height: panelHeight }}>
           <Tooltip content="Resize chat" detail="Drag or use arrow keys. Double-click to reset.">
             <Button type="button" variant="ghost" className="matilda-chat-grip" aria-label="Resize chat" {...panelGrip} />
           </Tooltip>
