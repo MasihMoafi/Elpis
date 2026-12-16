@@ -159,7 +159,7 @@
 /* A wire is clickable (its menu inserts agents or removes it): it thickens under the pointer and while its menu is open. */
 .canvas-board .react-flow__edge { cursor:pointer; }
 .canvas-board .react-flow__edge:hover .react-flow__edge-path, .canvas-board .react-flow__edge.selected .react-flow__edge-path { stroke-width:2.6; }
-.canvas-minimap { border:1px solid var(--hairline); border-radius:8px; overflow:hidden; }
+.canvas-minimap { border:1px solid var(--hairline); border-radius:var(--corner-radius, 8px); overflow:hidden; }
 .agent-node { position:relative; display:grid; gap:4px; width:190px; padding:11px 34px 11px 14px; border:1px solid var(--border); border-left:3px solid var(--kind); background:var(--card); color:var(--foreground); box-shadow:var(--shadow); font-size:var(--text-sm); }
 .react-flow__node.selected .agent-node { outline:1.5px dashed color-mix(in oklch, var(--foreground) 70%, transparent); outline-offset:4px; }
 .mother-node { border-left-width:5px; padding-right:14px; }
@@ -258,10 +258,10 @@
 .iso-link .iso-chevron { pointer-events:none; }
 .iso-world { transition:transform 250ms ease; }
 .iso-board[data-panning] .iso-world { transition:none; }
-.canvas-flow-edit { position:absolute; z-index:25; width:min(300px, calc(100% - 16px)); padding:8px; border:1px solid var(--hairline); border-radius:6px; background:var(--card); }
-.canvas-text-edit { width:100%; min-width:0; height:28px; font:inherit; }
+.canvas-flow-edit { position:absolute; z-index:25; width:min(300px, calc(100% - 16px)); padding:8px; border:1px solid var(--hairline); border-radius:var(--corner-radius-sm, 6px); background:var(--card); }
+.canvas-text-edit { width:100%; min-width:0; height:var(--control-h); font:inherit; }
 .iso-label:has(.canvas-text-edit) { width:176px; padding:3px; z-index:5; }
-.iso-flow-label { position:absolute; pointer-events:auto; max-width:176px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; transform:translate(-50%, -100%); padding:2px 7px; border:1px solid var(--hairline); border-radius:4px; color:var(--foreground); background:var(--card); font-size:var(--text-xs); line-height:18px; cursor:text; }
+.iso-flow-label { position:absolute; pointer-events:auto; max-width:176px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; transform:translate(-50%, -100%); padding:2px 7px; border:1px solid var(--hairline); border-radius:var(--corner-radius-sm, 4px); color:var(--foreground); background:var(--card); font-size:var(--text-xs); line-height:18px; cursor:text; }
 .iso-flow-leader { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; stroke:var(--muted-foreground); stroke-width:1; stroke-dasharray:2 3; }
 .canvas-flow-leader { fill:none; pointer-events:none; stroke:var(--xy-edge-stroke); stroke-width:1; stroke-dasharray:2 3; }
 .canvas-notice > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -312,14 +312,14 @@
 .iso-port:hover, .iso-port:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
 .iso-connection { fill:none; stroke:var(--context); stroke-width:2; stroke-dasharray:4 4; pointer-events:none; }
 .iso-labels { position:absolute; inset:0; pointer-events:none; }
-.iso-label { pointer-events:auto; cursor:pointer; position:absolute; display:flex; align-items:center; gap:6px; max-width:176px; padding:2px 8px 2px 3px; transform:translate(-50%, -100%); border:1px solid var(--hairline); border-radius:4px; background:color-mix(in oklab, var(--card) 88%, transparent); color:var(--foreground); font-size:var(--text-sm); font-weight:600; line-height:18px; white-space:nowrap; }
+.iso-label { pointer-events:auto; cursor:pointer; position:absolute; display:flex; align-items:center; gap:6px; max-width:176px; padding:2px 8px 2px 3px; transform:translate(-50%, -100%); border:1px solid var(--hairline); border-radius:var(--corner-radius-sm, 4px); background:color-mix(in oklab, var(--card) 88%, transparent); color:var(--foreground); font-size:var(--text-sm); font-weight:600; line-height:18px; white-space:nowrap; }
 .iso-label > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .iso-label:is([data-kind="mother"], [data-kind="father"]) { padding-inline-start:8px; }
 .iso-label[data-short] { padding:2px; }
 .iso-label:is([data-hot], [data-selected]) { z-index:1; }
 .iso-label[data-hot] { border-color:var(--foreground); }
 .iso-label[data-selected] { border-color:var(--context); box-shadow:0 0 0 1px var(--context); }
-.iso-badge { flex:none; display:grid; place-items:center; min-width:18px; height:18px; padding:0 4px; border-radius:3px; background:var(--kind); color:var(--card); font:600 var(--text-xs)/1 var(--mono); }
+.iso-badge { flex:none; display:grid; place-items:center; min-width:18px; height:18px; padding:0 4px; border-radius:var(--corner-radius-sm, 3px); background:var(--kind); color:var(--card); font:600 var(--text-xs)/1 var(--mono); }
 /* The isometric HUD uses the same native border as the other cut controls and cards. */
 .iso-chamfer { --cut:7px; border:1px solid var(--hud-edge); background:var(--hud-face); }
 .iso-hud { position:absolute; z-index:2; bottom:12px; }

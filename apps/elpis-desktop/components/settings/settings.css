@@ -39,7 +39,7 @@
 .settings-badge { display:inline-flex; align-items:center; height:20px; padding:0 7px; border:1px solid var(--border); font-size:var(--text-small); font-weight:500; color:var(--muted-foreground); white-space:nowrap; }
 .settings-badge.warn { color:var(--warning); border-color:color-mix(in oklch, var(--warning), transparent 55%); }
 .settings-badge.ok { color:var(--success); border-color:color-mix(in oklch, var(--success), transparent 55%); }
-.settings-code { font:var(--text-xs)/1.45 var(--mono); background:var(--muted); color:var(--foreground); padding:1px 5px; border-radius:5px; overflow-wrap:anywhere; }
+.settings-code { font:var(--text-xs)/1.45 var(--mono); background:var(--muted); color:var(--foreground); padding:1px 5px; border-radius:var(--corner-radius-sm, 5px); overflow-wrap:anywhere; }
 .settings-page .search-field { margin-bottom:16px; }
 .settings-empty { padding:24px 16px; text-align:center; font-size:var(--text-sm); color:var(--muted-foreground); }
 .settings-empty strong { display:block; color:var(--foreground); font-weight:500; margin-bottom:2px; }

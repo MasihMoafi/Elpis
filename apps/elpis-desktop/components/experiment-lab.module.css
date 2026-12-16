@@ -37,7 +37,7 @@
 .trial { padding:8px 0; border-bottom:1px solid var(--hairline); font-size:var(--text-sm); }
 .trial summary { cursor:pointer; padding:4px 0; }
 .trial details { margin:8px 0 8px 12px; }
-.trial pre { white-space:pre-wrap; overflow-wrap:anywhere; padding:8px; background:var(--sidebar); font:var(--text-xs)/1.5 var(--mono); border-radius:6px; }
+.trial pre { white-space:pre-wrap; overflow-wrap:anywhere; padding:8px; background:var(--sidebar); font:var(--text-xs)/1.5 var(--mono); border-radius:var(--corner-radius-sm, 6px); }
 .sources { overflow-wrap:anywhere; }
 .sources h2 { font-size:var(--text-base); font-weight:600; }
 .sources h3 { font-size:var(--text-sm); font-weight:600; }
