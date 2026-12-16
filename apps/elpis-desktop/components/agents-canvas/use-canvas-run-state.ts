@@ -18,6 +18,7 @@ import type * as React from "react";
 import { Run, Props } from "./types";
 import { stoppedLine, currentActivity } from "./run-state";
 import { FIT } from "./constants";
+import { launchKey, shapeKey } from "./graph-key";
 
 export function useCanvasRunState({
   ready,
@@ -47,7 +48,7 @@ export function useCanvasRunState({
   >({});
   const [loadedRecord, setSavedRecord] = useState<RecordedWorkflow>();
   // A duplicated Board keeps the task IDs, but its chats and results belong to the original run.
-  const savedRecord = loadedRecord?.id === graph.workflowId ? loadedRecord : undefined;
+  const savedRecord = loadedRecord?.id === (recordedRun?.id ?? graph.workflowId) ? loadedRecord : undefined;
   const liveTeam = useWorkflowTeam(savedRecord, ready, threads);
   const states = useMemo(() => {
     const next = { ...savedStates };
@@ -68,13 +69,19 @@ export function useCanvasRunState({
   );
   useEffect(() => {
     if (!recordedRun || !savedRecord) return;
-    setGraph(graphForWorkflow(savedRecord, liveTeam.agents));
+    // A refresh of already listed agents must not replace the measured cards or their connection handles.
+    const next = graphForWorkflow(savedRecord, liveTeam.agents);
+    setGraph(current => launchKey(current) === launchKey(next) ? current : next);
+  }, [recordedRun?.id, savedRecord, liveTopology]);
+  const topology = recordedRun && graph.nodes.length ? shapeKey(graph) : null;
+  useEffect(() => {
+    if (!topology) return;
     const timer = setTimeout(() => {
       if (isoController.current) isoController.current.fit();
       else void flow.fitView(FIT);
     }, 60);
     return () => clearTimeout(timer);
-  }, [recordedRun?.id, savedRecord?.id, liveTopology, flow]);
+  }, [topology, flow]);
   // Where the engine's merge clash stopped the run: the clashing files, by the agent whose work clashed.
   const [clashes, setClashes] = useState<Record<string, string[]>>({});
   // The run log, as Deus Ex's event cards: what started, finished, passed its check or failed, newest last.
@@ -96,7 +103,6 @@ export function useCanvasRunState({
       .then(record => {
         if (!live) return;
         setSavedRecord(record);
-        if (recordedRun) setGraph(graphForWorkflow(record));
         const tasks = recordedRun ? savedBoardTasks(record) : [...(record.tasks ?? []), ...(record.next?.tasks ?? [])];
         setStates(
           Object.fromEntries(

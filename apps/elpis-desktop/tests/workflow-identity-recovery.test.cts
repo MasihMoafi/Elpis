@@ -65,12 +65,18 @@ for (const stage of ['first', 'next']) test(`saved Board opens the ${stage} agen
     await board.locator('.agent-node-title').filter({ hasText: /^Revision$/ }).waitFor();
     assert.equal(await board.locator('[data-kind="mother"]').count(), 1);
     assert.equal(await board.locator('.agent-node[data-kind="agent"]').count(), 4);
+    const expectedWires: string[] = [];
     for (const [title, status] of [['Draft', 'succeeded'], ['Revision', 'blocked']] as const) {
       const writer = node(title);
       assert.equal(await writer.locator('.agent-node').getAttribute('data-status'), status);
       const from = await writer.getAttribute('data-id'), to = await node('Submit ' + title).getAttribute('data-id');
-      await board.locator(`.react-flow__edge[data-id="${from}->${to}"]`).waitFor({ state: 'attached' });
+      expectedWires.push(`${from}->${to}`);
     }
+    await eventually(async () => {
+      const visible = await board.locator('.react-flow__edge:not(.canvas-edge-mother)').evaluateAll(edges =>
+        edges.filter(edge => edge.querySelector('path.react-flow__edge-path')?.getAttribute('d')).map(edge => edge.getAttribute('data-id')));
+      assert.deepEqual(visible.sort(), expectedWires.slice().sort(), 'Each stage needs its own visible dependency and no cross-stage wire');
+    });
     const selected = stage === 'first' ? 'Draft' : 'Revision';
     await node(selected).locator('.agent-node-title').click();
     const inspector = page.getByRole('complementary', { name: 'Selected agent', exact: true });
