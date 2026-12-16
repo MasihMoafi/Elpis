@@ -1,4 +1,4 @@
-import { speakable, speakableLength } from "./read-aloud-text.ts";
+import { speakable, speakablePrefix } from "./read-aloud-text.ts";
 import type { LiveSpeech } from "./read-aloud-text.ts";
 import type { Entry } from "../lib/api.ts";
 import { replyPortrait } from "../bridge/matilda-face.cts";
@@ -60,7 +60,7 @@ export function speakReplies(
       state.stopped.add(id);
       continue;
     }
-    const ready = speakable(busy ? shown.slice(0, speakableLength(shown, true)) : shown),
+    const ready = speakablePrefix(shown, busy),
       said = state.said.get(id) ?? 0,
       start = afterWords(ready, said);
     const next = start < 0 ? "" : ready.slice(start);

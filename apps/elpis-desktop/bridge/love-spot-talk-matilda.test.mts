@@ -7,8 +7,29 @@ import { createLoveSpotTalk } from "./love-spot-talk.mts";
 import { agentColor } from "../lib/love-spot.ts";
 import { LOVE_SPOT_AUDIO, READ_ALOUD_AUDIO } from "../lib/love-spot-audio.mts";
 import { splitPainting } from "./love-spot-painting.cts";
-import { enabledAudio, PNG, note, fixture, flower } from "./love-spot-talk.fixtures.mts";
+import { enabledAudio, PNG, note, fixture, flower, delta } from "./love-spot-talk.fixtures.mts";
 import type { Update } from "./love-spot-talk.fixtures.mts";
+
+test("the pinned chat can reconnect mid-sentence and keep reading the same reply", async t => {
+  const f = await fixture(t);
+  await f.talk.send({ text: "Tell me a story", pinned: true });
+  delta(f, "Once upon");
+  const updates: Update[] = [];
+  const stop = await f.talk.watch(update => updates.push(update));
+  t.after(() => {
+    stop();
+  });
+  const latest = () => {
+    const { entries, busy } = updates.at(-1)!;
+    const replies = entries.filter(entry => entry.item.type === "agentMessage");
+    return { busy, replies: replies.map(({ turnId, item }) => [turnId, item.id, item.text]) };
+  };
+  assert.deepEqual(latest(), { busy: true, replies: [["turn-1", "reply", "Once upon"]] });
+  delta(f, " a time.");
+  assert.deepEqual(latest(), { busy: true, replies: [["turn-1", "reply", "Once upon a time."]] });
+  f.finish("turn-1", "completed", "Once upon a time. The end.");
+  assert.deepEqual(latest(), { busy: false, replies: [["turn-1", "reply", "Once upon a time. The end."]] });
+});
 
 test("Matilda sends a heart reaction only with a fresh completed kiss reply", async t => {
   const f = await fixture(t),

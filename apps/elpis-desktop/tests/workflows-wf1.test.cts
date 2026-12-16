@@ -32,7 +32,7 @@ type Page = {
 type CanvasFixture = { page: Page; canvas: Locator; errors: unknown[]; fit(): Promise<void>; close(): Promise<void>; saved(): Promise<{ nodes: { id: string; position: Point }[] }> };
 type Run = { graphId: string; tasks: { id: string }[] };
 const { openCanvas }: { openCanvas(options: { graph: object; folders: string[]; listed?: (run: Run) => object }): Promise<CanvasFixture> } = require(process.env.ELPIS_WF1_CDP ? './workflows-wf1-real.cts' : './canvas-fixture.cts');
-const { chooseTheme }: { chooseTheme(page: Page, value: string): Promise<void> } = require('./controls.cts');
+const { chooseTheme, openBoardTools }: { openBoardTools(canvas: Locator): Promise<void>; chooseTheme(page: Page, value: string): Promise<void> } = require('./controls.cts');
 
 type NodePosition = { id: string; position: Point };
 
@@ -106,6 +106,7 @@ for (const iso of [false, true]) for (const color of ['light']) {
       await f.page.reload(); await f.page.getByRole('button', { name: 'Workflows', exact: true }).click();
       await f.page.getByRole('radio', { name: 'Board', exact: true }).click();
       assert.deepEqual((await f.saved()).nodes.map((n: NodePosition) => ({ id: n.id, position: n.position })), initial, 'selection and pan never change saved positions');
+      await openBoardTools(f.canvas);
       // A board with no agents still accepts both window directions and cancellation.
       if (iso) await f.canvas.getByRole('radio', { name: 'Isometric', exact: true }).click();
       await f.canvas.locator(iso ? '.iso-node[data-id="Middle"]' : '.react-flow__node[data-id="Middle"]').click();

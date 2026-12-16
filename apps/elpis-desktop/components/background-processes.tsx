@@ -14,8 +14,9 @@ export function BackgroundProcesses({ threadId, active, entries }: { threadId: s
   const [open, setOpen] = useState(false);
   const [retry, setRetry] = useState(0);
   const hadJobs = useRef(false);
-  // A recorded unfinished command is only a reason to check, never proof that a process runs.
-  const pending = entries.some(entry => entry.item.type === "commandExecution" && entry.item.status === "inProgress");
+  // Refresh even when one command finishes while another is still pending. Only the runtime confirms exits.
+  const pending = entries.reduce((count, { item }) =>
+    item.type === "commandExecution" && item.status === "inProgress" ? count + 1 : count, 0);
   useEffect(() => {
     let disposed = false, failures = 0, timer: ReturnType<typeof setTimeout> | undefined;
     const abort = new AbortController();

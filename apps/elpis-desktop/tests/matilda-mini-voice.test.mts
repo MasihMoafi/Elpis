@@ -53,11 +53,38 @@ async function conversation(t: test.TestContext, reply: string[], final: string)
 }
 
 test("her voice says the words shown, starting while she still writes", async t => {
-  const reply = ["<!--matilda:smile-->", "Hello **there**. ", "How are you today? ", "I drew a box for you."];
+  const reply = ["<!--matilda:smile-->", "Hello **there**.", " How are you today? ", "I drew a box for you."];
   const { fed, shown, streaming } = await conversation(t, reply, reply.join(""));
   assert.equal(shown, "Hello there. How are you today? I drew a box for you.");
   assert.deepEqual(words(fed.map(item => item.text).join(" ")), words(shown), JSON.stringify(fed));
   assert.ok(fed[0] && fed[0].update <= streaming[1]!, `her first sentence is spoken before the reply ends: ${JSON.stringify({ fed, streaming })}`);
+});
+
+test("long prose streams whole words and a repeated final snapshot never replays the ending", () => {
+  const voice = miniVoice(), played: string[] = [];
+  const expected = Array.from({ length: 160 }, (_, index) => `word${index}`);
+  const prose = expected.join(" ");
+  let ended = 0;
+  const update = (text: string, busy: boolean) =>
+    speakReplies(voice, [{ id: "turn:reply", text }], {
+      busy, enabled: true,
+      open: () => ({
+        feed: value => played.push(...value.trim().split(/\s+/)),
+        end: () => { ended++; },
+        done: Promise.resolve(),
+      }),
+    });
+  for (const cut of ["word50", "word100", "word150"]) {
+    const before = played.length;
+    update(prose.slice(0, prose.indexOf(cut) + 3), true);
+    assert.ok(played.length > before, "the reader keeps speaking while the reply grows");
+    assert.deepEqual(played, expected.slice(0, played.length), "no word fragment reaches the reader");
+    assert.equal(ended, 0);
+  }
+  update(prose, false);
+  update(prose, false);
+  assert.deepEqual(played, expected);
+  assert.equal(ended, 1);
 });
 
 test("a reply with a painting and a list is spoken as shown, without the painting", async t => {

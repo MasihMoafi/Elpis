@@ -5,7 +5,7 @@ const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const fs: typeof import('node:fs/promises') = require('node:fs/promises');
 const { openCanvas }: { openCanvas(options: CanvasOptions): Promise<CanvasFixture> } = require('./canvas-fixture.cts');
-const { chooseTheme, openPatterns }: { chooseTheme(page: Page, theme: string): Promise<void>; openPatterns(canvas: Locator): Promise<void> } = require('./controls.cts');
+const { chooseTheme, openPatterns, openBoardTools }: { openBoardTools(canvas: Locator): Promise<void>; chooseTheme(page: Page, theme: string): Promise<void>; openPatterns(canvas: Locator): Promise<void> } = require('./controls.cts');
 const { assertUiFit }: { assertUiFit(locator: Locator, label: string): Promise<void> } = require('./ui-fit.cts');
 
 async function placementGeometry(f: CanvasFixture, iso: boolean) {
@@ -107,7 +107,11 @@ for (const iso of [true, false]) test(`wire noun labels persist and reach receiv
     await wireClick(f, iso ? '.iso-mother-trunk .iso-wire' : '.canvas-mother-trunk .react-flow__edge-path');
     await field.fill('the instructions'); await f.page.keyboard.press('Enter');
     const saved = await f.saved(); assert.ok(saved.edges[0]); assert.equal(saved.motherFlow, 'the instructions'); assert.equal(saved.edges[0].label, 'three answers');
-    await f.page.reload(); await f.page.getByRole('button', { name: 'Workflows', exact: true }).click(); await mode(f, iso);
+    await f.page.reload(); await f.page.getByRole('button', { name: 'Workflows', exact: true }).click();
+    assert.equal(await f.canvas.getByRole('button', { name: 'Board tools', exact: true }).getAttribute('aria-expanded'), 'false',
+      'a saved board reopens compact after editing wires');
+    await openBoardTools(f.canvas);
+    await mode(f, iso);
     assert.equal(await f.canvas.locator(iso ? '.iso-flow-label' : '.react-flow__edge-text').filter({ hasText: 'the instructions' }).count(), 1);
     await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
     await f.page.waitForFunction(() => /Running|Finished/.test(document.querySelector('.canvas-header')?.textContent ?? ''));

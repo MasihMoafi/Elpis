@@ -1,3 +1,5 @@
+import { bridgedProviderOf } from "../lib/bridged-models.mts";
+
 type UsageWindow = { usedPercent?: number | null; resetsAt?: number | null };
 type Credits = { hasCredits?: boolean | null; unlimited?: boolean | null } | null;
 type Usage = ({ primary?: UsageWindow | null; secondary?: UsageWindow | null; credits?: Credits } | null)[];
@@ -14,11 +16,11 @@ type CatalogModel = {
   defaultReasoningEffort?: string | null;
 };
 
-/** Subscription routes only: automatic workflow recovery never starts a metered API connection. */
+/** Workflow routes use the model prefix (agy), while provider status uses the account ID (gemini). */
 export function workflowRoute(model: string = "", provider: string = "") {
   return {
     model,
-    provider: model.startsWith("claude/") ? "claude" : model.startsWith("agy/") ? "agy" : provider || "openai",
+    provider: bridgedProviderOf(model)?.prefix.slice(0, -1) || provider || "openai",
   };
 }
 const providerName = (provider: string) =>

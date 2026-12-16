@@ -54,7 +54,7 @@ test('the pinned chat restores the latest exchange while board replies are off',
 });
 
 test('small chat dictates into the draft and remembers whether to speak new replies', { timeout: 60000 }, async (t: import('node:test').TestContext) => {
-  let pinned = false, turn = 0;
+  let pinned = false, turn = 0, busy = false;
   let entries: { turnId: string; item: object }[] = [];
   const voiced: string[] = [];
   const f = await fixture({ routes: {
@@ -63,8 +63,8 @@ test('small chat dictates into the draft and remembers whether to speak new repl
       return { pinned, face: FACE_DATA_URL, threadId: 'chat-a', favorite: null, music: null, reason: '' };
     },
     '/api/love-spot/talk': (body: { text: string } | null) => {
-      if (body) { turn++; entries = [...entries, { turnId: String(turn), item: { id: `q${turn}`, type: 'userMessage', content: [{ type: 'text', text: body.text }] } }, { turnId: String(turn), item: { id: `a${turn}`, type: 'agentMessage', text: '**Hello** there.' } }]; }
-      return { entries, busy: false };
+      if (body) { turn++; busy = turn === 1; entries = [...entries, { turnId: String(turn), item: { id: `q${turn}`, type: 'userMessage', content: [{ type: 'text', text: body.text }] } }, { turnId: String(turn), item: { id: `a${turn}`, type: 'agentMessage', text: turn === 1 ? '**Hello** there.' : 'Voice is off.' } }]; }
+      return { entries, busy };
     },
   } });
   t.after(() => f.close());
@@ -101,11 +101,16 @@ test('small chat dictates into the draft and remembers whether to speak new repl
   await mini.getByRole('button', { name: 'Send to Matilda' }).click();
   await f.page.waitForFunction(() => document.body.dataset.matildaPlaying === 'yes');
   assert.deepEqual(voiced, ['Hello there.']);
+  await mini.getByText('Matilda is replying…').waitFor();
   await field.fill('Another message');
   assert.equal(await f.page.locator('body').getAttribute('data-matilda-paused'), 'yes');
+  busy = false;
+  entries = [...entries.slice(0, -1), { turnId: '1', item: { id: 'a1', type: 'agentMessage', text: 'Hello there. The rest stays silent.' } }];
+  f.emitLoveTalk({ entries, busy });
+  await mini.getByText('Hello there. The rest stays silent.', { exact: true }).waitFor();
   await mini.getByRole('button', { name: "Speak Matilda's replies" }).click();
   await mini.getByRole('button', { name: 'Send to Matilda' }).click();
-  await mini.getByText('Hello there.', { exact: true }).last().waitFor();
+  await mini.getByText('Voice is off.', { exact: true }).waitFor();
   assert.deepEqual(voiced, ['Hello there.']);
   await f.page.keyboard.press('Escape');
   await f.page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();

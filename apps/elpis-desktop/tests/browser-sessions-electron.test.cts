@@ -8,6 +8,7 @@ const assert: typeof import('node:assert/strict') = require('node:assert/strict'
 const fs: typeof import('node:fs/promises') = require('node:fs/promises');
 const os: typeof import('node:os') = require('node:os');
 const path: typeof import('node:path') = require('node:path');
+const { pathToFileURL }: typeof import('node:url') = require('node:url');
 const http: typeof import('node:http') = require('node:http');
 const { spawn, execFileSync }: typeof import('node:child_process') = require('node:child_process');
 const { _electron }: { _electron: Electron } = require(process.env.ELPIS_PLAYWRIGHT_PACKAGE || 'playwright');
@@ -200,8 +201,22 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
       const { tabId } = await call('a', 'browser_open', { url: `${base}/idle-${i}` });
       await call('a', 'browser_wait', { tabId, selector: 'button' });
     }
+    // Keep a local document in B's existing tab, with both a relative link and a web page in its history.
+    const index = path.join(root, 'Study sheet.html'), detail = path.join(root, 'Lesson one.html');
+    await fs.writeFile(index, '<title>Study sheet</title><a href="Lesson%20one.html">Open lesson</a>');
+    await fs.writeFile(detail, '<title>Local lesson</title><h1>First edition</h1>');
+    await select('chat-b');
+    await address().fill(index); await address().press('Enter');
+    await nativeB.getByRole('link', { name: 'Open lesson' }).click();
+    await nativeB.getByRole('heading', { name: 'First edition' }).waitFor();
+    await page.getByRole('tab', { name: 'Local lesson', exact: true }).waitFor();
+    assert.equal(await address().inputValue(), pathToFileURL(detail).href);
+    await select('chat-a');
     await electron.evaluate(() => (global as BrowserGlobal).sessionWindows.flushBrowsers());
-    await electron.close(); electron = null; requests.length = 0; ({ electron, page } = await launch());
+    await electron.close(); electron = null; requests.length = 0;
+    // A changed title distinguishes a real file load from a restored tab label.
+    await fs.writeFile(detail, '<title>Revised lesson</title><h1>Second edition</h1>');
+    ({ electron, page } = await launch());
     await select('chat-a'); assert.equal(await address().inputValue(), `${base}/a`);
     assert.equal((await state()).tabs[0]?.canGoForward, true, 'forward history survives app restart');
     const restored = await electron.evaluate(async ({ webContents }, url) => {
@@ -229,7 +244,23 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
     await page.getByRole('form', { name: 'Browser navigation' }).getByRole('button', { name: 'Forward', exact: true }).click();
     await page.getByRole('tab', { name: 'Page /a-next', exact: true }).waitFor();
     await page.getByRole('form', { name: 'Browser navigation' }).getByRole('button', { name: 'Back', exact: true }).click(); await page.getByRole('tab', { name: 'Page /a', exact: true }).waitFor();
-    await select('chat-b'); assert.equal(await address().inputValue(), `${base}/b`);
+    await select('chat-b');
+    await page.getByRole('tab', { name: 'Revised lesson', exact: true }).waitFor();
+    const local = electron.context().pages().find(p => p.url() === pathToFileURL(detail).href);
+    assert.ok(local, 'the restored local tab has a native page');
+    await local.getByRole('heading', { name: 'Second edition' }).waitFor();
+    const navigate = async (direction: 'Back' | 'Forward', url: string) => {
+      await page.getByRole('form', { name: 'Browser navigation' }).getByRole('button', { name: direction, exact: true }).click();
+      await local.waitForURL(url);
+      await page.waitForFunction(expected => document.querySelector<HTMLInputElement>('.browser-address input')?.value === expected, url);
+    };
+    await navigate('Back', pathToFileURL(index).href);
+    await local.getByRole('link', { name: 'Open lesson' }).waitFor();
+    await navigate('Forward', pathToFileURL(detail).href);
+    await local.getByRole('heading', { name: 'Second edition' }).waitFor();
+    await navigate('Back', pathToFileURL(index).href);
+    await navigate('Back', `${base}/b`);
+    await local.getByRole('heading', { name: 'Session page /b', exact: true }).waitFor();
     await page.getByRole('textbox', { name: 'Message Elpis', exact: true }).focus(); await page.keyboard.press('Control+w');
     await select('chat-b'); assert.equal((await state()).tabs.length, 0, 'closing a chat closes its pages');
     await select('chat-a');
@@ -246,5 +277,6 @@ test('session browsers switch, start empty, restore history, isolate concurrent 
     }, base);
   } catch (error) { console.error(nativeErrors); throw error; } finally {
     if (electron) await electron.close(); xvfb.kill(); await f.close(); await new Promise<void>(resolve => site.close(() => resolve()));
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 3 });
   }
 });

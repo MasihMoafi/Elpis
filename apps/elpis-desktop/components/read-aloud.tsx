@@ -2,7 +2,7 @@
 
 import { KEEP_OPEN_MS, VOICED_AHEAD, replayBuffer, spokenPieces, selectedPieces, useReadAloudSource } from "./read-aloud-text.ts";
 import type { Playback, LiveSpeech, Speech } from "./read-aloud-text.ts";
-export { speakableLength, spokenPieces, selectedPieces } from "./read-aloud-text.ts";
+export { spokenPieces, selectedPieces } from "./read-aloud-text.ts";
 export type { LiveSpeech } from "./read-aloud-text.ts";
 import { playRemoteAudio } from "@/lib/remote-audio";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -178,6 +178,7 @@ export function ReadAloud({
     return {
       done,
       feed: value => {
+        if (ended || controller.signal.aborted) return;
         pieces.push(...(literal ? selectedPieces(value) : spokenPieces(value)));
         prepare();
         wake();

@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const { assertUiFit } = require('./ui-fit.cts');
-const { chooseTheme, openSettings, leaveSettings } = require('./controls.cts');
+const { chooseTheme, openSettings, leaveSettings, openBoardTools } = require('./controls.cts');
 import type { Run } from "./workflow-identity.fixtures.cts";
 const { runs, base, graph, open, sidebar, workflows, row, markColor, eventually, shot }: import("./workflow-identity.fixtures.cts").Fixtures = require("./workflow-identity.fixtures.cts");
 
@@ -50,6 +50,7 @@ for (const colorScheme of ['light']) test(`workflow history keeps running work v
   const show = async () => {
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
     await page.getByRole('radio', { name: 'Board', exact: true }).click();
+    await openBoardTools(page.getByRole('region', { name: 'Workflows', exact: true }));
     await page.getByRole('button', { name: 'History', exact: true }).click();
     return page.getByRole('region', { name: 'Workflow history', exact: true });
   };

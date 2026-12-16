@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { workflowModelRoutes, MOTHER_ROUTE, MOTHER_FALLBACK } from "./workflow-models.mts";
+import { workflowModelRoutes, workflowRoute, MOTHER_ROUTE, MOTHER_FALLBACK } from "./workflow-models.mts";
 import { providersSnapshot } from "./provider-projections.mts";
 import { required, task, fixture } from "./workflow-coding.fixtures.mts";
 
@@ -34,6 +34,22 @@ const lunaFixture = (t: Parameters<typeof fixture>[0], routes: ReturnType<typeof
   });
 const texts = (owner: { progress?: { kind: string; text?: string }[] }) =>
   (owner.progress ?? []).filter(entry => entry.kind === "text").map(entry => entry.text);
+
+test("metered models stay out of automatic routes even when listed as the ChatGPT default", () => {
+  const paid = { model: "openai-credits/gpt-6-luna", isDefault: true };
+  for (const usedPercent of [0, 100]) {
+    const routes = workflowModelRoutes([paid, ...MODELS], providers(null, usedPercent), { modelProvider: "openai" });
+    assert.deepEqual(routes.map(route => route.model), [LUNA.model]);
+    assert.equal(required(routes[0]).exhausted, usedPercent === 100);
+  }
+});
+
+test("explicit workflow choices keep their billing route even when the engine reports its configured provider", () => {
+  assert.equal(workflowRoute("openai-credits/gpt-6-luna", "openai").provider, "openai-credits");
+  assert.equal(workflowRoute("agy/gemini-flash", "openai").provider, "agy");
+  assert.equal(workflowRoute("claude/opus", "openai").provider, "claude");
+  assert.equal(workflowRoute("custom-model", "custom").provider, "custom");
+});
 
 for (const credits of [
   { hasCredits: true, unlimited: false },

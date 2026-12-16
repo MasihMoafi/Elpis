@@ -102,6 +102,43 @@ test('streamed and saved formulas render beside emoji, currency and literal code
   });
 });
 
+test('streamed display delimiters preserve inline math and surrounding prose through completion', async () => {
+  await using({ chat: [['t1', 'Find the area', 'Ready']] }, async ({ page, emit }) => {
+    const send = (method: string, value: object) =>
+      emit('message', { method, params: { threadId: 'chat-a', turnId: 'live', ...value } });
+    const live = page.locator('.message.agent .markdown').nth(1);
+    const item = { type: 'agentMessage', id: 'area', text: 'For radius \\(r\\), the area is\n\n\\', status: 'inProgress' };
+    send('turn/started', { turn: { id: 'live' } });
+    send('item/started', { item });
+    await live.locator('.katex-html').waitFor();
+    const check = async (formulas: string[]) => {
+      assert.match(await live.innerText(), /the area is/);
+      assert.deepEqual(await live.locator('math annotation').allTextContents(), formulas);
+      assert.equal(await live.locator('.katex-error').count(), 0);
+    };
+    await check(['r']);
+    const partial = '[A = \\pi r^2\\';
+    send('item/agentMessage/delta', { itemId: item.id, delta: partial });
+    await live.getByText('A =').waitFor();
+    await check(['r']);
+    const close = ']\n\nDoubling the radius';
+    send('item/agentMessage/delta', { itemId: item.id, delta: close });
+    const display = live.locator('.katex-display .katex-html');
+    await display.waitFor();
+    await check(['r', 'A = \\pi r^2']);
+    const rest = ' multiplies the area by \\(4\\).';
+    send('item/agentMessage/delta', { itemId: item.id, delta: rest });
+    await live.locator('.katex-html').nth(2).waitFor();
+    await check(['r', 'A = \\pi r^2', '4']);
+    const text = item.text + partial + close + rest + ' That is the scaling law.';
+    send('item/completed', { item: { ...item, text, status: 'completed' } });
+    await live.getByText(/That is the scaling law/).waitFor();
+    await check(['r', 'A = \\pi r^2', '4']);
+    assert.match(await live.innerText(), /Doubling the radius multiplies the area by/);
+    assert.equal(await display.isVisible(), true);
+  });
+});
+
 test('wide display KaTeX stays contained and never scrolls .chat-scroll sideways', async () => {
   const rtlQuote = '> آرش، کاورلتر JISA و جدول مقایسه رو اصلاح کردم و فایل‌ها رو برات می‌فرستم.';
   const longMath =

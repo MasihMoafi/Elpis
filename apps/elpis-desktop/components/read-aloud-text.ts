@@ -50,21 +50,33 @@ export const MIN_CLAUSE = 32;
 const MAX_PIECE = 280;
 const FIRST_PIECE = 112;
 
-/** How much of a reply still being written can be spoken now: through its last finished sentence, or its last clause once
- * there is enough to sound natural. Unclosed code, comments and links wait. */
-export function speakableLength(pending: string, writing: boolean) {
-  if (!writing) return pending.length;
-  const sentence = [...pending.matchAll(/[.!?؟。！](?:["')\]”’]*)\s+/gu)].at(-1);
-  const clause = pending.length >= MIN_CLAUSE ? [...pending.matchAll(/[,;:،؛]\s+/gu)].at(-1) : undefined;
-  const last = sentence ?? clause;
-  let length = last?.index === undefined ? 0 : last.index + last[0].length;
+/** A snapshot can end at punctuation, before the next space arrives. For long prose without
+ * punctuation, release complete groups of words at the same size as the player's first piece. */
+export function speakablePrefix(pending: string, writing: boolean) {
+  if (!writing) return speakable(pending);
+  let safe = pending.length;
   const fence = [...pending.matchAll(/```/g)];
-  if (fence.length % 2) length = Math.min(length, fence.at(-1)!.index);
+  if (fence.length % 2) safe = fence.at(-1)!.index;
   const comment = pending.lastIndexOf("<!--");
-  if (comment > pending.lastIndexOf("-->")) length = Math.min(length, comment);
+  if (comment > pending.lastIndexOf("-->")) safe = Math.min(safe, comment);
   const link = pending.lastIndexOf("[");
-  if (link > pending.lastIndexOf("]")) length = Math.min(length, link);
-  return length;
+  if (link > pending.lastIndexOf("]") || (link >= 0 && /\]\([^)]*$/.test(pending.slice(link))))
+    safe = Math.min(safe, link);
+
+  // Strip complete paintings and links before cutting a piece so a boundary inside
+  // hidden markup cannot expose its contents to the player.
+  const plain = speakable(pending.slice(0, safe));
+  let ready = 0;
+  for (const match of plain.matchAll(/\S+\s*/gu)) {
+    const end = match.index + match[0].length;
+    const word = match[0].trimEnd();
+    const complete = word.length < match[0].length;
+    const size = end - ready;
+    if (/[.!?؟。！]["')\]”’]*$/u.test(word) ||
+        (complete && (size >= FIRST_PIECE || (size >= MIN_CLAUSE && /[,;:،؛]$/u.test(word)))))
+      ready = end;
+  }
+  return plain.slice(0, ready);
 }
 
 /** Text as it should sound: no Markdown marks, list bullets, code or addresses (Matilda's portrait markers included), on

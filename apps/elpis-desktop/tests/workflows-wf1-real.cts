@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require(process.env.ELPIS_PLAYWRIGHT_PACKAGE || 'playwright');
-const { chooseTheme } = require('./controls.cts');
+const { chooseTheme, openBoardTools } = require('./controls.cts');
 
 async function openCanvas({ graph, width = 1440, height = 900 }: { graph: object; width?: number; height?: number }) {
   const home = await fs.realpath(process.env.ELPIS_WF1_HOME || '/not-a-throwaway-home');
@@ -31,6 +31,7 @@ async function openCanvas({ graph, width = 1440, height = 900 }: { graph: object
     }, { cwd, graph });
     await page.reload(); await page.getByRole('button', { name: 'Workflows', exact: true }).click();
     const canvas = page.getByRole('region', { name: 'Workflows', exact: true }); await canvas.waitFor();
+    await openBoardTools(canvas);
     const errors: string[] = []; page.on('pageerror', (error: Error) => errors.push(error.message));
     return { page, canvas, cwd, errors,
       fit: async () => { await canvas.getByRole('button', { name: /fit view/i }).click(); await page.waitForTimeout(400); },

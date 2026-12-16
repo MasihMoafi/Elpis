@@ -485,6 +485,7 @@
     "tests/settings-row-layout.test.cts",
     "tests/settings-no-silent-wait.test.cts",
     "tests/observability.test.cts",
+    "tests/background-processes-live.test.cts",
     "tests/background-refusal.test.cts",
     "tests/theme-characters.test.cts",
     "tests/love-spot-signin.test.cts",
