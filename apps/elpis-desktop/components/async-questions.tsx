@@ -107,7 +107,7 @@ export function AsyncQuestions({
           images={{
             files: draft.images,
             reading: draft.reading > 0,
-            add,
+            add: (id, files) => void add(id, files),
             remove: (id, fileId) => save(current => ({
               ...current,
               images: { ...current.images, [id]: (current.images[id] ?? []).filter(file => file.id !== fileId) },
@@ -116,7 +116,7 @@ export function AsyncQuestions({
           }}
           onChange={(id, value) => save(current => ({ ...current, answers: { ...current.answers, [id]: value }, error: "" }))}
           onCollapse={() => save(current => ({ ...current, collapsed: key }))}
-          onSubmit={submit}
+          onSubmit={() => void submit()}
         />
       )}
     </div>
