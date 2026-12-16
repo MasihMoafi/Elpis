@@ -35,7 +35,6 @@ export function WorkspaceRecovery({ session, composer, attachmentsState, drafts,
             {recoveredEdit && <CopyButton label="Copy unsent message" text={() => recoveredEdit} />}
             <Button
               variant="outline"
-              size="sm"
               disabled={!!text.trim() || attachments.length > 0}
               title={
                 text.trim() || attachments.length

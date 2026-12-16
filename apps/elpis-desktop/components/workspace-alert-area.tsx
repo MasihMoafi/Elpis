@@ -56,7 +56,6 @@ export function WorkspaceAlertArea({
             <span className="min-w-0 flex-1">Your files stay as they are.</span>
             <Button
               variant="outline"
-              size="sm"
               disabled={rewindBusy || !!activeTurn}
               onClick={() =>
                 void switchRewind({ action: rewindActions[selected.id]! }).catch(cause => setError(String(cause)))

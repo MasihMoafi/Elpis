@@ -408,7 +408,7 @@ function QuestionCard({
         },
       }}
       actions={
-        <Button size="sm" disabled={card.busy || !complete} onClick={onSubmit}>
+        <Button disabled={card.busy || !complete} onClick={onSubmit}>
           Submit
         </Button>
       }

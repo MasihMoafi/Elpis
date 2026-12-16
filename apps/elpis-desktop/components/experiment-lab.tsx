@@ -157,7 +157,7 @@ function Lab({ graph }: { graph: CanvasGraph }) {
       <div className={styles.intro}>
         <div className={styles.heading}>
           <h1>Lab</h1>
-          <Button type="button" size="sm" variant="outline" disabled={!loaded || running || busy} onClick={fresh}>
+          <Button type="button" variant="outline" disabled={!loaded || running || busy} onClick={fresh}>
             New experiment
           </Button>
         </div>
@@ -269,11 +269,11 @@ function Lab({ graph }: { graph: CanvasGraph }) {
           </p>
         </fieldset>
         <div className={styles.actions}>
-          <Button type="submit" size="sm" disabled={!valid || running || busy || !loaded}>
+          <Button type="submit" disabled={!valid || running || busy || !loaded}>
             {busy && !running ? "Starting…" : "Run comparison"}
           </Button>
           {running && (
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void action(true)}>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => void action(true)}>
               Stop experiment
             </Button>
           )}
@@ -300,7 +300,7 @@ function Lab({ graph }: { graph: CanvasGraph }) {
             <span role="status">
               {status} · {labProgress(record).progress}
             </span>
-            <Button size="sm" variant="ghost" onClick={download}>
+            <Button variant="ghost" onClick={download}>
               Export JSON
             </Button>
           </div>

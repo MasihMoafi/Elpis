@@ -234,10 +234,10 @@ export function DecisionCard({
             }}
           />
           <div className="decision-actions">
-            <Button variant="ghost" size="sm" disabled={busy} onClick={back}>
+            <Button variant="ghost" disabled={busy} onClick={back}>
               Back
             </Button>
-            <Button size="sm" disabled={busy} onClick={send}>
+            <Button disabled={busy} onClick={send}>
               {ask.submit}
             </Button>
           </div>
