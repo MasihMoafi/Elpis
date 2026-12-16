@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { ledgerFlow } from "../lib/ledger-flow.ts";
+import { projectLedgerView } from "./project-ledger.mts";
 import { ROOT, task, fixture, fatherPart, pause } from "./workflow-acp.fixtures.mts";
 
 const prerequisite = {
@@ -63,6 +65,7 @@ test("Ledger starts require a ready, unchanged assignment and a checked writer",
   assert.equal(completed.status, "succeeded", completed.error ?? undefined);
   assert.equal(completed.tasks[0]?.ledgerTaskId, "A-1");
   assert.ok(completed.tasks[0]?.ledgerRevision);
+  assert.deepEqual((await f.client.projectLedger(f.dir)).tasks, [prerequisite, entry]);
 });
 
 test("Ledger recovery rejects changed prerequisite evidence before retrying a failed check", async t => {
@@ -224,9 +227,18 @@ test("the project stays untouched when a Ledger assignment changes before explic
     check: { FAKE_ACP_EXPECT: JSON.stringify(change) },
   } } });
   await f.client.initialize();
-  writeLedger(f.dir, prerequisite, entry);
+  const child = { ...entry, id: "next", needs: [entry.id] };
+  writeLedger(f.dir, prerequisite, entry, child);
+  const file = path.join(f.dir, ".elpis-ledger.json");
+  const original = fs.readFileSync(file, "utf8");
   const completed = await f.finished((await f.run([ledgerWriter, ledgerCheck])).graphId);
   assert.equal(completed.review?.status, "ready", completed.error ?? undefined);
+  const view = await f.client.projectLedger(f.dir);
+  assert.deepEqual(view.tasks, [prerequisite, { ...entry, status: "Tested" }, child]);
+  assert.equal(ledgerFlow(view).tasks.find(row => row.id === child.id)?.group, "blocked");
+  assert.equal(fs.readFileSync(file, "utf8"), original);
+  writeLedger(f.dir, { ...prerequisite, receipt: "build-2" }, entry, child);
+  assert.deepEqual((await f.client.projectLedger(f.dir)).tasks[1], entry);
   const result = path.join(f.dir, change.file);
   assert.equal(fs.existsSync(result), false);
   writeLedger(f.dir, prerequisite, { ...entry, note: "Leave this file alone" });
@@ -272,4 +284,44 @@ test("an out-of-scope Ledger file stays available without an automatic retry", a
   assert.equal(f.log("writer").filter(row => row.method === "session/prompt").length, 1);
   assert.equal(f.log("Mother agent").length, 0);
   assert.equal(f.log("check").length, 0);
+});
+
+test("Ledger shows only the latest supported stage with current evidence", async t => {
+  const change = { file: "src/patch", text: "change" };
+  const f = ledgerFixture(t, { env: { workflowFake: {
+    writer: { FAKE_ACP_WRITE: JSON.stringify(change) },
+    check: { FAKE_ACP_EXPECT: JSON.stringify(change) },
+  } } });
+  await f.client.initialize();
+  writeLedger(f.dir, prerequisite, entry);
+  const done = await f.finished((await f.run([ledgerWriter, ledgerCheck])).graphId);
+  const newer = structuredClone(done);
+  newer.startedAt++;
+  const check = newer.tasks.find(step => step.kind === "verify")!;
+  const stage = async () => (await projectLedgerView(f.dir, [done, newer])).tasks[1].status;
+  check.status = "running";
+  check.result = null;
+  assert.equal(await stage(), "Verify");
+  check.status = "failed";
+  assert.equal(await stage(), "Open");
+  check.status = "succeeded";
+  check.result = { summary: "unsubstantiated" };
+  assert.equal(await stage(), "Open");
+  check.result = { summary: JSON.stringify({ passed: true, summary: "checked" }) };
+  check.instruction += " changed";
+  assert.equal(await stage(), "Open");
+  writeLedger(f.dir, prerequisite, { ...entry, status: "Decision" });
+  assert.equal(await stage(), "Decision");
+});
+
+test("writing only the agent report leaves the Ledger assignment open", async t => {
+  const f = ledgerFixture(t, { env: { workflowFake: {
+    writer: { FAKE_ACP_WRITE: JSON.stringify({ file: "agents/writer/report.md", text: "report" }) },
+  } } });
+  await f.client.initialize();
+  writeLedger(f.dir, prerequisite, entry);
+  const done = await f.finished((await f.run([ledgerWriter, ledgerCheck])).graphId);
+  assert.equal(done.status, "succeeded", done.error ?? undefined);
+  assert.ok(done.tasks[0]?.result?.candidateCommit);
+  assert.deepEqual((await f.client.projectLedger(f.dir)).tasks, [prerequisite, entry]);
 });

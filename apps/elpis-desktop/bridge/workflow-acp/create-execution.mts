@@ -13,7 +13,7 @@ import { BridgeError } from "../validate.mts";
 import { WorkflowScopeError, workflowWorktrees } from "../workflow-worktrees.mts";
 import type { StoredTask, WorkflowRecord, Root, WorkflowOptions } from "./types.mts";
 import { ended, settled } from "./status.mts";
-import { projectFolder } from "./validation.mts";
+import { projectFolder, requirePassingCheck } from "./validation.mts";
 
 export function createExecution({
   handed,
@@ -230,19 +230,7 @@ export function createExecution({
               );
               cancelCheckpoints(record, task, "The child turn ended before guidance could be delivered.");
               controls.delete(`${record.id}:${task.id}`);
-              if (task.kind === "verify") {
-                let verdict;
-                try {
-                  verdict = JSON.parse(result.answer.replace(/^```(?:json)?\s*|\s*```$/g, ""));
-                } catch {
-                  /* invalid check cannot pass */
-                }
-                if (verdict?.passed !== true || typeof verdict.summary !== "string" || !verdict.summary.trim())
-                  throw new BridgeError(
-                    `Check failed: ${verdict?.summary || "the agent did not return a passing check with evidence"}`,
-                    409,
-                  );
-              }
+              if (task.kind === "verify") requirePassingCheck(result.answer);
               const changes = isolation ? await isolation.complete(task, round) : {};
               return { result, changes };
             };

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { projectLedgerView } from "./project-ledger.mts";
 import { runConnect } from "./client-connect.mts";
 import type { DesktopClientOptions } from "./client-options.mts";
 export type { DesktopClientOptions } from "./client-options.mts";
@@ -369,6 +370,11 @@ export class DesktopClient extends EventEmitter {
   async saveContextSwitches(input?: unknown) {
     return clientContext.impl_saveContextSwitches.call(this, this.#state, input);
   }
+  async projectLedger(root: string) {
+    const { data } = await this.#state.workflowHistory.list(await this.#state.workflowRuns.list());
+    return projectLedgerView(root, data);
+  }
+
   async workflowHistory() {
     return clientWorkflows.impl_workflowHistory.call(this, this.#state);
   }

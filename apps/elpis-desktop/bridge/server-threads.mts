@@ -241,7 +241,7 @@ export async function handleThreadRoutes(
     if (!listed(codebaseProjectsSeen.get(client) ?? []) && !listed(await knownCodebaseProjects(client)))
       throw new BridgeError("None of your chats works in this project.", 404);
     json(response, 200, url.pathname === "/api/codebase/ledger"
-      ? await readProjectLedger(root)
+      ? await client.projectLedger(root)
       : await readCodebase(root, options.elpisHome ?? elpisHome(), "This folder"));
     return true;
   }

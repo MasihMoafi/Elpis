@@ -149,9 +149,9 @@ function Delivery({ flow: source, root, runs, prepare, receipts }: Props & { flo
 
 export function LedgerFlow({ root, runs, prepare, receipts }: Props) {
   // Refresh prerequisites when a run changes, without refetching on every catalog poll.
-  const receiptsKey = JSON.stringify(runs.filter(run => run.projectCwd === root).flatMap(run =>
-    (run.tasks ?? []).filter(task => task.ledgerTaskId).map(task =>
-      [run.id, run.status, task.ledgerTaskId, task.status, task.ledgerOutcomeUnknown])));
+  const receiptsKey = JSON.stringify(runs.filter(run =>
+    run.projectCwd === root && run.tasks?.some(task => task.ledgerTaskId)).map(run =>
+    [run.id, run.status, run.tasks?.map(task => [task.id, task.status, task.ledgerOutcomeUnknown])]));
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<Flow | string | null>(null);
   useEffect(() => {

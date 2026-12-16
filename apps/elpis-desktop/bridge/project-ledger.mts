@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { ledgerAssignment, ledgerFlow, scopedLeaf } from "../lib/ledger-flow.ts";
+import { requirePassingCheck } from "./workflow-acp/validation.mts";
 import { BridgeError } from "./validate.mts";
 import type { StoredTask, WorkflowRecord, WorkflowParams } from "./workflow-acp/types.mts";
 
@@ -56,10 +57,13 @@ export async function checkLedgerRevisions(
   if (run.replan || run.tasks.some(task => !task.ledgerTaskId && task.kind !== "verify"))
     throw new BridgeError("Only assigned writers and their checks may run on a Ledger team.", 409);
   run.replan = false;
-  const reports = new Set<string>();
   if (!cwd || !isAbsolute(cwd)) throw new BridgeError("Choose the Ledger project folder.", 409);
   const project = await realpath(cwd);
   const data = await readProjectLedger(project);
+  validateWriters(run, mode, ledgerSnapshot(project, data), writers);
+}
+
+function ledgerSnapshot(project: string, data: Awaited<ReturnType<typeof readProjectLedger>>) {
   let flow;
   try {
     flow = ledgerFlow(data);
@@ -71,6 +75,15 @@ export async function checkLedgerRevisions(
   const records = new Map<string, string>();
   for (const row of data.tasks) records.set(row.id, revision(row));
 
+  return { project, index, parents, records };
+}
+
+function validateWriters(
+  run: WorkflowParams, mode: "start" | "resume",
+  { project, index, parents, records }: ReturnType<typeof ledgerSnapshot>,
+  writers: WorkflowParams["tasks"],
+) {
+  const reports = new Set<string>();
   for (const writer of writers) {
     const id = writer.ledgerTaskId!;
     const changed = () => new BridgeError(`Ledger task ${id} changed or is no longer ready. Refresh Roadmap and prepare the team again.`, 409);
@@ -122,4 +135,41 @@ export function checkLedgerStep(record: WorkflowRecord, step: StoredTask) {
   if (!writer?.ledgerRevision) return;
   const tasks = record.tasks.filter(item => item === writer || (item.kind === "verify" && item.dependsOn.includes(writer.id)));
   return checkLedgerRevisions(record.projectCwd, { ...record, tasks }, "resume");
+}
+
+// Derive progress without rewriting the approved input or granting a merge or release.
+export async function projectLedgerView(root: string, runs: readonly WorkflowRecord[]) {
+  const data = await readProjectLedger(root);
+  if (!data.tasks.length || !runs.length) return data;
+  const project = await realpath(root);
+  const recent = runs.filter(run => run.projectCwd === project && run.tasks.some(task => task.ledgerTaskId));
+  if (!recent.length) return data;
+  const snapshot = ledgerSnapshot(project, data);
+  const seen = new Set<string>();
+  const stages = new Map<string, string>();
+  for (const run of recent.sort((a, b) => b.startedAt - a.startedAt)) {
+    for (const writer of run.tasks) {
+      const id = writer.ledgerTaskId;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      if (run.persistenceError || run.isolation !== "worktree" || run.autoMerge || run.next || run.replan ||
+          writer.ledgerOutcomeUnknown || writer.status !== "succeeded" || writer.result?.projectChanged !== true ||
+          !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(writer.result.candidateCommit ?? "")) continue;
+      const checks = run.tasks.filter(step => step.kind === "verify" && step.dependsOn.includes(writer.id));
+      const check = checks[0];
+      if (!check || check.ledgerOutcomeUnknown || check.status === "failed") continue;
+      try {
+        validateWriters({ ...run, tasks: [writer, ...checks] }, "resume", snapshot, [writer]);
+        if (check.status === "succeeded") {
+          requirePassingCheck(check.result?.summary ?? "");
+          stages.set(id, "Tested");
+        } else if (check.status === "pending" || check.status === "running") stages.set(id, "Verify");
+      } catch (error) {
+        if (error instanceof BridgeError) continue;
+        throw error;
+      }
+    }
+  }
+  for (const row of data.tasks) if (stages.has(row.id)) row.status = stages.get(row.id);
+  return data;
 }

@@ -69,6 +69,7 @@ export type TaskResult = {
   summary: string;
   file?: string;
   candidateCommit?: string;
+  projectChanged?: boolean;
   reviewedCommit?: string;
   diff?: string;
   commits?: { sha: string; subject: string }[];

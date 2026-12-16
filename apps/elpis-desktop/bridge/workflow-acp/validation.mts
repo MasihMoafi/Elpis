@@ -60,3 +60,17 @@ export function validateWorkflow(tasks: WorkflowTask[], roundLimit?: number) {
     next.forEach(t => done.add(t.id));
   }
 }
+
+export function requirePassingCheck(answer: string) {
+  let verdict;
+  try {
+    verdict = JSON.parse(answer.replace(/^```(?:json)?\s*|\s*```$/g, ""));
+  } catch {
+    /* invalid check cannot pass */
+  }
+  if (verdict?.passed !== true || typeof verdict.summary !== "string" || !verdict.summary.trim())
+    throw new BridgeError(
+      `Check failed: ${verdict?.summary || "the agent did not return a passing check with evidence"}`,
+      409,
+    );
+}

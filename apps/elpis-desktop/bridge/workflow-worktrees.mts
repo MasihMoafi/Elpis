@@ -9,6 +9,7 @@ export class WorkflowScopeError extends BridgeError {}
 type Review = { path: string; source: string; base: string; branch: string; commit: string };
 type Task = {
   ledgerRevision?: string;
+  ledgerTaskId?: string;
   id: string;
   title: string;
   dependsOn: string[];
@@ -318,6 +319,8 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
       const diff = await git(made.root, ["diff", "--no-ext-diff", "--no-textconv", made.start!, sha, "--"]);
       return {
         candidateCommit: sha,
+        // The last Ledger scope belongs to the report. A report alone is not a project change.
+        ...(task.ledgerTaskId ? { projectChanged: changed.some(name => !inScope(name, scopes.slice(-1))) } : {}),
         commits: [
           { sha, subject: `Workflows: ${task.title} (round ${round})` },
           ...original
