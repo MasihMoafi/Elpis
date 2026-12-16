@@ -111,7 +111,7 @@ export function WorkspaceHeader({
       <Button
         className="mobile-menu sidebar-open"
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         aria-label="Open sidebar"
         title={shortcutTitle("Open sidebar", "sidebar", preferences)}
         onClick={() => showSidebar(true)}
@@ -129,7 +129,7 @@ export function WorkspaceHeader({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
+                size="icon"
                 className="task-tab-new"
                 aria-label="New chat tab"
                 title="New chat tab (Ctrl+T)"
@@ -210,7 +210,7 @@ export function WorkspaceHeader({
         <Button
           className="header-action"
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-pressed={side.open}
           aria-label={side.open ? "Hide side panel" : "Show side panel"}
           title={side.open ? "Hide side panel" : "Side panel: terminals and browser tabs"}
@@ -223,7 +223,7 @@ export function WorkspaceHeader({
         <Button
           className={`header-action${team.length ? "" : " team-pending-toggle"}`}
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-label={agentsPanel ? "Hide agents panel" : "Show agents panel"}
           aria-pressed={agentsPanel}
           title={
@@ -247,7 +247,7 @@ export function WorkspaceHeader({
         <Button
           className="header-action"
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-label="Close split view"
           title="Close split view"
           onClick={split.close}
