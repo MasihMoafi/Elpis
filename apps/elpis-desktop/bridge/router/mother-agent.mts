@@ -35,7 +35,7 @@ interface Options {
  * What the Elpis chat does with each change the window can ask of a chat (the last part of `/api/threads/<id>/…`).
  * Its messages are the router's, not turns the engine holds, so only what is named here as done goes through; the
  * rest is refused in words, and so is anything this list has never heard of. Nothing passes silently to a chat the
- * engine holds empty (11 Nov, Masih: Edit there failed with "The complete input for this turn is unavailable").
+ * engine holds empty, where Edit would fail because the original turn input is unavailable.
  */
 const ELPIS_CHAT_DOES = new Set([
   "turns",
@@ -96,10 +96,8 @@ export class MotherAgent {
     this.pulse.unref();
   }
   /**
-   * Shows the Working mark in the Elpis chat while the router or one of its workers is at work for him, as any chat
-   * shows it while its turn runs. The Elpis chat has no turn of its own: the router works in its hidden session and
-   * writes its replies in. So the window is told of a turn that starts when work starts and ends when it ends
-   * (11 Nov, Masih: "shows 0 progress bar, that animation lacks").
+   * The router writes replies from a hidden session, so the Elpis chat has no turn of its own.
+   * Signal a turn while the router or its workers are active so the window shows the Working indicator.
    */
   private beat(): void {
     const busy = this.chatWorking();
@@ -192,8 +190,7 @@ export class MotherAgent {
   }
   decorate<T extends { id: string }>(thread: T): T & { motherAgent?: boolean; previousElpisChatId?: string } {
     const config = this.file.read();
-    // A worker the router started is its own chat, never a subagent of Elpis: in DSH each Executor Session is an ordinary
-    // Session (specs/router-chats.md R2; Masih, 10 Nov: "not a subagent!").
+    // Router workers have independent chats, following the DSH Executor Session model (specs/router-chats.md R2).
     if (config.threadId !== thread.id)
       return (thread as { parentThreadId?: string | null }).parentThreadId === config.threadId
         ? { ...thread, parentThreadId: null }

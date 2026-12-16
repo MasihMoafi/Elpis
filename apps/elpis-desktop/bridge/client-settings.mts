@@ -364,9 +364,8 @@ export async function impl_claudeAccounts(this: DesktopClient, clientState: Clie
   }
   if (!result || !Array.isArray(result.accounts) || typeof result.activeId !== "string")
     throw new BridgeError("Claude accounts could not be read.", 502);
-  // A Claude sign-in, code or switch changes which models answer, so the shared model list cannot outlive it (Masih,
-  // 21 October: "the anthropic's double-login which was fixed is now broken"). A login that finishes in the
-  // background is seen on the next read.
+  // Claude sign-in, authorization codes and account switches can change the available models.
+  // Invalidate the shared list so the next read also picks up background sign-ins.
   const key = JSON.stringify([
     result.activeId,
     result.accounts.map((account: { id?: unknown; authenticated?: unknown; duplicate?: unknown } | null) => [

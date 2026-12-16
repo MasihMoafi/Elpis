@@ -51,7 +51,7 @@
         else document.documentElement.style.removeProperty(`--${key}`);
       }
       image.src = shot.image; image.alt = shot.name;
-      // Several screenshots in a row open together, in the order they were taken (Masih, 31 Oct).
+      // Open consecutive screenshots together in capture order.
       const many = shot.count > 1, label = many ? `Open all ${shot.count} in Love Spot` : 'Click to draw on it in Love Spot';
       document.querySelector('.label').textContent = label; card.setAttribute('aria-label', many ? label : 'Draw on this screenshot in Love Spot');
       card.dataset.count = many ? String(shot.count) : '';

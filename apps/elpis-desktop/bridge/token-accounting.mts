@@ -86,8 +86,8 @@ export function cacheShare(usage: Usage | null | undefined) {
     hitPercent: Math.round((cacheRead * 100) / prompt),
   };
 }
-/** The Ledger's Prompt cache row (4 Nov, Masih: "add that cache button which shows that important info"): the latest
- * request's share and the whole chat's. Null before the first measured request. */
+/** The Ledger shows the prompt cache share for the latest request and the entire chat.
+ * Return null until the first measured request. */
 export function cacheUse(tokenUsage: TokenUsage | null | undefined) {
   const last = cacheShare(tokenUsage?.last),
     total = cacheShare(tokenUsage?.total);

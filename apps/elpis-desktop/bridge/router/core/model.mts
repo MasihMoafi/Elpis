@@ -367,9 +367,8 @@ export interface Execution {
 /** Whether a ticket is open: it has not ended. */
 export const liveTicket = (ticket: Pick<Ticket, "ended">): boolean => !ticket.ended;
 /**
- * A ticket that only answers an Elpis chat is finished once its worker has answered: nothing else, such as a pull request,
- * can close it, and while it stays open every later message in that chat goes to its idle worker (Masih, 9 Nov: "ho?" got no
- * answer). A question for a person keeps it open, because the next message is the answer.
+ * Close chat-only tickets when the worker replies. Otherwise later messages go to an idle worker.
+ * Keep the ticket open when the worker asks a question so the answer reaches that worker.
  */
 /** A job he asked for in the Elpis chat and nowhere else. */
 export const chatTicket = (ticket: Pick<Ticket, "channels">): boolean =>

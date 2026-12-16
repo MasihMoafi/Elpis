@@ -63,8 +63,8 @@ const WELCOME_SHAPES = splitPainting(
 const PNG = Buffer.from("89504e470d0a1a0a", "hex");
 const screenshotId = (name: string, bytes: Buffer) =>
   `shot-${hash(Buffer.concat([Buffer.from(name), bytes])).slice(0, 32)}`;
-// Masih, 7 Nov: the Love Spot app and Love Spot inside Elpis are separate, boards included ("Separate boards"). The app
-// (LOVE_SPOT_APP, desktop/main-profile.cts) keeps the board it always had; inside Elpis the board lives in the Elpis home.
+// Standalone Love Spot (LOVE_SPOT_APP in desktop/main-profile.cts) retains its original board.
+// Embedded Love Spot keeps a separate board in the Elpis home.
 const defaultBoard = () =>
   process.env.EXCALIDRAW_LOCAL_DIR ||
   (process.env.LOVE_SPOT_APP === "1"
@@ -261,8 +261,8 @@ function createLoveSpotImpl({
   async function saveText(value: unknown) {
     return saveTextMoved({ pageName, locked, read, persist, pageFile, droppedEmpty, samePage, pages, atomic }, value);
   }
-  // Page lifecycle (Masih, 31 Oct: "pages have accumulated; things shouldn't just stay here permanently"). A page he has not
-  // marked Keep goes to the system trash, where it can be restored, after PAGE_DAYS untouched; the page he is on never does.
+  // After PAGE_DAYS of inactivity, move pages to the system trash so they can be restored.
+  // Exempt the open page and any page marked Keep.
   // Pages from before this rule count from the day it first ran, so nothing old leaves without a week shown in the page menu.
   const lifecycleFile = path.join(directory, ".page-lifecycle.json"),
     PAGE_DAYS = 7,
@@ -281,9 +281,8 @@ function createLoveSpotImpl({
     return fresh;
   }
   const expiresAt = (modified: number, { since }: { since: number }) => Math.max(modified, since) + PAGE_DAYS * DAY;
-  // One Matilda (Masih, 31 Oct: "what happens with Matilda in the chat isn't the same as what happens on the board"): whether
-  // she answers, and with which model, is one setting here that the board, the small chat and her chat tab all read.
-  // Each app has its own board, so each keeps its own choice (7 Nov).
+  // The board, small chat and chat tab share Matilda's enabled state and model.
+  // Each app stores these choices with its own board.
   const matildaFile = path.join(directory, ".matilda-settings.json");
   function matildaSettings(update?: Record<string, unknown>) {
     return update ? locked(() => readMatilda(update)) : readMatilda();

@@ -66,7 +66,7 @@ function parseTitle(response: string) {
     : null;
 }
 
-/** Follows the engine's events (`event`), and names a chat Masih started when its first message arrives. */
+/** Follow engine events (`event`) to name user-created chats when their first message arrives. */
 export function createThreadTitles(client: DesktopClient) {
   const pending = new Map<string, { cancelled: boolean }>();
   async function generate(id: string, message: string, ticket: { cancelled: boolean }) {

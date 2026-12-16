@@ -2,7 +2,7 @@
 
 import type { Input, WebContents } from "electron";
 
-// Ctrl+Shift+C copies in terminals; Masih reaches for it in Elpis too. Plain Ctrl+C (and Cmd+C) stay Chromium's own.
+// Support the terminal copy shortcut while leaving Ctrl+C and Cmd+C to Chromium.
 function terminalCopy(input: Input | null | undefined) {
   return (
     input?.type === "keyDown" &&

@@ -71,8 +71,8 @@ export function createExecution({
   async function execute(record: WorkflowRecord, root: Root, controller: AbortController, resuming = false) {
     let isolation: Awaited<ReturnType<typeof workflowWorktrees>> | null = null;
     const inflight = new Set<Promise<void>>();
-    // The whole run's time limit (Masih, 29 Oct: "set a time limit for these workflows"): past it, every agent stops and the
-    // run ends as stopped, saying why. Each agent also keeps its own maxRuntimeSeconds.
+    // When the run deadline expires, stop all agents and record the reason.
+    // Each agent also has its own maxRuntimeSeconds.
     let overTime = false;
     const endsAt = record.runLimitSeconds
       ? (resuming ? Date.now() : record.startedAt) + record.runLimitSeconds * 1000
@@ -292,8 +292,8 @@ export function createExecution({
           controls.delete(`${record.id}:${task.id}`);
           await save(record);
         };
-        // The Mother re-plans when a child succeeds (1 Nov, Masih approved "1) yes"): one call at a time, and children that
-        // finish meanwhile reach her together in the next. Plain code first: with nothing left to run she is not asked.
+        // Re-plan after successful steps only if work remains. Serialize calls to the Mother
+        // and batch any children that finish during a call into the next one.
         const replan: { waiting: string[]; pending: Promise<void> | null } = { waiting: [], pending: null };
         const afterSuccess = (task: StoredTask) => {
           if (!record.replan || controller.signal.aborted) return;

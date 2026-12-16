@@ -179,9 +179,7 @@ async function internal_releaseWorktree(this: DesktopClient, clientState: Client
   return inUse ? null : releaseChatWorktree(cwd);
 }
 
-/** Deletes a chat and its agents. A chat that other chats were forked from cannot be deleted without them (Elpis
- * keeps the history a fork uses), so it is archived instead: it leaves the list and every fork keeps working.
- * 3 Nov, Masih: deleting a chat silently deleted its forks, among them the working Hermes chat. Never again. */
+/** Delete a chat and its agents. Archive a parent chat instead so its forks retain their shared history. */
 export async function impl_deleteThread(
   this: DesktopClient,
   clientState: ClientState,

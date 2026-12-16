@@ -1,7 +1,6 @@
 // When an automation runs next. A rule is RFC 5545 text, one DTSTART and one RRULE, as DeepSeek Harness stores it
 // (packages/client/ui-schedule/src/client/editor-timing.ts): "DTSTART;TZID=Asia/Tehran:20261106T090000\nRRULE:FREQ=DAILY".
-// 6 Nov, Masih: "the timing is very un-standard and un-user-friendly. Use deepseek's own, if they don't have it, use a
-// proper open source implementation." The recurrence comes from the rrule library, as in DeepSeek's
+// The recurrence comes from the rrule library, as in DeepSeek's
 // packages/util/time/src/rrule.ts: rrule enumerates wall-clock times in the rule's zone, and each is resolved to its
 // instant here. A local time a daylight-saving change skips is skipped; one it repeats runs once, at the earlier instant.
 import rrulePackage from "rrule";

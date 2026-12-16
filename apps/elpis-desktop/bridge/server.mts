@@ -212,7 +212,7 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
     if (!mother.hides(value) && !automations?.hidesDiscoveryEvent(value)) event(value);
   };
   client.on("event", shown);
-  // A chat Masih starts is named from its first message, as the TUI names it.
+  // Match the terminal by naming user-created chats from their first message.
   const titles = createThreadTitles(client);
   client.on("event", (value: { type?: string; data?: unknown }) => {
     if (value.type !== "message" || !value.data) return;

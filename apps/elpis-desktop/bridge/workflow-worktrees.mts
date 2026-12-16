@@ -92,7 +92,7 @@ export async function mergeWorkflowReview(review: Review, signal?: AbortSignal) 
   return { ...review, error: undefined, status: "merged", mergedAt: Date.now() };
 }
 
-/** Frees a run's scratch the moment the run ends for good (Masih, 29 Oct: "so leftovers don't exist"): the worktrees
+/** When a run ends permanently, remove its scratch resources in order. Start with the worktrees
  * under `<repo>-elpis/workflows/<id>/` that the record lists or that sit on an `elpis/<id>/` branch, every
  * `elpis/<id>/` branch, then the run's folder and its parents once they are empty. Nothing else is touched. Throws,
  * after trying everything, when any part is left; calling again retries. */

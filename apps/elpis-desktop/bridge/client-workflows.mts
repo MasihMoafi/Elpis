@@ -256,8 +256,8 @@ function internal_workflowTasks(this: DesktopClient, clientState: ClientState, t
         throw new BridgeError("Invalid feedback dependencies");
       next.feedbackFrom = task.feedbackFrom.map((value: unknown) => text(value, "feedback dependency", 100));
     }
-    // A join is done by Elpis, not an agent: its parts, in order, written into its output (28 Oct, Masih: "why is it taking
-    // so excruciatingly long"). The engine keeps both inside the project.
+    // Elpis joins parts in order without waiting for another agent turn.
+    // The engine confines both the inputs and the output to the project.
     if (task.kind === "join") {
       if (!Array.isArray(task.parts) || task.parts.length < 1 || task.parts.length > 256)
         throw new BridgeError("A join needs 1–256 parts");

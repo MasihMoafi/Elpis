@@ -148,8 +148,8 @@ export type ScheduledWorkflowJob = {
   workflow: { id: string; name: string; board: unknown };
 };
 
-/** A scheduled workflow runs in an open window (6 Nov, Masih chose the board replay): the service announces it, the
- * first window to claim it starts the saved board out of sight and reports the run's chat. */
+/** The service announces scheduled workflows to open windows. The first window to claim a run
+ * starts the saved board in the background and reports the run's chat. */
 export function createWorkflowDispatcher({
   event,
   claimWait = 60_000,

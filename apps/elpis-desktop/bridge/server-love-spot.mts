@@ -173,8 +173,7 @@ export async function prepareLoveSpotTurn(
   input: Record<string, unknown>,
 ) {
   // A normal chat tab uses the same portrait choices as the board, including existing conversations.
-  // Writing to her in her own chat turns her on (6 Nov, Masih: "when I directly go to her and message, it should
-  // automatically unlock her"); off still keeps her quiet on the board until then.
+  // Messaging Matilda directly reactivates her. Until then, disabling her keeps the board quiet.
   if (
     ["send", "steer"].includes(operation) &&
     (await loveSpot.chat()) === id &&

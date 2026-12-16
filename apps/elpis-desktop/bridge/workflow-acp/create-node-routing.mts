@@ -67,8 +67,8 @@ export function createNodeRouting({
     const available = await routesFor(record),
       routes = options.lowEffort ? available.filter(lowEffort) : available,
       requestedRoute = workflowRoute(requested.model, requested.provider);
-    // The requested route only, with what the snapshot knows of it (its quota, efforts). An agent never moves to another
-    // subscription on its own (E17, 11 Nov, Masih: "I never permitted opus"): without quota it stops and says why.
+    // Use the requested route's quota and efforts from the snapshot (E17).
+    // If quota runs out, stop and explain why without switching subscriptions.
     const route = {
       ...routes.find(route => route.provider === requestedRoute.provider),
       ...routes.find(route => route.model === requestedRoute.model && route.provider === requestedRoute.provider),

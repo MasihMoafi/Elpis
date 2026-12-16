@@ -12,9 +12,8 @@ export const INSTRUCTIONS =
   PAINTING +
   "";
 // What the board's picture shows beyond its notes: every live shape, painting and image except her face (one per reply).
-// Masih, 29 Oct: "love-spot, in the chat, is too slow". The picture went with every turn, and a chat sends its whole history
-// with each request: his Love Spot chat carried 30 pictures (5.4 MB of its 7.6 MB), so each request took 15 to 30 s to
-// upload, and minutes on a poor connection, where an ordinary chat of the same length took 4 s. Unchanged drawing, no picture.
+// Each request resends the chat history. Repeated images can dominate upload time,
+// so include a new picture only when the drawing changes.
 export const drawing = (scene: Scene) =>
   createHash("sha256")
     .update(

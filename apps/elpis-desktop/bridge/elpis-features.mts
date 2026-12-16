@@ -60,8 +60,8 @@ function usesPermissionProfiles(read: ConfigRead) {
   );
   return layer ? layer.config!.default_permissions != null : read?.config?.default_permissions != null;
 }
-/** New chats' mode: the preset the config names, Full access when it names no approval policy (Masih, 24 Oct: "default
- * permission be full access"), or `custom` for any other combination, which new chats then take from the config. */
+/** New chats use the configured preset, defaulting to Full access when no approval policy is set.
+ * Other combinations use `custom` and inherit their settings from the config. */
 function defaultPermissions(config: Config, profiles: boolean) {
   return defaultPermissionMode({
     config,

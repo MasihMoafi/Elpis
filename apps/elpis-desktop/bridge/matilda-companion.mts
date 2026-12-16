@@ -48,8 +48,7 @@ for name in sorted(str(n) for n in bus.list_names() if n.startswith('org.mpris.M
             if not props.get('CanControl') or not isinstance(schemes, list) or 'file' not in schemes: continue
         players.append((name, obj, props))
     except dbus.DBusException: pass
-# A browser playing a video is not music: its tab is never Matilda's player (29 Oct, Masih, with YouTube playing in Brave:
-# "no music is playing!").
+# Ignore browser players so video playback does not count as music.
 players = [p for p in players if not re.search(r'brave|chrom|firefox|edge|opera|vivaldi|epiphany|plasma-browser|kdeconnect', p[0], re.I)]
 if wanted:
     players = [p for p in players if p[0] == wanted]

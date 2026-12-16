@@ -1,4 +1,4 @@
-"""Read aloud's local voice (Kokoro, the af_heart voice Masih chose). One JSON request per line on stdin:
+"""Local Kokoro speech synthesis with the af_heart voice. One JSON request per line on stdin:
 {"id": ..., "text": ..., "out": "/path.wav"}; one JSON reply per line on stdout: {"id": ..., "ok": true} or an error."""
 import json
 import os

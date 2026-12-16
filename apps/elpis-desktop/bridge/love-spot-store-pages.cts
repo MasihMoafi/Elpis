@@ -129,7 +129,7 @@ async function listPagesMoved(context: {
       life.kept.includes(page.name) ? { kept: true } : { kept: false, expires: expiresAt(page.modified, life) },
     );
   return {
-    current: current.scene.page, // Page 13 before Page 12 before Page 9: the order never depends on which page was touched last, which the person cannot see (Masih, 23 Oct: "the order of these don't make any sense").
+    current: current.scene.page, // Sort by descending page number so edits never reorder the list.
     pages: [...listed.values()].sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true })),
   };
 }

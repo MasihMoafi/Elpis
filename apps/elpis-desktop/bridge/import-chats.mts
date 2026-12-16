@@ -3,10 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { BridgeError, object, text } from "./validate.mts";
 
-// Settings → Import chats (Masih, 23 Oct: "we should add the import chats options like cloudroom does"). Cloudroom imports a person's Claude Code and
-// Codex chats as threads of its own, the agent keeping its memory and the originals untouched. Claude Code comes in through the engine's own session
-// import. A Codex chat is its saved rollout: it is copied into Elpis's sessions folder under the same name (the original is never touched) and the
-// engine registers the copy, so it lists, opens and forks like a chat Elpis made. A copy already there is a chat already imported.
+// Settings → Import chats follows Cloudroom's approach of preserving the original chats and their history.
+// The engine imports Claude Code sessions directly. For Codex, copy the rollout under its original name into
+// the Elpis sessions folder and register it with the engine so it can be listed, opened and forked.
+// An existing copy means the chat was already imported.
 // Codex 0.164 continues a long chat in later files, rollout-<time>-<id>_<segment>.jsonl, whose "paginated" history starts from the
 // first file, rollout-<time>-<id>.jsonl. Such a chat is all its files: the engine registers the newest, and only once the earlier
 // ones are in Elpis's folder (A267, 25 Oct: "Imported 0 chats from Codex. 2 skipped: …_01a17185-….jsonl: … (-32603)").

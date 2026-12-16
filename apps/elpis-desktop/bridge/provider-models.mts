@@ -452,7 +452,7 @@ export async function providerModels(
   const definition = input as Definition;
   const connection = providerRequest(definition, { env, savedKey });
   const listing = new URL(connection.modelsUrl);
-  // OpenRouter lists its rerankers apart: GET /models?output_modalities=rerank (29 Oct, Masih: "we want real call and showing of real options").
+  // OpenRouter lists rerankers separately at GET /models?output_modalities=rerank.
   if (outputModality) listing.searchParams.set("output_modalities", outputModality);
   const url = listing.href;
   const gateway = gatewayRouted(definition);

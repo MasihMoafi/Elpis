@@ -24,9 +24,8 @@ function configureMainProfileImpl({
   const loveSpotApp = argv.includes("--love-spot-app");
   const workflowsApp = argv.includes("--workflows-app");
   app.setName(loveSpotApp ? "Love Spot" : workflowsApp ? "Elpis Workflows" : "Elpis");
-  // The desktop name is the Wayland app id and the X11 window class, which the dock matches to a launcher's icon. Masih's
-  // own Love Spot launcher is excalidraw.desktop; a package names its own entry (love-spot.desktop, the snap's
-  // love-spot_love-spot.desktop) through LOVE_SPOT_DESKTOP, or its windows show a generic icon (7 Nov).
+  // The dock matches the Wayland app ID or X11 window class to the launcher icon.
+  // Packages set LOVE_SPOT_DESKTOP to their own desktop entry to avoid a generic icon.
   if (loveSpotApp) app.setDesktopName(env.LOVE_SPOT_DESKTOP || "excalidraw.desktop");
   else if (workflowsApp) app.setDesktopName("elpis-workflows.desktop");
   app.setPath(
@@ -34,8 +33,8 @@ function configureMainProfileImpl({
     env.ELPIS_DESKTOP_PROFILE ||
       path.join(app.getPath("appData"), loveSpotApp ? "Elpis Love Spot" : workflowsApp ? "Elpis Workflows" : "Elpis"),
   );
-  // Masih, 7 Nov: standalone Love Spot is its own app ("there we're doing different things"), so its chats, settings
-  // and accounts live in its own home and its own runtime, never in Elpis's ~/.elpis-next. Love Spot inside Elpis is unchanged.
+  // Standalone Love Spot keeps chats, settings and accounts in its own home and runtime.
+  // Embedded Love Spot continues to use the Elpis home.
   if (loveSpotApp) useLoveSpotHome(env);
   enableWaylandIme(app.commandLine, env);
   allowHiddenBrowserInputImpl(app.commandLine);

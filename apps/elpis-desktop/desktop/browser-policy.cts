@@ -6,7 +6,7 @@ function browserUrlImpl(input: unknown, appOrigin?: string) {
   if (typeof input !== "string" || !input.trim() || input.length > 4096) throw Error("Enter a web address.");
   let value = input.trim();
   if (value === "about:blank") return value;
-  // Local files and PDFs open as in Chrome (Masih, 29 Oct, on "use an HTTP or HTTPS address" errors): a path or a file: address.
+  // Accept both absolute paths and file: URLs for local files, including PDFs.
   if (value.startsWith("/")) value = `file://${encodeURI(value)}`;
   // As in the ChatGPT app's address bar, words that are not an address become a search.
   const local = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(value);

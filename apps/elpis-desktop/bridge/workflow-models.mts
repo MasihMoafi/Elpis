@@ -30,10 +30,9 @@ const providerName = (provider: string) =>
 const another = (whom: "agent" | "automation") =>
   whom === "agent" ? "choose another model for this agent and resume" : "choose another model for this automation";
 
-/** The one line an agent's chat and its run's record show when its subscription has no quota left. An agent never moves
- * to another subscription (E17, 11 Nov, Masih: "I never permitted opus"), so the line says what he can do. `resetsAt` in
- * seconds, when the usage data has it; `during`: the limit was reached while the agent worked. An automation's run uses
- * the same line (E26, 12 Nov). */
+/** Agents stay on their selected subscription (E17). Show recovery options in the chat and run record
+ * when quota runs out. `resetsAt` is in seconds when available. `during` indicates a limit reached mid-run.
+ * Automations use the same message (E26). */
 export function quotaStopLine(
   route: { model: string; provider: string },
   during: boolean,
@@ -78,8 +77,7 @@ export function workflowModelRoutes(
   requirements?: { modelProvider?: string } | null,
 ) {
   const now = Date.now() / 1000;
-  // A full plan window blocks the subscription only when it has no credits to go on with (E17, 11 Nov, Masih: "chatpgt
-  // limit is reached; but I have credits so luna is still the option"). The engine reports credits beside each limit.
+  // The engine reports credits alongside each limit. Block a full window only when credits also run out (E17).
   const blocking = (usage: Usage | undefined) =>
     usage?.some(limit => limit?.credits?.hasCredits || limit?.credits?.unlimited)
       ? []
@@ -132,16 +130,13 @@ export function workflowModelRoutes(
   });
 }
 
-/** The Mother's model: one setting. 3 Nov, Masih: Opus 5.5 medium on the Claude subscription ("we no longer have promo
- * credits! use the sub!"); Sonnet at low is her fallback on the same subscription. */
+/** The Mother uses Opus at medium effort and falls back to Sonnet at low effort on the same Claude subscription. */
 export const MOTHER_ROUTE = { model: "claude/opus", provider: "claude", reasoningEffort: "medium" };
 export const MOTHER_FALLBACK = { model: "claude/sonnet", provider: "claude", reasoningEffort: "low" };
 
-/** Default models for a run's agents, read from the real catalogues. A model he set on an agent always wins; these fill
- * only what he left empty. Children: the smallest non-Argon Gemini Antigravity lists (1 Nov, Masih: "use gemini-3.8 or a
- * smaller gemini if it offers. not argon"), at its medium level. The Mother: MOTHER_ROUTE, else MOTHER_FALLBACK, when
- * the catalogue lists them (the Claude subscription is signed in). `null` where the catalogue lacks it: the run keeps its
- * earlier choice. */
+/** Explicit agent choices take precedence over catalogue defaults. Children use the smallest
+ * non-Argon Gemini model listed by Antigravity at medium effort. The Mother uses MOTHER_ROUTE
+ * or MOTHER_FALLBACK when listed. A null default preserves the run's earlier choice. */
 export function workflowDefaults(catalog: { model?: unknown }[] = []) {
   const ids = catalog.map(item => item?.model).filter((id): id is string => typeof id === "string");
   const size = (id: string) => (/lite|nano/i.test(id) ? 0 : /flash/i.test(id) ? 1 : 2);

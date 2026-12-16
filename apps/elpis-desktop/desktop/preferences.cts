@@ -26,7 +26,7 @@ const closesToTrayImpl = (store: ReadStore) => saved(store).closeToTray === true
  * (lib/preferences.ts) show everything, so a browser and the tests see every page. To bring one back, save its preference
  * (hiddenPages without the page's id) or remove it here. */
 const SHIPPED_DEFAULTS_VALUE = { hiddenPages: "experimentLab", profileAsked: false };
-/** What the first shipped list hid (22 Oct). Workflows comes back piece by piece (Masih, 23 Oct: "Let's start working our way back to the workflow page"): a list still equal to it, never changed by the person, loses `canvas`. */
+/** Unhide Workflows only when the hidden list still matches the original default. */
 const FIRST_SHIPPED_HIDDEN = "experimentLab,canvas";
 /** Saves a shipped default once, and never over a value the person or an earlier run already saved. */
 async function seedShippedDefaultsImpl(store: SeedStore) {

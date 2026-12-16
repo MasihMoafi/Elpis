@@ -1,5 +1,5 @@
-// Read aloud speaks with local Kokoro (SPEC 45; 6 Nov, Masih: "the read aloud option via kokoro which I even chose a favorite
-// voice"): one long-lived worker keeps the model loaded, and each piece of text comes back as a WAV file.
+// Read aloud (SPEC 45) keeps Kokoro loaded in a long-lived local worker.
+// Each piece of text comes back as a WAV file.
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import fs from "node:fs/promises";

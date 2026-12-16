@@ -1,5 +1,5 @@
 "use strict";
-// Matilda's clothing, chosen by Masih on 31 Oct: a light, silky white shirt in light mode, black silk of the same texture in dark mode.
+// Matilda wears white silk in light mode and black silk with the same texture in dark mode.
 // Made with the built-in image tool from each approved expression (face unchanged); 256 px, clear background.
 const light = {
   listening:

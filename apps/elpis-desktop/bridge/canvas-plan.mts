@@ -8,9 +8,8 @@ import { workflowModelRoutes, MOTHER_ROUTE, MOTHER_FALLBACK } from "./workflow-m
 
 /** "Elpis handle it" on the agents canvas (POST /api/canvas/plan): the Mother agent first decides whether the goal is
  * one agent's job ("direct": one agent whose prompt is the goal) or a team's ("team"), and plans it, in one call.
- * One turn in an ephemeral conversation on the Mother's model (3 Nov, Masih: the team is designed by a powerful model,
- * Opus 5.5 medium, shown worked examples), answered as JSON the schema fixes, then checked strictly: the canvas gets a
- * plan it can draw and run, or a clear refusal. */
+ * The Mother's model gets worked examples in an ephemeral conversation. Validate the response
+ * against the schema so the canvas receives a runnable plan or a clear refusal. */
 export const PLAN_TIMEOUT_MS = 240000;
 const LIMIT = 128;
 const KEY = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
@@ -160,8 +159,7 @@ export function promptFor(
   const rules = [
     `mode: first decide. "direct" when one agent can finish the goal in one sitting (one file, one small change, one answer): then agents holds exactly one agent, whose prompt is the goal, word for word. "team" when the goal has independent parts, or the board already has agents. why: one line that says which and why.`,
     `Use at most ${maxAgents} agents.`,
-    // 11 Nov, Masih: "Just tell it three subagents and what have you". Without this rule a count he gave was ignored:
-    // "Use 2 agents" came back as one agent, three times of three, on gpt-6-luna.
+    // State the requested agent count explicitly to prevent the planner from collapsing a team into one agent.
     "The team the goal names wins. When the goal says how many agents to use, or what each one does, build exactly " +
       "that team: one agent for each one it names, with the job and the order it gives, even where a rule below " +
       'would merge or drop them; mode is then "team". An agent it names that only reads or checks writes what it ' +

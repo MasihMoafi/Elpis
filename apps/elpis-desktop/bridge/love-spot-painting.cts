@@ -23,8 +23,8 @@ type Shape = TextShape | LineShape | (BaseShape & { type: "rectangle" | "ellipse
 
 const { replyPortrait } = require("./matilda-face.cts");
 // How an agent paints on the Love Spot board: a fenced ```excalidraw block in its reply holds a JSON list of simple shapes. The bridge
-// takes the block out of the note, checks every shape and draws them beside the note, as ordinary Excalidraw elements Masih can move,
-// recolour and delete. Nothing in the block can reach the file system or the model: it is data, bounded and validated here.
+// removes the block from the note, validates each shape and draws editable Excalidraw elements beside the note.
+// The block contains only bounded data and has no access to the file system or model.
 const FENCE = /```excalidraw[^\n]*\n([\s\S]*?)```/g;
 const OPEN_FENCE = /```excalidraw[\s\S]*$/;
 const COLOR = /^#[0-9a-fA-F]{6}$/;

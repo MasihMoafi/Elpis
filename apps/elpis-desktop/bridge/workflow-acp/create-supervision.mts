@@ -47,8 +47,7 @@ export function createSupervision({
     await supervision.get(record.id)?.catch(() => {});
   }
 
-  // Mother reviews a step only when it fails (supervise, below); she no longer looks in during every run, which spent the
-  // person's Claude quota on Opus for every step (28 Oct, Masih: no check-ins).
+  // Review failed steps only (see supervise below) to avoid spending Claude quota on routine check-ins.
   function supervise(
     record: WorkflowRecord,
     task: StoredTask,

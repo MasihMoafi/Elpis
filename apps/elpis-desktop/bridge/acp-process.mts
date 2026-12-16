@@ -123,9 +123,8 @@ export class Answer {
   }
 }
 
-// Each agent runs in its own process group, and the whole group ends with it: what the agent starts (MCP servers,
-// language servers) never outlives it (29 Oct, Masih: "so leftovers don't exist"). Groups still alive when the bridge
-// exits end with it.
+// Each agent owns a process group so its MCP and language servers exit with it.
+// The bridge also terminates any remaining groups when it exits.
 export const groups = new Set<number>();
 
 export const endGroup = (pid: number | undefined, signal: NodeJS.Signals) => {

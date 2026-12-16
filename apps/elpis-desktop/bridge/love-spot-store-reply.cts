@@ -45,8 +45,7 @@ async function changePageMoved(
     (input.action === "clear" && (!input.page || input.name !== undefined))
   )
     throw fail("Invalid page action");
-  // Delete all (Masih, 31 Oct: "so many chats here. I said there should be an option to delete them all"): every page but the
-  // open one and the kept ones goes to the system trash, where it can be restored.
+  // Delete all moves every page except the open and kept pages to the system trash for recovery.
   if (input.action === "clear") {
     const life = await lifecycle();
     return locked(async () => {
@@ -133,7 +132,7 @@ async function changePageMoved(
           ? { type: "excalidraw", version: 2, elements: [], files: {}, appState: {} }
           : current.scene;
     await fs.mkdir(pages, { recursive: true });
-    // A page left with nothing on it is not kept (Masih, 5 Nov: "the pages are too many and piled up … delete the empty pages").
+    // Discard empty pages to keep them from accumulating.
     const leaving = pageFile(current.scene.page.name);
     if (
       input.action !== "rename" &&

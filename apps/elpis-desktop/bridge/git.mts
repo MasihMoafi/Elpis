@@ -272,8 +272,8 @@ export async function discardFile(chatFolder: unknown, file: unknown) {
 
 /** The branch checked out in a folder, for the chat's branch chip; null outside a repository, on a detached HEAD, or
  * when the folder is gone. */
-/** The repository's loose ends, as the project board counts them (5 Nov, Masih: "in our dashboard ... give us those
- * numbers too"): uncommitted files, worktrees, branches not merged into HEAD (local and on the remote) and stashes. */
+/** The project board counts uncommitted files, worktrees, stashes and local or remote branches
+ * that have not merged into HEAD. */
 export async function repositoryHealth(cwd: unknown) {
   cwd = folder(cwd);
   const lines = (text: string) => text.split("\n").filter(line => line.trim()).length;

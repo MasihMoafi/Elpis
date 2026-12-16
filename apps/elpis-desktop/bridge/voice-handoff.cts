@@ -1,7 +1,6 @@
 /**
- * A voice chat hands what Masih said to the agent as a user message that is only a <realtime_delegation> envelope (the
- * engine's realtime_delegation.rs). It is the call's plumbing, not something he typed, so the chat, its prompt list and
- * its export leave it out (Masih, 23 Oct: "we don't want this in the chat"). A typed message that mentions the tag stays.
+ * The voice engine sends speech to the agent in a <realtime_delegation> envelope (realtime_delegation.rs).
+ * Hide envelope-only messages from the chat, prompt list and export. Keep typed messages that mention the tag.
  */
 function voiceHandoff(
   item: { type?: string; content?: Array<string | { type?: string; text?: string }> } | null | undefined,

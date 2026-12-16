@@ -1,7 +1,6 @@
-// The Automations tools a chat gets (6 Nov, Masih: "they should be able to write a single prompt and we should implement
-// it for them"): one sentence such as "every weekday at 9, check the CI" becomes a task on the Automations page. A stdio
-// MCP server, attached per chat like bridge/browser-mcp.mts; it reaches only /api/automations, with the key the app gives
-// it (bridge/server.mts automationAccess).
+// A chat can turn a prompt such as "every weekday at 9, check the CI" into an Automations task.
+// Like bridge/browser-mcp.mts, this stdio MCP server attaches to each chat. Its key grants access
+// only to /api/automations (bridge/server.mts automationAccess).
 import path from "node:path";
 import { callDesktop, serveDesktop } from "./browser-mcp.mts";
 import { fileURLToPath } from "node:url";

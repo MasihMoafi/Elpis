@@ -1,9 +1,8 @@
-// Automations: prompts Elpis sends on a schedule (6 Nov, Masih: "a schedule tab ... mimic deepseek's", its "Automation
-// tasks"). Each task says what to send, when (bridge/schedule-rules.mts), and where: one chat it keeps using, or a new chat
-// every run. The timer lives in this process, so tasks run while Elpis runs (open or in the tray); runs missed while it was
-// closed become one run at the next start, as in DeepSeek Harness. Kept in <ELPIS_HOME>/automations/tasks.json.
-// A task may name its model, provider and effort (E26, 12 Nov, Masih: "whichever but mostly codex models and never
-// anthropic's"): its chat starts on that model, and a model that cannot run fails the run with one line, never another model.
+// Automations send scheduled prompts to a fixed chat or a new chat on each run (bridge/schedule-rules.mts).
+// The timer runs while Elpis is open or in the tray. As in DeepSeek Harness, missed runs collapse into
+// one run at the next start. Tasks live in <ELPIS_HOME>/automations/tasks.json.
+// A task can specify its model, provider and effort (E26). If the chosen model cannot run,
+// report the failure without switching models.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";

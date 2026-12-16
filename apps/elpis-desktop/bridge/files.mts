@@ -67,8 +67,8 @@ async function inside(cwd: unknown, target: unknown, kind: string, root = false,
     real = await fs.realpath(abs);
     info = await fs.stat(real);
   } catch {
-    // Masih, 24 Oct: "I should be able to open whatever I like here." An agent's link such as apps/elpis-desktop/SPEC.md
-    // is often relative to a repository one folder below the chat's folder: open the newest such file there.
+    // Agent links often use paths relative to a repository just below the chat folder.
+    // If several repositories match, open the newest matching file.
     const found = kind === "file" && !path.isAbsolute(target) ? await oneFolderDown(base, top, rel) : null;
     if (!found) throw new BridgeError(`No such ${kind} in ${base}: ${rel.split(path.sep).join("/") || "."}`, 404);
     return found;

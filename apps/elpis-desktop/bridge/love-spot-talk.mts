@@ -451,8 +451,7 @@ export function createLoveSpotTalk({
       let body = raw as unknown as SendBody;
       validateSendBody(body);
       matilda = await store.matildaSettings();
-      // Off quiets her on the board; her pinned chat always works (Masih, 1 Nov: "disabling it shouldn't disrupt me from using
-      // the pinned version").
+      // Turning off board replies leaves the pinned chat available.
       if (!matilda.replies && body.pinned !== true)
         throw new BridgeError("Matilda is off. Turn her on to talk to her.", 409);
       const { pinned, attachments: images = [], drawingOnly, pageSession, ...rest } = body;
@@ -491,8 +490,8 @@ export function createLoveSpotTalk({
           model = body.model || settings.main.model;
         if (standalone && SUBSCRIPTION_MODEL.test(model ?? "")) throw new BridgeError(SUBSCRIPTION_BLOCKED, 403);
         const selected = await findModel(client, body.provider, model ?? undefined);
-        // Masih, 23 Oct: "I can't change her model!" A chat keeps its provider, so a model from another connection starts her a
-        // new Love Spot chat; the board, which is where you talk, stays as it is.
+        // A chat keeps its provider. Switching connections starts a new Love Spot chat
+        // while preserving the board.
         const provider = body.provider ?? settings.main.provider;
         const board = await store.read();
         if (threadId && thread && provider && thread.modelProvider && provider !== thread.modelProvider) {
@@ -545,8 +544,7 @@ export function createLoveSpotTalk({
           );
           if (!thread) thread = (await client.readThread(threadId)).thread;
         }
-        // Masih, 23 Oct: "set her thinking to low so it be faster, and set her to /fast as well". Fast is asked for once per
-        // chat; a model or account without it still answers, at normal speed.
+        // Request Fast once per chat. Unsupported models and accounts still respond at normal speed.
         if (!fastAsked.has(threadId!)) {
           fastAsked.add(threadId!);
           await client
