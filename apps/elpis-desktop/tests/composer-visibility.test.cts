@@ -42,6 +42,26 @@ test('the empty toolbar can restore everything on a narrow screen and hidden Sen
     await f.open('chat-a');
     await page.setViewportSize({ width: 720, height: 540 });
     const bar = page.locator('.composer .composer-controls');
+    const footer = page.locator('.composer-meta');
+    const checkFrame = async () => {
+      await footer.locator('.feature-chip').first().waitFor();
+      const bounds = await footer.evaluate((element: HTMLElement) => {
+        const box = element.getBoundingClientRect();
+        const input = document.querySelector('.composer')!.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          aligned: box.left === input.left && box.right === input.right,
+          framed: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth]
+            .every(width => parseFloat(width) > 0),
+          contained: [...element.querySelectorAll('button')].every(button => {
+            const rect = button.getBoundingClientRect();
+            return rect.left > box.left && rect.right < box.right && rect.top > box.top && rect.bottom < box.bottom;
+          }),
+        };
+      });
+      assert.deepEqual(bounds, { aligned: true, framed: true, contained: true });
+    };
+    await checkFrame();
     await bar.click({ button: 'right', position: { x: 2, y: 2 } });
     const rows = page.getByRole('menuitemcheckbox');
     await rows.first().waitFor();
@@ -49,6 +69,7 @@ test('the empty toolbar can restore everything on a narrow screen and hidden Sen
     await page.keyboard.press('Escape');
     assert.equal(await bar.locator('button:visible').count(), 0);
     assert.equal(await page.locator('.composer-meta button:visible').count(), 0);
+    assert.equal(await footer.isVisible(), false);
     await composer.fill('Send from keyboard');
     await composer.press('Enter');
     await untilTrue(async () => f.posts.some((post: { path: string; body: { text?: string } }) =>
@@ -58,7 +79,7 @@ test('the empty toolbar can restore everything on a narrow screen and hidden Sen
     await page.getByRole('menuitem', { name: 'Show all controls', exact: true }).click();
     await bar.getByRole('button', { name: 'Add files and more' }).waitFor();
     await bar.getByRole('button', { name: 'Change permissions' }).waitFor();
-    await page.locator('.elpis-features .feature-chip').first().waitFor();
+    await checkFrame();
     await captureReview(page, 'composer-visibility-restored');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
