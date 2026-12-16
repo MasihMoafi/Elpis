@@ -5,6 +5,7 @@ import { agentParentId } from "./agent-runs.mts";
 export const stateLabels = {
   working: "Working",
   idle: "Idle",
+  closed: "Closed",
   error: "Error",
   waiting: "Needs input",
   unread: "Unread response",
@@ -14,15 +15,16 @@ export const stateLabels = {
 /** `unread`: chats with a reply nobody has opened yet (lib/attention.ts); it shows only when nothing more urgent does, as in Claude. */
 export function agentState(
   thread: Thread,
-  pending: ReadonlySet<string> = new Set(),
+  pending: ReadonlySet<string | undefined> = new Set(),
   unread: ReadonlySet<string> = new Set(),
-): "working" | "waiting" | "idle" | "error" | "unread" | "unknown" {
+): keyof typeof stateLabels {
   if (
     pending.has(thread.id) ||
     thread.status?.activeFlags?.some(flag => flag === "waitingOnApproval" || flag === "waitingOnUserInput")
   )
     return "waiting";
   if (thread.status?.type === "active") return "working";
+  if (thread.status?.type === "shutdown") return "closed";
   if (thread.status?.type === "systemError") return "error";
   if (unread.has(thread.id)) return "unread";
   if (thread.status?.type === "idle" || thread.status?.type === "notLoaded") return "idle";
@@ -115,7 +117,8 @@ export function agentUpdates(parent: string, item: Item) {
     for (const [id, state] of Object.entries(item.agentsStates)) {
       if (state?.status === "running" || state?.status === "pendingInit") add(id, "active", spawned);
       else if (state?.status === "errored") add(id, "systemError", false);
-      else if (["completed", "interrupted", "shutdown", "notFound"].includes(state?.status)) add(id, "idle", false);
+      else if (state?.status === "shutdown" || state?.status === "notFound") add(id, state.status, false);
+      else if (state?.status === "completed" || state?.status === "interrupted") add(id, "idle", false);
     }
   }
   return updates;

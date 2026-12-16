@@ -141,7 +141,32 @@ test('assistant replies show personal emoji in prose and standalone code spans w
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Hello :sun_rise: and :sun_rise:!');
   await page.getByRole('region', { name: 'Pinned Matilda' }).getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
   const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
-  await mini.locator('.message.agent').getByRole('img', { name: 'sun rise' }).waitFor();
-  assert.equal(await mini.locator('.message.user code').textContent(), ':sun_rise:');
+  await mini.locator('[data-speaker="matilda"]').getByRole('img', { name: 'sun rise' }).waitFor();
+  assert.equal(await mini.locator('[data-speaker="you"] code').textContent(), ':sun_rise:');
+  assert.deepEqual(f.errors, []);
+});
+
+test('unreadable personal artwork leaves the original text and code in place', async t => {
+  let requests = 0;
+  const f = await fixture({
+    chat: [['t1', 'Keep :sun_rise:', 'Morning :sun_rise: and `:sun_rise:`'], ['t2', 'Next', 'Ready.']],
+    routes: {
+      '/api/health': () => ({ connected: true, emoji: ['sun_rise'] }),
+      '/api/emoji/sun_rise': () => {
+        requests++;
+        return { __asset: { mimeType: 'image/png', bytes: Buffer.from('broken') } };
+      },
+    },
+  });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const page = f.page as unknown as Page;
+  await page.waitForFunction(() => performance.getEntriesByType('resource').some(e => e.name.endsWith('/api/emoji/sun_rise')));
+  await page.locator('.message img.inline-emoji').first().waitFor({ state: 'detached' });
+  assert.ok(requests > 0);
+  await page.locator('.message.user').filter({ hasText: 'Keep :sun_rise:' }).waitFor();
+  const reply = page.locator('.message.agent').filter({ hasText: 'Morning' });
+  assert.equal(await reply.locator('code').textContent(), ':sun_rise:');
+  assert.match(await reply.innerText(), /Morning :sun_rise: and :sun_rise:/);
   assert.deepEqual(f.errors, []);
 });

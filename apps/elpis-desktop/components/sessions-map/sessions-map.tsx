@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { ExchangeDetails, ExchangeDialogue, useExchanges } from "@/components/roadmap-connections";
 import { connections } from "@/lib/roadmap";
 import { workflowMembers, type WorkflowRun } from "@/lib/workflow-identity";
-import { mergeSessionTeam, sessionTeamMap } from "@/lib/session-team-map";
+import { mapThreadState, mergeSessionTeam, sessionTeamMap } from "@/lib/session-team-map";
 import { TeamNavigation } from "./team-navigation";
 import { FocusedSession, SessionNode } from "./session-node";
 
@@ -138,7 +138,7 @@ export function SessionsMap({
           const chat = people.get(id);
           const key = "thread:" + id;
           value.nodes.push({ id: key, threadId: id, title: chat?.name || chat?.preview?.slice(0, 60) || "Chat " + id.slice(-8),
-            state: chat?.status?.type === "active" ? "working" : "idle", kind: "chat" });
+            state: mapThreadState(chat ?? { id }, waitingIds), kind: "chat" });
           lookup.set(id, key);
         }
         return lookup.get(id)!;

@@ -14,6 +14,7 @@ const statuses = {
   done: "succeeded",
   failed: "failed",
   idle: "idle",
+  closed: "closed",
   unknown: "unknown",
 };
 

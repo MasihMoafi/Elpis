@@ -1,4 +1,4 @@
-export type MapState = "working" | "needs you" | "done" | "failed" | "idle" | "unknown";
+export type MapState = "working" | "needs you" | "done" | "failed" | "idle" | "closed" | "unknown";
 export type MapNode = {
   id: string;
   kind: "router" | "worker" | "chat" | "agent" | "workflow";

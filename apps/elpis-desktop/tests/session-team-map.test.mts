@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mergeListedThreads } from "../lib/agents.ts";
+import { agentUpdates, mergeListedThreads } from "../lib/agents.ts";
 import type { Thread } from "../lib/api.ts";
 import { mergeSessionTeam, sessionTeamMap } from "../lib/session-team-map.ts";
 import { teamScopes, selectedTeams, scopedTeam, type MapNode, type SessionsGraph } from "../lib/sessions-map.ts";
@@ -82,6 +82,19 @@ test("two same-sized batches can be inspected separately as new children arrive"
   assert.equal(updated.value, scope.value);
   assertTeam(scopedTeam(live, updated), [...chosen.flat(), extra]);
   assert.equal(selectedTeams(scopes, ["thread:missing"]), undefined);
+});
+
+test("a shutdown closes the worker, a lost reference stays unknown, and a new turn can reactivate it", () => {
+  const events = agentUpdates(root.id, {
+    id: "tool", type: "collabAgentToolCall", tool: "wait",
+    agentsStates: { stopped: { status: "shutdown" }, missing: { status: "notFound" }, ready: { status: "completed" } },
+  });
+  const team = events.map(({ id, status }) => ({ ...child(id), status }));
+  const snapshot = (rows: Thread[]) => Object.fromEntries(
+    sessionTeamMap(root, rows, new Set(), empty).nodes.map(node => [node.threadId, node.state]),
+  );
+  assert.deepEqual(snapshot(team), { current: "idle", stopped: "closed", missing: "unknown", ready: "idle" });
+  assert.equal(snapshot(mergeListedThreads(team, [child("stopped", root.id, "active")])).stopped, "working");
 });
 
 test("native waiting flags and pending approvals override activity without inventing completion", () => {

@@ -5,8 +5,12 @@ import { taskOf, title, type Thread } from "./api.ts";
 import type { MapState, SessionsGraph } from "./sessions-map.ts";
 
 const states = {
-  working: "working", waiting: "needs you", error: "failed", idle: "idle", unknown: "unknown", unread: "idle",
+  working: "working", waiting: "needs you", error: "failed", idle: "idle", closed: "closed", unknown: "unknown", unread: "idle",
 } satisfies Record<ReturnType<typeof agentState>, MapState>;
+
+export function mapThreadState(thread: Thread, waitingIds: ReadonlySet<string | undefined>) {
+  return states[agentState(thread, waitingIds)];
+}
 
 export function sessionTeamMap(
   root: Thread,
@@ -45,7 +49,6 @@ export function sessionTeamMap(
     else if (parent) parents.set(id, "thread:" + parent);
   }
 
-  const pending = new Set([...waitingIds].filter(id => id !== undefined));
   function cardFor(id: string): SessionsGraph["nodes"][number] | undefined {
     const thread = loaded.get(id);
     const saved = cards.get(id);
@@ -65,7 +68,7 @@ export function sessionTeamMap(
     const updatedAt = thread.updatedAt ?? saved?.updatedAt;
     return {
       id, threadId: thread.id, kind: agent ? "agent" : "chat",
-      title: label, state: states[agentState(thread, pending)],
+      title: label, state: mapThreadState(thread, waitingIds),
       ...(taskTitle ? { taskTitle } : {}),
       ...(model ? { model } : {}),
       ...(updatedAt !== undefined ? { updatedAt } : {}),

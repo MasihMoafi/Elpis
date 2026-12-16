@@ -3,9 +3,23 @@
 import { createContext, isValidElement, useContext, useEffect, useState, type ReactNode } from "react";
 import { emojiSymbol, emojiToken } from "@/lib/chat-emoji";
 
+function EmojiImage({ src, name, description, fallback }: {
+  src: string;
+  name: string;
+  description?: string;
+  fallback: ReactNode;
+}) {
+  const [unavailable, setUnavailable] = useState(false);
+  if (unavailable) return fallback;
+  return (
+    <img className="inline-emoji" src={src} alt={description ?? ""} title={name} draggable={false}
+      data-sent-source={description ? name : undefined} onError={() => setUnavailable(true)} />
+  );
+}
+
 function emoji(key: string, description: string, src: string, variant = false) {
   const name = `:${key}:`;
-  const icon = <img className="inline-emoji" src={src} alt="" title={name} draggable={false} />;
+  const icon = <EmojiImage src={src} name={name} fallback={<span aria-hidden>{emojiSymbol(name) ?? "?"}</span>} />;
   return { key, name, description, icon, src, variant };
 }
 
@@ -37,8 +51,8 @@ export function EmojiProvider({ children }: { children: ReactNode }) {
 
 function InlineEmoji({ name, symbol, fallback }: { name: string; symbol?: string | undefined; fallback?: ReactNode }) {
   const item = useContext(EmojiContext).get(name);
-  if (item) return <img className="inline-emoji" src={item.src} alt={item.description} data-sent-source={name} title={name} draggable={false} />;
-  return symbol ? <span data-sent-source={name}>{symbol}</span> : fallback ?? name;
+  const text = symbol ? <span data-sent-source={name}>{symbol}</span> : fallback ?? name;
+  return item ? <EmojiImage key={item.src} src={item.src} name={name} description={item.description} fallback={text} /> : text;
 }
 
 export function displayCustomEmoji(text: string) {
