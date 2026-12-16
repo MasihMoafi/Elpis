@@ -86,6 +86,7 @@ test('a fast drag shows only the latest insertion line before the next paint and
     // Send all moves in one browser task so a delayed preview cannot catch up between assertions.
     const marks = await section(page, 'Recents').evaluate(element => {
       const [first, second, source] = element.querySelectorAll<HTMLElement>('.thread-row');
+      if (!first || !second || !source) throw new Error('Expected three recent chats');
       const dataTransfer = new DataTransfer();
       const send = (target: HTMLElement, type: string, bottom = false) => {
         const box = target.getBoundingClientRect();
@@ -103,7 +104,10 @@ test('a fast drag shows only the latest insertion line before the next paint and
 });
 
 test('holding a dragged chat at either edge scrolls the sidebar until release', async () => {
-  const threads = LISTED.concat(Array.from({ length: 60 }, (_, i) => ({ ...LISTED[0], id: `extra-${i}`, name: `Extra ${i}` })));
+  const template = LISTED[0];
+  assert.ok(template);
+  const extra = Array.from({ length: 60 }, (_, i) => ({ ...template, id: `extra-${i}`, name: `Extra ${i}` }));
+  const threads = LISTED.concat(extra);
   const f = await fixture({ threads, storage: storage(), height: 760 }), { page } = f;
   try {
     const list = aside(page).locator('.thread-list');
@@ -132,7 +136,7 @@ test('holding a dragged chat at either edge scrolls the sidebar until release', 
       }
       return samples;
     });
-    assert.ok(positions[0] > start.box.height, 'release occurred away from the top scroll limit');
+    assert.ok((positions[0] ?? 0) > start.box.height, 'release occurred away from the top scroll limit');
     assert.ok(Math.max(...positions) - Math.min(...positions) <= start.box.height, 'only a final row snap is allowed');
     assert.equal(await list.evaluate(element => element.querySelector('[data-dragging], [data-drop]') === null), true);
     assert.deepEqual(f.errors, []);
