@@ -1,7 +1,7 @@
 import type { RecordedTask, RecordedWorkflow } from "../components/workflow-chat";
 import type { Exchange } from "../bridge/roadmap-messages.mts";
 
-import { workflowOwner as owner } from "./workflow-identity";
+import { independentCheck, workflowOwner as owner } from "./agent-runs.mts";
 export { owner };
 const passed = (task: { status?: string }) => task.status === "succeeded" || task.status === "completed";
 const stopped = (task: RecordedTask) => ["failed", "blocked", "cancelled", "stopped"].includes(task.status ?? "");
@@ -63,10 +63,9 @@ export function checkpoints(run: Pick<RecordedWorkflow, "tasks">) {
           blocker ? "Blocked by a prerequisite" : "");
     if (reason) blocked.add(task.id);
     const evidence = checks.map(check => {
-      const valid = !check.failureReason && check.acceptanceCriteria?.some(value => value.trim()) &&
-        !!check.dependsOn?.length && check.dependsOn.every(id => {
+      const valid = !!check.dependsOn?.length && check.dependsOn.every(id => {
         const input = byId.get(id);
-        return input && passed(input) && owner(input) && owner(input) !== owner(check) && !blocked.has(id);
+        return input && passed(input) && independentCheck(input, check) && !blocked.has(id);
       });
       return { agent: owner(check), summary: valid ? checkEvidence(check) : "" };
     });

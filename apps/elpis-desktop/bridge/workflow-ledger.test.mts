@@ -312,6 +312,11 @@ test("Ledger shows only the latest supported stage with current evidence", async
   check.result = { summary: "unsubstantiated" };
   assert.equal(await stage(), "Open");
   check.result = { summary: JSON.stringify({ passed: true, summary: "checked" }) };
+  assert.equal(await stage(), "Tested");
+  const reviewer = check.assignedThreadId!;
+  check.assignedThreadId = newer.tasks.find(step => step.kind === "implement")!.assignedThreadId!;
+  assert.equal(await stage(), "Open");
+  check.assignedThreadId = reviewer;
   check.instruction += " changed";
   assert.equal(await stage(), "Open");
   writeLedger(f.dir, prerequisite, { ...entry, status: "Decision" });

@@ -21,3 +21,19 @@ export function agentParentId(thread: { parentThreadId?: string | null; source?:
   return typeof parent === "string" && parent ? parent : null;
 }
 export const AGENT_RUN_NOTICE = "Run by an agent in the background; open its parent to talk to it";
+
+type Assignment = {
+  assignedThreadId?: string | null;
+  threads?: string[];
+  failureReason?: string | null;
+  acceptanceCriteria?: string[];
+};
+
+export const workflowOwner = (task: Assignment) => task.assignedThreadId || task.threads?.at(-1);
+
+export function independentCheck(writer: Assignment, check: Assignment) {
+  const author = workflowOwner(writer);
+  const reviewer = workflowOwner(check);
+  return !!author && !!reviewer && author !== reviewer && !writer.failureReason && !check.failureReason &&
+    [writer, check].every(task => task.acceptanceCriteria?.some(value => value.trim()));
+}

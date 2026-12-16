@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { independentCheck } from "../lib/agent-runs.mts";
 import { ledgerAssignment, ledgerFlow, scopedLeaf } from "../lib/ledger-flow.ts";
 import { requirePassingCheck } from "./workflow-acp/validation.mts";
 import { BridgeError } from "./validate.mts";
@@ -161,6 +162,7 @@ export async function projectLedgerView(root: string, runs: readonly WorkflowRec
       try {
         validateWriters({ ...run, tasks: [writer, ...checks] }, "resume", snapshot, [writer]);
         if (check.status === "succeeded") {
+          if (!independentCheck(writer, check)) continue;
           requirePassingCheck(check.result?.summary ?? "");
           stages.set(id, "Tested");
         } else if (check.status === "pending" || check.status === "running") stages.set(id, "Verify");
