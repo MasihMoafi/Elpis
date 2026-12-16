@@ -25,6 +25,7 @@ import { HEART_REACTION, nativeHeartReaction } from "@/lib/heart-reactions";
 import { CONTEXT_CHANGED, liveEventItemKey, mergeLiveItem, RETRYING, retryRecovered, runtimeErrorNotice } from "@/lib/live-events";
 import { notifyApproval, notifyRuntimeEvent } from "@/lib/notifications";
 import { reloadSettings } from "@/lib/settings-store";
+import { childPage } from "@/lib/use-child-conversations";
 import type { useConversationList } from "@/lib/use-conversation-list";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useTranscriptHistory } from "@/lib/use-transcript-history";
@@ -89,7 +90,7 @@ export function useRuntimeEvents({
   clearApprovalDraft,
 }: RuntimeEvents) {
   const { liveRevision, liveVersions, liveKeysAfter, applyHistoryPage, noteHistoryGap } = history;
-  const { refreshThreads, hidden, threadsRef, settingsOf, patchThread, upsertThread, select } = conversations;
+  const { refreshThreads, hidden, threadsRef, settingsOf, patchThread, upsertThread, select, statusRevisions } = conversations;
   const {
     setConnected,
     setConnectionStatus,
@@ -122,6 +123,34 @@ export function useRuntimeEvents({
       id => hidden.current.has(id) || threadsRef.current.some(thread => thread.id === id),
       refreshThreads,
     );
+    // A follow-up and a queue-only message both arrive as "interacted".
+    // Refresh only the receiver, even when it falls beyond the first page of children.
+    const interactions = new Map<string, string>();
+    const finishedAgents = new Set<string>();
+    async function checkInteraction(parent: string, id: string, call: string) {
+      if (!id || id === parent || hidden.current.has(id)) return;
+      interactions.set(id, call);
+      const revision = statusRevisions.current[id];
+      try {
+        const seen = new Set<string>();
+        let cursor: string | undefined;
+        for (;;) {
+          const page = await childPage(parent, cursor);
+          if (disposed || hidden.current.has(id) || interactions.get(id) !== call ||
+              statusRevisions.current[id] !== revision) return;
+          const child = page.data.find(thread => thread.id === id);
+          if (child) {
+            if (child.status?.type === "active") patchThread(id, { status: child.status }, child);
+            return;
+          }
+          if (!page.nextCursor || seen.has(page.nextCursor)) return;
+          seen.add(page.nextCursor);
+          cursor = page.nextCursor;
+        }
+      } finally {
+        if (interactions.get(id) === call) interactions.delete(id);
+      }
+    }
     const goalRevisions = new Map<string, number>();
     const blockedGoals = new Set(readAttention().blocked);
     function recordGoal(id: string, blocked: boolean) {
@@ -137,6 +166,7 @@ export function useRuntimeEvents({
       readingInitialModels = false;
       accounts.cancel();
       discovery.cancel();
+      interactions.clear();
       wasConnected = false;
       recovery++;
       setConnected(false);
@@ -438,9 +468,23 @@ export function useRuntimeEvents({
             patchThread(params.threadId, settings);
           }
           if (method === "thread/status/changed" && threadId) discovery.track(threadId);
-          if (method === "item/completed" && threadId && params.item)
-            for (const { id, status, spawn } of agentUpdates(threadId, params.item))
+          if (method === "item/completed" && threadId && params.item) {
+            const item = params.item;
+            if (item.type === "subAgentActivity" && item.kind === "interacted" && typeof item.agentThreadId === "string")
+              void checkInteraction(threadId, item.agentThreadId, item.id).catch(() => {});
+            for (const { id, status, spawn } of agentUpdates(threadId, item)) {
+              if (item.type === "subAgentActivity" && item.kind === "completed" &&
+                  typeof item.id === "string" && item.id.startsWith("subagent-completed-")) {
+                // Native completion IDs carry the child turn, even when only the parent is subscribed.
+                const turn = item.id.slice("subagent-completed-".length);
+                const active = activeTurnsRef.current[id];
+                if (finishedAgents.has(turn) || (active && active !== turn)) continue;
+                finishedAgents.add(turn);
+                if (active === turn) setActiveTurns(prev => without(prev, id));
+              }
               patchThread(id, { status }, spawn);
+            }
+          }
           if (method === "thread/started" && params.thread) {
             const parentThreadId = agentParentId(params.thread);
             if (parentThreadId) upsertThread({ ...params.thread, parentThreadId });

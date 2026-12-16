@@ -75,3 +75,63 @@ test('Agents counts live spawns before they appear in history and retires each w
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Agents follows a second assignment without treating every message as work', async () => {
+  const agent = (id: string, type: string) => ({
+    id, name: id, cwd: CWD, parentThreadId: parent.id, status: { type },
+    source: { subAgent: { thread_spawn: { parent_thread_id: parent.id, agent_path: `/root/${id}` } } },
+  });
+  let review = agent('review', 'idle');
+  const f = await fixture({ staticDir: process.env.ELPIS_RENDERER_OUT, width: 1440, height: 1000, threads: [parent],
+    routes: {
+      '/api/threads': (_: unknown, url: URL) => {
+        if (url.searchParams.get('ancestorThreadId') !== parent.id) return { data: [parent], nextCursor: null };
+        if (url.searchParams.get('cursor') === 'more-children') return { data: [review], nextCursor: null };
+        return { data: [agent('older', 'idle')], nextCursor: 'more-children' };
+      },
+    },
+  });
+  try {
+    await f.open(parent.id);
+    const panel = f.page.getByRole('complementary', { name: 'Agents in this chat' });
+    const check = async (total: number, ...working: string[]) => {
+      await panel.getByText(`${working.length} working · ${total} total`, { exact: true }).waitFor();
+      const rows = panel.locator('.team-row[data-thread-id]');
+      assert.deepEqual(await rows.evaluateAll((nodes: HTMLElement[]) => nodes.map(n => n.dataset.threadId).sort()), working.sort());
+      assert.equal(await panel.locator('.team-row.working').count(), working.length);
+    };
+    const activity = (agentThreadId: string, kind: string, id: string) => {
+      const item = { type: 'subAgentActivity', id, kind, agentThreadId, agentPath: `/root/${agentThreadId}`,
+        model: null, reasoningEffort: null };
+      for (const method of ['item/started', 'item/completed'])
+        f.emit('message', { method, params: { threadId: parent.id, turnId: 'run', item } });
+    };
+    await check(1);
+    activity('review', 'started', 'spawn-review');
+    await check(2, 'review');
+    activity('review', 'completed', 'subagent-completed-first');
+    await check(2);
+    // Both send_message and followup_task report "interacted". Only the latter restarted review.
+    const response = f.page.waitForResponse((r: { url(): string }) =>
+      new URL(r.url()).searchParams.get('cursor') === 'more-children');
+    activity('review', 'interacted', 'message');
+    await (await response).finished();
+    activity('verify', 'started', 'spawn-verify');
+    await check(3, 'verify');
+    review = agent('review', 'active');
+    activity('review', 'interacted', 'followup');
+    await check(3, 'review', 'verify');
+    activity('review', 'completed', 'subagent-completed-first');
+    activity('verify', 'completed', 'subagent-completed-parallel');
+    await check(3, 'review');
+    f.emit('message', { method: 'turn/started', params: {
+      threadId: 'review', turn: { id: 'second', status: 'inProgress', items: [] },
+    } });
+    activity('review', 'completed', 'subagent-completed-older');
+    activity('verify', 'started', 'spawn-another');
+    await check(3, 'review', 'verify');
+    activity('review', 'completed', 'subagent-completed-second');
+    await check(3, 'verify');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

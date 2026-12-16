@@ -12,6 +12,14 @@ type Inputs = {
   setAgentsPanelState: Dispatch<SetStateAction<AgentPanelState>>;
 };
 
+export async function childPage(id: string, cursor?: string) {
+  const result = await api<{ data: Thread[]; nextCursor: string | null }>(
+    `/threads?ancestorThreadId=${encodeURIComponent(id)}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+  );
+  if (!Array.isArray(result.data)) throw unreadable("conversations");
+  return result;
+}
+
 export function useChildConversations({
   conversations,
   selectedRef,
@@ -41,10 +49,7 @@ export function useChildConversations({
       setLoadingChildren(prev => ({ ...prev, [id]: true }));
       try {
         const status = captureStatuses();
-        const result = await api<{ data: Thread[]; nextCursor: string | null }>(
-          `/threads?ancestorThreadId=${encodeURIComponent(id)}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
-        );
-        if (!Array.isArray(result.data)) throw unreadable("conversations");
+        const result = await childPage(id, cursor);
         setThreads(prev => {
           const current = new Map(prev.map(thread => [thread.id, thread]));
           const children = result.data.map(thread => ({ ...thread, status: status(thread, current.get(thread.id)) }));

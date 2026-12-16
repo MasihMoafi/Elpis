@@ -5,7 +5,11 @@ const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const fs: typeof import('node:fs/promises') = require('node:fs/promises');
 const { openCanvas }: { openCanvas(options: CanvasOptions): Promise<CanvasFixture> } = require('./canvas-fixture.cts');
-const { chooseTheme, openPatterns, openBoardTools }: { openBoardTools(canvas: Locator): Promise<void>; chooseTheme(page: Page, theme: string): Promise<void>; openPatterns(canvas: Locator): Promise<void> } = require('./controls.cts');
+const { chooseTheme, openPatterns, openBoardTools }: {
+  openBoardTools(canvas: Locator): Promise<void>;
+  chooseTheme(page: Page, theme: string): Promise<void>;
+  openPatterns(canvas: Locator): Promise<void>;
+} = require('./controls.cts');
 const { assertUiFit }: { assertUiFit(locator: Locator, label: string): Promise<void> } = require('./ui-fit.cts');
 
 async function placementGeometry(f: CanvasFixture, iso: boolean) {
