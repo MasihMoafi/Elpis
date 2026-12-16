@@ -39,7 +39,7 @@ export function ChatTeamPanel({
   openById: (id: string) => Promise<void>;
   openThread: (thread: Thread) => Promise<void>;
 }) {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [expansion, setExpansion] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const byId = new Map(team.map(thread => [thread.id, thread]));
   const children = new Map<string, Thread[]>();
   // A deliberately moved agent may belong to a different panel. Keep its actual
@@ -64,16 +64,15 @@ export function ChatTeamPanel({
   }
   const direct = (id: string) => children.get(id) ?? [];
   const included = (thread: Thread) => visible.has(thread.id);
-  const leads = [...children.keys()].filter(id => visible.has(id) && direct(id).some(included));
-  const allClosed = leads.every(id => collapsed.has(id));
+  // The filter determines the initial view. Deliberately opening a lead reveals all its reports.
+  const leads = [...children.keys()].filter(id => visible.has(id));
+  const isExpanded = (id: string) => expansion.get(id) ?? direct(id).some(included);
+  const allClosed = !leads.some(isExpanded);
   const nested = children.size > 1;
-  function fold(ids: string[], close: boolean) {
-    setCollapsed(previous => {
-      const next = new Set(previous);
-      for (const id of ids) {
-        if (close) next.add(id);
-        else next.delete(id);
-      }
+  function expand(ids: string[], open: boolean) {
+    setExpansion(previous => {
+      const next = new Map(previous);
+      for (const id of ids) next.set(id, open);
       return next;
     });
   }
@@ -83,8 +82,8 @@ export function ChatTeamPanel({
     const name = title(thread);
     const task = state === "working" ? agentAction(activity[thread.id]) : undefined;
     const reports = direct(thread.id);
-    const shown = reports.filter(included);
-    const expanded = !collapsed.has(thread.id);
+    const expanded = isExpanded(thread.id);
+    const shown = expansion.get(thread.id) ? reports : reports.filter(included);
     const parent = byId.get(owner(thread));
     const metadata = [stateLabels[state], runtime, parent && `Under ${title({ ...parent, preview: "" })}`].filter(Boolean).join(" · ");
     const countLabel = `${reports.length} ${reports.length === 1 ? "agent" : "agents"} reporting directly to ${name}`;
@@ -113,7 +112,7 @@ export function ChatTeamPanel({
               />
             </Button>
           </AgentTaskTooltip>
-          {shown.length ? (
+          {reports.length > 0 && (
             <Tooltip content={countLabel} detail={shown.length < reports.length ? `${shown.length} shown with this filter` : undefined}>
               <Button
                 variant="ghost"
@@ -122,13 +121,13 @@ export function ChatTeamPanel({
                 aria-expanded={expanded}
                 aria-label={`${expanded ? "Collapse" : "Expand"} ${name}`}
                 aria-description={countLabel}
-                onClick={() => fold([thread.id], expanded)}
+                onClick={() => expand([thread.id], !expanded)}
               >
                 {count}
                 <ChevronRight className={expanded ? "rotate-90" : ""} aria-hidden="true" />
               </Button>
             </Tooltip>
-          ) : count && <span title={countLabel} className="px-2">{count}</span>}
+          )}
         </div>
         {expanded && shown.length > 0 && (
           <ul className="team-children" aria-label={`Agents under ${name}`}>{shown.map(branch)}</ul>
@@ -154,7 +153,7 @@ export function ChatTeamPanel({
             aria-pressed={workingAgentsOnly}
             title={workingAgentsOnly ? "Show all agents" : "Show working agents only"}
             className={workingAgentsOnly ? "text-primary" : "text-muted-foreground"}
-            onClick={() => setWorkingAgentsOnly(value => !value)}
+            onClick={() => { setExpansion(new Map()); setWorkingAgentsOnly(value => !value); }}
           >
             {/* The Recents filter turned upside down (Masih, 31 Oct: "a simple ^ opposite of this ^"). */}
             <ListFilter size={16} className="-scale-y-100" aria-hidden="true" />
@@ -174,7 +173,7 @@ export function ChatTeamPanel({
           <small>Main chat{nested ? ` · ${direct(teamRoot.id).length} direct` : ""}</small>
         </Button>
         {leads.length > 1 && (
-          <Button variant="ghost" size="xs" onClick={() => fold(leads, !allClosed)}>
+          <Button variant="ghost" size="xs" onClick={() => expand(leads, allClosed)}>
             {allClosed ? "Expand all" : "Collapse all"}
           </Button>
         )}

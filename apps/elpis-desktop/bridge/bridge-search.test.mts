@@ -49,7 +49,7 @@ test("configured connection models use only that endpoint and never authorize th
   }
 });
 
-test("connection models forward the OpenRouter audio filter and explain a missing connection key", async () => {
+test("OpenRouter audio models are available with or without a connection key", async () => {
   const { client, configRead } = fixture();
   await client.initialize();
   configRead.config.model_providers.openrouter = {
@@ -57,8 +57,10 @@ test("connection models forward the OpenRouter audio filter and explain a missin
     experimental_bearer_token: "catalog-key",
   };
   const original = globalThis.fetch;
-  globalThis.fetch = async () =>
-    new Response(
+  const authorizations: (string | null)[] = [];
+  globalThis.fetch = async (_url, options) => {
+    authorizations.push(new Headers(options?.headers).get("authorization"));
+    return new Response(
       JSON.stringify({
         data: [
           { id: "voice/audio", architecture: { input_modalities: ["audio"] }, supported_parameters: [] },
@@ -66,6 +68,7 @@ test("connection models forward the OpenRouter audio filter and explain a missin
         ],
       }),
     );
+  };
   try {
     const result = await client.models({ provider: "openrouter", inputModality: "audio" });
     assert.deepEqual(
@@ -78,10 +81,9 @@ test("connection models forward the OpenRouter audio filter and explain a missin
       base_url: "https://openrouter.ai/api/v1",
       env_key: "ELPIS_D1_MISSING_KEY",
     };
-    await assert.rejects(
-      client.models({ provider: "openrouter", inputModality: "audio" }),
-      /Add an API key for this connection/,
-    );
+    const publicModels = await client.models({ provider: "openrouter", inputModality: "audio" });
+    assert.deepEqual(publicModels.data, result.data);
+    assert.deepEqual(authorizations, ["Bearer catalog-key", null]);
   } finally {
     globalThis.fetch = original;
     client.close();

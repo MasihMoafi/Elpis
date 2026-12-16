@@ -217,56 +217,58 @@ export function WorkspaceComposer({
         }}
         onEdit={editQueued}
       />
-      {readOnlyRun ? (
-        <div
-          className="mx-auto flex w-full max-w-[var(--transcript-width,740px)] flex-col gap-3 rounded-lg border p-4 text-sm text-muted-foreground"
-          role="status"
-        >
-          <p>{selected?.desktopAccess?.reason ?? AGENT_RUN_NOTICE}</p>
-          {selected?.desktopAccess?.canContinue && !activeTurn && selected.status?.type !== "active" && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="self-start"
-              disabled={busy || !connected || loading}
-              onClick={() => void continueHere(selected)}
-            >
-              Continue here
-            </Button>
+      <div className="composer-frame">
+        {readOnlyRun ? (
+          <div
+            className="mx-auto flex w-full max-w-[var(--transcript-width,740px)] flex-col gap-3 rounded-lg border p-4 text-sm text-muted-foreground"
+            role="status"
+          >
+            <p>{selected?.desktopAccess?.reason ?? AGENT_RUN_NOTICE}</p>
+            {selected?.desktopAccess?.canContinue && !activeTurn && selected.status?.type !== "active" && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="self-start"
+                disabled={busy || !connected || loading}
+                onClick={() => void continueHere(selected)}
+              >
+                Continue here
+              </Button>
+            )}
+          </div>
+        ) : (
+          children
+        )}
+        <ComposerRow className="composer-meta">
+          {visible("project") && selected && !selected.motherAgent && (
+            <ProjectMenu
+              variant="chip"
+              label="Change folder"
+              addLabel="Choose folder…"
+              allowNone={false}
+              projects={projects}
+              disabled={!ready || !connected || readOnlyRun}
+              selected={
+                projects.find(item => item.cwd.replace(/\/+$/, "") === selected.cwd?.replace(/\/+$/, "")) ??
+                (selected.cwd ? { id: `folder:${selected.cwd}`, name: folder(selected.cwd), cwd: selected.cwd } : null)
+              }
+              onSelect={moveChat}
+              onAdd={() => void moveChatToFolder()}
+            />
           )}
-        </div>
-      ) : (
-        children
-      )}
-      <ComposerRow className="composer-meta">
-        {visible("project") && selected && !selected.motherAgent && (
-          <ProjectMenu
-            variant="chip"
-            label="Change folder"
-            addLabel="Choose folder…"
-            allowNone={false}
-            projects={projects}
-            disabled={!ready || !connected || readOnlyRun}
-            selected={
-              projects.find(item => item.cwd.replace(/\/+$/, "") === selected.cwd?.replace(/\/+$/, "")) ??
-              (selected.cwd ? { id: `folder:${selected.cwd}`, name: folder(selected.cwd), cwd: selected.cwd } : null)
-            }
-            onSelect={moveChat}
-            onAdd={() => void moveChatToFolder()}
-          />
-        )}
-        {visible("branch") && selected?.cwd && !selected.motherAgent && (
-          <BranchChip key={selected.id} threadId={selected.id} running={!!activeTurn} onNotice={setSlashNotice} />
-        )}
-        <span className="composer-hint">
-          {clearing ? "You can type now. Send will be ready when the new chat opens." : selectedLiveError
-            ? `Not following live (${selectedLiveError}); the chat refreshes every few seconds.`
-            : selected && historyOnly[selected.id]
-              ? "This agent is running in an earlier Elpis runtime. Its completed history will appear when it finishes."
-              : ""}
-        </span>
-        <ElpisFeatures subagents={!selected?.motherAgent} />
-      </ComposerRow>
+          {visible("branch") && selected?.cwd && !selected.motherAgent && (
+            <BranchChip key={selected.id} threadId={selected.id} running={!!activeTurn} onNotice={setSlashNotice} />
+          )}
+          <span className="composer-hint">
+            {clearing ? "You can type now. Send will be ready when the new chat opens." : selectedLiveError
+              ? `Not following live (${selectedLiveError}); the chat refreshes every few seconds.`
+              : selected && historyOnly[selected.id]
+                ? "This agent is running in an earlier Elpis runtime. Its completed history will appear when it finishes."
+                : ""}
+          </span>
+          <ElpisFeatures subagents={!selected?.motherAgent} />
+        </ComposerRow>
+      </div>
     </div>
   );
 }

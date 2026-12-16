@@ -118,7 +118,7 @@ test('delete is available from the row for active and paused automations, and ca
   } finally { await f.close(); }
 });
 
-test('a paused reminder stays visible on return and Resume shows its next run', async () => {
+test('Scheduled opens on Active, keeps paused reminders under Paused and follows Resume to the next run', async () => {
   const f = await loveSpotFixture({ automations: true });
   try {
     const { page } = f;
@@ -134,14 +134,19 @@ test('a paused reminder stays visible on return and Resume shows its next run', 
     await row.getByText('Paused', { exact: true }).waitFor();
     await page.reload();
     await schedule.click();
-    await row.getByText('Paused', { exact: true }).waitFor();
-    await page.getByRole('radio', { name: 'Active', exact: true }).click();
+    const filter = page.getByRole('radiogroup', { name: 'Show', exact: true });
+    await filter.getByRole('radio', { name: 'Active', exact: true, checked: true }).waitFor();
+    assert.deepEqual(await filter.getByRole('radio').allInnerTexts(), ['Active', 'Paused', 'Ended']);
+    const colors = await filter.locator('svg').evaluateAll((icons: Element[]) => icons.map(icon => getComputedStyle(icon).color));
+    assert.equal(new Set(colors).size, 3, 'each labeled status has its own color');
     await page.getByText('No active automations', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Show all automations' }).click();
-    await page.getByRole('radio', { name: 'Paused', exact: true }).click();
+    assert.equal(await row.count(), 0);
+    await filter.getByRole('radio', { name: 'Active', exact: true }).press('ArrowRight');
+    await row.getByText('Paused', { exact: true }).waitFor();
     await row.locator('.automation-summary').click();
     await row.getByRole('button', { name: 'Resume', exact: true }).click();
     await row.locator('.automation-next').filter({ hasText: /\d{4} at \d{2}:\d{2}$/ }).waitFor();
+    await filter.getByRole('radio', { name: 'Active', exact: true, checked: true }).waitFor();
     assert.equal(await row.locator('.automation-cadence').innerText(), 'Once');
     assert.equal(await row.locator('.automation-state').count(), 0);
     assert.equal(f.turns.length, 0);
@@ -361,6 +366,11 @@ test('each run opens its own chat after editing the schedule, without another se
     await instruction.fill('Second check');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await run.click();
+    const history = row.getByRole('button', { name: 'Run history (2)', exact: true });
+    await history.waitFor();
+    assert.equal(await runs.count(), 1);
+    assert.match(await runs.first().innerText(), /Last run/);
+    await history.press('Enter');
     await runs.nth(1).waitFor();
     assert.equal(f.chats.length, 2);
     await require('./controls.cts').captureReview(page, 'schedule-history');
@@ -450,9 +460,10 @@ test('Scheduled keeps one-off times distinct from recurring dates and keyboard d
     { ...daily, id: 'once', title, target: 'matilda', nextRunAt: Date.UTC(2099, 0, 1, 19),
       rule: 'DTSTART;TZID=Asia/Kathmandu:20990102T004500\nRRULE:FREQ=DAILY;COUNT=1',
       description: 'Once, 2099-01-02 at 00:45 (Asia/Kathmandu)' },
+    { ...daily, id: 'waiting', title: 'Review the draft', status: 'paused', nextRunAt: null },
     { ...daily, id: 'paused', title: 'Review the complete project history', status: 'paused', model,
       cwd: '/work/release-notes', nextRunAt: null },
-    daily,
+    { ...daily, prompt: 'Review the reports. '.repeat(16) + 'Include the release checklist.' },
   ];
   const f = await fixture({ width: 1400, height: 980, routes: { '/api/automations': () => ({ data }) } });
   try {
@@ -472,17 +483,12 @@ test('Scheduled keeps one-off times distinct from recurring dates and keyboard d
     assert.equal(await recurring.locator('.automation-cadence').innerText(), 'Every day');
     assert.equal(await recurring.locator('.automation-next').innerText(), 'Jan 1, 2099 at 08:00');
     assert.equal(await recurring.locator('.automation-zone').innerText(), 'UTC');
-    for (const [row, time, zone] of [[once, '00:45', 'Asia/Kathmandu'], [recurring, '08:00', 'UTC'], [paused, '08:00', 'UTC']] as const) {
+    for (const [row, time, zone] of [[once, '00:45', 'Asia/Kathmandu'], [recurring, '08:00', 'UTC']] as const) {
       const text = await row.locator('.automation-summary').innerText();
       assert.equal(text.split(time).length, 2, 'show the run time once');
       assert.equal(text.split(zone).length, 2, 'show the time zone once');
     }
-    const identity = await paused.locator('.automation-identity').innerText();
-    assert.ok(identity.includes(model) && identity.includes('release-notes'), 'show the model and project under the task');
-    assert.match(await paused.locator('.automation-cadence').innerText(), /^Every day at 08:00\s+UTC$/);
-    assert.equal(await paused.locator('.automation-zone').innerText(), 'UTC');
-    assert.equal(await paused.locator('.automation-state').innerText(), 'Paused');
-    assert.equal(await paused.locator('.automation-next').count(), 0);
+    assert.equal(await paused.count(), 0);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await assertUiFit(list, 'desktop schedule labels');
     assert.ok(await list.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1), 'desktop list fits');
@@ -492,20 +498,44 @@ test('Scheduled keeps one-off times distinct from recurring dates and keyboard d
         const { x, top } = item.getBoundingClientRect();
         return { x, top };
       }));
-      assert.equal(positions.length, data.length);
+      assert.equal(positions.length, data.filter(item => item.status === 'active').length);
       assert.ok(header && Math.abs(header.x - positions[0].x) <= 1, heading + ' lines up with its first cell');
       for (let i = 1; i < positions.length; i++) {
         assert.ok(positions[i].top > positions[i - 1].top && Math.abs(positions[i].x - positions[0].x) <= 1,
           selector + ' aligns across rows with different titles and badges: ' + JSON.stringify(positions));
       }
     }
+    const summary = recurring.getByRole('button', { name: daily.title, exact: true });
+    await summary.click();
+    const prompt = recurring.locator('.automation-prompt');
+    assert.doesNotMatch(await prompt.innerText(), /release checklist/);
+    const gap = await recurring.evaluate((row: HTMLElement) => {
+      const top = row.querySelector('.automation-prompt')!.getBoundingClientRect().top;
+      return top - row.querySelector('.automation-heading')!.getBoundingClientRect().bottom;
+    });
+    assert.ok(gap >= 12, 'the expanded instruction clears the hover surface');
+    await recurring.getByRole('button', { name: 'Show full instruction' }).press('Enter');
+    assert.match(await prompt.innerText(), /Include the release checklist\./);
+    await recurring.getByRole('button', { name: 'Show less' }).click();
+    assert.doesNotMatch(await prompt.innerText(), /release checklist/);
+    await summary.click();
     await page.setViewportSize({ width: 360, height: 980 });
     await columns.waitFor({ state: 'hidden' });
     await assertUiFit(list, 'narrow schedule labels');
     assert.match(await once.locator('.automation-when').innerText(), /Next\s*Jan 2, 2099 at 00:45/);
     assert.ok(await list.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1), 'no horizontal scrolling');
 
-    const first = once.locator('.automation-summary');
+    await page.getByRole('radio', { name: 'Paused', exact: true }).click();
+    const identity = await paused.locator('.automation-identity').innerText();
+    assert.ok(identity.includes(model) && identity.includes('release-notes'), 'show the model and project under the task');
+    assert.match(await paused.locator('.automation-cadence').innerText(), /^Every day at 08:00\s+UTC$/);
+    const pausedText = await paused.locator('.automation-summary').innerText();
+    assert.equal(pausedText.split('UTC').length, 2);
+    assert.equal(pausedText.split('08:00').length, 2);
+    assert.equal(await paused.locator('.automation-state').innerText(), 'Paused');
+    assert.equal(await paused.locator('.automation-next').count(), 0);
+    await assertUiFit(list, 'narrow paused schedule with long project and model');
+    const first = list.locator('[data-automation-id="waiting"] .automation-summary');
     const second = paused.locator('.automation-summary');
     const remove = paused.getByRole('button', { name: 'Delete Review the complete project history', exact: true });
     const focused = (el: HTMLElement) => el === document.activeElement;
@@ -540,7 +570,7 @@ test('Scheduled keeps one-off times distinct from recurring dates and keyboard d
     await page.keyboard.press('Escape');
     await paused.locator('.automation-summary:focus[aria-expanded="false"]').waitFor();
     assert.equal(await edit.count(), 0, 'Escape closes the expanded actions');
-    assert.equal(await list.locator('.automation').count(), 3);
+    assert.equal(await list.locator('.automation').count(), 2);
     assert.equal(f.posts.some(({ path }: { path: string }) => path.startsWith('/api/automations')), false);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
@@ -564,6 +594,8 @@ test('Scheduled offers Retry when the list cannot load and shows saved tasks aft
     assert.equal(await view.getByText('No automations yet').count(), 0);
     available = true;
     await retry.press('Enter');
+    await view.getByText('No active automations', { exact: true }).waitFor();
+    await view.getByRole('radio', { name: 'Ended', exact: true }).click();
     const row = view.locator('.automation').filter({ hasText: task.title });
     await row.locator('.automation-state').filter({ hasText: 'Ended' }).waitFor();
     assert.equal(await row.locator('.automation-next').count(), 0);

@@ -57,7 +57,7 @@ const FALLBACK_NOTE: Record<Fallback, string> = {
   auto: "Uses the ChatGPT sign-in while Elpis is signed in to ChatGPT, otherwise Local WhisperType.",
   local: "Audio stays on this computer. Uses your installed WhisperType model.",
   codex: "Audio goes to ChatGPT, using Elpis's ChatGPT sign-in.",
-  openrouter: "Audio goes to OpenRouter. Charges apply per use.",
+  openrouter: "Save a model without a key. Dictation requires a key and sends audio to OpenRouter. Charges apply per use.",
 };
 
 /** One engine for every chat, or let each chat choose and keep its existing fallback. */
@@ -123,11 +123,9 @@ function WhisperTypeSettings({
   // only a draft, and the model catalog alone cannot confirm transcription.
   const changed = mode !== savedMode || selected !== savedBackend || (selected === "openrouter" && model !== savedModel);
   const mismatch = selected !== "auto" && route?.backend && route.backend !== selected;
-  const missingKey = selected === "openrouter" &&
-    ((showModels && needsKey(catalogError)) || (savedBackend === "openrouter" && needsKey(route?.reason)));
-  const checking = refreshing || (selected === "openrouter" && showModels && readingModels);
+  const missingKey = selected === "openrouter" && savedBackend === "openrouter" && needsKey(route?.reason);
   const configured = !changed && !mismatch && route?.available;
-  const status = busy ? "Saving…" : missingKey ? "API key needed" : checking ? "Checking…"
+  const status = busy ? "Saving…" : missingKey ? "API key needed" : refreshing ? "Checking…"
     : needsModel ? "Model needed" : changed ? "Not saved" : configured ? "Configured" : "Unavailable";
   const reason = !changed && !route?.available && route?.reason ? plainMessage(route.reason) : "";
   const knownReason = [
@@ -137,15 +135,14 @@ function WhisperTypeSettings({
   const provider = mode === "provider" ? `Per chat · ${ENGINE[selected]} fallback` : ENGINE[selected];
   const savedProvider = route?.label || ENGINE[selected];
   const statusHelp = missingKey ? "Add your OpenRouter API key in Models & accounts."
-    : changed || checking || busy ? provider
+    : changed || refreshing || busy ? provider
     : configured ? (mode === "provider" ? `Per chat · ${savedProvider} fallback` : savedProvider)
     : knownReason ? reason : `Check ${ENGINE[selected]} dictation settings.`;
   const catalogHelp = readingModels ? "Loading OpenRouter audio models…"
-    : needsKey(catalogError) ? (missingKey ? "Choose an audio model after connecting." : "Add an API key for this connection. Open Models & accounts.")
     : catalogError ? "Couldn’t load audio models. Check the connection or enter a custom model."
     : !models.length ? "No audio models found. Enter a custom model."
     : mode === "openrouter" ? "Used for dictation in every chat." : "Choose a model that accepts audio.";
-  const blocked = disabled || busy || refreshing || needsModel || missingKey;
+  const blocked = disabled || busy || refreshing || needsModel;
   const warning = status === "Unavailable" || status === "API key needed" || status === "Model needed";
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -180,7 +177,7 @@ function WhisperTypeSettings({
         description={
           <>
             <span id="openrouter-transcription-status" role="status">{catalogHelp}</span>
-            {catalogError && <Details detail={catalogError} />}
+            {catalogError && !needsKey(catalogError) && <Details detail={catalogError} />}
           </>
         }
       >

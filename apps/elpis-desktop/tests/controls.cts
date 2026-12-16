@@ -256,12 +256,15 @@ async function reopenChat(page: Page) {
   await page.locator(`.thread-row[data-thread-id="${id}"] .thread-link`).first().click();
 }
 
-/** Both Zen controls must visibly change the leaf interior, even with a custom accent. */
+/** Both Zen controls keep a black outline as the fill changes, even with a custom accent. */
 async function checkZenLeaf(control: Locator, enabled: boolean) {
-  const fill = await control.locator('svg:visible').evaluate(svg => {
+  const { fill, stroke, strokeWidth, strokeOpacity } = await control.locator('svg:visible').evaluate(svg => {
     const shape = svg.querySelector('path') ?? svg;
-    return getComputedStyle(shape).fill;
+    const { fill, stroke, strokeWidth, strokeOpacity } = getComputedStyle(shape);
+    return { fill, stroke, strokeWidth, strokeOpacity };
   });
+  if (stroke !== 'rgb(0, 0, 0)' || !(parseFloat(strokeWidth) > 0) || Number(strokeOpacity) !== 1)
+    throw Error(`Expected a solid black Zen leaf outline, got ${stroke} at ${strokeWidth} and opacity ${strokeOpacity}`);
   const [red = 0, green = 0, blue = 0] = (fill.match(/\d+/g) ?? []).map(Number);
   const matches = enabled ? green > red && green > blue : red >= green && green > blue * 2;
   if (!matches || !fill.startsWith('rgb(')) throw Error(`Expected a solid ${enabled ? 'green' : 'yellow'} Zen leaf, got ${fill}`);

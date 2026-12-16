@@ -27,6 +27,10 @@ const chips = (page: Page) => list(page).locator('[data-slot="attachment-chip"]'
 const alerts = (page: Page) => page.locator('.composer [role="alert"]');
 const turns = (f: Fixture) => f.posts.filter(post => /\/threads\/chat-a\/(turns|steer)$/.test(post.path));
 const plus = (page: Page) => page.getByRole('button', { name: 'Add files and more', exact: true });
+const draftTextLeft = (composer: Locator) => composer.evaluate(box => {
+  const style = getComputedStyle(box);
+  return box.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+});
 /** Through the + menu and its one item, the way a person does. */
 async function chooseFiles(page: Page, files: Parameters<FileChooser['setFiles']>[0]) {
   await plus(page).click();
@@ -117,6 +121,15 @@ test('pasting five files attaches all five, the same five a drop or the chooser 
   assert.deepEqual(await chips(page).locator('[data-slot="attachment-name"]').allInnerTexts(), ['notes.md', 'first.png', 'todo.txt', 'second.png', 'brief.pdf']);
   assert.equal(await list(page).getByRole('img').count(), 2, 'a thumbnail for each picture');
   assert.equal(await alerts(page).count(), 0);
+  await f.composer.fill('Review these files');
+  const first = chips(page).first();
+  async function checkLeadingFile(name: string) {
+    assert.equal(await first.locator('[data-slot="attachment-name"]').innerText(), name);
+    assert.equal(await first.evaluate(chip => chip.getBoundingClientRect().left), await draftTextLeft(f.composer), `${name} starts at the draft text edge`);
+  }
+  await checkLeadingFile('notes.md');
+  await first.getByRole('button', { name: 'Remove notes.md' }).click();
+  await checkLeadingFile('first.png');
 }));
 
 test('twenty files fit; of twenty-two the last two are named in one notice and the + menu waits', () => using({}, async f => {
@@ -199,7 +212,7 @@ for (const colorScheme of ['light']) for (const width of [390]) {
         const composerNode = document.querySelector('.composer'); if (!composerNode) throw Error('Composer missing'); const composer = composerNode.getBoundingClientRect();
         const boxes = [...document.querySelectorAll('[data-slot="attachment-chip"]')].map(chip => {
           const box = chip.getBoundingClientRect(), name = chip.querySelector<HTMLElement>('[data-slot="attachment-name"]'), thumbnail = chip.querySelector('[data-slot="attachment-thumb"]'), button = chip.querySelector('button'); if (!name || !thumbnail || !button) throw Error('Attachment chip missing'); const thumb = thumbnail.getBoundingClientRect();
-          return { top: Math.round(box.top), left: Math.round(box.left), right: Math.round(box.right), bottom: Math.round(box.bottom), height: Math.round(box.height), inside: box.left >= composer.left && box.right <= composer.right + 0.5 && box.width > 0, nameClipped: name.scrollWidth > name.clientWidth && !name.title, thumbHigh: Math.round(thumb.height), remove: button.getBoundingClientRect().right <= box.right + 0.5 };
+          return { top: Math.round(box.top), left: box.left, right: Math.round(box.right), bottom: Math.round(box.bottom), height: Math.round(box.height), inside: box.left >= composer.left && box.right <= composer.right + 0.5 && box.width > 0, nameClipped: name.scrollWidth > name.clientWidth && !name.title, thumbHigh: Math.round(thumb.height), remove: button.getBoundingClientRect().right <= box.right + 0.5 };
         });
         return { boxes, scrolls: document.documentElement.scrollWidth > window.innerWidth };
       });
@@ -209,7 +222,12 @@ for (const colorScheme of ['light']) for (const width of [390]) {
       assert.equal(new Set(fit.boxes.map(box => box.height)).size, 1, 'one chip height');
       assert.equal(new Set(fit.boxes.map(box => box.thumbHigh)).size, 1, 'one thumbnail size');
       const rows = Map.groupBy(fit.boxes, box => box.top); assert.ok(rows.size >= 2, 'the chips wrap onto more rows');
-      for (const row of rows.values()) { const first = row[0]; assert.ok(first); assert.ok(row.every(box => box.bottom === first.bottom), 'chips in a row line up'); }
+      const textLeft = await draftTextLeft(f.composer);
+      for (const row of rows.values()) {
+        const first = row[0]; assert.ok(first);
+        assert.equal(first.left, textLeft, 'each wrapped row starts at the draft text edge');
+        assert.ok(row.every(box => box.bottom === first.bottom), 'chips in a row line up');
+      }
       assert.equal(fit.scrolls, false, 'the page does not scroll sideways');
       if (shots) { fs.mkdirSync(shots, { recursive: true }); await f.page.screenshot({ path: path.join(shots, `attachments-${colorScheme}-${width}.png`) }); }
       assert.deepEqual(f.errors, []);

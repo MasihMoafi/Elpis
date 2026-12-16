@@ -95,8 +95,21 @@ export function WorkspaceHeader({
 }: Props) {
   const { view, workflowTab, setWorkflowTab } = pages;
   const { composerRef } = composer;
-  const parent = find(selected?.parentThreadId),
-    source = find(selected?.forkedFromId);
+  const chat = view === "chat" ? selected : null;
+  const parentId = chat?.parentThreadId;
+  const sourceId = chat?.forkedFromId;
+  const parent = find(parentId);
+  const source = find(sourceId);
+  const parentTitle = parent ? title(parent) : "parent conversation";
+  const sourceTitle = source ? title(source) : "original chat";
+  const model = chat && isAgentRun(chat) ? agentModelLabel(chat, models) : "";
+  const metadata = chat && (meta || model) && (
+    <p className="thread-meta" title={[meta, model].filter(Boolean).join(" · ")}>
+      {meta && <bdi>{meta}</bdi>}
+      {meta && model && " · "}
+      {model && <span>{model}</span>}
+    </p>
+  );
   return (
     <header className={`workspace-header${heading ? "" : " untitled"}`}>
       <ImproveElpis {...(view === "chat" && selected ? { threadId: selected.id } : {})} />
@@ -172,39 +185,40 @@ export function WorkspaceHeader({
               Love Spot
             </Button>
           )}
-        {view === "chat" && selected && meta && <p className="thread-meta">{meta}</p>}
-        {view === "chat" && selected && isAgentRun(selected) && !!selected.model && (
-          <p className="thread-meta basis-full">{agentModelLabel(selected, models)}</p>
-        )}
-        {view === "chat" && selected && (selected.parentThreadId || selected.forkedFromId) && (
-          <p className="thread-links">
-            {selected.parentThreadId && (
-              <Button
-                variant="link"
-                size="xs"
-                aria-label={`Open parent: ${parent ? title(parent) : "parent conversation"}`}
-                onClick={() => {
-                  void openById(selected.parentThreadId!);
-                }}
-              >
-                Agent of {parent ? title(parent) : "its parent conversation"}
-              </Button>
+        {chat && (model || parentId || sourceId) ? (
+          <div className="thread-context">
+            {metadata}
+            {(parentId || sourceId) && (
+              <p className="thread-links">
+                {parentId && (
+                  <Button
+                    variant="link"
+                    size="xs"
+                    className="thread-relation"
+                    aria-label={`Open parent: ${parentTitle}`}
+                    title={parentTitle}
+                    onClick={() => void openById(parentId)}
+                  >
+                    <span className="truncate">Agent of <bdi>{parent ? parentTitle : "its parent conversation"}</bdi></span>
+                  </Button>
+                )}
+                {parentId && <AgentAssignment key={chat.id} thread={chat} />}
+                {sourceId && (
+                  <Button
+                    variant="link"
+                    size="xs"
+                    className="thread-relation"
+                    aria-label={`Open original: ${sourceTitle}`}
+                    title={sourceTitle}
+                    onClick={() => void openById(sourceId)}
+                  >
+                    <span className="truncate">Continued from <bdi>{source ? sourceTitle : "the original chat"}</bdi></span>
+                  </Button>
+                )}
+              </p>
             )}
-            {selected.parentThreadId && <AgentAssignment key={selected.id} thread={selected} />}
-            {selected.forkedFromId && (
-              <Button
-                variant="link"
-                size="xs"
-                aria-label={`Open original: ${source ? title(source) : "original chat"}`}
-                onClick={() => {
-                  void openById(selected.forkedFromId!);
-                }}
-              >
-                Continued from {source ? title(source) : "the original chat"}
-              </Button>
-            )}
-          </p>
-        )}
+          </div>
+        ) : metadata}
       </div>
       {view === "loveSpot" && <div ref={setLoveToolbarHost} className="love-spot-toolbar-host" />}
       {view === "chat" && desktop && (

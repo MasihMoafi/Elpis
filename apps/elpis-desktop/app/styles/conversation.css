@@ -142,6 +142,20 @@
 /* Workspace hierarchy and requests stay separate from the scrolling task list. */
 .workspace-header > .min-w-0 { order:1; }
 .workspace-header > .mobile-menu, .workspace-header > .mobile-brand { order:0; }
+/* Keep the agent next to its tabs. A split pane can be narrower than the window. */
+.header-titles:has(> .thread-context) { container:chat-heading / inline-size; align-items:center; }
+.header-titles:has(> .thread-context) > :is(.tab-strip, .header-title-row) { flex:0 1 auto; max-width:calc(100% - 360px); }
+.thread-context { display:flex; align-items:center; gap:12px; min-width:0; flex:1 1 0; }
+.thread-context .thread-meta { min-width:0; }
+.thread-context .thread-links { align-items:center; flex-wrap:nowrap; min-width:min(100%, 12em); }
+.thread-links .thread-relation { flex-shrink:1; min-width:0; max-width:22em; }
+@container chat-heading (width < 560px) {
+  .header-titles:has(> .thread-context) > :is(.tab-strip, .header-title-row) { max-width:100%; }
+  .thread-context { flex-basis:100%; }
+}
+@container chat-heading (width < 320px) {
+  .thread-context, .thread-context .thread-links { flex-wrap:wrap; row-gap:4px; }
+}
 .pending-input-anchor { order:2; margin-left:auto; min-width:0; }
 .pending-input-trigger { gap:6px; max-width:300px; }
 .pending-count { display:grid; place-items:center; min-width:18px; height:18px; padding:0 4px; background:var(--primary); color:var(--primary-foreground); font-size:var(--text-small); }
@@ -336,9 +350,30 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .worked-for-body { padding-top:var(--chat-step-gap); }
 .worked-for-body > .activity-group:last-child { margin-bottom:0; }
 
+/* The rounded editor sits inside a continuous rim and footer. Read-only notices
+   and the other corner styles keep their existing independent surfaces. */
+.composer-frame { display:contents; }
+:root[data-corners="rounded"] .composer-frame:has(> .composer) {
+  --frame-inset:6px;
+  --editor-radius:calc(2 * var(--corner-radius-lg));
+  display:block; max-width:var(--transcript-width, 740px); margin-inline:auto;
+  padding:var(--frame-inset); border-radius:calc(var(--editor-radius) + var(--frame-inset));
+  background:color-mix(in srgb, var(--ink) 12%, var(--canvas));
+}
+:root[data-corners="rounded"] .composer-frame > .composer {
+  border-radius:var(--editor-radius); box-shadow:0 1px 2px var(--thread-hairline);
+}
+:root[data-corners="rounded"] .composer-frame > .composer + .composer-meta {
+  margin-top:0; padding:var(--chat-control-gap) 0 2px; border:0; background:transparent;
+}
+:root[data-corners="rounded"] .composer-tray + .composer-working:empty + .composer-frame {
+  border-top-left-radius:0; border-top-right-radius:0;
+}
+
 /* Sent and edited text follow the composer. Its toolbar has a separate inset. */
 .message.user { padding:var(--chat-content-block) var(--chat-content-inset); }
 .composer { --toolbar-inset:var(--chat-control-gap); padding:var(--chat-content-block) var(--toolbar-inset) var(--toolbar-inset) var(--chat-content-inset); }
+.composer > [data-slot="attachment-chips"] { padding-inline:0 calc(var(--chat-content-inset) - var(--toolbar-inset)); }
 .message.user.editing > textarea { border:0; padding-block:0; background:transparent; }
 /* Keep the bevel on the card. Give glyphs and selections room on either side without moving the text. */
 .composer > textarea, .message.user > :is(.message-body, textarea) {

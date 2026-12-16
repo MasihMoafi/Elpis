@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { ExchangeDialogue, useExchanges } from "@/components/roadmap-connections";
 import { connections } from "@/lib/roadmap";
 import type { WorkflowRun } from "@/lib/workflow-identity";
-import { sessionTeamMap } from "@/lib/session-team-map";
+import { mergeSessionTeam, sessionTeamMap } from "@/lib/session-team-map";
 import { TeamNavigation } from "./team-navigation";
 import { FocusedSession, SessionNode } from "./session-node";
 
@@ -103,7 +103,7 @@ export function SessionsMap({
     sources.current = { messages, runs, threads, teamRoot, waitingIds };
     // History and chat names can arrive after the cards. Draw them before the next request completes.
     redraw.current?.();
-    if (previous.runs !== runs || previous.threads !== threads) refresh.current();
+    if (previous.runs !== runs) refresh.current();
   }, [messages, runs, threads, teamRoot, waitingIds]);
   // A run he renames shows its new name at once, without restarting a reading that is under way.
   useEffect(() => { named.current = runNames; refresh.current(); }, [runNames]);
@@ -113,17 +113,10 @@ export function SessionsMap({
       const { messages, runs, threads, teamRoot, waitingIds } = sources.current;
       const family = teamRoot ? sessionTeamMap(teamRoot, threads, waitingIds, read) : empty;
       const focus = !showAll && family.nodes.length > 0;
-      const value = focus ? family : { ...read, nodes: read.nodes.map(node => {
+      const value = focus ? family : mergeSessionTeam({ ...read, nodes: read.nodes.map(node => {
         const own = node.kind === "workflow" ? named.current?.[node.id.slice("workflow:".length)]?.name : undefined;
         return own ? { ...node, title: own } : node;
-      }) };
-      // The global list may not have learned about a newly spawned family yet.
-      if (showAll && family.nodes.length) {
-        const ids = new Set(value.nodes.map(node => node.id));
-        const links = new Set(value.edges.map(edge => JSON.stringify([edge.source, edge.target])));
-        value.nodes.push(...family.nodes.filter(node => !ids.has(node.id)));
-        value.edges = [...value.edges, ...family.edges.filter(edge => !links.has(JSON.stringify([edge.source, edge.target])))];
-      }
+      }) }, showAll ? family : empty);
       const people = new Map(threads.map(thread => [thread.id, thread]));
       const lookup = new Map(value.nodes.map(n => [n.threadId, n.id]));
       const endpoint = (id: string) => {

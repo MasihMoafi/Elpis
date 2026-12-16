@@ -8,6 +8,7 @@ import { WindowControls } from "@/components/window-controls";
 import { MatildaCompanion } from "@/components/matilda-companion";
 import { NavButtons } from "@/components/nav-buttons";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { createChatNavigation } from "@/lib/chat-navigation";
 import type { useNavHistory } from "@/lib/nav-history";
 import { savePreferences, type useAppPreferences } from "@/lib/preferences";
@@ -76,16 +77,21 @@ export function WorkspaceTitleBar({
   shortcutAction,
 }: Props) {
   const zen = showZen && (
-    <Button
-      variant={preferences.zenMode ? "secondary" : "ghost"}
-      size="icon-sm"
-      aria-label="Zen"
-      aria-pressed={preferences.zenMode}
-      title={preferences.zenMode ? "Turn off Zen and unpin this window" : "Turn on Zen to pin this window and quiet routine alerts"}
-      onClick={() => savePreferences({ zenMode: !preferences.zenMode })}
+    <Tooltip
+      side="bottom"
+      content={preferences.zenMode ? "Turn off Zen" : "Turn on Zen"}
+      detail={preferences.zenMode ? "Unpin this window" : "Pin this window and quiet routine alerts"}
     >
-      <ZenLeaf enabled={preferences.zenMode} />
-    </Button>
+      <Button
+        variant={preferences.zenMode ? "secondary" : "ghost"}
+        size="icon-sm"
+        aria-label="Zen"
+        aria-pressed={preferences.zenMode}
+        onClick={() => savePreferences({ zenMode: !preferences.zenMode })}
+      >
+        <ZenLeaf enabled={preferences.zenMode} />
+      </Button>
+    </Tooltip>
   );
   return (
     <>

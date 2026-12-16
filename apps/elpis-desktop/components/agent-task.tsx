@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useMemo, type ComponentProps, type ReactNode } from "react";
 import { agentLabel, taskOf, type Thread } from "@/lib/api";
+import { recordedAgentName } from "@/lib/agent-runs.mts";
 import { agentState, stateLabels } from "@/lib/agents";
 import type { TaskPlan } from "@/components/task-list";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -41,7 +42,7 @@ function useTask(id: string, selected?: Thread) {
   const tasks = useContext(Tasks);
   const thread = tasks?.byId.get(id) ?? selected;
   const state = thread && agentState(thread, tasks?.waitingIds);
-  const name = thread?.name?.trim();
+  const name = thread && recordedAgentName(thread);
   const named = thread && name && name !== thread.agentNickname && name !== agentLabel(thread) ? name : undefined;
   // A chat preview can be a private kickoff. Use only user-facing task fields.
   const recorded = tasks?.workflowSteps.get(id)?.title;

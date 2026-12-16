@@ -3,7 +3,8 @@ import { EventEmitter } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { mock, test } from "node:test";
-import { handleWorkflowRoutes } from "./server-workflows.mts";
+import { followChats, handleWorkflowRoutes } from "./server-workflows.mts";
+import type { SessionsGraph } from "../lib/sessions-map.ts";
 import { startDesktopServer } from "./server.mts";
 import { createTestTempDir, removeTestTempDir } from "../tests/temp-root.cts";
 
@@ -34,6 +35,91 @@ test("sessions map route joins owner records and excludes unrelated chats by def
   assert(graph.edges.some((edge: { source: string; target: string }) => edge.source === "workflow:run" && edge.target === "thread:agent"));
   assert(!graph.nodes.some((node: { threadId?: string }) => node.threadId === "other"));
   assert((await mapOf(client, "?all=1")).nodes.some((node: { threadId?: string }) => node.threadId === "other"));
+});
+
+test("overlapping pages and a repeated cursor keep one current record for each agent", async () => {
+  let olderRead = false;
+  const client = Object.assign(new EventEmitter(), {
+    listThreads: async ({ cursor }: { cursor?: string }) => {
+      if (!cursor) return { data: [
+        { id: "lead", parentThreadId: "project", name: "Review", status: { type: "idle" }, updatedAt: 20 },
+      ], nextCursor: "older" };
+      assert.equal(cursor, "older");
+      assert.equal(olderRead, false, "do not request the same page twice");
+      olderRead = true;
+      return { data: [
+        { id: "project" }, { id: "other" },
+        { id: "lead", parentThreadId: "other", name: "Old name", status: { type: "active" }, updatedAt: 10 },
+        { id: "leaf", parentThreadId: "lead", name: "Inspect imports" },
+      ], nextCursor: "older" };
+    },
+    workflowHistory: async () => ({ data: [] }),
+  });
+  followChats(client as never);
+  client.emit("event", { type: "message", data: { method: "thread/started", params: {
+    thread: { id: "lead", parentThreadId: "project", name: "Starting", status: { type: "active" } },
+  } } });
+  const graph: SessionsGraph = await mapOf(client);
+  assert.equal(graph.nodes.length, 3);
+  assert.deepEqual(graph.edges, [
+    { source: "thread:project", target: "thread:lead" },
+    { source: "thread:lead", target: "thread:leaf" },
+  ]);
+  const lead = graph.nodes.find(node => node.threadId === "lead");
+  assert.equal(lead?.title, "Review");
+  assert.equal(lead?.state, "idle");
+  assert.equal(lead?.updatedAt, 20);
+});
+
+test("live agents hide kickoff text and leave the Map when closed, archived or deleted", async () => {
+  const client = Object.assign(new EventEmitter(), {
+    listThreads: async () => ({ data: [{ id: "project" }], nextCursor: null }),
+    workflowHistory: async () => ({ data: [] }),
+  });
+  followChats(client as never);
+  const message = (method: string, params: object) => client.emit("event", { type: "message", data: { method, params } });
+  for (const id of ["visible", "closed", "archived", "deleted"]) {
+    message("thread/started", { thread: {
+      id, parentThreadId: "project", agentNickname: "Ada", name: "PRIVATE_KICKOFF", preview: "PRIVATE_KICKOFF",
+    } });
+    if (id !== "visible") message(`thread/${id}`, { threadId: id });
+  }
+  const graph: SessionsGraph = await mapOf(client);
+  assert.deepEqual(graph.nodes.map(node => node.threadId), ["project", "visible"]);
+  assert.equal(graph.nodes.find(node => node.threadId === "visible")?.title, "Ada");
+  assert.doesNotMatch(JSON.stringify(graph), /PRIVATE_KICKOFF/);
+});
+
+test("the Map keeps a burst of previewless agents and their teams until the chat list catches up", async () => {
+  const client = Object.assign(new EventEmitter(), {
+    listThreads: async () => ({ data: [{ id: "project" }], nextCursor: null }),
+    workflowHistory: async () => ({ data: [] }),
+  });
+  followChats(client as never);
+  const start = (thread: object) => client.emit("event", {
+    type: "message", data: { method: "thread/started", params: { thread: { preview: "", status: { type: "idle" }, ...thread } } },
+  });
+  start({ id: "unused" });
+  const expected = new Map<string, string>();
+  for (let i = 0; i < 203; i++) {
+    const id = `lead-${i}`;
+    start({ id, parentThreadId: "project", agentNickname: `Reviewer ${i}` });
+    expected.set(`thread:${id}`, "thread:project");
+    if (i >= 5) continue;
+    for (let j = 0; j < 9; j++) {
+      const child = `leaf-${i}-${j}`;
+      const spawn = { parent_thread_id: id, agent_path: `/root/lead_${i}/check_${j}` };
+      start({ id: child, source: { subagent: { thread_spawn: spawn } } });
+      expected.set(`thread:${child}`, `thread:${id}`);
+    }
+  }
+  const graph: SessionsGraph = await mapOf(client, "?all=1");
+  assert.equal(graph.nodes.length, 249);
+  assert.equal(graph.edges.length, expected.size);
+  assert.deepEqual(new Map(graph.edges.map(({ source, target }) => [target, source])), expected);
+  assert.equal(graph.nodes.find(node => node.threadId === "lead-0")?.title, "Reviewer 0");
+  assert.equal(graph.nodes.find(node => node.threadId === "leaf-0-0")?.state, "idle");
+  assert(!graph.nodes.some(node => node.threadId === "unused"));
 });
 
 // W1: an older run that recorded no root chat was dropped by the route, so it and its agents were missing from the Map.

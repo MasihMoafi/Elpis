@@ -12,7 +12,7 @@ export function ZenLeaf({ enabled }: { enabled: boolean }) {
       size={16}
       aria-hidden="true"
       fill={enabled ? "var(--zen-leaf-green)" : "var(--zen-leaf-yellow)"}
-      stroke={enabled ? "var(--success)" : "var(--warning)"}
+      stroke="black"
     />
   );
 }

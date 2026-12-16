@@ -198,7 +198,14 @@ button:disabled { cursor:not-allowed; }
 :where(:root[data-corners="rounded"]) .title-bar :focus-visible { outline-offset:1px; }
 /* The intro must not interrupt a navigation click. A starting split pane still shows its read-only composer. */
 .app-shell[data-starting] > .sidebar { visibility:hidden; }
-.app-shell { display:grid; grid-template-columns:var(--sidebar-width, 256px) minmax(0,1fr); height:100dvh; overflow:hidden; background:var(--background); color:var(--foreground); }
+/* A single inset surface below the title bar. The pane touching each outside edge owns its corners. */
+.app-shell {
+  --shell-inset:5px; --shell-radius:var(--radius-lg); --shell-ground:var(--muted);
+  --workspace-left:0px;
+  display:grid; grid-template-columns:var(--sidebar-width, 256px) minmax(0,1fr);
+  height:100dvh; padding:0 var(--shell-inset) var(--shell-inset); overflow:hidden;
+  background:var(--shell-ground); color:var(--foreground);
+}
 /* Align the last icon with the edge of the shortcut hints. The two ghost button sizes
    scale with the interface while the navigation glyphs keep their fixed size. */
 .sidebar {
@@ -207,7 +214,7 @@ button:disabled { cursor:not-allowed; }
   --sidebar-action-center:calc(var(--sidebar-inset) + var(--icon-size) / 2);
   --sidebar-action-size:calc(6 * var(--spacing));
   --sidebar-action-inset:calc(var(--sidebar-action-center) - var(--sidebar-action-size) / 2);
-  position:relative; background:var(--sidebar); border-right:1px solid var(--hairline); display:flex; flex-direction:column; min-height:0; padding:10px var(--sidebar-inset) 8px; gap:6px;
+  position:relative; background:var(--sidebar); border-radius:var(--shell-radius) 0 0 var(--shell-radius); border-right:1px solid var(--border); display:flex; flex-direction:column; min-height:0; padding:10px var(--sidebar-inset) 8px; gap:6px;
 }
 .brand { font-size:var(--text-base); font-weight:600; letter-spacing:-.01em; padding:4px var(--sidebar-inset) 8px; padding-inline-end:calc(var(--sidebar-action-center) - 3.5 * var(--spacing)); display:flex; align-items:center; gap:8px; }
 /* Never a sideways scrollbar (10 Nov screenshot: at a 200px sidebar the shortcut labels were 4px too wide). */
@@ -275,7 +282,11 @@ button:disabled { cursor:not-allowed; }
 .sidebar-status { display:flex; align-items:center; justify-content:space-between; padding:0 var(--sidebar-action-inset) 2px var(--sidebar-inset); }
 .sidebar-status .status-line { color:var(--subtle-foreground); font-size:var(--text-small); }
 .header-action { order:3; }
-.workspace { display:flex; flex-direction:column; min-width:0; min-height:0; position:relative; }
+.workspace {
+  display:flex; flex-direction:column; min-width:0; min-height:0; position:relative;
+  background:var(--background); overflow:clip;
+  border-radius:var(--workspace-left) var(--shell-radius) var(--shell-radius) var(--workspace-left);
+}
 .app-shell { --chat-shell-sidebar:var(--sidebar-width,256px); }
 .workspace-body { display:flex; flex:1; min-width:0; min-height:0; }
 .workspace-notices { display:flex; flex-direction:column; flex-shrink:0; min-width:0; max-height:32vh; overflow:auto; }
@@ -308,7 +319,7 @@ button:disabled { cursor:not-allowed; }
 .side-empty { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; color:var(--muted-foreground); font-size:var(--text-sm); }
 .side-empty p { margin:0; } .side-empty div { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; max-width:100%; padding:0 16px; }
 @media(min-width:761px) and (max-width:1000px) {
- .app-shell.panel-active { --chat-shell-sidebar:0px; grid-template-columns:1fr; }
+ .app-shell.panel-active { --workspace-left:var(--shell-radius); --chat-shell-sidebar:0px; grid-template-columns:1fr; }
  .app-shell.panel-active > .sidebar { display:none; }
  .app-shell.panel-active > .sidebar.open { display:flex; position:fixed; inset:0 auto 0 0; width:280px; z-index:30; box-shadow:0 0 0 100vmax #0008; }
  .app-shell.panel-active .mobile-menu { display:inline-flex; }
@@ -340,7 +351,9 @@ button:disabled { cursor:not-allowed; }
 .action-notices[data-place="title"] > :not(:first-child) { display:none; }
 /* An error is a quiet line under the chat, not a red band across the window (6 Nov): muted text with a small accent dot,
    centred to the chat column, fading in. */
-.error-banner.quiet { align-self:center; width:auto; max-width:min(720px, calc(100% - 32px)); margin:0 auto 8px; padding:4px 6px 4px 12px; gap:8px; border:1px solid var(--border); border-radius:999px; corner-shape:round; background:color-mix(in oklab, var(--card) 92%, transparent); color:var(--muted-foreground); font-size:var(--text-sm); box-shadow:0 2px 10px rgb(0 0 0 / 0.06); animation:quiet-notice-in .2s ease-out; }
+.error-banner:is(.quiet, .connection-notice) { align-self:center; max-width:min(720px, calc(100% - 32px)); margin:0 auto 8px; border:1px solid var(--border); corner-shape:round; }
+.error-banner.connection-notice { padding:6px 12px; border-radius:var(--radius-lg); line-height:1.5; text-align:center; }
+.error-banner.quiet { padding:4px 6px 4px 12px; gap:8px; border-radius:999px; background:color-mix(in oklab, var(--card) 92%, transparent); color:var(--muted-foreground); font-size:var(--text-sm); box-shadow:0 2px 10px rgb(0 0 0 / 0.06); animation:quiet-notice-in .2s ease-out; }
 .error-banner.quiet::before { content:""; flex:none; width:6px; height:6px; border-radius:50%; background:var(--warning); }
 @keyframes quiet-notice-in { from { opacity:0; transform:translateY(4px); } }
 /* The last reply's hover actions hang in its own 40px margin, so the foot needs only 12px more above the message box
@@ -424,7 +437,7 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 /* Page surfaces reserve scrollbar space; Settings owns its scroll inside the layout. */
 .workspace-body.no-browser > .workspace-content > :not(:has(> .settings-layout)), .settings-page { scrollbar-gutter:stable; }
 .status-line { display:flex; gap:6px; align-items:center; } .status-dot { width:6px; height:6px; border-radius:50%; background:var(--muted-foreground); } .status-dot.connected { background:var(--success); }
-@media(max-width:760px) { .app-shell { grid-template-columns:minmax(0,1fr); } .sidebar { display:none; } .sidebar.open { display:flex; position:fixed; inset:0 auto 0 0; width:280px; z-index:30; box-shadow:0 0 0 100vmax #0008; } .mobile-menu { display:inline-flex; } .workspace-header { padding:0 12px; } .chat-scroll { --chat-top-inset:20px; padding:var(--chat-top-inset) 16px; } .page-scroll { padding:18px; } .empty-state h2 { font-size:var(--text-title); } .composer-hint { display:none; } }
+@media(max-width:760px) { .app-shell { --workspace-left:var(--shell-radius); grid-template-columns:minmax(0,1fr); } .sidebar { display:none; } .sidebar.open { display:flex; position:fixed; inset:0 auto 0 0; width:280px; z-index:30; box-shadow:0 0 0 100vmax #0008; } .mobile-menu { display:inline-flex; } .workspace-header { padding:0 12px; } .chat-scroll { --chat-top-inset:20px; padding:var(--chat-top-inset) 16px; } .page-scroll { padding:18px; } .empty-state h2 { font-size:var(--text-title); } .composer-hint, .composer-meta:not(:has(button)) { display:none; } }
 
 /* Conversation and activity surfaces share the same quiet hierarchy. */
 .chat-view { display:flex; flex-direction:column; flex:1; min-height:0; }
@@ -494,7 +507,7 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .project-heading-trigger { font:inherit; color:var(--accent-text); background:none; border:0; padding:0; cursor:pointer; text-decoration:underline dotted 1px; text-underline-offset:6px; text-decoration-color:var(--primary); }
 .project-heading-trigger:hover, .project-heading-trigger[aria-expanded="true"] { text-decoration-style:solid; }
 .composer-tray { max-width:var(--transcript-width, 740px); margin:0 auto -1px; display:flex; align-items:center; gap:4px; padding:5px 10px 4px; border:1px solid var(--hairline); border-bottom:0; border-radius:var(--corner-tray, var(--cut-lg) 0 0 0); corner-shape:var(--corner-shape, bevel); background:color-mix(in oklch, var(--composer) 60%, transparent); }
-.composer-tray + .composer, .composer-tray + .composer-working:empty + .composer { border-top-left-radius:0; border-top-right-radius:0; }
+.composer-tray + .composer, .composer-tray + .composer-working:empty + .composer-frame > .composer { border-top-left-radius:0; border-top-right-radius:0; }
 .project-chip { background:none; cursor:pointer; }
 .project-chip:hover, .project-chip[aria-expanded="true"] { color:var(--foreground); background:var(--hover); border-color:var(--hairline); }
 .project-chip span { overflow:hidden; text-overflow:ellipsis; }
@@ -596,12 +609,12 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .thread-title { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .thread-nickname { display:none; }
 .thread-meta { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.thread-links { display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:2px !important; }
+.thread-links { display:flex; flex-wrap:wrap; gap:4px 12px; }
 .thread-links button { padding:0; height:auto; color:var(--accent-text); max-width:100%; overflow:hidden; text-overflow:ellipsis; }
 .settings-layout { display:grid; grid-template-columns:180px minmax(0,1fr); gap:32px; max-width:1060px; margin:0 auto; }
 /* As in the ChatGPT app, Settings takes over the window: its sections replace the sidebar and the page sits centred. */
-.app-shell.settings-mode { grid-template-columns:minmax(0,1fr); }
+.app-shell.settings-mode { --workspace-left:var(--shell-radius); grid-template-columns:minmax(0,1fr); }
 .app-shell.settings-mode > .sidebar { display:none; }
 /* Settings owns its normal navigation; a failed Settings view restores the app sidebar. */
-.app-shell.settings-mode:has(.workspace-content > .page-scroll > .view-error) { grid-template-columns:var(--sidebar-width, 256px) minmax(0,1fr); }
+.app-shell.settings-mode:has(.workspace-content > .page-scroll > .view-error) { --workspace-left:0px; grid-template-columns:var(--sidebar-width, 256px) minmax(0,1fr); }
 .app-shell.settings-mode:has(.workspace-content > .page-scroll > .view-error) > .sidebar { display:flex; }

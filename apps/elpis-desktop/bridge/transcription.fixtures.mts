@@ -71,6 +71,19 @@ export async function status(handle: Handler, provider?: string) {
 // A real child process checks the MCP handshake and fixed tool arguments without a network call.
 export const fakeMcp = `let text=''; process.stdin.on('data',chunk=>{text+=chunk;let n;while((n=text.indexOf('\\n'))>=0){const m=JSON.parse(text.slice(0,n));text=text.slice(n+1);if(m.id===1)console.log(JSON.stringify({jsonrpc:'2.0',id:1,result:{protocolVersion:'2024-11-05',capabilities:{},serverInfo:{name:'sample',version:'1'}}}));if(m.id===2){const a=m.params.arguments;const ok=m.params.name==='transcribe_audio'&&a.refine_prompt===false&&a.backend==='local'&&a.audio_base64==='Y2xpcA==';console.log(JSON.stringify({jsonrpc:'2.0',id:2,result:{content:[{type:'text',text:JSON.stringify({success:ok,text:'Speech inserted into draft'})}]}}));}}});`;
 
+// Reply once per request, ignoring notifications. Unexpected retries exhaust the script and close the child.
+export function scriptedMcp(...replies: unknown[]) {
+  return `
+    const replies = ${JSON.stringify(replies)};
+    const lines = require("node:readline").createInterface({ input: process.stdin });
+    lines.on("line", line => {
+      if (JSON.parse(line).id === undefined) return;
+      if (!replies.length) return process.exit(1);
+      console.log(JSON.stringify(replies.shift()));
+    });
+  `;
+}
+
 // The fake WhisperType returns the CODEX_HOME it was started with, so the test sees which ChatGPT sign-in it would read.
 export const fakeHome = `let t='';process.stdin.on('data',c=>{t+=c;let n;while((n=t.indexOf('\\n'))>=0){const m=JSON.parse(t.slice(0,n));t=t.slice(n+1);if(m.id===1)console.log(JSON.stringify({jsonrpc:'2.0',id:1,result:{protocolVersion:'2024-11-05',capabilities:{},serverInfo:{name:'s',version:'1'}}}));if(m.id===2)console.log(JSON.stringify({jsonrpc:'2.0',id:2,result:{content:[{type:'text',text:JSON.stringify({success:true,text:String(process.env.CODEX_HOME)})}]}}));}});`;
 

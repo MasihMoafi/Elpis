@@ -136,7 +136,7 @@ test('the desktop Zen leaf stays centered and keyboard accessible as the title b
     const zen = page.getByRole('button', { name: 'Zen', exact: true });
     const check = async (pressed: boolean) => {
       assert.equal(await zen.getAttribute('aria-pressed'), String(pressed));
-      assert.match(await zen.getAttribute('title'), pressed ? /Turn off Zen/ : /Turn on Zen/);
+      assert.equal(await zen.getAttribute('title'), null, 'the native tooltip must not cover the app tooltip');
       await checkZenLeaf(zen, pressed);
       const geometry = await zen.evaluate((button: HTMLElement) => {
         const glyph = button.querySelector('svg')!.getBoundingClientRect();
@@ -154,10 +154,18 @@ test('the desktop Zen leaf stays centered and keyboard accessible as the title b
         (nodes: HTMLElement[]) => nodes.map(node => node.innerText).join(' ')), /\bZen\b/);
     };
     await check(false);
+    await zen.hover();
+    await page.getByRole('tooltip').filter({ hasText: 'Turn on Zen' }).waitFor();
     await zen.click();
     await check(true);
     await page.setViewportSize({ width: 545, height: 436 });
     await check(true);
+    await zen.hover();
+    const tip = page.getByRole('tooltip').filter({ hasText: 'Turn off Zen' });
+    await tip.waitFor();
+    assert.match(await tip.innerText(), /Unpin this window/);
+    await page.keyboard.press('Escape');
+    await tip.waitFor({ state: 'hidden' });
     await zen.press('Space');
     await check(false);
     assert.ok(await zen.evaluate((button: HTMLElement) => button === document.activeElement));

@@ -5,8 +5,7 @@ import { createPortal } from "react-dom";
 import { LoaderCircle, X } from "lucide-react";
 import { MicIcon, StopIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
-import type { DictationSelection } from "@/lib/dictation";
-import { errorText } from "@/lib/error-text.mts";
+import { dictationErrorMessage, type DictationSelection } from "@/lib/dictation";
 import { DICTATION_CHANGED } from "@/lib/api";
 
 /** The main composer reserves a separate line for speech feedback. Other controls keep it inline. */
@@ -15,15 +14,31 @@ export function AudioStatus({
   message,
   error = false,
   role = "status",
+  onDismiss,
 }: {
   host: HTMLElement | null | undefined;
   message: string;
   error?: boolean;
   role?: "status" | "alert";
+  onDismiss?: (() => void) | undefined;
 }) {
   const status = (
     <span className={`dictation-status${error ? " dictation-error" : ""}`} role={role}>
-      {message}
+      {onDismiss ? (
+        <span className="inline-flex max-w-full items-center gap-1">
+          <span>{message}</span>
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Dismiss dictation error"
+            title="Dismiss dictation error"
+            onClick={onDismiss}
+          >
+            <X />
+          </Button>
+        </span>
+      ) : message}
     </span>
   );
   return host === undefined ? status : host && createPortal(status, host);
@@ -70,12 +85,17 @@ export function Dictation({
     stream.current?.getTracks().forEach(track => track.stop());
     stream.current = null;
   };
-  const cancel = () => {
+  const disposeRecording = () => {
     generation.current++;
     request.current?.abort();
-    if (recorder.current?.state === "recording") recorder.current.stop();
-    release();
+    request.current = null;
+    const recording = recorder.current;
     recorder.current = null;
+    release();
+    if (recording?.state === "recording") recording.stop();
+  };
+  const cancel = () => {
+    disposeRecording();
     setPhase("idle");
   };
   // Voice and provider settings can both change the route while this composer stays mounted.
@@ -114,15 +134,12 @@ export function Dictation({
       window.removeEventListener("focus", refresh);
     };
   }, [providerQuery]);
-  useEffect(
-    () => () => {
-      generation.current++;
-      request.current?.abort();
-      if (recorder.current?.state === "recording") recorder.current.stop();
-      release();
-    },
-    [],
-  );
+  useEffect(() => disposeRecording, []);
+  useEffect(() => {
+    if (!error) return;
+    const timeout = window.setTimeout(() => setError(""), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [error]);
   useEffect(() => {
     onBusy(phase !== "idle");
     return () => onBusy(false);
@@ -157,7 +174,7 @@ export function Dictation({
       const chunks: Blob[] = [];
       let size = 0;
       recording.ondataavailable = event => {
-        if (!event.data.size) return;
+        if (recorder.current !== recording || !event.data.size) return;
         size += event.data.size;
         if (size > 8 * 1024 * 1024) {
           cancel();
@@ -165,15 +182,24 @@ export function Dictation({
         } else chunks.push(event.data);
       };
       recording.onerror = () => {
+        if (recorder.current !== recording) return;
         cancel();
         setError("The microphone stopped. Your draft is unchanged.");
       };
       recording.onstop = async () => {
-        if (token !== generation.current) return;
+        if (token !== generation.current || recorder.current !== recording) return;
+        recorder.current = null;
         release();
         setPhase("transcribing");
         const controller = new AbortController();
         request.current = controller;
+        // Allow the bridge's 30-second audio conversion and 180-second local transcription.
+        const deadline = setTimeout(() => {
+          if (request.current !== controller) return;
+          cancel();
+          setError("Transcription timed out. Try again.");
+        }, 240_000);
+        controller.signal.addEventListener("abort", () => clearTimeout(deadline), { once: true });
         try {
           const audio = new Blob(chunks, { type: mimeType });
           if (!audio.size) throw new Error("The recording is empty. Try again.");
@@ -190,17 +216,17 @@ export function Dictation({
             throw new Error("No speech was recognized. Your draft is unchanged.");
           callbacks.current.onTranscript(insertion, result.text);
         } catch (cause) {
-          if (token === generation.current)
-            setError(errorText(cause, "Transcription failed. Your draft is unchanged."));
+          if (token === generation.current) setError(dictationErrorMessage(cause));
         } finally {
+          clearTimeout(deadline);
           if (token === generation.current) {
             request.current = null;
-            recorder.current = null;
             setPhase("idle");
           }
         }
       };
       recording.start(250);
+      if (recorder.current !== recording) return;
       setPhase("recording");
       const started = Date.now();
       timer.current = setInterval(() => {
@@ -210,17 +236,17 @@ export function Dictation({
       }, 250);
     } catch (cause) {
       if (token !== generation.current) return;
-      release();
-      setPhase("idle");
+      cancel();
       setError(
         cause instanceof DOMException && cause.name === "NotAllowedError"
-          ? "Microphone access was denied. Allow it in your system settings and try again."
-          : errorText(cause, "The microphone could not start."),
+          ? "Allow microphone access in system settings."
+          : "Couldn’t start the microphone. Try again.",
       );
     }
   }
 
   const active = phase !== "idle";
+  const processing = phase === "transcribing" || phase === "preparing";
   // Without a usable transcriber the button stays focusable and hoverable so its title can say why; a click shows the same reason.
   const unavailable = !active && !route?.available,
     reason = route?.reason || "Checking dictation…";
@@ -228,23 +254,27 @@ export function Dictation({
     phase === "recording"
       ? `Recording ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
       : phase === "transcribing"
-        ? "Transcribing…"
-        : "Opening microphone…";
+        ? "Transcribing"
+        : "Opening microphone";
   return (
     <div className="dictation-control">
       <div className="dictation-buttons">
         <Button
           type="button"
           size="icon"
-          variant={active ? "secondary" : "ghost"}
-          disabled={active ? phase !== "recording" : disabled}
+          variant={phase === "recording" ? "secondary" : "ghost"}
+          disabled={!active && disabled}
           data-composer-control="dictation"
           aria-disabled={unavailable || undefined}
-          aria-label={phase === "recording" ? "Stop recording and transcribe" : "Dictate message"}
-          title={active ? label : route?.available ? `Dictate with ${route.label}. ${purpose}` : reason}
-          onClick={() =>
-            phase === "recording" ? recorder.current?.stop() : unavailable ? setError(reason) : void start()
-          }
+          aria-label={processing ? label : phase === "recording" ? "Stop recording and transcribe" : "Dictate message"}
+          aria-description={processing ? "Cancel dictation" : undefined}
+          title={processing ? "Cancel dictation" : active ? label : route?.available ? `Dictate with ${route.label}. ${purpose}` : reason}
+          onClick={() => {
+            if (processing) cancel();
+            else if (phase === "recording") recorder.current?.stop();
+            else if (unavailable) setError(reason);
+            else void start();
+          }}
         >
           {phase === "recording" ? (
             <StopIcon size={16} className="text-[var(--dictation-stop)]" />
@@ -253,15 +283,19 @@ export function Dictation({
           ) : (
             <MicIcon size={16} />
           )}
-          {showLabel && <span data-control-label="">{phase === "recording" ? "Stop" : "Dictate"}</span>}
+          {showLabel && !processing && <span data-control-label="">{phase === "recording" ? "Stop" : "Dictate"}</span>}
         </Button>
-        {active && (
-          <Button type="button" size="icon" variant="ghost" aria-label="Cancel dictation" onClick={cancel}>
+        {phase === "recording" && (
+          <Button type="button" size="icon" variant="ghost" aria-label="Cancel dictation" title="Cancel dictation" onClick={cancel}>
             <X size={15} />
           </Button>
         )}
       </div>
-      <AudioStatus host={statusHost} message={error || (active ? label : "")} error={!!error} />
+      <AudioStatus
+        host={statusHost}
+        message={error || (phase === "recording" ? label : "")}
+        onDismiss={error ? () => setError("") : undefined}
+      />
     </div>
   );
 }

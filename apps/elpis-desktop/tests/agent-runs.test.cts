@@ -8,7 +8,7 @@ const normal = (id: string, name: string) => ({ id, name, cwd: CWD, source: 'cli
 async function mixed({ continueError = false, restoredRun = false, pagedChildren = false, nestedChildren = false, ...options }: { continueError?: boolean; restoredRun?: boolean; pagedChildren?: boolean; nestedChildren?: boolean; colorScheme?: string; width?: number; height?: number } = {}) {
   const parent = normal('chat-a', 'Fix the parser'), own = normal('chat-b', 'Worker · my own chat');
   const run = { ...normal('exec-run', 'Worker · inspect'), source: 'exec', parentThreadId: parent.id, desktopAccess: { writable: false, mode: 'continue', canContinue: true, reason: notice } };
-  const child = { ...run, id: 'child-run', name: 'Review the fix', model: 'sol', reasoningEffort: 'high', source: { subAgent: { thread_spawn: { agent_path: '/root/review' } } }, status: { type: 'active' }, desktopAccess: { ...run.desktopAccess, canContinue: false } };
+  const child = { ...run, id: 'child-run', name: 'Review the fix', agentNickname: 'Nora', model: 'sol', reasoningEffort: 'high', source: { subAgent: { thread_spawn: { agent_path: '/root/review' } } }, status: { type: 'active' }, desktopAccess: { ...run.desktopAccess, canContinue: false } };
   const nested = { ...child, id: 'nested-run', name: 'Nested agent', parentThreadId: run.id };
   const orphan = { ...run, id: 'orphan-run', name: 'Unlinked background run', parentThreadId: null };
   const additional = { ...run, id: 'more-run', name: 'Another background task' };
@@ -35,12 +35,30 @@ async function mixed({ continueError = false, restoredRun = false, pagedChildren
 }
 const row = (page: Awaited<ReturnType<typeof fixture>>['page'], id: string) => page.locator(`aside.sidebar .thread-row[data-thread-id="${id}"]`).first();
 const expandParent = (page: Awaited<ReturnType<typeof fixture>>['page']) => row(page, 'chat-a').getByRole('button', { name: 'Expand agents in Fix the parser', exact: true }).click();
-const headerGap = (page: Awaited<ReturnType<typeof fixture>>['page']) => page.evaluate(() => {
-  const tab = document.querySelector('.workspace-header .tab-strip');
-  const model = document.querySelector('.workspace-header .thread-meta.basis-full');
-  if (!tab || !model) throw new Error('Agent header is missing its tab or model');
-  return model.getBoundingClientRect().top - tab.getBoundingClientRect().bottom;
-});
+function agentHeader(page: import('playwright-core').Page) {
+  const header = page.locator('.workspace-header');
+  return {
+    add: header.getByRole('button', { name: 'New chat tab', exact: true }),
+    name: header.getByText('Nora', { exact: true }),
+    model: header.getByText('GPT-6.1-Sol · high', { exact: true }),
+    parent: header.getByRole('button', { name: 'Open parent: Fix the parser', exact: true }),
+    assignment: header.getByRole('button', { name: 'Assignment', exact: true }),
+  };
+}
+
+async function assertHeaderRow(...items: import('playwright-core').Locator[]) {
+  const boxes = await Promise.all(items.map(item => item.evaluate(element => {
+    const { left, right, top, height } = element.getBoundingClientRect();
+    return { left, right, center: top + height / 2 };
+  })));
+  for (const [index, box] of boxes.entries()) {
+    assert.ok(Math.abs(box.center - boxes[0].center) <= 3, `agent details share one row: ${JSON.stringify(boxes)}`);
+    if (index) {
+      const gap = box.left - boxes[index - 1].right;
+      assert.ok(gap >= 0 && gap <= 24, `adjacent header items stay grouped: ${JSON.stringify(boxes)}`);
+    }
+  }
+}
 
 for (const colorScheme of ['light', 'dark']) test(`agent model remains visible in the panel and its chat (${colorScheme})`, async () => {
   const f = await mixed({ colorScheme, width: 1500 }), { page } = f;
@@ -55,21 +73,29 @@ for (const colorScheme of ['light', 'dark']) test(`agent model remains visible i
     assert.equal(await panel.locator('[data-thread-id="exec-run"] .agent-model').count(), 0, 'unknown model is not guessed');
     await known.click();
     await page.getByText(notice, { exact: true }).waitFor();
-    await page.locator('.workspace-header').getByText('GPT-6.1-Sol · high', { exact: true }).waitFor();
-    const gap = await headerGap(page);
-    assert.ok(gap >= 4, `the model has room below the chat tab: ${gap}px`);
+    const { add, name, model, parent, assignment } = agentHeader(page);
+    await assertHeaderRow(add, name, model, parent, assignment);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
 
-test('model label has room below the tab in a narrow window', async () => {
+test('narrow agent header keeps the model and both actions accessible', async () => {
   const f = await mixed({ width: 800 }), { page } = f;
   try {
     await expandParent(page);
     await row(page, 'child-run').locator('.thread-link').click();
-    await page.locator('.workspace-header').getByText('GPT-6.1-Sol · high', { exact: true }).waitFor();
-    const gap = await headerGap(page);
-    assert.ok(gap >= 4, `the model has room below the chat tab: ${gap}px`);
+    const { name, model, parent, assignment } = agentHeader(page);
+    await assertHeaderRow(name, model, parent, assignment);
+    await assignment.click({ trial: true });
+    await assignment.press('Enter');
+    const detail = page.getByRole('dialog', { name: 'Agent assignment' });
+    await detail.getByText('Review the fix', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await detail.waitFor({ state: 'hidden' });
+    await parent.click({ trial: true });
+    await parent.press('Enter');
+    await f.composer.waitFor();
+    assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
 

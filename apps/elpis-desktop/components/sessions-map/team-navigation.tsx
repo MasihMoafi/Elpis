@@ -1,38 +1,14 @@
 "use client";
 
 import { Panel, useReactFlow, useStore } from "@xyflow/react";
-import { Bell, ChevronDown, ChevronUp, GitBranch, MessageSquare } from "lucide-react";
-import { useState, type RefObject } from "react";
+import { Bell, ChevronDown, ChevronRight, ChevronUp, GitBranch, MessageSquare } from "lucide-react";
+import { useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { AgentTaskTooltip } from "@/components/agent-task";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import type { SessionsGraph } from "@/lib/sessions-map";
-
-/** The focused graph is a tree. Include the lead in its own branch, even when only a child is working. */
-function teamBranches(graph: SessionsGraph, rootId: string) {
-  const byId = new Map(graph.nodes.map(node => [node.id, node]));
-  const children = new Map<string, string[]>();
-  for (const { source, target } of graph.edges) {
-    const group = children.get(source) ?? [];
-    group.push(target);
-    children.set(source, group);
-  }
-  return (children.get(rootId) ?? []).flatMap(id => {
-    const node = byId.get(id);
-    if (!node) return [];
-    const branch = [id];
-    let working = 0, waiting = 0;
-    for (const member of branch) {
-      const state = byId.get(member)?.state;
-      if (state === "working") working++;
-      if (state === "needs you") waiting++;
-      branch.push(...(children.get(member) ?? []));
-    }
-    return [{ node, working, waiting, total: branch.length }];
-  });
-}
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SearchField } from "@/components/ui/search-field";
+import { Tooltip } from "@/components/ui/tooltip";
+import { matchesTeamMember, teamBranches, type MapNode, type SessionsGraph } from "@/lib/sessions-map";
 
 export function TeamNavigation({ graph, rootId, preference }: {
   graph: SessionsGraph;
@@ -42,8 +18,12 @@ export function TeamNavigation({ graph, rootId, preference }: {
   const flow = useReactFlow();
   const [expanded, setExpanded] = useState(() => preference.current.get(rootId) ?? true);
   const root = graph.nodes.find(node => node.id === rootId);
-  const branches = teamBranches(graph, rootId);
-  const nested = branches.filter(branch => branch.total > 1).length > 1;
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [unfolded, setUnfolded] = useState<Set<string>>(() => new Set());
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const all = useMemo(() => teamBranches(graph, rootId), [graph, rootId]);
+  const nested = all.teams.length > 1;
   // Only subscribe to the resulting boolean. Panning a large team must not redraw every row.
   const room = useStore(state => {
     if (!nested || !state.width || !state.height) return false;
@@ -60,76 +40,159 @@ export function TeamNavigation({ graph, rootId, preference }: {
     }
     return (bottom - top) * zoom > state.height;
   });
-  if (!root || !branches.length) return null;
+  if (!root || (!all.teams.length && !all.solo.length)) return null;
+  const searching = !!query.trim();
+  const { teams, solo } = searching ? teamBranches(graph, rootId, query) : all;
+  const showRoot = matchesTeamMember(root, query);
+  const groupSolo = !searching && solo.length > 5;
+  const role = room ? "button" : "menuitem";
   const count = `${graph.nodes.filter(node => node.id !== rootId && node.state === "working").length} of ${graph.nodes.length - 1} working`;
   const label = "Jump to team member";
 
   function jump(id: string) {
     if (!flow.getNode(id)) return;
+    setOpen(false);
+    setQuery("");
     const bounds = flow.getNodesBounds([id]);
     void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { zoom: 1 });
   }
 
+  function toggle(id: string) {
+    const next = new Set(unfolded);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setUnfolded(next);
+  }
+
+  function showPanel(value: boolean) {
+    preference.current.set(rootId, value);
+    setExpanded(value);
+  }
+
+  // The app's global arrow handler leaves React Flow and text fields to their owners.
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
+    const { key, target, currentTarget } = event;
+    if (key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (searching) {
+        setQuery("");
+        currentTarget.querySelector("input")?.focus();
+      } else if (room) {
+        showPanel(false);
+        triggerRef.current?.focus();
+      } else setOpen(false);
+      return;
+    }
+    const input = target instanceof HTMLInputElement;
+    if (input && key === "Enter" && searching) {
+      event.preventDefault();
+      const first = teams[0];
+      const match = first ? (matchesTeamMember(first.node, query) ? first.node : first.members[0]) : solo[0];
+      if (match) jump(match.id);
+      else if (root && showRoot) jump(root.id);
+      return;
+    }
+    if (input && key !== "ArrowDown" && key !== "ArrowUp") return;
+    if (!["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End"].includes(key)) return;
+    const stops = [...currentTarget.querySelectorAll<HTMLElement>("input, button")];
+    const index = stops.indexOf(target as HTMLElement);
+    const next = key === "Home" ? 0 : key === "End" ? stops.length - 1 :
+      index + (key === "ArrowDown" || key === "ArrowRight" ? 1 : -1);
+    event.preventDefault();
+    stops[next]?.focus();
+  }
+
+  function member(node: MapNode) {
+    return (
+      <AgentTaskTooltip key={node.id} id={node.threadId ?? node.id} taskTitle={node.taskTitle} metadata={node.state}>
+        <Button type="button" role={role} variant="ghost" size="sm" className="w-full justify-between"
+          onClick={() => jump(node.id)} aria-label={node.title} aria-description={node.state}>
+          <span dir="auto" className="truncate">{node.title}</span>
+          <span className="text-xs text-muted-foreground">{node.state}</span>
+        </Button>
+      </AgentTaskTooltip>
+    );
+  }
+
+  const list = (
+    <div className="flex min-h-0 flex-col gap-1" onKeyDown={navigate}>
+      <SearchField type="search" dir="auto" aria-label="Search team" placeholder="Search team" className="shrink-0"
+        value={query} onChange={event => setQuery(event.target.value)} />
+      <div role={room ? "group" : "menu"} aria-label="Team branches" className="overflow-y-auto overscroll-contain p-1">
+        {showRoot && (
+          <Button type="button" role={role} variant="ghost" className="w-full justify-start" onClick={() => jump(root.id)}
+            title={root.title} aria-label={root.title}>
+            <MessageSquare aria-hidden="true" />
+            <span dir="auto" className="truncate">{root.title}</span>
+          </Button>
+        )}
+        {teams.map(({ node, working, waiting, total, members }) => {
+          const status = `${working}/${total} working${waiting ? `, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : ""}`;
+          const visible = searching || unfolded.has(node.id);
+          const action = `${visible ? "Collapse" : "Expand"} ${node.title}`;
+          return (
+            <div key={node.id}>
+              <div className="flex items-center">
+                <AgentTaskTooltip id={node.threadId ?? node.id} taskTitle={node.taskTitle} metadata={status}>
+                  <Button type="button" role={role} variant="ghost" size="content" className="min-w-0 flex-1 flex-col items-start gap-0 px-2 py-1"
+                    onClick={() => jump(node.id)} aria-label={node.title} aria-description={status}>
+                    <span dir="auto" className="w-full truncate text-start">{node.title}</span>
+                    <span className="flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
+                      {working}/{total} working
+                      {waiting > 0 && <><Bell aria-hidden="true" />{waiting}</>}
+                    </span>
+                  </Button>
+                </AgentTaskTooltip>
+                {!searching && (
+                  <Tooltip content={action}>
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label={action} aria-expanded={visible}
+                      onClick={() => toggle(node.id)}>
+                      {visible ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+                    </Button>
+                  </Tooltip>
+                )}
+              </div>
+              {visible && <div className="ps-3">{members.map(member)}</div>}
+            </div>
+          );
+        })}
+        {groupSolo && (
+          <Button type="button" variant="ghost" className="w-full justify-start" aria-label="Solo agents"
+            aria-expanded={unfolded.has(rootId)} onClick={() => toggle(rootId)}>
+            Solo agents <span className="ms-auto text-muted-foreground">{solo.length}</span>
+            {unfolded.has(rootId) ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+          </Button>
+        )}
+        {(!groupSolo || unfolded.has(rootId)) && solo.map(member)}
+        {!showRoot && !teams.length && !solo.length && <p role="status" className="p-2 text-sm">No matches. Try another name.</p>}
+      </div>
+    </div>
+  );
   const trigger = {
     type: "button", variant: "outline", "aria-label": label, "aria-description": count, title: label,
   } as const;
   const summary = <>
     <GitBranch aria-hidden="true" />
     {count}
-    {room && expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+    {(room ? expanded : open) ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
   </>;
 
   return (
-    <Panel position="top-right" className="nodrag nopan nowheel flex max-h-[calc(100%-2rem)] flex-col gap-1">
+    <Panel position="top-right" className="nodrag nopan nowheel flex max-h-[calc(100%-2rem)] flex-col items-end gap-1">
       {room ? <>
-        <Button {...trigger} aria-expanded={expanded} onClick={() => {
-          preference.current.set(rootId, !expanded);
-          setExpanded(!expanded);
-        }}>
+        <Button {...trigger} ref={triggerRef} aria-expanded={expanded} onClick={() => showPanel(!expanded)}>
           {summary}
         </Button>
-        {expanded && (
-          <div role="group" aria-label="Team branches" className="hud-menu flex w-48 flex-col overflow-y-auto overscroll-contain">
-            <Button type="button" variant="ghost" className="justify-start" onClick={() => jump(root.id)} title={root.title} aria-label={root.title}>
-              <MessageSquare aria-hidden="true" />
-              <span dir="auto" className="truncate">{root.title}</span>
-            </Button>
-            {branches.sort((a, b) => Number(!!(b.working || b.waiting)) - Number(!!(a.working || a.waiting)))
-              .map(({ node, working, waiting, total }) => {
-                const status = `${working}/${total} working${waiting ? `, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : ""}`;
-                return (
-                  <AgentTaskTooltip key={node.id} id={node.threadId ?? node.id} taskTitle={node.taskTitle} metadata={status}>
-                    <Button type="button" variant="ghost" size="content" className="flex-col items-start gap-0 px-2 py-1"
-                      onClick={() => jump(node.id)} aria-label={node.title} aria-description={status}>
-                      <span dir="auto" className="w-full truncate text-start">{node.title}</span>
-                      <span className="flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
-                        {working}/{total} working
-                        {waiting > 0 && <><Bell aria-hidden="true" />{waiting}</>}
-                      </span>
-                    </Button>
-                  </AgentTaskTooltip>
-                );
-              })}
-          </div>
-        )}
+        {expanded && <div className="hud-menu flex min-h-0 w-48 flex-col">{list}</div>}
       </> : (
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button {...trigger} />}>{summary}</DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-64">
-            <DropdownMenuItem onClick={() => jump(root.id)} title={root.title}>
-              <MessageSquare aria-hidden="true" />
-              <span dir="auto" className="truncate">{root.title}</span>
-            </DropdownMenuItem>
-            {branches.map(({ node }) => (
-              <AgentTaskTooltip key={node.id} id={node.threadId ?? node.id} taskTitle={node.taskTitle} metadata={node.state}>
-                <DropdownMenuItem onClick={() => jump(node.id)}>
-                  <GitBranch aria-hidden="true" />
-                  <span dir="auto" className="truncate">{node.title}</span>
-                </DropdownMenuItem>
-              </AgentTaskTooltip>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger render={<Button {...trigger} />}>{summary}</PopoverTrigger>
+          <PopoverContent align="end" aria-label={label} className="nodrag nopan nowheel flex max-h-(--available-height) w-64 flex-col p-1.5">
+            {list}
+          </PopoverContent>
+        </Popover>
       )}
     </Panel>
   );

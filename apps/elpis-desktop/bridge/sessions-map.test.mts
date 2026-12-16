@@ -36,6 +36,30 @@ test("includes nested agents and ignores missing or archived parents", () => {
   ]);
 });
 
+test("recovered agents keep their recorded parents and do not expose kickoff text as a title", () => {
+  const spawn = (parent: string, path: string) => ({
+    subagent: { thread_spawn: { parent_thread_id: parent, agent_path: path } },
+  });
+  const graph = buildSessionsMap({ threads: [
+    { id: "leaf", source: spawn("lead", "/root/review/review_imports"), name: "PRIVATE_KICKOFF",
+      preview: "PRIVATE_KICKOFF", status: { type: "unknown" } },
+    { id: "lead", source: spawn("root", "/root/review"), preview: "", name: "Lead",
+      workflowTaskTitle: "Check dependencies" },
+    thread("root"),
+  ] });
+  assert.deepEqual(graph.edges, [
+    { source: "thread:root", target: "thread:lead" },
+    { source: "thread:lead", target: "thread:leaf" },
+  ]);
+  const lead = graph.nodes.find(node => node.threadId === "lead");
+  assert.equal(lead?.taskTitle, "Check dependencies");
+  const leaf = graph.nodes.find(node => node.threadId === "leaf");
+  assert.equal(leaf?.title, "Review imports");
+  assert.equal(leaf?.taskTitle, "Review imports");
+  assert.equal(leaf?.state, "unknown");
+  assert.doesNotMatch(JSON.stringify(graph), /PRIVATE_KICKOFF/);
+});
+
 test("native teams keep siblings apart and nested agents in their own team's rows", () => {
   const graph = buildSessionsMap({ threads: [
     thread("review"), thread("write"),
@@ -70,7 +94,7 @@ test("native teams keep siblings apart and nested agents in their own team's row
 
 test("includes workflow runs with their agents and real states", () => {
   const graph = buildSessionsMap({
-    threads: [thread("root", { model: "m1" }), thread("agent")],
+    threads: [thread("root", { model: "m1" }), thread("agent", { workflowTaskTitle: "Older assignment" })],
     workflows: [{ id: "run", rootThreadId: "root", name: "Review", status: "failed", tasks: [
       { title: "Check", assignedThreadId: "agent", status: "running", model: "m2" },
     ] }],
@@ -112,10 +136,13 @@ test("uses the sidebar's error state for failed chats", () => {
 test("agents outside the loaded chat list use recorded titles without returning their private kickoff", () => {
   const graph = buildSessionsMap({ threads: [
     thread("root"),
-    { id: "named", parentThreadId: "root", name: "Review imports", preview: "PRIVATE_KICKOFF" },
+    { id: "named", parentThreadId: "root", name: "Review imports", preview: "PRIVATE_KICKOFF",
+      source: { subAgent: { thread_spawn: { agent_path: "/root/worker" } } } },
+    thread("nickname", { parentThreadId: "root", name: null, agentNickname: "Ada", preview: "" }),
     { id: "unnamed", parentThreadId: "root", preview: "PRIVATE_KICKOFF" },
   ] });
   assert.equal(graph.nodes.find(node => node.threadId === "named")?.taskTitle, "Review imports");
+  assert.equal(graph.nodes.find(node => node.threadId === "nickname")?.title, "Ada");
   assert.equal(graph.nodes.find(node => node.threadId === "unnamed")?.taskTitle, undefined);
   assert.doesNotMatch(JSON.stringify(graph), /PRIVATE_KICKOFF/);
 });

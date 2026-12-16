@@ -5,7 +5,7 @@
 // A task may hold its chat's model and effort, chosen with the message box's pickers (E26, 12 Nov).
 import "@/components/automations-view.css";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronRight, Pause, Pencil, Play, Plus, Trash2, Zap } from "lucide-react";
+import { ChevronRight, Pause, Pencil, Play, Plus, Square, Trash2, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { scheduleSummary } from "@/lib/schedule-summary";
@@ -81,10 +81,9 @@ type Draft = TimingDraft & {
 /** What the board hands over when he presses Schedule: the workflow, its request and its project. */
 export type WorkflowPrefill = { id: string; name: string; board: CanvasGraph; request: string; cwd?: string };
 const FILTERS = [
-  { value: "all", label: "All" },
-  { value: "active", label: "Active" },
-  { value: "paused", label: "Paused" },
-  { value: "ended", label: "Ended" },
+  { value: "active", label: "Active", icon: <Play aria-hidden="true" data-status="active" /> },
+  { value: "paused", label: "Paused", icon: <Pause aria-hidden="true" data-status="paused" /> },
+  { value: "ended", label: "Ended", icon: <Square aria-hidden="true" data-status="ended" /> },
 ] as const;
 type Filter = (typeof FILTERS)[number]["value"];
 
@@ -154,7 +153,45 @@ const when = (ms: number, seconds = false) =>
     ...(seconds ? { second: "2-digit" } : {}),
   });
 
-function RunHistoryRow({ run, title, onOpenChat }: { run: Run; title: string; onOpenChat: ((id: string) => void) | undefined }) {
+function excerpt(text: string, limit: number) {
+  const line = text.trim().replace(/\s+/gu, " ");
+  return line.length > limit ? Array.from(line).slice(0, limit).join("").trimEnd() + "…" : line;
+}
+
+function Instruction({ prompt }: { prompt: string }) {
+  const [full, setFull] = useState(false);
+  const id = useId();
+  const preview = excerpt(prompt, 160);
+  const long = prompt.trim().length > 160 || prompt.trim().split("\n").length > 3;
+  return <div>
+    <p id={id} dir="auto" className="automation-prompt">{long && !full ? preview : prompt}</p>
+    {long && <Button variant="ghost" size="sm" aria-controls={id} aria-expanded={full} onClick={() => setFull(!full)}>
+      {full ? "Show less" : "Show full instruction"}
+    </Button>}
+  </div>;
+}
+
+function RunHistory({ task, onOpenChat }: { task: Automation; onOpenChat: (id: string) => void }) {
+  const [full, setFull] = useState(false);
+  const id = useId();
+  if (!task.runs.length) return <p className="automation-meta">Not run yet.</p>;
+  return <div className="automation-history">
+    <Button size="sm" variant="ghost" aria-controls={id} aria-expanded={full} onClick={() => setFull(!full)}>
+      <ChevronRight aria-hidden="true" className={full ? "rotate-90" : undefined} />
+      {full ? "Hide run history" : `Run history (${task.runs.length})`}
+    </Button>
+    <ul className="automation-runs" id={id}>
+      {(full ? task.runs : task.runs.slice(0, 1)).map((run, index) => (
+        <RunHistoryRow key={`${run.threadId}-${run.turnId ?? `${run.at}-${index}`}`} run={run}
+          compact={!full} title={task.title} onOpenChat={task.background ? undefined : onOpenChat} />
+      ))}
+    </ul>
+  </div>;
+}
+
+function RunHistoryRow({ run, title, compact, onOpenChat }: {
+  run: Run; title: string; compact: boolean; onOpenChat: ((id: string) => void) | undefined;
+}) {
   const { threadId, result, error } = run;
   const outcome = error ? null
     : result === "completed" ? "Reply completed · outcome unverified"
@@ -167,13 +204,13 @@ function RunHistoryRow({ run, title, onOpenChat }: { run: Run; title: string; on
   return (
     <li>
       <div>
-        {run.title && run.title !== title && <strong dir="auto">{run.title}</strong>}
-        <div>
+        {!compact && run.title && run.title !== title && <strong dir="auto">{run.title}</strong>}
+        {compact ? <span>Last run · {when(run.at)} · </span> : <div>
           {run.scheduledFor === null ? `Manual run · ${when(run.at, true)}`
             : `Scheduled ${when(run.scheduledFor)} · Attempted ${when(run.at, true)}`}
-        </div>
+        </div>}
         <span className={error || result === "failed" ? "automation-run-error" : "automation-meta"}>
-          {error || outcome}
+          {error && compact ? excerpt(error, 100) : error || outcome}
         </span>
       </div>
       {threadId && onOpenChat && (
@@ -366,7 +403,7 @@ export function AutomationsView({
   const [tasks, setTasks] = useState<Automation[] | null>(null),
     [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
-  const [filter, setFilter] = useState<Filter>("all"),
+  const [filter, setFilter] = useState<Filter>("active"),
     [editing, setEditing] = useState<Automation | "new" | null>(null);
   const [open, setOpen] = useState<string | null>(null),
     [busy, setBusy] = useState<string | null>(null),
@@ -424,7 +461,7 @@ export function AutomationsView({
       const updated = await api<Automation>(`/automations/${task.id}`, body);
       replace(updated);
       // Keep the changed row and its next run in view after Pause or Resume.
-      if (body.action === "update") setFilter(current => current === task.status ? "all" : current);
+      if (updated.status !== task.status) setFilter(current => current === task.status ? updated.status : current);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -456,10 +493,10 @@ export function AutomationsView({
     setEditing(null);
     setFromBoard(null);
     setOpen(saved.id);
-    if (filter !== "all" && saved.status !== filter) setFilter("all");
+    setFilter(saved.status);
   }
-  const shown = (tasks ?? []).filter(task => filter === "all" || task.status === filter);
-  const count = tasks && (filter === "all" ? `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}` : `${shown.length} of ${tasks.length}`);
+  const shown = (tasks ?? []).filter(task => task.status === filter);
+  const count = tasks && `${shown.length} ${filter} ${shown.length === 1 ? "task" : "tasks"}`;
   if (editing) {
     return (
       <AutomationForm
@@ -504,7 +541,7 @@ export function AutomationsView({
           title={tasks.length ? `No ${filter} automations` : "No automations yet"}
         >
           {tasks.length ? (
-            <Button size="sm" variant="outline" onClick={() => setFilter("all")}>Show all automations</Button>
+            <p>Choose another status to see its tasks.</p>
           ) : (
             <p>
               Create one here, or ask in any chat, for example “every weekday at 9, check the CI and tell me what
@@ -588,7 +625,7 @@ export function AutomationsView({
                     event.currentTarget.closest(".automation")?.querySelector<HTMLButtonElement>(".automation-summary")?.focus();
                     setOpen(null);
                   }}>
-                    {!task.background && <p className="automation-prompt">{task.prompt}</p>}
+                    {!task.background && <Instruction prompt={task.prompt} />}
                     <p className="automation-meta">
                       {task.background || task.target === "telegram" || task.target === "matilda" ? route.line : (
                         <>
@@ -641,21 +678,7 @@ export function AutomationsView({
                         Delete
                       </Button>
                     </div>
-                    <h4 className="automation-runs-title">Runs</h4>
-                    {task.runs.length ? (
-                      <ul className="automation-runs">
-                        {task.runs.map((run, index) => (
-                          <RunHistoryRow
-                            key={`${run.threadId}-${run.turnId ?? `${run.at}-${index}`}`}
-                            run={run}
-                            title={task.title}
-                            onOpenChat={task.background ? undefined : onOpenChat}
-                          />
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="automation-meta">Not run yet.</p>
-                    )}
+                    <RunHistory task={task} onOpenChat={onOpenChat} />
                   </div>
                 )}
               </div>

@@ -21,7 +21,7 @@ export function AttachmentChips({
 }) {
   if (!attachments.length) return null;
   return (
-    <ul aria-label="Message attachments" className="flex flex-wrap gap-2 p-2">
+    <ul data-slot="attachment-chips" aria-label="Message attachments" className="flex flex-wrap gap-2 p-2">
       {attachments
         .filter(part => part.name !== DRAWING_NOTE)
         .map(part => {

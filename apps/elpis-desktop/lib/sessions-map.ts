@@ -15,6 +15,53 @@ export type SessionsGraph = {
   edges: { source: string; target: string; type?: string | undefined }[];
 };
 
+type TeamBranch = { node: MapNode; working: number; waiting: number; total: number; members: MapNode[] };
+
+export function matchesTeamMember(node: MapNode, query: string): boolean {
+  const term = query.trim().toLowerCase();
+  return !term || node.title.toLowerCase().includes(term) || !!node.taskTitle?.toLowerCase().includes(term);
+}
+
+/** Search keeps each matching descendant under its direct lead, with counts for the whole branch. */
+export function teamBranches(graph: SessionsGraph, rootId: string, query = "") {
+  const byId = new Map(graph.nodes.map(node => [node.id, node]));
+  const children = new Map<string, MapNode[]>();
+  for (const { source, target, type } of graph.edges) {
+    const node = byId.get(target);
+    if (type !== undefined || !node || !byId.has(source)) continue;
+    const group = children.get(source) ?? [];
+    group.push(node);
+    children.set(source, group);
+  }
+  const teams: TeamBranch[] = [], inactiveTeams: TeamBranch[] = [];
+  const solo: MapNode[] = [], inactiveSolo: MapNode[] = [];
+  const seen = new Set([rootId]);
+  for (const node of children.get(rootId) ?? []) {
+    if (seen.has(node.id)) continue;
+    seen.add(node.id);
+    const branch = [node];
+    let working = 0, waiting = 0;
+    for (const member of branch) {
+      if (member.state === "working") working++;
+      if (member.state === "needs you") waiting++;
+      for (const child of children.get(member.id) ?? []) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        branch.push(child);
+      }
+    }
+    const active = working || waiting;
+    if (branch.length === 1) {
+      if (matchesTeamMember(node, query)) (active ? solo : inactiveSolo).push(node);
+      continue;
+    }
+    const showAll = matchesTeamMember(node, query);
+    const members = branch.filter((member, index) => index > 0 && (showAll || matchesTeamMember(member, query)));
+    if (members.length) (active ? teams : inactiveTeams).push({ node, working, waiting, total: branch.length, members });
+  }
+  return { teams: teams.concat(inactiveTeams), solo: solo.concat(inactiveSolo) };
+}
+
 /** The map's grid: a card is 260 px wide with a title of up to two lines (`.agent-node[data-wide]`). */
 export const SESSION_ROW = 130;
 const COLUMN = 330,

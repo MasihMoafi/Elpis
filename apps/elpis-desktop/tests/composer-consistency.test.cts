@@ -101,6 +101,40 @@ test('composer fits multiline text and wrapping, then scrolls at its height limi
   } finally { await f.close(); }
 });
 
+for (const cornerStyle of ['rounded', 'cut', 'sharp']) test(`composer and footer framing with ${cornerStyle} corners`, async (t: import('node:test').TestContext) => {
+  const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({ cornerStyle }) } });
+  t.after(async () => { await f.close(); assert.deepEqual(f.errors, []); });
+  await f.open('chat-a');
+  await f.page.locator(`html[data-corners="${cornerStyle}"]`).waitFor();
+  const footer = f.page.locator('.composer-meta');
+  await footer.getByRole('button', { name: 'Change folder', exact: true }).waitFor();
+  for (const width of cornerStyle === 'rounded' ? [1130, 390] : [1130]) {
+    await f.page.setViewportSize({ width, height: 700 });
+    await waitForDraftFit(f.page);
+    const layout = await footer.evaluate((row: HTMLElement) => {
+      const editor = document.querySelector('.composer')!;
+      const input = editor.getBoundingClientRect(), bar = row.getBoundingClientRect();
+      const style = getComputedStyle(row);
+      const borders = [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth].map(parseFloat);
+      const frame = row.parentElement!;
+      const outer = frame.getBoundingClientRect(), surface = getComputedStyle(frame);
+      return {
+        separate: bar.top > input.bottom && bar.left === input.left && bar.right === input.right && borders.every(size => size > 0),
+        inset: outer.top < input.top && outer.left < input.left && outer.right > input.right,
+        rounded: parseFloat(surface.borderTopLeftRadius) > 0 && parseFloat(surface.borderBottomRightRadius) > 0,
+        backdrop: surface.backgroundColor !== 'rgba(0, 0, 0, 0)' && surface.backgroundColor !== getComputedStyle(editor).backgroundColor,
+        joined: bar.top === input.bottom && bar.bottom <= outer.bottom && bar.left >= outer.left && bar.right <= outer.right &&
+          borders.every(size => size === 0) && style.backgroundColor === 'rgba(0, 0, 0, 0)',
+      };
+    });
+    if (cornerStyle === 'rounded') {
+      assert.deepEqual(layout, { separate: false, inset: true, rounded: true, backdrop: true, joined: true }, `one continuous frame at ${width}px`);
+    } else {
+      assert.ok(layout.separate, 'the footer keeps its own aligned border');
+    }
+  }
+});
+
 // The composer's toolbar is one layout whatever the chat, provider or neighbouring pane: the model button names the model
 // only (the provider never rides inside it), the permission label is the full "Approve for me" until the workspace itself
 // is narrow, the box's inset follows the workspace's width (not the window's), and nothing leaves the box.

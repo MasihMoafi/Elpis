@@ -73,8 +73,14 @@ test('connection recovery preserves draft and delivery error, clears stale appro
   event('approval',{id:'stale',params:{threadId:'reconnect',reason:'Stale approval',availableDecisions:['accept']}});
   await page.getByText('Stale approval',{exact:true}).waitFor();
   reconnectFixture.connected=false;event('connection',{connected:false});
-  await page.getByRole('status').filter({hasText:'Reconnecting to Elpis'}).waitFor();
-  const recovery=await page.getByRole('status').filter({hasText:'Reconnecting to Elpis'}).boundingBox();
+  const reconnecting=page.getByRole('status').filter({hasText:'Reconnecting to Elpis'});
+  await reconnecting.waitFor();
+  const recovery=await reconnecting.boundingBox();
+  assert.ok(await reconnecting.evaluate((notice: HTMLElement)=>{
+   const text=document.createRange();text.selectNodeContents(notice);
+   const padding=notice.getBoundingClientRect().width-text.getBoundingClientRect().width;
+   return padding>0&&padding<48&&parseFloat(getComputedStyle(notice).borderTopLeftRadius)>0;
+  }),'the rounded reconnect notice fits its text instead of spanning the transcript');
   const transcript=await page.locator('.chat-scroll').boundingBox();
   assert.ok(recovery&&transcript&&recovery.y>=transcript.y&&recovery.y+recovery.height<=transcript.y+transcript.height,'reconnecting status stays inside the transcript');
   const composer=page.getByLabel('Message Elpis',{exact:true});

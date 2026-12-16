@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { agentParentId, recordedAgentName } from "../lib/agent-runs.mts";
 import { BridgeError, object, text } from "./validate.mts";
 import { elpisHome } from "./client-paths.mts";
 import { planCanvas } from "./canvas-plan.mts";
@@ -28,28 +29,44 @@ const CHAT_CHANGES = new Set([
   "turn/aborted",
 ]);
 type LiveChat = MapThread & { worked?: boolean };
-type ChatList = { at: number; changed: boolean; threads?: Promise<MapThread[]>; live: Map<string, LiveChat> };
+type ChatList = {
+  at: number;
+  changed: boolean;
+  threads?: Promise<MapThread[]>;
+  live: Map<string, LiveChat>;
+  agents: Map<string, LiveChat>;
+};
 type ChatParams = { threadId?: unknown; thread?: MapThread; status?: MapThread["status"]; threadName?: string };
 type ChatEvent = { type?: string; data?: { method?: string; params?: ChatParams } };
 const chatLists = new WeakMap<object, ChatList>();
-/** At most this many chats heard starting are kept while the list does not hold them. */
+/** Limit unlisted drafts separately so a burst of agents cannot evict their own parent or siblings. */
 const LIVE_KEPT = 200;
 
 /** W2 (12 Nov, his real app): the engine lists a chat only once its first turn has written its record (its list leaves
  * out a chat with no preview), so a new chat was off the Map for its whole first turn. The bridge hears every chat
  * start and change state; the Map keeps those it has heard work until the list holds them. */
-function hear(live: Map<string, LiveChat>, method: string | undefined, params: ChatParams | undefined) {
+function hear({ live, agents }: ChatList, method: string | undefined, params: ChatParams | undefined) {
   const id = params?.thread?.id ?? params?.threadId;
   if (typeof id !== "string") return;
-  if (method === "thread/started") {
-    if (!live.has(id)) live.set(id, { ...params!.thread!, id });
+  if (method === "thread/started" && params?.thread) {
+    const { name, agentNickname, cwd, workflowTaskTitle, model, path, source, status, updatedAt, archived } = params.thread;
+    const parentThreadId = agentParentId(params.thread);
+    // The start event may carry entire turns. Keep only the fields used for map cards and filtering.
+    const row = { id, name, agentNickname, cwd, workflowTaskTitle, model, path, source, status, updatedAt, archived, parentThreadId };
+    if (parentThreadId) {
+      live.delete(id);
+      row.name = recordedAgentName(params.thread);
+      if (!agents.has(id)) agents.set(id, row);
+    } else if (!agents.has(id) && !live.has(id)) live.set(id, { ...row, preview: params.thread.preview });
     if (live.size > LIVE_KEPT) live.delete(live.keys().next().value!);
     return;
   }
-  const chat = live.get(id);
+  const chat = agents.get(id) ?? live.get(id);
   if (!chat) return;
-  if (method === "thread/deleted" || method === "thread/archived" || method === "thread/closed") live.delete(id);
-  else if (method === "thread/name/updated") chat.name = params?.threadName ?? null;
+  if (method === "thread/deleted" || method === "thread/archived" || method === "thread/closed") {
+    live.delete(id);
+    agents.delete(id);
+  } else if (method === "thread/name/updated") chat.name = params?.threadName ?? null;
   else if (method === "turn/started") Object.assign(chat, { status: { type: "active" }, worked: true });
   else if (method === "turn/completed" || method === "turn/aborted") chat.status = { type: "idle" };
   else if (method === "thread/status/changed" && params?.status) {
@@ -63,12 +80,12 @@ function hear(live: Map<string, LiveChat>, method: string | undefined, params: C
 export function followChats(client: import("./server-http.mts").ServerState["client"]): ChatList {
   const known = chatLists.get(client);
   if (known) return known;
-  const list: ChatList = { at: 0, changed: true, live: new Map() };
+  const list: ChatList = { at: 0, changed: true, live: new Map(), agents: new Map() };
   chatLists.set(client, list);
   client.on("event", (value: ChatEvent) => {
     if (value.type === "connection" || (value.type === "message" && CHAT_CHANGES.has(value.data?.method ?? "")))
       list.changed = true;
-    if (value.type === "message") hear(list.live, value.data?.method, value.data?.params);
+    if (value.type === "message") hear(list, value.data?.method, value.data?.params);
   });
   return list;
 }
@@ -76,10 +93,13 @@ export function followChats(client: import("./server-http.mts").ServerState["cli
 async function chatList(client: import("./server-http.mts").ServerState["client"]): Promise<MapThread[]> {
   const list = followChats(client);
   const threads = await listedChats(client, list);
-  for (const thread of threads) list.live.delete(thread.id);
+  for (const thread of threads) {
+    list.live.delete(thread.id);
+    list.agents.delete(thread.id);
+  }
   // A chat created and never given a message does not have to show; one that has worked shows its live state.
   const live = [...list.live.values()].filter(chat => chat.worked).map(({ worked: _, ...chat }) => chat);
-  return [...threads, ...live];
+  return [...threads, ...live, ...list.agents.values()];
 }
 
 function listedChats(client: import("./server-http.mts").ServerState["client"], list: ChatList): Promise<MapThread[]> {
@@ -95,11 +115,14 @@ function listedChats(client: import("./server-http.mts").ServerState["client"], 
 
 async function pageChats(client: import("./server-http.mts").ServerState["client"]) {
   const threads: MapThread[] = [];
+  const seen = new Set<string>();
   let cursor: string | null | undefined;
   do {
     const page = await client.listThreads({ limit: 100, includeAgentRuns: true, ...(cursor ? { cursor } : {}) });
     threads.push(...page.data);
     cursor = page.nextCursor;
+    if (cursor && seen.has(cursor)) break;
+    if (cursor) seen.add(cursor);
   } while (cursor);
   return threads;
 }
@@ -124,7 +147,7 @@ async function readSessionsMap(state: import("./server-http.mts").ServerState, a
   const visible = threads.filter(thread => !background?.has(thread.id));
   const listed = await mother.list(visible as Parameters<typeof mother.list>[0], { includeAgentRuns: true });
   const history = await client.workflowHistory();
-  const graph = buildSessionsMap({
+  return buildSessionsMap({
     threads: listed,
     router: mother.sessionLinks(),
     // A run is kept without its root chat: older runs did not record one (W1).
@@ -133,11 +156,6 @@ async function readSessionsMap(state: import("./server-http.mts").ServerState, a
     >,
     showAllChats: all,
   });
-  const updated = new Map(listed.map(thread => [thread.id, thread.updatedAt]));
-  return {
-    ...graph,
-    nodes: graph.nodes.map(node => ({ ...node, updatedAt: node.threadId ? updated.get(node.threadId) : undefined })),
-  };
 }
 
 export type ScheduledWorkflowJob = {

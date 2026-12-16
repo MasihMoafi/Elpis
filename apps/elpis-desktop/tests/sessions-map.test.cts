@@ -37,6 +37,15 @@ async function checkAgentList(panel: import('playwright-core').Locator) {
   } finally { await panel.evaluate((el, width) => { el.style.width = width; }, original); }
 }
 
+async function waitForCenteredCard(page: import('playwright-core').Page, threadId: string) {
+  await page.waitForFunction(id => {
+    const pane = document.querySelector('.react-flow__pane')?.getBoundingClientRect();
+    const card = document.querySelector(`.react-flow__node[data-id="thread:${id}"]`)?.getBoundingClientRect();
+    return pane && card && Math.abs(card.x + card.width / 2 - pane.x - pane.width / 2) < 4 &&
+      Math.abs(card.y + card.height / 2 - pane.y - pane.height / 2) < 4;
+  }, threadId);
+}
+
 test('Map follows a paged native team through the leads to the last worker', async () => {
   const root = { ...THREADS[0], status: { type: 'active' } };
   const member = (id: string, parent: string) => ({
@@ -147,12 +156,7 @@ test('Map follows a paged native team through the leads to the last worker', asy
     assert.equal(await branches.isVisible(), false, 'returning to this team respects the closed branch list');
     await jump.click();
     await leadButton('lead-5').click();
-    await page.waitForFunction(() => {
-      const pane = document.querySelector('.react-flow__pane')?.getBoundingClientRect();
-      const lead = document.querySelector('.react-flow__node[data-id="thread:lead-5"]')?.getBoundingClientRect();
-      return pane && lead && Math.abs(lead.x + lead.width / 2 - pane.x - pane.width / 2) < 4 &&
-        Math.abs(lead.y + lead.height / 2 - pane.y - pane.height / 2) < 4;
-    });
+    await waitForCenteredCard(page, 'lead-5');
     await map.getByRole('button', { name: /fit view/i }).click();
     await map.locator(`.react-flow__node[data-id="thread:${last.id}"]`).click();
     await page.locator(`.chat-scroll[data-thread="${last.id}"]`).getByText('Final worker result', { exact: true }).waitFor();
@@ -166,6 +170,12 @@ test('Map reuses all three Agents pages and adds live spawns without reopening t
     id: `agent-${i + 1}`, name: `Agent ${i + 1}`, cwd: root.cwd, parentThreadId: root.id,
     source: { subAgent: { thread_spawn: { agent_path: `/root/agent-${i + 1}` } } }, status: { type: 'idle' },
   }));
+  const workers = children.slice(0, 5).flatMap(lead => Array.from({ length: 9 }, (_, i) => ({
+    ...lead, id: `${lead.id}-worker-${i + 1}`, name: `Worker ${lead.id}-${i + 1}`, parentThreadId: lead.id,
+    source: { subAgent: { thread_spawn: { agent_path: `/root/${lead.id}/worker-${i + 1}` } } },
+  })));
+  const family = [...children, ...workers];
+  const last = workers.at(-1)!;
   const pages: number[] = [];
   const f = await fixture({ width: 1440, height: 1000, threads: [root], storage: { 'elpis-workflows-view-v1': 'map' }, routes: {
     '/api/threads': (_: unknown, url: URL) => {
@@ -175,27 +185,54 @@ test('Map reuses all three Agents pages and adds live spawns without reopening t
       if (query.get('ancestorThreadId') !== root.id) return { data: [], nextCursor: null };
       const start = Number(query.get('cursor'));
       pages.push(start);
-      return { data: children.slice(start, start + 100), nextCursor: start + 100 < children.length ? String(start + 100) : null };
+      return { data: family.slice(start, start + 100), nextCursor: start + 100 < family.length ? String(start + 100) : null };
     },
-    '/api/sessions-map': () => ({ nodes: [], edges: [] }),
+    '/api/sessions-map': () => ({
+      nodes: [
+        { id: `thread:${root.id}`, threadId: root.id, kind: 'chat', title: root.name, state: 'idle' },
+        { id: `thread:${last.id}`, threadId: last.id, kind: 'agent', title: last.name, state: 'working' },
+      ],
+      edges: [{ source: `thread:${root.id}`, target: `thread:${last.id}` }],
+    }),
     '/api/workflows/workspace': () => ({ cwd: root.cwd }),
   } });
   try {
     const { page } = f;
     await f.open(root.id);
     const panel = page.getByRole('complementary', { name: 'Agents in this chat' });
-    await panel.getByText('0 working · 203 total', { exact: true }).waitFor();
+    await panel.getByText('0 working · 248 total', { exact: true }).waitFor();
     assert.deepEqual(pages, [0, 100, 200]);
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
     const map = page.getByRole('region', { name: 'Sessions map' });
     await map.locator('[data-id="thread:agent-203"]').waitFor();
-    assert.equal(await map.locator('.react-flow__node').count(), 204);
+    const branches = map.getByRole('group', { name: 'Team branches' });
+    const search = map.getByRole('searchbox', { name: 'Search team' });
+    const button = (name: string) => branches.getByRole('button', { name, exact: true });
+    await search.waitFor();
+    assert.equal(await map.locator('.react-flow__node').count(), 249);
+    assert.equal(await button('Solo agents').getAttribute('aria-expanded'), 'false');
+    assert.equal(await button('Agent 203').count(), 0);
+    await button('Expand Agent 5').press('Enter');
+    await button(last.name).hover();
+    await page.getByRole('tooltip').filter({ hasText: 'Assigned · ' + last.name }).waitFor();
+    await button('Collapse Agent 5').click();
+    assert.equal(await button(last.name).count(), 0);
+    await search.fill('AGENT 203');
+    await button('Agent 203').waitFor();
+    assert.equal(await button('Agent 5').count(), 0);
+    await search.fill('WORKER AGENT-5-9');
+    await button(last.name).waitFor();
+    assert.match(await button('Agent 5').innerText(), /0\/10 working/);
+    assert.equal(await button('Worker agent-5-8').count(), 0);
+    assert.equal(await button('Agent 203').count(), 0);
+    await button(last.name).click();
+    await waitForCenteredCard(page, last.id);
     assert.deepEqual(pages, [0, 100, 200], 'opening Map must not request the selected team again');
     f.emit('message', { method: 'item/completed', params: { threadId: root.id, turnId: 'live', item: {
       type: 'subAgentActivity', id: 'spawn-new', kind: 'started', agentThreadId: 'new', agentPath: '/root/new',
     } } });
     await map.locator('[data-id="thread:new"]').getByRole('img', { name: 'working' }).waitFor();
-    assert.equal(await map.locator('.react-flow__node').count(), 205);
+    assert.equal(await map.locator('.react-flow__node').count(), 250);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

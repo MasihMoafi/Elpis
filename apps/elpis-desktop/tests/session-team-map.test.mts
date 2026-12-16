@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mergeListedThreads } from "../lib/agents.ts";
 import type { Thread } from "../lib/api.ts";
-import { sessionTeamMap } from "../lib/session-team-map.ts";
+import { mergeSessionTeam, sessionTeamMap } from "../lib/session-team-map.ts";
 import type { MapNode, SessionsGraph } from "../lib/sessions-map.ts";
 
 const root: Thread = { id: "current", name: "Review", cwd: "/project", status: { type: "idle" } };
@@ -104,4 +104,26 @@ test("only unambiguous native agent edges can fill gaps left by the thread list"
     ],
   };
   assertTeam(sessionTeamMap(root, [], new Set(), graph), [child("lead"), child("worker", "lead")]);
+});
+
+test("a partial live worker retains its saved lead and loses stale activity in both map views", () => {
+  const saved: SessionsGraph = {
+    nodes: [node(root.id, "chat"), node("lead"), { ...node("worker"), state: "working", taskTitle: "Check imports" },
+      { ...node("run", "workflow"), id: "workflow:run" }],
+    edges: [edge(root.id, "lead"), edge("lead", "worker"), { source: "workflow:run", target: "thread:worker" }],
+  };
+  const family = sessionTeamMap(root, [
+    { id: "lead", source: { subagent: { thread_spawn: { parent_thread_id: root.id, agent_path: "/root/code_review" } } } },
+    { id: "worker", name: "PRIVATE_KICKOFF", preview: "PRIVATE_KICKOFF", status: { type: "idle" } },
+  ], new Set(), saved);
+  assertTeam(family, [child("lead"), child("worker", "lead")]);
+  const all = mergeSessionTeam(saved, family);
+  assert.deepEqual(all.edges, saved.edges);
+  for (const graph of [family, all]) {
+    assert.equal(graph.nodes.find(card => card.threadId === "lead")?.title, "Code review");
+    const worker = graph.nodes.find(card => card.threadId === "worker");
+    assert.equal(worker?.title, "Check imports");
+    assert.equal(worker?.state, "idle");
+    assert.doesNotMatch(JSON.stringify(graph), /PRIVATE_KICKOFF/);
+  }
 });

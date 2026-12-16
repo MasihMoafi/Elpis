@@ -128,16 +128,18 @@ function endpoint(definition: unknown) {
   return url.href;
 }
 
-function environmentValue(name: unknown, env: NodeJS.ProcessEnv) {
+function environmentValue(name: unknown, env: NodeJS.ProcessEnv, optional = false) {
   if (typeof name !== "string" || !ENV_NAME.test(name))
     throw unavailable("This connection has an invalid credential environment reference.");
   const value = env[name];
-  if (typeof value !== "string" || !value.trim())
+  if (typeof value !== "string" || !value.trim()) {
+    if (optional) return null;
     throw unavailable(`Add an API key for this connection (or set ${name} for Elpis), then refresh its models.`);
+  }
   return value;
 }
 
-function requestHeaders(definition: Definition, env: NodeJS.ProcessEnv, savedKey: string | null) {
+function requestHeaders(definition: Definition, env: NodeJS.ProcessEnv, savedKey: string | null, publicList = false) {
   const headers = new Headers({ accept: "application/json" });
   function set(name: string, value: unknown) {
     if (
@@ -160,11 +162,13 @@ function requestHeaders(definition: Definition, env: NodeJS.ProcessEnv, savedKey
     set(name, value);
   for (const [name, variable] of Object.entries((definition.env_http_headers || {}) as Record<string, unknown>))
     set(name, environmentValue(variable, env));
+  // The gateway adds the vendor key itself.
+  if (gatewayRouted(definition)) return headers;
   // Native provider auth gives its explicit environment key precedence over a stored bearer; a key
   // saved in the Elpis home stands before that variable, as in the gateway (elpis-gateway/src/keys.rs).
   const token =
     definition.env_key != null
-      ? savedKey || environmentValue(definition.env_key, env)
+      ? savedKey || environmentValue(definition.env_key, env, publicList)
       : definition.experimental_bearer_token;
   if (token != null) {
     if (typeof token !== "string" || !token.trim() || token.length > 8192 || /[\x00-\x1f\x7f]/.test(token)) {
@@ -188,9 +192,7 @@ export function providerRequest(
 ) {
   return {
     modelsUrl: endpoint(definition),
-    headers: gatewayRouted(definition)
-      ? requestHeaders({ ...definition, env_key: null, experimental_bearer_token: null }, env, null)
-      : requestHeaders(definition, env, savedKey),
+    headers: requestHeaders(definition, env, savedKey),
   };
 }
 
@@ -450,14 +452,13 @@ export async function providerModels(
   { env = process.env, fetchImpl = fetch, signal, savedKey = null, inputModality, outputModality }: Options = {},
 ) {
   const definition = input as Definition;
-  const connection = providerRequest(definition, { env, savedKey });
-  const listing = new URL(connection.modelsUrl);
+  const listing = new URL(endpoint(definition));
+  // Only the public catalogue can omit a missing key. Other provider requests stay strict.
+  const headers = requestHeaders(definition, env, savedKey, listing.href === "https://openrouter.ai/api/v1/models");
   // OpenRouter lists rerankers separately at GET /models?output_modalities=rerank.
   if (outputModality) listing.searchParams.set("output_modalities", outputModality);
   const url = listing.href;
   const gateway = gatewayRouted(definition);
-  // Through the gateway only its own headers go along; it adds the vendor key itself.
-  const headers = connection.headers;
   if (signal?.aborted) throw unavailable("Model loading was cancelled.");
   const timeout = new AbortController();
   const requestSignal = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal;

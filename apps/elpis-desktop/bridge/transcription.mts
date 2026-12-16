@@ -15,9 +15,11 @@ type GeminiResponse = {
   candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
 };
 type McpResponse = {
+  jsonrpc?: string;
+  method?: string;
   id?: number;
   error?: unknown;
-  result: { isError?: boolean; content: { type: string; text: string }[] };
+  result: { isError?: unknown; content: { type: string; text: string }[] };
 };
 
 import { BridgeError } from "./validate.mts";
@@ -61,6 +63,10 @@ const cloudModel = (config: Config | null) =>
     .find((value): value is string => typeof value === "string" && !!value.trim())
     ?.trim() ?? "";
 const cancelled = () => new BridgeError("Dictation cancelled", 499);
+function configuredCodexHome(config: Config) {
+  const home = config.env?.CODEX_HOME;
+  return typeof home === "string" && home.trim() ? home : undefined;
+}
 
 /** The transcriber for a chat on `provider`: its own where it has one, else the fallback chosen in Settings → Voice.
  * `env` is what only the bridge may know: `chatgpt` (Elpis is signed in to ChatGPT) and `geminiKey`. It is never returned. */
@@ -79,7 +85,7 @@ export function transcriptionStatus(config: Config | null, provider?: string, en
   const route = own ? OWN[provider!]! : fallback(config, env);
   if (!LABELS[route]) return { available: false, reason: "Choose a transcription engine in Settings → Voice." };
   const source = own ? "provider" : "fallback";
-  if (route === "codex" && env.home && env.chatgpt === false && !config.env?.CODEX_HOME)
+  if (route === "codex" && env.home && env.chatgpt === false && !configuredCodexHome(config))
     return { available: false, reason: "Sign in to ChatGPT under Settings → Models & accounts to dictate." };
   if (route !== "openrouter") return { available: true, backend: route, label: LABELS[route], source };
   if (explicit && !env.openrouterKey)
@@ -205,6 +211,7 @@ function transcript(result: McpResponse["result"], route: string) {
   );
   const unreadable = () => new BridgeError("WhisperType returned an unreadable transcript. Try recording again.", 502);
   if (result?.isError === true) throw failed();
+  if (result?.isError !== undefined && result.isError !== false) throw unreadable();
   if (!Array.isArray(result?.content)) throw unreadable();
   const blocks = result.content.filter(block => block?.type === "text");
   if (blocks.some(block => typeof block.text !== "string")) throw unreadable();
@@ -237,8 +244,8 @@ export function transcribeMcp(
       cwd: config.cwd || undefined,
       env: childEnv({
         ...process.env,
-        ...(route === "codex" && home ? { CODEX_HOME: home } : {}),
         ...(config.env as Record<string, string>),
+        ...(route === "codex" && home ? { CODEX_HOME: configuredCodexHome(config) ?? home } : {}),
         ...(route === "openrouter" && openrouterKey ? { OPENROUTER_API_KEY_COMPANY: openrouterKey } : {}),
       }),
       stdio: ["pipe", "pipe", "ignore"],
@@ -247,6 +254,7 @@ export function transcribeMcp(
     child.stdout.setEncoding("utf8");
     let pending = "";
     let size = 0;
+    let expectedId = 1;
     const { finish, settled } = settleChild<string>(
       child,
       signal,
@@ -274,13 +282,19 @@ export function transcribeMcp(
         } catch {
           return finish(new BridgeError("WhisperType returned unreadable output.", 502));
         }
-        if (!message || typeof message !== "object" || Array.isArray(message))
+        if (message?.jsonrpc !== "2.0")
           return finish(new BridgeError("WhisperType returned unreadable output.", 502));
-        if (message.error)
+        if (message.id === undefined && typeof message.method === "string") continue;
+        if (message.id !== expectedId || message.method !== undefined)
+          return finish(new BridgeError("WhisperType returned unreadable output.", 502));
+        if (message.error !== undefined)
           return finish(
             new BridgeError("WhisperType rejected transcription. Check the engine and model in Settings → Voice.", 502),
           );
         if (message.id === 1) {
+          if (!message.result || typeof message.result !== "object" || Array.isArray(message.result))
+            return finish(new BridgeError("WhisperType returned unreadable output.", 502));
+          expectedId = 2;
           send({ method: "notifications/initialized" });
           send({
             id: 2,

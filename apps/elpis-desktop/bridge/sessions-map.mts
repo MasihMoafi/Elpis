@@ -1,10 +1,12 @@
-import { agentParentId } from "../lib/agent-runs.mts";
+import { agentParentId, agentSpawn, isAgentRun, recordedAgentName, taskFromPath } from "../lib/agent-runs.mts";
 import { isArchivedThread } from "./client-thread-decorate.mts";
-import type { MapNode, MapState } from "../lib/sessions-map.ts";
+import type { MapNode, MapState, SessionsGraph } from "../lib/sessions-map.ts";
 
 export type MapThread = {
   id: string;
   name?: string | null | undefined;
+  agentNickname?: string | null | undefined;
+  cwd?: string | undefined;
   preview?: string | null | undefined;
   workflowTaskTitle?: string | undefined;
   model?: string | null | undefined;
@@ -36,28 +38,42 @@ function state(status?: string, flags: string[] = []): MapState {
   if (["failed", "error", "systemError", "blocked"].includes(status ?? "")) return "failed";
   if (["running", "active", "inProgress"].includes(status ?? "")) return "working";
   if (["succeeded", "completed", "done"].includes(status ?? "")) return "done";
+  if (status === "unknown") return "unknown";
   return "idle";
 }
-const parentId = (thread: MapThread) => agentParentId({ parentThreadId: thread.parentThreadId ?? null, source: thread.source });
 
 /** Assemble a read-only graph from the existing thread, router and workflow records. */
-export function buildSessionsMap(input: SessionsMapInputs): { nodes: MapNode[]; edges: { source: string; target: string }[] } {
-  const threads = input.threads.filter(thread => !isArchivedThread(thread));
-  const byId = new Map(threads.map(thread => [thread.id, thread]));
-  const nodes: MapNode[] = [], edges: { source: string; target: string }[] = [];
+export function buildSessionsMap(input: SessionsMapInputs): SessionsGraph {
+  // A creator may be returned on each page containing one of its children.
+  const byId = new Map<string, MapThread>();
+  for (const thread of input.threads) {
+    if (isArchivedThread(thread)) continue;
+    const previous = byId.get(thread.id);
+    if (!previous || (thread.updatedAt ?? 0) > (previous.updatedAt ?? 0)) byId.set(thread.id, thread);
+  }
+  const threads = [...byId.values()];
+  const nodes: SessionsGraph["nodes"] = [], edges: { source: string; target: string }[] = [];
   const included = new Set<string>();
   const addThread = (thread: MapThread, kind: MapNode["kind"], title?: string, status?: string, model?: string) => {
     const id = `thread:${thread.id}`;
     if (included.has(id)) return id;
     included.add(id);
     const chosenModel = model || thread.model;
-    const agent = kind === "agent" || kind === "worker";
-    const taskTitle = agent && (title || thread.workflowTaskTitle || thread.name);
+    const agent = kind === "agent" || kind === "worker" || (kind === "chat" && isAgentRun(thread));
+    const spawn = agentSpawn(thread.source);
+    const recordedNickname = thread.agentNickname ?? spawn?.agent_nickname ?? spawn?.agentNickname;
+    const nickname = typeof recordedNickname === "string" ? recordedNickname.trim() : "";
+    const name = agent ? recordedAgentName(thread) : thread.name?.trim();
+    // Some lists use the kickoff as the name. Never use that or a nickname as the assignment.
+    const named = name !== nickname && name;
+    const taskTitle = agent && (title?.trim() || thread.workflowTaskTitle?.trim() || named ||
+      taskFromPath(spawn?.agent_path ?? spawn?.agentPath));
     nodes.push({
-      id, kind, title: taskTitle || title || thread.name || (agent ? "Untitled agent" : thread.preview || "Untitled"),
+      id, kind, title: agent ? taskTitle || nickname || "Untitled agent" : title || name || thread.preview || "Untitled",
       ...(taskTitle ? { taskTitle } : {}),
       state: state(status || thread.status?.type, thread.status?.activeFlags), threadId: thread.id,
       ...(chosenModel ? { model: chosenModel } : {}),
+      ...(thread.updatedAt !== undefined ? { updatedAt: thread.updatedAt } : {}),
     });
     return id;
   };
@@ -94,6 +110,7 @@ export function buildSessionsMap(input: SessionsMapInputs): { nodes: MapNode[]; 
     included.add(id);
     nodes.push({
       id, kind: "workflow", title: run.name || "Workflow", state: state(run.status),
+      ...(rootThread?.updatedAt !== undefined ? { updatedAt: rootThread.updatedAt } : {}),
       ...(rootThread ? { threadId: rootThread.id } : {}), ...(rootThread?.model ? { model: rootThread.model } : {}),
     });
     for (const { task, threads: children } of agents)
@@ -101,7 +118,7 @@ export function buildSessionsMap(input: SessionsMapInputs): { nodes: MapNode[]; 
   }
   const children = new Map<string, MapThread[]>();
   for (const thread of threads) {
-    const parent = parentId(thread);
+    const parent = agentParentId(thread);
     if (!parent || !byId.has(parent) || parent === thread.id) continue;
     const list = children.get(parent) ?? [];
     list.push(thread);
@@ -120,7 +137,7 @@ export function buildSessionsMap(input: SessionsMapInputs): { nodes: MapNode[]; 
     visiting.delete(thread.id);
   };
   for (const thread of threads) {
-    if (!children.has(thread.id) || parentId(thread)) continue;
+    if (!children.has(thread.id) || agentParentId(thread)) continue;
     const existing = `thread:${thread.id}`;
     const workflow = (input.workflows ?? []).find(run => run.rootThreadId && run.rootThreadId === thread.id);
     const parent = included.has(existing) ? existing : workflow ? `workflow:${workflow.id}` : addThread(thread, "chat");
@@ -128,7 +145,7 @@ export function buildSessionsMap(input: SessionsMapInputs): { nodes: MapNode[]; 
   }
   if (input.showAllChats) {
     const workflowRoots = new Set((input.workflows ?? []).map(run => run.rootThreadId));
-    threads.filter(thread => !included.has(`thread:${thread.id}`) && !parentId(thread) && !workflowRoots.has(thread.id))
+    threads.filter(thread => !included.has(`thread:${thread.id}`) && !agentParentId(thread) && !workflowRoots.has(thread.id))
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
       .slice(0, 30)
       .forEach(thread => addThread(thread, "chat"));

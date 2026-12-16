@@ -1,6 +1,7 @@
 import { excludedFromTeam, teamParentId } from "./agent-family.ts";
+import { recordedAgentName } from "./agent-runs.mts";
 import { agentState } from "./agents.ts";
-import { title, type Thread } from "./api.ts";
+import { taskOf, title, type Thread } from "./api.ts";
 import type { MapState, SessionsGraph } from "./sessions-map.ts";
 
 const states = {
@@ -29,29 +30,45 @@ export function sessionTeamMap(
     parents.set(target, previous === undefined || previous === source ? source : null);
   }
 
-  // The graph can fill gaps between pages, but a loaded thread owns its actual parent and state.
+  // A partial row can supply live status before its spawn metadata arrives.
   const loaded = new Map(threads.map(thread => ["thread:" + thread.id, thread]));
-  loaded.set(rootId, root);
+  loaded.set(rootId, { ...root, ...loaded.get(rootId) });
   for (const [id, thread] of loaded) {
-    parents.delete(id);
     if (excludedFromTeam(thread)) {
+      parents.delete(id);
       loaded.delete(id);
       cards.delete(id);
       continue;
     }
     const parent = teamParentId(thread);
-    if (parent && id !== rootId) parents.set(id, "thread:" + parent);
+    if (id === rootId || (!parent && thread.parentThreadId === null)) parents.delete(id);
+    else if (parent) parents.set(id, "thread:" + parent);
   }
 
   const pending = new Set([...waitingIds].filter(id => id !== undefined));
   function cardFor(id: string): SessionsGraph["nodes"][number] | undefined {
     const thread = loaded.get(id);
-    if (!thread) return cards.get(id);
+    const saved = cards.get(id);
+    if (!thread) return saved;
+    const agent = id !== rootId;
+    const preview = thread.preview?.trim();
+    const safeName = recordedAgentName(thread);
+    const savedTask = saved?.taskTitle?.trim();
+    const taskTitle = agent && (thread.workflowTaskTitle?.trim() || (savedTask !== preview && savedTask));
+    // Agent previews can contain private kickoff instructions. A saved edge
+    // may be the only indication that a partial row is an agent.
+    const label = agent ? title({
+      ...thread, parentThreadId: parents.get(id)?.slice("thread:".length) ?? null,
+      ...(taskTitle && !safeName && !taskOf(thread) ? { workflowTaskTitle: taskTitle } : {}),
+    }) : title(thread);
+    const model = thread.model || saved?.model;
+    const updatedAt = thread.updatedAt ?? saved?.updatedAt;
     return {
-      id, threadId: thread.id, kind: id === rootId ? "chat" : "agent",
-      title: title(thread), state: states[agentState(thread, pending)],
-      ...(thread.model ? { model: thread.model } : {}),
-      ...(thread.updatedAt !== undefined ? { updatedAt: thread.updatedAt } : {}),
+      id, threadId: thread.id, kind: agent ? "agent" : "chat",
+      title: label, state: states[agentState(thread, pending)],
+      ...(taskTitle ? { taskTitle } : {}),
+      ...(model ? { model } : {}),
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
     };
   }
 
@@ -76,4 +93,31 @@ export function sessionTeamMap(
     }
   }
   return result.edges.length ? result : empty;
+}
+
+/** Refresh native cards in place. Workflow membership and messages are independent of spawn lineage. */
+export function mergeSessionTeam(graph: SessionsGraph, family: SessionsGraph): SessionsGraph {
+  const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+  const native = (id: string) => {
+    const kind = nodes.get(id)?.kind;
+    return kind === "agent" || kind === "chat";
+  };
+  for (const card of family.nodes) {
+    if (!nodes.has(card.id) || native(card.id)) nodes.set(card.id, card);
+  }
+  const incoming = new Map(family.edges.map(edge => [edge.target, edge]));
+  const kept = new Set<string>();
+  const edges = graph.edges.filter(({ source, target, type }) => {
+    if (type !== undefined || !native(target)) return true;
+    const parent = incoming.get(target);
+    if (!parent) return true;
+    if (parent.source !== source) return !native(source);
+    if (kept.has(target)) return false;
+    kept.add(target);
+    return true;
+  });
+  for (const edge of incoming.values()) {
+    if (!kept.has(edge.target) && native(edge.target)) edges.push(edge);
+  }
+  return { nodes: [...nodes.values()], edges };
 }

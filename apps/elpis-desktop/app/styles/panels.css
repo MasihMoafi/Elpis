@@ -69,7 +69,7 @@
    quiet colour that steps up while the message is hovered or the row holds focus. */
 .message-actions { transition:color .12s; }
 .user-turn:hover .message-actions, .message.agent:hover .message-actions, .message-actions:focus-within { color:var(--foreground); }
-.app-shell.sidebar-collapsed { grid-template-columns:minmax(0,1fr); }
+.app-shell.sidebar-collapsed { --workspace-left:var(--shell-radius); grid-template-columns:minmax(0,1fr); }
 .app-shell.sidebar-collapsed > .sidebar { display:none; }
 /* The sidebar button at the top left: in the sidebar to close it, in the header to reopen it (always on narrow windows). */
 .brand .sidebar-toggle { margin-inline-start:auto; }
@@ -79,7 +79,7 @@
    window's drag handle, and leaves room on the right for the system's window buttons. */
 .app-shell.has-title-bar { grid-template-rows:36px minmax(0,1fr); }
 /* A bad browser-reported inset must not reserve half the title bar from app controls. */
-.title-bar { --title-bar-native-controls-inset:calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)); grid-column:1 / -1; display:flex; align-items:center; gap:4px; height:36px; padding:0 clamp(0px, var(--title-bar-native-controls-inset), 160px) 0 6px; background:var(--sidebar); border-bottom:1px solid var(--hairline); app-region:drag; -webkit-app-region:drag; }
+.title-bar { --title-bar-native-controls-inset:calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)); grid-column:1 / -1; display:flex; align-items:center; gap:4px; height:36px; margin-inline:calc(-1 * var(--shell-inset)); padding:0 clamp(0px, var(--title-bar-native-controls-inset), 160px) 0 6px; background:var(--shell-ground); app-region:drag; -webkit-app-region:drag; }
 .title-bar-actions { display:flex; align-items:center; gap:4px; margin-inline-start:auto; min-width:0; flex-shrink:0; }
 .title-bar button { color:var(--muted-foreground); app-region:no-drag; -webkit-app-region:no-drag; }
 .app-menus, .app-menubar { display:flex; align-items:center; min-width:0; gap:2px; app-region:no-drag; -webkit-app-region:no-drag; }
@@ -276,8 +276,8 @@
 .session-split .workspace > .workspace-header,
 .session-split .workspace > .workspace-notices,
 .session-split .workspace > .workspace-body { width:50%; }
-.split-session { position:absolute; inset:0 0 0 auto; width:50%; height:100%; border:0; border-left:1px solid var(--hairline); background:var(--background); }
-.session-pane.app-shell { grid-template-columns:minmax(0,1fr); }
+.split-session { position:absolute; inset:0 0 0 auto; width:50%; height:100%; border:0; border-left:1px solid var(--border); background:var(--background); }
+.session-pane.app-shell { --shell-inset:0px; --shell-radius:0px; grid-template-columns:minmax(0,1fr); }
 .session-pane > .sidebar, .session-pane > .title-bar,
 .session-pane .workspace-header > .mobile-menu, .session-pane .mobile-brand { display:none; }
 .session-pane.has-title-bar { grid-template-rows:minmax(0,1fr); }
@@ -287,7 +287,7 @@
 .session-split .chat-scroll { padding-inline:20px; }
 .session-split .team-panel { display:none; }
 @media(max-width:1100px) {
-  .session-split.app-shell { grid-template-columns:minmax(0,1fr); }
+  .session-split.app-shell { --workspace-left:var(--shell-radius); grid-template-columns:minmax(0,1fr); }
   .session-split > .sidebar:not(.open) { display:none; }
   .session-split .workspace-header > .mobile-menu { display:inline-flex; }
 }
@@ -380,7 +380,7 @@
 .brand .size-wordmark .light, .empty-state .empty-mark .light { animation-iteration-count:infinite; }
 
 /* Keep panes mounted so expanding a conversation never discards drafts or live views. */
-.app-shell[data-chat-expanded] { grid-template-columns:minmax(0,1fr); }
+.app-shell[data-chat-expanded] { --workspace-left:var(--shell-radius); grid-template-columns:minmax(0,1fr); }
 .app-shell[data-chat-expanded] > .sidebar,
 .app-shell[data-chat-expanded] .workspace > :is(.workspace-header, .split-session),
 .app-shell[data-chat-expanded] .workspace-body > .side-panel,

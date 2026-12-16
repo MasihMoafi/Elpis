@@ -68,7 +68,7 @@ export function useChildConversations({
     );
   }, []);
   const loadChildren = useCallback(
-    async (id: string, cursor?: string, expand = false) => {
+    async function load(id: string, cursor?: string, expand = false): Promise<void> {
       if (childPaging.current.has(id)) return;
       childPaging.current.add(id);
       setLoadingChildren(prev => ({ ...prev, [id]: true }));
@@ -83,7 +83,9 @@ export function useChildConversations({
               const known = current.get(thread.id);
               return {
                 ...thread,
-                status: status(thread, known),
+                status: !thread.status || thread.status.type === "unknown"
+                  ? known?.status ?? statusRevisions.current[thread.id] ?? thread.status
+                  : status(thread, known),
                 [panelOnly]: forPanel && (!known || !listedInSidebar(known)),
               };
             });
@@ -96,7 +98,7 @@ export function useChildConversations({
             if (expand) setExpanded(prev => ({ ...prev, [id]: true }));
           }
           const selected = selectedRef.current;
-          if (!requestedTeams.current.has(id) || !selected || agentFamilyRootId(selected, threadsRef.current) !== id) break;
+          if (cursor || !requestedTeams.current.has(id) || !selected || agentFamilyRootId(selected, threadsRef.current) !== id) break;
           if (!result.nextCursor) finishedTeam.current = id;
           additional = true;
         }
@@ -106,9 +108,15 @@ export function useChildConversations({
         if (cursor) setError(String(e)); // A background read retries on its own; only his "Load more" click hears of a failure.
       } finally {
         checkedChildren.current.add(id);
-        requestedTeams.current.delete(id);
         childPaging.current.delete(id);
-        setLoadingChildren(prev => ({ ...prev, [id]: false }));
+        const selected = selectedRef.current;
+        // A sidebar "More" request can be in flight when the team opens. Its tail cannot prove the head is current.
+        if (cursor && requestedTeams.current.has(id) && selected && agentFamilyRootId(selected, threadsRef.current) === id) {
+          await load(id);
+        } else {
+          requestedTeams.current.delete(id);
+          setLoadingChildren(prev => ({ ...prev, [id]: false }));
+        }
       }
     },
     [holdAgentPanel, captureStatuses],

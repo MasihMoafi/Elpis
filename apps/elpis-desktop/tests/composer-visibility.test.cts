@@ -85,6 +85,36 @@ test('the empty toolbar can restore everything on a narrow screen and hidden Sen
   } finally { await f.close(); }
 });
 
+test('Smooth keeps a hidden footer collapsed unless a live warning is visible', async () => {
+  const f = await fixture({
+    storage: { 'elpis-preferences-v1': JSON.stringify({
+      cornerStyle: 'rounded', hiddenComposerControls: 'project,branch,smartPrune,subagents,rag',
+    }) },
+    routes: { '/api/threads/chat-a/resume': () => ({ __http: 503, error: { message: 'Live feed unavailable' } }) },
+  });
+  try {
+    const { page } = f;
+    await f.open('chat-a');
+    await page.locator('html[data-corners="rounded"]').waitFor();
+    const footer = page.locator('.composer-meta');
+    const warning = footer.getByText(/Not following live .*Live feed unavailable/);
+    await warning.waitFor();
+    assert.equal(await footer.getByRole('button').count(), 0);
+    await page.setViewportSize({ width: 720, height: 540 });
+    await footer.waitFor({ state: 'hidden' });
+    await page.setViewportSize({ width: 1130, height: 660 });
+    await warning.waitFor();
+    await f.open('chat-b');
+    await footer.waitFor({ state: 'hidden' });
+    await page.getByRole('group', { name: 'Chat controls' }).press('Shift+F10');
+    await page.getByRole('menuitemcheckbox', { name: 'Subagents', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await footer.getByRole('button', { name: 'Subagents' }).waitFor();
+    assert.equal(await footer.getByRole('button').count(), 1);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('right-click in the text field keeps native editing and keyboard users can customize the toolbar', async () => {
   const f = await fixture();
   try {

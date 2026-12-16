@@ -1,7 +1,7 @@
-import { agentParentId } from "./agent-runs.mts";
+import { agentParentId, agentSpawn, hasAgentSource, recordedAgentName, taskFromPath } from "./agent-runs.mts";
 import { BRIDGED_PROVIDERS as SUBSCRIPTIONS, bridgedProviderOf as subscriptionOf } from "./bridged-models.mts";
 import { errorText } from "./error-text.mts";
-export { isAgentRun, AGENT_RUN_NOTICE } from "./agent-runs.mts";
+export { isAgentRun, AGENT_RUN_NOTICE, taskFromPath } from "./agent-runs.mts";
 export { SUBSCRIPTIONS, subscriptionOf };
 export type Thread = {
   motherAgent?: boolean;
@@ -25,7 +25,7 @@ export type Thread = {
   agentNickname?: string | null;
   agentRole?: string | null;
   canAcceptDirectInput?: boolean | null;
-  source?: string | { subAgent?: unknown; custom?: string };
+  source?: string | { subAgent?: unknown; subagent?: unknown; custom?: string };
   status?: { type: string; activeFlags?: string[] } | undefined;
   desktopAccess?: { writable: boolean; mode?: "direct" | "continue" | "unavailable"; canContinue?: boolean; reason: string | null };
 };
@@ -248,20 +248,10 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
     }
   }
 }
-const spawn = (thread: Thread) => {
-  const source = thread.source;
-  if (!source || typeof source !== "object" || !("subAgent" in source)) return null;
-  const sub = source.subAgent as Record<string, unknown> | null;
-  const spawned = sub && typeof sub === "object" ? (sub.thread_spawn ?? sub.threadSpawn) : null;
-  return spawned && typeof spawned === "object" ? (spawned as Record<string, unknown>) : null;
-};
 /** The task a parent gave a spawned agent, recorded as the last segment of its agent path. */
 export function taskOf(thread: Thread) {
-  return taskFromPath(spawn(thread)?.agent_path ?? spawn(thread)?.agentPath);
-}
-export function taskFromPath(path: unknown) {
-  const task = typeof path === "string" ? path.split("/").filter(Boolean).at(-1)?.replace(/[_-]+/g, " ").trim() : "";
-  return task ? task.charAt(0).toUpperCase() + task.slice(1) : "";
+  const spawn = agentSpawn(thread.source);
+  return taskFromPath(spawn?.agent_path ?? spawn?.agentPath);
 }
 /** How the terminal names a helper, "Plato [worker]" (tui/src/multi_agents.rs), so the app shows the same agent. */
 export function agentLabel(thread: Thread): string {
@@ -271,8 +261,8 @@ export function agentLabel(thread: Thread): string {
 }
 /** Use recorded task metadata before an agent's instruction preamble; an unnamed helper leads with its agent label. */
 export function title(thread: Thread) {
-  let named = thread.name?.trim() || "";
   if (isAgent(thread)) {
+    let named = recordedAgentName(thread) ?? "";
     const label = agentLabel(thread);
     for (const known of new Set([thread.agentNickname?.trim(), label])) {
       if (!known) continue;
@@ -283,18 +273,17 @@ export function title(thread: Thread) {
     const task = thread.workflowTaskTitle?.trim() || named || taskOf(thread);
     if (task) return label ? `${task} · ${label}` : task;
     if (label) return label;
+    return `Untitled agent · ${thread.id.slice(-8)}`;
   } else {
+    const named = thread.name?.trim();
     if (named) return named;
     if (thread.workflowTaskTitle?.trim()) return thread.workflowTaskTitle.trim();
   }
   const preview = thread.preview?.trim().split(/\r?\n/)[0]?.slice(0, 80);
-  if (preview && (!isAgent(thread) || !/^you are\b/i.test(preview))) return preview;
-  return isAgent(thread) ? `Untitled agent · ${thread.id.slice(-8)}` : "Untitled conversation";
+  return preview || "Untitled conversation";
 }
 
-const subAgentSource = (thread: Thread) =>
-  typeof thread.source === "object" && thread.source !== null && "subAgent" in thread.source;
-export const isAgent = (thread: Thread) => !!agentParentId(thread) || subAgentSource(thread);
+export const isAgent = (thread: Thread) => !!agentParentId(thread) || hasAgentSource(thread.source);
 
 const providerNames: Record<string, string> = {
   openai: "OpenAI",

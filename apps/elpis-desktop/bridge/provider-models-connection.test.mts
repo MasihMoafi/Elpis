@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { providerModels } from "./provider-models.mts";
+import { providerModels, providerRequest } from "./provider-models.mts";
 import { json, listed, local, gateway } from "./provider-models.fixtures.mts";
 import type { FetchOptions } from "./provider-models.fixtures.mts";
 
@@ -200,10 +200,10 @@ test("Anthropic and Gemini list their models with their own key headers and shap
   ]);
 });
 
-test("OpenRouter lists its top programming models first, marked, then the rest newest first", async () => {
-  const urls: string[] = [];
-  const fetchImpl = async (url: string) => {
-    urls.push(url);
+test("without a key OpenRouter marks top programming models first, then lists the rest newest first", async () => {
+  const requests: [string, boolean][] = [];
+  const fetchImpl = async (url: string, { headers }: FetchOptions) => {
+    requests.push([url, headers.has("authorization")]);
     const ranked = url.includes("category=programming");
     return new Response(
       JSON.stringify({
@@ -228,11 +228,11 @@ test("OpenRouter lists its top programming models first, marked, then the rest n
   };
   const result = await providerModels(
     { base_url: "https://openrouter.ai/api/v1", wire_api: "chat", env_key: "OPENROUTER_API_KEY" },
-    { env: { OPENROUTER_API_KEY: "k" }, fetchImpl },
+    { env: {}, fetchImpl },
   );
-  assert.deepEqual(urls, [
-    "https://openrouter.ai/api/v1/models",
-    "https://openrouter.ai/api/v1/models?category=programming",
+  assert.deepEqual(requests, [
+    ["https://openrouter.ai/api/v1/models", false],
+    ["https://openrouter.ai/api/v1/models?category=programming", false],
   ]);
   assert.deepEqual(
     result.data.map(row => [row.id, row.description ?? ""]),
@@ -263,8 +263,9 @@ test("a stalled programming ranking preserves the advertised effort subset and l
   ]);
 });
 
-test("OpenRouter audio choices keep audio inputs without requiring tools and exclude text-only models", async () => {
-  const definition = { base_url: "https://openrouter.ai/api/v1", wire_api: "chat" };
+test("OpenRouter lists audio inputs without a key or tool support and excludes audio outputs alone", async () => {
+  const definition = { base_url: "https://openrouter.ai/api/v1", wire_api: "chat", env_key: "OPENROUTER_API_KEY" };
+  assert.throws(() => providerRequest(definition, { env: {} }), /OPENROUTER_API_KEY/);
   const rows = [
     {
       id: "voice/audio-only",
@@ -280,19 +281,22 @@ test("OpenRouter audio choices keep audio inputs without requiring tools and exc
     },
     { id: "unknown/chat", supported_parameters: ["tools"] },
   ];
-  const result = await providerModels(definition, {
+  const listAudio = (data: typeof rows) => providerModels(definition, {
+    env: {},
     inputModality: "audio",
-    fetchImpl: async () => json({ data: rows }),
+    fetchImpl: async (url, { headers }) => {
+      assert.equal(url, "https://openrouter.ai/api/v1/models");
+      assert.equal(headers.has("authorization"), false);
+      return json({ data });
+    },
   });
+  const result = await listAudio(rows);
   assert.deepEqual(
     result.data.map(row => row.model),
     ["voice/audio-only", "voice/audio-tools"],
   );
   assert.deepEqual(result.data[0]!.architecture, { input_modalities: ["text", "audio"] });
-  const textOnly = await providerModels(definition, {
-    inputModality: "audio",
-    fetchImpl: async () => json({ data: rows.slice(2) }),
-  });
+  const textOnly = await listAudio(rows.slice(2));
   assert.deepEqual(textOnly, { data: [], nextCursor: null });
 });
 
@@ -309,6 +313,17 @@ test("missing referenced keys and unsupported authentication stop before any req
     ),
     /MISSING_KEY/,
   );
+  for (const base_url of [
+    "https://openrouter.ai.example/api/v1",
+    "https://openrouter.ai:8443/api/v1",
+    "https://openrouter.ai/custom/v1",
+  ]) {
+    await assert.rejects(
+      providerModels({ base_url, wire_api: "chat", env_key: "OPENROUTER_API_KEY" }, { env: {}, fetchImpl }),
+      /OPENROUTER_API_KEY/,
+      base_url,
+    );
+  }
   await assert.rejects(
     providerModels({ ...local, env_http_headers: { "X-Organization": "MISSING_ORG" } }, { env: {}, fetchImpl }),
     /MISSING_ORG/,

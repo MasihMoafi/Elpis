@@ -1,23 +1,36 @@
-/** Use the engine's recorded source; a user's own chat may also be titled "Worker".
- * @param {{source?: unknown}} thread */
-export function isAgentRun(thread: { source?: unknown }) {
-  return (
-    thread.source === "exec" ||
-    (typeof thread.source === "object" && thread.source !== null && "subAgent" in thread.source)
-  );
+/** Saved sessions and live notifications use different casing for the same source. */
+export function hasAgentSource(source: unknown): source is { subAgent: unknown } | { subagent: unknown } {
+  return typeof source === "object" && source !== null && ("subAgent" in source || "subagent" in source);
 }
-/** A listed helper can carry its lineage only in the recorded spawn source.
- * @param {{parentThreadId?: string | null, source?: unknown}} thread */
-export function agentParentId(thread: { parentThreadId?: string | null; source?: unknown }) {
-  if (thread.parentThreadId) return thread.parentThreadId;
-  const source = thread.source;
-  if (!source || typeof source !== "object" || !("subAgent" in source)) return null;
-  const sub = source.subAgent;
+
+export function agentSpawn(source: unknown) {
+  if (!hasAgentSource(source)) return null;
+  const sub = "subAgent" in source ? source.subAgent : source.subagent;
   if (!sub || typeof sub !== "object") return null;
   const spawn = "thread_spawn" in sub ? sub.thread_spawn : "threadSpawn" in sub ? sub.threadSpawn : null;
-  if (!spawn || typeof spawn !== "object") return null;
-  const parent =
-    "parent_thread_id" in spawn ? spawn.parent_thread_id : "parentThreadId" in spawn ? spawn.parentThreadId : null;
+  return spawn && typeof spawn === "object" ? (spawn as Record<string, unknown>) : null;
+}
+
+export function taskFromPath(path: unknown) {
+  const task = typeof path === "string" ? path.split("/").filter(Boolean).at(-1)?.replace(/[_-]+/g, " ").trim() : "";
+  return task ? task.charAt(0).toUpperCase() + task.slice(1) : "";
+}
+
+/** A chat name can be copied from private kickoff instructions. */
+export function recordedAgentName(thread: { name?: string | null | undefined; preview?: string | null | undefined }) {
+  const name = thread.name?.trim();
+  return name && name !== thread.preview?.trim() ? name : undefined;
+}
+
+/** A user's own chat may also be titled "Worker". Only trust the recorded source. */
+export function isAgentRun(thread: { source?: unknown }) {
+  return thread.source === "exec" || hasAgentSource(thread.source);
+}
+
+export function agentParentId(thread: { parentThreadId?: string | null | undefined; source?: unknown }) {
+  if (thread.parentThreadId) return thread.parentThreadId;
+  const spawn = agentSpawn(thread.source);
+  const parent = spawn?.parent_thread_id ?? spawn?.parentThreadId;
   return typeof parent === "string" && parent ? parent : null;
 }
 export const AGENT_RUN_NOTICE = "Run by an agent in the background; open its parent to talk to it";

@@ -100,11 +100,63 @@ test('Dictate with changes the open composer without recording, sending or switc
   } finally { await f.close(); }
 });
 
-test('Voice shows the selected dictation provider while loading, explains a missing key and recovers', async () => {
+test('Voice lets a user choose and save a public audio model while dictation still needs a key', async () => {
+  let selected: string | null = 'audio/first';
+  const f = await fixture({ colorScheme: 'dark', routes: {
+    '/api/voice': () => ({ available: false }),
+    '/api/tools/transcription': () => ({ available: false, reason: 'Add one OpenRouter API key under Models & accounts.' }),
+    '/api/mcp': body => {
+      if (body) selected = body.model;
+      return { version: selected, write: { available: true }, servers: [
+        { name: 'whispertype', whispertype: { backend: 'openrouter', everyChat: true, model: selected } },
+      ] };
+    },
+    '/api/models': (_body, url) => url.searchParams.get('provider') === 'openrouter' && url.searchParams.get('inputModality') === 'audio'
+      ? { data: [{ id: 'audio/second', model: 'audio/second', displayName: 'Second audio model' }] }
+      : { data: [] },
+  } });
+  try {
+    const { page } = f;
+    await openSettings(page, 'Voice');
+    const form = page.getByRole('form', { name: 'Transcription settings' });
+    const save = form.getByRole('button', { name: 'Save transcription settings' });
+    const model = form.getByRole('combobox', { name: 'OpenRouter transcription model', exact: true });
+    const warning = form.getByText('API key needed', { exact: true });
+    await warning.waitFor();
+    assert.match(await form.innerText(), /Add your OpenRouter API key in Models & accounts/);
+    await form.getByText('Used for dictation in every chat.', { exact: true }).waitFor();
+    await chooseOption(model, 'audio/second');
+    assert.equal(await save.isEnabled(), true);
+    for (const width of [1240, 545]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'no clipped dictation fields');
+      const field = await model.boundingBox(), action = await save.boundingBox();
+      assert.ok(field && action && field.x >= 0 && field.x + field.width <= width + 1);
+      if (width === 1240) assert.ok(Math.abs(field.x + field.width - action.x - action.width) <= 1, 'aligned right edges');
+      if (process.env.ELPIS_VOICE_SHOTS) {
+        await fs.mkdir(process.env.ELPIS_VOICE_SHOTS, { recursive: true });
+        await page.screenshot({ path: path.join(process.env.ELPIS_VOICE_SHOTS, `voice-missing-key-${width}.png`) });
+      }
+    }
+    await save.click();
+    await form.getByText('Transcription settings saved.', { exact: true }).waitFor();
+    assert.equal(selected, 'audio/second');
+    await page.setViewportSize({ width: 1240, height: 900 });
+    await page.reload();
+    await openSettings(page, 'Voice');
+    await warning.waitFor();
+    assert.equal(await controlValue(model), 'audio/second');
+    assert.doesNotMatch(await form.innerText(), /Configured|OPENROUTER_API_KEY|ELPIS_/);
+    assert.equal(f.posts.some(post => post.path === '/api/tools/transcription'), false);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Voice distinguishes a catalog outage from missing credentials and recovers before a refused save', async () => {
   const catalog = Promise.withResolvers<void>();
   const saving = Promise.withResolvers<void>();
   const requestId = 'ea8e53c0-691e-4386-8094-5c31d44e6516';
-  let connected = false;
+  let catalogAvailable = false;
   const f = await fixture({ colorScheme: 'dark', routes: {
     '/api/voice': () => ({ available: true, voices: ['ember', 'maple'], voice: 'ember' }),
     '/api/tools/transcription': () => ({ available: true, backend: 'codex', label: 'ChatGPT sign-in (cloud)' }),
@@ -120,10 +172,10 @@ test('Voice shows the selected dictation provider while loading, explains a miss
     '/api/models': async (_body, url, response) => {
       if (url.searchParams.get('inputModality') !== 'audio') return { data: [] };
       await catalog.promise;
-      if (connected) return { data: [{ id: 'mic', model: 'mic', displayName: 'Audio model' }] };
+      if (catalogAvailable) return { data: [{ id: 'models/mic', model: 'models/mic', displayName: 'Audio model' }] };
       response.writeHead(502, { 'Content-Type': 'application/json' });
       response.end(JSON.stringify({
-        error: 'Add an API key for this connection (or set OPENROUTER_API_KEY for Elpis), then refresh its models.',
+        error: 'OpenRouter audio catalog temporarily unavailable.',
         code: 'ELPIS_REQUEST_FAILED', requestId,
       }));
     },
@@ -140,34 +192,23 @@ test('Voice shows the selected dictation provider while loading, explains a miss
     await form.getByText('Configured', { exact: true }).waitFor();
     await router.click();
     assert.equal(await router.getAttribute('aria-checked'), 'true');
-    await form.getByText('Checking…', { exact: true }).waitFor();
+    await form.getByText('Model needed', { exact: true }).waitFor();
+    await form.getByText('Loading OpenRouter audio models…', { exact: true }).waitFor();
     assert.doesNotMatch(await form.innerText(), /Configured|ChatGPT sign-in/);
     catalog.resolve();
-    await form.getByText('API key needed', { exact: true }).waitFor();
-    assert.match(await form.innerText(), /Add your OpenRouter API key in Models & accounts/);
-    assert.doesNotMatch(await form.innerText(), /Configured|ChatGPT sign-in|OPENROUTER_API_KEY|ELPIS_|ea8e53c0/);
+    await form.getByRole('status').filter({ hasText: 'Couldn’t load audio models.' }).waitFor();
+    assert.doesNotMatch(await form.innerText(), /Configured|ChatGPT sign-in|API key needed|temporarily unavailable|ELPIS_|ea8e53c0/);
     assert.ok(await save.isDisabled() && await model.isDisabled());
-    for (const width of [1240, 545]) {
-      await page.setViewportSize({ width, height: 900 });
-      assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'no clipped dictation fields');
-      const field = await model.boundingBox(), action = await save.boundingBox();
-      assert.ok(field && action && field.x >= 0 && field.x + field.width <= width + 1);
-      if (width === 1240) assert.ok(Math.abs(field.x + field.width - action.x - action.width) <= 1, 'aligned right edges');
-      if (process.env.ELPIS_VOICE_SHOTS) {
-        await fs.mkdir(process.env.ELPIS_VOICE_SHOTS, { recursive: true });
-        await page.screenshot({ path: path.join(process.env.ELPIS_VOICE_SHOTS, `voice-missing-key-${width}.png`) });
-      }
-    }
     await form.getByText('Technical details', { exact: true }).press('Enter');
     await form.getByText(requestId, { exact: false }).waitFor();
     assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'long diagnostics wrap');
     await gpt.click();
     await form.getByText('Configured', { exact: true }).waitFor();
     assert.doesNotMatch(await form.innerText(), /API key needed|OPENROUTER_API_KEY/);
-    connected = true;
+    catalogAvailable = true;
     await router.click();
     await form.getByText('Model needed', { exact: true }).waitFor();
-    await chooseOption(model, 'mic');
+    await chooseOption(model, 'models/mic');
     await form.getByText('Not saved', { exact: true }).waitFor();
     await save.click();
     await form.getByRole('status').filter({ hasText: 'Saving…' }).waitFor();

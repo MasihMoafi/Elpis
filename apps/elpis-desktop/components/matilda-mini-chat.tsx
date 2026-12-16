@@ -556,6 +556,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
         className="matilda-mini-composer"
         onSubmit={event => {
           event.preventDefault();
+          if (dictating) return;
           stopSpeech();
           voice.current.suppress = false;
           void chat.send();
@@ -637,7 +638,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           className="send-button"
           aria-label={`Send to ${name}`}
           title={`Send to ${name}`}
-          disabled={!chat.draft.trim() && !chat.pictures.images.length && !chat.pictures.reading}
+          disabled={dictating || (!chat.draft.trim() && !chat.pictures.images.length && !chat.pictures.reading)}
         >
           <SendIcon size={18} />
         </Button>

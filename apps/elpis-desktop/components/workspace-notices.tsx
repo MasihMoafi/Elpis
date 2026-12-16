@@ -56,7 +56,7 @@ export function WorkspaceNotices({
   return (
     <div className="workspace-notices">
       {connection && (
-        <div className="error-banner notice" role="status">
+        <div className="error-banner notice connection-notice" role="status">
           <span>{connection}</span>
         </div>
       )}

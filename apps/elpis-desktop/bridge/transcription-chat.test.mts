@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PassThrough, Readable } from "node:stream";
 import { type IncomingMessage, type ServerResponse } from "node:http";
 import { transcriptionStatus, createTranscription, normalizeAudio, transcribeMcp } from "./transcription.mts";
-import { server, MODEL, call, status, fakeMcp, fakeHome } from "./transcription.fixtures.mts";
+import { server, MODEL, call, status, fakeMcp, fakeHome, scriptedMcp } from "./transcription.fixtures.mts";
 import type { MockRequest } from "./transcription.fixtures.mts";
 
 test("dictation reports a missing app sign-in without blocking a separately configured WhisperType sign-in", () => {
@@ -16,6 +16,8 @@ test("dictation reports a missing app sign-in without blocking a separately conf
     assert.equal(transcriptionStatus(config, provider, { ...signedOut, chatgpt: true }).backend, "codex");
   }
   const separate = server({ ...config.env, CODEX_HOME: "/fixture/whispertype" });
+  const blank = server({ ...config.env, CODEX_HOME: "  " });
+  assert.equal(transcriptionStatus(blank, "openai", signedOut).available, false);
   assert.equal(transcriptionStatus(separate, "openai", signedOut).backend, "codex");
 });
 
@@ -424,6 +426,7 @@ test("the codex route reads the Elpis home ChatGPT sign-in; an explicit CODEX_HO
       home,
     );
   assert.equal(await run({ WHISPERTYPE_BACKEND: "local" }, "codex", "/elpis/home"), "/elpis/home");
+  assert.equal(await run({ CODEX_HOME: "  " }, "codex", "/elpis/home"), "/elpis/home");
   assert.equal(
     await run({ WHISPERTYPE_BACKEND: "local", CODEX_HOME: "/chosen/home" }, "codex", "/elpis/home"),
     "/chosen/home",
@@ -440,32 +443,51 @@ test("the codex route reads the Elpis home ChatGPT sign-in; an explicit CODEX_HO
   );
 });
 
+const initialized = { jsonrpc: "2.0", id: 1, result: {} };
+const block = (text: string) => ({ content: [{ type: "text", text }] });
+const reply = (result: unknown) => ({ jsonrpc: "2.0", id: 2, result });
+const scriptedTranscription = (route: string, ...replies: unknown[]) =>
+  transcribeMcp(
+    { command: process.execPath, args: ["-e", scriptedMcp(...replies)] },
+    Buffer.from("clip"),
+    new AbortController().signal,
+    route,
+  );
+
+test("dictation rejects unsolicited transcripts and never repeats a tool call on duplicate initialization", async () => {
+  const spoken = reply(block(JSON.stringify({ success: true, text: "private detail" })));
+  await assert.rejects(scriptedTranscription("codex", spoken), /unreadable output/);
+  await assert.rejects(scriptedTranscription("codex", initialized, initialized, spoken), /unreadable output/);
+});
+
+test("a cloud failure never inserts the returned text or exposes provider details", async () => {
+  const failed = reply(block(JSON.stringify({ success: false, error: "private detail", text: "private text" })));
+  await assert.rejects(scriptedTranscription("codex", initialized, failed), (error: Error) => {
+    assert.match(error.message, /ChatGPT.*could not transcribe.*Settings → Voice/);
+    assert.doesNotMatch(error.message, /private/);
+    return true;
+  });
+  const conflicting = { ...reply(block(JSON.stringify({ success: true, text: "private text" }))), error: null };
+  await assert.rejects(scriptedTranscription("openrouter", initialized, conflicting), /rejected transcription/);
+});
+
 test("dictation separates a rejected request, unreadable response and silence without echoing private output", async () => {
-  const block = (text: string) => ({ content: [{ type: "text", text }] });
-  const reply = (result: unknown) => ({ jsonrpc: "2.0", id: 2, result });
   const cases: [unknown, RegExp][] = [
     [reply({ ...block("private detail"), isError: true }), /Local WhisperType could not transcribe/],
     [reply(block(JSON.stringify({ success: false, text: "private detail" }))), /Local WhisperType could not transcribe/],
+    [
+      reply({ ...block(JSON.stringify({ success: true, text: "private detail" })), isError: "true" }),
+      /unreadable transcript/,
+    ],
     [reply(block("private detail")), /unreadable transcript/],
     [null, /unreadable output/],
     [reply(block(JSON.stringify({ success: true, text: "  " }))), /No speech was recognized/],
   ];
   for (const [response, expected] of cases) {
-    const script = `
-      const lines = require("node:readline").createInterface({ input: process.stdin });
-      lines.on("line", line => {
-        const { id } = JSON.parse(line);
-        if (id === 1) console.log(JSON.stringify({ jsonrpc: "2.0", id, result: {} }));
-        if (id === 2) console.log(JSON.stringify(${JSON.stringify(response)}));
-      });
-    `;
-    await assert.rejects(
-      transcribeMcp({ command: process.execPath, args: ["-e", script] }, Buffer.from("clip"), new AbortController().signal, "local"),
-      (error: Error) => {
-        assert.match(error.message, expected);
-        assert.doesNotMatch(error.message, /private detail|credentials/i);
-        return true;
-      },
-    );
+    await assert.rejects(scriptedTranscription("local", initialized, response), (error: Error) => {
+      assert.match(error.message, expected);
+      assert.doesNotMatch(error.message, /private detail|credentials/i);
+      return true;
+    });
   }
 });
