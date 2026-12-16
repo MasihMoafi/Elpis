@@ -4,6 +4,7 @@ import "@/components/observability-view.css";
 import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Segmented, SettingsNotice } from "@/components/settings/rows";
+import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
 import {
   Combobox,
@@ -173,7 +174,7 @@ export function ObservabilityView({
         />}
         {page === "trajectory" && <ChatPicker chats={chats} picked={picked} setPicked={setPicked} />}
         {page === "trajectory" && picked && <ProjectHealth threadId={picked} />}
-        {projectPage && (
+        {projectPage && (codebase.root || (!codebase.loading && !codebase.failed)) && (
           <CodebaseProjectPicker projects={codebase.projects} root={codebase.root} onChoose={codebase.choose} />
         )}
       </div>
@@ -186,7 +187,12 @@ export function ObservabilityView({
             <iframe key={page + codebase.root} title="Codebase"
               src={`/codebase/report.html?root=${encodeURIComponent(codebase.root)}`} />
           )
-        ) : codebase.loading ? <SettingsNotice>Loading projects…</SettingsNotice> : (
+        ) : codebase.loading ? <SettingsNotice>Loading projects…</SettingsNotice> : codebase.failed ? (
+          <SettingsNotice tone="alert">
+            Could not load projects.{" "}
+            <Button variant="outline" onClick={codebase.refresh}>Retry</Button>
+          </SettingsNotice>
+        ) : (
           <SettingsNotice>
             {picked
               ? "This chat's folder is not a Git project, and none of your chats works in one yet."

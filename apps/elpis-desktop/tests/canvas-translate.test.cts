@@ -154,3 +154,25 @@ test('a reopened Translate draft keeps its extra agent and rejects both ways of 
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('older Translate drafts keep the edited request without running the plan in Mother’s brief', async () => {
+  const brief = 'Translate the English in demo into Farsi in translation.md';
+  const graph: CanvasGraph = {
+    name: 'Translate', planningPattern: 'translate', result: 'translation.md', request: 'Translate only the introduction.',
+    mother: { brief, model: null, provider: null }, edges: [],
+    nodes: [{ id: 'translator', type: 'agent', position: { x: 300, y: 0 }, data: {
+      title: 'Translator', instruction: brief, model: null, writeScopes: ['docs'], acceptanceCriteria: ['Translate every section'],
+    } }],
+  };
+  const f = await openCanvas({ graph });
+  try {
+    const request = f.canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
+    assert.equal(await request.inputValue(), graph.request);
+    await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
+    await f.canvas.getByText('The request changed. Create a new plan before running.', { exact: true }).waitFor();
+    const saved = await f.saved();
+    assert.equal(saved.request, graph.request);
+    assert.equal(saved.mother?.brief, brief);
+    assert.deepEqual(f.posts.filter(post => ['/api/threads', '/api/canvas/plan', '/api/workflows/run'].includes(post.path)), []);
+  } finally { await f.close(); }
+});

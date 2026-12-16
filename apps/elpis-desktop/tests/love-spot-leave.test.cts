@@ -80,3 +80,51 @@ test('leaving an open edit never sends it on leave or return, but completion sen
     assert.deepEqual(posts, ['finished thought', 'completed before leaving'], 'a stale in-flight handover cannot send an open edit');
   } finally { await act(async () => root.unmount()); dom.window.close(); }
 });
+
+test('resetting a saved character keeps its name and leaves the shared Matilda and palette personality intact', async () => {
+  const storage = new Map<string, string>();
+  const character = { id: 'custom-lyra', name: 'Lyra', personality: 'Explain through stars.' };
+  let selectedCharacter = 'elpis', loaded = true;
+  const mocks: Record<string, unknown> = {
+    '@/lib/love-spot': {},
+    '@/lib/projects': { appStorage: () => ({
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    }) },
+    '@/lib/preferences': { readPreferences: () => ({ selectedCharacter }) },
+    '@/lib/custom-characters': {
+      readCustomCharacters: () => loaded ? [character] : [],
+      updateCharacterPersonality: async (id: string, value: string) => {
+        assert.equal(id, character.id);
+        character.personality = value;
+      },
+    },
+  };
+  const file = path.join(__dirname, '../lib/matilda.ts');
+  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const module = { exports: {} as typeof import('../lib/matilda') };
+  compileFunction(code, ['require', 'exports', 'module'])((id: string) => mocks[id] ?? require(id), module.exports, module);
+  const { savedPersona, keepPersona, DEFAULT_PERSONALITY, PROTOCOL } = module.exports;
+  const shared = 'Keep answers short.';
+  await keepPersona(shared, selectedCharacter);
+  selectedCharacter = character.id;
+  assert.equal(savedPersona(), 'You are Lyra.\n\nExplain through stars.');
+  await keepPersona(DEFAULT_PERSONALITY, selectedCharacter);
+  assert.equal(savedPersona(), `You are Lyra.\n\n${DEFAULT_PERSONALITY}`);
+  assert.doesNotMatch(savedPersona(), /You are Matilda/);
+
+  loaded = false;
+  await assert.rejects(keepPersona('Pending edit', selectedCharacter), /unavailable/);
+  selectedCharacter = 'palette-violet';
+  await assert.rejects(keepPersona('Stale edit', character.id), /changed/);
+  assert.equal(savedPersona(), shared);
+  await keepPersona(PROTOCOL, selectedCharacter);
+  selectedCharacter = 'elpis';
+  assert.equal(savedPersona(), PROTOCOL);
+  loaded = true;
+  selectedCharacter = character.id;
+  assert.equal(savedPersona(), `You are Lyra.\n\n${DEFAULT_PERSONALITY}`);
+});

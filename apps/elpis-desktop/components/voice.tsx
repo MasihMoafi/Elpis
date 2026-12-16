@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AudioLines, MicOff, PhoneOff } from "lucide-react";
+import { AudioStatus } from "@/components/dictation";
 import { MicIcon } from "@/components/elpis-icons";
 import { useLiveVoice } from "@/components/live-voice";
 import { Button } from "@/components/ui/button";
@@ -15,12 +16,14 @@ export function Voice({
   onBusy,
   persistent = false,
   unavailableReason,
+  statusHost,
 }: {
   threadId: string;
   disabled: boolean;
   onBusy: (busy: boolean) => void;
   persistent?: boolean;
   unavailableReason?: string;
+  statusHost?: HTMLElement | null;
 }) {
   const live = useLiveVoice();
   const [available, setAvailable] = useState(false);
@@ -120,16 +123,8 @@ export function Voice({
           </>
         )}
       </div>
-      {mine && (
-        <span role="status" className="dictation-status">
-          {status}
-        </span>
-      )}
-      {error && (
-        <span role="alert" className="dictation-status dictation-error">
-          {error}
-        </span>
-      )}
+      {(statusHost || mine) && <AudioStatus host={statusHost} message={status} />}
+      {error && <AudioStatus host={statusHost} message={error} role="alert" error />}
     </div>
   );
 }

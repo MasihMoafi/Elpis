@@ -10,7 +10,7 @@ const data: typeof import('../lib/workflow-sources.json') = require('../lib/work
 // Evaluate the real graph builders; only the desktop storage boundary is replaced.
 const modules = new Map<string, object>();
 function load<T>(file: string): T {
-  const filename = path.resolve(__dirname, '../lib', file.endsWith('.ts') ? file : `${file}.ts`);
+  const filename = path.resolve(__dirname, '../lib', /\.m?ts$/.test(file) ? file : `${file}.ts`);
   if (modules.has(filename)) return modules.get(filename) as T;
   const exports = {}, code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   modules.set(filename, exports);

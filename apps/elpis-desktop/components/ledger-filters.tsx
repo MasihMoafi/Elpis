@@ -47,8 +47,8 @@ export function LedgerFilters({ tasks, value, onChange }: Props) {
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.key !== "/" && event.code !== "Slash") return;
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key !== "/" && (event.code !== "Slash" || event.shiftKey)) return;
       if (event.target instanceof HTMLElement && event.target.isContentEditable) return;
       if (event.target instanceof Element && event.target.closest('input, textarea, select, [role="textbox"], [role="combobox"]')) return;
       if (!search.current || !visible(search.current)) return;

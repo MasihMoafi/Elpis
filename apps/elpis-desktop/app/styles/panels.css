@@ -162,6 +162,9 @@
 .composer .model-select { min-width:64px; }
 .composer .model-picker-trigger { flex-shrink:1; }
 .composer-right :is(.dictation-control, .send-button, .context-ring) { flex-shrink:0; }
+/* Audio feedback has its own line. Empty live regions stay mounted without adding height. */
+.composer-audio-status > .dictation-status { display:block; white-space:normal; }
+.composer-audio-status > .dictation-status:not(:empty) { padding-top:var(--chat-control-gap); }
 .pill-short { display:none; }
 /* Follow the chat pane's width when the browser or another session is beside it. */
 @media(min-width:761px) { @container workspace (max-width:640px) { .chat-scroll { padding-inline:22px; } } }
@@ -184,7 +187,6 @@
 @container composer (max-width:700px) { .plan-pill > span { display:none; } .composer .effort-long { display:none; } .composer .effort-short { display:inline; } }
 @container composer (max-width:640px) {
   .composer .plan-pill { display:none; }
-  .composer-right .dictation-status:not(.dictation-error) { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
   .effort-long { display:none; } .effort-short { display:inline; }
   .composer-pill, .composer .model-select { padding-inline:4px; gap:4px; }
   .composer .model-picker-trigger { min-width:56px; max-width:130px; flex:0 1 auto; }

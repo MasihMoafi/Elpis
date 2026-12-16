@@ -97,6 +97,7 @@ test("empty, summary-only or stale approval leaves the candidate ready and the p
     await assert.rejects(f.runs.merge(run.graphId), reason);
     const refused = await f.record(run.graphId);
     assert.equal(refused.mother?.status, "failed");
+    assert.equal(refused.mother?.result?.reviewedCommit, undefined, "a refusal cannot certify the candidate");
     assert.equal(refused.review?.status, "ready");
     assert.equal(refused.review?.commit, candidate.commit);
     assert.equal(f.git("rev-parse", "HEAD"), baseline);
@@ -104,6 +105,9 @@ test("empty, summary-only or stale approval leaves the candidate ready and the p
   }
   env["Mother agent"] = { FAKE_ACP_ANSWER: JSON.stringify(review) };
   assert.equal(required((await f.runs.merge(run.graphId)).review).status, "merged");
+  const accepted = await f.record(run.graphId);
+  assert.equal(accepted.mother?.result?.reviewedCommit, candidate.commit);
+  assert.equal(accepted.mother?.failureReason, undefined);
   assert.equal(fs.readFileSync(path.join(f.cwd, "src/result"), "utf8"), "pending review");
 });
 

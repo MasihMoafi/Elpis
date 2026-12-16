@@ -38,9 +38,20 @@ test("another provider error still reads as the agent's error and opens its chat
   });
 });
 
+test("a bare model name still uses the selected credit provider's recovery step", () => {
+  const failure =
+    "gpt-6-luna on OpenAI credits did not run because the OpenAI credits usage limit is reached; " +
+    "check your OpenAI credit balance and usage limits, or choose another model for this agent and resume.";
+  assert.deepEqual(runFailure(run(failure), false), {
+    reason: "Quillon · Answer 1 could not run gpt-6-luna using OpenAI credits: the OpenAI usage limit is reached. Finished work is kept.",
+    step: { label: "Check credits and usage limits before resuming", chat: "chat-a" },
+  });
+});
+
 test("History corrects old credit reset advice and identifies the agent whose error ended the run", () => {
   const prior =
-    "openai-credits/gpt-6-luna on openai-credits stopped because the openai-credits usage limit was reached during its work; wait for the reset, or choose another model for this agent and resume.";
+    "openai-credits/gpt-6-luna on openai-credits stopped because the openai-credits usage limit was reached during its work; " +
+    "wait for the reset, or choose another model for this agent and resume.";
   const record = run(prior);
   record.tasks.unshift({
     title: "Another agent",

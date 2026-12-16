@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
 
 test('rounded cards leave the full selection visible inside draft, folded message and edit', async t => {
-  const prompt = Array.from({ length: 32 }, (_, i) => `Line ${i + 1} — متن فارسی`).join('\n');
+  const prompt = Array.from({ length: 32 }, (_, i) => `متن فارسی — Line ${i + 1}`).join('\n');
+  const draft = `Unsent draft\n${prompt}`;
   const f = await fixture({
     height: 900,
     chat: [['long', prompt, 'Received.']],
@@ -15,7 +16,7 @@ test('rounded cards leave the full selection visible inside draft, folded messag
   const { page, composer } = f;
   await page.locator('html[data-corners="rounded"]').waitFor();
 
-  async function checkSelection(field: Locator) {
+  async function checkSelection(field: Locator, expected: string) {
     await field.focus();
     if (await field.evaluate(node => node instanceof HTMLTextAreaElement)) await field.press('Control+a');
     else await field.evaluate(node => window.getSelection()!.selectAllChildren(node));
@@ -29,25 +30,27 @@ test('rounded cards leave the full selection visible inside draft, folded messag
           : window.getSelection()?.toString(),
         outerRadius: parseFloat(getComputedStyle(card).borderBottomRightRadius),
         innerRadius: style.borderRadius,
+        clearance: Math.min(parseFloat(style.paddingLeft), parseFloat(style.paddingRight)),
         inset: [box.left - frame.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
           frame.right - box.right + parseFloat(style.borderRightWidth) + parseFloat(style.paddingRight),
           box.top - frame.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop)],
       };
     });
-    assert.equal(result.selected, prompt);
+    assert.equal(result.selected, expected);
+    assert.ok(result.clearance > 0, 'both ends of a line have room inside the clipping boundary');
     assert.ok(result.outerRadius > 0, 'the card keeps its rounded corners');
     assert.equal(result.innerRadius, '0px', 'the scrollable text area cannot crop the selection corners');
     assert.deepEqual(result.inset, [14, 14, 12]);
   }
 
-  await composer.fill(prompt);
-  await checkSelection(composer);
+  await composer.fill(draft);
+  await checkSelection(composer, draft);
   const sent = page.locator('.message-body[data-clamped]');
-  await checkSelection(sent);
+  await checkSelection(sent, prompt);
   await page.getByRole('button', { name: 'Edit message', exact: true }).click();
   const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
-  await checkSelection(edit);
+  await checkSelection(edit, prompt);
   await edit.press('Escape');
-  assert.equal(await composer.inputValue(), prompt);
+  assert.equal(await composer.inputValue(), draft);
   assert.deepEqual(f.errors, []);
 });

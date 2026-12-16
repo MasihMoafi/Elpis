@@ -199,14 +199,18 @@ test('the character picker offers existing characters without a creation action'
   } finally { await f.close(); }
 });
 
-for (const follow of [false, true]) test(`reopening Violet restores her conversation and ${follow ? 'uses her palette when enabled' : 'keeps the current palette by default'}`, async () => {
+for (const [savedFollow, state] of [
+  [undefined, 'unset'],
+  [false, 'disabled'],
+  [true, 'enabled'],
+] as const) test(`reopening Violet restores her conversation with theme following ${state}`, async () => {
   const { fixture, CWD } = require('./parity-fixture.cts');
   const { BUILT_IN_THEMES } = require('../lib/theme-palettes.ts');
   const threads = ['chat-a', 'chat-b'].map(id => ({ id, name: 'Love Spot', cwd: CWD, status: { type: 'idle' } }));
   const preferences = {
     selectedPalette: 'palette-paper',
     loveChatCharacters: JSON.stringify({ 'chat-a': 'palette-violet', 'chat-b': 'palette-gold' }),
-    ...(follow ? { themeFollowsLoveChat: true } : {}),
+    ...(savedFollow === undefined ? {} : { themeFollowsLoveChat: savedFollow }),
   };
   const f = await fixture({
     threads,
@@ -224,7 +228,8 @@ for (const follow of [false, true]) test(`reopening Violet restores her conversa
     const { page } = f;
     const violet = ['chat-a', 'Violet', 'At the library.', 'palette-violet'];
     const gold = ['chat-b', 'Gold', 'Bring the sketchbook.', 'palette-gold'];
-    for (const [id, name, text, palette] of [violet, gold, violet]) {
+    const followSwitch = page.getByRole('switch', { name: 'Change the theme with the Love Spot chat', exact: true });
+    const checkChat = async ([id, name, text, palette]: string[], follow: boolean) => {
       await f.open(id);
       await page.locator(`.title-bar .matilda-pin img[data-character="${name}"]`).waitFor();
       const reply = page.locator('.message.agent:visible').filter({ hasText: text });
@@ -233,6 +238,25 @@ for (const follow of [false, true]) test(`reopening Violet restores her conversa
       const expected = BUILT_IN_THEMES.find((theme: { id: string }) => theme.id === (follow ? palette : preferences.selectedPalette));
       const accent = await page.locator('html').evaluate((root: HTMLElement) => root.style.getPropertyValue('--palette-light-accent').trim());
       assert.equal(accent, expected.light.accent, `${name} opens with ${expected.name} colours`);
+    };
+    const follow = savedFollow ?? false;
+    await checkChat(violet, follow);
+    await checkChat(gold, follow);
+    await page.reload();
+    await openSettings(page, 'General');
+    assert.equal(await followSwitch.getAttribute('aria-checked'), String(follow));
+    await leaveSettings(page);
+    await checkChat(violet, follow);
+
+    if (savedFollow === false) {
+      await openSettings(page, 'General');
+      await followSwitch.click();
+      await leaveSettings(page);
+      await page.reload();
+      await openSettings(page, 'General');
+      assert.equal(await followSwitch.getAttribute('aria-checked'), 'true', 'opting in survives reload');
+      await leaveSettings(page);
+      await checkChat(gold, true);
     }
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }

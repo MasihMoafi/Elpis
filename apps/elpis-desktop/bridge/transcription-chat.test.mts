@@ -439,3 +439,33 @@ test("the codex route reads the Elpis home ChatGPT sign-in; an explicit CODEX_HO
     "no known Elpis home leaves the environment alone",
   );
 });
+
+test("dictation separates a rejected request, unreadable response and silence without echoing private output", async () => {
+  const block = (text: string) => ({ content: [{ type: "text", text }] });
+  const reply = (result: unknown) => ({ jsonrpc: "2.0", id: 2, result });
+  const cases: [unknown, RegExp][] = [
+    [reply({ ...block("private detail"), isError: true }), /Local WhisperType could not transcribe/],
+    [reply(block(JSON.stringify({ success: false, text: "private detail" }))), /Local WhisperType could not transcribe/],
+    [reply(block("private detail")), /unreadable transcript/],
+    [null, /unreadable output/],
+    [reply(block(JSON.stringify({ success: true, text: "  " }))), /No speech was recognized/],
+  ];
+  for (const [response, expected] of cases) {
+    const script = `
+      const lines = require("node:readline").createInterface({ input: process.stdin });
+      lines.on("line", line => {
+        const { id } = JSON.parse(line);
+        if (id === 1) console.log(JSON.stringify({ jsonrpc: "2.0", id, result: {} }));
+        if (id === 2) console.log(JSON.stringify(${JSON.stringify(response)}));
+      });
+    `;
+    await assert.rejects(
+      transcribeMcp({ command: process.execPath, args: ["-e", script] }, Buffer.from("clip"), new AbortController().signal, "local"),
+      (error: Error) => {
+        assert.match(error.message, expected);
+        assert.doesNotMatch(error.message, /private detail|credentials/i);
+        return true;
+      },
+    );
+  }
+});

@@ -1,14 +1,34 @@
 "use client";
 
-import type { MouseEvent } from "react";
+import { createContext, useContext, useState, type MouseEvent, type ReactElement } from "react";
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu";
 
 import { DropdownMenuContent } from "@/components/ui/dropdown-menu";
 
+// A document-level command can join the exact menu opened by an event. Rendering it
+// inside the popup registers it for arrow keys, Home, End and typeahead.
+const extraItems = new WeakMap<Event, ReactElement>();
+const ExtraItem = createContext<ReactElement | null>(null);
+
+export function appendContextMenuItem(event: Event, item: ReactElement) {
+  extraItems.set(event, item);
+}
+
 // A context menu is a dropdown menu opened at the pointer. Its popup and items are the dropdown's
 // (Base UI's Menu parts), so both look and behave the same; only the root and the trigger differ.
-function ContextMenu(props: ContextMenuPrimitive.Root.Props) {
-  return <ContextMenuPrimitive.Root {...props} />;
+function ContextMenu({ onOpenChange, ...props }: ContextMenuPrimitive.Root.Props) {
+  const [item, setItem] = useState<ReactElement | null>(null);
+  return (
+    <ExtraItem.Provider value={item}>
+      <ContextMenuPrimitive.Root
+        {...props}
+        onOpenChange={(open, details) => {
+          onOpenChange?.(open, details);
+          if (!details.isCanceled) setItem(open ? extraItems.get(details.event) ?? null : null);
+        }}
+      />
+    </ExtraItem.Provider>
+  );
 }
 
 /** Text, links, images and fields keep Electron's native menu (desktop/context-menu.cjs): for those the area stays out of the way. */
@@ -47,8 +67,14 @@ function ContextMenuTrigger({ onContextMenuCapture, ...props }: ContextMenuPrimi
   );
 }
 
-function ContextMenuContent(props: React.ComponentProps<typeof DropdownMenuContent>) {
-  return <DropdownMenuContent align="start" sideOffset={2} {...props} />;
+function ContextMenuContent({ children, ...props }: React.ComponentProps<typeof DropdownMenuContent>) {
+  const item = useContext(ExtraItem);
+  return (
+    <DropdownMenuContent align="start" sideOffset={2} data-context-menu="" {...props}>
+      {children}
+      {item}
+    </DropdownMenuContent>
+  );
 }
 
 export { ContextMenu, ContextMenuContent, ContextMenuTrigger };

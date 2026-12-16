@@ -197,6 +197,30 @@ export function normalizeAudio(audio: Buffer, mime: string, signal: AbortSignal)
   });
 }
 
+/** Report only the selected engine and the failure we can establish. Tool output can contain private text. */
+function transcript(result: McpResponse["result"], route: string) {
+  const failed = () => new BridgeError(
+    `${LABELS[route] ?? "WhisperType"} could not transcribe this recording. Check dictation in Settings → Voice.`,
+    502,
+  );
+  const unreadable = () => new BridgeError("WhisperType returned an unreadable transcript. Try recording again.", 502);
+  if (result?.isError === true) throw failed();
+  if (!Array.isArray(result?.content)) throw unreadable();
+  const blocks = result.content.filter(block => block?.type === "text");
+  if (blocks.some(block => typeof block.text !== "string")) throw unreadable();
+  let value: { success?: unknown; text?: unknown } | null;
+  try {
+    value = JSON.parse(blocks.map(block => block.text).join("\n"));
+  } catch {
+    throw unreadable();
+  }
+  if (value?.success === false) throw failed();
+  if (value?.success !== true || typeof value.text !== "string") throw unreadable();
+  const text = value.text.trim();
+  if (!text) throw new BridgeError("No speech was recognized. Your draft is unchanged.", 422);
+  return text;
+}
+
 /** Reuse the configured MCP command without creating/resuming a conversation or running its hotkey engine. The codex route
  * reads the ChatGPT sign-in in `home`, the Elpis home (same auth.json as Codex's), unless the server's own env sets CODEX_HOME. */
 export function transcribeMcp(
@@ -233,7 +257,8 @@ export function transcribeMcp(
     );
     const send = (message: object) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
     child.on("error", () => finish(new BridgeError("WhisperType could not start. Check its MCP command.", 503)));
-    child.on("exit", () => finish(new BridgeError("WhisperType stopped before returning a transcript.", 502)));
+    // A one-shot server can exit while its final transcript is still buffered on stdout.
+    child.on("close", () => finish(new BridgeError("WhisperType stopped before returning a transcript.", 502)));
     child.stdin.on("error", () => finish(new BridgeError("WhisperType connection closed.", 502)));
     child.stdout.on("data", chunk => {
       size += Buffer.byteLength(chunk);
@@ -249,6 +274,8 @@ export function transcribeMcp(
         } catch {
           return finish(new BridgeError("WhisperType returned unreadable output.", 502));
         }
+        if (!message || typeof message !== "object" || Array.isArray(message))
+          return finish(new BridgeError("WhisperType returned unreadable output.", 502));
         if (message.error)
           return finish(
             new BridgeError("WhisperType rejected transcription. Check the engine and model in Settings → Voice.", 502),
@@ -270,22 +297,9 @@ export function transcribeMcp(
           });
         } else if (message.id === 2) {
           try {
-            const result = message.result;
-            const value = JSON.parse(
-              result.content
-                .filter(block => block.type === "text")
-                .map(block => block.text)
-                .join("\n"),
-            );
-            if (result.isError || value.success !== true || typeof value.text !== "string") throw new Error();
-            finish(null, value.text.trim());
-          } catch {
-            finish(
-              new BridgeError(
-                "WhisperType could not transcribe this recording. Check the selected backend, credentials and model.",
-                502,
-              ),
-            );
+            finish(null, transcript(message.result, route));
+          } catch (error) {
+            finish(error instanceof BridgeError ? error : new BridgeError("WhisperType returned unreadable output.", 502));
           }
         }
       }

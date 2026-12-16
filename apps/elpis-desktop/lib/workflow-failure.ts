@@ -44,16 +44,17 @@ export function runFailure(run: FailedRun, canOpenFolder: boolean): { reason: st
   // A subscription without quota stops its agent rather than moving it to another (E17); the run's chat resumes it, on
   // another model or after the reset. The line is bridge/workflow-models.mts quotaStopLine.
   const quota = error.match(
-    /^(.+?) on .+? (did not run|stopped) because (the .+? usage limit (?:is|was) reached[^;]*); /,
+    /^(.+?) on (.+?) (did not run|stopped) because (the .+? usage limit (?:is|was) reached[^;]*); /,
   );
   if (quota) {
     // Older credit stops also suggested waiting for a subscription reset.
     const provider = bridgedProviderOf(quota[1]);
-    const credits = provider?.id === "openai-credits";
-    const model = credits ? `${quota[1]!.slice(provider.prefix.length)} using OpenAI credits` : quota[1];
-    const reason = credits ? quota[3]!.replace("openai-credits", "OpenAI") : quota[3];
+    const credits = provider?.id === "openai-credits" || quota[2] === "OpenAI credits" || quota[2] === "openai-credits";
+    const name = provider?.id === "openai-credits" ? quota[1]!.slice(provider.prefix.length) : quota[1];
+    const model = credits ? `${name} using OpenAI credits` : name;
+    const reason = credits ? quota[4]!.replace(/openai-credits|OpenAI credits/, "OpenAI") : quota[4];
     return {
-      reason: `${who} ${quota[2] === "stopped" ? "stopped on" : "could not run"} ${model}: ${reason}. Finished work is kept.`,
+      reason: `${who} ${quota[3] === "stopped" ? "stopped on" : "could not run"} ${model}: ${reason}. Finished work is kept.`,
       step: {
         label: credits ? "Check credits and usage limits before resuming" : "Choose another model or wait, then resume",
         chat: run.rootThreadId,

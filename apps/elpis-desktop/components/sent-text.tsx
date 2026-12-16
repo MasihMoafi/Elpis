@@ -6,9 +6,21 @@ import { displaySentEmoji } from "@/components/custom-emoji";
 import { codeRanges, isCurrency } from "@/lib/dollar-math";
 
 // Only the display changes. Never send normalized text back into editing, history or the model.
-const explicit = /(\b(?:[a-z][a-z\d+.\-]*:\/\/|www\.)\S+)|(?<!\\)\\\[([\s\S]+?)\\\]|(?<!\\)\\\(([^\n]+?)\\\)|(?<!\\)\$\$([^$]+)\$\$|(?<![\\$])\$(?![\s$])([^$\n]+?)(?<![\\\s])\$(?![\d$])/giu;
+const explicit = new RegExp([
+  /(\b(?:[a-z][a-z\d+.\-]*:\/\/|www\.)\S+)/.source,
+  /(?<!\\)\\\[([\s\S]+?)\\\]/.source,
+  /(?<!\\)\\\(([^\n]+?)\\\)/.source,
+  /(?<!\\)\$\$([^$]+)\$\$/.source,
+  /(?<![\\$])\$(?![\s$])([^$\n]+?)(?<![\\\s])\$(?![\d$])/.source,
+].join("|"), "giu");
+
 // Restrict inferred powers to short mathematical operands. Never join separate lines or consume bold prose.
-const power = /(?<![\p{L}\p{N}_.\\$^]|\*\*)([a-zA-Z]|\d+|\([a-zA-Z0-9+\- ]{1,40}\))[ \t]*(?:\*\*|\^)[ \t]*(-?\d+|[a-zA-Z]|\([a-zA-Z0-9+\- ]{1,40}\))(?![\p{L}\p{N}_]|\.\d|\*\*|\^)/gu;
+const power = new RegExp(
+  /(?<![\p{L}\p{N}_.\\$^]|\*\*)([a-zA-Z]|\d+|\([a-zA-Z0-9+\- ]{1,40}\))/u.source +
+  /[ \t]*(?:\*\*|\^)[ \t]*/.source +
+  /(-?\d+|[a-zA-Z]|\([a-zA-Z0-9+\- ]{1,40}\))(?![\p{L}\p{N}_]|\.\d|\*\*|\^)/u.source,
+  "gu",
+);
 
 function math(source: string, fallback: string, displayMode: boolean) {
   if (!source.trim()) return fallback;

@@ -115,6 +115,25 @@ test('emoji suggestions respect the caret and preserve literal punctuation', () 
   assert.equal(await composer.inputValue(), 'Hello 🤔 😂 :');
   assert.equal(turnsSent(f).length, 0);
 }));
+test('emoji previews let Tab insert a glyph and Enter send a complete face unchanged', () => using({}, async f => {
+  const { page, composer } = f;
+  const menu = page.getByRole('listbox', { name: 'Emoji' });
+  await composer.fill('x<3');
+  assert.equal(await menu.count(), 0);
+  await composer.fill('Hello :cry');
+  await menu.getByRole('option', { name: /Crying/ }).waitFor();
+  await page.keyboard.press('Tab');
+  assert.equal(await composer.inputValue(), 'Hello 😢');
+  await page.keyboard.type(' :D');
+  await menu.getByRole('option', { name: /Grinning/ }).click();
+  assert.equal(await composer.inputValue(), 'Hello 😢 😃');
+  await page.keyboard.type(' <3 =)))');
+  await menu.getByRole('option', { name: /Rolling with laughter/ }).waitFor();
+  assert.equal(turnsSent(f).length, 0);
+  await page.keyboard.press('Enter');
+  await eventually(() => assert.deepEqual(turnsSent(f).map(post => (post.body as { text: string }).text), ['Hello 😢 😃 <3 =)))']));
+  assert.equal(await menu.count(), 0);
+}));
 test('the cheeky heart keeps its text shortcut in drafts and stays literal in code', () => using({
   chat: [['t1', 'Hello :butt: <3 `:butt:`', 'Welcome.']],
 }, async ({ page, composer }) => {

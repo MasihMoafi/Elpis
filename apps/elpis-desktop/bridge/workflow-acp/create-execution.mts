@@ -210,6 +210,8 @@ export function createExecution({
                   : {};
                 return { result: { answer: `Joined ${task.parts!.length} parts into ${task.output}.` }, changes };
               }
+              // Progress history is bounded and spans retries. Track only tools started in this attempt.
+              const activeTools = task.ledgerTaskId ? new Set<string>() : null;
               const result = await runNode(
                 record,
                 task,
@@ -229,12 +231,26 @@ export function createExecution({
                   signal: controller.signal,
                   timeoutMs: Math.min(timeoutMs ?? Infinity, (record.maxRuntimeSeconds ?? 1800) * 1000),
                   onPermission: request => permission(record, task, request),
-                  onUpdate: update => progress(record, task, update),
+                  onUpdate: update => {
+                    const { sessionUpdate, toolCallId, status } = update;
+                    if (
+                      activeTools &&
+                      toolCallId &&
+                      (sessionUpdate === "tool_call" || sessionUpdate === "tool_call_update")
+                    ) {
+                      if (status === "in_progress") activeTools.add(toolCallId);
+                      if (status === "completed" || status === "failed") activeTools.delete(toolCallId);
+                    }
+                    progress(record, task, update);
+                  },
                   onControl: control => {
                     controls.set(`${record.id}:${task.id}`, control);
                   },
                 },
-              );
+              ).catch((error: unknown) => {
+                if (activeTools?.size) task.ledgerOutcomeUnknown = true;
+                throw error;
+              });
               cancelCheckpoints(record, task, "The child turn ended before guidance could be delivered.");
               controls.delete(`${record.id}:${task.id}`);
               if (task.kind === "verify") requirePassingCheck(result.answer);
@@ -247,6 +263,7 @@ export function createExecution({
               completed = await attempt();
             } catch (error) {
               task.failureReason = (error as Error).message;
+              if (task.ledgerOutcomeUnknown) throw error;
               // A Ledger boundary violation must remain visible, even when automatic repair is enabled.
               if (task.ledgerRevision && error instanceof WorkflowScopeError) throw error;
               // A failed check goes back to its step first (below); Mother is asked only once that fix is spent.

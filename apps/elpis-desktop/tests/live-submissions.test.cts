@@ -190,12 +190,19 @@ test('hook prompts stay out of saved and live turns while matching chat messages
   assert.equal(await page.locator('section.turn').count(), 1, 'neither hook-only turn creates a row');
   assert.equal(await page.locator('.turn-time, .worked-for').count(), 0, 'no time separator or work disclosure for hooks');
 
-  for (const item of [hook('live'), { id: 'answer', type: 'agentMessage', text }]) {
-    f.emit('message', { method: 'item/completed', params: { threadId: 'chat-a', turnId: 't4', item } });
+  const emit = (method: string, item: Item) => f.emit('message', { method, params: { threadId: 'chat-a', turnId: 't4', item } });
+  for (const item of [hook('live'), hook('next')]) {
+    emit('item/started', item);
+    emit('item/completed', item);
   }
+  emit('item/completed', { id: 'answer', type: 'agentMessage', text });
   await page.locator('.message.agent').getByText(text, { exact: true }).waitFor();
   assert.equal(await page.locator('section.turn').count(), 2);
   assert.equal(await page.locator('section.turn').getByText(text, { exact: true }).count(), 2);
   assert.equal(await page.locator('.worked-for, .activity-group').count(), 0);
+  assert.equal(await page.locator('.turn-working').count(), 1, 'repeated hook events keep one Working indicator');
+  f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'completed' } } });
+  await page.locator('.turn-working').waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.worked-for').count(), 0, 'completed hooks do not become folded work');
   assert.deepEqual(f.errors, []);
 });

@@ -1,12 +1,33 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { LoaderCircle, X } from "lucide-react";
 import { MicIcon, StopIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import type { DictationSelection } from "@/lib/dictation";
 import { errorText } from "@/lib/error-text.mts";
 import { DICTATION_CHANGED } from "@/lib/api";
+
+/** The main composer reserves a separate line for speech feedback. Other controls keep it inline. */
+export function AudioStatus({
+  host,
+  message,
+  error = false,
+  role = "status",
+}: {
+  host: HTMLElement | null | undefined;
+  message: string;
+  error?: boolean;
+  role?: "status" | "alert";
+}) {
+  const status = (
+    <span className={`dictation-status${error ? " dictation-error" : ""}`} role={role}>
+      {message}
+    </span>
+  );
+  return host === undefined ? status : host && createPortal(status, host);
+}
 
 type Route = { available: boolean; backend?: string; label?: string; reason?: string };
 /** `provider` is the chat's provider (see chatProvider): the bridge picks the transcriber that provider uses, or the Settings → Voice fallback. */
@@ -16,6 +37,7 @@ type Props = {
   selection: () => DictationSelection;
   onTranscript: (selection: DictationSelection, text: string) => void;
   onBusy: (busy: boolean) => void;
+  statusHost?: HTMLElement | null;
   purpose?: string;
 };
 
@@ -25,6 +47,7 @@ export function Dictation({
   selection,
   onTranscript,
   onBusy,
+  statusHost,
   purpose = "Inserts text without sending.",
 }: Props) {
   const [route, setRoute] = useState<Route | null>(null);
@@ -234,9 +257,7 @@ export function Dictation({
           </Button>
         )}
       </div>
-      <span className={`dictation-status${error ? " dictation-error" : ""}`} role="status">
-        {error || (active ? label : "")}
-      </span>
+      <AudioStatus host={statusHost} message={error || (active ? label : "")} error={!!error} />
     </div>
   );
 }

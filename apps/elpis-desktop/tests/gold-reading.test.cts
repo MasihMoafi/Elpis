@@ -25,7 +25,18 @@ async function sendColors(page: Page) {
   });
 }
 
-test('Gold keeps the Send arrow dark on bright yellow when switching from light to dark', async t => {
+async function checkLinkContrast(page: Page) {
+  const link = page.getByRole('link', { name: 'the guide', exact: true });
+  await link.hover();
+  const [ink, canvas] = await link.evaluate(node => [
+    getComputedStyle(node).color,
+    getComputedStyle(document.body).backgroundColor,
+  ] as const);
+  const a = luminance(ink), b = luminance(canvas);
+  assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5, `Hovered link ${ink} on ${canvas}`);
+}
+
+test('Gold keeps the Send arrow dark on bright yellow and reply links readable in both modes', async t => {
   const f = await fixture({ colorScheme: 'light' }), page: Page = f.page;
   t.after(f.close);
   await f.open('chat-a');
@@ -37,9 +48,11 @@ test('Gold keeps the Send arrow dark on bright yellow when switching from light 
   const [red, green, blue] = rgb(light.fill);
   assert.ok(red >= 240 && green >= 200 && green < red && blue < 100, `Gold fill: ${light.fill}`);
   assert.ok((luminance(light.fill) + 0.05) / (luminance(light.ink) + 0.05) > 10, 'Send arrow contrast exceeds 10 to 1');
+  await checkLinkContrast(page);
   await chooseTheme(page, 'dark');
   await page.waitForFunction(() => document.documentElement.classList.contains('dark'));
   assert.deepEqual(await sendColors(page), light);
+  await checkLinkContrast(page);
   assert.equal(await f.composer.inputValue(), 'Unsent draft');
   assert.deepEqual(f.errors, []);
 });

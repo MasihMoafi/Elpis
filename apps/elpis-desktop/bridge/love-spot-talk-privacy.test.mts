@@ -63,6 +63,26 @@ test("live pin updates never expose internal inputs and keep a typed mention of 
   assert.deepEqual((await f.talk.read()).entries.map(e => e.item), [question]);
 });
 
+test("the pin still filters handoffs when a proxy supplies a method in place of schedule receipts", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "chat");
+  // The talk fixture already holds this client. Give only this instance the
+  // standalone bridge's fallback for unknown methods, without declaring them.
+  Object.setPrototypeOf(f.client, new Proxy(Object.getPrototypeOf(f.client), {
+    get(target, key, receiver) {
+      if (key === "scheduledInputs") return async () => ({});
+      return Reflect.get(target, key, receiver);
+    },
+  }));
+  const saved = input("saved", "Where were we?");
+  f.entries.push({ turnId: "previous", item: saved });
+  assert.deepEqual((await f.talk.read()).entries.map(e => e.item), [saved]);
+  complete(f.client, "voice", input("handoff", handoff));
+  const followUp = input("follow-up", "Keep going.");
+  complete(f.client, "next", followUp);
+  assert.deepEqual((await f.talk.read()).entries.map(e => e.item), [saved, followUp]);
+});
+
 test("a voice handoff leaves the pending pin message visible until its own confirmation arrives", async t => {
   const f = await fixture(t);
   await f.talk.send({ text: "Hello", pinned: true });

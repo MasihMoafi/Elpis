@@ -181,3 +181,37 @@ test('Agents includes later pages on open while the sidebar still loads them on 
     assert.deepEqual(f.errors, []);
   } finally { release(); await f.close(); }
 });
+
+test('Agents shows the five leads and their 45 helpers, even when a lead becomes idle', async () => {
+  const agent = (id: string, parentThreadId: string) => ({
+    ...children[0], id, name: id, parentThreadId, status: { type: 'active' },
+  });
+  const leads = Array.from({ length: 5 }, (_, i) => agent(`lead-${i}`, parent.id));
+  const helpers = leads.flatMap(lead => Array.from({ length: 9 }, (_, i) => agent(`${lead.id}-helper-${i}`, lead.id)));
+  const other = agent('unrelated', 'another-chat');
+  const f = await fixture({ staticDir: process.env.ELPIS_RENDERER_OUT, width: 1440, height: 1000, threads: [parent],
+    routes: { '/api/threads': (_: unknown, url: URL) => {
+      if (url.searchParams.get('ancestorThreadId') !== parent.id) return { data: [parent, other], nextCursor: null };
+      if (url.searchParams.get('cursor')) return { data: [...leads, helpers[0]], nextCursor: null };
+      return { data: helpers, nextCursor: 'leads' };
+    } },
+  });
+  try {
+    await f.open(parent.id);
+    const panel = f.page.getByRole('complementary', { name: 'Agents in this chat' });
+    const rows = panel.locator('.team-row[data-thread-id]');
+    await panel.getByText('50 working · 50 total', { exact: true }).waitFor();
+    assert.equal(await rows.count(), 50);
+    assert.equal(await panel.locator('[data-thread-id="unrelated"]').count(), 0);
+    const status = (threadId: string, type: string) =>
+      f.emit('message', { method: 'thread/status/changed', params: { threadId, status: { type } } });
+    status('lead-0', 'idle');
+    await panel.getByText('49 working · 50 total', { exact: true }).waitFor();
+    await panel.locator('[data-thread-id="lead-0-helper-0"]').waitFor();
+    status('lead-0-helper-0', 'idle');
+    await panel.getByText('48 working · 50 total', { exact: true }).waitFor();
+    await panel.getByRole('button', { name: 'Working agents only' }).click();
+    assert.equal(await rows.count(), 50);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

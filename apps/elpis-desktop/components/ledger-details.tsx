@@ -34,7 +34,7 @@ export function LedgerDetails({ tasks, task, onGo, onTrace, onBack }: Props) {
     const Icon = done ? Check : ArrowUpRight;
     return <Button key={item.id} className="ledger-relation" variant="ghost" size="content" onClick={() => onGo(item.id)}>
       <Icon aria-hidden data-icon="inline-start" />
-      <span><bdi>{item.title}</bdi>{suffix}{done && <span className="sr-only"> · Completed</span>}</span>
+      <span><bdi>{item.title.trim() || item.id}</bdi>{suffix}{done && <span className="sr-only"> · Completed</span>}</span>
     </Button>;
   }
 
@@ -43,8 +43,8 @@ export function LedgerDetails({ tasks, task, onGo, onTrace, onBack }: Props) {
       <span className="ledger-priority" data-priority={task.priority}>{task.priorityLabel}</span>
       <span className="ledger-status" data-status={task.status}>{task.status}</span>
     </div>
-    <h2 dir="auto">{task.title}</h2>
-    <small className="ledger-source"><bdi>{task.area}</bdi> / <bdi>{task.id}</bdi></small>
+    <h2 dir="auto">{task.title.trim() || task.id}</h2>
+    <small className="ledger-source"><bdi>{task.area.trim() || "Unassigned"}</bdi> / <bdi>{task.id}</bdi></small>
     <p dir="auto" className="whitespace-pre-wrap">{task.note}</p>
     {parent && <section><h3>Part of</h3>{relation(parent)}</section>}
     {parts.length > 0 && <section>

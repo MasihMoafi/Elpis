@@ -6,6 +6,8 @@ import { createPortal } from "react-dom";
 import { api, type Thread } from "@/lib/api";
 import "@/lib/desktop";
 import { Button } from "@/components/ui/button";
+import { appendContextMenuItem } from "@/components/ui/context-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
 import {
   AlertDialog,
@@ -37,6 +39,7 @@ type Change = {
   thread: Thread;
   checks: { passed: boolean; head: string; commands: { command: string; code: number; output: string }[] } | null;
 };
+const changeLabel = "Change this…";
 const message = (error: unknown) => errorText(error);
 const paint = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
@@ -140,7 +143,14 @@ export function ImproveElpis({ threadId }: { threadId?: string }) {
   }, []);
   useEffect(() => {
     const point = (event: MouseEvent) => {
-      pointed.current = event.target instanceof Element ? event.target : null;
+      const element = event.target instanceof Element ? event.target : null;
+      pointed.current = element;
+      appendContextMenuItem(
+        event,
+        <DropdownMenuItem data-slot="change-menuitem" className="elpis-change-menuitem" onClick={() => void begin(element)}>
+          {changeLabel}
+        </DropdownMenuItem>,
+      );
       contextActive.current = true;
       setMenu(null);
       setFallback(null);
@@ -160,7 +170,8 @@ export function ImproveElpis({ threadId }: { threadId?: string }) {
         ]
           .filter(node => node.getClientRects().length)
           .at(-1) ?? null;
-      setMenu(found);
+      // Shared context menus own their registered item. Other menus still need the standalone button.
+      setMenu(found?.hasAttribute("data-context-menu") ? null : found);
       if (found) setFallback(null);
     };
     const command = () => {
@@ -287,7 +298,7 @@ export function ImproveElpis({ threadId }: { threadId?: string }) {
         void begin(pointed.current);
       }}
     >
-      Change this…
+      {changeLabel}
     </button>
   );
   return (

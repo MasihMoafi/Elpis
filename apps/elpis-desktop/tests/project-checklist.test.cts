@@ -55,10 +55,41 @@ test('Ledger exports only matching evidence and reveals a hidden prerequisite be
     assert.equal(await rows.count(), tasks.length);
     assert.equal(await row('base').getAttribute('aria-pressed'), 'true');
 
-    await row('base').press('ArrowDown');
+    assert.equal(await row('base').evaluate((el: HTMLElement) => el === document.activeElement), true);
+    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await details.getByRole('heading', { name: 'Restore drafts' }).waitFor();
     assert.equal(await row('draft').getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Ledger retries an empty project and invalid prerequisite without leaving the selected project', async () => {
+  const project = { root: '/work/demo', name: 'demo', hasLedger: true, usedAt: 1 };
+  const draft = { id: 'draft', title: 'Restore drafts', area: 'Editor', priority: 1, status: 'Open', note: 'Recover unsent text' };
+  let tasks: (typeof draft & { needs: string[] })[] = [];
+  const f = await fixture({ routes: {
+    '/api/codebase/projects': () => ({ projects: [project], current: project.root }),
+    '/api/codebase/ledger': (_: unknown, url: URL) => url.searchParams.get('root') === project.root
+      ? { name: project.name, tasks } : { __http: 404, error: 'Unknown project' },
+  } });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Ledger', exact: true }).click();
+    const view = page.locator('.observability[data-view="ledger"]');
+    const empty = view.getByRole('status').filter({ hasText: /no ledger yet/ });
+    await empty.waitFor();
+    tasks = [{ ...draft, needs: ['missing'] }];
+    await empty.getByRole('button', { name: 'Retry' }).click();
+    const invalid = view.getByRole('alert').filter({ hasText: /prerequisite is missing/i });
+    await invalid.waitFor();
+    assert.equal(await view.locator('.project-ledger').count(), 0);
+
+    tasks = [{ ...draft, needs: [] }];
+    await invalid.getByRole('button', { name: 'Retry' }).click();
+    await view.locator('.project-ledger').getByRole('heading', { name: draft.title }).waitFor();
+    await view.getByText(draft.note, { exact: true }).waitFor();
+    assert.equal(await view.getByRole('button', { name: 'Retry' }).count(), 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

@@ -221,7 +221,8 @@ async function show(data){
  const initial=entry&&index.get(entry.selected);
  if(initial)selected=initial;
  const opt=(id,v,title)=>$(id).add(new Option(title,v));
- [...areas.keys()].forEach(a=>opt('cat',a,a));levels.forEach((v,i)=>opt('rank',i,v));
+ [...areas.keys()].forEach(a=>opt('cat',a,a));
+ levels.forEach((v,i)=>{if(!entry||tasks.some(t=>t.priority===i))opt('rank',i,v)});
  [...new Set(tasks.map(t=>t.status))].sort().forEach(s=>opt('phase',s,s));
  if(initial&&entry.trace)family=initial.id;
  else if(entry){
@@ -310,7 +311,23 @@ async function show(data){
   $('detail').hidden=!view.length;if(view.length)detail();
  }
  function reset(){family='';slice='';for(const id of ['cat','rank','phase','find'])$(id).value=''}
- function focusRow(){document.querySelector('[data-id="'+selected.id+'"]')?.scrollIntoView({block:'nearest',inline:'nearest'})}
+ function focusRow(activate=!!entry){
+   const row=document.querySelector('[data-id="'+selected.id+'"]');
+   if(activate)row?.querySelector('button')?.focus({preventScroll:true});
+   row?.scrollIntoView({block:'nearest',inline:'nearest'});
+ }
+ if(entry)$('graph').onkeydown=e=>{
+   if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!e.target.matches('[data-pick]'))return;
+   const row=e.target.closest('.track');
+   const target={
+     ArrowUp:row.previousElementSibling,ArrowLeft:row.previousElementSibling,
+     ArrowDown:row.nextElementSibling,ArrowRight:row.nextElementSibling,
+     Home:$('graph').querySelector('.track'),End:row.parentElement.lastElementChild
+   }[e.key];
+   if(target===undefined)return;
+   e.preventDefault();
+   target?.querySelector('[data-pick]')?.focus();
+ };
  $('list').onclick=()=>{
    if(entry)return checklist($('detail').hidden?'':selected.id,{
      query:$('find').value,area:$('cat').value,priority:$('rank').value,status:$('phase').value,slice
@@ -324,15 +341,19 @@ async function show(data){
  document.addEventListener('click',e=>{
    const b=e.target.closest('button');if(!b)return;
    const {pick,go,trace,back,slice:s}=b.dataset;
-   if(s){slice=s===slice?'':s;family='';render();return}
+   if(s){
+     slice=s===slice?'':s;family='';render();
+     if(entry)$('totals').querySelector('[data-slice="'+s+'"]').focus({preventScroll:true});
+     return;
+   }
    if(back){focusRow();return}
    if(pick||go||trace){
      selected=index.get(pick||go||trace);
      if(trace){reset();family=selected.id;mode='map'}
      if(!matches(selected))reset();
      render();
-     if(go||trace)focusRow();
-     else if(innerWidth<=820)$('detail').scrollIntoView({block:'nearest'});
+     if(go||trace||entry)focusRow();
+     if(pick&&innerWidth<=820)$('detail').scrollIntoView({block:'nearest'});
    }
  });
  $('save').onclick=()=>{
@@ -341,7 +362,11 @@ async function show(data){
    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/markdown'}));a.download='Project ledger.md';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
  };
  $('app').hidden=false;$('overview').hidden=true;render();
- if(initial)focusRow();
+ if(entry){
+   const activate=[host,parent.document.body].includes(parent.document.activeElement);
+   if(initial&&!$('detail').hidden)focusRow(activate);
+   else if(activate)$('find').focus();
+ }
 }
 followTheme();
 if(entry)overview($('overview').textContent);

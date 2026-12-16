@@ -245,10 +245,11 @@ test("an explicit credit limit stops on the selected route even with room on the
     [[model, "openai-credits", "failed"]],
   );
   assert.equal(f.log("metered").filter(row => row.method === "session/prompt").length, 1);
-  assert.match(required(completed.error), /check your OpenAI credit balance and usage limits/);
-  assert.doesNotMatch(required(completed.error), /wait for the reset|ChatGPT/);
-  assert.equal(texts(node).at(-1), completed.error);
-  assert.deepEqual(runFailure(completed, false)?.step, {
+  const error = required(completed.error);
+  assert.match(error, /check your OpenAI credit balance and usage limits/);
+  assert.doesNotMatch(error, /wait for the reset|ChatGPT/);
+  assert.equal(texts(node).at(-1), error);
+  assert.deepEqual(runFailure({ ...completed, error }, false)?.step, {
     label: "Check credits and usage limits before resuming",
     chat: completed.rootThreadId,
   });

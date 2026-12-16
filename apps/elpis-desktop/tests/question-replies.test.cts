@@ -202,6 +202,39 @@ test('short questions fit above the draft and pointer choices keep the reading p
   assert.deepEqual(f.errors, []);
 });
 
+test('long questions leave Later, Submit and the expanded draft reachable', async t => {
+  const f = await using(t, { width: 920, height: 760 });
+  const draft = Array.from({ length: 5 }, (_, index) => `Draft line ${index + 1}`).join('\n');
+  const emptyHeight = await f.composer.evaluate(node => node.getBoundingClientRect().height);
+  await f.composer.fill(draft);
+  emitItem(f, { ...ask, questions: [
+    { title: 'Which audience?', options: ['Team', 'A longer description of the intended audience. '.repeat(24)] },
+    { title: 'What language?', options: null },
+  ] });
+  const card = cardOf(f);
+  const later = card.getByRole('button', { name: 'Later' });
+  const submit = card.getByRole('button', { name: 'Submit' });
+  await later.waitFor();
+  assert.ok(await f.composer.evaluate(node => node.getBoundingClientRect().height) > emptyHeight);
+  const reachable = (control: Locator) => control.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return box.top >= 0 && box.bottom <= innerHeight &&
+      (node.contains(hit) || (node.matches(':disabled') && hit === node.parentElement));
+  });
+  assert.equal(await reachable(later), true);
+  assert.equal(await reachable(submit), true);
+  assert.equal(await reachable(f.composer), true);
+  await card.getByRole('radio', { name: 'Team', exact: true }).click();
+  await card.getByRole('textbox', { name: 'Answer: What language?' }).fill('فارسی');
+  assert.equal(await submit.evaluate(node => node.matches(':enabled')), true);
+  assert.equal(await reachable(later), true);
+  assert.equal(await reachable(submit), true);
+  await later.click();
+  assert.equal(await f.composer.inputValue(), draft);
+  assert.deepEqual(f.errors, []);
+});
+
 test('a late question stays actionable after completion and accepts a custom answer', async t => {
   const f = await using(t);
   f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id: 't4', status: 'completed', items: [] } } });

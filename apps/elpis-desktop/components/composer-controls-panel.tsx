@@ -1,5 +1,5 @@
 import { ComposerRow, composerVisibility } from "@/components/composer-visibility";
-import type React from "react";
+import { useState, type RefObject } from "react";
 import { LoaderCircle, Zap } from "lucide-react";
 import { PermissionsMenu, PlanPill, PlusMenu, type PermissionMode } from "@/components/composer-controls";
 import { ContextUsage } from "@/components/context-usage";
@@ -43,7 +43,7 @@ type Props = {
   providerSettings: ProviderSettings | null;
   preferences: ReturnType<typeof useAppPreferences>;
   options: ReturnType<typeof useConversationOptions>;
-  newDraftKey: React.RefObject<string>;
+  newDraftKey: RefObject<string>;
   permissionMode: PermissionMode;
   planMode: boolean;
   busy: boolean;
@@ -62,7 +62,18 @@ type Props = {
   stop: (thread: Thread) => Promise<void>;
 };
 
-export function ComposerControls({
+export function ComposerControls(props: Props) {
+  const [statusHost, setStatusHost] = useState<HTMLDivElement | null>(null);
+  return (
+    <>
+      <ControlsRow {...props} statusHost={statusHost} />
+      <div className="composer-audio-status" ref={setStatusHost} />
+    </>
+  );
+}
+
+function ControlsRow({
+  statusHost,
   selected,
   selectedModel,
   settings,
@@ -96,7 +107,7 @@ export function ComposerControls({
   focusComposer,
   editDraft,
   stop,
-}: Props) {
+}: Props & { statusHost: HTMLDivElement | null }) {
   const { fastAvailable, fastOn, modelChoices, turnModel, selectedChoice, turnEfforts, turnEffort, dictationProvider } =
     selectedModel;
   const { setPlan, permissionsLocked, choosePermissions, setOverride, saveEffort } = settings;
@@ -220,6 +231,7 @@ export function ComposerControls({
               disabled={!connected || projectChanging || dictating}
               persistent={selectedLoveChat}
               {...(loveSpotAudioReason !== undefined ? { unavailableReason: loveSpotAudioReason } : {})}
+              statusHost={statusHost}
               onBusy={setVoiceBusy}
             />
           )}
@@ -228,6 +240,7 @@ export function ComposerControls({
               key={selected?.id || newDraftKey.current}
               provider={dictationProvider}
               disabled={!ready || !connected || busy || projectChanging || voiceBusy}
+              statusHost={statusHost}
               onBusy={setDictating}
               selection={() => ({
                 text: textRef.current,

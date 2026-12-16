@@ -61,7 +61,8 @@
 .ledger-empty { grid-column: 1 / -1; padding: 16px; }
 .ledger-rows h3, .ledger-details h3 { font-weight: 600; font-size: var(--text-base); }
 .ledger-rows h3 { padding: 12px 16px; background: var(--muted); }
-.ledger-row { display: flex; align-items: center; padding-inline-start: 16px; gap: 12px; }
+.ledger-row { display: flex; align-items: center; padding-inline-start: 16px; gap: 4px; }
+.ledger-row [data-mark]::after { pointer-events: none; }
 .ledger-row + .ledger-row { border-top: 1px solid var(--hairline); }
 .ledger-row[data-selected] { background: var(--selected); box-shadow: inset 3px 0 var(--primary); }
 .ledger-row [data-pick] {
@@ -70,7 +71,7 @@
   justify-content: start;
   min-width: 0;
   gap: 4px 12px;
-  padding: 12px 16px 12px 0;
+  padding: 12px 16px 12px 8px;
   text-align: start;
 }
 .ledger-row-title { flex-basis: 100%; font-size: var(--text-base); font-weight: 500; }

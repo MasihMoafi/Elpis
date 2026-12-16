@@ -33,7 +33,12 @@ const eventually = async (check: () => Promise<void>) => {
   const deadline = Date.now() + 4000;
   for (;;) { try { return await check(); } catch (error) { if (Date.now() >= deadline) throw error; await new Promise(resolve => setTimeout(resolve, 40)); } }
 };
-async function using(t: TestContext, extra: Record<string, unknown>, run: (f: Fixture, control: Control) => Promise<void>, { prompt = PROMPT, colorScheme = 'light', nativeClipboard = false } = {}) {
+async function using(
+  t: TestContext,
+  extra: Record<string, unknown>,
+  run: (f: Fixture, control: Control) => Promise<void>,
+  { prompt = PROMPT, colorScheme = 'light', nativeClipboard = false } = {},
+) {
   const history: History = [user('earlier', 'earlier-user', 'Earlier input'), reply('earlier', 'Earlier reply'), user('latest', 'latest-user', prompt)];
   let fail = true;
   const f = await fixture({
@@ -64,6 +69,18 @@ test('reply tasks expose their completion state without making ordinary bullets 
   assert.equal(await row('Pending').getByRole('checkbox', { checked: false, disabled: true }).count(), 1);
   assert.equal(await row('Ordinary note').getByRole('checkbox').count(), 0);
 }));
+
+test('invalid inline math stays literal beside a valid display equation', t => {
+  const invalid = String.raw`\(\frac{1}\)`;
+  const equation = String.raw`\frac{1}{2}`;
+  const prompt = String.raw`Compare ${invalid} with \[${equation}\]`;
+  return using(t, {}, async ({ page }) => {
+    const body = page.locator('.message.user .message-body').filter({ hasText: 'Compare' });
+    assert.ok((await body.innerText()).includes(invalid));
+    assert.equal(await body.locator('math').count(), 1);
+    assert.equal(await body.locator('.katex-display math annotation').evaluate(node => node.textContent), equation);
+  }, { prompt });
+});
 
 for (const colorScheme of ['light', 'dark']) {
   const literals = [

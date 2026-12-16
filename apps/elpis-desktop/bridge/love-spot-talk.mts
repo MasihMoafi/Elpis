@@ -83,9 +83,11 @@ export function createLoveSpotTalk({
     turnPages = new Map<string, { page: Page; boardQuestion: boolean }>(),
     fastAsked = new Set<string>(),
     seen = new Map<string, string>();
+  // Some clients forward every unknown property as a remote command.
+  const receipts = () => "scheduledInputs" in client ? client.scheduledInputs : undefined;
   const internalInput = (turnId: string, item: Item) =>
     item.type === "userMessage" &&
-    (voiceHandoff.isVoiceHandoff(item) || (threadId && client.scheduledInputs?.hidden(threadId, turnId, item)));
+    (voiceHandoff.isVoiceHandoff(item) || (threadId && receipts()?.hidden(threadId, turnId, item)));
   /** The panel shows her note, not the block she paints with. */
   const shown = (entry: Entry) => {
     // A board notice can warm this cache before the scheduler restores its receipts.
@@ -109,7 +111,7 @@ export function createLoveSpotTalk({
     };
   };
   const snapshot = () => ({
-    thread: thread && client.scheduledInputs ? client.scheduledInputs.project(thread) : thread,
+    thread: thread && (receipts()?.project(thread) ?? thread),
     entries: entries.map(shown).filter(entry => entry !== null),
     busy: !!sending || !!activeTurnId,
     activeTurnId,

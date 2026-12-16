@@ -37,6 +37,10 @@ export function createReplanning({
     byId: Map<string, StoredTask>,
   ) {
     if (!record.tasks.some(task => !ended.has(task.status))) return; // nothing left to run: plain code finishes the run
+    // Both the original and a repair can finish while an earlier decision is in flight.
+    const queued = [...new Set(finished)];
+    const succeeded = (id: string) => byId.get(id)?.status === "succeeded";
+    if (!queued.some(succeeded)) return;
     const route = motherRoute(
       record,
       root.model
@@ -62,6 +66,8 @@ export function createReplanning({
     try {
       // A failed check can send a writer back while Mother is reading its first answer.
       const completed = record.tasks.filter(task => task.status === "succeeded");
+      finished = queued.filter(succeeded);
+      if (!finished.length) throw new BridgeError("A finished result changed during review");
       const inputs = completed.map(task => ({ task, result: task.result }));
       const done = completed.map(task => ({
         id: task.id,

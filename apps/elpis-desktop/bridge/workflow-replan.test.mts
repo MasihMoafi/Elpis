@@ -63,6 +63,8 @@ function fixture(t: TestContext, { held = [], mother = [], failFirstCheck, mothe
     specs: { name: string; model: string; provider: string; spec: ReturnType<NodeSpec> }[] = [];
   const nodeSpec: NodeSpec = node => {
     const isMother = node.name === MOTHER;
+    const repeated = specs.some(spec => spec.name === node.name);
+    const gate = repeated && held.includes(`${node.name}-retry`) ? `${node.name}-retry` : node.name;
     const env = {
       FAKE_ACP_NAME: node.name,
       FAKE_ACP_LOG: path.join(home, `${node.name}.jsonl`),
@@ -75,12 +77,12 @@ function fixture(t: TestContext, { held = [], mother = [], failFirstCheck, mothe
             ...motherEnv(node),
           }
         : node.prompt.includes('Return only JSON: {"passed"')
-          ? { FAKE_ACP_ANSWER: JSON.stringify(node.name === failFirstCheck && !specs.some(spec => spec.name === node.name)
+          ? { FAKE_ACP_ANSWER: JSON.stringify(node.name === failFirstCheck && !repeated
             ? { passed: false, summary: "Missing a section" }
             : { passed: true, summary: "Observed the work" }) }
           : {}),
-      ...(held.includes(node.name)
-        ? { FAKE_ACP_HOLD_TURN: "1", FAKE_ACP_RELEASE: path.join(home, `release-${node.name}`) }
+      ...(held.includes(gate)
+        ? { FAKE_ACP_HOLD_TURN: "1", FAKE_ACP_RELEASE: path.join(home, `release-${gate}`) }
         : {}),
     };
     const spec: ReturnType<NodeSpec> = {
@@ -310,6 +312,31 @@ test("a decision based on a replaced draft cannot cancel independent work", { ti
   const done = await f.finished(graphId);
   assert.equal(done.status, "succeeded", done.error ?? undefined);
   assert.equal(f.prompts("appendix").length, 1);
+});
+
+test("a queued review reports only the independent success while a rejected draft is being repaired", { timeout: 30000 }, async t => {
+  const f = fixture(t, {
+    held: [MOTHER, "draft", "draft-retry", "peer"],
+    failFirstCheck: "proof",
+  });
+  const { graphId } = await f.start([
+    task("trigger"),
+    task("draft", { kind: "implement", writeScopes: ["draft"] }),
+    task("proof", { kind: "verify", dependsOn: ["draft"] }),
+    task("peer"),
+  ]);
+  await until(() => f.prompts(MOTHER), prompts => prompts.length === 1, "initial review");
+  f.release("draft");
+  await until(() => f.prompts("draft"), prompts => prompts.length === 2, "draft repair");
+  f.release("peer");
+  await until(() => f.record(graphId), record =>
+    record.tasks.some(item => item.id === "peer" && item.status === "succeeded"), "peer completion");
+  f.release(MOTHER);
+  const prompts = await until(() => f.prompts(MOTHER), items => items.length === 2, "queued review");
+  assert.match(required(prompts[1]), /Just finished: peer\./);
+  f.release("draft-retry");
+  const done = await f.finished(graphId);
+  assert.equal(done.status, "succeeded", done.error ?? undefined);
 });
 
 test("added work waits for its source's actual check even under a custom name", { timeout: 30000 }, async t => {

@@ -40,7 +40,7 @@ export function quotaStopLine(
   whom: "agent" | "automation" = "agent",
 ) {
   const credits = route.provider === "openai-credits";
-  const name = credits ? "OpenAI" : providerName(route.provider);
+  const name = credits ? "OpenAI credits" : providerName(route.provider);
   const until = resetsAt
     ? ` until ${new Date(resetsAt * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`
     : "";

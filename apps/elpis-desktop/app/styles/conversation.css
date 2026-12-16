@@ -349,7 +349,6 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .composer-actions :is(.dictation-buttons > button, .stop-button, .send-button) svg { width:var(--action-glyph); height:var(--action-glyph); }
 .composer-actions > .send-button { margin-inline-start:calc((var(--action-box) - var(--action-glyph)) / 2); }
 .composer-right .dictation-control { margin-top:0; }
-.composer .dictation-status:empty { display:none; }
 .fast-toggle[aria-pressed="true"] { color:var(--accent-text); background:var(--selected); }
 .composer-pill { display:inline-flex; align-items:center; gap:6px; padding:0 9px; border:1px solid transparent; background:transparent; color:var(--muted-foreground); white-space:nowrap; }
 .composer-pill svg { flex-shrink:0; }

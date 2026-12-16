@@ -353,6 +353,59 @@ test("a Ledger launch without a receipt stays blocked even in a window with olde
   assert.equal(f.log("writer").length, 0);
 });
 
+for (const interruption of ["cancel", "timeout"])
+  test(`Ledger tool ${interruption} without a receipt holds the task and folder after reopening`, async t => {
+    const env: Record<string, NodeJS.ProcessEnv> = {};
+    const f = fixture(t, { env });
+    env.writer = { FAKE_ACP_HOLD_TOOL: "1", FAKE_ACP_TOOL_RELEASE: path.join(f.home, "release") };
+    const { graphId, threadId } = await f.start(
+      [ledgerWriter("writer", "src")],
+      interruption === "timeout" ? { maxRuntimeSeconds: 2 } : {},
+    );
+    await until(
+      () => f.record(graphId),
+      run => run.tasks[0]?.progress?.some(entry => entry.kind === "tool" && entry.status === "in_progress"),
+    );
+    if (interruption === "cancel") assert.equal(f.runs.cancel(threadId), true);
+    const stopped = await f.finished(graphId);
+    if (interruption === "cancel") assert.equal(stopped.status, "cancelled");
+    assert.equal(required(stopped.tasks[0]).ledgerOutcomeUnknown, true);
+    assert.equal(f.log("Mother agent").length, 0, "an unknown effect cannot be sent for automatic retry");
+    const restored = f.restore();
+    t.after(() => restored.close());
+    for (const window of [f.runs, restored])
+      await assert.rejects(window.resume(graphId, { cwd: f.cwd }), { status: 409, message: /writer.*unknown/ });
+    for (const writer of [ledgerWriter("writer", "other"), ledgerWriter("replacement", "src")])
+      await assert.rejects(f.start([writer], { rootThreadId: "another" }), /Ledger.*already/);
+    assert.equal(f.log("writer").filter(row => row.method === "session/prompt").length, 1);
+    assert.equal(f.log("replacement").length, 0);
+  });
+
+test("manual recovery remains available after the last Ledger tool confirmed completion", async t => {
+  const env: Record<string, NodeJS.ProcessEnv> = {};
+  const f = fixture(t, { env });
+  const release = path.join(f.home, "release");
+  env.writer = {
+    FAKE_ACP_HOLD_TOOL: "1",
+    FAKE_ACP_TOOL_RELEASE: release,
+    FAKE_ACP_HOLD_TURN: "1",
+    FAKE_ACP_RELEASE: path.join(f.home, "finish"),
+  };
+  const { graphId, threadId } = await f.start([ledgerWriter("writer", "src")]);
+  await until(() => f.log("writer"), rows => rows.some(row => row.toolStarted));
+  fs.writeFileSync(release, "");
+  await until(
+    () => f.record(graphId),
+    run => run.tasks[0]?.progress?.some(entry => entry.kind === "tool" && entry.status === "completed"),
+  );
+  assert.equal(f.runs.cancel(threadId), true);
+  assert.equal((await f.finished(graphId)).status, "cancelled");
+  delete env.writer;
+  await f.runs.resume(graphId, { cwd: f.cwd, model: "m-fast", modelProvider: "openai" });
+  assert.equal((await f.finished(graphId)).status, "succeeded");
+  assert.equal(f.log("writer").filter(row => row.method === "session/prompt").length, 2);
+});
+
 test("a Ledger writer still pending at shutdown can start once on recovery", async t => {
   const f = fixture(t);
   const { id } = pendingLedgerRun(f);

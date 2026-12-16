@@ -130,6 +130,74 @@ test('small chat dictates into the draft and remembers whether to speak new repl
   assert.deepEqual(voiced, ['Hello there.'], 'another window unmuting never replays history');
 });
 
+for (const muted of [false, true]) test(
+  `opening the pin mid-reply while speech loads respects saved ${muted ? 'mute' : 'playback'}`,
+  { timeout: 60000 }, async (t: import('node:test').TestContext) => {
+  const snapshot = (text: string, busy: boolean) => ({ busy, entries: [
+    { turnId: 'old', item: { id: 'old-answer', type: 'agentMessage', text: 'A finished exchange.' } },
+    { turnId: 'live', item: { id: 'answer', type: 'agentMessage', text } },
+  ] });
+  const first = 'An early sentence.';
+  const f = await fixture({ routes: {
+    '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', reason: '' }),
+    '/api/love-spot/talk': () => snapshot(first, true),
+  } });
+  const page = f.page;
+  const settings = Promise.withResolvers<void>(), reader = Promise.withResolvers<void>();
+  t.after(async () => { settings.resolve(); reader.resolve(); await f.close(); });
+  const spoken: string[] = [];
+  await page.route('**/api/love-spot/voice/settings', async (route: import('playwright-core').Route) => {
+    await settings.promise;
+    const enabled = route.request().method() === 'POST' ? route.request().postDataJSON().enabled : undefined;
+    await route.fulfill({ json: { muted: enabled === undefined ? muted : !enabled, enabled: false } });
+  });
+  await page.route('**/api/read-aloud', async (route: import('playwright-core').Route) => {
+    if (route.request().method() === 'GET') {
+      await reader.promise;
+      return route.fulfill({ json: { available: true } });
+    }
+    spoken.push(route.request().postDataJSON().text);
+    await route.fulfill({ contentType: 'audio/wav', body: 'audio' });
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'Audio', { value: class {
+      onended?: () => void;
+      async play() {
+        document.body.dataset.played = String(Number(document.body.dataset.played || 0) + 1);
+        this.onended?.();
+      }
+      pause() {}
+      removeAttribute() {}
+    } });
+  });
+  const listening = page.waitForResponse('**/api/love-spot/talk/events');
+  await page.reload();
+  await page.locator('.startup-splash').waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+  const toggle = mini.getByRole('button', { name: "Speak Matilda's replies" });
+  await mini.getByText(first, { exact: true }).waitFor();
+  assert.equal(await toggle.isDisabled(), true);
+  settings.resolve();
+  await mini.locator(`button[aria-label^="Speak Matilda"]:enabled[aria-pressed="${!muted}"]`).waitFor();
+  assert.deepEqual(spoken, []);
+  reader.resolve();
+  if (muted) {
+    await toggle.click();
+    await mini.locator('button[aria-label^="Speak Matilda"]:enabled[aria-pressed="true"]').waitFor();
+  } else {
+    await page.locator('body[data-played="1"]').waitFor();
+    assert.deepEqual(spoken, [first], 'the first sentence plays before the turn finishes');
+  }
+  await listening;
+  const last = 'One more sentence.';
+  f.emitLoveTalk(snapshot(`${first} ${last}`, false));
+  await mini.getByText(`${first} ${last}`, { exact: true }).waitFor();
+  await page.locator(`body[data-played="${muted ? 1 : 2}"]`).waitFor();
+  assert.deepEqual(spoken, muted ? [last] : [first, last]);
+  assert.deepEqual(f.errors, []);
+});
+
 test('pinned chat accepts text and images during a reply', async (t: import('node:test').TestContext) => {
   const f = await fixture({ routes: {
     '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', favorite: null, music: null, reason: '' }),

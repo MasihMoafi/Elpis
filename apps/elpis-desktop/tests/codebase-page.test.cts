@@ -91,6 +91,18 @@ test('a week reveals its files and read-only Ledger keeps the project and prereq
     await graph.getByRole('button', { name: 'Checklist' }).click();
     await ledger.getByRole('button', { name: /Retry sending/, pressed: true }).waitFor();
     await ledger.getByText('Reconnect', { exact: true }).waitFor();
+
+    await ledger.getByRole('searchbox').fill('Reconnect');
+    await ledger.getByRole('radio', { name: 'Dependencies', exact: true }).click();
+    await graph.getByRole('heading', { name: 'Retry sending', exact: true }).waitFor();
+    assert.equal(await graph.getByRole('searchbox').inputValue(), 'Reconnect');
+    await graph.getByRole('searchbox').fill('Reload');
+    await graph.getByRole('heading', { name: 'Restore drafts', exact: true }).waitFor();
+    await graph.getByRole('button', { name: 'Checklist' }).click();
+    assert.equal(await ledger.getByRole('searchbox').inputValue(), 'Reload');
+    await ledger.getByRole('button', { name: /Restore drafts/, pressed: true }).waitFor();
+    assert.equal(await ledger.locator('.ledger-rows [data-mark=two]').count(), 0);
+
     const selectProject = async (name: string) => {
       await p.getByRole('combobox', { name: 'Project' }).click();
       await p.locator(`[data-project-root="/work/${name}"]`).click();

@@ -23,18 +23,35 @@ async function copied(page: Page): Promise<SceneElement[]> {
   try { return (JSON.parse(text) as Scene).elements.filter(e => !e.isDeleted); } catch { return []; }
 }
 
+// These conflicts assert exact element counts. An automatic reply adds its own
+// note and portrait after the first drawing, independently of the edit under test.
+async function disableReplies(page: Page) {
+  const saved = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/love-spot/matilda' && response.request().method() === 'POST');
+  await page.getByRole('switch', { name: 'Matilda', exact: true, checked: true }).click();
+  assert.ok((await saved).ok(), 'turning off board replies failed');
+  await page.getByRole('switch', { name: 'Matilda', exact: true, checked: false }).waitFor();
+}
+
+async function drawSingleShape(f: LoveSpotFixture) {
+  await f.open(f.page);
+  await disableReplies(f.page);
+  await f.draw(f.page);
+}
+
 for (const colorScheme of ['light'] as const) test(`two windows keep a real delete after a delayed equal-version live edit · ${colorScheme}`, async () => {
   const f = await loveSpotFixture({ colorScheme });
   let release: (() => void) | undefined, held: Scene | undefined;
   try {
     await fs.mkdir(output, { recursive: true });
     await f.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    await f.open(f.page); await f.draw(f.page);
+    await drawSingleShape(f);
     const original = (await f.waitFor(s => s.elements.some(e => !e.isDeleted), 'initial shape did not save')).elements[0]; assert.ok(original);
     const stale = await f.newPage();
     // Freeze this client's event stream before it opens the board, so its real
     // keyboard edit and the other client's Delete share the same base version.
-    await stale.route('**/api/love-spot/events?*', route => route.fulfill({ contentType: 'text/event-stream', body: ': paused\n\n' }));
+    const boardEvents = (url: URL) => url.pathname === '/api/love-spot/events';
+    await stale.route(boardEvents, route => route.fulfill({ contentType: 'text/event-stream', body: ': paused\n\n' }));
     await f.open(stale);
     await f.waitFor(async () => (await copied(stale))[0]?.id === original.id, 'second canvas did not load the original shape');
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -74,8 +91,9 @@ for (const colorScheme of ['light'] as const) test(`two windows keep a real dele
     await f.waitFor(async () => (await copied(stale)).length === 0, 'the stale renderer ignored the winning tombstone');
     // Resume real synchronization and check that subsequent actions cannot
     // republish the stale shape from either window.
-    await stale.unroute('**/api/love-spot/events?*');
+    await stale.unroute(boardEvents);
     await stale.reload(); await stale.locator('.startup-splash').waitFor({ state: 'detached' }); await f.open(stale);
+    await stale.getByRole('switch', { name: 'Matilda', exact: true, checked: false }).waitFor();
     await f.draw(stale, 140);
     await f.waitFor(s => s.elements.filter(e => !e.isDeleted).length === 1 && s.elements.find(e => e.id === original.id)?.isDeleted, 'next edit revived the deleted shape');
     await f.page.bringToFront();
@@ -87,7 +105,7 @@ for (const colorScheme of ['light'] as const) test(`two windows keep a real dele
   } finally { release?.(); await f.close(); }
 });
 
-test('a legacy live snapshot cannot revive an equal-version local Delete while its save is pending', async () => {
+for (const replies of [false, true]) test(`a legacy live snapshot cannot revive an equal-version pending Delete · replies ${replies ? 'on' : 'off'}`, async () => {
   const f = await loveSpotFixture();
   let releaseLive: () => void = () => { throw Error('Live resolver missing'); }, releaseDelete: () => void = () => { throw Error('Delete resolver missing'); };
   const liveGate = new Promise<void>(resolve => { releaseLive = resolve; });
@@ -95,21 +113,41 @@ test('a legacy live snapshot cannot revive an equal-version local Delete while i
   let heldLive: Scene | undefined, heldDelete: Scene | undefined;
   try {
     await f.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    await f.open(f.page); await f.draw(f.page);
-    const original = (await f.waitFor(s => s.elements.some(e => !e.isDeleted), 'shape did not save')).elements.find(e => !e.isDeleted); assert.ok(original);
+    // Open both empty boards at the same scale before drawing. The reply never
+    // moves the view, so both clients can select just the rectangle by its edge.
+    await f.open(f.page);
+    if (!replies) await disableReplies(f.page);
     const other = await f.newPage(); await f.open(other);
-    await f.waitFor(async () => (await copied(other)).some(e => e.id === original.id), 'other canvas did not receive the shape');
+    await f.page.bringToFront(); await f.draw(f.page);
+    const initial = await f.waitFor(s => s.elements.some(e => !e.isDeleted && e.type === 'rectangle')
+      && (!replies || (s.elements.some(e => !e.isDeleted && e.id.startsWith('love-reply-'))
+        && s.elements.some(e => !e.isDeleted && e.id.startsWith('love-face-')))), 'shape or automatic reply did not save', 20000);
+    const original = initial.elements.find(e => !e.isDeleted && e.type === 'rectangle'); assert.ok(original);
+    const ids = (elements: SceneElement[]) => elements.filter(e => !e.isDeleted).map(e => e.id).sort();
+    const remaining = ids(initial.elements).filter(id => id !== original.id);
+    assert.equal(remaining.length, replies ? 2 : 0);
+    const matches = (elements: SceneElement[], expected: string[]) => {
+      const actual = ids(elements);
+      return actual.length === expected.length && actual.every((id, i) => id === expected[i]);
+    };
+    const selectRectangle = async (page: Page) => {
+      await page.bringToFront();
+      await f.waitFor(async () => matches(await copied(page), ids(initial.elements)), 'canvas did not receive the whole drawing');
+      await page.keyboard.press('Escape');
+      await page.locator('.excalidraw').click({ position: { x: 500, y: 220 } });
+    };
+    await selectRectangle(other);
     await other.route('**/api/love-spot', async route => {
       if (route.request().method() !== 'POST' || heldLive) return route.continue();
       const drawing = route.request().postDataJSON() as Scene;
       const live = drawing.elements.find(e => e.id === original.id && !e.isDeleted);
-      if (!live) return route.continue();
+      if (!live || live.version <= original.version) return route.continue();
       delete live.index; heldLive = drawing; await liveGate;
       return route.continue({ postData: JSON.stringify(drawing) });
     });
     await other.keyboard.press('ArrowRight');
     await f.waitFor(() => heldLive, 'live keyboard edit was not held');
-    await f.page.bringToFront(); await copied(f.page);
+    await selectRectangle(f.page);
     await f.page.route('**/api/love-spot', async route => {
       if (route.request().method() !== 'POST' || heldDelete) return route.continue();
       const drawing = route.request().postDataJSON() as Scene;
@@ -123,10 +161,13 @@ test('a legacy live snapshot cannot revive an equal-version local Delete while i
     const published = other.waitForResponse(r => new URL(r.url()).pathname === '/api/love-spot' && r.request().method() === 'POST');
     releaseLive(); await published;
     await f.page.waitForTimeout(300); // Admit the published scene while Delete still awaits disk acknowledgement.
-    assert.equal((await copied(f.page)).length, 0, 'repairing a missing layer index must not turn a stale live snapshot into a newer edit');
+    assert.deepEqual(ids(await copied(f.page)), remaining, 'repairing a missing layer index must not turn a stale live snapshot into a newer edit');
     releaseDelete();
-    await f.waitFor(s => s.elements.find(e => e.id === original.id)?.isDeleted, 'Delete did not save');
-    await f.waitFor(async () => (await copied(other)).length === 0, 'other canvas revived the winning deletion');
+    await f.waitFor(s => s.elements.find(e => e.id === original.id)?.isDeleted && matches(s.elements, remaining), 'Delete did not preserve the other saved elements');
+    await other.bringToFront();
+    await f.waitFor(async () => matches(await copied(other), remaining), 'other canvas revived the deletion or lost an unrelated element');
+    await f.page.bringToFront();
+    assert.deepEqual(ids(await copied(f.page)), remaining);
     assert.deepEqual(f.errors, []);
   } finally { releaseLive(); releaseDelete(); await f.close(); }
 });
@@ -135,7 +176,7 @@ test('remote deletion is not a local undo step; deliberate delete undo and redo 
   const f = await loveSpotFixture();
   try {
     await f.page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    await f.open(f.page); await f.draw(f.page);
+    await drawSingleShape(f);
     const original = (await f.waitFor(s => s.elements.some(e => !e.isDeleted), 'initial shape did not save')).elements[0]; assert.ok(original);
     const other = await f.newPage(); await f.open(other);
     await f.waitFor(async () => (await copied(other))[0]?.id === original.id, 'second window did not load');

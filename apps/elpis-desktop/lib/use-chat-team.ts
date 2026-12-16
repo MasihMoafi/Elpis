@@ -2,7 +2,7 @@ import { useMemo, type Dispatch, type RefObject, type SetStateAction } from "rea
 import { agentColourSlots } from "@/components/agent-identity";
 import { agentParentId } from "@/lib/agent-runs.mts";
 import { agentState } from "@/lib/agents";
-import { prioritizeChats, sidebarParents, type ChatGroups } from "@/lib/chat-groups";
+import { chatSubtree, prioritizeChats, sidebarParents, type ChatGroups } from "@/lib/chat-groups";
 import type { Thread } from "@/lib/api";
 import type { useConversationSession } from "@/lib/use-conversation-session";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
@@ -44,18 +44,26 @@ export function useChatTeam({
       ),
     [threads, chatGroups],
   );
-  const selectedParent = selected && agentParentId(selected) ? parents[selected.id] : undefined;
-  const teamRoot = selected
-    ? selectedParent
-      ? (find(selectedParent) ?? ({ id: selectedParent } as Thread))
-      : selected
-    : null;
-  const team = teamRoot
-    ? prioritizeChats(
-        threads.filter(thread => agentParentId(thread) && parents[thread.id] === teamRoot.id),
-        thread => agentState(thread, waitingIds),
-      )
-    : [];
+  // Keep the entire family visible when opening a nested worker. Stop at a
+  // regular chat even if the user filed that chat under another conversation.
+  const agentParents = useMemo(() => {
+    const edges: Record<string, string> = Object.create(null);
+    for (const thread of threads) {
+      const parent = parents[thread.id];
+      if (parent && agentParentId(thread)) edges[thread.id] = parent;
+    }
+    return edges;
+  }, [threads, parents]);
+  let rootId = selected?.id;
+  while (rootId && agentParents[rootId]) rootId = agentParents[rootId];
+  const teamRoot = rootId && rootId !== selected?.id ? find(rootId) ?? selected : selected;
+  const members = useMemo(() => {
+    if (!rootId) return [];
+    const ids = new Set(chatSubtree([rootId], agentParents));
+    ids.delete(rootId);
+    return threads.filter(thread => ids.has(thread.id));
+  }, [agentParents, rootId, threads]);
+  const team = prioritizeChats(members, thread => agentState(thread, waitingIds));
   const workingTeam = team.filter(thread => agentState(thread, waitingIds) === "working");
   const shownTeam = workingAgentsOnly ? workingTeam : team;
   const agentColours = useMemo(() => agentColourSlots(threads), [threads]);
