@@ -346,7 +346,15 @@ test('large-chat navigation preserves a visited message edit while older turns b
   } finally { await f.close(); }
 });
 
-test('clicking the displayed newest prompt or My last message lands on that user message, not the end of its reply', async () => {
+const latestReplyVisible = () => {
+  const root = document.querySelector('.chat-scroll');
+  const prompt = root?.querySelectorAll('.message.user');
+  const latest = prompt?.item(prompt.length - 1);
+  return !!root && !!latest && latest.getBoundingClientRect().bottom <= root.getBoundingClientRect().top &&
+    root.scrollHeight - root.clientHeight - root.scrollTop < 4;
+};
+
+test('the rail reaches the newest prompt and the down arrow returns to an uncluttered reply', async () => {
   const chat: Prompt[] = Array.from({ length: 4 }, (_, i) => [`t${i}`, `Request ${i}`, `Answer to request ${i}.\n\n` + 'Long answer.\n\n'.repeat(100)]);
   const f = await fixture({ chat, width: 1280, height: 700 });
   try {
@@ -364,7 +372,8 @@ test('clicking the displayed newest prompt or My last message lands on that user
     const shot = async (name: string) => {
       if (process.env.ELPIS_REVIEW_SHOTS) await f.page.screenshot({ path: `${process.env.ELPIS_REVIEW_SHOTS}/${name}.png` });
     };
-    await mine.waitFor({ timeout: 3500 });
+    await f.page.waitForFunction(latestReplyVisible);
+    assert.equal(await mine.count(), 0);
     assert.equal(await down.count(), 0);
     await shot('long-reply');
     await goUp();
@@ -375,19 +384,16 @@ test('clicking the displayed newest prompt or My last message lands on that user
     await f.page.locator('.prompt-preview-title').click();
     await atPrompt();
     await f.page.setViewportSize({ width: 760, height: 700 });
-    await mine.waitFor({ state: 'detached' });
-    await down.click();
-    await mine.click();
-    await atPrompt();
-    await mine.waitFor({ state: 'detached' });
     await shot('visible-prompt');
     await down.click();
-    await mine.waitFor();
+    await f.page.waitForFunction(latestReplyVisible);
+    await down.waitFor({ state: 'detached' });
+    assert.equal(await mine.count(), 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
 
-test('one prompt needs a jump only when its answer pushes it above the viewport', async () => {
+test('shrinking a one-turn chat leaves the lower corner clear', async () => {
   const f = await fixture({ chat: [['t1', 'A single question', 'Answer.\n\n'.repeat(12)]], width: 900, height: 1100, colorScheme: 'dark' });
   try {
     await f.open('chat-a');
@@ -396,17 +402,18 @@ test('one prompt needs a jump only when its answer pushes it above the viewport'
     await f.page.getByText('A single question', { exact: true }).first().waitFor();
     assert.equal(await mine.count(), 0);
     await f.page.setViewportSize({ width: 740, height: 470 });
-    await mine.waitFor();
+    await f.page.waitForFunction(latestReplyVisible);
+    assert.equal(await mine.count(), 0);
     assert.equal(await down.count(), 0);
     if (process.env.ELPIS_REVIEW_SHOTS) await f.page.screenshot({ path: `${process.env.ELPIS_REVIEW_SHOTS}/one-prompt.png` });
     await f.page.setViewportSize({ width: 900, height: 1100 });
-    await mine.waitFor({ state: 'detached' });
+    assert.equal(await mine.count(), 0);
     assert.equal(await down.count(), 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
 
-test('the discreet jump follows the last of several prompts in one active turn', async () => {
+test('follow-ups in a running turn leave the bottom of the chat clear', async () => {
   const thread = { id: 'chat-a', name: 'Fix the parser', cwd: '/tmp/parity-fixture', status: { type: 'active' } };
   const ask = (id: string) => ({ turnId: 't4', item: { type: 'userMessage', id, content: [{ type: 'text', text: id }] } });
   const reply = (id: string) => ({ turnId: 't4', item: { type: 'agentMessage', id, text: 'Reading the project.\n\n'.repeat(38) } });
@@ -417,17 +424,9 @@ test('the discreet jump follows the last of several prompts in one active turn',
     await f.page.locator('.thread-row[data-thread-id="chat-a"] .thread-link').click();
     await f.page.getByText('Newest request', { exact: true }).first().waitFor({ state: 'attached' });
     const mine = f.page.getByRole('button', { name: 'My last message', exact: true });
-    await mine.waitFor();
-    assert.equal((await mine.innerText()).trim(), '');
-    await mine.focus();
-    await mine.press('Enter');
-    await f.page.waitForFunction(() => {
-      const root = document.querySelector('.chat-scroll');
-      if (!root) return false;
-      const top = root.getBoundingClientRect().top;
-      return [...root.querySelectorAll('.message.user')].some(element =>
-        element.textContent?.includes('Newest request') && Math.abs(element.getBoundingClientRect().top - top) < 70);
-    });
+    await f.page.waitForFunction(latestReplyVisible);
+    assert.equal(await mine.count(), 0);
+    assert.equal(await f.page.getByRole('button', { name: 'Scroll to bottom', exact: true }).count(), 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

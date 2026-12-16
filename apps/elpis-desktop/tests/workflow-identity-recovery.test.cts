@@ -50,6 +50,8 @@ for (const stage of ['first', 'next']) test(`saved Board opens the ${stage} agen
     '/api/workflows': () => ({ data: [saved] }),
     '/api/threads': (_body, url) => ({ data: url.searchParams.has('ancestorThreadId') ? children : [root, ...children], nextCursor: null }),
     '/api/threads/chat-a': () => ({ thread: root, data: [], nextCursor: null }),
+    '/api/workflows/shared-run/nodes/writer/output': () => ({}),
+    '/api/workflows/next-run/nodes/writer/output': () => ({ did: 'Reviewed the draft', report: null, outputs: [], check: null }),
     '/api/threads/draft-chat': () => history('draft-chat', 'Original draft report'),
     '/api/threads/revision-chat': () => history('revision-chat', 'Revised draft report'),
     '/api/threads/revision-chat/resume': () => ({ thread: children[1], activeTurnId: null }),
@@ -72,6 +74,8 @@ for (const stage of ['first', 'next']) test(`saved Board opens the ${stage} agen
     const selected = stage === 'first' ? 'Draft' : 'Revision';
     await node(selected).locator('.agent-node-title').click();
     const inspector = page.getByRole('complementary', { name: 'Selected agent', exact: true });
+    const report = stage === 'first' ? 'This agent’s report is unavailable.' : 'Reviewed the draft';
+    await inspector.getByText(report, { exact: true }).waitFor();
     await inspector.getByRole('button', { name: 'Open its chat', exact: true }).click();
     await board.waitFor({ state: 'hidden' });
     await page.getByText(stage === 'first' ? 'Original draft report' : 'Revised draft report', { exact: true }).first().waitFor();

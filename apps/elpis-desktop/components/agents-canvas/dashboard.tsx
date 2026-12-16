@@ -9,21 +9,17 @@ import { folderLabel } from "./folders";
 
 /** Reads a bridge path once, and again every 2 s while the work continues. */
 function usePolled<T>(path: string | null, working: boolean, ready: boolean) {
-  const [value, setValue] = useState<T | null>(null),
-    [error, setError] = useState("");
+  const [result, setResult] = useState<{ path: string; value: T | null; error: string }>();
   useEffect(() => {
     if (!ready || !path) return;
     let live = true;
     const read = () =>
       api<T>(path)
-        .then(result => {
-          if (live) {
-            setValue(result);
-            setError("");
-          }
+        .then(value => {
+          if (live) setResult({ path, value, error: "" });
         })
         .catch(cause => {
-          if (live) setError(errorText(cause));
+          if (live) setResult({ path, value: null, error: errorText(cause) });
         });
     void read();
     const timer = working ? setInterval(() => void read(), 2000) : undefined;
@@ -32,7 +28,7 @@ function usePolled<T>(path: string | null, working: boolean, ready: boolean) {
       if (timer) clearInterval(timer);
     };
   }, [path, working, ready]);
-  return { value, error };
+  return result && result.path === path ? result : { value: null, error: "" };
 }
 
 /** One agent's info panel (Enter or double-click): what it is, what it waits for and feeds, and, once it runs, what it
@@ -108,6 +104,9 @@ export function AgentRunOutput({
     working,
     ready,
   );
+  if (output && (!Array.isArray(output.outputs) || (output.check && !Array.isArray(output.check.verdicts)))) {
+    return <p role="alert">This agent’s report is unavailable.</p>;
+  }
   return (
     <div className="agent-run-output" aria-label="Agent output">
       <section>

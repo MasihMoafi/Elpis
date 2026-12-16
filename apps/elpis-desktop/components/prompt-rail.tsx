@@ -3,7 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { MarkdownText } from "@/components/markdown-text";
-import { ArrowDown, ArrowUp, Bookmark } from "lucide-react";
+import { ArrowDown, Bookmark } from "lucide-react";
 import { api, type Entry } from "@/lib/api";
 import { appStorage } from "@/lib/projects";
 import { messageDomId } from "@/lib/message-reply";
@@ -63,7 +63,6 @@ export function PromptRail({
   const elements = useRef(new Map<string, HTMLElement>());
   const loadedOrder = useRef<string[]>([]);
   const loadingEarlier = useRef(false);
-  const latestJump = useRef<string | null>(null);
   const frame = useRef(0);
   const previewTimer = useRef<number | undefined>(undefined);
   const cancelPreview = () => {
@@ -87,19 +86,13 @@ export function PromptRail({
     setCurrent(target.turnId);
     return true;
   };
-  const lastUser = entries.findLast(entry => entry.item.type === "userMessage");
-  const latestId = lastUser && messageDomId(entryKey(lastUser));
-  const [jump, setJump] = useState<"bottom" | "prompt" | null>(null);
+  const [showBottom, setShowBottom] = useState(false);
   const place = () => {
     const root = scroller.current,
       list = loadedOrder.current;
     if (!root) return;
     const gap = root.scrollHeight - root.scrollTop - root.clientHeight;
-    const message = latestId && document.getElementById(latestId);
-    const top = root.getBoundingClientRect().top;
-    if (gap > root.clientHeight / 3) setJump("bottom");
-    else if (message && root.contains(message) && message.getBoundingClientRect().bottom <= top) setJump("prompt");
-    else setJump(null);
+    setShowBottom(gap > root.clientHeight / 3);
     if (!list.length) return;
     if (gap < 4) {
       setCurrent(list.at(-1) ?? null);
@@ -108,7 +101,7 @@ export function PromptRail({
     // Positions are ordered; avoid measuring every offscreen turn on each scroll.
     let low = 0,
       high = list.length - 1;
-    const boundary = top + root.clientHeight / 3;
+    const boundary = root.getBoundingClientRect().top + root.clientHeight / 3;
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
       const id = list[middle],
@@ -176,8 +169,7 @@ export function PromptRail({
     }, 150);
   };
 
-  // The index has one mark per turn. Follow-ups still move "My last message"
-  // through latestId, but neither a draft nor its echo needs a history scan.
+  // The rail has one mark per turn. Pending drafts need no history scan.
   const indexedTurn = entries.findLast(entry => !entry.clientPending)?.turnId;
   useEffect(() => {
     elements.current.clear();
@@ -219,11 +211,6 @@ export function PromptRail({
   useEffect(read, [threadId, entries]);
   useEffect(() => {
     if (!target || target.threadId !== threadId) return;
-    if (latestJump.current && latestId && latestJump.current !== latestId && lastUser) {
-      latestJump.current = latestId;
-      setTarget({ threadId, turnId: lastUser.turnId, itemId: lastUser.item.id });
-      return;
-    }
     const element = elementOf(target);
     if (element && scroller.current?.contains(element)) {
       for (let parent = element.parentElement; parent && parent !== scroller.current; parent = parent.parentElement) {
@@ -312,7 +299,7 @@ export function PromptRail({
       root.removeEventListener("scroll", onScroll);
       cancelAnimationFrame(frame.current);
     };
-  }, [scroller, threadId, latestId]);
+  }, [scroller, threadId]);
   useEffect(() => {
     marks.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
   }, [current, indexed]);
@@ -384,26 +371,15 @@ export function PromptRail({
   const activeIndex = hovered ? prompts.findIndex(prompt => prompt.turnId === hovered.turnId) : -1;
   // As in the ChatGPT app, the rail appears from four prompts (specs/chatgpt-chat-style.md; Masih, 29 Oct: "When there is
   // only one message we don't want this bar.").
-  const latestButton = !onBottom ? null : jump === "bottom" ? (
+  const bottomButton = onBottom && showBottom ? (
     <Button variant="outline" size="icon-lg" className="scroll-to-bottom"
       aria-label="Scroll to bottom" title="Scroll to bottom" onClick={onBottom}>
       <ArrowDown size={16} />
     </Button>
-  ) : jump === "prompt" && lastUser && threadId ? (
-    <Button type="button" variant="ghost" size="icon-sm" className="jump-to-my-message"
-      aria-label="My last message" title="My last message"
-      onClick={() => {
-        latestJump.current = latestId || null;
-        onNavigate();
-        setTarget({ threadId, turnId: lastUser.turnId, itemId: lastUser.item.id });
-      }}>
-      <ArrowUp size={16} aria-hidden />
-    </Button>
   ) : null;
-  if (prompts.length < 4) return latestButton;
+  if (prompts.length < 4) return bottomButton;
 
   const select = ({ turnId, itemId }: Prompt) => {
-    latestJump.current = null;
     if (threadId) setTarget({ threadId, turnId, ...(itemId === undefined ? {} : { itemId }) });
   };
   const toggleBookmark = (turnId: string) => {
@@ -420,7 +396,7 @@ export function PromptRail({
   };
   return (
     <>
-    {latestButton}
+    {bottomButton}
     <nav
       ref={rail}
       className="prompt-rail"
