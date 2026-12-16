@@ -614,7 +614,9 @@ test('pinned chat holds its size while typing, remembers resizing and fits a sma
 
 test('Matilda fits short replies, wraps long messages and leaves an empty draft one line tall', async (t: import('node:test').TestContext) => {
   const long = 'Review the overnight checks and keep an eye on internet use. '.repeat(3);
-  const f = await fixture({ width: 1200, height: 900, routes: {
+  const f = await fixture({ width: 1200, height: 900, storage: {
+    'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif', chatFont: 'serif', interfaceSize: 'l', transcriptSize: 'l' }),
+  }, routes: {
     '/api/love-spot/companion': legacyPin,
     '/api/love-spot/talk': () => ({ busy: false, entries: [
       { turnId: 'one', item: { id: 'q', type: 'userMessage', content: [{ type: 'text', text: long }] } },
@@ -643,7 +645,8 @@ test('Matilda fits short replies, wraps long messages and leaves an empty draft 
   assert.deepEqual([outgoing.size, reply.size, outgoing.overflow, reply.overflow], [size, size, 0, 0]);
   const grip = panel.getByRole('button', { name: 'Resize chat' });
   for (let i = 0; i < 6; i++) await grip.press('ArrowLeft');
-  await page.addStyleTag({ content: ':root { --chat-font:"DejaVu Serif",serif!important; --transcript-size:16px!important; }' });
+  await page.evaluate(async () => { await document.fonts.ready; });
+  assert.ok(await field.evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'no horizontal scrollbar for the empty hint');
   const height = () => field.evaluate(e => e.clientHeight);
   const empty = await height();
   await field.fill('Hi');

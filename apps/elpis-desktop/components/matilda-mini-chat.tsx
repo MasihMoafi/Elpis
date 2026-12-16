@@ -609,7 +609,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           ref={field}
           aria-label={`Message ${name}`}
           dir="auto"
-          placeholder={`Message ${name}…`}
+          placeholder="Message…"
           rows={1}
           autoFocus
           value={chat.draft}
