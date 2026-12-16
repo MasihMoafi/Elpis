@@ -97,13 +97,15 @@ export function WorkspaceTitleBar({
     <>
       {desktop && (
         <div className="title-bar">
-          <NavButtons
-            preferences={preferences}
-            canBack={navHistory.canBack}
-            canForward={navHistory.canForward}
-            onBack={() => goHistory(-1)}
-            onForward={() => goHistory(1)}
-          />
+          <div className="title-bar-history">
+            <NavButtons
+              preferences={preferences}
+              canBack={navHistory.canBack}
+              canForward={navHistory.canForward}
+              onBack={() => goHistory(-1)}
+              onForward={() => goHistory(1)}
+            />
+          </div>
           {!chatExpanded && (sidebarCollapsed || !sidebar) && (
             <Button
               className={sidebarCollapsed || (panelShown && panelDrawer) ? undefined : "sidebar-open-narrow"}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Menubar } from "@base-ui/react/menubar";
 import { APP_MENUS } from "@/lib/app-menu-commands.cts";
 import { shortcutHint } from "@/lib/shortcuts";
@@ -10,7 +10,9 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -34,6 +36,20 @@ export type AppMenusProps = {
 
 /** Base UI owns roving focus, typeahead, pointer switching and Escape. */
 export function AppMenus(props: AppMenusProps) {
+  const strip = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => {
+    const host = strip.current;
+    if (!host) return;
+    const bar = host.querySelector(".app-menubar");
+    if (!bar) return;
+    const measure = () => setCompact(bar.getBoundingClientRect().width > host.getBoundingClientRect().width + 0.5);
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    observer.observe(bar);
+    measure();
+    return () => observer.disconnect();
+  }, []);
   const callbacks = useRef(props);
   callbacks.current = props;
   const [native, setNative] = useState(false);
@@ -74,7 +90,7 @@ export function AppMenus(props: AppMenusProps) {
   }, []); // callbacks.current keeps native-menu actions on the current page state.
   const remember = () => {
     const target = document.activeElement;
-    if (!(target instanceof HTMLElement) || target.closest('[role="menubar"], [role="menu"]')) return;
+    if (!(target instanceof HTMLElement) || target.closest('.app-menus, [role="menu"]')) return;
     restore.current = rememberMenuTarget(target);
   };
   const finish = (open: boolean) => {
@@ -84,63 +100,74 @@ export function AppMenus(props: AppMenusProps) {
     trigger.current?.focus({ preventScroll: true });
     run(command);
   };
+  const entries = (group: (typeof APP_MENUS)[number]) =>
+    group.items.map((item, index) =>
+      "separator" in item ? (
+        <DropdownMenuSeparator key={index} />
+      ) : (
+        <DropdownMenuItem
+          key={item.id}
+          disabled={
+            (item.target === "native" && !native) ||
+            (item.id === "back" && !props.canGoBack) ||
+            (item.id === "forward" && !props.canGoForward)
+          }
+          onClick={() => {
+            chosen.current = true;
+            pending.current = item.id;
+          }}
+        >
+          <span>{item.label}</span>
+          <span className="kbd-hint" aria-hidden="true">
+            {"shortcut" in item
+              ? shortcutHint(item.shortcut, props.preferences)
+              : "hint" in item
+                ? item.hint
+                : "accelerator" in item
+                  ? item.accelerator.replace("CommandOrControl", "Ctrl")
+                  : undefined}
+          </span>
+        </DropdownMenuItem>
+      ),
+    );
+  const popup = (label: string, rows: ReactNode) => (
+    <DropdownMenu
+      key={label + String(compact)}
+      onOpenChangeComplete={finish}
+      onOpenChange={open => {
+        if (open) chosen.current = false;
+      }}
+    >
+      <DropdownMenuTrigger
+        onFocus={event => {
+          trigger.current = event.currentTarget;
+        }}
+        render={<Button variant="ghost" size="sm" className="app-menu-trigger" />}
+      >
+        {label}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="app-menu-content" finalFocus={() => !chosen.current}>
+        {rows}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
   return (
-    <div className="app-menus" onPointerDownCapture={remember} onKeyDownCapture={remember}>
-      <Menubar className="app-menubar" aria-label="Application">
-        {APP_MENUS.map(group => (
-          <DropdownMenu
-            key={group.label}
-            onOpenChangeComplete={finish}
-            onOpenChange={open => {
-              if (open) chosen.current = false;
-            }}
-          >
-            <DropdownMenuTrigger
-              onFocus={event => {
-                trigger.current = event.currentTarget;
-              }}
-              render={<Button variant="ghost" size="sm" className="app-menu-trigger" />}
-            >
-              {group.label}
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="start"
-              className="app-menu-content"
-              finalFocus={() => (chosen.current ? false : true)}
-            >
-              {group.items.map((item, index) =>
-                "separator" in item ? (
-                  <DropdownMenuSeparator key={index} />
-                ) : (
-                  <DropdownMenuItem
-                    key={item.id}
-                    disabled={
-                      (item.target === "native" && !native) ||
-                      (item.id === "back" && !props.canGoBack) ||
-                      (item.id === "forward" && !props.canGoForward)
-                    }
-                    onClick={() => {
-                      chosen.current = true;
-                      pending.current = item.id;
-                    }}
-                  >
-                    <span>{item.label}</span>
-                    <span className="kbd-hint" aria-hidden="true">
-                      {"shortcut" in item
-                        ? shortcutHint(item.shortcut, props.preferences)
-                        : "hint" in item
-                          ? item.hint
-                          : "accelerator" in item
-                            ? item.accelerator.replace("CommandOrControl", "Ctrl")
-                            : undefined}
-                    </span>
-                  </DropdownMenuItem>
-                ),
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ))}
+    <div
+      ref={strip}
+      className="app-menus"
+      data-compact={compact || undefined}
+      onPointerDownCapture={remember}
+      onKeyDownCapture={remember}
+    >
+      <Menubar className="app-menubar" aria-label="Application" inert={compact}>
+        {APP_MENUS.map(group => popup(group.label, entries(group)))}
       </Menubar>
+      {compact && popup("Menu", APP_MENUS.map(group => (
+        <DropdownMenuGroup key={group.label}>
+          <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
+          {entries(group)}
+        </DropdownMenuGroup>
+      )))}
     </div>
   );
 }

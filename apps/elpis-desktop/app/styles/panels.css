@@ -82,14 +82,26 @@
 .title-bar { --title-bar-native-controls-inset:calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)); grid-column:1 / -1; display:flex; align-items:center; gap:4px; height:36px; margin-inline:calc(-1 * var(--shell-inset)); padding:0 clamp(0px, var(--title-bar-native-controls-inset), 160px) 0 6px; background:var(--shell-ground); app-region:drag; -webkit-app-region:drag; }
 .title-bar-actions { display:flex; align-items:center; gap:4px; margin-inline-start:auto; min-width:0; flex-shrink:0; }
 .title-bar button { color:var(--muted-foreground); app-region:no-drag; -webkit-app-region:no-drag; }
-.app-menus, .app-menubar { display:flex; align-items:center; min-width:0; gap:2px; app-region:no-drag; -webkit-app-region:no-drag; }
+.title-bar-history { display:contents; }
+.app-menus { display:grid; grid-template-columns:minmax(0,1fr); align-items:center; min-width:0; }
+.app-menus > * { grid-area:1 / 1; justify-self:start; }
+.app-menubar {
+  display:flex; align-items:center; width:max-content; gap:2px;
+  app-region:no-drag; -webkit-app-region:no-drag;
+}
+/* Keep the natural width available to ResizeObserver when four labels no longer fit. */
+.app-menus[data-compact] { overflow:clip; overflow-clip-margin:4px; }
+.app-menus[data-compact] .app-menubar { visibility:hidden; }
 .title-bar .app-menu-trigger { height:var(--control-h); padding-inline:10px; color:var(--foreground); }
-.app-menu-content { min-width:220px; }
+.app-menu-content { min-width:min(220px,var(--available-width)); }
 @media(max-width:520px) {
   .title-bar .app-menu-trigger { padding-inline:6px; }
-  /* A zoomed window may have less room than the menu strip. Focus scrolls its commands into view. */
-  .title-bar .app-menus { overflow-x:auto; scrollbar-width:none; height:100%; }
-  .title-bar .app-menubar { flex:none; }
+}
+@media(max-width:440px) {
+  /* Back and Forward remain in the View group. */
+  .title-bar-history { display:none; }
+  .title-bar, .title-bar-actions, .title-bar .window-controls { gap:2px; }
+  .title-bar .app-menu-trigger { padding-inline:4px; }
 }
 
 .has-title-bar[data-desktop] .workspace-header > .sidebar-open { display:none !important; }

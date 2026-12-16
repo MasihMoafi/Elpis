@@ -161,9 +161,27 @@ test('the narrow title bar keeps the whole wordmark, chat and application menus 
       const rect = await page.locator(selector).first().boundingBox();
       assert.ok(rect && rect.x >= -0.5 && rect.x + rect.width <= width + 0.5, `${selector} at ${width}px: ${JSON.stringify(rect)}`);
     }
-    await help.focus();
+    const compact = page.getByRole('button', { name: 'Menu', exact: true });
+    const target = width === 327 ? compact : help;
+    await target.waitFor();
+    await target.focus();
+    const available = await target.evaluate(element => {
+      const area = element.closest('.app-menus')!.getBoundingClientRect();
+      const bounds = element.getBoundingClientRect();
+      return bounds.left >= area.left - 1 && bounds.right <= area.right + 1 && bounds.width > 0;
+    });
+    assert.ok(available, `the whole menu trigger fits at ${width}px`);
     await page.keyboard.press('Enter');
-    await page.locator('.app-menu-content').waitFor();
+    const popup = page.locator('.app-menu-content');
+    await popup.waitFor();
+    await popup.getByRole('menuitem', { name: 'Keyboard shortcuts', exact: true }).waitFor();
+    if (width === 327) {
+      for (const name of ['New chat', 'Paste', 'Toggle sidebar', 'Back', 'Forward']) {
+        await popup.getByRole('menuitem', { name, exact: true }).waitFor();
+      }
+      await page.keyboard.press('End');
+      await popup.getByRole('menuitem', { name: 'Keyboard shortcuts' }).and(page.locator(':focus')).waitFor();
+    }
     await page.keyboard.press('Escape');
     await page.locator('.app-menu-content').waitFor({ state: 'hidden' });
   }
