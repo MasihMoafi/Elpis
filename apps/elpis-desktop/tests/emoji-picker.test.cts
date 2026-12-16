@@ -102,3 +102,46 @@ test('a long personal emoji list scrolls to the keyboard choice without moving t
   assert.ok(!f.posts.some(post => post.path.endsWith('/turns')));
   assert.deepEqual(f.errors, []);
 });
+
+test('assistant replies show personal emoji in prose and standalone code spans while preserving examples', async t => {
+  const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
+  const reply = [
+    'Hello `:sun_rise:` and :sun_rise:!',
+    '- **:sun_rise:** and `:sun_rise:`',
+    'Keep `:unknown:` and `print(":sun_rise:")`.',
+    '```\n:sun_rise:\n```',
+  ].join('\n\n');
+  const f = await fixture({
+    chat: [['t1', 'Keep `:sun_rise:`', reply], ['t2', 'Next', 'Ready.']],
+    nativeClipboard: true,
+    routes: {
+      '/api/health': () => ({ connected: true, emoji: ['sun_rise'] }),
+      '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', favorite: null, music: null, reason: '' }),
+      '/api/love-spot/talk': () => ({ busy: false, entries: [
+        { turnId: 'mini', item: { id: 'm1', type: 'userMessage', content: [{ type: 'text', text: 'Keep `:sun_rise:`' }] } },
+        { turnId: 'mini', item: { id: 'm2', type: 'agentMessage', text: 'Here `:sun_rise:`' } },
+      ] }),
+      '/api/emoji/sun_rise': () => ({ __asset: {
+        mimeType: 'image/svg+xml', bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"/>'),
+      } }),
+    },
+  });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const page = f.page as unknown as Page;
+  const message = page.locator('.message.agent .markdown').filter({ hasText: 'Hello' });
+  const icons = message.getByRole('img', { name: 'sun rise' });
+  await icons.nth(3).waitFor();
+  assert.equal(await icons.count(), 4);
+  await icons.evaluateAll(images => Promise.all(images.map(image => (image as HTMLImageElement).decode())));
+  assert.equal(await page.locator('.message.user img.inline-emoji').count(), 0);
+  assert.deepEqual(await message.locator('code').allTextContents(), [':unknown:', 'print(":sun_rise:")', ':sun_rise:\n']);
+  await message.locator('p').first().evaluate(element => window.getSelection()!.selectAllChildren(element));
+  await page.keyboard.press('Control+c');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Hello :sun_rise: and :sun_rise:!');
+  await page.getByRole('region', { name: 'Pinned Matilda' }).getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+  await mini.locator('.message.agent').getByRole('img', { name: 'sun rise' }).waitFor();
+  assert.equal(await mini.locator('.message.user code').textContent(), ':sun_rise:');
+  assert.deepEqual(f.errors, []);
+});

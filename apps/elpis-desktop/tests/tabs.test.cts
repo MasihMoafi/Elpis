@@ -37,8 +37,8 @@ async function fixture(run: (args: FixtureArgs) => Promise<void>, { width = 1320
   ];
   if (duplicateTitles) {
     Object.assign(threads[0]!, { name: 'Elpis', preview: 'Please fix the Elpis sidebar scrolling' });
-    Object.assign(threads[1]!, { name: 'elpis', preview: '## Open tabs: file.ts\n## My request for Codex:\nPlease fix the Elpis صفحه‌کلید فارسی' });
-    Object.assign(threads[2]!, { name: 'Release notes', preview: 'Different text' });
+    Object.assign(threads[1]!, { name: 'Elpis', preview: '## Open tabs: file.ts\n## My request for Codex:\nPlease fix the Elpis صفحه‌کلید فارسی' });
+    Object.assign(threads[2]!, { name: 'elpis', preview: 'Hey, can you organize these notes?' });
   }
   const posts: string[] = [], reads: string[] = [];
   const server = http.createServer((req, res) => { void (async () => {
@@ -80,8 +80,8 @@ async function fixture(run: (args: FixtureArgs) => Promise<void>, { width = 1320
   } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
 }
 
-test('matching chat names show the topic in both places while rename edits only the saved name', () => fixture(async ({ page, link, names, shoot }) => {
-  const labels = ['Elpis · sidebar scrolling', 'elpis · صفحه‌کلید فارسی', 'Release notes'];
+test('only exact duplicate names get topic hints and rename edits just the saved name', () => fixture(async ({ page, link, names, shoot }) => {
+  const labels = ['Elpis · sidebar scrolling', 'Elpis · صفحه‌کلید فارسی', 'elpis'];
   for (const [index, id] of ['chat-one', 'chat-two', 'chat-three'].entries()) {
     const row = link(id);
     assert.deepEqual(await row.evaluateAll(links => links.map(item => item.querySelector('.thread-title')?.textContent)), [labels[index]]);

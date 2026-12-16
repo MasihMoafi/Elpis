@@ -1,6 +1,8 @@
 "use client";
 
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { AttachmentChips } from "@/components/attachment-chips";
+import { transferFiles, type Attachment } from "@/lib/attachments";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FilePathText } from "@/components/file-ref";
@@ -362,6 +364,7 @@ export function QuestionCard({
   onChange,
   onSubmit,
   onCollapse,
+  images,
   ...card
 }: {
   questions: Question[];
@@ -369,12 +372,21 @@ export function QuestionCard({
   onChange: (id: string, value: string[]) => void;
   onSubmit: () => void;
   onCollapse?: () => void;
+  images?: {
+    files: Record<string, Attachment[]>;
+    reading: boolean;
+    add: (id: string, files: File[]) => void;
+    remove: (id: string, fileId: string) => void;
+  };
   busy: boolean;
   error: string;
   globalKeys?: boolean;
   className: string;
 }) {
-  const states = questions.map(question => questionState(question, answers[question.id]));
+  const states = questions.map(question => {
+    const state = questionState(question, answers[question.id]);
+    return images?.files[question.id]?.length ? { ...state, answered: true } : state;
+  });
   const firstOpen = (from: number) => {
     for (let step = 1; step <= questions.length; step++) {
       const at = (from + step) % questions.length,
@@ -389,9 +401,13 @@ export function QuestionCard({
       states.findIndex(state => !state.answered),
     ),
   );
-  const complete = states.every(state => state.answered);
+  const complete = !images?.reading && states.every(state => state.answered);
   const groups = useRef<(HTMLDivElement | null)[]>([]);
   const submit = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!images || !card.error || card.busy || document.activeElement !== document.body) return;
+    focusAnswer(groups.current[active]?.querySelector("input") ?? submit.current);
+  }, [active, card.busy, card.error, images]);
   function advance(at: number, keyboard: boolean) {
     const next = firstOpen(at);
     setActive(next < 0 ? at : next);
@@ -444,6 +460,7 @@ export function QuestionCard({
       }}
       actions={
         <>
+          {images?.reading && <span className="decision-note" role="status">Preparing image…</span>}
           {onCollapse && <Button variant="ghost" size="sm" onClick={onCollapse}>Later</Button>}
           <Button ref={submit} size="sm" disabled={card.busy || !complete} onClick={onSubmit}>
             Submit
@@ -458,6 +475,20 @@ export function QuestionCard({
         const groupRef = (element: HTMLDivElement | null) => {
           groups.current[at] = element;
         };
+        const paste = (event: React.ClipboardEvent<HTMLInputElement>) => {
+          if (!images || card.busy) return;
+          const files = transferFiles(event.clipboardData).filter(file => file.type.startsWith("image/"));
+          if (!files.length) return;
+          if (!event.clipboardData.getData("text/plain")) event.preventDefault();
+          images.add(question.id, files);
+        };
+        const previews = images && (
+          <AttachmentChips
+            attachments={images.files[question.id] ?? []}
+            disabled={card.busy}
+            onRemove={fileId => images.remove(question.id, fileId)}
+          />
+        );
         if (!question.options?.length)
           return (
             <div key={question.id} ref={groupRef} className="decision-question">
@@ -470,9 +501,11 @@ export function QuestionCard({
                   disabled={card.busy}
                   value={answers[question.id]?.[0] || ""}
                   onChange={event => onChange(question.id, [event.target.value])}
+                  onPaste={paste}
                   onKeyDown={event => answerKey(event, at)}
                 />
               </label>
+              {previews}
             </div>
           );
         return (
@@ -511,10 +544,12 @@ export function QuestionCard({
                   disabled={card.busy}
                   value={state.other}
                   onChange={event => onChange(question.id, [OTHER_ANSWER, `user_note: ${event.target.value}`])}
+                  onPaste={paste}
                   onKeyDown={event => answerKey(event, at)}
                 />
               </div>
             )}
+            {previews}
           </div>
         );
       })}

@@ -39,6 +39,9 @@
 .decision-ask .decision-actions { padding:0 0 12px; }
 .decision-error { padding:4px 14px 8px; font-size:var(--text-sm); color:var(--destructive); overflow-wrap:anywhere; }
 
+/* Later replaces the card with a button, revealing the original question in this chat again. */
+.chat-view:has(.async-questions .decision-card) .pending-question-message { display:none; }
+
 /* Short questions fit above the draft. Only an oversized body can scroll, leaving both actions in view. */
 .async-questions .decision-card { display:flex; flex-direction:column; max-height:35vh; margin:0; }
 .async-questions .decision-title { padding:8px 12px 0; }
@@ -46,6 +49,8 @@
 .async-questions .decision-question-text { padding:0; }
 .async-questions .decision-choices { grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr)); padding:4px 0 0; }
 .async-questions .choice { grid-template-columns:20px minmax(0,1fr) var(--icon-size); }
-.async-questions .decision-free { margin:0; padding:0; }
-.async-questions .decision-other { padding:4px 0 0; }
+.async-questions .decision-free { grid-template-columns:minmax(0,1fr); gap:8px; margin:0; padding:0 0 4px; }
+.async-questions .decision-other { padding:6px 0 4px; }
+/* Keyboard navigation can place the answer flush against the scrolling edge. */
+.async-questions .decision-body input:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; box-shadow:none; }
 .async-questions .decision-actions { padding:6px 12px 8px; }

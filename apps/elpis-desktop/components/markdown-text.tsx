@@ -1,6 +1,6 @@
 "use client";
 
-import { displayCustomEmoji } from "@/components/custom-emoji";
+import { displayCustomEmoji, displayReplyEmoji } from "@/components/custom-emoji";
 import { Children, createElement, memo, useMemo, useRef, useState, type HTMLAttributes } from "react";
 import { Check, Copy } from "lucide-react";
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
@@ -131,23 +131,24 @@ function ChatImage({ src, alt }: { src?: string | undefined; alt?: string | unde
   );
 }
 
-const directional =
-  (tag: "p" | "ul" | "ol" | "blockquote" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "th" | "td") =>
-  ({ node: _node, ...props }: HTMLAttributes<HTMLElement> & { node?: unknown }) =>
-    createElement(tag, { ...props, dir: "auto" }, Children.map(props.children, child =>
-      typeof child === "string" ? displayCustomEmoji(child) : child));
+const directional = new Set(["p", "ul", "ol", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "th", "td"]);
+function proseComponents(reply: boolean) {
+  const tags = reply ? [...directional, "li", "strong", "em", "del"] : [...directional];
+  return Object.fromEntries(tags.map(tag => [
+    tag,
+    ({ node: _node, ...props }: HTMLAttributes<HTMLElement> & { node?: unknown }) =>
+      createElement(tag, { ...props, dir: directional.has(tag) ? "auto" : props.dir },
+        Children.map(props.children, child => reply ? displayReplyEmoji(child)
+          : typeof child === "string" ? displayCustomEmoji(child) : child)),
+  ]));
+}
 function codeText(node: unknown): string {
   if (!node || typeof node !== "object") return "";
   if ("value" in node && typeof node.value === "string") return node.value;
   return "children" in node && Array.isArray(node.children) ? node.children.map(codeText).join("") : "";
 }
 const components: Components = {
-  ...Object.fromEntries(
-    (["p", "ul", "ol", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "th", "td"] as const).map(tag => [
-      tag,
-      directional(tag),
-    ]),
-  ),
+  ...proseComponents(false),
   input: ({ type, checked, defaultChecked }) =>
     type === "checkbox" ? (
       <Checkbox
@@ -174,6 +175,8 @@ const components: Components = {
   img: ({ src, alt }) => <ChatImage src={typeof src === "string" ? src : undefined} alt={alt} />,
 };
 
+const replyComponents: Components = { ...components, ...proseComponents(true) };
+
 /** Only blocks that name their language are coloured: guessing one paints plain text and logs in wrong colours. */
 /** Math renders with KaTeX, as in the ChatGPT app; a formula still being typed shows its source instead of failing. */
 const HIGHLIGHT: NonNullable<React.ComponentProps<typeof Markdown>["rehypePlugins"]> = [
@@ -186,16 +189,18 @@ const urlTransform = (url: string) => (url.startsWith("file:///") ? url : defaul
 const PLUGINS = [remarkGfm, remarkMath, linkFilePaths];
 const noImage = ({ alt }: React.ComponentProps<"img">) => (alt ? <span>{alt}</span> : null);
 
-type MarkdownProps = { text: string; file?: { cwd: string; path: string }; allowImages?: boolean };
+type MarkdownProps = { text: string; reply?: boolean; file?: { cwd: string; path: string }; allowImages?: boolean };
 function MarkdownBody({
   text,
   file,
   allowImages = true,
+  reply = false,
   copyCode,
 }: MarkdownProps & { copyCode?: ((rendered: string, offset: number) => string | undefined) | undefined }) {
   const source = useMemo(() => dollarMath(text), [text]);
   const rendered = useMemo<Components>(() => {
-    let base: Components = allowImages ? components : { ...components, img: noImage };
+    let base = reply ? replyComponents : components;
+    if (!allowImages) base = { ...base, img: noImage };
     if (copyCode)
       base = {
         ...base,
@@ -236,7 +241,7 @@ function MarkdownBody({
             );
           },
     };
-  }, [file?.cwd, file?.path, allowImages, copyCode, source]);
+  }, [file?.cwd, file?.path, allowImages, reply, copyCode, source]);
   return (
     <div className="markdown" onCopy={copyMath}>
       <Markdown remarkPlugins={PLUGINS} rehypePlugins={HIGHLIGHT} components={rendered} urlTransform={urlTransform}>

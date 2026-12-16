@@ -119,6 +119,34 @@ for (const colorScheme of ['light', 'dark']) {
   }, { prompt, colorScheme, nativeClipboard: true }));
 }
 
+test('dragging sent text keeps the selection available for quoting instead of opening Edit', t => using(t, {}, async ({ page }) => {
+  const { dragMessageText } = require('./message-copy.cts');
+  const body = page.locator('.user-turn').filter({ hasText: PROMPT }).locator('.message-body');
+  await dragMessageText(page, body, 'pencil verdict');
+  await page.getByRole('button', { name: 'Quote selection', exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'Edited message', exact: true }).count(), 0);
+}));
+
+test('one click edits the active prompt without stopping the reply or sending a draft', t => using(t, {}, async f => {
+  const { page, composer } = f;
+  f.emit('message', { method: 'turn/started', params: { threadId: 'chat-a', turn: { id: 'working' } } });
+  f.emit('message', { method: 'item/started', params: { threadId: 'chat-a', ...user('working', 'working-user', 'Explain m**2') } });
+  const body = page.locator('.user-turn').filter({ hasText: 'Explain' }).locator('.message-body');
+  const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+  const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+  await stop.waitFor();
+  await composer.fill('Separate composer draft');
+  await body.click();
+  assert.equal(await edit.inputValue(), 'Explain m**2');
+  assert.equal(await edit.evaluate(element => element === document.activeElement), true);
+  await edit.fill('Unsent revision');
+  await edit.press('Escape');
+  await body.waitFor();
+  assert.equal(await stop.count(), 1);
+  assert.equal(await composer.inputValue(), 'Separate composer draft');
+  assert.deepEqual(f.posts.filter(post => /\/(turns|interrupt|revert)$/.test(post.path)), []);
+}));
+
 test('draft, sent message and inline edit keep the same text insets', t => using(t, {}, async ({ page, composer }) => {
   const geometry = (field: Locator) => field.evaluate(element => {
     const frame = element.closest('.composer, .message.user')!.getBoundingClientRect();
@@ -196,6 +224,8 @@ test('a complete recent Claude turn edits with an older cursor; Cancel/Escape an
 test('the potentially incomplete first turn and a complete turn with delivered follow-ups stay blocked', t => using(t, {}, async (f, { history }) => {
   const { page } = f;
   const first = page.locator('.user-turn').filter({ hasText: 'Earlier input' });
+  await first.locator('.message-body').click();
+  assert.equal(await page.getByRole('textbox', { name: 'Edited message', exact: true }).count(), 0);
   await first.locator('.message-body').dblclick();
   assert.equal(await page.getByRole('textbox', { name: 'Edited message', exact: true }).count(), 0);
   assert.equal(await first.getByRole('button', { name: 'Edit message', exact: true }).count(), 0);
@@ -283,6 +313,8 @@ test('editing an earlier version while working hides the old branch immediately 
     await turn('Later request').waitFor();
     await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
     await composer.fill('Separate composer draft');
+    await turn(PROMPT).locator('summary').filter({ hasText: 'notes.txt' }).click();
+    assert.equal(await edit.count(), 0);
     await turn(PROMPT).locator('.message-body').dblclick();
     assert.equal(await edit.inputValue(), PROMPT);
     await edit.fill(revised);

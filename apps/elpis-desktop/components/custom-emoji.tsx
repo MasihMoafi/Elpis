@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, isValidElement, useContext, useEffect, useState, type ReactNode } from "react";
 import { emojiSymbol, emojiToken } from "@/lib/chat-emoji";
 
 function emoji(key: string, description: string, src: string, variant = false) {
@@ -35,16 +35,26 @@ export function EmojiProvider({ children }: { children: ReactNode }) {
   return <EmojiContext.Provider value={items}>{children}</EmojiContext.Provider>;
 }
 
-function InlineEmoji({ name, symbol }: { name: string; symbol?: string | undefined }) {
+function InlineEmoji({ name, symbol, fallback }: { name: string; symbol?: string | undefined; fallback?: ReactNode }) {
   const item = useContext(EmojiContext).get(name);
   if (item) return <img className="inline-emoji" src={item.src} alt={item.description} data-sent-source={name} title={name} draggable={false} />;
-  return symbol ? <span data-sent-source={name}>{symbol}</span> : name;
+  return symbol ? <span data-sent-source={name}>{symbol}</span> : fallback ?? name;
 }
 
 export function displayCustomEmoji(text: string) {
   if (!text.includes(":")) return text;
   return text.split(/(:[a-z_]{1,24}:)/gu).map((part, index) =>
     index % 2 ? <InlineEmoji key={index} name={part} /> : part);
+}
+
+/** Some replies quote one personal emoji as inline code. Only inspect prose children, never a pre block. */
+export function displayReplyEmoji(child: ReactNode) {
+  if (typeof child === "string") return displayCustomEmoji(child);
+  if (!isValidElement<{ children?: ReactNode }>(child) || child.type !== "code") return child;
+  const name = child.props.children;
+  return typeof name === "string" && /^:[a-z_]{1,24}:$/u.test(name) && !builtIn.has(name)
+    ? <InlineEmoji name={name} fallback={child} />
+    : child;
 }
 
 /** Only sent prose expands shortcuts. An existing personal :name: always wins. */

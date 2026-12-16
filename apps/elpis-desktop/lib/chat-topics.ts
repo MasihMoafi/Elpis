@@ -5,6 +5,7 @@ const filler = /^(?:a|an|the|and|or|in|on|of|to|for|with|this|that|my|i|me|can|y
 
 function topicWords(preview: string, name: string) {
   const request = preview.split("## My request for Codex:").at(-1)?.trim() ?? "";
+  if (/^(?:hey|hello|hi|سلام)(?:[\s,،!.]|$)/iu.test(request)) return [];
   if (/^(?:# AGENTS\.md|## Open tabs:|<environment_context>|<INSTRUCTIONS>)/iu.test(request)) return [];
   const prose = request.slice(0, 320).replace(/\S*[/@=]\S*|`[^`]*`/gu, " ");
   const words = prose.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}_\u200c-]*/gu) ?? [];
@@ -18,7 +19,8 @@ export function chatTopics(chats: readonly Thread[]) {
   for (const chat of chats) {
     const name = chat.name?.trim();
     if (!name || /\s/u.test(name)) continue;
-    const key = fold(name);
+    // Capitalization is part of the chosen name, including for product names.
+    const key = name.normalize("NFC");
     const group = groups.get(key);
     if (group) group.push(chat);
     else groups.set(key, [chat]);
@@ -27,7 +29,7 @@ export function chatTopics(chats: readonly Thread[]) {
     if (group.length < 2) continue;
     const counts = new Map<string, number>();
     const candidates = group.map(chat => {
-      const words = topicWords(chat.preview ?? "", name);
+      const words = topicWords(chat.preview ?? "", fold(name));
       for (const key of new Set(words.map(fold))) counts.set(key, (counts.get(key) ?? 0) + 1);
       return { chat, words };
     });

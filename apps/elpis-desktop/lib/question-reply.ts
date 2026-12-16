@@ -43,9 +43,9 @@ export function isAsyncQuestion(item: Item): item is Item & { questions: AsyncQu
 }
 
 /** A normal follow-up moves on. A structured answer resolves only its own question, even on replay. */
-export function pendingQuestions(entries: Entry[]): Question[] {
+export function pendingQuestions(entries: Entry[]): (Question & { source: Item })[] {
   const answered = new Set<string>();
-  const messages = new Map<string, { turnId: string; questions: AsyncQuestion[] }>();
+  const messages = new Map<string, { turnId: string; source: Item & { questions: AsyncQuestion[] } }>();
   for (let at = entries.length - 1; at >= 0; at--) {
     const { turnId, item } = entries[at]!;
     if (item.type === "userMessage") {
@@ -61,14 +61,14 @@ export function pendingQuestions(entries: Entry[]): Question[] {
       }
       for (const reply of replies) answered.add(reply.questionItemId);
     } else if (isAsyncQuestion(item)) {
-      messages.set(item.id, { turnId, questions: item.questions });
+      messages.set(item.id, { turnId, source: item });
     }
   }
-  return [...messages].reverse().flatMap(([messageId, { questions }]) =>
-    questions.flatMap(({ title, options }, index) => {
+  return [...messages].reverse().flatMap(([messageId, { source }]) =>
+    source.questions.flatMap(({ title, options }, index) => {
       const id = JSON.stringify(["request_user_input_async", messageId, index]);
       if (answered.has(id) || answered.has(messageId)) return [];
-      return [{ id, header: title, question: title, isOther: true, options: options?.map(label => ({ label })) ?? null }];
+      return [{ id, source, header: title, question: title, isOther: true, options: options?.map(label => ({ label })) ?? null }];
     }),
   );
 }

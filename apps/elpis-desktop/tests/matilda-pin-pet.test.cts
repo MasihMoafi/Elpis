@@ -610,3 +610,47 @@ test('pinned chat holds its size while typing, remembers resizing and fits a sma
   await page.waitForFunction(w => document.querySelector('.matilda-mini-popup')!.clientWidth === w, enlarged[0]);
   assert.deepEqual(await size(), enlarged);
 });
+
+test('Matilda fits short replies, wraps long messages and leaves an empty draft one line tall', async (t: import('node:test').TestContext) => {
+  const long = 'Review the overnight checks and keep an eye on internet use. '.repeat(3);
+  const f = await fixture({ width: 1200, height: 900, routes: {
+    '/api/love-spot/companion': legacyPin,
+    '/api/love-spot/talk': () => ({ busy: false, entries: [
+      { turnId: 'one', item: { id: 'q', type: 'userMessage', content: [{ type: 'text', text: long }] } },
+      { turnId: 'one', item: { id: 'a', type: 'agentMessage', text: 'چشم!' } },
+    ] }),
+  } });
+  t.after(() => f.close());
+  const page: import('playwright-core').Page = f.page;
+  await f.open('chat-a');
+  await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+  const panel = page.locator('.matilda-mini-popup');
+  await panel.getByText('چشم!', { exact: true }).waitFor();
+  const field = panel.getByRole('textbox', { name: 'Message Matilda' });
+  const mainSize = await page.locator('.composer textarea').first().evaluate(e => parseFloat(getComputedStyle(e).fontSize));
+  const size = await field.evaluate(e => parseFloat(getComputedStyle(e).fontSize));
+  assert.ok(size < mainSize);
+  const log = panel.getByRole('log');
+  const width = await log.evaluate(e => e.clientWidth);
+  const measure = (speaker: string) => log.locator('[data-speaker="' + speaker + '"] .markdown').evaluate(e => {
+    const rect = e.parentElement!.getBoundingClientRect();
+    return { width: rect.width, size: parseFloat(getComputedStyle(e).fontSize), overflow: e.scrollWidth - e.clientWidth };
+  });
+  const outgoing = await measure('you'), reply = await measure('matilda');
+  assert.ok(outgoing.width > width * 0.7 && outgoing.width <= width * 0.8 + 1);
+  assert.ok(reply.width < width / 2);
+  assert.deepEqual([outgoing.size, reply.size, outgoing.overflow, reply.overflow], [size, size, 0, 0]);
+  const grip = panel.getByRole('button', { name: 'Resize chat' });
+  for (let i = 0; i < 6; i++) await grip.press('ArrowLeft');
+  await page.addStyleTag({ content: ':root { --chat-font:"DejaVu Serif",serif!important; --transcript-size:16px!important; }' });
+  const height = () => field.evaluate(e => e.clientHeight);
+  const empty = await height();
+  await field.fill('Hi');
+  assert.equal(await height(), empty);
+  const draft = 'سلام\n' + long;
+  await field.fill(draft);
+  assert.equal(await field.inputValue(), draft);
+  assert.ok(await height() > empty);
+  assert.equal(await log.evaluate(e => e.scrollWidth - e.clientWidth), 0);
+  assert.deepEqual(f.errors, []);
+});

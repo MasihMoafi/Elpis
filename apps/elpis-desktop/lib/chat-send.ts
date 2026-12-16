@@ -3,6 +3,7 @@ import { startThread } from "@/lib/start-thread";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { PermissionMode } from "@/components/composer-controls";
 import { api, title, unconfirmedDelivery, type ProviderChoice, type Thread } from "@/lib/api";
+import { TEXT_ONLY_NOTICE, type Attachment } from "@/lib/attachments";
 import { BROWSER_COMMENTS, DRAWING_NOTE } from "@/lib/browser-notes";
 import type { ChatTabs } from "@/lib/chat-tabs";
 import { errorText } from "@/lib/error-text.mts";
@@ -22,6 +23,7 @@ import type { useProjectState } from "@/lib/use-project-state";
 import { without } from "@/lib/utils";
 import type { NextTurn } from "@/lib/workspace-types";
 
+type QuestionSubmission = { threadId: string; text: string; files: Attachment[] };
 type Setter<T> = Dispatch<SetStateAction<T>>;
 type Ref<T> = RefObject<T>;
 type SendInputs = {
@@ -59,6 +61,8 @@ type SendInputs = {
   restoreComposerFocus: (origin: Element | null) => number;
   sendAfterFiles: (followUp?: Preferences["followUp"]) => Promise<void>;
 };
+
+const retryQuestion = "Chat history is being shortened. Submit your answer again when it finishes.";
 
 export function createChatSend({
   projectState,
@@ -104,7 +108,11 @@ export function createChatSend({
   const { ready, connected, markTurnStarted, setRuntimeNotices } = runtime;
   const { attaching, attachmentsRef, setAttachments } = attachments;
   const { saveDraft, savedDraft, saveAttachments, savedAttachments } = drafts;
-  return async function send(own?: string, followUp?: Preferences["followUp"] | "send-all", retry?: ImageRetry) {
+  return async function send(own?: string | QuestionSubmission, followUp?: Preferences["followUp"] | "send-all", retry?: ImageRetry) {
+    const question = typeof own === "object" ? own : undefined;
+    if (question && (!ready || !connected || readOnlyRun || session.loading ||
+      selected?.id !== question.threadId || selectedRef.current?.id !== question.threadId))
+      throw Error("The chat changed or is unavailable. Try again when it is ready.");
     if (!ready || !connected || readOnlyRun) return;
     if (followUp === "send-all") {
       if (!selected || session.loading || selectedRef.current?.id !== selected.id) return;
@@ -140,14 +148,23 @@ export function createChatSend({
       askSideQuestion(sideQuestion[1]);
       return;
     }
-    const outgoing = retry?.text ?? own ?? textRef.current,
-      files = retry?.files ?? (own === undefined ? attachmentsRef.current : []);
+    const outgoing = retry?.text ?? (typeof own === "string" ? own : question?.text) ?? textRef.current,
+      files = retry?.files ?? question?.files ?? (own === undefined ? attachmentsRef.current : []);
     const withImages = preparing || !!retry || files.some(file => file.type === "image");
-    if ((!outgoing.trim() && !files.length && !withImages) || (busy && !canSendFollowUp) || dictating || draftCheck?.error)
+    if ((!outgoing.trim() && !files.length && !withImages) || (busy && !canSendFollowUp) || dictating || draftCheck?.error) {
+      if (question) throw Error(draftCheck?.error || "Wait for the chat to be ready and submit again.");
       return;
-    if ((withImages && modelRejectsImages) || (!retry && imageBlocked && own === undefined)) return; // the box already says why
-    if (missingChoiceNotice) return;
+    }
+    if ((withImages && modelRejectsImages) || (!retry && imageBlocked && own === undefined)) {
+      if (question) throw Error(TEXT_ONLY_NOTICE);
+      return;
+    }
+    if (missingChoiceNotice) {
+      if (question) throw Error(missingChoiceNotice);
+      return;
+    }
     if (needsModelId && !model.trim()) {
+      if (question) throw Error("Enter a model ID for the selected provider.");
       setError("Enter a model ID for the selected provider.");
       return;
     }
@@ -273,6 +290,8 @@ export function createChatSend({
         ...(used?.plan !== undefined ? { mode: used.plan ? "plan" : "default" } : {}),
       };
       const compacting = awaitingCompaction(thread.id);
+      // The card owns an unanswered question until the server accepts it. Never also put it in the queue.
+      if (question && compacting && !continues) throw Error(retryQuestion);
       if (
         (activeTurn || compacting) &&
         !continues &&
@@ -292,6 +311,7 @@ export function createChatSend({
         );
         // The running turn compacts the history and takes no message: it waits in the queue for the compaction's end.
         if (steered.compacting) {
+          if (question) throw Error(retryQuestion);
           queueFollowUp(
             thread.id,
             sentText,
@@ -321,6 +341,10 @@ export function createChatSend({
           ...(continues ? { continueAs: `${title(thread)} (continued)` } : {}),
         });
         if (result.thread && result.sendError) {
+          if (question) {
+            upsertThread(result.thread);
+            throw Error(result.sendError);
+          }
           updateSubmission({ failed: true, pendingImages: undefined });
           const forkDraft = savedDraft(result.thread.id);
           const hasNewerForkDraft =
@@ -365,6 +389,12 @@ export function createChatSend({
       }
       if (withImages) updateSubmission({ pendingImages: undefined });
     } catch (e) {
+      if (question) {
+        // The card owns the original draft and retry. Remove only its optimistic bubble.
+        setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+        if (unconfirmedDelivery(e)) throw Error("Delivery is uncertain. Check the conversation before retrying.");
+        throw e;
+      }
       // Restore rejected annotations and detached first messages as editable drafts in their own chat.
       const scope = errorThreadId || originalId;
       const shown = (selectedRef.current?.id || newDraftKey.current) === scope;
@@ -399,7 +429,7 @@ export function createChatSend({
       sending.current--;
       setBusy(sending.current > 0);
       if (
-        request.current === originalRequest &&
+        !question && request.current === originalRequest &&
         (errorThreadId ? selectedRef.current?.id === errorThreadId : !selectedRef.current)
       )
         restoreComposerFocus(originalFocus);

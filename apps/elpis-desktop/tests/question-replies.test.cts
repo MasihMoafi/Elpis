@@ -157,6 +157,40 @@ async function submitAnswer(f: Fixture, route: 'turns' | 'steer') {
 const emitItem = (f: Fixture, item: object) =>
   f.emit('message', { method: 'item/completed', params: { threadId: 'chat-a', turnId: 't4', item } });
 
+test('a pending question appears once, with its history available on Later and after answering', async t => {
+  const prompt = 'What language should we use?';
+  const question = { ...ask, text: prompt, questions: [{ title: prompt }] };
+  const f = await using(t, { width: 920, height: 760, chat: [
+    ['previous', 'Earlier request', 'Earlier answer', [{ ...question, id: 'previous-question' }]],
+    ['current', 'Write an announcement', 'Here is the draft.', [question]],
+  ] });
+  const card = cardOf(f);
+  const answer = card.getByRole('textbox', { name: `Answer: ${prompt}` });
+  const history = f.page.locator('.chat-scroll .message.agent:visible').getByText(prompt, { exact: true });
+  await answer.fill('فارسی');
+  assert.equal(await history.count(), 1, 'the earlier identical question stays visible');
+  assert.equal(await answer.evaluate(node => {
+    const body = node.closest('.decision-body')!.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const ring = Math.max(0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
+    return node === document.activeElement && parseFloat(style.outlineWidth) > 0 &&
+      box.top - ring >= body.top && box.bottom + ring <= body.bottom &&
+      box.left - ring >= body.left && box.right + ring <= body.right;
+  }), true, 'the complete focus outline fits inside the scrollable body');
+  await fs.mkdir('/tmp/a86-shots', { recursive: true });
+  await f.page.screenshot({ path: '/tmp/a86-shots/async-question-focus.png' });
+  await card.getByRole('button', { name: 'Later' }).click();
+  assert.equal(await history.count(), 2);
+  await f.page.getByRole('button', { name: 'Answer question', exact: true }).click();
+  assert.equal(await answer.inputValue(), 'فارسی');
+  assert.equal(await history.count(), 1);
+  await submitAnswer(f, 'turns');
+  await card.waitFor({ state: 'hidden' });
+  assert.equal(await history.count(), 2);
+  assert.deepEqual(f.errors, []);
+});
+
 test('an async choice sends only on Submit, steering the running chat without clearing its draft', async t => {
   const f = await using(t, { running: true, routes: { '/api/threads/chat-a/steer': () => ({ turnId: 't4' }) } });
   await f.composer.fill('Unrelated draft');

@@ -372,7 +372,7 @@ export function ChatMessage({
                 )}
                 {verdict.heading}
               </p>
-              <MarkdownText text={verdict.text} />
+              <MarkdownText text={verdict.text} reply />
             </section>
           ) : (
             <StreamingReply text={item.text || ""} live={streaming} />

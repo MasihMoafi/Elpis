@@ -364,7 +364,7 @@ test('Matilda keeps one local blocker per source and opens the owner without sen
   assert.deepEqual(f.errors, []);
 });
 
-test('Zen full screen exits by key or button and preserves drafts', async (t: import('node:test').TestContext) => {
+test('Zen keeps the chat resizable and the draft intact without offering full screen', async (t: import('node:test').TestContext) => {
   const f = await loveSpotFixture({ reply: 'Ready' });
   t.after(() => f.close());
   const { page } = f;
@@ -373,24 +373,15 @@ test('Zen full screen exits by key or button and preserves drafts', async (t: im
   await pin.getByRole('button', { name: 'Chat with Matilda' }).click();
   const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
   const toggle = mini.getByRole('switch', { name: 'Zen mode' });
-  const enter = mini.getByRole('button', { name: 'Enter full screen' });
-  const exit = mini.getByRole('button', { name: 'Exit full screen' });
   const input = mini.getByRole('textbox', { name: 'Message Matilda' });
   await input.fill('Still typing');
-  await toggle.click();
-  await enter.click();
-  await exit.waitFor();
-  assert.ok(await page.evaluate(() => document.fullscreenElement === document.documentElement));
-  await input.press('Escape');
-  await enter.waitFor();
-  assert.equal(await input.inputValue(), 'Still typing');
-  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
-  await enter.click();
-  await exit.click();
-  await enter.waitFor();
-  assert.ok(await page.evaluate(() => !document.fullscreenElement));
-  await toggle.click();
-  await enter.waitFor({ state: 'hidden' });
+  for (const expected of ['true', 'false']) {
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-checked'), expected);
+    assert.equal(await mini.getByRole('button', { name: /full screen/i }).count(), 0);
+    assert.equal(await input.inputValue(), 'Still typing');
+    assert.equal(await pin.getByRole('button', { name: 'Resize chat' }).count(), 1);
+  }
   assert.equal(f.turns.length, 0);
   assert.deepEqual(f.errors, []);
 });

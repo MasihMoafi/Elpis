@@ -93,6 +93,34 @@ test('typing in search or while editing a message leaves the main draft alone', 
   assert.equal(await composer.inputValue(), '');
 }));
 
+test('a power previews while typing, edits natively and sends the original expression', () => using({}, async f => {
+  const { page, composer } = f;
+  const preview = page.locator('.composer .katex-html .msupsub');
+  const formula = () => page.locator('.composer math annotation').evaluate(node => node.textContent);
+  for (const literal of ['`2**4`', '~~~js\n2**4', 'https://example.org/2**4', 'costs $5']) {
+    await composer.fill(literal);
+    assert.equal(await page.locator('.composer .katex').count(), 0, literal);
+  }
+  const prefix = 'and math doesn’t show here see: 2**';
+  await composer.fill(prefix);
+  assert.equal(await preview.count(), 0);
+  await page.keyboard.type('4');
+  await preview.waitFor();
+  assert.equal(await formula(), '2^{4}');
+  assert.equal(await composer.inputValue(), prefix + '4');
+  assert.equal(await composer.evaluate(box => document.activeElement === box && box.selectionStart === box.value.length), true);
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.type('8');
+  await eventually(async () => assert.equal(await formula(), '2^{8}'));
+  await page.keyboard.press('Control+z');
+  await eventually(async () => assert.equal(await formula(), '2^{4}'));
+  assert.equal(turnsSent(f).length, 0);
+  await page.keyboard.press('Enter');
+  await eventually(() => assert.deepEqual(turnsSent(f).map(post => (post.body as { text: string }).text), [prefix + '4']));
+  await page.locator('.message.user [data-sent-source="2**4"] .katex-html .msupsub').waitFor();
+  assert.equal(await preview.count(), 0);
+}));
+
 test('emoji suggestions respect the caret and preserve literal punctuation', () => using({
   chat: [['t1', 'Thanks <3', 'Welcome.']],
 }, async f => {

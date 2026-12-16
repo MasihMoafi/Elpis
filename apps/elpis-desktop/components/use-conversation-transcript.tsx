@@ -14,6 +14,7 @@ import type { createConversationActions } from "@/lib/conversation-actions";
 import { errorText } from "@/lib/error-text.mts";
 import type { createMessageActions } from "@/lib/message-actions";
 import { entryKey } from "@/lib/submitted-messages";
+import { pendingQuestions } from "@/lib/question-reply";
 import {
   editableMessage,
   editBlocked,
@@ -88,6 +89,7 @@ export function useConversationTranscript({
 }: Inputs) {
   const continued = !!selected?.forkedFromId && !selected.motherAgent && !readOnlyRun;
   const hidden = useHiddenMessages(displayedThreadId ?? undefined);
+  const pendingMessages = useMemo(() => new Set(pendingQuestions(shownEntries).map(q => q.source)), [shownEntries]);
   // The submitted bubble unmounts the editor. Keep a refusal with its draft across that transition.
   const [editErrors, setEditErrors] = useState<Record<string, string>>({});
   // The transcript redraws only when what it shows changes; its handlers read the current render through `live`.
@@ -118,7 +120,7 @@ export function useConversationTranscript({
                   }
                 : {})}
             >
-              {node}
+              {pendingMessages.has(entry.item) ? <div className="pending-question-message">{node}</div> : node}
             </ImageReplyProvider>
           )}
           {...(desktop && selected ? { onViewChanges: openChanges } : {})}
@@ -261,6 +263,7 @@ export function useConversationTranscript({
     [
       speaker,
       shownEntries,
+      pendingMessages,
       hidden,
       displayedThreadId,
       continued,

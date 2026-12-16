@@ -271,7 +271,7 @@ test('a continued chat can hide a finished reply while a later turn runs, with k
     await captureReview(page, 'continued-hide-reply-menu');
     await hide.click();
     await reply.waitFor({ state: 'detached' });
-    await page.locator('.message.user', { hasText: 'Add tests.' }).click();
+    await page.locator('.message.agent', { hasText: 'All green.' }).click();
     await page.keyboard.press('Control+z');
     await reply.waitFor();
     await page.keyboard.press('Control+Shift+z');

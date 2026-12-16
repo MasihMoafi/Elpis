@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Bubble } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -493,7 +494,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           {entries.map(entry => (
             <div
               key={`${entry.turnId}:${entry.item.id}`}
-              className={entry.item.type === "userMessage" ? "matilda-mini-message message user" : "matilda-mini-message message agent matilda-message"}
+              className={entry.item.type === "userMessage" ? "matilda-mini-message" : "matilda-mini-message message agent matilda-message"}
               data-speaker={entry.item.type === "userMessage" ? "you" : "matilda"}
             >
               {entry.item.type === "agentMessage" && (bb ? (
@@ -506,16 +507,20 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
                 source={bb && notice(entry) && typeof entry.item.noticeSource === "string" ? entry.item.noticeSource : undefined}
                 close={onNavigate}
               >
-                <div className={entry.item.type === "agentMessage" ? "matilda-mini-reply" : "min-w-0"}>
+                <Bubble
+                  align={entry.item.type === "agentMessage" ? "start" : "end"}
+                  className={entry.item.type === "agentMessage" ? "matilda-mini-reply" : "message user"}
+                >
                   <span className="sr-only">{entry.item.type === "userMessage" ? "You" : name}: </span>
                   {messageImages(entry).map((src, index) => (
                     <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />
                   ))}
                   <MarkdownText
+                    reply={entry.item.type === "agentMessage"}
                     text={entry.item.type === "agentMessage" ? shownReply(message(entry)) : message(entry)}
                     allowImages={false}
                   />
-                </div>
+                </Bubble>
               </NoticeSource>
             </div>
           ))}

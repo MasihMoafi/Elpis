@@ -132,8 +132,14 @@ test('pasting five files attaches all five, the same five a drop or the chooser 
   await checkLeadingFile('first.png');
 }));
 
-test('twenty files fit; of twenty-two the last two are named in one notice and the + menu waits', () => using({}, async f => {
+test('twenty files fit and a pinned companion leaves the overflow notice dismissible', () => using({ routes: {
+  '/api/love-spot/companion': () => ({ pinned: true, threadId: 'chat-a', favorite: null, music: null, reason: '' }),
+  '/api/love-spot/talk': () => ({ entries: [], busy: false }),
+} }, async f => {
   const { page } = f;
+  const portrait = page.getByRole('button', { name: 'Chat with Matilda', exact: true });
+  await portrait.waitFor();
+  await f.composer.fill('Keep this draft');
   await chooseFiles(page, Array.from({ length: 22 }, (_, i) => i % 4 === 1 ? picture(`pic-${i}.png`) : text(`file-${i}.txt`)));
   await chips(page).nth(19).waitFor();
   await alerts(page).first().waitFor();
@@ -151,8 +157,13 @@ test('twenty files fit; of twenty-two the last two are named in one notice and t
   const warning = alerts(page).filter({ hasText: 'one-more.txt' });
   await warning.waitFor();
   assert.match(await warning.innerText(), /additional-report-18/);
+  await portrait.hover();
+  const pin = await portrait.boundingBox(), note = await warning.boundingBox();
+  assert.ok(pin && note && pin.y + pin.height <= note.y, 'the portrait clears the whole notice');
   await warning.getByRole('button', { name: 'Dismiss file notice' }).click();
   await warning.waitFor({ state: 'hidden' });
+  assert.equal(await f.composer.inputValue(), 'Keep this draft');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click({ trial: true });
   assert.equal(await chips(page).count(), 20);
   await list(page).getByRole('button', { name: 'Remove file-19.txt', exact: true }).click();
   assert.equal(await chips(page).count(), 19);

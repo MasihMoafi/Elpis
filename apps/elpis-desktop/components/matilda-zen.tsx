@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
-import { ChevronRight, Maximize, MessageSquare, Minimize } from "lucide-react";
+import { ChevronRight, MessageSquare } from "lucide-react";
 import { agentState } from "@/lib/agents";
 import { title, type Thread } from "@/lib/api";
 import { workflowBlockers, type WorkflowBlocker } from "@/lib/workflow-blockers";
@@ -36,16 +36,6 @@ export function MatildaZen({ workspace, children }: { workspace: WorkspaceContro
   useEffect(() => {
     window.elpisDesktop?.setZenFocus?.(preferences.zenMode, chatId);
   }, [preferences.zenMode, chatId]);
-  useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || document.fullscreenElement !== document.documentElement) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      void document.exitFullscreen().catch(() => {});
-    };
-    window.addEventListener("keydown", escape, true);
-    return () => window.removeEventListener("keydown", escape, true);
-  }, []);
   const blockers = useMemo(() => workflowBlockers(workflowRuns), [workflowRuns]);
   const digest = useMemo(() => {
     const decisions: Entry[] = [], blocked: Entry[] = [], replies: Entry[] = [];
@@ -108,50 +98,21 @@ export function NoticeSource({ source, close, children }: {
 
 export function ZenToggle() {
   const zen = useContext(Zen);
-  const [full, setFull] = useState(false);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    const sync = () => {
-      setFull(document.fullscreenElement === document.documentElement);
-      setError(false);
-    };
-    sync();
-    document.addEventListener("fullscreenchange", sync);
-    return () => document.removeEventListener("fullscreenchange", sync);
-  }, []);
-  if (zen === undefined) return null;
-  const label = full ? "Exit full screen" : "Enter full screen";
-  const toggle = async () => {
-    try {
-      if (full) await document.exitFullscreen();
-      else await document.documentElement.requestFullscreen();
-    } catch {
-      setError(true);
-    }
-  };
+  if (!zen) return null;
   return (
-    <>
-      <Tooltip content={zen.enabled ? "Turn off Zen" : "Turn on Zen"} detail="Hide routine updates and keep requests for your attention visible">
-        <Button
-          type="button"
-          role="switch"
-          aria-label="Zen mode"
-          aria-checked={zen.enabled}
-          variant={zen.enabled ? "secondary" : "ghost"}
-          size="icon-sm"
-          onClick={() => savePreferences({ zenMode: !zen.enabled })}
-        >
-          <ZenLeaf enabled={zen.enabled} />
-        </Button>
-      </Tooltip>
-      {(zen.enabled || full) && (
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={label}
-          title={full ? "Exit full screen (Esc)" : label} onClick={() => void toggle()}>
-          {full ? <Minimize size={14} /> : <Maximize size={14} />}
-        </Button>
-      )}
-      {error && <span role="alert">Full screen unavailable</span>}
-    </>
+    <Tooltip content={zen.enabled ? "Turn off Zen" : "Turn on Zen"} detail="Hide routine updates and keep requests for your attention visible">
+      <Button
+        type="button"
+        role="switch"
+        aria-label="Zen mode"
+        aria-checked={zen.enabled}
+        variant={zen.enabled ? "secondary" : "ghost"}
+        size="icon-sm"
+        onClick={() => savePreferences({ zenMode: !zen.enabled })}
+      >
+        <ZenLeaf enabled={zen.enabled} />
+      </Button>
+    </Tooltip>
   );
 }
 

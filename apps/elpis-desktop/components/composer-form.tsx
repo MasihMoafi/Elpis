@@ -7,6 +7,7 @@ import { PromptStatusLine } from "@/components/prompt-status";
 import { SlashMenu, type useSlashMenu } from "@/components/slash-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DraftMath } from "@/components/sent-text";
 import { MessageInput } from "@/components/message-input";
 import type { Thread } from "@/lib/api";
 import { ATTACHMENT_ACCEPT, transferFiles } from "@/lib/attachments";
@@ -188,6 +189,7 @@ export function ComposerForm({
         </p>
       )}
       {!shellMode && promptKeys.status && <PromptStatusLine status={promptKeys.status} />}
+      {!shellMode && <DraftMath text={composer.text} caret={composer.caret} />}
       <MessageInput
         emoji={!shellMode && !slash.open && !mention.open}
         key={draftOwner}

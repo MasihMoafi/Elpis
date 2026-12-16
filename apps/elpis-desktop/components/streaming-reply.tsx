@@ -58,5 +58,5 @@ export function StreamingReply({ text, live }: { text: string; live: boolean }) 
     };
     queued.current = requestAnimationFrame(advance);
   }, [text, live]);
-  return <MarkdownText text={live && text.startsWith(shown) ? shown : text} />;
+  return <MarkdownText reply text={live && text.startsWith(shown) ? shown : text} />;
 }

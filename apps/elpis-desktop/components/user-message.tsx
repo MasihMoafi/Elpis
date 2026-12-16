@@ -272,7 +272,16 @@ export function UserMessage({
             {editError || error}
           </p>
         )}
-        <div className="flex justify-end gap-2">
+        <div
+          className="flex justify-end gap-2"
+          onClickCapture={event => {
+            // A double-click can land on Send or Cancel after the first click changes the layout.
+            if (event.detail > 1) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+        >
           <Button type="button" variant="outline" size="sm" disabled={busy} onClick={cancel}>
             Cancel
           </Button>
@@ -288,6 +297,14 @@ export function UserMessage({
     setDraft(body);
     setError("");
     setEditing(true);
+  };
+  const editFromPointer = (event: React.MouseEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!(target instanceof Element) || target.closest("a, button, input, textarea, select, summary, [role=button], [role=link]")) return;
+    // A drag also ends with a click. Leave its selection intact for Copy and Quote.
+    if (event.type === "click" && window.getSelection()?.isCollapsed === false) return;
+    if (bodyRef.current?.contains(target) || (event.type === "dblclick" && target === event.currentTarget)) startEditing();
   };
   const actions: MessageAction[] = [
     ...replyAction(onReply),
@@ -320,14 +337,7 @@ export function UserMessage({
         />
       }
     >
-      <div
-        className="message user"
-        onDoubleClick={event => {
-          const target = event.target;
-          if (!(target instanceof Element) || target.closest("a, button, input, [role=button], [role=link]")) return;
-          if (target === event.currentTarget || bodyRef.current?.contains(target)) startEditing();
-        }}
-      >
+      <div className="message user" onClick={editFromPointer} onDoubleClick={editFromPointer}>
         {replyContent}
         <div
           ref={bodyRef}

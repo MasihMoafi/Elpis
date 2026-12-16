@@ -1,8 +1,9 @@
 "use client";
 
-import { Fragment, memo, type ReactNode } from "react";
+import { Fragment, memo } from "react";
 import katex from "katex";
 import { displaySentEmoji } from "@/components/custom-emoji";
+import { copyMath } from "@/lib/copy-math";
 import { codeRanges, isCurrency } from "@/lib/dollar-math";
 
 // Only the display changes. Never send normalized text back into editing, history or the model.
@@ -27,19 +28,20 @@ const expression = new RegExp(
 );
 
 function math(source: string, fallback: string, displayMode: boolean) {
-  if (!source.trim()) return fallback;
+  if (!source.trim()) return null;
   try {
     const html = katex.renderToString(source, {
       trust: false, throwOnError: true, maxSize: 20, maxExpand: 500, displayMode,
     });
     return <span data-sent-source={fallback} dir="ltr" dangerouslySetInnerHTML={{ __html: html }} />;
   } catch {
-    return fallback;
+    return null;
   }
 }
 
-function inferred(text: string) {
-  const parts: ReactNode[] = [];
+type Part = { raw: string; literal?: boolean; source?: string; display?: boolean };
+
+function* inferred(text: string): Generator<Part> {
   let at = 0;
   for (const match of text.matchAll(expression)) {
     const [raw, base, exponent, comparison] = match;
@@ -47,32 +49,70 @@ function inferred(text: string) {
     const source = base ? base + "^{" + exponent + "}"
       : comparison ? raw.replace(comparison, comparison === ">=" ? "\\ge " : "\\le ")
       : raw.replace("*", "\\cdot ");
-    parts.push(<Fragment key={match.index}>{displaySentEmoji(text.slice(at, match.index))}
-      {math(source, raw, false)}</Fragment>);
+    if (at < match.index) yield { raw: text.slice(at, match.index) };
+    yield { raw, source };
     at = match.index + raw.length;
   }
-  return <>{parts}{displaySentEmoji(text.slice(at))}</>;
+  if (at < text.length) yield { raw: text.slice(at) };
 }
 
-function prose(text: string) {
-  const parts: ReactNode[] = [];
+function* prose(text: string): Generator<Part> {
   let at = 0;
   for (const match of text.matchAll(explicit)) {
     const [raw, url, block, inline, dollars, single] = match;
     if (single && isCurrency(text, match.index)) continue;
-    parts.push(<Fragment key={match.index}>{inferred(text.slice(at, match.index))}
-      {url ?? math(block ?? inline ?? dollars ?? single!, raw, !!(block || dollars))}</Fragment>);
+    yield* inferred(text.slice(at, match.index));
+    yield url ? { raw, literal: true } : { raw, source: block ?? inline ?? dollars ?? single!, display: !!(block || dollars) };
     at = match.index + raw.length;
   }
-  return <>{parts}{inferred(text.slice(at))}</>;
+  yield* inferred(text.slice(at));
 }
 
-export const SentText = memo(function SentText({ text }: { text: string }) {
-  const parts: ReactNode[] = [];
+function* messageParts(text: string): Generator<Part> {
   let at = 0;
   for (const { start, end } of codeRanges(text)) {
-    parts.push(<Fragment key={start}>{prose(text.slice(at, start))}{text.slice(start, end)}</Fragment>);
+    yield* prose(text.slice(at, start));
+    yield { raw: text.slice(start, end), literal: true };
     at = end;
   }
-  return <>{parts}{prose(text.slice(at))}</>;
+  yield* prose(text.slice(at));
+}
+
+// Keep the native textarea in charge of selection, undo, copying and sending.
+// Preview just the nearest formula on the caret line, even in a long pasted draft.
+export const DraftMath = memo(function DraftMath({ text, caret }: { text: string; caret: number }) {
+  if (!/[*^$\\]|[<>]=/.test(text)) return null;
+  const start = text.slice(0, caret).lastIndexOf("\n") + 1;
+  const newline = text.indexOf("\n", caret);
+  const end = newline < 0 ? text.length : newline;
+  let at = 0;
+  let nearest: Part | undefined;
+  let distance = Infinity;
+  for (const part of messageParts(text)) {
+    const after = at + part.raw.length;
+    if (part.source && after > start && at < end) {
+      const gap = Math.max(at - caret, caret - after, 0);
+      if (gap < distance) {
+        nearest = part;
+        distance = gap;
+      }
+    }
+    at = after;
+    if (at >= end || distance === 0) break;
+  }
+  if (!nearest?.source) return null;
+  const preview = math(nearest.source, nearest.raw, false);
+  return preview && (
+    <div role="group" onCopy={copyMath} aria-label="Math preview" dir="ltr" className="mb-1 max-h-20 overflow-auto py-1 text-sm">
+      {preview}
+    </div>
+  );
+});
+
+export const SentText = memo(function SentText({ text }: { text: string }) {
+  return <>{Array.from(messageParts(text), ({ raw, source, display, literal }, index) => (
+    <Fragment key={index}>
+      {source ? math(source, raw, !!display) ?? raw : literal ? raw : displaySentEmoji(raw)}
+    </Fragment>
+  ))}</>;
 });

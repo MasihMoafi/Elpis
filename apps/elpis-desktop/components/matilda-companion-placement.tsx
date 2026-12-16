@@ -10,6 +10,7 @@ import { initialPanel, minPanelWidth, panelSize } from "./matilda-place";
 
 const PANEL_HEIGHT = 180, GAP = 12, EDGE = 4;
 const sideRoom = () => minPanelWidth + GAP + EDGE;
+const reserved = '.composer > [role="alert"], .composer-controls';
 
 export function useCompanionPlacement(previous: CompanionState) {
   const { setError, suppressClick, state, profile } = previous;
@@ -68,7 +69,7 @@ export function useCompanionPlacement(previous: CompanionState) {
       for (const form of document.querySelectorAll(".composer-wrap .composer")) {
         const box = form.getBoundingClientRect();
         if (!box.width || !box.height || box.left >= left + size || box.right <= left) continue;
-        const controls = form.querySelector(".composer-controls")?.getBoundingClientRect();
+        const controls = form.querySelector(reserved)?.getBoundingClientRect();
         if (!controls?.height) continue;
         const ceiling = Math.floor(controls.top) - 8;
         // Keep the draft clear too when there is room above it, including a
@@ -234,7 +235,7 @@ export function useCompanionPlacement(previous: CompanionState) {
     let panes: Element[] = [];
     const resized = new ResizeObserver(() => fit());
     const discover = () => {
-      const next = [...document.querySelectorAll(`.browser-panel, ${BEHIND}, .composer-wrap, .composer-controls`)];
+      const next = [...document.querySelectorAll(`.browser-panel, ${BEHIND}, .composer-wrap, ${reserved}`)];
       if (next.length === panes.length && next.every((pane, i) => pane === panes[i])) return;
       panes = next;
       resized.disconnect();
