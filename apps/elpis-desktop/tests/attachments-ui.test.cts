@@ -137,6 +137,26 @@ test('pasting five files attaches all five, the same five a drop or the chooser 
   assert.equal(gap, 12, 'keep the image row clear of the draft text');
 }));
 
+test('pasting an image keeps the empty conversation visible above the draft', () => using({}, async f => {
+  const { page, composer } = f;
+  await f.open('chat-b');
+  const heading = page.getByRole('heading', { name: 'This conversation has no messages yet.' });
+  await heading.waitFor();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await composer.fill('Explain this diagram.');
+  await transfer(page, 'paste', [{ name: 'diagram.png', image: true }]);
+  await chips(page).first().waitFor();
+  for (const width of [360, 520, 1130]) {
+    await page.setViewportSize({ width, height: 640 });
+    const extra = await heading.evaluate(node => {
+      const area = node.closest('.chat-scroll')!;
+      return area.scrollHeight - area.clientHeight;
+    });
+    assert.ok(extra <= 1, `Empty chat scrolls by ${extra}px at ${width}px`);
+    assert.equal(await composer.inputValue(), 'Explain this diagram.');
+  }
+}));
+
 test('twenty files fit and a pinned companion leaves the overflow notice dismissible', () => using({ routes: {
   '/api/love-spot/companion': () => ({ pinned: true, threadId: 'chat-a', favorite: null, music: null, reason: '' }),
   '/api/love-spot/talk': () => ({ entries: [], busy: false }),

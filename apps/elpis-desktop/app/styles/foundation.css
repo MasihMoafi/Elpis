@@ -393,7 +393,7 @@ button:disabled { cursor:not-allowed; }
 .session-split .header-action.team-pending-toggle { display:none; }
 .load-earlier-messages { display:flex; width:fit-content; margin-bottom:24px; }
 @keyframes appear { from { opacity:0; } }
-.empty-state { min-height:45vh; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; gap:6px; }
+.empty-state { display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; gap:6px; }
 .empty-state h2 { font-family:var(--ui-font); font-size:var(--text-title); line-height:1.2; letter-spacing:-.02em; font-weight:500; margin:0; }
 .empty-state .empty-mark { width:147px; height:72px; margin-bottom:12px; }
 .empty-state p { margin:0; color:var(--muted-foreground); max-width:440px; font-size:var(--text-base); }
@@ -504,19 +504,19 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 @media(max-width:760px) { .prompt-rail { display:none; } }
 @container workspace (max-width:640px) { .prompt-rail { display:none; } }
 .full-view > .workspace-content .prompt-rail { display:none; }
-.empty-chat .chat-scroll-wrap { container:welcome / size; }
-.empty-chat .chat-scroll { display:flex; }
-.empty-chat .chat-content { margin:auto; width:100%; }
-.empty-chat .empty-state { min-height:0; padding:0 0 8vh; }
+.chat-scroll-wrap[data-empty] { container:welcome / size; }
+.chat-scroll-wrap[data-empty] > .chat-scroll { display:flex; }
+.chat-scroll-wrap[data-empty] .chat-content { width:100%; }
+.empty-chat .empty-state { padding:0 0 8vh; }
 /* The composer can leave less room than the window height suggests. */
 @container welcome (max-height:280px) {
   .empty-chat .empty-state { padding:0; }
   .empty-chat .empty-state .empty-mark { width:98px; height:48px; margin-bottom:0; }
 }
 @container welcome (max-height:180px) {
-  .empty-chat .chat-scroll { padding-block:4px; }
+  .chat-scroll { padding-block:4px; }
   .empty-chat .empty-state .empty-mark { display:none; }
-  .empty-chat .empty-state h2 { font-size:var(--text-heading); }
+  .empty-state h2 { font-size:var(--text-heading); }
 }
 .project-heading-trigger { font:inherit; color:var(--accent-text); background:none; border:0; padding:0; cursor:pointer; text-decoration:underline dotted 1px; text-underline-offset:6px; text-decoration-color:var(--primary); }
 .project-heading-trigger:hover, .project-heading-trigger[aria-expanded="true"] { text-decoration-style:solid; }

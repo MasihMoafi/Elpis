@@ -144,13 +144,14 @@ export function WorkspaceTranscript({
     const element = scroll.current;
     if (element && stickToBottom.current) followEnd(element);
   }, [scroll, stickToBottom]);
+  const empty = !selectedWorkflow && !loading && !shownEntries.length && !activeTurn;
   if (clearing) return (
-    <div className="chat-scroll-wrap">
+    <div className="chat-scroll-wrap" data-empty="">
       <div className="chat-scroll"><div className="chat-content"><EmptyConversation /></div></div>
     </div>
   );
   return (
-    <div className="chat-scroll-wrap">
+    <div className="chat-scroll-wrap" data-empty={empty ? "" : undefined}>
       <div
         className="chat-scroll"
         data-thread={displayedThreadId ?? ""}
@@ -242,7 +243,7 @@ export function WorkspaceTranscript({
               }}
             />
           )}
-          {!selectedWorkflow && !loading && !shownEntries.length && !activeTurn && (
+          {empty && (
             selected ? <EmptyConversation unavailable={selected.desktopAccess?.mode === "unavailable"} /> : (
               <div className="empty-state">
                   <BrandWordmark className="empty-mark" dark={dark} />
