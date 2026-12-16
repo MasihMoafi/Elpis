@@ -1,4 +1,4 @@
-import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { stopsOnEscape } from "@/lib/prompt-history";
 import type { SideChatState } from "@/lib/use-composer-panels";
 import type { Thread } from "@/lib/api";
@@ -89,6 +89,22 @@ export function useWorkspaceShortcuts({
   closeChatTab,
   cycleTabs,
 }: Inputs) {
+  const [expandedTab, setExpandedTab] = useState<string | null>(null);
+  const expanded = view === "chat" && expandedTab !== null && expandedTab === activeTabId;
+  useEffect(() => {
+    if (!expanded) {
+      setExpandedTab(null);
+      return;
+    }
+    const restore = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || document.fullscreenElement) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setExpandedTab(null);
+    };
+    window.addEventListener("keydown", restore, true);
+    return () => window.removeEventListener("keydown", restore, true);
+  }, [expanded]);
   // Esc stops the running reply, as in Claude, wherever in the chat the focus is, unless a menu, dialog or field owns the key.
   const escapeStops = useRef<(event: KeyboardEvent) => void>(() => {});
   escapeStops.current = event => {
@@ -118,6 +134,7 @@ export function useWorkspaceShortcuts({
     } else if (id === "search") focusSearch();
     else if (id === "undo-delete") void undoChat();
     else if (id === "redo-chat") void redoChat();
+    else if (id === "expand-chat" && view === "chat") setExpandedTab(expanded ? null : activeTabId);
     else if (id === "sidebar") showSidebar(narrow() ? !sidebar : sidebarCollapsed);
     else if (id === "settings") {
       setSettingsSection("general");
@@ -162,4 +179,5 @@ export function useWorkspaceShortcuts({
       if (!side.toggleFiles(!away)) focusComposer();
     }
   };
+  return expanded;
 }

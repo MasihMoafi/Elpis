@@ -34,6 +34,9 @@ import { ImprovementActivityProvider } from "@/components/improvement-activity";
 
 /** The workspace page's layout. */
 export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }) {
+  const expanded = workspace.chatExpanded;
+  const panelShown = !expanded && workspace.panelShown;
+  const fullView = !expanded && workspace.fullView;
   const [readingHost, setReadingHost] = useState<HTMLSpanElement | null>(null);
   const readingChat = workspace.view === "chat" ? workspace.selected : null;
   const heading =
@@ -52,7 +55,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
         .join(" · ")
     : "";
   const chatCovered =
-    (workspace.panelShown && workspace.panelDrawer) || (workspace.fullView && workspace.side.chatCollapsed);
+    (panelShown && workspace.panelDrawer) || (fullView && workspace.side.chatCollapsed);
   const showWorkspaceAlerts = workspace.view !== "chat" || chatCovered;
   const alerts = (
     <WorkspaceAlertArea
@@ -83,9 +86,10 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
           <ImprovementActivityProvider onCreated={workspace.conversations.upsertThread}>
           <div
             data-workspace={workspace.view}
+            data-chat-expanded={expanded || undefined}
             data-desktop={workspace.desktop || undefined}
             data-starting={!workspace.capabilitiesReady || undefined}
-            className={`app-shell${workspace.split.pane ? " session-pane" : ""}${workspace.split.thread && workspace.view === "chat" ? " session-split" : ""}${workspace.dark ? " dark" : ""} has-title-bar${workspace.sidebarCollapsed ? " sidebar-collapsed" : ""}${workspace.view === "settings" ? " settings-mode" : ""}${workspace.panelShown ? " panel-active" : ""}`}
+            className={`app-shell${workspace.split.pane ? " session-pane" : ""}${!expanded && workspace.split.thread && workspace.view === "chat" ? " session-split" : ""}${workspace.dark ? " dark" : ""} has-title-bar${workspace.sidebarCollapsed ? " sidebar-collapsed" : ""}${workspace.view === "settings" ? " settings-mode" : ""}${panelShown ? " panel-active" : ""}`}
             style={{ "--sidebar-width": `${workspace.sidebarWidth}px` } as CSSProperties}
           >
             <title>
@@ -99,6 +103,8 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
             </title>
             <MatildaZen workspace={workspace}>
               <WorkspaceTitleBar
+                chatExpanded={expanded}
+                showZen={workspace.view === "chat" && !workspace.split.pane}
                 noticeCount={workspace.loveActivity.noticeCount}
                 setReadingHost={setReadingHost}
                 desktop={workspace.desktop}
@@ -106,7 +112,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                 navHistory={workspace.navHistory}
                 sidebar={workspace.sidebar}
                 sidebarCollapsed={workspace.sidebarCollapsed}
-                panelShown={workspace.panelShown}
+                panelShown={panelShown}
                 panelDrawer={workspace.panelDrawer}
                 setError={workspace.setError}
                 newChat={workspace.newChat}
@@ -129,7 +135,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
               childrenState={workspace.children}
               split={workspace.split}
               desktop={workspace.desktop}
-              panelShown={workspace.panelShown}
+              panelShown={panelShown}
               actions={workspace.commandActions}
               openThread={workspace.openThread}
               selectProject={workspace.selectProject}
@@ -255,7 +261,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                 workspace.view === "chat" && workspace.selected?.motherAgent ? " elpis-chat" : ""
               }`}
               style={
-                workspace.panelShown && !workspace.fullView
+                panelShown && !fullView
                   ? ({
                       "--side-min": `${sideMinWidth(workspace.side.shown)}px`,
                       ...(workspace.side.width
@@ -286,7 +292,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                 meta={meta}
                 dark={workspace.dark}
                 desktop={workspace.desktop}
-                panelShown={workspace.panelShown}
+                panelShown={panelShown}
                 team={workspace.team}
                 awaitingTeam={workspace.awaitingTeam}
                 agentsPanel={workspace.agentsPanel}
@@ -314,13 +320,13 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                 />
               )}
               <div
-                className={`workspace-body${workspace.panelShown ? " panel-open" : ""}${workspace.fullView ? ` full-view${workspace.side.chatCollapsed ? " chat-collapsed" : ""}` : ""}${workspace.view !== "chat" ? " no-browser" : ""}`}
+                className={`workspace-body${panelShown ? " panel-open" : ""}${fullView ? ` full-view${workspace.side.chatCollapsed ? " chat-collapsed" : ""}` : ""}${workspace.view !== "chat" ? " no-browser" : ""}`}
               >
                 <div
                   className="workspace-content"
-                  {...(workspace.fullView ? { role: "region", "aria-label": "Floating chat" } : {})}
+                  {...(fullView ? { role: "region", "aria-label": "Floating chat" } : {})}
                 >
-                  {workspace.fullView && (
+                  {fullView && (
                     <FloatChatBar title={chatName} onCollapse={() => workspace.side.setChatCollapsed(true)} />
                   )}
                   <WorkspaceSettings
@@ -389,7 +395,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                     )}
                   </ReadAloud>
                 </div>
-                {workspace.fullView && workspace.side.chatCollapsed && (
+                {fullView && workspace.side.chatCollapsed && (
                   <FloatChatPill
                     title={chatName}
                     state={floatState}
@@ -407,7 +413,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                     threadId={workspace.selected?.id}
                     running={!!workspace.activeTurn}
                     launch={workspace.tuiLaunch}
-                    covered={workspace.pendingInputOpen || workspace.sidebar || workspace.view !== "chat"}
+                    covered={expanded || workspace.pendingInputOpen || workspace.sidebar || workspace.view !== "chat"}
                     onAttach={workspace.attachFromBrowser}
                     imagesAllowed={
                       !(

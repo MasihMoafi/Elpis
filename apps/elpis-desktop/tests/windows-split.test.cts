@@ -95,3 +95,34 @@ test('Alt+click opens a split; one chat receives the same live reply in both pan
     assert.deepEqual(f.errors, []);
   } finally { releaseResume(); await f.close(); }
 });
+
+test('Zen is one click and an optional expand shortcut keeps both chat drafts', async () => {
+  const shortcutBindings = JSON.stringify({ 'expand-chat': 'Ctrl+Alt+Y' });
+  const storage = { 'elpis-preferences-v1': JSON.stringify({ shortcutBindings }) };
+  const f = await fixture({ width: 1400, height: 850, desktop: false, storage });
+  const { page, composer } = f;
+  try {
+    await f.open('chat-a');
+    const zen = page.getByRole('button', { name: 'Zen', exact: true });
+    await zen.click();
+    assert.equal(await zen.getAttribute('aria-pressed'), 'true');
+    await composer.fill('Draft in the main chat');
+    await split(page);
+    const right = secondary(page).getByRole('textbox', { name: 'Message Elpis', exact: true });
+    await right.fill('Draft in the split chat');
+    await composer.press('Control+Alt+y');
+    const frame = page.locator('iframe.split-session');
+    await frame.waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('aside.sidebar').isVisible(), false);
+    assert.equal(await page.locator('.workspace-header').isVisible(), false);
+    assert.ok(await page.evaluate(() => !document.fullscreenElement));
+    await composer.press('Escape');
+    await frame.waitFor({ state: 'visible' });
+    assert.equal(await composer.inputValue(), 'Draft in the main chat');
+    assert.ok(await right.evaluate(el => (el as HTMLTextAreaElement).value === 'Draft in the split chat'));
+    assert.equal(await zen.getAttribute('aria-pressed'), 'true');
+    await zen.click();
+    assert.equal(await zen.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

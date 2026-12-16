@@ -331,3 +331,10 @@
 .empty-state .empty-mark :is(.ribbon, .letter) { animation:none; }
 /* The light keeps sweeping both E wordmarks, the sidebar's and the new chat's (Masih, 8 and 10 Nov). */
 .brand .size-wordmark .light, .empty-state .empty-mark .light { animation-iteration-count:infinite; }
+
+/* Keep panes mounted so expanding a conversation never discards drafts or live views. */
+.app-shell[data-chat-expanded] { grid-template-columns:minmax(0,1fr); }
+.app-shell[data-chat-expanded] > .sidebar,
+.app-shell[data-chat-expanded] .workspace > :is(.workspace-header, .split-session),
+.app-shell[data-chat-expanded] .workspace-body > .side-panel,
+.app-shell[data-chat-expanded] .chat-split > .team-panel { display:none; }

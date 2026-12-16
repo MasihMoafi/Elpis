@@ -6,6 +6,7 @@ import { historyShortcut, isMacPlatform, shortcutLetter } from "@/lib/history-sh
 export type Shortcut = { id: string; group: "Chat" | "Navigation" | "App"; label: string; keys: string[] };
 
 export const SHORTCUTS: Shortcut[] = [
+  { id: "expand-chat", group: "Chat", label: "Expand chat", keys: [] },
   { id: "new-chat", group: "Chat", label: "New chat", keys: ["Ctrl+N"] },
   { id: "queue-message", group: "Chat", label: "Queue a message while Elpis is working", keys: ["Alt+Enter", "Alt+N"] },
   { id: "side-chat", group: "Chat", label: "Toggle side chat", keys: ["Ctrl+;"] },
@@ -88,6 +89,7 @@ export const SHORTCUTS: Shortcut[] = [
 // mouse gestures or keys whose meaning depends on focus in the composer/sidebar.
 const APP_BINDINGS = new Set([
   "new-chat",
+  "expand-chat",
   "side-chat",
   "rename",
   "archive",

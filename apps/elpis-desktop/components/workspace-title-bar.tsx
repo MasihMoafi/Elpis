@@ -1,5 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { PanelLeft, Pause, Play } from "lucide-react";
+import { PanelLeft, Pause, Play, Moon } from "lucide-react";
 import { StopIcon } from "@/components/elpis-icons";
 import { useReadAloud } from "@/components/read-aloud";
 import { AppMenus } from "@/components/app-menus";
@@ -10,12 +10,14 @@ import { NavButtons } from "@/components/nav-buttons";
 import { Button } from "@/components/ui/button";
 import type { createChatNavigation } from "@/lib/chat-navigation";
 import type { useNavHistory } from "@/lib/nav-history";
-import type { useAppPreferences } from "@/lib/preferences";
+import { savePreferences, type useAppPreferences } from "@/lib/preferences";
 import type { createProjectActions } from "@/lib/project-actions";
 import { shortcutTitle } from "@/lib/shortcuts";
 import type { View } from "@/lib/workspace-types";
 
 type Props = {
+  chatExpanded: boolean;
+  showZen: boolean;
   noticeCount: number;
   setReadingHost: (host: HTMLSpanElement | null) => void;
   desktop: boolean;
@@ -53,6 +55,8 @@ export function ReadingControls() {
 }
 
 export function WorkspaceTitleBar({
+  chatExpanded,
+  showZen,
   noticeCount,
   setReadingHost,
   desktop,
@@ -71,6 +75,19 @@ export function WorkspaceTitleBar({
   narrow,
   shortcutAction,
 }: Props) {
+  const zen = showZen && (
+    <Button
+      variant={preferences.zenMode ? "secondary" : "ghost"}
+      size="sm"
+      aria-label="Zen"
+      aria-pressed={preferences.zenMode}
+      title={preferences.zenMode ? "Turn off Zen" : "Pin this window and quiet routine alerts"}
+      onClick={() => savePreferences({ zenMode: !preferences.zenMode })}
+    >
+      <Moon size={16} aria-hidden="true" />
+      <span className="max-lg:hidden">Zen</span>
+    </Button>
+  );
   return (
     <>
       {desktop && (
@@ -82,7 +99,7 @@ export function WorkspaceTitleBar({
             onBack={() => goHistory(-1)}
             onForward={() => goHistory(1)}
           />
-          {(sidebarCollapsed || !sidebar) && (
+          {!chatExpanded && (sidebarCollapsed || !sidebar) && (
             <Button
               className={sidebarCollapsed || (panelShown && panelDrawer) ? undefined : "sidebar-open-narrow"}
               variant="ghost"
@@ -109,6 +126,7 @@ export function WorkspaceTitleBar({
           />
           <div className="title-bar-actions">
             <span className="contents" ref={setReadingHost} />
+            {zen}
             <MatildaCompanion noticeCount={noticeCount} />
             <AppUpdate inTitleBar />
             <WindowControls />
@@ -119,6 +137,7 @@ export function WorkspaceTitleBar({
         <div className="title-bar">
           <div className="title-bar-actions">
             <span className="contents" ref={setReadingHost} />
+            {zen}
             <MatildaCompanion noticeCount={noticeCount} />
           </div>
         </div>

@@ -175,7 +175,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
   useEffect(() => {
     if (loaded) reportSidebar(loose);
   }, [loaded, loose]);
-  useWorkspaceShortcuts({
+  const chatExpanded = useWorkspaceShortcuts({
     shortcutAction,
     selected,
     ordered,
@@ -395,6 +395,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
   forward.revealPlacement = revealPlacement;
   return {
     ...previous,
+    chatExpanded,
     sidebarModel,
     sidebarThreads,
     trashChats,
