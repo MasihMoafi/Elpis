@@ -128,7 +128,7 @@
 .markdown :not(pre) > code { unicode-bidi:isolate; }
 .usage-reset { font-size:var(--text-xs); color:var(--muted-foreground); margin:2px 0 0; }
 .usage-value.high { color:var(--warning, #b45309); } .usage-value.critical { color:var(--destructive); }
-.usage-summary { display:grid; grid-template-columns:max-content minmax(0,1fr) max-content; gap:6px; width:100%; margin:0; padding:8px; border:0; background:none; color:var(--foreground); text-align:left; cursor:pointer; }
+.usage-summary { display:grid; align-items:center; grid-template-columns:max-content minmax(0,1fr) max-content; gap:6px; width:100%; margin:0; padding:8px; border:0; background:none; color:var(--foreground); text-align:left; cursor:pointer; }
 .usage-summary:hover { background:var(--hover); }
 .usage-row { grid-column:1/-1; display:grid; grid-template-columns:subgrid; align-items:center; font-size:var(--text-xs); }
 .usage-row > :first-child { grid-area:1/1; justify-self:start; }
@@ -353,13 +353,22 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 /* The rounded editor sits inside a continuous rim and footer. Read-only notices
    and the other corner styles keep their existing independent surfaces. */
 .composer-frame { display:contents; }
-:root[data-corners="rounded"] .composer-frame:has(> .composer) {
+:root[data-corners="rounded"] .composer-wrap {
   --frame-inset:6px;
   --editor-radius:calc(2 * var(--corner-radius-lg));
-  display:block; max-width:var(--transcript-width, 740px); margin-inline:auto;
-  padding:var(--frame-inset); border-radius:calc(var(--editor-radius) + var(--frame-inset));
-  background:color-mix(in srgb, var(--ink) 12%, var(--canvas));
+  --frame-radius:calc(var(--editor-radius) + var(--frame-inset));
+  --composer-rim:color-mix(in srgb, var(--ink) 12%, var(--canvas));
 }
+:root[data-corners="rounded"] .composer-frame:has(> .composer) {
+  display:block; max-width:var(--transcript-width, 740px); margin-inline:auto;
+  padding:var(--frame-inset); border-radius:var(--frame-radius);
+  background:var(--composer-rim);
+}
+:root[data-corners="rounded"] .composer-tray:has(+ .composer-working:empty + .composer-frame > .composer) {
+  margin-bottom:0; border:0; border-radius:var(--frame-radius) var(--frame-radius) 0 0;
+  background:var(--composer-rim); padding:var(--frame-inset) 14px 0;
+}
+:root[data-corners="rounded"] .composer-tray:has(+ .composer-working:empty + .composer-frame > .composer)::before { content:none; }
 :root[data-corners="rounded"] .composer-frame > .composer {
   border-radius:var(--editor-radius); box-shadow:0 1px 2px var(--thread-hairline);
 }
@@ -570,6 +579,11 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 }
 .thread-disclosure:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
 /* Keep the chat list's native drag image and solid source row. Reordering a button is not a button press. */
+.reorder-preview {
+  position:fixed; top:0; right:100%; pointer-events:none; width:max-content; max-width:16rem;
+  padding:6px 12px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  border:1px solid var(--primary); background:var(--card); color:var(--foreground); font-size:var(--text-sm);
+}
 [data-reorder] { transition:none; translate:none; }
 [data-reorder][data-drop="before"] { box-shadow:inset 0 2px 0 0 var(--primary); }
 [data-reorder][data-drop="after"] { box-shadow:inset 0 -2px 0 0 var(--primary); }

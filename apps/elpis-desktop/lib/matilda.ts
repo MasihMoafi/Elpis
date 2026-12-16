@@ -58,12 +58,11 @@ export const PROTOCOL = [
 ].join("\n\n");
 
 const PERSONA_KEY = "elpis-matilda-persona";
-function selectedCustomCharacter() {
-  const { selectedCharacter } = readPreferences();
+function selectedCustomCharacter(selectedCharacter = readPreferences().selectedCharacter) {
   return readCustomCharacters().find(item => item.id === selectedCharacter);
 }
-export const savedPersona = () => {
-  const character = selectedCustomCharacter();
+export const savedPersona = (characterId?: string) => {
+  const character = selectedCustomCharacter(characterId);
   if (character) return `You are ${character.name}.\n\n${character.personality}`;
   try {
     const persona = appStorage().getItem(PERSONA_KEY);

@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const { fixture, CWD } = require('./parity-fixture.cts');
 const { drag } = require('./settings-reorder-check.cts');
+const { openSettings } = require('./controls.cts');
 type Locator = { locator(selector: string): Locator; evaluateAll<T>(fn: (rows: HTMLElement[]) => T): Promise<T>; evaluate<T>(fn: (row: HTMLElement) => T): Promise<T>; hover(): Promise<void>; click(): Promise<void>; waitFor(): Promise<void>; count(): Promise<number>; getAttribute(name: string): Promise<string | null> };
 type Page = { locator(selector: string): Locator };
 type Chat = { id: string; name: string; cwd: string; updatedAt: number; status: { type: string; activeFlags?: string[] } };
@@ -23,6 +24,35 @@ function open(chats: Chat[], storage: Record<string, string> = {}, extra: Record
   } });
 }
 const attention = (unread: string[]) => ({ 'elpis-chat-attention-v1': JSON.stringify({ unread, plans: {} }) });
+
+test('dragging a settings page previews only its label and releases the preview after the drop', async () => {
+  const f = await fixture({ width: 1200, height: 1000 });
+  const page: import('playwright-core').Page = f.page;
+  try {
+    await openSettings(page, 'General');
+    const sections = page.locator('details[aria-label="Sidebar sections"]');
+    if (await sections.getAttribute('open') === null) await sections.locator('summary').press('Enter');
+    const titles = sections.locator('[draggable="true"] .settings-row-title');
+    const preview = await page.evaluateHandle(() => {
+      const original = DataTransfer.prototype.setDragImage;
+      const snapshot = { text: '', width: 0, height: 0, children: 0, element: null as Element | null };
+      DataTransfer.prototype.setDragImage = function (element, x, y) {
+        const { width, height } = element.getBoundingClientRect();
+        Object.assign(snapshot, { text: element.textContent, width, height, children: element.childElementCount, element });
+        original.call(this, element, x, y);
+      };
+      return snapshot;
+    });
+    await drag(page, titles.filter({ hasText: 'Workflows' }), titles.filter({ hasText: 'Lab' }));
+    await eventually(async () => assert.equal(await titles.first().innerText(), 'Workflows'));
+    const image = await preview.evaluate(({ text, width, height, children }) => ({ text, width, height, children }));
+    assert.equal(image.text, 'Workflows');
+    assert.equal(image.children, 0);
+    assert.ok(image.width > 0 && image.width < 300 && image.height > 0 && image.height < 50, JSON.stringify(image));
+    await eventually(async () => assert.equal(await preview.evaluate(state => state.element?.isConnected), false));
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 for (const list of ['Recents', 'Work']) test(`dropping within ${list} immediately saves the order without waiting for project membership`, async () => {
   const chats = [chat('chat-a', 30), chat('chat-b', 20), chat('chat-c', 10)];

@@ -20,6 +20,22 @@ type Options = {
   dropInto?: (id: string, target: string) => boolean | "middle";
 };
 
+/** Chromium can capture the whole composited settings pane when it snapshots a row. */
+function setRowDragImage({ currentTarget: row, dataTransfer }: DragEvent<HTMLElement>) {
+  const title = row.querySelector(".settings-row-title, .thread-title, .sidebar-group-name")?.textContent?.trim()
+    || row.getAttribute("aria-label")?.trim();
+  if (!title) return;
+  const preview = row.ownerDocument.createElement("span");
+  preview.className = "reorder-preview hud-cut";
+  preview.dir = "auto";
+  preview.setAttribute("aria-hidden", "true");
+  preview.textContent = title;
+  row.ownerDocument.body.append(preview);
+  // The browser takes the snapshot after dragstart has finished.
+  requestAnimationFrame(() => preview.remove());
+  dataTransfer.setDragImage(preview, 12, 12);
+}
+
 /** The chat list's native drag interaction. Lists own their membership and save transaction; every row shares
  * the preview, insertion line, cancellation and keyboard movement. No wrapper changes the row or its menu. */
 export function useReorder({ dragType, order, onMove, canDrop = () => true, dropInto = () => false }: Options) {
@@ -108,6 +124,7 @@ export function useReorder({ dragType, order, onMove, canDrop = () => true, drop
         event.stopPropagation();
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData(dragType, id);
+        setRowDragImage(event);
       },
       onDragEnd: clear,
       onKeyDown: (event: KeyboardEvent<HTMLElement>) => {

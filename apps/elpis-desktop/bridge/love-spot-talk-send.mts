@@ -1,6 +1,9 @@
 import { CONFIG_OPTIONS } from "./elpis-features.mts";
 import { attachmentInput } from "./attachments.mts";
 import { agentColor } from "../lib/love-spot.ts";
+import {
+  BOARD_ACTION_HEADER, BOARD_NOTES_HEADER, BOARD_PICTURE_ID, PAINTING_FILE, PAINTING_ID, UNCHANGED_DRAWING,
+} from "../lib/love-spot-context.mts";
 import { PAINTING } from "./love-spot-talk-prompt.mts";
 import { object, BridgeError, text } from "./validate.mts";
 import type { Client, Entry, Item, Scene } from "./love-spot-talk-types.mts";
@@ -103,7 +106,7 @@ export function messageAttachments(scene: Scene, unchanged: boolean, action: unk
       author: agentColor(e.strokeColor, e.id) ? "agent" : "user",
       text: e.originalText || e.text || "",
     }));
-  const seen = unchanged ? "\nThe drawing is as it was in the last picture you saw." : "";
+  const seen = unchanged ? UNCHANGED_DRAWING : "";
   const context = pinned
     ? "The user is messaging you in your pinned chat. Respond to their words directly. Board notes are background only. Discuss a drawing only when relevant."
     : "The user is writing or drawing on the shared Love Spot board.";
@@ -111,7 +114,7 @@ export function messageAttachments(scene: Scene, unchanged: boolean, action: unk
     textFile(
       "love-spot-notes",
       "Love Spot notes.txt",
-      `Current Love Spot board notes (by colour):\n${JSON.stringify(notes)}${seen}\n${context}`,
+      `${BOARD_NOTES_HEADER}${JSON.stringify(notes)}${seen}\n${context}`,
     ),
   ];
   if (action)
@@ -119,16 +122,16 @@ export function messageAttachments(scene: Scene, unchanged: boolean, action: unk
       textFile(
         "matilda-action",
         "Matilda action result.txt",
-        `The app executed this direct request. Report the actual result briefly; do not execute it again. ${JSON.stringify(action)}`,
+        `${BOARD_ACTION_HEADER}${JSON.stringify(action)}`,
       ),
     );
   if (persona) attachments.push(textFile("love-spot-persona", "Who you are.txt", persona));
-  attachments.push(textFile("love-spot-painting", "How to paint.txt", PAINTING));
+  attachments.push(textFile(PAINTING_ID, PAINTING_FILE, PAINTING));
   return attachments;
 }
 
 export const pictureAttachment = (picture: string): Attachment => ({
-  id: "love-spot-picture",
+  id: BOARD_PICTURE_ID,
   name: "view.png",
   type: "image",
   mimeType: "image/png",

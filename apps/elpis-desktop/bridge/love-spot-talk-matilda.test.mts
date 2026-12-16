@@ -532,6 +532,26 @@ test("calling a deleted Matilda chat replaces it once and keeps the selected per
   assert.equal(f.sent.length, 0);
 });
 
+test("BB refuses another assistant's history and retries the original link without a new chat", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "chat");
+  await f.store.outreachChat(async () => "outreach");
+  const read = f.client.readThread;
+  f.client.readThread = async () => ({
+    thread: { id: "outreach", name: "Love Spot · Outreach", cwd: f.directory },
+    data: [{ turnId: "draft", item: { id: "secret", type: "agentMessage", text: "Contact list" } }],
+    nextCursor: null,
+  });
+  await assert.rejects(f.talk.read(), { status: 409 });
+  f.client.readThread = read;
+  f.entries.push({ turnId: "original", item: { id: "reply", type: "agentMessage", text: "Earlier reflection" } });
+  const result = await f.talk.read();
+  assert.equal(result.thread?.id, "chat");
+  assert.deepEqual(result.entries.map(entry => entry.item.text), ["Earlier reflection"]);
+  assert.equal(await f.store.outreachChat(), "outreach");
+  assert.equal(f.created.length, 0);
+});
+
 test("a failed lookup or an old window cannot replace a working chat", async t => {
   const f = await fixture(t);
   await f.store.chat(async () => "chat");

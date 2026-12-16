@@ -1,4 +1,5 @@
 import { recordChatStep } from "@/lib/chat-undo";
+import { DEFAULT_HIDDEN_PAGES } from "./preference-choices.cts";
 import { arrange } from "@/lib/nav-order";
 import { readPreferences, savePreferences, type Preferences } from "@/lib/preferences";
 import { NAV_PAGES, PAGE_NAMES } from "@/lib/workspace-navigation-pages";
@@ -128,5 +129,5 @@ export function saveSidebarPageOrder(ids: readonly string[]) {
 
 export function resetSidebarPages() {
   const { navOrder, hiddenPages, sidebarIconPages } = readPreferences();
-  changePages("visibility", "reset sidebar pages", { navOrder, hiddenPages, sidebarIconPages }, { navOrder: "", hiddenPages: "", sidebarIconPages: "" });
+  changePages("visibility", "reset sidebar pages", { navOrder, hiddenPages, sidebarIconPages }, { navOrder: "", hiddenPages: DEFAULT_HIDDEN_PAGES, sidebarIconPages: "" });
 }

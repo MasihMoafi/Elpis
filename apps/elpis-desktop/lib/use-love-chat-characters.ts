@@ -23,6 +23,14 @@ function savedCharacters(text: string): Record<string, string> {
   return {};
 }
 
+/** Older preferences mixed manual picks with the character restored by opening a conversation.
+ * Keep independent picks. A saved chat alone never chooses the owner of the BB pin. */
+export function pinnedCharacterId(preferences: Pick<Preferences, "pinnedCharacter" | "selectedCharacter" | "loveChatCharacters">) {
+  if (preferences.pinnedCharacter) return preferences.pinnedCharacter;
+  const previous = preferences.selectedCharacter;
+  return previous && !Object.values(savedCharacters(preferences.loveChatCharacters)).includes(previous) ? previous : MATILDA;
+}
+
 export type ConversationSpeaker =
   | { kind: "agent"; name: string }
   | { kind: "matilda"; name: "Matilda" }
@@ -79,13 +87,16 @@ export function useLoveChatCharacters(
   selected: Thread | null,
   preferences: Pick<
     Preferences,
-    "loveChatCharacters" | "selectedPalette" | "selectedCharacter" | "themeFollowsLoveChat"
+    "loveChatCharacters" | "selectedPalette" | "selectedCharacter" | "themeFollowsLoveChat" | "pinnedCharacter"
   >,
 ) {
   const { characters, loaded } = useCustomCharacters();
   const saved = useMemo(() => savedCharacters(preferences.loveChatCharacters), [preferences.loveChatCharacters]);
   const chats = useMemo(() => threads.filter(dedicatedChat), [threads]);
-  const current = preferences.selectedCharacter || preferences.selectedPalette;
+  // Opening a saved chat can change the visible theme. New conversations retain the chosen companion.
+  const current = preferences.pinnedCharacter || preferences.selectedCharacter
+    ? pinnedCharacterId(preferences)
+    : preferences.selectedPalette;
   const assigned = useMemo(() => assignCharacters(chats, saved, current), [chats, saved, current]);
   const identities = assigned ?? saved;
   const latest = useRef(preferences);
@@ -106,7 +117,7 @@ export function useLoveChatCharacters(
         patch.selectedCharacter !== now.selectedCharacter ||
         (patch.selectedPalette && patch.selectedPalette !== now.selectedPalette)
       )
-        savePreferences(patch);
+        savePreferences({ ...patch, pinnedCharacter: pinnedCharacterId(now) });
     }
   }, [selected?.id, character]);
   return useMemo(

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { BOARD_PICTURE_ID, PAINTING_FILE, PAINTING_ID, paintingPlaceholder } from "../lib/love-spot-context.mts";
 
 type NativeInput =
   | { type: "text"; text: string; text_elements: { byteRange: { start: number; end: number }; placeholder: string }[] }
@@ -150,11 +151,17 @@ export function attachmentInput(message: unknown, attachments: unknown = [], men
           `${quoted(file.name)} would take the text past ${ATTACHMENT_LIMITS.textChars.toLocaleString("en-US")} characters for one message`,
           413,
         );
+      let placeholder = `Attachment: ${file.name}`;
+      if (file.id === PAINTING_ID && file.name === PAINTING_FILE) {
+        const last = attachments.at(-1);
+        const offset = last?.type === "image" && last.id === BOARD_PICTURE_ID ? attachments.length - 1 - attachments.indexOf(file) : 0;
+        placeholder = paintingPlaceholder(offset);
+      }
       input.push({
         type: "text",
         text: contents,
         text_elements: [
-          { byteRange: { start: 0, end: Buffer.byteLength(contents) }, placeholder: `Attachment: ${file.name}` },
+          { byteRange: { start: 0, end: Buffer.byteLength(contents) }, placeholder },
         ],
       });
     } else throw new AttachmentError("Unsupported attachment type");

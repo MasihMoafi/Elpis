@@ -61,6 +61,8 @@ export type Preferences = {
   selectedPalette: string;
   /** Explicit character id; empty follows the palette for existing built-in selections. */
   selectedCharacter: string;
+  /** A direct character pick for BB, independent of opening a saved Love Spot conversation. */
+  pinnedCharacter: string;
   /** JSON encoded map from Love Spot chat id to its built-in or custom character id. */
   loveChatCharacters: string;
   /** Opening a Love Spot chat switches to that chat's character and theme. */
@@ -85,6 +87,7 @@ export type Preferences = {
 };
 export const DEFAULT_PREFERENCES: Preferences = {
   selectedCharacter: "",
+  pinnedCharacter: "",
   loveChatCharacters: "{}",
   themeFollowsLoveChat: false,
   speakMatildaReplies: true,

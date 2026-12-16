@@ -67,10 +67,14 @@ test('Agents distinguishes the assignment from the current step on hover and key
     assert.doesNotMatch(text, /candidate is signed|Outdated step|Future step/);
     await page.mouse.move(2, 2);
     await tip.waitFor({ state: 'hidden' });
-    await row.focus();
+    const leadToggle = page.locator('.team-panel').getByRole('button', { name: 'Collapse Review parser changes', exact: true });
+    await leadToggle.press('Tab');
+    // Either direct report can come first as activity changes.
+    if (await page.locator('.team-row[data-thread-id="check_dates"]:focus').count()) await page.keyboard.press('Tab');
+    assert.ok(await row.evaluate(node => document.activeElement === node), 'Tab reaches the worker from its lead');
     await tip.waitFor();
     assert.deepEqual(workerReads(f), []);
-    await row.press('Enter');
+    await page.keyboard.press('Enter');
     await page.getByText('Parser review started', { exact: true }).waitFor();
     const open = page.getByRole('button', { name: 'Assignment', exact: true });
     await open.press('Enter');

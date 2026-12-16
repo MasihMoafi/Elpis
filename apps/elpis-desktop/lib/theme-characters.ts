@@ -33,8 +33,10 @@ export function customCharacterImage(character: CustomCharacter) {
   return "url" in character.portrait ? character.portrait.url : THEME_CHARACTERS[character.portrait.builtin]?.image ?? MATILDA_SHOTS.softSmile;
 }
 /** Embed the same chosen picture on the board, including a locally stored custom portrait. */
-export async function selectedBoardPortrait(): Promise<string | undefined> {
-  const { selectedCharacter, selectedPalette } = readPreferences();
+export async function selectedBoardPortrait(characterId?: string): Promise<string | undefined> {
+  const preferences = readPreferences();
+  const selectedCharacter = characterId ?? preferences.selectedCharacter;
+  const { selectedPalette } = preferences;
   const custom = readCustomCharacters().find(item => item.id === selectedCharacter);
   const source = custom ? customCharacterImage(custom) : THEME_CHARACTERS[selectedCharacter || selectedPalette]?.image;
   if (source?.startsWith("data:image/svg+xml")) return undefined;
@@ -50,10 +52,15 @@ export async function selectedBoardPortrait(): Promise<string | undefined> {
   });
 }
 /** An explicit companion takes precedence over the palette default. */
-export function useThemeCharacter() {
-  const { selectedPalette, selectedCharacter, customThemes } = usePreferences(), { characters } = useCustomCharacters();
+export function useThemeCharacter(characterId?: string) {
+  const { selectedPalette, selectedCharacter: selected, customThemes } = usePreferences(), { characters } = useCustomCharacters();
+  const selectedCharacter = characterId ?? selected;
   const custom = characters.find(item => item.id === selectedCharacter);
-  if (custom) return { name: custom.name, image: customCharacterImage(custom), theme: [...BUILT_IN_THEMES, ...parseCustomThemes(customThemes)].find(theme => theme.id === custom.themeId)?.name ?? "Current theme" };
+  if (custom) return {
+    name: custom.name,
+    image: customCharacterImage(custom),
+    theme: [...BUILT_IN_THEMES, ...parseCustomThemes(customThemes)].find(theme => theme.id === custom.themeId)?.name ?? "Current theme",
+  };
   return THEME_CHARACTERS[selectedCharacter || selectedPalette] ?? null;
 }
 /** Who the person is talking to in Love Spot. */

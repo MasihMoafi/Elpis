@@ -26,10 +26,40 @@ test("the real store accepts the seed, keeps other preferences and seeds only on
   await store.set(PREFERENCES_KEY, JSON.stringify({ navOrder: "customize" }));
   await seedShippedDefaults(store);
   const saved = JSON.parse((store.read() as Record<string, string>)[PREFERENCES_KEY]!);
-  assert.deepEqual(saved, { navOrder: "customize", hiddenPages: "experimentLab", profileAsked: false });
+  assert.deepEqual(saved, { navOrder: "customize", hiddenPages: "experimentLab", profileAsked: false, sidebarDefaultsVersion: 1 });
   const revision = store.snapshot().revision;
   await seedShippedDefaults(store);
   assert.equal(store.snapshot().revision, revision, "a second start changes nothing");
+});
+
+test("Lab stays hidden after an old reset, but a later choice to show it survives startup", async () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const { createStateStore }: typeof import("./state.cts") = require("./state.cts");
+  const { seedShippedDefaults, PREFERENCES_KEY: key }: typeof import("./preferences.cts") = require("./preferences.cts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "elpis-lab-seed-"));
+  try {
+    for (const [before, after] of [
+      ["", "experimentLab"],
+      ["ledger,canvas", "ledger,canvas,experimentLab"],
+      ["experimentLab,canvas", "experimentLab"],
+      ["customize,experimentLab", "customize,experimentLab"],
+    ] as const) {
+      const file = path.join(dir, `workspace-${before}.json`);
+      const store = createStateStore(file);
+      const other = { profileAsked: true, navOrder: "ledger,mother", sidebarIconPages: "mother" };
+      await store.set(key, JSON.stringify({ ...other, hiddenPages: before }));
+      await seedShippedDefaults(store);
+      const expected = { ...other, sidebarDefaultsVersion: 1, hiddenPages: after };
+      assert.deepEqual(JSON.parse((store.read() as Record<string, string>)[key]!), expected);
+      const visible = after.split(",").filter(id => id !== "experimentLab").join(",");
+      await store.patch({ key, changes: { hiddenPages: visible }, baseRevision: store.snapshot().revision! }, 1);
+      const reopened = createStateStore(file);
+      await seedShippedDefaults(reopened);
+      assert.deepEqual(JSON.parse((reopened.read() as Record<string, string>)[key]!), { ...expected, hiddenPages: visible });
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("Close to tray is off unless saved on; the Quick Entry shortcut is Ctrl+Alt+Space unless saved, and empty turns it off", () => {

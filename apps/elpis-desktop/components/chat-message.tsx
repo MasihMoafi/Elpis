@@ -62,6 +62,7 @@ import { noticeOf } from "@/lib/workflow-notice";
 import { reasoningOf, stepLabel, summarize } from "@/lib/steps";
 // Built into the page, as the board has it: no request that can fail or arrive late (Masih, 23 Oct).
 import { isPortraitInstruction, replyPortrait } from "@/bridge/matilda-face.cts";
+import { loveSpotContextIndices } from "@/lib/love-spot-context.mts";
 import type { ConversationSpeaker } from "@/lib/use-love-chat-characters";
 import { ReplyFace } from "@/components/matilda-face";
 import { runCard } from "@/lib/run-card";
@@ -123,11 +124,13 @@ export function ChatMessage({
   const notice = noticeOf(item);
   if (notice) return <WorkflowNoticeStep notice={notice} />;
   if (item.type === "userMessage") {
-    const content = list(item.content)
-        .map(object)
-        .filter(part => !isPortraitInstruction(part)),
-      attached = content
-        .map((part, index) => ({ part, index, file: fileAttachment(part) }))
+    const recorded = list(item.content).map(object),
+      context = loveSpotContextIndices(recorded),
+      visible = recorded.map((part, index) => ({ part, index }))
+        .filter(({ part, index }) => !context?.has(index) && !isPortraitInstruction(part)),
+      content = visible.map(({ part }) => part),
+      attached = visible
+        .map(({ part, index }) => ({ part, index, file: fileAttachment(part) }))
         .filter(({ part, file }) => part.type !== "text" || file),
       previews = pendingImageFiles(pendingImages).map(file => ({
         file, label: attachmentLabel({ type: "image", name: file.name }),

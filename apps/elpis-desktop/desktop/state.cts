@@ -27,6 +27,7 @@ const textJournalPatch = (value: unknown) =>
 type PreferenceRule = string | readonly (string | number)[];
 const preferenceTypes: Record<string, PreferenceRule> = {
   selectedCharacter: "string",
+  pinnedCharacter: "string",
   loveChatCharacters: "string",
   themeFollowsLoveChat: "boolean",
   speakMatildaReplies: "boolean",
@@ -73,6 +74,7 @@ function preferencePatch(value: unknown, writer: number | null | undefined) {
     typeof value === "object" &&
     !Array.isArray(value) &&
     Object.entries(value).every(([key, item]) => {
+      if (key === "sidebarDefaultsVersion") return writer === null && item === 1;
       if (key === "quickEntryShortcut") return writer === null && typeof item === "string";
       const type = Object.hasOwn(preferenceTypes, key) ? preferenceTypes[key] : null;
       return (

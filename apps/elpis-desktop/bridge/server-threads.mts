@@ -4,6 +4,7 @@ import { elpisHome } from "./client-paths.mts";
 import { elpisChatRefusal } from "./router/mother-agent.mts";
 import { createHash } from "node:crypto";
 import { readProjectLedger } from "./project-ledger.mts";
+import { preferredLedgerRoot } from "../lib/project-checklist.ts";
 export { readProjectLedger };
 import { lstat, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -86,7 +87,16 @@ const THREAD_POST_OPS: Record<
 type Client = import("./server-http.mts").ServerState["client"];
 /** The last project list each bridge client gave, so a report for one of them needs no second listing. */
 const codebaseProjectsSeen = new WeakMap<Client, CodebaseProject[]>();
-async function knownCodebaseProjects(client: Client) {
+const scanning = new WeakMap<Client, Promise<CodebaseProject[]>>();
+function knownCodebaseProjects(client: Client) {
+  const pending = scanning.get(client);
+  if (pending) return pending;
+  const next = scanCodebaseProjects(client).finally(() => scanning.delete(client));
+  scanning.set(client, next);
+  return next;
+}
+
+async function scanCodebaseProjects(client: Client) {
   const chats: { cwd?: unknown; usedAt?: unknown }[] = [];
   let cursor: string | null | undefined;
   // His newest 1,000 chats are enough to name the projects he works in.
@@ -231,7 +241,14 @@ export async function handleThreadRoutes(
           hasLedger: await lstat(join(project.root, ".elpis-ledger.json")).then(info => info.isFile(), () => false),
         })))
       : projects;
-    json(response, 200, { projects: entries, current });
+    const initialRoot = url.searchParams.get("includeLedger") === "1"
+      ? preferredLedgerRoot(entries, url.searchParams.get("preferred"), current)
+      : undefined;
+    // Only roots found above are eligible. A damaged ledger must not block the chooser.
+    const initialLedger = initialRoot
+      ? await client.projectLedger(initialRoot).then(data => ({ root: initialRoot, data }), () => undefined)
+      : undefined;
+    json(response, 200, { projects: entries, current, initialLedger });
     return true;
   }
   // The Codebase page for a project from that list; any other folder is refused, so the page reads only his projects.

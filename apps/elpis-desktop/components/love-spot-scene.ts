@@ -1,6 +1,7 @@
 "use client";
 import type { BoardPage, Drawing, Saved } from "./love-spot-types.ts";
 import { exportToBlob, serializeAsJSON } from "@excalidraw/excalidraw";
+import { BOARD_EXPORT_SIZE } from "@/lib/love-spot-context.mts";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
 import { api } from "@/lib/api";
@@ -76,7 +77,7 @@ export async function savePicture(data: Saved) {
     files: data.scene.files,
     mimeType: "image/png",
     exportPadding: 24,
-    maxWidthOrHeight: 2400,
+    maxWidthOrHeight: BOARD_EXPORT_SIZE,
   });
   const dataURL = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();

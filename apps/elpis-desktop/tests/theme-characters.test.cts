@@ -294,3 +294,68 @@ for (const [saved, name, next] of [
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('opening Violet leaves BB and Outreach with their own faces, messages and identities', async () => {
+  const { fixture, CWD } = require('./parity-fixture.cts');
+  const sent: { profile: string; text: string; persona?: string; portrait?: string }[] = [];
+  const f = await fixture({
+    threads: [{ id: 'chat-a', name: 'Love Spot', cwd: CWD, status: { type: 'idle' } }],
+    chat: [['saved', 'A question for Violet', 'Violet’s saved answer.']],
+    storage: { 'elpis-preferences-v1': JSON.stringify({
+      selectedCharacter: 'palette-violet', loveChatCharacters: JSON.stringify({ 'chat-a': 'palette-violet' }),
+    }) },
+    routes: {
+      '/api/characters': () => ({ characters: [] }),
+      '/api/love-spot/companion': () => ({ pinned: true, threadId: 'original-bb', favorite: null, music: null, reason: '' }),
+      '/api/love-spot/voice/settings': () => ({ muted: true, enabled: false }),
+      '/api/love-spot/talk': (body: { text: string } | null, url: URL) => {
+        const profile = url.searchParams.get('profile') ?? 'bb';
+        if (body) sent.push({ profile, ...body });
+        const text = profile === 'bb' ? 'Earlier reflection.' : 'Earlier follow-up.';
+        const recent = sent.find(item => item.profile === profile);
+        return { busy: false, thread: { id: profile === 'bb' ? 'original-bb' : 'outreach' },
+          entries: [
+            { turnId: 'earlier', item: { id: 'answer', type: 'agentMessage', text } },
+            ...(recent ? [
+              { turnId: 'new', item: { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: recent.text }] } },
+              { turnId: 'new', item: { id: 'reply', type: 'agentMessage', text: profile === 'bb' ? 'Reflection ready.' : 'Follow-up ready.' } },
+            ] : []),
+          ] };
+      },
+    },
+  });
+  try {
+    await f.open('chat-a');
+    const page: import('playwright-core').Page = f.page;
+    const violet = page.locator('.message.agent:visible').filter({ hasText: 'Violet’s saved answer.' });
+    await violet.locator('img[data-character="Violet"]').waitFor();
+    const pin = page.getByRole('region', { name: 'Pinned Matilda' });
+    await pin.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+    const bb = pin.getByRole('dialog', { name: 'Small chat with Matilda' });
+    await bb.getByText('Earlier reflection.').waitFor();
+    await pin.locator('.matilda-face .matilda-avatar-light, .matilda-face .matilda-avatar-dark').first().waitFor({ state: 'attached' });
+    assert.equal(await pin.locator('img[data-character="Violet"]').count(), 0);
+    await bb.getByRole('textbox').fill('Review my reflection');
+    await bb.getByRole('button', { name: 'Send to Matilda' }).click();
+    await bb.getByText('Reflection ready.').waitFor();
+    assert.equal(sent[0]?.profile, 'bb');
+    assert.match(sent[0]?.persona ?? '', /White Book/);
+    assert.equal(sent[0]?.portrait, undefined);
+    await bb.getByRole('button', { name: 'Outreach', exact: true }).click();
+    const outreach = pin.getByRole('dialog', { name: 'Small chat with Outreach' });
+    await outreach.getByText('Earlier follow-up.').waitFor();
+    await outreach.getByRole('img', { name: 'Matilda wearing sunglasses' }).first().waitFor();
+    await outreach.getByRole('textbox').fill('Review the next contact');
+    await outreach.getByRole('button', { name: 'Send to Outreach' }).click();
+    await outreach.getByText('Follow-up ready.').waitFor();
+    assert.equal(sent[1]?.profile, 'outreach');
+    assert.equal(sent[1]?.persona, undefined);
+    assert.equal(sent[1]?.portrait, undefined);
+    await outreach.getByRole('button', { name: 'BB', exact: true }).click();
+    await bb.getByText('Reflection ready.').waitFor();
+    assert.equal(await bb.getByText('Follow-up ready.').count(), 0);
+    assert.equal(await pin.locator('.matilda-outreach-face, img[data-character="Violet"]').count(), 0);
+    assert.equal(await violet.locator('.speaker').innerText(), 'Violet');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

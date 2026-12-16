@@ -545,7 +545,7 @@ export function ReadAloud({
               play: (id, text, literal) => play(id, text, literal),
               stream: id => void play(id),
               live: (id, speaker) => {
-                if (source.available) return openLive(id, false, speaker === "matilda" || matilda);
+                if (source.available) return openLive(id, false, speaker === undefined ? matilda : speaker === "matilda");
                 setError({ id, message: "The selected read aloud source is unavailable. Check Models & accounts." });
                 return null;
               },

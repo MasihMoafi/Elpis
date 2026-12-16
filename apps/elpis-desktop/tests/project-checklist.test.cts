@@ -3,6 +3,61 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const { fixture } = require('./parity-fixture.cts');
 
+test('Ledger opens from the listing, stays readable during a slow return and never mixes project responses', async () => {
+  const projects = ['demo', 'other'].map(name => ({ root: '/work/' + name, name, usedAt: 1, hasLedger: true }));
+  const snapshot = (name: string) => ({ name, tasks: [
+    { id: 'release', title: name + ' release', area: 'Delivery', priority: 1, status: 'Open', note: '', needs: [] },
+  ] });
+  let unlock!: () => void;
+  const blocked = new Promise<void>(resolve => { unlock = resolve; });
+  let slow = false;
+  let otherName = 'Other';
+  const reads: string[] = [];
+  const f = await fixture({ routes: {
+    '/api/codebase/projects': async (_: unknown, url: URL) => {
+      if (slow) await blocked;
+      return { projects, current: '/work/demo', initialLedger: url.searchParams.has('includeLedger')
+        ? { root: '/work/demo', data: snapshot('Demo') } : undefined };
+    },
+    '/api/codebase/ledger': async (_: unknown, url: URL) => {
+      const root = url.searchParams.get('root');
+      reads.push(root ?? '');
+      if (root === '/work/other') return snapshot(otherName);
+      if (slow) await blocked;
+      return snapshot('Updated demo');
+    },
+  } });
+  try {
+    const { page } = f;
+    const chat = page.locator('.thread-row[data-thread-id="chat-a"] .thread-link');
+    const ledger = page.locator('.nav-list').getByRole('button', { name: 'Ledger', exact: true });
+    const heading = (name: string) => page.locator('.ledger-details').getByRole('heading', { name, exact: true });
+    await chat.click();
+    await ledger.click();
+    await heading('Demo release').waitFor();
+    assert.deepEqual(reads, [], 'initial checklist does not require a second request');
+    await chat.click();
+    await page.locator('.project-ledger').waitFor({ state: 'detached' });
+    slow = true;
+    const started = (path: string) => page.waitForRequest((request: { url(): string }) => new URL(request.url()).pathname === path);
+    await Promise.all([started('/api/codebase/projects'), started('/api/codebase/ledger'), ledger.click()]);
+    await heading('Demo release').waitFor();
+    await page.getByRole('combobox', { name: 'Project' }).click();
+    await page.locator('[data-project-root="/work/other"]').click();
+    await heading('Other release').waitFor();
+    const refreshed = page.waitForResponse((response: { url(): string }) => new URL(response.url()).pathname === '/api/codebase/projects');
+    unlock();
+    await refreshed;
+    otherName = 'Refreshed other';
+    await page.getByRole('button', { name: 'Refresh project ledger' }).click();
+    await heading('Refreshed other release').waitFor();
+    assert.equal(await page.getByRole('combobox', { name: 'Project' }).innerText(), 'other');
+    assert.equal(await heading('Other release').count(), 0);
+    assert.equal(await page.getByText('Updated demo release', { exact: true }).count(), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { unlock(); await f.close(); }
+});
+
 test('Ledger exports only matching evidence and reveals a hidden prerequisite before keyboard navigation', async () => {
   const project = { root: '/work/demo', name: 'demo', hasLedger: true, usedAt: 1 };
   const tasks = [

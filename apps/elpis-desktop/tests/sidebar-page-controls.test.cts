@@ -122,7 +122,7 @@ test('Pages submenu restores individual pages and resets page order without rese
   await (await quickMenu()).getByRole('menuitem', { name: 'Reset pages', exact: true }).click();
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  await check(pages);
+  await check(pages.filter(name => name !== 'Lab'));
   await settings();
   assert.equal(await display('Schedule').innerText(), 'Icon and text');
   assert.equal(await page.getByRole('switch', { name: 'Show Projects in the sidebar', exact: true }).getAttribute('aria-checked'), 'false');
@@ -180,5 +180,5 @@ test('keyboard display choices survive reload, retain page access and reset to l
   await page.getByRole('button', { name: 'Reset pages', exact: true }).click();
   await leaveSettings(page);
   await page.reload();
-  await check(pages);
+  await check(pages.filter(name => name !== 'Lab'));
 });

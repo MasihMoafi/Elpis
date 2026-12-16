@@ -9,6 +9,7 @@ type SeedStore = ReadStore & {
   ) => Promise<unknown>;
 };
 const { DEFAULT_SHORTCUT }: typeof import("./quick-entry.cts") = require("./quick-entry.cts");
+const { DEFAULT_HIDDEN_PAGES }: typeof import("../lib/preference-choices.cts") = require("../lib/preference-choices.cts");
 const PREFERENCES_KEY_VALUE = "elpis-preferences-v1";
 function saved(store: ReadStore | undefined): Record<string, unknown> {
   try {
@@ -22,19 +23,21 @@ function saved(store: ReadStore | undefined): Record<string, unknown> {
 const closeNeedsConfirmationImpl = (store: ReadStore) => saved(store).confirmClose === true;
 /** Settings → General → Close to tray; off by default. */
 const closesToTrayImpl = (store: ReadStore) => saved(store).closeToTray === true;
-/** What the packaged app ships hidden (22 Oct): the pages that do not work yet. The renderer's own defaults
- * (lib/preferences.ts) show everything, so a browser and the tests see every page. To bring one back, save its preference
- * (hiddenPages without the page's id) or remove it here. */
-const SHIPPED_DEFAULTS_VALUE = { hiddenPages: "experimentLab", profileAsked: false };
-/** Unhide Workflows only when the hidden list still matches the original default. */
-const FIRST_SHIPPED_HIDDEN = "experimentLab,canvas";
-/** Saves a shipped default once, and never over a value the person or an earlier run already saved. */
+const SHIPPED_DEFAULTS_VALUE = { hiddenPages: DEFAULT_HIDDEN_PAGES, profileAsked: false };
+/** A previous Reset saved the same empty list as deliberately showing Lab. Migrate once,
+ * atomically with the list, so later choices (including an empty list) survive restarts. */
 async function seedShippedDefaultsImpl(store: SeedStore) {
   const current = saved(store);
-  const changes = Object.fromEntries(
-    Object.entries(SHIPPED_DEFAULTS_VALUE).filter(([key]) => !Object.hasOwn(current, key)),
-  );
-  if (current.hiddenPages === FIRST_SHIPPED_HIDDEN) changes.hiddenPages = SHIPPED_DEFAULTS_VALUE.hiddenPages;
+  const changes: Record<string, unknown> = {};
+  if (!Object.hasOwn(current, "profileAsked")) changes.profileAsked = SHIPPED_DEFAULTS_VALUE.profileAsked;
+  if (!Object.hasOwn(current, "sidebarDefaultsVersion")) {
+    const savedPages = typeof current.hiddenPages === "string" ? current.hiddenPages : "";
+    // Only the original shipped pair should restore Workflows.
+    const hidden = new Set(savedPages === "experimentLab,canvas" ? [] : savedPages.split(",").filter(Boolean));
+    hidden.add(DEFAULT_HIDDEN_PAGES);
+    changes.hiddenPages = [...hidden].join(",");
+    changes.sidebarDefaultsVersion = 1;
+  }
   if (Object.keys(changes).length)
     await store.patch({ key: PREFERENCES_KEY_VALUE, changes, baseRevision: store.snapshot().revision as number }, null);
 }

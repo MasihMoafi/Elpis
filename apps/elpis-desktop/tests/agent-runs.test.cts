@@ -51,12 +51,14 @@ async function assertHeaderRow(...items: import('playwright-core').Locator[]) {
     const { left, right, top, height } = element.getBoundingClientRect();
     return { left, right, center: top + height / 2 };
   })));
-  for (const [index, box] of boxes.entries()) {
-    assert.ok(Math.abs(box.center - boxes[0].center) <= 3, `agent details share one row: ${JSON.stringify(boxes)}`);
-    if (index) {
-      const gap = box.left - boxes[index - 1].right;
-      assert.ok(gap >= 0 && gap <= 24, `adjacent header items stay grouped: ${JSON.stringify(boxes)}`);
-    }
+  const [first, ...rest] = boxes;
+  if (!first || !rest.length) throw new Error('Expected at least two agent header items');
+  let previous = first;
+  for (const box of rest) {
+    assert.ok(Math.abs(box.center - first.center) <= 3, `agent details share one row: ${JSON.stringify(boxes)}`);
+    const gap = box.left - previous.right;
+    assert.ok(gap >= 0 && gap <= 24, `adjacent header items stay grouped: ${JSON.stringify(boxes)}`);
+    previous = box;
   }
 }
 

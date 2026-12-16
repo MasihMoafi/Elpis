@@ -29,7 +29,7 @@ test('multiline chat keeps action rows closer to their own message at normal and
   t.after(f.close);
   const page: Page = f.page;
   await f.open('chat-a');
-  assert.deepEqual((await messageLayout(page)).gaps, [12, 20, 12, 20, 12, 20, 12]);
+  assert.deepEqual((await messageLayout(page)).gaps, [12, 28, 12, 28, 12, 28, 12]);
   await openSettings(page, 'Appearance');
   await page.getByRole('radiogroup', { name: 'Interface size', exact: true })
     .getByRole('radio', { name: 'Large', exact: true }).click();
@@ -38,7 +38,7 @@ test('multiline chat keeps action rows closer to their own message at normal and
   const reply = page.getByRole('button', { name: 'Copy reply', exact: true }).first();
   await reply.waitFor();
   const narrow = await messageLayout(page);
-  assert.deepEqual(narrow.gaps, [13.5, 22.5, 13.5, 22.5, 13.5, 22.5, 13.5]);
+  assert.deepEqual(narrow.gaps, [13.5, 31.5, 13.5, 31.5, 13.5, 31.5, 13.5]);
   await reply.hover();
   assert.deepEqual(await messageLayout(page), narrow);
   await page.mouse.move(2, 2);
@@ -78,8 +78,8 @@ test('opening commands keeps one gap between work, continuing text and a mid-tur
   const outer = () => gaps(first, '.user-turn .message-actions, .worked-for, [data-reply-end] .message-body');
   const followup = () => gaps(second, '.user-turn .message-actions, .worked-for, .worked-for ~ div .message.user, [data-reply-end] .message-body');
   await second.locator('.user-turn').getByText('Keep the date.', { exact: true }).waitFor();
-  assert.deepEqual(await followup(), [20, 20, 12, 20]);
-  assert.deepEqual(await outer(), [20, 12]);
+  assert.deepEqual(await followup(), [28, 28, 12, 28]);
+  assert.deepEqual(await outer(), [28, 12]);
   await first.locator('.worked-for > summary').click();
   const work = first.locator('.worked-for');
   const activity = work.locator('.activity-group');
@@ -116,9 +116,9 @@ test('opening commands keeps one gap between work, continuing text and a mid-tur
   assert.deepEqual(await outputGaps(), [8, 8], 'both results keep their spacing after reopening');
   assert.deepEqual(await tools(), [8, 8], 'opening the first command keeps the next one close');
   assert.deepEqual(await commentary(), [8, 12, 12]);
-  assert.deepEqual(await outer(), [20, 12]);
+  assert.deepEqual(await outer(), [28, 12]);
   await second.locator('.worked-for > summary').click();
   await second.getByText('Updating the title.', { exact: true }).waitFor();
-  assert.deepEqual(await followup(), [20, 20, 12, 20]);
+  assert.deepEqual(await followup(), [28, 28, 12, 28]);
   assert.deepEqual(f.errors, []);
 });

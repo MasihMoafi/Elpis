@@ -11,7 +11,8 @@ import { entryKey, rememberSubmittedMessages, submittedContent, withSubmittedMes
 import { History, Paperclip, Volume2, VolumeX } from "lucide-react";
 import { Dictation } from "@/components/dictation";
 import { insertTranscript } from "@/lib/dictation";
-import { isSendKey, usePreferences } from "@/lib/preferences";
+import { pinnedCharacterId } from "@/lib/use-love-chat-characters";
+import { isSendKey, readPreferences, usePreferences } from "@/lib/preferences";
 import { setMatildaMuted, useMatildaSpeech } from "@/lib/matilda-speech";
 import { useReadAloud, useReadAloudPending } from "@/components/read-aloud";
 import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
@@ -209,10 +210,11 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
     pictures.setNotice("");
     setDraft("");
     // Wait only for the previous submission to acquire its turn, never for the reply.
-    submissions.current = submissions.current.then(() => post(id, sent, attachments));
+    const character = bb ? pinnedCharacterId(readPreferences()) : undefined;
+    submissions.current = submissions.current.then(() => post(id, sent, attachments, character));
   }
 
-  async function post(id: string, sent: string, attachments: typeof pictures.images) {
+  async function post(id: string, sent: string, attachments: typeof pictures.images, character: string | undefined) {
     sending.current = true;
     streamedWhileSending.current = null;
     setPosting(true);
@@ -224,7 +226,7 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
           text: sent,
           ...(attachments.length ? { attachments } : {}),
           pinned: true,
-          ...(bb ? { persona: savedPersona(), portrait: await selectedBoardPortrait() } : {}),
+          ...(character ? { persona: savedPersona(character), portrait: await selectedBoardPortrait(character) } : {}),
         }),
         profile,
       );
@@ -340,6 +342,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     speechRef = useRef(speech);
   speechRef.current = speech;
   const preferences = usePreferences();
+  const speaker = bb && pinnedCharacterId(preferences) !== "elpis" ? "default" : "matilda";
   const voice = chat.voice;
   const sharedVoice = useMatildaSpeech();
   const voiceLoaded = useRef(false);
@@ -381,14 +384,14 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     const unavailable = speakReplies(voice.current, replies, {
       busy: chat.conversation.busy,
       enabled: !sharedVoice.muted,
-      open: id => (bb ? speech?.live(id) : speech?.live(id, "matilda")) ?? null,
+      open: id => speech?.live(id, speaker) ?? null,
     });
     // Said once per opening, not after every reply while the voice stays unavailable.
     if (unavailable && !toldUnavailable.current) {
       toldUnavailable.current = true;
       setVoiceError("The selected read aloud source is unavailable. Check Models & accounts.");
     }
-  }, [bb, chat.conversation, chat.earlier, chat.profile, sharedVoice.muted, sharedVoice.pending, readerPending, speech, voice]);
+  }, [speaker, chat.conversation, chat.earlier, chat.profile, sharedVoice.muted, sharedVoice.pending, readerPending, speech, voice]);
   useEffect(() => {
     if (speech?.error && voice.current.said.has(speech.error.id)) setVoiceError(speech.error.message);
   }, [speech?.error, voice]);

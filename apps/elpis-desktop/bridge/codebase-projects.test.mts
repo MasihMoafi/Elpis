@@ -7,6 +7,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerState } from "./server-http.mts";
 import { codebaseReport } from "./codebase.mts";
 import { codebaseProjects, repositoryOf } from "./codebase-projects.mts";
 
@@ -52,6 +54,40 @@ function folders() {
   mkdirSync(worker, { recursive: true });
   return { top, p, elpis, rustidian, worktree, router, worker, done: () => rmSync(top, { recursive: true, force: true }) };
 }
+
+test("overlapping project reads share discovery and only the selected listed ledger is returned", async t => {
+  const { handleThreadRoutes } = await import("./server-threads.mts");
+  const f = folders();
+  t.after(f.done);
+  for (const root of [f.elpis, f.rustidian]) writeFileSync(join(root, ".elpis-ledger.json"), '{"tasks":[]}');
+  let scans = 0;
+  const reads: string[] = [];
+  const state = { client: {
+    listThreads() {
+      scans++;
+      return Promise.resolve({ data: [{ cwd: f.elpis, updatedAt: 2 }, { cwd: f.rustidian, updatedAt: 1 }] });
+    },
+    projectLedger(root: string) {
+      reads.push(root);
+      return Promise.resolve({ tasks: [{ id: "proof" }] });
+    },
+  } } as unknown as ServerState;
+  async function get(query: string) {
+    let payload = "";
+    const response = { writeHead() {}, end(bytes: Buffer) { payload = bytes.toString(); } };
+    const url = new URL("http://localhost/api/codebase/projects?ledger=1" + query);
+    await handleThreadRoutes(state, {} as IncomingMessage, response as unknown as ServerResponse, url, "GET");
+    return JSON.parse(payload) as { initialLedger?: { root: string; data: { tasks: { id: string }[] } } };
+  }
+  const [discovery, opened] = await Promise.all([get(""), get("&includeLedger=1&preferred=" + encodeURIComponent(f.rustidian))]);
+  assert.equal(scans, 1);
+  assert.equal(discovery.initialLedger, undefined);
+  assert.deepEqual(opened.initialLedger, { root: f.rustidian, data: { tasks: [{ id: "proof" }] } });
+  const unlisted = await get("&includeLedger=1&preferred=" + encodeURIComponent(f.worker));
+  assert.equal(unlisted.initialLedger?.root, f.elpis);
+  assert.deepEqual(reads, [f.rustidian, f.elpis]);
+  assert.equal(scans, 2, "a later request rechecks available repositories");
+});
 
 test("each kind of chat folder: which have Git of their own and which repository they read", async t => {
   const f = folders();

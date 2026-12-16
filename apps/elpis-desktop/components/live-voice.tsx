@@ -1,7 +1,7 @@
 "use client";
 
 import { readPreferences } from "@/lib/preferences";
-import { speaksAsMatilda } from "@/lib/use-love-chat-characters";
+import { pinnedCharacterId, speaksAsMatilda } from "@/lib/use-love-chat-characters";
 import { MATILDA_CHANGED, savedPersona } from "@/lib/matilda";
 import { playRemoteAudio } from "@/lib/remote-audio";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -128,7 +128,9 @@ export function LiveVoiceProvider({ children }: { children: ReactNode }) {
 
   async function start(threadId: string, target: CallTarget) {
     const persistent = target !== "chat";
-    const matilda = persistent && speaksAsMatilda(readPreferences(), target === "board" ? threadId : undefined);
+    const preferences = readPreferences();
+    const pin = target === "matilda" ? pinnedCharacterId(preferences) : undefined;
+    const matilda = pin ? pin === "elpis" : persistent && speaksAsMatilda(preferences, threadId);
     if (call.current) end();
     const current: Call = {
       threadId,
@@ -282,7 +284,7 @@ export function LiveVoiceProvider({ children }: { children: ReactNode }) {
       if (persistent) {
         const resolved = await api<{ threadId: string }>(
           "/love-spot/talk/call",
-          { threadId, persona: savedPersona(), selected: target === "board" },
+          { threadId, persona: savedPersona(pin), selected: target === "board" },
           current.controller.signal,
         );
         if (call.current !== current) return;

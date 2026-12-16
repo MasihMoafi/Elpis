@@ -37,6 +37,10 @@ export async function deleteCustomCharacter(id: string) {
   const preferences = readPreferences();
   let saved: Record<string, string> = {};
   try { saved = JSON.parse(preferences.loveChatCharacters) as Record<string, string>; } catch { /* No saved assignments. */ }
-  savePreferences({ ...(preferences.selectedCharacter === id ? { selectedCharacter: "elpis" } : {}), loveChatCharacters: JSON.stringify(Object.fromEntries(Object.entries(saved).map(([chat, character]) => [chat, character === id ? "elpis" : character]))) });
+  savePreferences({
+    ...(preferences.selectedCharacter === id ? { selectedCharacter: "elpis" } : {}),
+    ...(preferences.pinnedCharacter === id ? { pinnedCharacter: "elpis" } : {}),
+    loveChatCharacters: JSON.stringify(Object.fromEntries(Object.entries(saved).map(([chat, character]) => [chat, character === id ? "elpis" : character]))),
+  });
   snapshot = { ...snapshot, characters: snapshot.characters.filter(item => item.id !== id) }; notify();
 }

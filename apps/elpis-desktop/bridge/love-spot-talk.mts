@@ -21,6 +21,7 @@ import { agentColor } from "../lib/love-spot.ts";
 import { boardNoticeId } from "../lib/love-activity.ts";
 import { splitPainting, withoutPainting } from "./love-spot-painting.cts";
 import { LOVE_SPOT_AUDIO } from "../lib/love-spot-audio.mts";
+import { loveSpotContextIndices } from "../lib/love-spot-context.mts";
 import loveSpotModel from "../lib/love-spot-model.cts";
 import { replyPortrait } from "./matilda-face.cts";
 import voiceHandoff from "./voice-handoff.cts";
@@ -143,6 +144,13 @@ function createSession({
   const shown = (entry: Entry) => {
     // A board notice can warm this cache before the scheduler restores its receipts.
     if (internalInput(entry.turnId, entry.item)) return null;
+    if (entry.item.type === "userMessage" && Array.isArray(entry.item.content)) {
+      const context = loveSpotContextIndices(entry.item.content);
+      if (context) return {
+        ...entry,
+        item: { ...entry.item, content: entry.item.content.filter((_, index) => !context.has(index)) },
+      };
+    }
     if (entry.item.type !== "agentMessage") return entry;
     if (!bb) return entry.item.id.startsWith("notice-") ? null : entry;
     const writing = writer.now();
@@ -228,7 +236,7 @@ function createSession({
         }));
       const scene = bb ? (await store.read()).scene : undefined;
       if (result) {
-        if (!bb && result.thread.id !== threadId) throw new BridgeError("Outreach returned another conversation.", 409);
+        if (result.thread.id !== threadId) throw new BridgeError("Love Spot returned another conversation.", 409);
         thread = result.thread;
         entries = [...result.data].reverse() as Entry[];
         if (scene) await store.repairPaintings(

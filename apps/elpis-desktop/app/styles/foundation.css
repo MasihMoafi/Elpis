@@ -60,7 +60,7 @@ html { font-size:var(--interface-size, 16px); }
   --disclosure-size:14px; --disclosure-gap:2px; --icon-label-gap:10px; --disclosure-inset:8px;
   --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:20px; --page-section-gap:24px;
   --chat-content-inset:13px; --chat-content-block:11px; --chat-control-gap:8px;
-  --chat-message-gap:calc(5 * var(--spacing)); --chat-action-gap:calc(3 * var(--spacing)); --chat-step-gap:calc(2 * var(--spacing));
+  --chat-message-gap:calc(7 * var(--spacing)); --chat-action-gap:calc(3 * var(--spacing)); --chat-step-gap:calc(2 * var(--spacing));
   --reply-line-height:1.45; --reply-paragraph-gap:.725em;
   --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
 .dark { --elevation-composer:0 2px 8px #0000004d, 0 4px 40px 8px #00000033; }
@@ -169,6 +169,11 @@ summary::-webkit-details-marker { display:none; }
 details[open] > .disclosure-summary > .disclosure-chevron { transform:rotate(90deg); }
 button:disabled { cursor:not-allowed; }
 :focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+/* Chromium can focus a scrolling region without a tabindex. Keep its outline inside the clipped pane. */
+:where(:root[data-corners="rounded"] :is(div, section, main, nav, aside, article, ul, ol, pre):is(:not([role]), [role="region"], [role="log"], [role="tabpanel"]):not([contenteditable])):focus-visible {
+  border-radius:var(--corner-radius-sm);
+  outline-offset:-2px;
+}
 /* Keep the Smooth fallback below component styles so rows and panels retain their own radii. */
 @layer base {
   :where(:root[data-corners="rounded"]) :is(button, input, select, textarea, summary, a[href], [role="button"],
@@ -507,7 +512,7 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .project-heading-trigger { font:inherit; color:var(--accent-text); background:none; border:0; padding:0; cursor:pointer; text-decoration:underline dotted 1px; text-underline-offset:6px; text-decoration-color:var(--primary); }
 .project-heading-trigger:hover, .project-heading-trigger[aria-expanded="true"] { text-decoration-style:solid; }
 .composer-tray { max-width:var(--transcript-width, 740px); margin:0 auto -1px; display:flex; align-items:center; gap:4px; padding:5px 10px 4px; border:1px solid var(--hairline); border-bottom:0; border-radius:var(--corner-tray, var(--cut-lg) 0 0 0); corner-shape:var(--corner-shape, bevel); background:color-mix(in oklch, var(--composer) 60%, transparent); }
-.composer-tray + .composer, .composer-tray + .composer-working:empty + .composer-frame > .composer { border-top-left-radius:0; border-top-right-radius:0; }
+.composer-tray + .composer, :root:not([data-corners="rounded"]) .composer-tray + .composer-working:empty + .composer-frame > .composer { border-top-left-radius:0; border-top-right-radius:0; }
 .project-chip { background:none; cursor:pointer; }
 .project-chip:hover, .project-chip[aria-expanded="true"] { color:var(--foreground); background:var(--hover); border-color:var(--hairline); }
 .project-chip span { overflow:hidden; text-overflow:ellipsis; }

@@ -23,3 +23,26 @@ test('a clicked chat has no focus ring; the keyboard shows one, round the row', 
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Smooth keeps the keyboard outline inside the scrolling chat list', async () => {
+  const f = await fixture({ height: 480, storage: { 'elpis-preferences-v1': JSON.stringify({ cornerStyle: 'rounded' }) } });
+  try {
+    const { page } = f;
+    const list = page.locator('aside.sidebar .thread-list');
+    await list.locator('.thread-row').first().waitFor();
+    await page.keyboard.press('Tab');
+    // Hiding a sidebar section returns keyboard focus to the list itself.
+    await list.focus();
+    const ring = await list.evaluate((element: HTMLElement) => {
+      const css = getComputedStyle(element);
+      return {
+        visible: element.matches(':focus-visible') && css.outlineStyle === 'solid' && parseFloat(css.outlineWidth) > 0,
+        inset: parseFloat(css.outlineOffset) <= -parseFloat(css.outlineWidth),
+        rounded: [css.borderTopLeftRadius, css.borderTopRightRadius, css.borderBottomLeftRadius, css.borderBottomRightRadius]
+          .every(radius => parseFloat(radius) > 0),
+      };
+    });
+    assert.deepEqual(ring, { visible: true, inset: true, rounded: true });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

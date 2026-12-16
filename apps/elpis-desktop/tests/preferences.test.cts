@@ -128,6 +128,16 @@ test('OBSRM: empty, partial, repeated and long legacy orders load through the re
   }
 });
 
+test('a saved conversation cannot silently select its character for BB', () => {
+  browser();
+  const { pinnedCharacterId } = loader()('lib/use-love-chat-characters.ts');
+  const saved = { selectedCharacter: 'palette-violet', pinnedCharacter: '', loveChatCharacters: JSON.stringify({ older: 'palette-violet' }) };
+  assert.equal(pinnedCharacterId(saved), 'elpis', 'a previously restored Violet conversation still opens the original BB');
+  assert.equal(pinnedCharacterId({ ...saved, selectedCharacter: 'custom-own' }), 'custom-own', 'a prior independent choice survives the upgrade');
+  assert.equal(pinnedCharacterId({ ...saved, pinnedCharacter: 'palette-violet' }), 'palette-violet', 'the picker can explicitly choose Violet');
+  assert.equal(pinnedCharacterId({ ...saved, pinnedCharacter: 'custom-own' }), 'custom-own', 'opening Violet leaves a custom pin alone');
+});
+
 test('each Love Spot chat keeps its character: the newest takes the current one, older ones were Matilda', () => {
   browser(); const { assignCharacters, speaksAsMatilda } = loader()('lib/use-love-chat-characters.ts');
   const chats = [{ id: 'first', createdAt: 1 }, { id: 'second', createdAt: 2 }];

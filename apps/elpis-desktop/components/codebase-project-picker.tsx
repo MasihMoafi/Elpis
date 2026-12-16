@@ -12,11 +12,14 @@ import {
   ComboboxList,
   ComboboxTrigger,
 } from "@/components/ui/combobox";
-import { api } from "@/lib/api";
+import { api, retryableReadError } from "@/lib/api";
+import { parseChecklist, preferredLedgerRoot, rememberChecklist, type ChecklistSource } from "@/lib/project-checklist";
 import { appStorage } from "@/lib/projects";
 
 export type CodebaseProject = { root: string; name: string; usedAt: number; committedAt?: number; hasLedger?: boolean };
 type Listing = { projects: CodebaseProject[]; current: string | null; status?: "refreshing" | "failed" };
+type ProjectResponse = Listing & { initialLedger?: { root: string; data: ChecklistSource } };
+const recentListings = new Map<string, Listing>();
 const REMEMBERED = "elpis-codebase-project-v1";
 
 const remembered = () => {
@@ -33,28 +36,56 @@ const remembered = () => {
  * folders, which have no Git of their own. The page opens on the project he chose last (kept across restarts), else
  * on the chat's own project, else on the one with the most recent commit.
  */
-export function useCodebaseProject(threadId: string | undefined, active: boolean, ledgerOnly = false) {
-  const [listing, setListing] = useState<Listing | null>(null);
+export function useCodebaseProject(threadId: string | undefined, active: boolean, ledgerOnly = false, openLedger = false) {
+  const includeLedger = ledgerOnly && openLedger;
+  const key = JSON.stringify([threadId, ledgerOnly, includeLedger]);
+  const [result, setResult] = useState<{ key: string; listing: Listing }>();
+  const listing = result?.key === key ? result.listing : recentListings.get(key);
   const [attempt, setAttempt] = useState(0);
   const [choice, setChoice] = useState<string | null>(null);
   useEffect(() => {
     if (!active) return;
-    let live = true;
+    const controller = new AbortController();
     const params = new URLSearchParams();
     if (threadId) params.set("thread", threadId);
     if (ledgerOnly) params.set("ledger", "1");
-    api<Listing>(`/codebase/projects${params.size ? "?" + params : ""}`).then(
+    // Board activity also discovers repositories, but does not open a checklist.
+    if (includeLedger && !recentListings.has(key)) {
+      params.set("includeLedger", "1");
+      const saved = remembered();
+      if (saved) params.set("preferred", saved);
+    }
+    api<ProjectResponse>(`/codebase/projects?${params.toString()}`, undefined, controller.signal).then(
       value => {
-        if (live) setListing({ projects: Array.isArray(value?.projects) ? value.projects : [], current: value?.current ?? null });
+        if (controller.signal.aborted) return;
+        const next = { projects: Array.isArray(value?.projects) ? value.projects : [], current: value?.current ?? null };
+        const initial = value?.initialLedger;
+        if (initial && initial.root === preferredLedgerRoot(next.projects, remembered(), next.current)) {
+          try {
+            rememberChecklist(initial.root, parseChecklist(initial.data), true);
+          } catch {
+            // The individual request below reports malformed task data and offers Retry.
+          }
+        }
+        recentListings.delete(key);
+        recentListings.set(key, next);
+        const oldest = recentListings.keys().next().value;
+        if (recentListings.size > 8 && oldest !== undefined) recentListings.delete(oldest);
+        setResult({ key, listing: next });
       },
-      () => {
-        if (live) setListing(previous => ({ projects: !threadId && ledgerOnly ? previous?.projects ?? [] : [], current: null, status: "failed" }));
+      error => {
+        if (controller.signal.aborted) return;
+        const previous = recentListings.get(key);
+        if (previous && retryableReadError(error)) {
+          setResult({ key, listing: { ...previous, status: "failed" } });
+        } else {
+          recentListings.delete(key);
+          setResult({ key, listing: { projects: [], current: null, status: "failed" } });
+        }
       },
     );
-    return () => {
-      live = false;
-    };
-  }, [threadId, active, ledgerOnly, attempt]);
+    return () => controller.abort();
+  }, [threadId, active, ledgerOnly, includeLedger, attempt, key]);
   const projects = listing?.projects ?? [];
   const listed = (root: string | null | undefined) => (root && projects.some(project => project.root === root) ? root : null);
   // The newest commit, not the first by name (14 Nov: it opened on artface-demo).
@@ -64,10 +95,7 @@ export function useCodebaseProject(threadId: string | undefined, active: boolean
   );
   // A Codebase project without a ledger must not hide an existing checklist on first open.
   const saved = listed(remembered());
-  const ledger = ledgerOnly && listing
-    ? [saved, listing.current].find(id => projects.some(p => p.root === id && p.hasLedger))
-      ?? projects.find(p => p.hasLedger)?.root
-    : null;
+  const ledger = ledgerOnly && listing ? preferredLedgerRoot(projects, saved, listing.current) : null;
   const root = listing
     ? (listed(choice) ?? ledger ?? saved ?? listed(listing.current) ?? newest?.root ?? null)
     : null;
@@ -80,7 +108,7 @@ export function useCodebaseProject(threadId: string | undefined, active: boolean
     }
   };
   function refresh() {
-    setListing(previous => previous && { ...previous, status: "refreshing" });
+    if (listing) setResult({ key, listing: { ...listing, status: "refreshing" } });
     setAttempt(value => value + 1);
   }
   return { loading: !listing || listing.status === "refreshing", failed: listing?.status === "failed", projects, root, choose, refresh };

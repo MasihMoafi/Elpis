@@ -11,10 +11,16 @@ import { SettingsNotice } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { dependencyPath } from "@/lib/ledger-dependencies";
-import { loadChecklist, type ProjectChecklist } from "@/lib/project-checklist";
+import { api } from "@/lib/api";
+import { cachedChecklist, forgetChecklist, parseChecklist, rememberChecklist, takeInitialChecklist,
+  type ChecklistSource, type ProjectChecklist } from "@/lib/project-checklist";
 
 export function ProjectLedger({ root, initialView = "checklist" }: { root: string; initialView?: LedgerView }) {
-  const [data, setData] = useState<ProjectChecklist>();
+  return <LedgerForRoot key={root} root={root} initialView={initialView} />;
+}
+
+function LedgerForRoot({ root, initialView }: { root: string; initialView: LedgerView }) {
+  const [data, setData] = useState(() => cachedChecklist(root));
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(true);
   const [attempt, setAttempt] = useState(0);
@@ -24,14 +30,25 @@ export function ProjectLedger({ root, initialView = "checklist" }: { root: strin
     setAttempt(count => count + 1);
   }
   useEffect(() => {
+    const initial = !attempt && takeInitialChecklist(root);
+    if (initial) {
+      setData(initial);
+      setRefreshing(false);
+      return;
+    }
     const controller = new AbortController();
-    loadChecklist(root, controller.signal).then(result => {
+    api<ChecklistSource>(`/codebase/ledger?root=${encodeURIComponent(root)}`, undefined, controller.signal).then(parseChecklist).then(result => {
       if (!controller.signal.aborted) {
+        rememberChecklist(root, result);
         setData(result);
         setRefreshing(false);
       }
     }, reason => {
       if (!controller.signal.aborted) {
+        if (reason instanceof Error && "status" in reason && [401, 403, 404].includes(Number(reason.status))) {
+          forgetChecklist(root);
+          setData(undefined);
+        }
         setError(reason instanceof Error ? reason.message : "Cannot read this ledger.");
         setRefreshing(false);
       }

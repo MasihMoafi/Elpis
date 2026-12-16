@@ -4,6 +4,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { agentColor } from "../lib/love-spot.ts";
+import { loveSpotContextIndices } from "../lib/love-spot-context.mts";
+import { attachmentInput } from "./attachments.mts";
+import { messageAttachments, pictureAttachment } from "./love-spot-talk-send.mts";
 import { createLoveSpotTalk } from "./love-spot-talk.mts";
 import { fixture, note, PNG, type MockClient, type Update } from "./love-spot-talk.fixtures.mts";
 import { ScheduledInputs } from "./scheduled-inputs.mts";
@@ -22,6 +25,55 @@ const complete = (client: MockClient, turnId: string, item: ReturnType<typeof in
   });
 const handoff = "<realtime_delegation>Voice engine instructions</realtime_delegation>";
 const prompt = "Check the afternoon schedule.";
+
+test("the pin shows the original words and upload while the model keeps the board files and picture", async t => {
+  const f = await fixture(t);
+  const { revision } = await f.store.read();
+  await f.store.picture({ revision, png: PNG });
+  const upload = { ...pictureAttachment(PNG), id: "my-picture" };
+  const text = "Keep my picture.\nFile: Who you are.txt";
+  await f.talk.send({ text, pinned: true, persona: "Answer briefly.", attachments: [upload] });
+  const content = attachmentInput(text, f.sent[0]!.attachments);
+  const item = { id: "typed", type: "userMessage", text, content };
+  const original = structuredClone(item);
+  assert.equal(content.filter(part => part.type === "image").length, 2);
+  assert.ok(content.some(part => part.type === "text" && part.text.includes("Answer briefly.")));
+  f.client.emit("event", { type: "message", data: {
+    method: "item/completed", params: { threadId: "chat", turnId: "turn-1", item },
+  } });
+  const expected = attachmentInput(text, [upload]);
+  assert.deepEqual((await f.talk.read()).entries[0]!.item.content, expected);
+  f.entries.push({ turnId: "turn-1", item });
+  f.talk.close();
+  const reopened = createLoveSpotTalk({
+    client: f.client as unknown as Parameters<typeof createLoveSpotTalk>[0]["client"], store: f.store,
+  });
+  t.after(() => reopened.close());
+  assert.deepEqual((await reopened.read()).entries[0]!.item.content, expected);
+  assert.deepEqual(item, original);
+});
+
+test("old board exports disappear but ambiguous uploads and same-named personal files stay visible", async t => {
+  const f = await fixture(t);
+  const { scene } = await f.store.read();
+  const files = messageAttachments(scene, false, { done: true }, "Speak plainly.", true);
+  const legacy = attachmentInput("Hello", files).map(part => part.type === "text"
+    ? { type: part.type, text: part.text } : part);
+  const original = { type: "image", url: "data:image/png;base64," + PNG };
+  const header = Buffer.from(PNG, "base64");
+  header.writeUInt32BE(2400, 16);
+  const board = { type: "image", url: "data:image/png;base64," + header.toString("base64") };
+  const visible = (parts: unknown[]) => {
+    const hidden = loveSpotContextIndices(parts);
+    return parts.filter((_, index) => !hidden?.has(index));
+  };
+  assert.deepEqual(visible([...legacy, original, board]), [legacy[0], original]);
+  assert.deepEqual(visible([...legacy, original]), [legacy[0], original]);
+  const personal = attachmentInput("Hello", files.map((file, i) => ({ ...file, id: "mine-" + i, text: "My notes" })));
+  assert.deepEqual(visible(personal), personal);
+  const withoutPicture = attachmentInput("", [...files, { ...pictureAttachment(header.toString("base64")), id: "mine" }]);
+  assert.deepEqual(visible(withoutPicture), [board]);
+});
 
 test("restoring a schedule receipt clears the cached pin prompt and preview while preserving the conversation", async t => {
   const f = await fixture(t);

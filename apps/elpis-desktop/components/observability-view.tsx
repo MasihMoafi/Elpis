@@ -148,7 +148,7 @@ export function ObservabilityView({
     if (threadId) setPicked(threadId);
   }, [threadId]);
   const projectPage = page === "codebase" || page === "ledger";
-  const codebase = useCodebaseProject(picked, projectPage, ledgerOnly);
+  const codebase = useCodebaseProject(picked, projectPage, ledgerOnly, page === "ledger");
   useEffect(() => {
     const show = () => setPage("ledger");
     window.addEventListener("elpis:project-ledger", show);
@@ -178,6 +178,10 @@ export function ObservabilityView({
           <CodebaseProjectPicker projects={codebase.projects} root={codebase.root} onChoose={codebase.choose} />
         )}
       </div>
+      {projectPage && codebase.root && codebase.failed && <SettingsNotice tone="alert">
+        Could not refresh the project list. Showing the previous list.{" "}
+        <Button variant="outline" onClick={codebase.refresh}>Retry</Button>
+      </SettingsNotice>}
       {page === "prune" && <SmartPruneLog />}
       {projectPage && (
         codebase.root ? (

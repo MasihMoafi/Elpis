@@ -20,6 +20,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { deleteCustomCharacter, useCustomCharacters } from "@/lib/custom-characters";
+import { pinnedCharacterId } from "@/lib/use-love-chat-characters";
 import { characterChoice } from "@/lib/character-choice.mts";
 import { customCharacterImage } from "@/lib/theme-characters";
 import { errorText } from "@/lib/error-text.mts";
@@ -34,10 +35,10 @@ import {
 import { shortcutTitle } from "@/lib/shortcuts";
 
 /** Love Spot and the companion share the selected character. */
-export function MatildaCharacterPicker({ compact = false }: { compact?: boolean }) {
+export function MatildaCharacterPicker({ compact = false, pinned = false }: { compact?: boolean; pinned?: boolean }) {
   const preferences = usePreferences(),
     { selectedPalette } = preferences,
-    character = useThemeCharacter(),
+    character = useThemeCharacter(pinned ? pinnedCharacterId(preferences) : undefined),
     companion = useCompanionName();
   const [open, setOpen] = useState(false),
     trigger = useRef<HTMLButtonElement>(null);
@@ -45,7 +46,8 @@ export function MatildaCharacterPicker({ compact = false }: { compact?: boolean 
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const { characters } = useCustomCharacters(),
-    selectedId = preferences.selectedCharacter || selectedPalette;
+    selectedId = pinned ? pinnedCharacterId(preferences) : preferences.selectedCharacter || selectedPalette;
+  const choose = (id: string) => savePreferences({ ...characterChoice(id, characters), pinnedCharacter: id });
   const custom = characters.find(item => item.id === selectedId);
   useEffect(() => {
     // Several pickers can be mounted; the first one on screen answers the shortcut.
@@ -123,7 +125,7 @@ export function MatildaCharacterPicker({ compact = false }: { compact?: boolean 
               data-character-id="elpis"
               aria-current={!character ? "true" : undefined}
               style={!character ? selectedStyle : undefined}
-              onClick={() => savePreferences(characterChoice("elpis", characters))}
+              onClick={() => choose("elpis")}
             >
               <span className="relative size-6 shrink-0">{matilda}</span>
               <span className="min-w-0 flex-1 truncate">Matilda</span>
@@ -138,7 +140,7 @@ export function MatildaCharacterPicker({ compact = false }: { compact?: boolean 
                 data-character-id={item.id}
                 aria-current={selectedId === item.id ? "true" : undefined}
                 style={selectedId === item.id ? selectedStyle : undefined}
-                onClick={() => savePreferences(characterChoice(item.id, characters))}
+                onClick={() => choose(item.id)}
               >
                 <img src={item.image} alt="" className="size-6 shrink-0 rounded-sm object-contain" />
                 <span className="min-w-0 flex-1 truncate" title={item.name}>
