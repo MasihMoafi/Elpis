@@ -345,7 +345,8 @@ test('opening Violet leaves BB and Outreach with their own faces, messages and i
     await page.getByRole('menuitem', { name: 'Open Outreach', exact: true }).click();
     const outreach = pin.getByRole('dialog', { name: 'Small chat with Outreach' });
     await outreach.getByText('Earlier follow-up.').waitFor();
-    await outreach.getByRole('img', { name: 'Matilda wearing sunglasses' }).first().waitFor();
+    await page.getByRole('button', { name: 'Chat with Outreach' }).locator('.matilda-outreach-face').waitFor();
+    assert.equal(await outreach.getByRole('log').getByRole('img').count(), 0);
     await outreach.getByRole('textbox').fill('Review the next contact');
     await outreach.getByRole('button', { name: 'Send to Outreach' }).click();
     await outreach.getByText('Follow-up ready.').waitFor();

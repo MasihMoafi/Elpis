@@ -406,7 +406,8 @@ test('a legacy pin opens BB and keeps separate histories, pictures and drafts wh
   await away.getByText('Latest outreach.').waitFor();
   assert.equal(await away.getByRole('button', { name: /^(BB|Outreach)$/ }).count(), 0);
   assert.equal(await away.getByRole('tab').count(), 0);
-  await away.getByRole('img', { name: 'Matilda wearing sunglasses' }).first().waitFor();
+  await page.getByRole('button', { name: 'Chat with Outreach' }).locator('.matilda-outreach-face').waitFor();
+  assert.equal(await away.getByRole('log').getByRole('img').count(), 0);
   assert.equal(await home.count(), 0);
   assert.equal(await work.inputValue(), '');
   assert.equal(await away.getByRole('img', { name: 'personal.png' }).count(), 0);
@@ -615,7 +616,9 @@ test('pinned chat holds its size while typing, remembers resizing and fits a sma
 test('Matilda fits short replies, wraps long messages and leaves an empty draft one line tall', async (t: import('node:test').TestContext) => {
   const long = 'Review the overnight checks and keep an eye on internet use. '.repeat(3);
   const f = await fixture({ width: 1200, height: 900, storage: {
-    'elpis-preferences-v1': JSON.stringify({ interfaceFont: 'serif', chatFont: 'serif', interfaceSize: 'l', transcriptSize: 'l' }),
+    'elpis-preferences-v1': JSON.stringify({
+      interfaceFont: 'serif', chatFont: 'serif', interfaceSize: 'l', transcriptSize: 'l', cornerStyle: 'rounded',
+    }),
   }, routes: {
     '/api/love-spot/companion': legacyPin,
     '/api/love-spot/talk': () => ({ busy: false, entries: [
@@ -630,6 +633,14 @@ test('Matilda fits short replies, wraps long messages and leaves an empty draft 
   const panel = page.locator('.matilda-mini-popup');
   await panel.getByText('چشم!', { exact: true }).waitFor();
   const field = panel.getByRole('textbox', { name: 'Message Matilda' });
+  await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).hover();
+  const strip = page.locator('.matilda-float-controls');
+  const rounded = () => strip.evaluate(el => [el, ...el.querySelectorAll('button')]
+    .every(node => parseFloat(getComputedStyle(node).borderTopLeftRadius) > 0));
+  assert.ok(await rounded(), 'hover shows a rounded toolbar with rounded controls');
+  await strip.getByRole('button', { name: 'Unpin Matilda' }).focus();
+  assert.ok(await rounded(), 'keyboard focus preserves the toolbar corners');
+  await field.focus();
   const mainSize = await page.locator('.composer textarea').first().evaluate(e => parseFloat(getComputedStyle(e).fontSize));
   const size = await field.evaluate(e => parseFloat(getComputedStyle(e).fontSize));
   assert.ok(size < mainSize);

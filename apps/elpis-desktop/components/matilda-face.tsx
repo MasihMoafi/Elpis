@@ -1,15 +1,6 @@
 import { replyPortrait } from "@/bridge/matilda-face.cts";
-import { useThemeCharacter } from "@/lib/theme-characters";
-import { usePreferences } from "@/lib/preferences";
-import { pinnedCharacterId } from "@/lib/use-love-chat-characters";
 
 type FaceProps = { expression?: string | undefined; size: number; className?: string };
-
-/** The pinned companion follows the current choice. Full chats pass their own saved portrait. */
-export function MatildaFace(props: FaceProps) {
-  const character = useThemeCharacter(pinnedCharacterId(usePreferences()));
-  return <ReplyFace {...props} character={character} />;
-}
 
 export function ReplyFace({
   character,

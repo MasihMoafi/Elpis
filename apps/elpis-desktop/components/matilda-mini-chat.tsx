@@ -24,13 +24,11 @@ import { api, unreadable, type Entry } from "@/lib/api";
 import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
 import { pinnedTalk } from "@/lib/love-spot-talk-events";
 import type { MatildaProfile } from "./matilda-profile-switch";
-import { OutreachFace } from "./matilda-outreach-face";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
 import { attachedFile } from "@/lib/prompt-history";
 import { noticeOf } from "@/lib/workflow-notice";
 import { isPortraitInstruction } from "@/bridge/matilda-face.cts";
 import { LoadOnScroll } from "@/components/load-on-scroll";
-import { MatildaFace } from "@/components/matilda-face";
 import "@/components/matilda-mini-chat.css";
 import { errorText } from "@/lib/error-text.mts";
 import { selectedBoardPortrait } from "@/lib/theme-characters";
@@ -497,20 +495,11 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
               className={entry.item.type === "userMessage" ? "matilda-mini-message" : "matilda-mini-message message agent matilda-message"}
               data-speaker={entry.item.type === "userMessage" ? "you" : "matilda"}
             >
-              {entry.item.type === "agentMessage" && (bb ? (
-                <MatildaFace
-                  expression={typeof entry.item.portrait === "string" ? entry.item.portrait : undefined}
-                  size={32}
-                />
-              ) : <OutreachFace size={32} />)}
               <NoticeSource
                 source={bb && notice(entry) && typeof entry.item.noticeSource === "string" ? entry.item.noticeSource : undefined}
                 close={onNavigate}
               >
-                <Bubble
-                  align={entry.item.type === "agentMessage" ? "start" : "end"}
-                  className={entry.item.type === "agentMessage" ? "matilda-mini-reply" : "message user"}
-                >
+                <Bubble align={entry.item.type === "agentMessage" ? "start" : "end"}>
                   <span className="sr-only">{entry.item.type === "userMessage" ? "You" : name}: </span>
                   {messageImages(entry).map((src, index) => (
                     <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />

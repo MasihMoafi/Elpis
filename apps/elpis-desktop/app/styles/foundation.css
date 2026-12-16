@@ -125,7 +125,7 @@ html { font-size:var(--interface-size, 16px); }
 /* Panels (edge --border) and the accented ones: floating surfaces and the composer (edge --hud-edge, set by each): --cut-lg. */
 :where(.view-error, .customize-list, .file-card, .provider-key-form, .plan-card, .task-list, .canvas-notice, .agent-node,
   .settings-rows, .settings-card, .step-card, .decision-card, .failed-turn-card,
-  .thread-row, .task-tab.chat-tab, .message.user, .follow-up-tray,
+  .thread-row, .task-tab.chat-tab, .message.user, .follow-up-tray, [data-slot="bubble"], .matilda-float-controls,
   .hud-menu, .hud-popover, .hud-dialog, .side-chat, .pending-input-panel, .full-view > .workspace-content, .composer, .composer-meta) { border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel); }
 @layer base { * { box-sizing:border-box; border-color:var(--border); } [hidden] { display:none!important; } }
 /* Chromium ignores the ::-webkit-scrollbar rules below on any element that sets scrollbar-width or scrollbar-color, and then

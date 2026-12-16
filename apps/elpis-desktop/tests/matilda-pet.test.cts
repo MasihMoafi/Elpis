@@ -44,20 +44,20 @@ for (const colorScheme of ['light'] as const) test(`her chat hugs its messages, 
   else assert.deepEqual(panelRgb, [17, 19, 23], 'her dark panel is unchanged');
   const log = mini.getByRole('log', { name: 'Matilda conversation', exact: true });
   await log.getByText('Answer 3: the images show the transaction log.', { exact: true }).waitFor();
-  const alignment = await log.locator('[data-speaker="matilda"]').last().evaluate(reply => {
-    const face = reply.querySelector('img[alt="Matilda"]');
-    const text = reply.querySelector('.markdown');
-    if (!face || !text) throw Error('Missing reply or portrait');
-    const range = document.createRange();
-    range.selectNodeContents(text);
-    const lines = [...range.getClientRects()].filter(rect => rect.width > 0);
-    const portrait = face.getBoundingClientRect();
-    return {
-      wraps: lines.some(line => line.top >= portrait.bottom),
-      clearsPortrait: lines.every(line => line.left > portrait.right),
+  assert.equal(await log.getByRole('img').count(), 0, 'text replies do not repeat the floating portrait');
+  const alignment = await log.evaluate(list => {
+    const bubble = (speaker: string) => {
+      const row = list.querySelector('[data-speaker="' + speaker + '"]')!;
+      const surface = row.querySelector('[data-slot="bubble"]')!;
+      const box = surface.getBoundingClientRect(), bounds = row.getBoundingClientRect();
+      return {
+        aligned: Math.abs(speaker === 'you' ? box.right - bounds.right : box.left - bounds.left) < 1,
+        glow: [null, '::before'].some(pseudo => getComputedStyle(surface, pseudo).boxShadow !== 'none'),
+      };
     };
+    return [bubble('matilda'), bubble('you')];
   });
-  assert.deepEqual(alignment, { wraps: true, clearsPortrait: true }, 'all reply lines stay beside the portrait');
+  assert.deepEqual(alignment, [{ aligned: true, glow: true }, { aligned: true, glow: false }]);
   assert.equal(await log.getByText(question(2), { exact: true }).count(), 0);
   await mini.getByRole('button', { name: 'Show earlier messages', exact: true }).click();
   await log.getByText(question(1), { exact: true }).waitFor();
