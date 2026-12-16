@@ -233,7 +233,9 @@ function sessionFixture({ loveSpotApp = false } = {}) {
       createThreadOpener: () => ({ attach: () => noop }),
       createNewChatOpener: () => ({ attach: () => noop }),
     },
-    "./window-ipc.cts": { createWindowIpc: () => () => ({ handle: noop, removeHandler: noop }) },
+    "./window-ipc.cts": {
+      createWindowIpc: () => () => ({ handle: noop, removeHandler: noop, on: noop, removeListener: noop }),
+    },
     // Shared documents (84f35b9d4) attach to each window; these checks are about saving and closing.
     "./documents.cts": { createDocuments: () => ({ attach: () => noop, call: async () => null }) },
   };
