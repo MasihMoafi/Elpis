@@ -90,7 +90,7 @@ export function AsyncQuestions({
     }
   }
   return (
-    <div className="async-questions mx-auto mb-2 w-full max-w-[var(--transcript-width,740px)]">
+    <div className="composer-card async-questions mb-2">
       {draft.collapsed === key ? (
         <Button size="sm" variant="ghost" onClick={() => save(current => ({ ...current, collapsed: "" }))}>
           {questions.length === 1 ? "Answer question" : `Answer ${questions.length} questions`}

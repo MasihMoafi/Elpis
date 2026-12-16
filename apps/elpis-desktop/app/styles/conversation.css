@@ -313,7 +313,13 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 @media(prefers-reduced-motion:reduce) { .elpis-working-edge { animation:none; opacity:1; } }
 .turn-stopped, .context-event { margin:6px 0 18px; font-size:var(--text-sm); color:var(--muted-foreground); }
 .turn-working { display:flex; align-items:center; gap:8px; width:fit-content; max-width:100%; margin-top:7px; padding:3px 0; font-size:var(--text-base); color:var(--muted-foreground); }
-.follow-up-tray, .composer-background-dock, .composer-working { width:100%; max-width:var(--transcript-width,740px); margin-inline:auto; }
+.composer-wrap { --composer-column:min(100%, var(--transcript-width, 740px)); }
+.composer-background-dock, .composer-working { width:var(--composer-column); margin-inline:auto; }
+/* Cards above the draft align with the editor inside its rim, even when the window limits the column. */
+.composer-wrap > .composer-card {
+  width:calc(var(--composer-column) - 2 * var(--frame-inset, 0px));
+  margin-inline:auto;
+}
 /* Keep the transcript viewport the same height when working status or background processes appear/finish. */
 .composer-working, .composer-working:empty, .composer-background-dock { display:block; position:relative; height:0; overflow:visible; }
 .composer-wrap > :not(.composer-working):not(.composer-tray):not(.composer-background-dock) ~ .composer-working:not(:empty) { height:44px; }
@@ -352,14 +358,14 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 /* The rounded editor sits inside a continuous rim and footer. Read-only notices
    and the other corner styles keep their existing independent surfaces. */
 .composer-frame { display:contents; }
-:root[data-corners="rounded"] .composer-wrap {
+:root[data-corners="rounded"] .composer-wrap:has(> .composer-frame > .composer) {
   --frame-inset:6px;
   --editor-radius:calc(2 * var(--corner-radius-lg));
   --frame-radius:calc(var(--editor-radius) + var(--frame-inset));
   --composer-rim:color-mix(in srgb, var(--scroll-thumb) 38%, var(--canvas));
 }
 :root[data-corners="rounded"] .composer-frame:has(> .composer) {
-  display:block; max-width:var(--transcript-width, 740px); margin-inline:auto;
+  display:block; width:var(--composer-column); margin-inline:auto;
   padding:var(--frame-inset); border-radius:var(--frame-radius);
   background:var(--composer-rim);
 }

@@ -24,7 +24,7 @@ export function TaskList({ plan, running }: { plan: TaskPlan; running: boolean }
   const shown = open ?? running,
     done = plan.steps.filter(step => step.status === "completed").length;
   return (
-    <section className="task-list" aria-label="Tasks">
+    <section className="composer-card task-list" aria-label="Tasks">
       <div className="task-list-head">
         <span className="hud-menu-title">Tasks</span>
         <span className="task-list-count">

@@ -45,7 +45,7 @@ export function CommandPanel({
       tabIndex={-1}
       role="dialog"
       aria-label={title}
-      className="hud-popover mx-auto mb-2 w-full max-w-[var(--transcript-width,740px)] text-sm outline-none"
+      className="composer-card hud-popover mb-2 text-sm outline-none"
     >
       <header className="mb-2 flex items-center gap-2">
         {onBack && (

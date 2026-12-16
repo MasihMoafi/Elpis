@@ -83,7 +83,7 @@ function Tray({
   };
   return (
     <div
-      className="follow-up-tray @container mb-2 border bg-card text-sm"
+      className="composer-card follow-up-tray @container mb-2 border bg-card text-sm"
       aria-busy={busy}
     >
       {status && <p role="status" className="px-(--chat-content-inset) py-1 text-xs">{status}</p>}

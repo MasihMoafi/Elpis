@@ -127,14 +127,26 @@ test('one queued message: Send now, Edit in composer and Remove from queue', () 
   assert.deepEqual(steered(f), ['send me now'], 'removing sends nothing');
 }));
 
-test('a narrow queue keeps the preview readable and its actions reachable by keyboard', () => using({}, async f => {
+test('the queue follows the editor edges and stays usable by keyboard when narrow', () => using({
+  width: 1440, storage: { 'elpis-preferences-v1': JSON.stringify({ cornerStyle: 'rounded' }) },
+}, async f => {
   const { page } = f;
-  await page.setViewportSize({ width: 390, height: 480 });
+  const checkEdges = async () => {
+    const error = await page.locator('.follow-up-tray').evaluate(tray => {
+      const box = tray.getBoundingClientRect();
+      const editor = document.querySelector('form.composer')!.getBoundingClientRect();
+      return Math.max(Math.abs(editor.left - box.left), Math.abs(editor.right - box.right));
+    });
+    assert.ok(error < 1, `queued message extends beyond the editor by ${error}px`);
+  };
   const message = 'بررسی فایل ' + 'long_filename_'.repeat(30) + '.txt';
   await queueMany(f, message);
   const list = queueList(page);
   const preview = list.getByText(message, { exact: true });
   await preview.waitFor();
+  await checkEdges();
+  await page.setViewportSize({ width: 390, height: 480 });
+  await checkEdges();
   const bounds = await preview.evaluate(node => ({
     direction: getComputedStyle(node).direction,
     width: node.getBoundingClientRect().width,
@@ -144,6 +156,7 @@ test('a narrow queue keeps the preview readable and its actions reachable by key
   assert.ok(bounds.width > bounds.row / 2, 'the count and controls leave most of the row for the message');
   await queueMany(f, 'second', 'third', 'fourth', 'fifth', 'sixth');
   await page.getByText('6 messages queued').waitFor();
+  await checkEdges();
   assert.ok(await list.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight > node.clientHeight));
   const clear = page.getByRole('button', { name: 'Clear all', exact: true });
   const header = await clear.boundingBox(), rows = await list.boundingBox();
@@ -153,6 +166,7 @@ test('a narrow queue keeps the preview readable and its actions reachable by key
   await page.keyboard.press('Enter');
   await list.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Expand queued messages');
+  await checkEdges();
   await page.keyboard.press('Space');
   await list.waitFor();
   await list.getByRole('button', { name: 'Edit in composer' }).first().press('Enter');
