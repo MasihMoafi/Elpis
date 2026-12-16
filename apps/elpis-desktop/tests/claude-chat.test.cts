@@ -277,7 +277,7 @@ test('message actions keep clear of the next prompt, reply and folded work on ho
     };
   });
   const rest = await gaps();
-  assert.deepEqual(rest, { promptToActions: 12, actionsToWork: 16, actionsToReply: 16, replyToActions: 12, actionsToPrompt: 16 });
+  assert.deepEqual(rest, { promptToActions: 12, actionsToWork: 20, actionsToReply: 20, replyToActions: 12, actionsToPrompt: 20 });
   await more.hover();
   assert.deepEqual(await gaps(), rest);
   await page.mouse.move(4, 4);
@@ -334,4 +334,43 @@ for (const colorScheme of ['light']) test(`long messages render in full with no 
     const turn = f.turns[0]; assert.ok(turn);
     assert.equal(await f.copied(), turn[selector === '.user-turn' ? 1 : 2], 'Copy takes the whole message');
   }
+}));
+
+test('command chevrons align their visible stroke to the reply and nested step edges', () => using({
+  height: 900,
+  chat: [['check', 'Check the title.', 'The title matches.', [
+    { id: 'check-title', type: 'commandExecution', command: 'check-title', status: 'completed', exitCode: 0,
+      aggregatedOutput: 'Matched', commandActions: [{ type: 'unknown', command: 'check-title' }] },
+  ]]],
+}, async f => {
+  await f.open('chat-a');
+  const work = f.page.locator('.worked-for > summary');
+  const group = f.page.locator('.activity-group > summary').filter({ hasText: 'Ran a command' });
+  const step = f.page.locator('.step > summary.step-head');
+  const aligned = (summary: Locator, minimumHeight: number) => eventually(async () => {
+    const geometry = await summary.evaluate(row => {
+      const arrow = row.querySelector<SVGPathElement>('.disclosure-chevron path')!;
+      const frame = arrow.getScreenCTM()!;
+      // A round cap extends the centerline half a stroke beyond the path, including after rotation.
+      const radius = parseFloat(getComputedStyle(arrow).strokeWidth) * Math.hypot(frame.a, frame.c) / 2;
+      const ink = arrow.getBoundingClientRect().left - radius;
+      const edge = row.closest('.step') ?? row.closest('.turn')!.querySelector('.message.agent .message-body')!;
+      const hit = row.getBoundingClientRect();
+      return { offset: ink - edge.getBoundingClientRect().left, height: hit.height, inside: ink >= hit.left - 0.5 };
+    });
+    assert.ok(Math.abs(geometry.offset) <= 0.5, `chevron ink inset: ${geometry.offset}px`);
+    assert.ok(geometry.inside && geometry.height >= minimumHeight, 'the full chevron stays in the clickable row');
+  });
+  await aligned(work, 26);
+  await work.click({ position: { x: 2, y: 10 } });
+  await group.waitFor();
+  await aligned(work, 26);
+  await aligned(group, 34);
+  await group.click({ position: { x: 2, y: 16 } });
+  await step.waitFor();
+  await aligned(group, 34);
+  await aligned(step, 28);
+  await step.click({ position: { x: 2, y: 14 } });
+  await f.page.locator('.step-script').waitFor();
+  await aligned(step, 28);
 }));

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ElementType, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ElementType, type RefObject } from "react";
 import { AtSign, Check, ChevronDown, SquareSlash, X, Zap } from "lucide-react";
 import {
   AskIcon,
@@ -82,19 +82,29 @@ export function PermissionsMenu({
   mode,
   disabled,
   managed,
+  temporary,
   onChange,
 }: {
   mode: PermissionMode;
+  temporary?: { returnFocus: RefObject<HTMLElement | null>; close: () => void };
   disabled?: boolean;
   managed?: PermissionRequirements;
   onChange: (mode: PermissionMode) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const triggerId = useId();
   const current = PERMISSION_MODES.find(item => item.id === mode) ?? PERMISSION_MODES[0];
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu
+        defaultOpen={!!temporary && !disabled}
+        defaultTriggerId={triggerId}
+        onOpenChangeComplete={open => {
+          if (!open && !confirming) temporary?.close();
+        }}
+      >
         <DropdownMenuTrigger
+          id={triggerId}
           data-slot="composer-chip"
           data-composer-control="permissions"
           className={`composer-pill permissions-${mode} ${dangerous(mode)}`}
@@ -108,7 +118,11 @@ export function PermissionsMenu({
           <span data-control-label="" className="pill-short">{current.short}</span>
           <ChevronDown data-control-chevron="" size={16} aria-hidden="true" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="hud-menu w-80">
+        <DropdownMenuContent
+          align="start"
+          className="hud-menu w-80"
+          finalFocus={confirming ? false : temporary?.returnFocus}
+        >
           {PERMISSION_MODES.map(item => (
             <DropdownMenuItem
               key={item.id}
@@ -128,8 +142,14 @@ export function PermissionsMenu({
         </DropdownMenuContent>
       </DropdownMenu>
       {/* Asked every time Bypass is chosen; Cancel has the focus. */}
-      <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
+      <AlertDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        onOpenChangeComplete={open => {
+          if (!open) temporary?.close();
+        }}
+      >
+        <AlertDialogContent finalFocus={temporary?.returnFocus}>
           <AlertDialogHeader>
             <AlertDialogTitle className="text-destructive">Bypass permissions?</AlertDialogTitle>
             <AlertDialogDescription>

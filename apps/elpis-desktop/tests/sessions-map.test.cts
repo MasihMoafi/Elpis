@@ -33,11 +33,33 @@ test('Map follows a paged native team through the leads to the last worker', asy
   try {
     await f.open(root.id);
     const { page } = f;
+    await page.getByRole('complementary', { name: 'Agents in this chat' }).getByText('50 working · 50 total', { exact: true }).waitFor();
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
     const map = page.getByRole('region', { name: 'Sessions map' });
     const nodes = map.locator('.react-flow__node');
     const edges = map.locator('.react-flow__edge');
     await edges.nth(49).waitFor({ state: 'attached' });
+    const branches = map.getByRole('group', { name: 'Team branches' });
+    const jump = map.getByRole('button', { name: 'Jump to team member' });
+    const leadButton = (name: string) => branches.getByRole('button', { name, exact: true });
+    assert.equal(await branches.isVisible(), true, 'branches are already visible when the team appears');
+    assert.match(await jump.innerText(), /50 of 50 working/);
+    for (const lead of leads) {
+      const button = leadButton(lead.name);
+      assert.match(await button.innerText(), /10\/10 working/);
+      assert.equal(await button.evaluate((el: HTMLElement) => {
+        const box = el.getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+          el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }), true, `${lead.name} is visible and reachable without moving the map`);
+    }
+    assert.equal(await branches.evaluate((el: HTMLElement) => {
+      const panel = el.getBoundingClientRect();
+      return [...document.querySelectorAll('.react-flow__node')].some(node => {
+        const card = node.getBoundingClientRect();
+        return card.left < panel.right && card.right > panel.left && card.top < panel.bottom && card.bottom > panel.top;
+      });
+    }), false, 'the branch list does not cover cards');
     const cards: { id: string; y: number; clickable: boolean }[] = await nodes.evaluateAll((elements: HTMLElement[]) => elements.map(el => ({
       id: el.dataset.id!, y: el.getBoundingClientRect().y, clickable: getComputedStyle(el).pointerEvents !== 'none',
     })));
@@ -51,9 +73,66 @@ test('Map follows a paged native team through the leads to the last worker', asy
         .map(w => positions.get(`thread:${w.id}`)!).sort((a, b) => a - b);
       assert.ok(Math.abs(positions.get(`thread:${lead.id}`)! - ys[4]!) < 4, `${lead.id} is centered on its workers`);
     }
+    f.emit('message', { method: 'thread/status/changed', params: { threadId: last.id, status: { type: 'idle' } } });
+    await leadButton('lead-5').filter({ hasText: '9/10 working' }).waitFor();
+    assert.match(await jump.innerText(), /49 of 50 working/);
+    await jump.click();
+    await branches.waitFor({ state: 'hidden' });
+    await page.getByRole('radio', { name: 'Scheduled', exact: true }).click();
+    await page.getByRole('radio', { name: 'Map', exact: true }).click();
+    await edges.nth(49).waitFor({ state: 'attached' });
+    assert.equal(await branches.isVisible(), false, 'returning to this team respects the closed branch list');
+    await jump.click();
+    await leadButton('lead-5').click();
+    await page.waitForFunction(() => {
+      const pane = document.querySelector('.react-flow__pane')?.getBoundingClientRect();
+      const lead = document.querySelector('.react-flow__node[data-id="thread:lead-5"]')?.getBoundingClientRect();
+      return pane && lead && Math.abs(lead.x + lead.width / 2 - pane.x - pane.width / 2) < 4 &&
+        Math.abs(lead.y + lead.height / 2 - pane.y - pane.height / 2) < 4;
+    });
     await map.getByRole('button', { name: /fit view/i }).click();
     await map.locator(`.react-flow__node[data-id="thread:${last.id}"]`).click();
     await page.locator(`.chat-scroll[data-thread="${last.id}"]`).getByText('Final worker result', { exact: true }).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Map reuses all three Agents pages and adds live spawns without reopening the chat', async () => {
+  const root = THREADS[0];
+  const children = Array.from({ length: 203 }, (_, i) => ({
+    id: `agent-${i + 1}`, name: `Agent ${i + 1}`, cwd: root.cwd, parentThreadId: root.id,
+    source: { subAgent: { thread_spawn: { agent_path: `/root/agent-${i + 1}` } } }, status: { type: 'idle' },
+  }));
+  const pages: number[] = [];
+  const f = await fixture({ width: 1440, height: 1000, threads: [root], storage: { 'elpis-workflows-view-v1': 'map' }, routes: {
+    '/api/threads': (_: unknown, url: URL) => {
+      const query = url.searchParams;
+      if (query.get('archived') === 'true') return { data: [], nextCursor: null };
+      if (!query.has('ancestorThreadId')) return { data: [root], nextCursor: null };
+      if (query.get('ancestorThreadId') !== root.id) return { data: [], nextCursor: null };
+      const start = Number(query.get('cursor'));
+      pages.push(start);
+      return { data: children.slice(start, start + 100), nextCursor: start + 100 < children.length ? String(start + 100) : null };
+    },
+    '/api/sessions-map': () => ({ nodes: [], edges: [] }),
+    '/api/workflows/workspace': () => ({ cwd: root.cwd }),
+  } });
+  try {
+    const { page } = f;
+    await f.open(root.id);
+    const panel = page.getByRole('complementary', { name: 'Agents in this chat' });
+    await panel.getByText('0 working · 203 total', { exact: true }).waitFor();
+    assert.deepEqual(pages, [0, 100, 200]);
+    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    const map = page.getByRole('region', { name: 'Sessions map' });
+    await map.locator('[data-id="thread:agent-203"]').waitFor();
+    assert.equal(await map.locator('.react-flow__node').count(), 204);
+    assert.deepEqual(pages, [0, 100, 200], 'opening Map must not request the selected team again');
+    f.emit('message', { method: 'item/completed', params: { threadId: root.id, turnId: 'live', item: {
+      type: 'subAgentActivity', id: 'spawn-new', kind: 'started', agentThreadId: 'new', agentPath: '/root/new',
+    } } });
+    await map.locator('[data-id="thread:new"]').getByRole('img', { name: 'working' }).waitFor();
+    assert.equal(await map.locator('.react-flow__node').count(), 205);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

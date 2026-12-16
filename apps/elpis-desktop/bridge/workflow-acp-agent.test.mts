@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startDesktopServer } from "./server.mts";
+import { MotherSettingsFile } from "./router/settings.mts";
 import { loveNodeSpec } from "./love-agents.mts";
 import { createWorkflowHistory, createWorkflowRuns } from "./workflow-acp.mts";
 import { ROOT, FAKE, pause, task, fixture } from "./workflow-acp.fixtures.mts";
@@ -86,6 +87,9 @@ test(
   async t => {
     const f = fixture(t);
     await f.client.initialize();
+    // Keep the separate chat router from creating a thread during the idle baseline.
+    const router = new MotherSettingsFile(f.dir);
+    router.change({ version: router.snapshot().version, enabled: false });
     const app = await startDesktopServer({
       client: f.client,
       elpisHome: f.dir,
@@ -124,6 +128,7 @@ test(
       return rename(from, to);
     };
     try {
+      assert.equal(app.restartBlocker(), null);
       assert.equal(app.canRestart(), true);
       run = f.run([task("restart-evidence")]);
       await admitting.promise;

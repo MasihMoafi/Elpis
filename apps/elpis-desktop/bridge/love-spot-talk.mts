@@ -13,7 +13,7 @@ import {
 import { finalAnswers, paintingsToRepair } from "./love-spot-talk-history.mts";
 import { createTalkVoice } from "./love-spot-talk-voice.mts";
 import { createTalkWriting } from "./love-spot-talk-writing.mts";
-import { INSTRUCTIONS, drawing, SUBSCRIPTION_MODEL, SUBSCRIPTION_BLOCKED } from "./love-spot-talk-prompt.mts";
+import { INSTRUCTIONS, OUTREACH_INSTRUCTIONS, drawing, SUBSCRIPTION_MODEL, SUBSCRIPTION_BLOCKED } from "./love-spot-talk-prompt.mts";
 export { SUBSCRIPTION_BLOCKED } from "./love-spot-talk-prompt.mts";
 import type { Store, Scene, Page, Client, Item, Entry, Thread, HeartReaction, EngineEvent } from "./love-spot-talk-types.mts";
 import { BridgeError, missingThread, object, text } from "./validate.mts";
@@ -41,19 +41,48 @@ function boardNotices(scene: Scene, recorded: Entry[] = []) {
 
 // The engine names an unknown thread in these ways; thread/read of a purged one answers only "rejected the operation (-32600)".
 const MISSING = /thread not (found|loaded)|no rollout found|rejected the operation \(-32600\)/i;
-export function createLoveSpotTalk({
-  client,
-  store,
-  companion,
-  audio = LOVE_SPOT_AUDIO,
-  standalone = process.env.LOVE_SPOT_APP === "1",
-}: {
+type TalkOptions = {
   client: Client;
   store: Store;
   companion?: { command: (text: string, session: string) => Promise<unknown> } | undefined;
   audio?: { available: boolean; reason?: string };
   standalone?: boolean;
-}) {
+};
+
+export function createLoveSpotTalk(options: TalkOptions) {
+  const bb = createSession(options, "bb");
+  let outreach: ReturnType<typeof createSession> | undefined;
+  let closed = false;
+  return {
+    ...bb,
+    get outreach() {
+      if (closed) throw new BridgeError("Love Spot is closed.", 409);
+      outreach ??= createSession(options, "outreach");
+      // Only the pinned conversation is exposed. Board, voice and persona stay with BB.
+      const { read, send, watch, stop, busy, idle } = outreach;
+      return { read, send, watch, stop, busy, idle };
+    },
+    busy: () => bb.busy() || !!outreach?.busy(),
+    async idle() {
+      await Promise.all([bb.idle(), outreach?.idle()]);
+    },
+    close() {
+      closed = true;
+      bb.close();
+      outreach?.close();
+    },
+  };
+}
+
+function createSession({
+  client,
+  store,
+  companion,
+  audio = LOVE_SPOT_AUDIO,
+  standalone = process.env.LOVE_SPOT_APP === "1",
+}: TalkOptions, role: "bb" | "outreach") {
+  const bb = role === "bb";
+  const chat = bb ? store.chat : store.outreachChat;
   let threadId: string | null = null,
     thread: Thread | null = null,
     entries: Entry[] = [],
@@ -115,6 +144,7 @@ export function createLoveSpotTalk({
     // A board notice can warm this cache before the scheduler restores its receipts.
     if (internalInput(entry.turnId, entry.item)) return null;
     if (entry.item.type !== "agentMessage") return entry;
+    if (!bb) return entry.item.id.startsWith("notice-") ? null : entry;
     const writing = writer.now();
     const buffer = writing?.id === entry.turnId && writing.items.get(entry.item.id)?.buffer;
     const raw = entry.item.text ?? "";
@@ -139,7 +169,7 @@ export function createLoveSpotTalk({
     activeTurnId,
     error,
     voice: talkVoice.state(),
-    matilda,
+    matilda: bb ? matilda : { ...matilda, replies: true, revision: 0 },
   });
   const publish = (heartReaction?: HeartReaction) => {
     if (closed) return;
@@ -183,10 +213,10 @@ export function createLoveSpotTalk({
     if (loaded) return;
     if (loading) return loading;
     loading = (async () => {
-      await talkVoice.refresh();
+      if (bb) await talkVoice.refresh();
       matilda = await store.matildaSettings();
-      noticeLookup = await store.noticeLookup();
-      threadId = await store.chat();
+      if (bb) noticeLookup = await store.noticeLookup();
+      threadId = await chat();
       // A chat deleted from the sidebar is gone for good once Elpis quits; the next message starts a new one.
       const result =
         threadId &&
@@ -196,11 +226,12 @@ export function createLoveSpotTalk({
           threadId = null;
           return null;
         }));
-      const { scene } = await store.read();
+      const scene = bb ? (await store.read()).scene : undefined;
       if (result) {
+        if (!bb && result.thread.id !== threadId) throw new BridgeError("Outreach returned another conversation.", 409);
         thread = result.thread;
         entries = [...result.data].reverse() as Entry[];
-        await store.repairPaintings(
+        if (scene) await store.repairPaintings(
           await paintingsToRepair(client, threadId!, scene, {
             entries,
             nextCursor: result.nextCursor,
@@ -211,7 +242,7 @@ export function createLoveSpotTalk({
       } else {
         entries = [];
       }
-      entries = [...boardNotices(scene, entries), ...entries];
+      if (scene) entries = [...boardNotices(scene, entries), ...entries];
       loaded = true;
     })().finally(() => {
       loading = null;
@@ -221,14 +252,16 @@ export function createLoveSpotTalk({
   const event = (value: EngineEvent) => {
     if (closed || value.type !== "message") return;
     const { method, params } = value.data;
-    if (params.threadId !== threadId) return;
+    if (!threadId || params.threadId !== threadId) return;
     let heartReaction;
     if (method === "turn/started") {
       activeTurnId = params.turn.id;
       error = "";
-      const writing = writer.now();
-      if (!writing || writing.done) writer.begin(params.turn.id);
-      else writing.id ??= params.turn.id;
+      if (bb) {
+        const writing = writer.now();
+        if (!writing || writing.done) writer.begin(params.turn.id);
+        else writing.id ??= params.turn.id;
+      }
     }
     if (method === "item/started" && params.item?.type === "agentMessage") upsert(params.turnId, params.item);
     if (method === "item/completed" && ["userMessage", "agentMessage"].includes(params.item?.type as string)) {
@@ -238,8 +271,10 @@ export function createLoveSpotTalk({
         entries = entries.filter(e => e.turnId !== params.turnId || !e.item.id.startsWith("love-prompt-"));
       upsert(params.turnId, params.item);
       if (params.item.type === "agentMessage" && !params.item.id.startsWith("notice-")) {
-        writer.streamed(params.turnId, params.item);
-        if (writer.now()?.id === params.turnId) writer.now()!.items.get(params.item.id)?.buffer.finish();
+        if (bb) {
+          writer.streamed(params.turnId, params.item);
+          if (writer.now()?.id === params.turnId) writer.now()!.items.get(params.item.id)?.buffer.finish();
+        }
         const turnParts = parts.get(params.turnId) ?? new Map();
         turnParts.set(params.item.id, params.item);
         parts.set(params.turnId, turnParts);
@@ -254,7 +289,7 @@ export function createLoveSpotTalk({
         text: (previous?.text ?? "") + params.delta,
       };
       upsert(params.turnId, item);
-      writer.streamed(params.turnId, item, params.delta);
+      if (bb) writer.streamed(params.turnId, item, params.delta);
     }
     if (method === "turn/completed") {
       const turn = params.turn;
@@ -266,8 +301,13 @@ export function createLoveSpotTalk({
       const messages = turnMessages(turn, recorded, entries);
       for (const item of messages) {
         upsert(turn.id, item);
-        if (completed) writer.streamed(turn.id, item);
+        if (bb && completed) writer.streamed(turn.id, item);
       }
+      parts.delete(turn.id);
+      error = turn.error?.message || (turn.status === "failed" ? "Love Spot could not get a reply. Try again." : "");
+      finished.add(turn.id);
+      if (finished.size > 100) finished.delete(finished.values().next().value!);
+      if (!bb) return publish();
       const writing = writer.now()?.id === turn.id ? writer.now()! : undefined;
       const partial = writing
         ? [...writing.items.values()]
@@ -284,8 +324,6 @@ export function createLoveSpotTalk({
         }
       }
       talkVoice.emit({ type: completed ? "done" : "stop" });
-      finished.add(turn.id);
-      if (finished.size > 100) finished.delete(finished.values().next().value!);
       const answers = finalAnswers(messages);
       const final = answers
         .map(item => item.text ?? "")
@@ -300,8 +338,6 @@ export function createLoveSpotTalk({
           itemId: affectionate.id,
           portrait: replyPortrait(affectionate.text).expression,
         };
-      parts.delete(turn.id);
-      error = turn.error?.message || (turn.status === "failed" ? "Love Spot could not get a reply. Try again." : "");
       const { note, shapes } = splitPainting(final);
       const origin = turnPages.get(turn.id);
       const page = origin?.page ?? sendingPage;
@@ -323,7 +359,7 @@ export function createLoveSpotTalk({
   };
   client.on("event", event);
   // A local notice is a display-only reply. Never submit its text as a prompt.
-  store.onNotice(async (id, body) => {
+  if (bb) store.onNotice(async (id, body) => {
     await load();
     if (closed || activeTurnId || sending || (await store.chat()) !== (threadId ?? stale ?? null)) return false;
     const text = store.noticeText(body);
@@ -481,6 +517,7 @@ export function createLoveSpotTalk({
     async send(raw: Record<string, unknown>) {
       let body = raw as unknown as SendBody;
       validateSendBody(body);
+      if (!bb && body.pinned !== true) throw new BridgeError("Outreach is available only in the pinned chat.", 400);
       matilda = await store.matildaSettings();
       // Turning off board replies leaves the pinned chat available.
       if (!matilda.replies && body.pinned !== true)
@@ -500,7 +537,7 @@ export function createLoveSpotTalk({
       try {
         await load();
         await work;
-        await talkVoice.refresh();
+        if (bb) await talkVoice.refresh();
         if (pinned && threadId && activeTurnId) {
           const result = await client.steer(threadId, {
             expectedTurnId: activeTurnId,
@@ -517,24 +554,24 @@ export function createLoveSpotTalk({
         const effort = loveSpotEffort(body.effort ?? preferences.effort, selected);
         // A chat keeps its provider. Switching connections starts a new Love Spot chat
         // while preserving the board.
-        const board = await store.read();
+        const board = bb ? await store.read() : undefined;
         if (threadId && thread && connection && thread.modelProvider && connection !== thread.modelProvider) {
           stale = threadId;
           threadId = null;
           thread = null;
-          entries = boardNotices(board.scene);
+          entries = board ? boardNotices(board.scene) : [];
         }
-        if (pageSession !== undefined && board.scene.page.session !== pageSession)
+        if (board && pageSession !== undefined && board.scene.page.session !== pageSession)
           throw new BridgeError("The Love Spot page changed. The pending note will wait for its page.", 409);
-        const drawn = drawing(board.scene),
+        const drawn = board && drawing(board.scene),
           unchanged = !!threadId && seen.get(threadId) === drawn;
-        const action = await companion?.command(body.text, board.scene.page.session);
-        const attachments: Attachment[] = messageAttachments(board.scene, unchanged, action, body.persona, pinned);
+        const action = board && await companion?.command(body.text, board.scene.page.session);
+        const attachments: Attachment[] = board ? messageAttachments(board.scene, unchanged, action, body.persona, pinned) : [];
         attachments.push(...images);
         // The board sends the revision it exported and must match it; the small chat elsewhere sends none and gets the
         // picture only while it still shows the drawing.
         // A picture of the drawing she last saw is checked as before but stays out of the chat.
-        const exported = !selected?.inputModalities?.includes("image")
+        const exported = !board || !selected?.inputModalities?.includes("image")
           ? null
           : body.revision === undefined
             ? await store.currentPicture()
@@ -543,7 +580,7 @@ export function createLoveSpotTalk({
         if (picture) attachments.push(pictureAttachment(picture));
         // A synthetic drawing notice without a new picture gives her nothing new to look at. Wait silently;
         // actual written messages still go through, and the next changed picture can be sent normally.
-        if (!picture && drawingOnly && body.text.trim() === "I drew something on the board.")
+        if (board && !picture && drawingOnly && body.text.trim() === "I drew something on the board.")
           return {
             ...snapshot(),
             busy: false,
@@ -551,22 +588,28 @@ export function createLoveSpotTalk({
             waitingForPicture: true,
           };
         if (!threadId) {
-          threadId = await store.chat(
+          // Keep the new thread private until the store accepts its link.
+          let created: Thread | undefined;
+          const linkedId = await chat(
             async cwd => {
               const made = await client.createThread({
                 cwd,
-                name: "Love Spot",
+                name: bb ? "Love Spot" : "Love Spot · Outreach",
                 model,
                 ...(provider ? { provider } : {}),
-                instructions: INSTRUCTIONS,
+                instructions: bb ? INSTRUCTIONS : OUTREACH_INSTRUCTIONS,
                 automatic: true,
               });
-              thread = made.thread;
+              created = made.thread;
               return made.thread.id;
             },
             stale as string | undefined,
           );
-          if (!thread) thread = (await client.readThread(threadId)).thread;
+          if (!linkedId) throw new BridgeError("Love Spot could not link the conversation.", 409);
+          const linked = created ?? (await client.readThread(linkedId)).thread;
+          if (linked.id !== linkedId) throw new BridgeError("Love Spot returned another conversation.", 409);
+          thread = linked;
+          threadId = linkedId;
         }
         // Request Fast once per chat. Unsupported models and accounts still respond at normal speed.
         if (!fastAsked.has(threadId!)) {
@@ -575,11 +618,11 @@ export function createLoveSpotTalk({
             .setServiceTier(threadId, { enabled: true })
             .catch(cause => console.warn(`Love Spot stays at normal speed: ${cause.message}`));
         }
-        sendingPage = board.scene.page;
+        sendingPage = board?.scene.page;
         // The editor sends a revision or, on leave, its page session. A mirrored chat has neither.
         sendingBoardQuestion = !pinned && (body.revision !== undefined || pageSession !== undefined || drawingOnly !== undefined);
-        sendingPortrait = body.portrait;
-        writer.begin(null);
+        sendingPortrait = bb ? body.portrait : undefined;
+        if (bb) writer.begin(null);
         const result = (await client.send(threadId, {
           text: body.text,
           model,
@@ -587,9 +630,10 @@ export function createLoveSpotTalk({
           attachments,
           automatic: true,
         })) as { turn: { id: string } };
-        if (picture) seen.set(threadId!, drawn);
-        writer.now()!.id ??= result.turn.id;
-        if (!finished.has(result.turn.id)) turnPages.set(result.turn.id, { page: sendingPage, boardQuestion: sendingBoardQuestion });
+        if (picture && drawn !== undefined) seen.set(threadId!, drawn);
+        if (bb) writer.now()!.id ??= result.turn.id;
+        if (sendingPage && !finished.has(result.turn.id))
+          turnPages.set(result.turn.id, { page: sendingPage, boardQuestion: sendingBoardQuestion });
         // Some local providers finish before send returns; do not revive their completed turn.
         if (finishedTurnId !== result.turn.id) activeTurnId = result.turn.id;
         if (!entries.some(e => e.turnId === result.turn.id && e.item.type === "userMessage"))
@@ -636,7 +680,7 @@ export function createLoveSpotTalk({
     idle: () => work,
     close() {
       closed = true;
-      store.onNotice(undefined);
+      if (bb) store.onNotice(undefined);
       talkVoice.emit({ type: "stop" });
       writer.cancel();
       client.off("event", event);

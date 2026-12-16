@@ -1,5 +1,5 @@
 import { agentParentId } from "./agent-runs.mts";
-import { agentState, mergeListedThreads } from "./agents.ts";
+import { agentState } from "./agents.ts";
 import { title, type Thread } from "./api.ts";
 import type { MapState, SessionsGraph } from "./sessions-map.ts";
 
@@ -9,8 +9,7 @@ const states = {
 
 export function sessionTeamMap(
   root: Thread,
-  listed: Thread[],
-  live: Thread[],
+  threads: Thread[],
   waitingIds: ReadonlySet<string | undefined>,
   graph: SessionsGraph,
 ): SessionsGraph {
@@ -31,25 +30,32 @@ export function sessionTeamMap(
   }
 
   // The graph can fill gaps between pages, but a loaded thread owns its actual parent and state.
-  const pending = new Set([...waitingIds].filter(id => id !== undefined));
-  for (const thread of mergeListedThreads([...listed, root], live)) {
-    const id = "thread:" + thread.id;
+  const loaded = new Map(threads.map(thread => ["thread:" + thread.id, thread]));
+  loaded.set(rootId, root);
+  for (const [id, thread] of loaded) {
     parents.delete(id);
     if (thread.archivedAt != null || thread.source === "exec" || ("archived" in thread && thread.archived === true)) {
+      loaded.delete(id);
       cards.delete(id);
       continue;
     }
     const parent = agentParentId(thread);
     if (parent && id !== rootId) parents.set(id, "thread:" + parent);
-    cards.set(id, {
+  }
+
+  const pending = new Set([...waitingIds].filter(id => id !== undefined));
+  function cardFor(id: string): SessionsGraph["nodes"][number] | undefined {
+    const thread = loaded.get(id);
+    if (!thread) return cards.get(id);
+    return {
       id, threadId: thread.id, kind: id === rootId ? "chat" : "agent",
       title: title(thread), state: states[agentState(thread, pending)],
       ...(thread.model ? { model: thread.model } : {}),
       ...(thread.updatedAt !== undefined ? { updatedAt: thread.updatedAt } : {}),
-    });
+    };
   }
 
-  const first = cards.get(rootId);
+  const first = cardFor(rootId);
   if (!first) return empty;
   const children = new Map<string, string[]>();
   for (const [child, parent] of parents) {
@@ -62,7 +68,7 @@ export function sessionTeamMap(
   const seen = new Set([rootId]);
   for (const { id: source } of result.nodes) {
     for (const target of children.get(source) ?? []) {
-      const card = cards.get(target);
+      const card = cardFor(target);
       if (!card || seen.has(target)) continue;
       seen.add(target);
       result.nodes.push(card);

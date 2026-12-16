@@ -1,17 +1,20 @@
 /* Actions stay in flow so a taller button, version picker or model label moves the next row with it. */
-.user-turn, .message.agent:has(> .message-actions) { margin-bottom:16px; }
-.message-actions { --ink-gap:16px; margin-top:12px; }
+.user-turn, .message.agent:has(> .message-actions) { margin-bottom:var(--chat-message-gap); }
+.message-actions { --ink-gap:16px; margin-top:var(--chat-action-gap); }
 .message.agent > .message-actions { min-height:var(--control-h); clear:both; }
 
 /* Mid-turn replies offer actions on right-click. Keep the compact spacing between work steps. */
-.turn .message.agent:not([data-reply-end] .message.agent) { margin-bottom:12px; }
-.turn .message.agent:not([data-reply-end] .message.agent) > .message-actions { display:none; }
+.turn .message.agent:not(:where([data-reply-end] .message.agent)) { margin-bottom:var(--chat-action-gap); }
+.turn .message.agent:not(:where([data-reply-end] .message.agent)) > .message-actions { display:none; }
+
+/* The disclosure owns the gap after its last block, even when it ends in commentary. */
+.turn .worked-for-body > :last-child .message.agent { margin-bottom:0; }
 
 /* ‹ 2 / 2 ›: an edited message's versions, before its other actions. */
 .message-versions { display:inline-flex; align-items:center; gap:2px; }
 
-/* A message sent while a turn runs starts a new beat. At the end, the scroll inset already clears Working. */
-.turn > div > .user-turn { margin-top:24px; }
+/* Shared block margins collapse once. A virtualized turn still reserves the gap before the next prompt. */
+.turn + .turn[data-prompt], .turn > div > .user-turn { margin-top:var(--chat-message-gap); }
 .chat-view:has(.composer-working > .turn-working, .background-processes):not(:has(.composer-wrap > :not(.composer-working):not(.composer-tray):not(.composer-background-dock) ~ .composer-working:not(:empty))) .chat-scroll { padding-bottom:48px; }
 /* The composer can show Working before the live turn is linked to its history. */
 .chat-view:has(.composer-working > .turn-working) .turn:last-of-type {

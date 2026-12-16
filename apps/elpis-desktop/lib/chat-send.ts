@@ -3,6 +3,7 @@ import { startThread } from "@/lib/start-thread";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { PermissionMode } from "@/components/composer-controls";
 import { api, title, unconfirmedDelivery, type ProviderChoice, type Thread } from "@/lib/api";
+import { BROWSER_COMMENTS, DRAWING_NOTE } from "@/lib/browser-notes";
 import type { ChatTabs } from "@/lib/chat-tabs";
 import { errorText } from "@/lib/error-text.mts";
 import { queueFollowUp, sendAllFollowUps, type FollowUpOptions } from "@/lib/follow-ups";
@@ -355,26 +356,31 @@ export function createChatSend({
       }
       if (withImages) updateSubmission({ pendingImages: undefined });
     } catch (e) {
-      if (withImages) {
-        const scope = errorThreadId || originalId;
+      // Restore rejected annotations and detached first messages as editable drafts in their own chat.
+      const scope = errorThreadId || originalId;
+      const shown = (selectedRef.current?.id || newDraftKey.current) === scope;
+      const occupied = (key: string) => !!savedDraft(key) || savedAttachments(key).length > 0;
+      const newer = occupied(scope) || (shown && !!(textRef.current || attachmentsRef.current.length || attachments.readingFiles.current));
+      const browserNote = sentAttachments.some(file => file.type === "text" && (file.name === BROWSER_COMMENTS || file.name === DRAWING_NOTE));
+      const uncertain = unconfirmed || (!!errorThreadId && unconfirmedDelivery(e));
+      const restore = browserNote || (!selected && errorThreadId && !shown);
+      if (withImages && (!restore || uncertain || read || retry || (newer && occupied(`recovery-${scope}`)))) {
         if (read && originalRequest === request.current && !textRef.current && !attachmentsRef.current.length) {
           setText(sentText);
           pickedMentions.current = new Map(sentMentions.map(mention => [mention.path, mention]));
         }
         const snapshot = { key: submissionKey, scope, text: sentText, files: sentAttachments, mentions: sentMentions, read };
-        updateSubmission(imageFailure(snapshot, errorText(e), retryImage, unconfirmed || (!!errorThreadId && unconfirmedDelivery(e))));
+        updateSubmission(imageFailure(snapshot, errorText(e), retryImage, uncertain));
         return;
       }
-      updateSubmission({ failed: true });
+      updateSubmission({ failed: true, pendingImages: undefined });
       if (clearsComposer) {
-        const key = errorThreadId || originalId,
-          shown = (selectedRef.current?.id || newDraftKey.current) === key;
-        if (shown && !textRef.current.trim() && !attachmentsRef.current.length) {
+        if (shown && !newer) {
           setText(sentText);
           setAttachments(sentAttachments);
           pickedMentions.current = new Map(sentMentions.map(mention => [mention.path, mention]));
         }
-        const target = !savedDraft(key).trim() && !savedAttachments(key).length ? key : `recovery-${key}`;
+        const target = newer ? `recovery-${scope}` : scope;
         saveDraft(target, sentText, sentMentions);
         saveAttachments(target, sentAttachments);
       }

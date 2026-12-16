@@ -52,8 +52,8 @@ function changePages(
   recordChatStep({
     kind,
     label,
-    undo: async () => savePreferences(previous),
-    redo: async () => savePreferences(next),
+    undo: () => Promise.resolve(savePreferences(previous)),
+    redo: () => Promise.resolve(savePreferences(next)),
   });
 }
 

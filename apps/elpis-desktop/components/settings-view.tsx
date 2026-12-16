@@ -67,8 +67,10 @@ const TABS = [
     label: "Appearance",
     group: "personal",
     Icon: ThemeIcon,
-    words:
-      "theme dark light system corners style smooth edges rounded sharp cut palette accent colour color colorful sidebar chats fonts interface transcript text size width code settings pages reading compact wide composer messages",
+    words: [
+      "theme dark light system corners style smooth edges rounded sharp cut palette accent colour color colorful",
+      "sidebar chats fonts interface transcript text size width code settings pages reading compact wide composer messages",
+    ].join(" "),
   },
   {
     id: "notifications",
@@ -146,7 +148,10 @@ const TABS = [
     label: "Configuration",
     group: "coding",
     Icon: FileEditIcon,
-    words: "default model provider new chats approval sandbox web search output reasoning background model smart prune pruning config file advanced custom configuration network proxy connection permissions conversation defaults",
+    words: [
+      "default model provider new chats approval sandbox web search output reasoning background model smart prune pruning",
+      "config file advanced custom configuration network proxy connection permissions conversation defaults",
+    ].join(" "),
   },
   {
     id: "archived",

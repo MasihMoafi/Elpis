@@ -146,6 +146,7 @@ type RunDefaults = {
   child: ReturnType<typeof workflowDefaults>["child"];
   mother: MotherModel | null;
   motherFallback: MotherModel | null;
+  motherUnavailable?: string;
 };
 
 export type WorkflowRecord = {
@@ -247,7 +248,10 @@ export type WorkflowOptions = {
   onSession?: (record: unknown, owner: unknown, id: string) => void | (() => void);
   onEnd?: (record: unknown) => unknown;
   modelRoutes?: () => ModelRoute[] | Promise<ModelRoute[]>;
-  modelDefaults?: (motherModel: WorkflowParams["motherModel"]) => RunDefaults | Promise<RunDefaults>;
+  modelDefaults?: (
+    motherModel: WorkflowParams["motherModel"],
+    requireMother: boolean,
+  ) => RunDefaults | Promise<RunDefaults>;
   observeThread?: (id: string) => Promise<{ status?: { type?: string } | null } | null>;
   listThreadDescendants?: (options: {
     ancestorThreadId: string;

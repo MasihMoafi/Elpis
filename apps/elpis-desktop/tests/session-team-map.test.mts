@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mergeListedThreads } from "../lib/agents.ts";
 import type { Thread } from "../lib/api.ts";
 import { sessionTeamMap } from "../lib/session-team-map.ts";
 import type { MapNode, SessionsGraph } from "../lib/sessions-map.ts";
@@ -32,7 +33,7 @@ test("a worker beyond the first hundred stays under its idle lead without pullin
     { ...root, id: "same-project" }, child("other-agent", "same-project", "active"),
     { ...root, id: "older-project", cwd: "/older" }, child("historic", "older-project"),
   ];
-  const graph = sessionTeamMap(root, [...history, ...workers, lead], [], new Set(), empty);
+  const graph = sessionTeamMap(root, [...history, ...workers, lead], new Set(), empty);
   assertTeam(graph, [lead, ...workers]);
   assert.deepEqual(graph.nodes.filter(node => node.state === "working").map(node => node.threadId), ["agent-120"]);
   assert.equal(graph.nodes.find(node => node.threadId === lead.id)?.state, "idle");
@@ -48,7 +49,8 @@ test("five leads and forty-five workers retain their own parents across duplicat
     edges: team.map(t => edge(t.parentThreadId!, t.id)),
   };
   const live = team.map(t => ({ ...t, status: { type: "active" } }));
-  const graph = sessionTeamMap(root, [root, ...team], [...live].reverse(), new Set(), saved);
+  const threads = mergeListedThreads([root, ...team], [...live].reverse());
+  const graph = sessionTeamMap(root, threads, new Set(), saved);
   assertTeam(graph, team);
   assert.equal(graph.nodes.filter(card => card.state === "working").length, 50);
 });
@@ -61,7 +63,7 @@ test("native waiting flags and pending approvals override activity without inven
       ...child(flag), status: { type: "active", activeFlags: [flag] },
     })),
   ];
-  const graph = sessionTeamMap(root, team, [], new Set(["approved-later", undefined]), empty);
+  const graph = sessionTeamMap(root, team, new Set(["approved-later", undefined]), empty);
   assert.deepEqual(Object.fromEntries(graph.nodes.map(card => [card.threadId, card.state])), {
     current: "idle", working: "working", failed: "failed", "approved-later": "needs you",
     unloaded: "idle", unknown: "unknown", waitingOnApproval: "needs you", waitingOnUserInput: "needs you",
@@ -75,7 +77,7 @@ test("spawn sources connect nested workers and explicit parents take precedence 
     { ...child("reviewer", "lead"), source: { subAgent: { threadSpawn: { parentThreadId: "other" } } } },
   ];
   const stale = { nodes: [node(root.id, "chat"), node("reviewer")], edges: [edge(root.id, "reviewer")] };
-  assertTeam(sessionTeamMap(root, team, [], new Set(), stale), [
+  assertTeam(sessionTeamMap(root, team, new Set(), stale), [
     child("lead"), child("worker", "lead"), child("reviewer", "lead"),
   ]);
 });
@@ -85,7 +87,7 @@ test("orphans, cycles, archived branches and background commands do not make a t
     child("missing-parent", "missing"), child("left", "right"), child("right", "left"), child("self", "self"),
     { ...child("archived"), archivedAt: 123 }, child("under-archive", "archived"), { ...child("command"), source: "exec" },
   ];
-  assert.deepEqual(sessionTeamMap(root, unrelated, [], new Set(), empty), empty);
+  assert.deepEqual(sessionTeamMap(root, unrelated, new Set(), empty), empty);
 });
 
 test("only unambiguous native agent edges can fill gaps left by the thread list", () => {
@@ -101,5 +103,5 @@ test("only unambiguous native agent edges can fill gaps left by the thread list"
       { ...edge("lead", "contact"), type: "message" }, { ...edge("other", "worker"), type: "dependency" },
     ],
   };
-  assertTeam(sessionTeamMap(root, [], [], new Set(), graph), [child("lead"), child("worker", "lead")]);
+  assertTeam(sessionTeamMap(root, [], new Set(), graph), [child("lead"), child("worker", "lead")]);
 });

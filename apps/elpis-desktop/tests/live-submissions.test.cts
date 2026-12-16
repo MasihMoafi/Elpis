@@ -245,8 +245,8 @@ test('a busy chat recovers a missed command result and reply once after losing t
   event('item/completed', { item: { id: 'u-' + turnId, type: 'userMessage', content: [{ type: 'text', text: prompt }] } });
   event('item/started', { item: command });
   event('item/commandExecution/outputDelta', { itemId: command.id, delta: 'Checking parser' });
-  await page.locator('.activity-group > summary').click();
-  await page.locator('.step-output').getByText('Checking parser', { exact: true }).waitFor();
+  await page.locator('section.turn .activity-group > summary').click();
+  await page.locator('section.turn .step-output').getByText('Checking parser', { exact: true }).waitFor();
   await composer.fill(draft);
   acknowledgement.destroy();
   f.disconnectEvents();
@@ -262,9 +262,9 @@ test('a busy chat recovers a missed command result and reply once after losing t
   assert.equal(await page.locator('.message.user').getByText(prompt, { exact: true }).count(), 1);
   assert.equal(await answer.count(), 1);
   await page.locator('.worked-for > summary').click();
-  await page.locator('.activity-group > summary').click();
-  await page.locator('.step-output').waitFor();
-  assert.deepEqual(await page.locator('.step-output').allTextContents(), [result]);
+  await page.locator('section.turn .activity-group > summary').click();
+  await page.locator('section.turn .step-output').waitFor();
+  assert.deepEqual(await page.locator('section.turn .step-output').allTextContents(), [result]);
   assert.equal(await composer.inputValue(), draft);
   assert.equal(f.posts.filter(post => /\/(turns|steer)$/.test(post.path)).length, 1, 'recovery never replays the send');
   assert.deepEqual(f.errors, []);

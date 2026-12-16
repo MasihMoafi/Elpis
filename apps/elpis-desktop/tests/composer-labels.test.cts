@@ -91,7 +91,15 @@ test('slash commands temporarily open hidden controls and Escape returns typing 
     ['/permissions', page.getByRole('menuitem', { name: /Ask for approval/ })],
   ] as const) {
     await composer.fill(command);
+    await page.getByRole('listbox', { name: 'Slash commands' })
+      .getByRole('option', { selected: true }).filter({ hasText: command }).waitFor();
     await composer.press('Enter');
+    if (command === '/permissions') {
+      const permissions = controls.and(page.locator('[aria-label="Change permissions"]'));
+      await permissions.waitFor();
+      await permissions.and(page.locator('[aria-expanded="true"]')).waitFor();
+      await page.getByRole('menu').getByText('Ask for approval', { exact: true }).waitFor();
+    }
     await popup.waitFor();
     await page.waitForFunction(() => document.activeElement?.closest('[role="listbox"],[role="menu"],[role="dialog"],input[role="combobox"]') != null);
     await page.keyboard.press('Escape');
@@ -102,5 +110,31 @@ test('slash commands temporarily open hidden controls and Escape returns typing 
     assert.equal(await composer.inputValue(), 'Still typing', command);
   }
   assert.equal(f.posts.some((post: { path: string }) => post.path.endsWith('/turns')), false);
+  assert.deepEqual(f.errors, []);
+});
+
+test('cancelling /yolo with permissions hidden returns to the draft without changing access', async t => {
+  const f = await fixture({ storage: {
+    'elpis-preferences-v1': JSON.stringify({ hiddenComposerControls: 'permissions' }),
+  } });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const page: Page = f.page;
+  const composer: Locator = f.composer;
+  const trigger = page.locator('.composer-controls [data-composer-control="permissions"]');
+  assert.equal(await trigger.count(), 0);
+  await composer.fill('/yolo');
+  await composer.press('Enter');
+  await page.getByRole('menuitem').filter({ hasText: 'Bypass permissions' }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Bypass permissions?' });
+  const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+  await cancel.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await dialog.waitFor({ state: 'detached' });
+  await trigger.waitFor({ state: 'detached' });
+  await composer.and(page.locator(':focus')).waitFor();
+  await page.keyboard.type('Keep current access');
+  assert.equal(await composer.inputValue(), 'Keep current access');
+  assert.deepEqual(f.posts.filter((post: { path: string }) => /\/(permissions|turns)$/.test(post.path)), []);
   assert.deepEqual(f.errors, []);
 });

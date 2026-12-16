@@ -1,4 +1,5 @@
 import { speakable, speakablePrefix } from "./read-aloud-text.ts";
+import type { MatildaProfile } from "./matilda-profile-switch";
 import type { LiveSpeech } from "./read-aloud-text.ts";
 import type { Entry } from "../lib/api.ts";
 import { replyPortrait } from "../bridge/matilda-face.cts";
@@ -9,8 +10,14 @@ export const shownReply = (text: string) => replyPortrait(text).text;
 /** One of her replies in the small chat, as the bridge sends it. */
 export type SpokenReply = { id: string; text: string };
 
+// Only the Outreach pin uses this namespace. Board readings and calls belong to BB.
+const pinPrefix = { bb: "bb:", outreach: "outreach:" } as const;
+export function readingProfile(id: string): MatildaProfile {
+  return id.startsWith(pinPrefix.outreach) ? "outreach" : "bb";
+}
+
 /** Her final answers in the small chat that are not from before it opened. */
-export function herReplies(entries: Entry[], earlier: Set<string>): SpokenReply[] {
+export function herReplies(entries: Entry[], earlier: Set<string>, profile: MatildaProfile = "bb"): SpokenReply[] {
   return entries
     .filter(
       entry =>
@@ -19,7 +26,7 @@ export function herReplies(entries: Entry[], earlier: Set<string>): SpokenReply[
         !earlier.has(entry.turnId),
     )
     .map(entry => ({
-      id: `${entry.turnId}:${entry.item.id}`,
+      id: `${pinPrefix[profile]}${entry.turnId}:${entry.item.id}`,
       text: typeof entry.item.text === "string" ? entry.item.text : "",
     }));
 }

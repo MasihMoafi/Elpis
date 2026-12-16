@@ -467,6 +467,7 @@
     "tests/workflow.test.cts",
     "tests/agent-runs.test.cts",
     "tests/agents-icon.test.cts",
+    "tests/chat-spacing.test.cts",
     "tests/session-team-navigation.test.cts",
     "tests/sidebar-page-controls.test.cts",
     "tests/personal.test.cts",

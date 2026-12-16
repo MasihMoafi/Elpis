@@ -1,6 +1,7 @@
 import type { createNodeRouting } from "./create-node-routing.mts";
 import type { createRunProgress } from "./create-run-progress.mts";
 import { randomUUID } from "node:crypto";
+import { BridgeError } from "../validate.mts";
 import { canRetryMother, MOTHER_FALLBACK, MOTHER_ROUTE, type MotherRoute } from "../workflow-models.mts";
 import type { WorkflowRecord, NodeInput, NodeOptions, RequestedRoute } from "./types.mts";
 
@@ -13,6 +14,7 @@ export function createMotherTurns({
 }) {
   /** Older records can predate resolved defaults or pin a different model. Keep their selection intact. */
   const motherRoute = (record: WorkflowRecord, fallback: RequestedRoute) => {
+    if (record.defaults?.motherUnavailable) throw new BridgeError(record.defaults.motherUnavailable, 409);
     const chosen = record.motherModel;
     const resolved = record.defaults?.mother;
     if (!chosen) return resolved ?? fallback;

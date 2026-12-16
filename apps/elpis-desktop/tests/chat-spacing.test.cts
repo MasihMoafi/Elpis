@@ -1,0 +1,102 @@
+import type { Locator, Page } from 'playwright-core';
+const { test }: typeof import('node:test') = require('node:test');
+const assert: typeof import('node:assert/strict') = require('node:assert/strict');
+const { fixture } = require('./parity-fixture.cts');
+const { openSettings, leaveSettings } = require('./controls.cts');
+
+async function messageLayout(page: Page) {
+  return page.locator('.chat-content .turn').evaluateAll(async turns => {
+    await document.fonts.ready;
+    const boxes = turns.flatMap(turn => [
+      '.message.user', '.user-turn .message-actions', '.message.agent .message-body', '.message.agent .message-actions',
+    ].map(selector => {
+      const box = turn.querySelector(selector)?.getBoundingClientRect();
+      if (!box?.height) throw Error(`Missing visible ${selector}`);
+      return box;
+    }));
+    return {
+      gaps: boxes.slice(1).map((box, i) => box.top - boxes[i]!.bottom),
+      positions: boxes.map(box => [box.top - boxes[0]!.top, box.height]),
+    };
+  });
+}
+
+test('multiline chat keeps action rows closer to their own message at normal and large interface sizes', async t => {
+  const f = await fixture({ width: 1280, height: 940, chat: [
+    ['first', 'نکته اول را بررسی کن.\nCheck the second line too.', 'First line checked.\n\nخط دوم هم درست است.', [], null],
+    ['second', 'What changed?\nچه چیزی تغییر کرد؟', 'Only the heading changed.', [], null],
+  ] });
+  t.after(f.close);
+  const page: Page = f.page;
+  await f.open('chat-a');
+  assert.deepEqual((await messageLayout(page)).gaps, [12, 20, 12, 20, 12, 20, 12]);
+  await openSettings(page, 'Appearance');
+  await page.getByRole('radiogroup', { name: 'Interface size', exact: true })
+    .getByRole('radio', { name: 'Large', exact: true }).click();
+  await leaveSettings(page);
+  await page.setViewportSize({ width: 390, height: 940 });
+  const reply = page.getByRole('button', { name: 'Copy reply', exact: true }).first();
+  await reply.waitFor();
+  const narrow = await messageLayout(page);
+  assert.deepEqual(narrow.gaps, [13.5, 22.5, 13.5, 22.5, 13.5, 22.5, 13.5]);
+  await reply.hover();
+  assert.deepEqual(await messageLayout(page), narrow);
+  await page.mouse.move(2, 2);
+  await page.getByRole('button', { name: 'Copy message', exact: true }).last().focus();
+  assert.deepEqual(await messageLayout(page), narrow);
+  assert.deepEqual(f.errors, []);
+});
+
+function gaps(root: Locator, selector: string) {
+  return root.evaluate((element, selector) => {
+    const boxes = [...element.querySelectorAll(selector)].map(node => node.getBoundingClientRect());
+    return boxes.slice(1).map((box, i) => box.top - boxes[i]!.bottom);
+  }, selector);
+}
+
+test('opening commands keeps one gap between work, continuing text and a mid-turn follow-up', async t => {
+  const command = (id: string, command: string) => ({
+    id, type: 'commandExecution', command, status: 'completed', exitCode: 0,
+    commandActions: [{ type: 'unknown', command }], aggregatedOutput: 'Checked.',
+  });
+  const f = await fixture({ width: 1280, height: 1280, colorScheme: 'dark', chat: [
+    ['check', 'Compare both drafts.', 'Both drafts agree.', [
+      { id: 'before', type: 'agentMessage', text: 'Checking the first draft.' },
+      command('one', 'cat first.txt'), command('two', 'cat second.txt'),
+      { id: 'after', type: 'agentMessage', text: 'I checked the second draft too.' },
+    ], null],
+    ['revise', 'Revise the title.', 'The date is unchanged.', [
+      { id: 'progress', type: 'agentMessage', text: 'Updating the title.' },
+      { id: 'followup', type: 'userMessage', content: [{ type: 'text', text: 'Keep the date.' }] },
+    ], null],
+  ] });
+  t.after(f.close);
+  const page: Page = f.page;
+  await f.open('chat-a');
+  const turns = page.locator('.chat-content .turn');
+  const first = turns.first(), second = turns.last();
+  const outer = () => gaps(first, '.user-turn .message-actions, .worked-for, [data-reply-end] .message-body');
+  const followup = () => gaps(second, '.user-turn .message-actions, .worked-for, .worked-for ~ div .message.user, [data-reply-end] .message-body');
+  await second.locator('.user-turn').getByText('Keep the date.', { exact: true }).waitFor();
+  assert.deepEqual(await followup(), [20, 20, 12, 20]);
+  assert.deepEqual(await outer(), [20, 12]);
+  await first.locator('.worked-for > summary').click();
+  const work = first.locator('.worked-for');
+  const activity = work.locator('.activity-group');
+  await activity.waitFor();
+  const commentary = () => gaps(work, ':scope > summary, .message.agent .message-body, .activity-group');
+  assert.deepEqual(await commentary(), [8, 12, 12]);
+  await activity.locator('summary').first().click();
+  await activity.locator('.step').nth(1).waitFor();
+  const tools = () => gaps(activity, ':scope > summary, .step');
+  assert.deepEqual(await tools(), [8, 8]);
+  await activity.locator('.step-head').first().click();
+  await activity.locator('.step-card').waitFor();
+  assert.deepEqual(await tools(), [8, 8], 'opening the first command keeps the next one close');
+  assert.deepEqual(await commentary(), [8, 12, 12]);
+  assert.deepEqual(await outer(), [20, 12]);
+  await second.locator('.worked-for > summary').click();
+  await second.getByText('Updating the title.', { exact: true }).waitFor();
+  assert.deepEqual(await followup(), [20, 20, 12, 20]);
+  assert.deepEqual(f.errors, []);
+});

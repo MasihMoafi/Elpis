@@ -70,7 +70,7 @@ export function ReadAloud({
     threadId: string | undefined;
   } | null>(null);
   /** One live reading: text may keep arriving while earlier pieces play; the next pieces are voiced ahead of playback. */
-  function openLive(id: string, literal = false): LiveSpeech {
+  function openLive(id: string, literal = false, asMatilda = matilda): LiveSpeech {
     stop();
     setError(null);
     const controller = new AbortController(),
@@ -83,8 +83,8 @@ export function ReadAloud({
     type Clip = { key: string; url: string; speed: number; stream?: Promise<Response>; file?: Blob };
     const voice = async (piece: string): Promise<Clip> => {
       const generatedSpeed = source.streaming && source.nativeTempo ? speedRef.current : 1;
-      const key = JSON.stringify([threadId, matilda, source.revision, generatedSpeed, piece]);
-      const request = { text: piece, ...(matilda ? { speaker: "matilda" } : {}), ...(source.revision ? { revision: source.revision } : {}) };
+      const key = JSON.stringify([threadId, asMatilda, source.revision, generatedSpeed, piece]);
+      const request = { text: piece, ...(asMatilda ? { speaker: "matilda" } : {}), ...(source.revision ? { revision: source.revision } : {}) };
       const cached = replay.get(key);
       if (cached) return { key, url: URL.createObjectURL(cached), speed: generatedSpeed };
       if (source.streaming) {
@@ -544,8 +544,8 @@ export function ReadAloud({
               error,
               play: (id, text, literal) => play(id, text, literal),
               stream: id => void play(id),
-              live: id => {
-                if (source.available) return openLive(id);
+              live: (id, speaker) => {
+                if (source.available) return openLive(id, false, speaker === "matilda" || matilda);
                 setError({ id, message: "The selected read aloud source is unavailable. Check Models & accounts." });
                 return null;
               },

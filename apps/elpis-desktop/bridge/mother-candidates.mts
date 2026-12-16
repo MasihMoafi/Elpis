@@ -18,17 +18,20 @@ export function parseMother(value: unknown): MotherModel {
   return { model, provider };
 }
 
-export async function choices(client: MotherClient) {
+export async function choices(client: MotherClient, catalogPromise?: ReturnType<DesktopClient["models"]>) {
+  const catalogRead = catalogPromise ?? client.models?.();
+  if (!catalogRead) return { models: [], preferences: "" };
   try {
-    if (!client.models || !client.providers) return { models: [], preferences: "" };
-    const [catalog, providers, settings] = await Promise.all([client.models(), client.providers(), client.settings()]);
+    const [catalog, providers, settings] = await Promise.all([catalogRead, client.providers?.(), client.settings()]);
+    if (!providers) return { models: [], preferences: "", catalog };
     const managed = settings?.managed;
     const models = managed?.available
       ? workflowModelRoutes(catalog?.data ?? [], providers ?? {}, { modelProvider: managed.modelProvider as string })
       : [];
     return { models, preferences: settings?.options?.developerInstructions ?? "", catalog, settings, providers };
   } catch {
-    return { models: [], preferences: "" };
+    // A missing connection or policy blocks Mother. A manual run can still use the child's catalog.
+    return { models: [], preferences: "", catalog: await catalogRead.catch(() => undefined) };
   }
 }
 

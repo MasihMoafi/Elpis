@@ -343,18 +343,43 @@ function createLoveSpotImpl({
   }
   // The chat and its replies use the same lock as every board writer, including the standalone window.
   // `stale` names a saved chat Elpis no longer has: it is replaced, unless another window already did so.
-  async function chat(create?: (directory: string) => Promise<string>, stale?: string) {
+  type CreateChat = (directory: string) => Promise<string>;
+  const chat = (create?: CreateChat, stale?: string) => linkedChat("board", create, stale);
+  const outreachChat = (create?: CreateChat, stale?: string) => linkedChat("outreach", create, stale);
+  const boardLink = path.join(directory, ".love-spot-chat.json");
+  const outreachLink = path.join(directory, ".love-spot-outreach-chat.json");
+  async function linkedThread(file: string): Promise<string | null> {
+    try {
+      const saved = JSON.parse(await fs.readFile(file, "utf8"));
+      if (typeof saved?.threadId !== "string" || !saved.threadId) throw fail("Love Spot chat could not be read.", 409);
+      return saved.threadId;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+      if (e instanceof SyntaxError) throw fail("Love Spot chat could not be read.", 409);
+      throw e;
+    }
+  }
+  function linkedChat(profile: "board" | "outreach", create?: CreateChat, stale?: string) {
     return locked(async () => {
-      const file = path.join(directory, ".love-spot-chat.json");
-      try {
-        const saved = JSON.parse(await fs.readFile(file, "utf8"));
-        if (typeof saved.threadId !== "string" || !saved.threadId) throw fail("Love Spot chat could not be read.", 409);
-        if (saved.threadId !== stale) return saved.threadId;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException & { loveSpot?: boolean }).code !== "ENOENT") throw e;
-      }
+      const outreach = profile === "outreach";
+      const file = outreach ? outreachLink : boardLink;
+      const saved = await linkedThread(file);
+      if (!saved && !create) return null;
+      // A damaged link must never turn an Outreach read into a private board conversation.
+      const boardId = outreach ? await linkedThread(boardLink) : null;
+      if (saved && saved === boardId) throw fail("Outreach needs a separate conversation.", 409);
+      if (saved && saved !== stale) return saved;
       if (!create) return null;
-      const id = await create(directory);
+      // Check both creation orders without making existing board reads depend on Outreach.
+      const otherId = outreach ? boardId : await linkedThread(outreachLink);
+      const workspace = outreach ? path.join(directory, ".outreach") : directory;
+      if (outreach) {
+        await fs.mkdir(workspace, { recursive: true, mode: 0o700 });
+        if (!(await fs.lstat(workspace)).isDirectory() || (await fs.readdir(workspace)).length)
+          throw fail("Outreach needs an empty working folder.", 409);
+      }
+      const id = await create(workspace);
+      if (id === otherId) throw fail("Outreach needs a separate conversation.", 409);
       await atomic(file, JSON.stringify({ threadId: id }));
       return id;
     });
@@ -520,6 +545,7 @@ function createLoveSpotImpl({
     boardPicture,
     currentPicture,
     chat,
+    outreachChat,
     reply,
     voice,
     start,

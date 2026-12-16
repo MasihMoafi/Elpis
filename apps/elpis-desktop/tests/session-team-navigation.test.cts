@@ -83,10 +83,14 @@ test('Map follows a nested worker to its team, jumps without opening a chat, and
     await all.click();
     await card(other.id).getByText(other.name, { exact: true }).waitFor();
     await card('outside').getByText('Unrelated helper', { exact: true }).waitFor();
+    await card(reviewer.id).getByText(reviewer.name, { exact: true }).waitFor();
     assert.equal(await jump.count(), 0);
     await all.click();
+    // Both maps include the reviewer. Only the focused team offers Jump.
+    await jump.waitFor();
     await card(reviewer.id).getByText(reviewer.name, { exact: true }).waitFor();
     assert.equal(await card(other.id).count(), 0);
+    assert.equal(await card('outside').count(), 0);
     await card(reviewer.id).press('Enter');
     await page.getByText(`Result from ${reviewer.name}`, { exact: true }).waitFor();
     assert.ok(reads() > before, 'opening the member loads its chat');

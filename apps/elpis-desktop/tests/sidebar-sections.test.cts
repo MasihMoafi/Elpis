@@ -274,7 +274,7 @@ test('long sidebar lists keep every visible chat row and heading whole at rest, 
   try {
     const { page } = f, list = page.locator('.thread-list');
     await page.locator('.startup-splash').waitFor({ state: 'detached' });
-    const checkRows = async (label: string) => {
+    const checkRows = async (label: string, rowHeight?: number) => {
       const geometry = await list.evaluate((element: HTMLElement) => {
         const viewport = element.getBoundingClientRect();
         const rows = [...element.querySelectorAll<HTMLElement>('.thread-row, .section-label-row, .sidebar-group-row, .sidebar-group-empty, .thread-more')].map(row => ({
@@ -300,6 +300,13 @@ test('long sidebar lists keep every visible chat row and heading whole at rest, 
       assert.ok(Math.abs(geometry.visible[0].top - geometry.viewportTop) <= .5, `${label}: the top edge starts on a row (${geometry.visible[0].top}/${geometry.viewportTop})`);
       assert.ok(partial.length === 0, `${label}: partial=${JSON.stringify(partial)}, viewport=${geometry.viewportTop}-${geometry.viewportBottom}, scroll=${geometry.scrollTop}/${geometry.scrollHeight - geometry.clientHeight}`);
       assert.ok(geometry.visible.some((row: { top: number; bottom: number; chat: boolean }) => row.chat && row.top >= geometry.viewportTop - .5 && row.bottom <= geometry.viewportBottom + .5), `${label}: at least one whole chat row fits`);
+      if (rowHeight) {
+        assert.equal(geometry.clientHeight % rowHeight, 0, `${label}: whole rows fit the list`);
+        assert.equal(geometry.scrollTop % rowHeight, 0, `${label}: scrolling stops on a row`);
+        for (const row of geometry.visible) {
+          if (row.chat) assert.equal(row.bottom - row.top, rowHeight, `${label}: ${row.id} height`);
+        }
+      }
     };
     await checkRows('initial');
     await page.locator(`.thread-row[data-thread-id="${parent.id}"] .thread-link`).click();
@@ -367,6 +374,24 @@ test('long sidebar lists keep every visible chat row and heading whole at rest, 
         await chooseTheme(page, 'dark');
         await settledSidebar(page);
         await checkRows('after theme change');
+        for (const [size, pixels] of [['Small', 34], ['Medium', 38], ['Large', 42]] as const) {
+          await openSettings(page, 'Appearance');
+          await page.getByRole('radiogroup', { name: 'Interface size', exact: true })
+            .getByRole('radio', { name: size, exact: true }).click();
+          await leaveSettings(page);
+          await settledSidebar(page);
+          await checkRows(`after changing to ${size}`, pixels);
+          await list.locator('[data-thread-id="recent-4"]').scrollIntoViewIfNeeded();
+          await settledSidebar(page);
+          await list.hover();
+          for (const delta of [pixels, -pixels]) {
+            const before = await list.evaluate((element: HTMLElement) => element.scrollTop);
+            await page.mouse.wheel(0, delta);
+            await page.waitForFunction((top: number) => document.querySelector('.thread-list')?.scrollTop === top, before + delta);
+            await settledSidebar(page);
+            await checkRows(`${size} after scrolling ${delta}px`, pixels);
+          }
+        }
       }
       const last = list.locator('.thread-row').last();
       await last.scrollIntoViewIfNeeded();

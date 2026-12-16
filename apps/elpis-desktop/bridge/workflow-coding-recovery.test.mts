@@ -44,6 +44,42 @@ test("a rejected Mother choice leaves the project and run journal untouched befo
   assert.deepEqual(choices, [selected, undefined, choice]);
 });
 
+test("manual isolation defers Mother selection until merge without rerunning the writer", async t => {
+  const unavailable = "Mother is unavailable on the selected subscription.";
+  let connected = false;
+  const f = fixture(t, {
+    env: { writer: { FAKE_ACP_WRITE: JSON.stringify({ file: "src/result", text: "pending review" }) } },
+    runner: {
+      modelDefaults: (_choice, requireMother) => {
+        if (!requireMother) return { child: null, mother: null, motherFallback: null, motherUnavailable: unavailable };
+        if (!connected) throw new Error(unavailable);
+        return {
+          child: { model: "m-slow", provider: "openai" },
+          mother: { model: "m-fast", provider: "openai" },
+          motherFallback: null,
+        };
+      },
+    },
+  });
+  const { graphId } = await f.start([task("writer", { writeScopes: ["src"] })], { isolation: "worktree" });
+  const ready = await f.finished(graphId);
+  assert.equal(ready.review?.status, "ready");
+  assert.equal(ready.defaults?.motherUnavailable, unavailable);
+  await assert.rejects(f.runs.merge(graphId), { message: unavailable });
+  assert.equal(f.log("Mother agent").length, 0);
+  assert.equal(fs.existsSync(path.join(f.cwd, "src/result")), false);
+  connected = true;
+  const restored = f.restore();
+  t.after(() => restored.close());
+  assert.equal((await restored.merge(graphId)).review.status, "merged");
+  const merged = required((await restored.list()).find(run => run.id === graphId));
+  assert.equal(merged.defaults?.child, null);
+  assert.equal(merged.defaults?.motherUnavailable, undefined);
+  assert.equal(f.log("writer").filter(row => row.method === "session/prompt").length, 1);
+  assert.equal(f.log("Mother agent").filter(row => row.method === "session/prompt").length, 1);
+  assert.equal(fs.readFileSync(path.join(f.cwd, "src/result"), "utf8"), "pending review");
+});
+
 test(
   "isolated workflow recovery keeps successful candidate commits and reuses the failed workspace",
   { timeout: 20000 },

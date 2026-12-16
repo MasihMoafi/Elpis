@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fixture, type MockClient, type Update } from "./love-spot-talk.fixtures.mts";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { agentColor } from "../lib/love-spot.ts";
+import { createLoveSpotTalk } from "./love-spot-talk.mts";
+import { fixture, note, PNG, type MockClient, type Update } from "./love-spot-talk.fixtures.mts";
 import { ScheduledInputs } from "./scheduled-inputs.mts";
+import { eventReader, fixture as serverFixture } from "./love-spot.fixtures.mts";
 
 const input = (id: string, text: string) => ({
   id,
@@ -94,4 +100,248 @@ test("a voice handoff leaves the pending pin message visible until its own confi
   complete(f.client, "turn-1", confirmed);
   assert.deepEqual((await f.talk.read()).entries.map(e => e.item), [confirmed]);
   f.finish();
+});
+
+test("opening Outreach keeps the original BB link, board and history separate across a restart", async t => {
+  const f = await fixture(t);
+  const oldLink = path.join(f.directory, ".love-spot-chat.json");
+  const savedLink = JSON.stringify({ threadId: "chat" }, null, 2);
+  await fs.writeFile(oldLink, savedLink);
+  f.entries.push({ turnId: "previous", item: input("typed", "Earlier BB conversation") });
+  await f.store.save({ elements: [note("private", "Private board note")] });
+  await f.store.reply("notice-" + "a".repeat(32), "BB reminder", agentColor);
+  const board = await f.store.read();
+  await f.store.picture({ revision: board.revision, png: PNG });
+  f.client.createThread = async request => {
+    f.created.push(request);
+    return { thread: { id: "outreach", ...request } };
+  };
+  const expected = ["BB reminder", "Earlier BB conversation"];
+  assert.deepEqual((await f.talk.read()).entries.map(e => e.item.text), expected);
+  const outreach = f.talk.outreach;
+  assert.deepEqual((await outreach.read()).entries, []);
+  await assert.rejects(outreach.send({ text: "Wrong surface" }), { status: 400 });
+  assert.equal(f.created.length, 0);
+  await outreach.send({ pinned: true, text: "Draft an invitation", persona: "Private BB persona" });
+  const request = f.created[0]!;
+  assert.equal(request.name, "Love Spot · Outreach");
+  assert.notEqual(request.cwd, f.directory);
+  assert.deepEqual(await fs.readdir(request.cwd), []);
+  assert.doesNotMatch(request.instructions, /Private BB persona|Private board note|BB reminder|Earlier BB conversation/);
+  assert.deepEqual(f.sent[0]!.attachments, []);
+  assert.equal(f.sent[0]!.id, "outreach");
+  f.finish("turn-1", "completed", "Invitation draft", "outreach");
+  await f.talk.idle();
+  assert.deepEqual(await f.store.read(), board);
+  assert.equal(await fs.readFile(oldLink, "utf8"), savedLink);
+  assert.equal(await f.store.outreachChat(), "outreach");
+  f.talk.close();
+  const readBB = f.client.readThread;
+  f.client.readThread = async id => id === "chat" ? readBB(id) : {
+    thread: { id, cwd: request.cwd, name: request.name },
+    data: [
+      { turnId: "voice", item: input("handoff", handoff) },
+      { turnId: "notice", item: { id: "notice-" + "b".repeat(32), type: "agentMessage", text: "Private reminder" } },
+      { turnId: "turn-1", item: { id: "reply", type: "agentMessage", text: "Invitation draft" } },
+    ],
+    nextCursor: null,
+  };
+  const next = createLoveSpotTalk({
+    client: f.client as unknown as Parameters<typeof createLoveSpotTalk>[0]["client"],
+    store: f.store,
+  });
+  t.after(() => next.close());
+  assert.deepEqual((await next.outreach.read()).entries.map(e => e.item.text), ["Invitation draft"]);
+  assert.deepEqual((await next.read()).entries.map(e => e.item.text), expected);
+  assert.equal(f.created.length, 1);
+  assert.deepEqual(await f.store.read(), board);
+});
+
+test("overlapping BB and Outreach replies, reactions and stops stay on their own chat", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "chat");
+  await f.store.outreachChat(async () => "outreach");
+  const readBB = f.client.readThread;
+  f.client.readThread = async id => {
+    const page = await readBB(id);
+    return { ...page, thread: { ...page.thread, id } };
+  };
+  const updates: Update[] = [];
+  const outreach = f.talk.outreach;
+  await outreach.watch(update => updates.push(update));
+  await f.talk.send({ text: "On the board" });
+  const bb = await f.talk.read();
+  await outreach.send({ pinned: true, text: "An invitation" });
+  assert.deepEqual(f.sent.map(({ id, text }) => [id, text]), [["chat", "On the board"], ["outreach", "An invitation"]]);
+  f.client.emit("event", { type: "message", data: {
+    method: "item/agentMessage/delta",
+    params: { threadId: "outreach", turnId: "turn-2", itemId: "reply", delta: "Invitation" },
+  } });
+  assert.equal(updates.at(-1)!.entries.at(-1)!.item.text, "Invitation");
+  assert.deepEqual((await f.talk.read()).entries, bb.entries);
+  const stopped: string[][] = [];
+  f.client.interrupt = async (id, body) => {
+    stopped.push([id, body.turnId]);
+    return {};
+  };
+  await outreach.stop();
+  assert.deepEqual(stopped, [["outreach", "turn-2"]]);
+  const board = await f.store.read();
+  f.finish("turn-2", "completed", "<!--matilda:kissSoft--> Invitation ready", "outreach");
+  await f.talk.idle();
+  assert.equal(f.talk.busy(), true);
+  assert.deepEqual((await f.talk.read()).entries, bb.entries);
+  assert.deepEqual(await f.store.read(), board);
+  assert.ok(updates.every(update => !update.heartReaction));
+  const delivered = (await outreach.read()).entries;
+  assert.match(delivered.at(-1)!.item.text ?? "", /Invitation ready/);
+  f.finish("turn-1", "completed", "Board answer");
+  await f.talk.idle();
+  assert.equal(f.talk.busy(), false);
+  assert.deepEqual((await outreach.read()).entries, delivered);
+  assert.ok((await f.store.read()).scene.elements.some(e => e.originalText === "Board answer"));
+});
+
+test("scheduled reminders still reach BB while Outreach is answering", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "chat");
+  f.client.createThread = async request => ({ thread: { ...request, id: "outreach" } });
+  const targets: string[] = [];
+  Object.assign(f.client, {
+    async appendAssistant(threadId: string, item: { id: string; text: string }) {
+      targets.push(threadId);
+      f.client.emit("event", { type: "message", data: {
+        method: "item/completed", params: { threadId, turnId: item.id, item: { ...item, type: "agentMessage" } },
+      } });
+    },
+  });
+  const outreach = f.talk.outreach;
+  await outreach.send({ pinned: true, text: "Draft an invitation" });
+  assert.equal(f.talk.busy(), true, "the bridge must stay alive for an Outreach-only turn");
+  const pending = (await outreach.read()).entries;
+  const source = "12345678-4321-4321-8321-000000000001";
+  await f.store.queueNotice("Review the agenda", source);
+  await f.store.start();
+  const inbox = path.join(f.directory, "inbox");
+  for (let wait = 0; wait < 300 && (await fs.readdir(inbox)).length; wait++) await delay(25);
+  assert.deepEqual(await fs.readdir(inbox), []);
+  assert.deepEqual(targets, ["chat"]);
+  const reminders = (await f.talk.read()).entries;
+  assert.deepEqual(reminders.map(e => e.item.text), ["Review the agenda"]);
+  assert.ok(reminders.some(e => "noticeSource" in e.item && e.item.noticeSource === source));
+  assert.deepEqual((await outreach.read()).entries, pending);
+  assert.equal(f.sent.length, 1);
+  f.finish("turn-1", "completed", "Invitation ready", "outreach");
+});
+
+test("a shared chat link cannot open BB history as Outreach", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "chat");
+  await fs.writeFile(path.join(f.directory, ".love-spot-outreach-chat.json"), JSON.stringify({ threadId: "chat" }));
+  const read = t.mock.method(f.client, "readThread");
+  await assert.rejects(f.talk.outreach.read(), { status: 409 });
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal(await f.store.chat(), "chat");
+});
+
+test("an unexpected history response cannot seed the next Outreach read with BB messages", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "chat");
+  await f.store.outreachChat(async () => "outreach");
+  f.entries.push({ turnId: "private", item: input("bb", "BB history") });
+  const outreach = f.talk.outreach;
+  // The fixture initially answers all history requests with the original chat.
+  await assert.rejects(outreach.read(), { status: 409 });
+  f.client.readThread = async id => ({
+    thread: { id, name: "Outreach", cwd: f.directory },
+    data: [{ turnId: "draft", item: input("outreach", "Draft history") }],
+    nextCursor: null,
+  });
+  const recovered = await outreach.read();
+  assert.equal(recovered.thread?.id, "outreach");
+  assert.deepEqual(recovered.entries.map(e => e.item.text), ["Draft history"]);
+});
+
+test("a rejected Outreach creation publishes no BB metadata and can retry on a separate thread", async t => {
+  const f = await fixture(t);
+  await f.store.chat(async () => "chat");
+  const outreach = f.talk.outreach;
+  const updates: Update[] = [];
+  await outreach.watch(update => updates.push(update));
+  const send = () => outreach.send({ pinned: true, text: "Draft an invitation" });
+  // The fixture's first creation returns the existing board thread ID.
+  await assert.rejects(send(), { status: 409 });
+  assert.equal(f.sent.length, 0);
+  assert.equal(await f.store.outreachChat(), null);
+  assert.ok(updates.every(update => !update.thread && !update.entries.length));
+  f.client.createThread = async request => ({ thread: { ...request, id: "outreach" } });
+  await send();
+  assert.deepEqual(f.sent.map(turn => turn.id), ["outreach"]);
+  assert.equal(updates.at(-1)!.thread?.id, "outreach");
+  assert.ok(updates.every(update => update.thread?.id !== "chat"));
+  assert.equal(await f.store.chat(), "chat");
+  f.finish("turn-1", "completed", "Invitation ready", "outreach");
+});
+
+test("the authenticated talk routes isolate profile sends, reads, event streams and cancellation", async t => {
+  const f = await serverFixture(t);
+  const sent: string[][] = [], stopped: string[][] = [];
+  Object.assign(f.client, {
+    settings: async () => ({ main: { model: "text", provider: "openai" } }),
+    models: async () => ({ data: [{ model: "text" }] }),
+    createThread: async ({ name }: { name: string }) => ({ thread: { id: name === "Love Spot" ? "board" : "outreach" } }),
+    setServiceTier: async () => ({}),
+    async send(id: string, body: { text: string }) {
+      sent.push([id, body.text]);
+      return { turn: { id: id + "-turn" } };
+    },
+    async interrupt(id: string, body: { turnId: string }) {
+      stopped.push([id, body.turnId]);
+      return {};
+    },
+  });
+  const profile = "?profile=outreach";
+  for (const suffix of ["/talk?profile=", "/talk?profile=unknown", "/talk" + profile + "&profile=outreach", "/pages" + profile])
+    assert.equal((await f.request(suffix)).status, 400, suffix);
+  assert.equal((await f.request("/talk?profile=unknown", { pinned: true, text: "Rejected" })).status, 400);
+  assert.equal((await f.request("/talk", { pinned: true, text: "Board question" })).status, 200);
+  assert.equal((await f.request("/talk" + profile, { pinned: true, text: "Draft invitation" })).status, 200);
+  assert.deepEqual(sent, [["board", "Board question"], ["outreach", "Draft invitation"]]);
+  for (const [query, id] of [["", "board"], [profile, "outreach"]] as const) {
+    const snapshot = await f.request("/talk" + query);
+    assert.equal(snapshot.status, 200);
+    assert.equal((await snapshot.json()).thread.id, id);
+    const response = await f.request("/talk/events" + query);
+    assert.equal(response.status, 200);
+    const reader = eventReader(response);
+    try {
+      const decoder = new TextDecoder();
+      let frame = "";
+      while (!frame.includes("\n\n")) {
+        const chunk = await reader.read();
+        assert.equal(chunk.done, false);
+        frame += decoder.decode(chunk.value, { stream: true });
+      }
+      assert.equal(JSON.parse(frame.slice(6, frame.indexOf("\n\n"))).thread.id, id);
+    } finally {
+      await reader.cancel();
+    }
+  }
+  assert.equal((await f.request("/talk/stop" + profile, {})).status, 200);
+  assert.deepEqual(stopped, [["outreach", "outreach-turn"]]);
+  assert.equal((await f.request("/talk/stop", {})).status, 200);
+  assert.deepEqual(stopped.at(-1), ["board", "board-turn"]);
+});
+
+test("BB cannot claim an existing Outreach thread, and a damaged Outreach link leaves BB readable", async t => {
+  const f = await fixture(t);
+  await f.store.outreachChat(async () => "outreach-id");
+  await assert.rejects(f.store.chat(async () => "outreach-id"), { status: 409 });
+  assert.equal(await f.store.chat(), null);
+  assert.equal(await f.store.outreachChat(), "outreach-id");
+  await f.store.chat(async () => "chat");
+  await fs.writeFile(path.join(f.directory, ".love-spot-outreach-chat.json"), "{");
+  assert.equal(await f.store.chat(), "chat");
+  assert.equal((await f.talk.read()).thread?.id, "chat");
+  await assert.rejects(f.talk.outreach.read(), { status: 409 });
 });

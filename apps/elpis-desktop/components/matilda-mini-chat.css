@@ -5,7 +5,12 @@
 .dark { --matilda-panel:var(--card); }
 .hud-popover.matilda-mini-popup { --mini-gap:var(--chat-control-gap); --mini-section:12px; position:absolute; z-index:1; display:flex; flex-direction:column; padding:var(--mini-section) 16px var(--mini-gap); overflow:hidden; background:var(--matilda-panel); }
 .matilda-mini-chat { display:flex; flex-direction:column; min-width:0; min-height:0; font-size:var(--text-small); }
-.matilda-mini-bar { display:flex; flex:none; align-items:center; justify-content:flex-end; gap:var(--mini-gap); }
+.matilda-mini-bar { display:flex; flex:none; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; }
+.matilda-mini-bar > .matilda-profile-switch { flex:none; flex-wrap:nowrap; margin-inline-end:auto; }
+.matilda-mini-bar > .matilda-profile-switch > button { padding-inline:6px; font-size:var(--text-small); }
+.matilda-mini-bar > .matilda-profile-switch > button:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
+.matilda-mini-bar > label { gap:4px; margin-inline-end:0; }
+.matilda-mini-message > .matilda-outreach-face { flex:none; }
 .matilda-mini-inbox { display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:9rem; margin-top:var(--mini-section); padding-bottom:var(--mini-section); border-bottom:1px solid var(--hairline); overflow:auto; overscroll-behavior:contain; }
 .matilda-mini-inbox > button { min-height:var(--row-h); }
 /* Keep the slim field independent of the main .composer keyboard shortcuts and fixed empty height. */
@@ -34,7 +39,7 @@
 .matilda-mini-composer textarea, .matilda-mini-messages { font-size:var(--transcript-size, 14px); }
 /* Positioned, so the screen-reader labels inside stay inside it instead of stretching the panel. Messages fade at its top
    and bottom edges, inside the padding, rather than being cut mid-line. */
-.matilda-mini-messages { --fade:var(--mini-section); position:relative; display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:min(220px, 35vh); overflow:auto; overscroll-behavior:contain; padding-block:var(--fade) var(--mini-gap); padding-inline:4px; margin-inline:-4px; overflow-wrap:anywhere;
+.matilda-mini-messages { --fade:var(--mini-section); position:relative; display:flex; flex-direction:column; gap:calc(3 * var(--spacing)); min-height:0; max-height:min(220px, 35vh); overflow:auto; overscroll-behavior:contain; padding-block:var(--fade) var(--mini-gap); padding-inline:4px; margin-inline:-4px; overflow-wrap:anywhere;
   mask-image:linear-gradient(to bottom, transparent, black var(--fade), black calc(100% - var(--mini-gap)), transparent); }
 .matilda-mini-message, .matilda-mini-status, .matilda-mini-error { flex:none; }
 .matilda-mini-chat .matilda-mini-message { margin-bottom:0; }

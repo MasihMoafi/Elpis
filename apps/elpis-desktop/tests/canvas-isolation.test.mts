@@ -45,7 +45,8 @@ test('a clash between the work an agent builds on stops that agent, with the cla
 
 test('a clash reported before the run ends still points to the exact worktree for inspection', () => {
   const location = '/p/Team project-elpis/g1/join (branch elpis/g1/join)';
-  const failureReason = `task \`join\` builds on elpis/g1/a and elpis/g1/b, whose results clash in: src/first draft.ts, src/second.ts; the conflicted worktree is kept at ${location}`;
+  const failureReason = 'task `join` builds on elpis/g1/a and elpis/g1/b, whose results clash in: ' +
+    `src/first draft.ts, src/second.ts; the conflicted worktree is kept at ${location}`;
   const [stop] = mergeStops({ id: 'g1', tasks: [{ id: 'join', failureReason }] });
   assert.ok(stop);
   assert.deepEqual(stop.files, ['src/first draft.ts', 'src/second.ts']);

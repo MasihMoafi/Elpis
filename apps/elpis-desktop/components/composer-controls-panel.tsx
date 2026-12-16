@@ -129,6 +129,11 @@ function ControlsRow({
       setRequestedPicker(null);
       return;
     }
+    // Permissions opens on mount and owns dismissal, including its confirmation dialog.
+    if (requestedPicker === "permissions") {
+      if (trigger.matches(":disabled, [aria-disabled=true]")) setRequestedPicker(null);
+      return;
+    }
     return openControl(trigger, () => composerRef.current, () => setRequestedPicker(null));
   }, [composerRef, requestedPicker, setRequestedPicker]);
   const sendLabel = composerLabel(preferences, "send");
@@ -177,6 +182,9 @@ function ControlsRow({
           <PermissionsMenu
             mode={permissionMode}
             disabled={permissionsLocked}
+            {...(requestedPicker === "permissions"
+              ? { temporary: { returnFocus: composerRef, close: () => setRequestedPicker(null) } }
+              : {})}
             {...(settingsSnapshot?.managed ? { managed: settingsSnapshot.managed } : {})}
             onChange={choosePermissions}
           />

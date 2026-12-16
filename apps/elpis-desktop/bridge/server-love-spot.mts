@@ -3,6 +3,18 @@ import { BridgeError, object, text, threadId } from "./validate.mts";
 import { PORTRAIT_ATTACHMENT_NAME, PORTRAIT_INSTRUCTIONS } from "./matilda-face.cts";
 import { body, json } from "./server-http.mts";
 
+const TALK = "/api/love-spot/talk";
+const TALK_EVENTS = `${TALK}/events`;
+const TALK_STOP = `${TALK}/stop`;
+
+function talkSession(url: URL, talk: import("./server-http.mts").ServerState["loveTalk"]) {
+  const profiles = url.searchParams.getAll("profile");
+  if (!profiles.length) return talk;
+  if (profiles.length !== 1 || profiles[0] !== "outreach" || ![TALK, TALK_EVENTS, TALK_STOP].includes(url.pathname))
+    throw new BridgeError("Invalid Love Spot profile");
+  return talk.outreach;
+}
+
 export async function handleLoveSpotRoutes(
   state: import("./server-http.mts").ServerState,
   request: import("node:http").IncomingMessage,
@@ -10,7 +22,9 @@ export async function handleLoveSpotRoutes(
   url: URL,
   method: string,
 ) {
+  if (url.pathname !== "/api/love-spot" && !url.pathname.startsWith("/api/love-spot/")) return false;
   const { loveSpot, companion, loveTalk, voice, loveAgents, loveStreams } = state;
+  const session = talkSession(url, loveTalk);
   if (url.pathname === "/api/love-spot") {
     const value = method === "GET" ? await loveSpot.read() : await loveSpot.save(await body(request, 64 * 1024 * 1024));
     // A drawing with screenshots can exceed the paginated chat response limit.
@@ -55,8 +69,8 @@ export async function handleLoveSpotRoutes(
     json(response, 200, method === "POST" ? await loveTalk.setMatilda(await body(request)) : await loveTalk.matilda());
     return true;
   }
-  if (url.pathname === "/api/love-spot/talk/stop" && method === "POST") {
-    json(response, 200, await loveTalk.stop());
+  if (url.pathname === TALK_STOP && method === "POST") {
+    json(response, 200, await session.stop());
     return true;
   }
   if (url.pathname === "/api/love-spot/talk/call" && method === "POST") {
@@ -70,8 +84,8 @@ export async function handleLoveSpotRoutes(
     json(response, 201, await loveTalk.startFresh(await body(request)));
     return true;
   }
-  if (url.pathname === "/api/love-spot/talk") {
-    json(response, 200, method === "GET" ? await loveTalk.read() : await loveTalk.send(await body(request, ATTACHMENT_BODY_LIMIT)));
+  if (url.pathname === TALK) {
+    json(response, 200, method === "GET" ? await session.read() : await session.send(await body(request, ATTACHMENT_BODY_LIMIT)));
     return true;
   }
   if (url.pathname === "/api/love-spot/voice/settings" && ["GET", "POST"].includes(method)) {
@@ -101,23 +115,25 @@ export async function handleLoveSpotRoutes(
     );
     return true;
   }
-  if (url.pathname === "/api/love-spot/talk/events" && method === "GET") {
+  if (url.pathname === TALK_EVENTS && method === "GET") {
     // Load first so a failed resume still returns a useful HTTP error.
-    await loveTalk.read();
+    await session.read();
     response.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-store",
       Connection: "keep-alive",
     });
     loveStreams.add(response);
-    const stop = await loveTalk.watch((value: unknown) => {
+    const stop = await session.watch((value: unknown) => {
       if (response.writableLength > 1024 * 1024) response.destroy();
       else response.write(`data: ${JSON.stringify(value)}\n\n`);
     });
-    response.on("close", () => {
+    const disconnect = () => {
       stop();
       loveStreams.delete(response);
-    });
+    };
+    if (response.destroyed) disconnect();
+    else response.once("close", disconnect);
     return true;
   }
   if (url.pathname === "/api/love-spot/agents/run" && method === "POST") {

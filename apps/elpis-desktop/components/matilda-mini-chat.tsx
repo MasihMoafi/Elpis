@@ -20,7 +20,9 @@ import { SendIcon } from "@/components/elpis-icons";
 import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry } from "@/lib/api";
 import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
-import { subscribeLoveSpotTalk } from "@/lib/love-spot-talk-events";
+import { pinnedTalk } from "@/lib/love-spot-talk-events";
+import { MatildaProfileSwitch, type MatildaProfile } from "./matilda-profile-switch";
+import { OutreachFace } from "./matilda-outreach-face";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
 import { attachedFile } from "@/lib/prompt-history";
 import { noticeOf } from "@/lib/workflow-notice";
@@ -42,13 +44,13 @@ type Conversation = {
   error?: string;
   thread?: { id?: string; modelProvider?: string | null } | null;
 };
-function received(value: Conversation) {
+function received(value: Conversation, profile: MatildaProfile) {
   if (!Array.isArray(value.entries) || typeof value.busy !== "boolean") throw unreadable("Matilda conversation");
   // Board notes are added by the bridge. They must not prevent a recorded message
   // from matching the text and images the person actually sent.
   return {
     ...value,
-    entries: value.entries.map(entry => {
+    entries: value.entries.filter(entry => profile === "bb" || !notice(entry)).map(entry => {
       const { item } = entry;
       if (item.type !== "userMessage" || !Array.isArray(item.content)) return entry;
       const content = item.content.filter(part => !attachedFile(part) && !isPortraitInstruction(part));
@@ -58,9 +60,22 @@ function received(value: Conversation) {
 }
 
 /** Keep the conversation and unsent text in the companion, independent of popup mounting and the main chat. */
-export function useMatildaMiniChat(open: boolean) {
+export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb") {
+  const talk = pinnedTalk[profile];
+  const bb = profile === "bb";
+  const draftKey = `elpis-matilda-mini-draft-${profile}`;
   const pictures = useMatildaImages();
-  const [draft, setDraft] = useState("");
+  const voice = useRef(miniVoice());
+  const [draft, setDraft] = useState(() => {
+    try { return window.sessionStorage.getItem(draftKey) ?? ""; }
+    catch { return ""; }
+  });
+  useLayoutEffect(() => {
+    try {
+      if (draft) window.sessionStorage.setItem(draftKey, draft);
+      else window.sessionStorage.removeItem(draftKey);
+    } catch { /* The in-memory draft still survives profile switches. */ }
+  }, [draftKey, draft]);
   const [conversation, setConversation] = useState<Conversation>({ entries: [], busy: false });
   const [error, setError] = useState(""),
     [posting, setPosting] = useState(false);
@@ -83,19 +98,19 @@ export function useMatildaMiniChat(open: boolean) {
   useEffect(() => {
     if (posting || !outgoing.length) return;
     setOutgoing(current => {
-      const next = rememberSubmittedMessages(conversation.entries, current, "matilda");
+      const next = rememberSubmittedMessages(conversation.entries, current, profile);
       if (next.every(entry => entry.recorded)) return [];
       return next;
     });
-  }, [conversation.entries, outgoing.length, posting]);
+  }, [conversation.entries, outgoing.length, posting, profile]);
   const submissions = useRef(Promise.resolve());
   const rememberEarlier = useCallback((result: Conversation, sentTurn?: string) => {
     const pending = sentTurn ?? (result.busy ? result.entries.at(-1)?.turnId : undefined);
-    const seen = readNoticeIds();
+    const seen = bb ? readNoticeIds() : undefined;
     setEarlier(current => current ?? new Set(result.entries
-      .filter(entry => entry.turnId !== pending && (!notice(entry) || seen.has(entry.item.id)))
+      .filter(entry => entry.turnId !== pending && (!notice(entry) || seen?.has(entry.item.id)))
       .map(entry => entry.turnId)));
-  }, []);
+  }, [bb]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -107,7 +122,7 @@ export function useMatildaMiniChat(open: boolean) {
     async (signal?: AbortSignal) => {
       const request = ++latestRead.current;
       try {
-        const result = received(await api<Conversation>("/love-spot/talk", undefined, signal));
+        const result = received(await api<Conversation>(talk.path, undefined, signal), profile);
         if (mounted.current && request === latestRead.current) {
           if (openRef.current && !sending.current) rememberEarlier(result);
           setConversation(result);
@@ -116,21 +131,21 @@ export function useMatildaMiniChat(open: boolean) {
         }
       } catch (cause) {
         if (!signal?.aborted && mounted.current && request === latestRead.current)
-          setError(errorText(cause, "Matilda could not load. Try again."));
+          setError(errorText(cause, bb ? "Matilda could not load. Try again." : "Outreach could not load. Try again."));
       }
     },
-    [rememberEarlier],
+    [bb, profile, rememberEarlier, talk],
   );
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
     void read(controller.signal);
-    const stop = subscribeLoveSpotTalk(
+    const stop = talk.subscribe(
       event => {
         try {
           latestRead.current++;
-          const result = received(JSON.parse(event.data));
-          const reaction = talkHeartReaction(result);
+          const result = received(JSON.parse(event.data), profile);
+          const reaction = bb && talkHeartReaction(result);
           if (reaction) window.dispatchEvent(new CustomEvent(HEART_REACTION, { detail: reaction }));
           if (sending.current) streamedWhileSending.current = result;
           else rememberEarlier(result);
@@ -147,17 +162,17 @@ export function useMatildaMiniChat(open: boolean) {
     const changed = () => {
       if (!sending.current) void read(controller.signal);
     };
-    window.addEventListener(MATILDA_CHANGED, changed);
+    if (bb) window.addEventListener(MATILDA_CHANGED, changed);
     return () => {
       stop();
       controller.abort();
       latestRead.current++;
-      window.removeEventListener(MATILDA_CHANGED, changed);
+      if (bb) window.removeEventListener(MATILDA_CHANGED, changed);
       setEarlier(null);
       setShownEarlier(EARLIER_STEP);
       setHistory(false);
     };
-  }, [open, read, rememberEarlier]);
+  }, [bb, open, profile, read, rememberEarlier, talk]);
   // Ask again every second while she replies. A failed or superseded read must not end the asking (28 Oct: her reply had
   // arrived, and the small chat still said "Matilda is replying…" minutes later).
   useEffect(() => {
@@ -186,7 +201,7 @@ export function useMatildaMiniChat(open: boolean) {
     if (!sent && !attachments.length) return;
     const id = crypto.randomUUID();
     const submission = {
-      key: id, scope: "matilda", newTurn: true, content: submittedContent(sent, attachments),
+      key: id, scope: profile, newTurn: true, content: submittedContent(sent, attachments),
       previousKeys: conversation.entries.map(entryKey),
     };
     setOutgoing(current => [...current, submission]);
@@ -205,13 +220,13 @@ export function useMatildaMiniChat(open: boolean) {
     latestRead.current++;
     try {
       const response = received(
-        await api<Conversation>("/love-spot/talk", {
+        await api<Conversation>(talk.path, {
           text: sent,
           ...(attachments.length ? { attachments } : {}),
-          persona: savedPersona(),
           pinned: true,
-          portrait: await selectedBoardPortrait(),
+          ...(bb ? { persona: savedPersona(), portrait: await selectedBoardPortrait() } : {}),
         }),
+        profile,
       );
       if (!mounted.current) return;
       const responseTurn = response.entries.at(-1)?.turnId;
@@ -224,7 +239,7 @@ export function useMatildaMiniChat(open: boolean) {
       if (openRef.current) rememberEarlier(result, responseTurn);
       setConversation(result);
       setError(result.error || "");
-      window.dispatchEvent(new Event(MATILDA_CHANGED));
+      if (bb) window.dispatchEvent(new Event(MATILDA_CHANGED));
       // A scripted or cached model can complete before the POST snapshot catches its final entry and before the live
       // stream finishes connecting. Reconcile that finished turn briefly; slow turns stay on the live stream.
       const turnId = responseTurn;
@@ -255,6 +270,8 @@ export function useMatildaMiniChat(open: boolean) {
     }
   }
   return {
+    profile,
+    voice,
     draft,
     pictures,
     outgoing,
@@ -303,15 +320,18 @@ function latestExchange(earlier: Entry[]) {
 export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof useMatildaMiniChat>; onNavigate?: () => void }) {
   // Her on/off is the board's; the pinned chat always works (Masih, 1 Nov: "disabling it shouldn't disrupt me from using the
   // pinned version").
+  const bb = chat.profile === "bb";
+  const name = bb ? "Matilda" : "Outreach";
   const log = useRef<HTMLDivElement>(null),
     fromBottom = useRef<number | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [statusHost, setStatusHost] = useState<HTMLDivElement | null>(null);
+  const [dictating, setDictating] = useState(false);
   useEffect(() => {
-    if (!chat.earlier) return;
+    if (!bb || !chat.earlier) return;
     const ids = chat.conversation.entries.filter(notice).map(entry => entry.item.id);
     acknowledgeNotices(ids);
-  }, [chat.conversation.entries, chat.earlier]);
+  }, [bb, chat.conversation.entries, chat.earlier]);
   const field = useRef<HTMLTextAreaElement>(null),
     draft = useRef(chat.draft);
   draft.current = chat.draft;
@@ -320,26 +340,36 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     speechRef = useRef(speech);
   speechRef.current = speech;
   const preferences = usePreferences();
-  const voice = useRef(miniVoice());
+  const voice = chat.voice;
   const sharedVoice = useMatildaSpeech();
   const voiceLoaded = useRef(false);
   const [voiceError, setVoiceError] = useState(""),
     toldUnavailable = useRef(false);
-  const stopSpeech = useCallback(() => {
+  const stopPlayback = useCallback(() => {
     const state = voice.current,
       active = speechRef.current?.active;
     if (state.live || (active && state.said.has(active))) speechRef.current?.stop();
     state.live = null;
+  }, [voice]);
+  const stopSpeech = useCallback(() => {
+    stopPlayback();
+    const state = voice.current;
     state.suppress = true;
     for (const id of state.said.keys()) state.stopped.add(id);
-  }, []);
+  }, [stopPlayback, voice]);
   const dictationBusy = useCallback(
     (busy: boolean) => {
+      setDictating(busy);
       if (busy) stopSpeech();
     },
     [stopSpeech],
   );
-  useEffect(() => () => stopSpeech(), [stopSpeech]);
+  // Switching profiles stops the player. Keep its spoken word counts so a
+  // still-growing reply resumes without replaying the beginning.
+  useEffect(() => () => {
+    stopPlayback();
+    voice.current.suppress = false;
+  }, [stopPlayback, voice]);
   useEffect(() => {
     // The initial muted value is a placeholder. Keep early words until the saved setting arrives.
     // Later pending changes are deliberate mute actions and must stop playback immediately.
@@ -347,20 +377,21 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     if (!chat.earlier || !voiceLoaded.current || (readerPending && !sharedVoice.muted)) return;
     if (sharedVoice.muted && (voice.current.live || (speech?.active && voice.current.said.has(speech.active))))
       speech?.stop();
-    const unavailable = speakReplies(voice.current, herReplies(chat.conversation.entries.filter(entry => !notice(entry)), chat.earlier), {
+    const replies = herReplies(chat.conversation.entries.filter(entry => !notice(entry)), chat.earlier, chat.profile);
+    const unavailable = speakReplies(voice.current, replies, {
       busy: chat.conversation.busy,
       enabled: !sharedVoice.muted,
-      open: id => speech?.live(id) ?? null,
+      open: id => (bb ? speech?.live(id) : speech?.live(id, "matilda")) ?? null,
     });
     // Said once per opening, not after every reply while the voice stays unavailable.
     if (unavailable && !toldUnavailable.current) {
       toldUnavailable.current = true;
       setVoiceError("The selected read aloud source is unavailable. Check Models & accounts.");
     }
-  }, [chat.conversation, chat.earlier, sharedVoice.muted, sharedVoice.pending, readerPending, speech]);
+  }, [bb, chat.conversation, chat.earlier, chat.profile, sharedVoice.muted, sharedVoice.pending, readerPending, speech, voice]);
   useEffect(() => {
-    if (speech?.error) setVoiceError(speech.error.message);
-  }, [speech?.error]);
+    if (speech?.error && voice.current.said.has(speech.error.id)) setVoiceError(speech.error.message);
+  }, [speech?.error, voice]);
   useEffect(() => {
     if (voiceError) {
       const timer = setTimeout(() => setVoiceError(""), 6000);
@@ -385,13 +416,13 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
   const before: Entry[] = [], fresh: Entry[] = [];
   for (const entry of said) (chat.earlier && !chat.earlier.has(entry.turnId) ? fresh : before).push(entry);
   // His message shows as sent at once; once the bridge has it, its own entry takes its place.
-  const current = withSubmittedMessages(fresh, chat.outgoing, "matilda");
+  const current = withSubmittedMessages(fresh, chat.outgoing, chat.profile);
   const restored = chat.earlier && !current.length ? latestExchange(before) : [];
   const visible = chat.history
     ? before.filter((entry, index) => index >= before.length - chat.shownEarlier || restored.includes(entry))
     : restored;
   const entries = [...visible, ...current];
-  const threadId = chat.conversation.thread?.id;
+  const threadId = bb ? chat.conversation.thread?.id : undefined;
   const visibleTurns = JSON.stringify(entries.filter(entry =>
     entry.item.type === "agentMessage" && !notice(entry) && (!entry.item.phase || entry.item.phase === "final_answer"),
   ).map(entry => entry.turnId));
@@ -411,15 +442,16 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [newest, chat.history]);
   return (
-    <div className="matilda-mini-chat" role="dialog" aria-label="Small chat with Matilda">
+    <div className="matilda-mini-chat" data-profile={chat.profile} role="dialog" aria-label={`Small chat with ${name}`}>
       <div className="matilda-mini-bar">
-        {onNavigate && <ZenToggle />}
+        <MatildaProfileSwitch disabled={dictating} />
+        {bb && onNavigate && <ZenToggle />}
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label="Speak Matilda's replies"
-          title="Speak Matilda's replies"
+          aria-label={`Speak ${name}'s replies`}
+          title={`Speak ${name}'s replies`}
           aria-pressed={!sharedVoice.muted}
           disabled={sharedVoice.pending}
           onClick={() => {
@@ -442,13 +474,13 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           </Button>
         )}
       </div>
-      {onNavigate && <ZenDigest close={onNavigate} />}
+      {bb && onNavigate && <ZenDigest close={onNavigate} />}
       {!!entries.length && (
         <div
           ref={log}
           className="matilda-mini-messages"
           role="log"
-          aria-label="Matilda conversation"
+          aria-label={`${name} conversation`}
           aria-live="polite"
           aria-relevant="additions text"
         >
@@ -459,14 +491,14 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
               className={entry.item.type === "userMessage" ? "matilda-mini-message message user" : "matilda-mini-message message agent matilda-message"}
               data-speaker={entry.item.type === "userMessage" ? "you" : "matilda"}
             >
-              {entry.item.type === "agentMessage" && (
+              {entry.item.type === "agentMessage" && (bb ? (
                 <MatildaFace
                   expression={typeof entry.item.portrait === "string" ? entry.item.portrait : undefined}
                   size={32}
                 />
-              )}
+              ) : <OutreachFace size={32} />)}
               <div className={entry.item.type === "agentMessage" ? "matilda-mini-reply" : "min-w-0"}>
-                <span className="sr-only">{entry.item.type === "userMessage" ? "You" : "Matilda"}: </span>
+                <span className="sr-only">{entry.item.type === "userMessage" ? "You" : name}: </span>
                 {messageImages(entry).map((src, index) => (
                   <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />
                 ))}
@@ -474,7 +506,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
                   text={entry.item.type === "agentMessage" ? shownReply(message(entry)) : message(entry)}
                   allowImages={false}
                 />
-                {onNavigate && notice(entry) && typeof entry.item.noticeSource === "string" && (
+                {bb && onNavigate && notice(entry) && typeof entry.item.noticeSource === "string" && (
                   <NoticeSource source={entry.item.noticeSource} close={onNavigate} />
                 )}
               </div>
@@ -484,7 +516,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
       )}
       {(chat.posting || chat.conversation.busy) && (
         <p className="matilda-mini-status" role="status">
-          Matilda is replying…
+          {name} is replying…
         </p>
       )}
       {chat.error && (
@@ -520,7 +552,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           event.stopPropagation();
           void chat.pictures.add(files);
         }}
-        aria-label="Message Matilda"
+        aria-label={`Message ${name}`}
         className="matilda-mini-composer"
         onSubmit={event => {
           event.preventDefault();
@@ -562,9 +594,9 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
             void chat.pictures.add(files);
           }}
           ref={field}
-          aria-label="Message Matilda"
+          aria-label={`Message ${name}`}
           dir="auto"
-          placeholder="Message Matilda…"
+          placeholder={`Message ${name}…`}
           rows={1}
           autoFocus
           value={chat.draft}
@@ -603,8 +635,8 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           variant="cutPrimary"
           size="icon-sm"
           className="send-button"
-          aria-label="Send to Matilda"
-          title="Send to Matilda"
+          aria-label={`Send to ${name}`}
+          title={`Send to ${name}`}
           disabled={!chat.draft.trim() && !chat.pictures.images.length && !chat.pictures.reading}
         >
           <SendIcon size={18} />

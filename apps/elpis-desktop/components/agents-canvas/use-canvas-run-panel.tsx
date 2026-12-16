@@ -161,10 +161,10 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
   const subscribed = subscriptions.flatMap(choice => choice.models);
   const { mother: defaultMother, motherFallback } = workflowDefaults(subscribed);
   const motherDefaultLabel = defaultMother
-    ? `Default · Claude ${defaultMother.model === MOTHER_ROUTE.model ? "Opus" : "Sonnet"}${motherFallback ? ", then Sonnet" : ""}`
-    : "Choose a model · Claude not listed";
-  const modelOptions = (provider?: string | null, defaultLabel = "Default model", source = catalog) => [
-    <option key="" value="">
+    ? `Claude ${defaultMother.model === MOTHER_ROUTE.model ? "Opus" : "Sonnet"}${motherFallback ? ", then Sonnet" : ""}`
+    : "Choose a model";
+  const modelOptions = (provider?: string | null, defaultLabel = "Default model", source = catalog, defaultHint?: string) => [
+    <option key="" value="" data-hint={defaultHint}>
       {defaultLabel}
     </option>,
     ...source
@@ -187,7 +187,12 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
       : []),
   ];
   const motherModelOptions = () =>
-    modelOptions(undefined, motherDefaultLabel, catalog.filter(item => !subscriptionOf(item.model)));
+    modelOptions(
+      undefined,
+      motherDefaultLabel,
+      catalog.filter(item => !subscriptionOf(item.model)),
+      defaultMother ? "Default" : "Claude is not listed. Choose an available model.",
+    );
   const subscriptionOptions = (prefix: string) =>
     subscriptions
       .find(choice => choice.id === prefix)

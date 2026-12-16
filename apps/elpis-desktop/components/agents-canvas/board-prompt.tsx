@@ -25,8 +25,8 @@ export function BoardRequest({ view, tools, describedBy }: {
     <Textarea
       aria-label="Workflow request"
       aria-describedby={describedBy}
-      className={tools ? "h-7 min-h-0 min-w-0 resize-none field-sizing-fixed py-1 leading-snug" : undefined}
-      placeholder={tools ? "Fix the failing login test. Three agents: one reads, one fixes, one checks." : "What should this workflow do?"}
+      className={tools ? "min-h-7 max-h-40 min-w-0 resize-none py-1 leading-snug" : undefined}
+      placeholder={tools ? "Fix the failing login test." : "What should this workflow do?"}
       dir="auto"
       rows={1}
       maxLength={8000}

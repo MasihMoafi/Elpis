@@ -65,7 +65,9 @@ export function createRunApi({
       root = { ...root, cwd: await fs.realpath(root.cwd) };
       // Resolve the new run's model choice before creating folders or reserving the workflow.
       const { motherModel, ...request } = params;
-      const defaults = await modelDefaults?.(motherModel);
+      const requireMother = params.replan === true ||
+        (params.isolation === "worktree" && (params.autoMerge === true || !!params.next));
+      const defaults = await modelDefaults?.(motherModel, requireMother);
       const provider = motherModel?.provider ||
         (defaults?.mother?.model === motherModel?.model ? defaults?.mother?.provider : undefined);
       if (motherModel && !provider)
@@ -303,6 +305,16 @@ export function createRunApi({
       const controller = new AbortController();
       mergeControllers.set(record.rootThreadId, controller);
       try {
+        if (record.defaults?.motherUnavailable && !record.recovery?.model) {
+          const resolved = await modelDefaults?.(undefined, true);
+          if (!resolved?.mother) throw new BridgeError(record.defaults.motherUnavailable, 409);
+          if (controller.signal.aborted) throw new BridgeError("Workflow review was cancelled", 409);
+          record.defaults = {
+            child: record.defaults.child,
+            mother: resolved.mother,
+            motherFallback: resolved.motherFallback,
+          };
+        }
         await reviewAndMerge(record, controller.signal);
         record.status = "succeeded";
         delete record.error;

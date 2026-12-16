@@ -267,7 +267,7 @@ test("a credit model must be explicitly selected and listed before planning", as
   await refused(planCanvas(client, { ...BODY, motherModel: { model } }), 409, /Mother model/i);
   Object.assign(client, { models: async () => ({ data: [{ model, isDefault: true }] }) });
   await refused(planCanvas(client, BODY), 409, /Mother model/i);
-  assert.deepEqual(client.sent, []);
+  assert.equal(client.sent.length, 0);
   assert.deepEqual(await planCanvas(client, { ...BODY, motherModel: { model } }), PLAN);
   assert.deepEqual(client.sent.filter(row => row.method === "thread/start").map(row => row.params.model), [model]);
 });

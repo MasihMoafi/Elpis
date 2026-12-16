@@ -55,6 +55,8 @@ export function createSupervision({
     root: Root,
     controller: AbortController,
   ) {
+    // A manual run can lack a supervisor. Keep the node's failure and its normal recovery path.
+    if (record.defaults?.motherUnavailable) return Promise.resolve(false);
     cancelCheckpoints(record, null, "A failed node needs Mother agent’s recovery decision first.");
     return queueSupervision(record, () => superviseNode(record, task, error, root, controller));
   }

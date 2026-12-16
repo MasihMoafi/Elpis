@@ -47,12 +47,16 @@ export function createClientWorkflowRuns(
             policy.requirements as Parameters<typeof workflowModelRoutes>[2],
           );
     },
-    modelDefaults: async (explicitMother?: MotherModel) => {
+    modelDefaults: async (explicitMother?: MotherModel, requireMother = false) => {
+      // Keep children's catalogue defaults even if a separate policy or subscription read times out.
+      let child: ReturnType<typeof workflowDefaults>["child"] = null;
+      const catalog = client.models().then(list => {
+        child = workflowDefaults(list.data ?? []).child;
+        return list;
+      });
       const resolve = async () => {
-        const options = await choices(client);
+        const options = await choices(client, catalog);
         const { primary, fallback } = await motherCandidates(client, explicitMother, options);
-        // Keep the full catalogue for children. Only the Mother's routes come from the eligibility decision.
-        const { child } = workflowDefaults(options.catalog?.data ?? []);
         return { child, mother: primary, motherFallback: fallback ?? null };
       };
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -66,6 +70,10 @@ export function createClientWorkflowRuns(
             );
           }),
         ]);
+      } catch (error) {
+        if (explicitMother || requireMother || !(error instanceof BridgeError) || ![409, 504].includes(error.status))
+          throw error;
+        return { child, mother: null, motherFallback: null, motherUnavailable: error.message };
       } finally {
         clearTimeout(timer);
       }

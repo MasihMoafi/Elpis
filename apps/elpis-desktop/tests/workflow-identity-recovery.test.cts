@@ -1,7 +1,7 @@
 import type { Locator } from './playwright-types.mts';
 const { test } = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
-const { chooseTheme, openBoardTools } = require('./controls.cts');
+const { chooseTheme } = require('./controls.cts');
 const { base, open, row, eventually, shot }: import("./workflow-identity.fixtures.cts").Fixtures = require("./workflow-identity.fixtures.cts");
 
 test('saved workflow board folds checker chats into their agent while retaining real helpers', async () => {
@@ -93,7 +93,8 @@ test('duplicating an editable Board leaves its running chat with the original wo
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
     await page.getByRole('radio', { name: 'Board', exact: true }).click();
     const board = page.getByRole('region', { name: 'Workflows', exact: true });
-    await openBoardTools(board);
+    // A linked run opens with the editor expanded. Its header has no compact-prompt toggle.
+    await board.getByRole('form', { name: 'New workflow', exact: true }).waitFor();
     const node = board.locator('.react-flow__node[data-id="writer"] .agent-node');
     await eventually(async () => assert.equal(await node.getAttribute('data-status'), 'running'));
     await board.getByRole('button', { name: 'Duplicate workflow', exact: true }).click();

@@ -22,6 +22,8 @@ import type { View, WorkflowReplay } from "@/lib/workspace-types";
 
 type Props = {
   teamRoot: Thread | null | undefined;
+  loadTeam: (id: string, reuse: boolean) => Promise<void>;
+  teamLoading: boolean;
   waitingIds: ReadonlySet<string | undefined>;
   pages: ReturnType<typeof useWorkspacePagesState>;
   sidebarModel: ReturnType<typeof useSidebarThreads>;
@@ -43,6 +45,8 @@ type Props = {
 
 export function WorkflowPages({
   teamRoot,
+  loadTeam,
+  teamLoading,
   waitingIds,
   pages,
   sidebarModel,
@@ -62,6 +66,8 @@ export function WorkflowPages({
   finishReplay,
 }: Props) {
   const mapViewport = useRef<Viewport | null>(null);
+  const teamViews = useRef(new Map<string, Viewport>());
+  const branchPreferences = useRef(new Map<string, boolean>());
   const [showAllChats, setShowAllChats] = useState(false);
   const {
     view,
@@ -72,6 +78,10 @@ export function WorkflowPages({
     workflowPrefill,
     setWorkflowPrefill,
   } = pages;
+  const mapRoot = view === "canvas" && workflowTab === "map" ? teamRoot?.id : undefined;
+  useEffect(() => {
+    if (mapRoot) void loadTeam(mapRoot, true);
+  }, [loadTeam, mapRoot]);
   // The board lays itself out when it first shows: mounted hidden behind the Map, it packed every agent into one
   // corner. So it mounts the first time Board opens, and then stays, so its draft survives the other views.
   const [boardOpened, setBoardOpened] = useState(false);
@@ -149,10 +159,13 @@ export function WorkflowPages({
             <SessionsMap
               key={teamRoot?.id}
               teamRoot={teamRoot}
+              teamLoading={teamLoading}
               waitingIds={waitingIds}
               threads={threads}
               dark={dark}
               viewport={mapViewport}
+              teamViews={teamViews}
+              branchPreferences={branchPreferences}
               showAll={showAllChats}
               onShowAll={setShowAllChats}
               onOpenChat={id => { show("chat"); openById(id); }}

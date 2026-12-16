@@ -13,10 +13,10 @@ test("Mother eligibility is checked again before each start, before any worker r
   await f.client.initialize();
   const writer = { ...task("denied"), kind: "implement", writeScopes: ["draft"], unchecked: true };
   f.subscriptions.managedProvider = "openai";
-  await assert.rejects(f.run([writer]), /managed|policy/i);
+  await assert.rejects(f.run([writer], { replan: true }), /managed|policy/i);
   f.subscriptions.managedProvider = null;
   f.subscriptions.claudeUsage = 100;
-  await assert.rejects(f.run([writer]), /usage limit/i);
+  await assert.rejects(f.run([writer], { replan: true }), /usage limit/i);
   f.subscriptions.claudeUsage = 0;
   await assert.rejects(
     f.run([writer], { motherModel: { model: "claude/opus", provider: "openai" } }),
@@ -40,11 +40,29 @@ test("a missing or disconnected Mother never falls through to the chat model", a
         f.run([task("denied")], { motherModel: { model: "m-fast", provider: "removed" } }),
         /m-fast.*unavailable/i,
       );
-    } else await assert.rejects(f.run([task("denied")]), /Claude connection/i);
+    } else {
+      await assert.rejects(f.run([task("denied")], { replan: true }), /Claude connection/i);
+      await assert.rejects(
+        f.run([task("denied")], { isolation: "worktree", next: fatherPart }),
+        /Claude connection/i,
+      );
+    }
     assert.deepEqual((await f.client.workflows(ROOT)).data, [], reason);
     assert.equal(f.log("denied").length, 0, reason);
     assert.equal(f.log("Mother agent").length, 0, reason);
   }
+});
+
+test("manual work can finish without a Mother when Claude is unavailable", { timeout: 20000 }, async t => {
+  const f = fixture(t);
+  f.subscriptions.claudeSignedOut = true;
+  await f.client.initialize();
+  const started = await f.run([task("manual")], { replan: false });
+  const run = await f.finished(started.graphId);
+  assert.equal(run.status, "succeeded", run.error ?? undefined);
+  assert.equal(run.defaults?.mother, null);
+  assert.ok(f.log("manual").some(row => row.method === "session/prompt"));
+  assert.equal(f.log("Mother agent").length, 0);
 });
 
 test("automatic Mother starts on Opus while a selected Sonnet runs without fallback", { timeout: 30000 }, async t => {

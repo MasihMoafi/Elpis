@@ -43,7 +43,9 @@ export function useChildConversations({
   const [loadingChildren, setLoadingChildren] = useState<Record<string, boolean>>({});
   const childPaging = useRef(new Set<string>()),
     loadedChildPages = useRef(new Set<string>());
-  const requestedTeams = useRef(new Set<string>());
+  // A selected worker can be several levels below the team requested by Map.
+  const requestedTeams = useRef(new Map<string, string | undefined>());
+  const finishedTeam = useRef<string | null>(null);
   const checkedChildren = useRef(new Set<string>());
   const [childCursors, setChildCursors] = useState<Record<string, string | null>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -83,8 +85,8 @@ export function useChildConversations({
               setChildCursors(prev => ({ ...prev, [id]: result.nextCursor }));
             if (expand) setExpanded(prev => ({ ...prev, [id]: true }));
           }
-          const selected = selectedRef.current;
-          if (!requestedTeams.current.has(id) || (selected?.parentThreadId ?? selected?.id) !== id) break;
+          if (!requestedTeams.current.has(id) || requestedTeams.current.get(id) !== selectedRef.current?.id) break;
+          if (!result.nextCursor) finishedTeam.current = id;
           additional = true;
         }
       } catch (e) {
@@ -100,10 +102,13 @@ export function useChildConversations({
     },
     [holdAgentPanel, captureStatuses],
   );
-  const loadTeam = useCallback((id: string) => {
-    // Upgrade an in-flight sidebar read rather than starting a competing request.
-    requestedTeams.current.add(id);
+  const loadTeam = useCallback((id: string, reuse = false) => {
+    // Map and the Agents panel share one traversal. A new chat selection still
+    // refreshes the listing. Live spawn events update the same thread collection.
+    if (reuse && finishedTeam.current === id) return Promise.resolve();
+    finishedTeam.current = null;
+    requestedTeams.current.set(id, selectedRef.current?.id);
     return loadChildren(id);
-  }, [loadChildren]);
+  }, [loadChildren, selectedRef]);
   return { loadingChildren, checkedChildren, childCursors, expanded, setExpanded, holdAgentPanel, loadChildren, loadTeam };
 }

@@ -225,8 +225,12 @@
  * is a title, its script in a bordered block coloured as shell, then its output, in red when it failed. */
 :root { --code-ink:#b3261e; --sh-command:#1f5fbf; --sh-string:#1a7f37; --sh-variable:#8241c8; }
 .dark { --code-ink:#ff8b7d; --sh-command:#7cb7ff; --sh-string:#8bd49c; --sh-variable:#c9a2ff; }
-.activity-group { margin:-3px 0 9px; }
-.activity-group > summary { width:fit-content; max-width:100%; min-height:var(--row-h); padding:3px var(--disclosure-inset); margin-inline-start:-4px; font-size:var(--text-base); color:var(--muted-foreground); transition:color .12s, background .12s; }
+.activity-group { margin-bottom:var(--chat-action-gap); }
+.activity-group > summary { width:fit-content; max-width:100%; min-height:var(--row-h); padding:3px var(--disclosure-inset); margin-inline-start:calc(-1 * var(--disclosure-inset)); font-size:var(--text-base); color:var(--muted-foreground); transition:color .12s, background .12s; }
+/* Lucide's 24-unit chevron starts at x=9 (y=6 rotated), minus one unit for its round cap.
+ * Move the glyph only, keeping the summary's padded hit area and the label's position. */
+:is(.worked-for, .activity-group, .step) > summary > .disclosure-chevron { translate:calc(-8 * var(--disclosure-size) / 24) 0; }
+:is(.worked-for, .activity-group, .step)[open] > summary > .disclosure-chevron { translate:calc(-5 * var(--disclosure-size) / 24) 0; }
 .activity-group > summary:hover { color:var(--foreground); background:var(--hover); }
 .activity-group[open] > summary { position:sticky; top:calc(-1 * var(--chat-top-inset, 0px)); z-index:1; width:100%; background:var(--background); }
 .activity-group[open] > summary:hover { background:var(--hover); }
@@ -272,7 +276,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .file-cards-more { margin:0 0 14px; gap:6px; color:var(--muted-foreground); }
 .file-cards-error { margin:-8px 0 12px; font-size:var(--text-sm); color:var(--destructive); }
 .activity-group-failed { color:var(--destructive); }
-.activity-group-body { margin:6px 0 4px 10px; padding-left:12px; border-left:1px solid var(--border); }
+.activity-group-body { margin:var(--chat-step-gap) 0 0 10px; padding-left:12px; border-left:1px solid var(--border); }
 .live-label { color:var(--foreground); }
 .live-timer { flex-shrink:0; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
 .elpis-working-mark { width:var(--icon-size); height:var(--icon-size); flex-shrink:0; vertical-align:middle; color:var(--primary-action, var(--primary)); }
@@ -314,13 +318,12 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .sh-variable { color:var(--sh-variable); }
 .sh-operator { color:var(--muted-foreground); }
 .sh-comment { color:var(--subtle-foreground); font-style:italic; }
-.worked-for { margin:0 0 8px; }
-.worked-for > summary { width:100%; gap:4px; padding:0 0 5px; border-bottom:1px solid var(--thread-hairline); color:var(--muted-foreground); font-size:var(--text-base); line-height:20px; }
-.worked-for > summary > span { flex:none; }
-.worked-for > summary > .disclosure-chevron { order:1; color:inherit; transition:transform var(--motion, .2s); }
-.worked-for > summary::after { content:""; order:2; flex:1; }
+.worked-for { margin-bottom:var(--chat-action-gap); }
+.worked-for > summary { width:100%; padding:0 0 5px; border-bottom:1px solid var(--thread-hairline); color:var(--muted-foreground); font-size:var(--text-base); line-height:20px; }
+.worked-for > summary > .disclosure-chevron { color:inherit; transition:transform var(--motion, .2s), translate var(--motion, .2s); }
 .worked-for > summary:hover { color:var(--foreground); }
-.worked-for-body { padding:6px 0 0; }
+.worked-for-body { padding-top:var(--chat-step-gap); }
+.worked-for-body > .activity-group:last-child { margin-bottom:0; }
 
 /* Sent and edited text follow the composer. Its toolbar has a separate inset. */
 .message.user { padding:var(--chat-content-block) var(--chat-content-inset); }

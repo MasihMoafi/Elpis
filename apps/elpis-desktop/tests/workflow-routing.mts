@@ -62,8 +62,17 @@ test('an unavailable ACP agent fails closed without a native fallback',async t=>
   const result=await f.finished(run.graphId);
   assert.ok(result); const reason = result.tasks[0]?.failureReason; assert.ok(reason);
   assert.equal(result.status,'failed');assert.match(reason,/ENOENT/);
-  // Only Mother's read-only supervision of the failure follows (superviseNode); nothing retries the node natively.
-  assert.deepEqual(f.specs.map(spec=>spec.name),['Inspect','Mother agent']);assert.equal(f.socket.sent.some(row=>row.method.startsWith('workGraph/run')),false);
+  // The missing supervisor cannot inherit the chat model or retry the failed node natively.
+  assert.deepEqual(f.specs.map(spec=>spec.name),['Inspect']);
+  assert.equal(f.socket.sent.some(row=>row.method.startsWith('workGraph/run')),false);
+});
+
+test('the same manual graph requires an eligible Mother when replanning or a model is requested',async t=>{
+  const f=fixture(t);
+  for(const choice of [{replan:true},{motherModel:{model:'claude/opus',provider:'claude'}}])
+    await assert.rejects(f.client.runWorkflow({...graph,...choice}),/Mother model.*unavailable/);
+  assert.deepEqual(f.specs,[]);
+  assert.deepEqual((await f.client.workflows(rootId)).data,[]);
 });
 
 test('invalid routing is refused before starting any ACP or native execution',async t=>{

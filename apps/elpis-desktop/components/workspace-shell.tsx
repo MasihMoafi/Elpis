@@ -349,6 +349,8 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                   <WorkspaceGuideAndLab view={workspace.view} show={workspace.show} />
                   <WorkflowPages
                     teamRoot={workspace.teamRoot}
+                    loadTeam={workspace.children.loadTeam}
+                    teamLoading={!!workspace.teamRoot && !!workspace.loadingChildren[workspace.teamRoot.id]}
                     waitingIds={workspace.waitingIds}
                     pages={workspace.pages}
                     sidebarModel={workspace.sidebarModel}

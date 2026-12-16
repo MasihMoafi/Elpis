@@ -31,7 +31,7 @@ export type Speech = {
   error: { id: string; message: string } | null;
   play: (id: string, text: string, literal?: boolean) => Promise<void>;
   stream: (id: string) => void;
-  live: (id: string) => LiveSpeech | null;
+  live: (id: string, speaker?: "matilda") => LiveSpeech | null;
   stop: () => void;
   pause: () => void;
   resume: () => void;

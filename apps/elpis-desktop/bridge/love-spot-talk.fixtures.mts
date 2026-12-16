@@ -136,12 +136,12 @@ export async function fixture(
     await store.close();
     removeTestTempDir(directory);
   });
-  const finish = (id = "turn-1", status = "completed", reply = "Here with you.") =>
+  const finish = (id = "turn-1", status = "completed", reply = "Here with you.", threadId = "chat") =>
     client.emit("event", {
       type: "message",
       data: {
         method: "turn/completed",
-        params: { threadId: "chat", turn: { id, status, items: [{ id: "reply", type: "agentMessage", text: reply }] } },
+        params: { threadId, turn: { id, status, items: [{ id: "reply", type: "agentMessage", text: reply }] } },
       },
     });
   return { directory, store, talk, client, created, sent, finish, entries, speeds, presence };

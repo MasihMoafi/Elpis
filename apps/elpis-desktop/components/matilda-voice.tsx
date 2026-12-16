@@ -5,6 +5,8 @@ import { Pause, Phone, PhoneOff, Play } from "lucide-react";
 import { SoundIcon } from "@/components/elpis-icons";
 import { useLiveVoice } from "@/components/live-voice";
 import { useReadAloud } from "@/components/read-aloud";
+import { readingProfile } from "./matilda-mini-voice";
+import type { MatildaProfile } from "./matilda-profile-switch";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { setMatildaMuted } from "@/lib/matilda-speech";
@@ -97,12 +99,14 @@ export function useMood(
 
 /** Her live call (Love Spot's chat) and her read-aloud voice, wherever he is in the app (5 Nov): her face shows she is
  * speaking, Mute silences her, Pause holds the call (his microphone and her voice), and the phone hangs up. */
-export function useHerVoice() {
+export function useHerVoice(profile: MatildaProfile = "bb") {
   const live = useLiveVoice(),
     speech = useReadAloud();
   const call = live?.call?.persistent ? live.call : null;
-  const speaking = (!!call && call.activity === "speaking" && !call.herMuted && !call.paused) || !!speech?.active;
-  return { live, call, speech, speaking, shown: !!call || !!speech?.active };
+  const reading = !!speech?.active && readingProfile(speech.active) === profile;
+  const speaking = (profile === "bb" && call?.activity === "speaking" && !call.herMuted && !call.paused) || reading;
+  // A BB call remains controllable when the user switches to Outreach.
+  return { live, call, speech, speaking, shown: !!call || reading, profile };
 }
 
 /** Whether the realtime voice is set up, asked once per mount, as the chat's voice button does. */
@@ -152,8 +156,8 @@ export function HerVoiceControls({
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label="Mute Matilda"
-          title="Mute Matilda"
+          aria-label={voice.profile === "outreach" ? "Mute Outreach" : "Mute Matilda"}
+          title={voice.profile === "outreach" ? "Mute Outreach" : "Mute Matilda"}
           onClick={() => {
             speech?.stop();
             void setMatildaMuted(true);

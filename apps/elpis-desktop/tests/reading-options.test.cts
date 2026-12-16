@@ -5,10 +5,11 @@ const { fixture } = require('./parity-fixture.cts');
 const { openSettings, leaveSettings, chooseOption, captureReview } = require('./controls.cts');
 
 const PREFERENCES = 'elpis-preferences-v1';
+type ReadingProperty = "fontFamily" | "fontSize" | "maxWidth";
 type Locator = {
   first(): Locator;
   evaluate<T>(fn: (element: Element) => T): Promise<T>;
-  evaluate<T>(fn: (element: Element, name: keyof CSSStyleDeclaration) => T, name: keyof CSSStyleDeclaration): Promise<T>;
+  evaluate<T>(fn: (element: Element, name: ReadingProperty) => T, name: ReadingProperty): Promise<T>;
   locator(selector: string): Locator;
   innerText(): Promise<string>;
   allInnerTexts(): Promise<string[]>;
@@ -22,7 +23,7 @@ type Locator = {
   count(): Promise<number>;
 };
 type Page = { locator(selector: string): Locator; getByRole(role: string, options: { name: string; exact?: boolean }): Locator; evaluate<T>(fn: (key: string) => T, key: string): Promise<T> };
-const style = (locator: Locator, property: keyof CSSStyleDeclaration) => locator.first().evaluate((element, name) => getComputedStyle(element)[name], property);
+const style = (locator: Locator, property: ReadingProperty) => locator.first().evaluate((element, name) => getComputedStyle(element)[name], property);
 const reply = (page: Page) => page.locator('.message.agent .markdown p').first();
 const prompt = (page: Page) => page.locator('.chat-content .user-turn .message.user > .message-body').first();
 async function appearance(page: Page) {

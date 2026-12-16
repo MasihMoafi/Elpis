@@ -85,7 +85,7 @@ test('typing after a sidebar click belongs to that draft even before history arr
   } finally { release(); await f.close(); }
 });
 
-test('a keyboard-selected chat keeps its first key when history arrives after switching away', async () => {
+test('a numbered chat shortcut keeps the first key when history arrives after switching away', async () => {
   let release!: () => void;
   const history = new Promise<void>(resolve => { release = resolve; });
   const f = await fixture({ desktop: true, routes: {
@@ -98,7 +98,11 @@ test('a keyboard-selected chat keeps its first key when history arrives after sw
   try {
     const { page, composer } = f;
     const select = async (id: string) => {
-      await page.locator(`.thread-row[data-thread-id="${id}"] .thread-link`).first().press('Enter');
+      // Enter on a sidebar row keeps keyboard navigation there. Go to chat focuses the destination draft.
+      const position = await page.locator('.thread-row[data-depth="0"]').evaluateAll(
+        (rows: HTMLElement[], target: string) => rows.findIndex(row => row.dataset.threadId === target) + 1, id);
+      assert.ok(position > 0 && position <= 9);
+      await page.keyboard.press(`Alt+${position}`);
       await page.locator(`.thread-row.active[data-thread-id="${id}"]`).first().waitFor();
     };
     await f.open('chat-a');

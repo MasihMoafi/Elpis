@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { fixture, delta } from "../bridge/love-spot-talk.fixtures.mts";
 import type { Entry } from "../lib/api.ts";
 
-const { herReplies, miniVoice, speakReplies, shownReply } = await import("../components/matilda-mini-voice.ts");
+const { herReplies, miniVoice, readingProfile, speakReplies, shownReply } = await import("../components/matilda-mini-voice.ts");
 const { spokenPieces } = await import("../components/read-aloud-text.ts");
 
 const words = (text: string) => spokenPieces(text).join(" ").split(/\s+/).filter(Boolean);
@@ -85,6 +85,23 @@ test("long prose streams whole words and a repeated final snapshot never replays
   update(prose, false);
   assert.deepEqual(played, expected);
   assert.equal(ended, 1);
+});
+
+test("identical reply identifiers in BB and Outreach are each spoken once under the right face", () => {
+  const voice = miniVoice(), played: [string, string][] = [];
+  const entries = [{ turnId: "turn", item: { id: "answer", type: "agentMessage", text: "Ready." } }];
+  for (const profile of ["bb", "outreach", "bb"] as const) {
+    speakReplies(voice, herReplies(entries, new Set(), profile), {
+      busy: false, enabled: true,
+      open: id => ({
+        feed: value => played.push([readingProfile(id), value]),
+        end() {},
+        done: Promise.resolve(),
+      }),
+    });
+  }
+  assert.deepEqual(played, [["bb", "Ready."], ["outreach", "Ready."]]);
+  assert.equal(readingProfile("matilda"), "bb", "board playback stays with BB");
 });
 
 test("a second reply item plays after the first item's tail without restarting the pinned reader", () => {

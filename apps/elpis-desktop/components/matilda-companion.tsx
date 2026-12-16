@@ -1,5 +1,7 @@
 "use client";
 
+import { OutreachFace } from "./matilda-outreach-face";
+import { selectMatildaProfile } from "./matilda-profile-switch";
 import { useCompanionState } from "./matilda-companion-state";
 import { useCompanionPlacement } from "./matilda-companion-placement";
 import { MOODS, HerVoiceControls } from "./matilda-voice";
@@ -46,6 +48,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
     side,
     chatPlace,
     mini,
+    profile,
     track,
     busy,
   } = useCompanionPlacement(useCompanionState());
@@ -57,6 +60,9 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
     </p>
   ) : null;
   const zen = useZen();
+  const outreach = profile === "outreach";
+  const chatLabel = outreach ? "Chat with Outreach" : "Chat with Matilda";
+  const callTarget = outreach ? null : state?.threadId;
   const importantCount = noticeCount + (zen?.decisions.length ?? 0);
   const important = importantCount > 0 && !chatOpen;
   const badge = important && (
@@ -87,13 +93,14 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
       <ContextMenu>
         <ContextMenuPrimitive.Trigger className="contents">
           {/* A glass label rather than the system's dark tooltip (5 Nov, Masih: "this should be liquid blur glass"). */}
-          <Tooltip content={important ? "Read important notices" : "Chat with Matilda"} detail="Drag to move" suppressed={chatOpen} glass>
+          <Tooltip content={important ? "Read important notices from BB" : chatLabel} detail="Drag to move" suppressed={chatOpen} glass>
             <button
               ref={faceRef}
               type="button"
               className="matilda-face"
               data-speaking={voice.speaking || undefined}
-              aria-label="Chat with Matilda"
+              aria-label={chatLabel}
+              aria-description={important ? "Opens important notices in BB" : undefined}
               aria-haspopup="dialog"
               aria-expanded={chatOpen}
               style={{ touchAction: "none" }}
@@ -102,7 +109,9 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
               onPointerUp={release}
               onLostPointerCapture={release}
               onClick={() => {
-                if (!suppressClick.current) setChatOpen(open => !open);
+                if (suppressClick.current) return;
+                if (important) selectMatildaProfile("bb");
+                setChatOpen(open => !open);
               }}
               onPointerCancel={() => {
                 const start = drag.current;
@@ -114,7 +123,8 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
               onPointerLeave={() => mood.setHovered(false)}
             >
               {/* A palette with its own character shows her, one picture for every mood (lib/theme-characters.ts). */}
-              {character && (
+              {outreach && <OutreachFace size={size} />}
+              {!outreach && character && (
                 <img
                   src={character.image}
                   alt="Matilda"
@@ -125,7 +135,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
                   className="matilda-theme-face select-none"
                 />
               )}
-              {!character && (
+              {!outreach && !character && (
                 <>
                   <img
                     src={MATILDA_SHOTS_LIGHT.listening}
@@ -184,7 +194,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
       {chatOpen ? (
         <div className="hud-popover matilda-mini-popup accent-scope" data-side={side} style={chatPlace()}>
           {alert}
-          <MatildaMiniChat chat={mini} onNavigate={() => setChatOpen(false)} />
+          <MatildaMiniChat key={profile} chat={mini} onNavigate={() => setChatOpen(false)} />
         </div>
       ) : (
         alert && (
@@ -221,7 +231,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
             {track.muted ? <SoundOffIcon size={16} /> : <SoundIcon size={16} />}
           </Button>
         )}
-        <HerVoiceControls voice={voice} threadId={state?.threadId} />
+        <HerVoiceControls voice={voice} threadId={callTarget} />
         <Button
           variant="ghost"
           size="icon-xs"
@@ -237,7 +247,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
   return (
     <div className="relative flex min-w-0 shrink-0 items-center gap-1 pr-2">
       <MatildaHeartBurst />
-      {!floating && <HerVoiceControls voice={voice} threadId={state?.threadId} />}
+      {!floating && <HerVoiceControls voice={voice} threadId={callTarget} />}
       {floating ? (
         createPortal(floating, document.body)
       ) : (
@@ -249,10 +259,13 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
           aria-label="Pin Matilda"
           title={important ? "Read important notices" : "Pin Matilda"}
           disabled={busy}
-          onClick={() => void act("pin", important)}
+          onClick={() => {
+            if (important) selectMatildaProfile("bb");
+            void act("pin", important);
+          }}
         >
           <>
-            {character ? (
+            {outreach ? <OutreachFace size={20} /> : character ? (
               <img
                 className="matilda-pin-face matilda-theme-face"
                 src={character.image}
