@@ -30,6 +30,38 @@ test('General keeps composer choices separate from confirmations and folded side
   } finally { await f.close(); }
 });
 
+test('the Appearance shortcut leaves a General-only search and opens the same settings as the navigation tab', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  const f = await fixture();
+  try {
+    const page: import('playwright-core').Page = f.page;
+    await openSettings(page, 'General');
+    const search = page.getByLabel('Search settings', { exact: true });
+    const general = page.getByRole('tabpanel', { name: 'General', exact: true });
+    const appearance = page.getByRole('tabpanel', { name: 'Appearance', exact: true });
+    const tabs = page.getByRole('tablist', { name: 'Settings sections' });
+    const shortcut = general.getByRole('button', { name: 'Appearance', exact: true });
+    const corners = appearance.getByRole('radiogroup', { name: 'Corner style', exact: true });
+    await search.fill('send shortcut');
+    await general.getByRole('combobox', { name: 'Send shortcut' }).waitFor();
+    assert.equal(await tabs.getByRole('tab', { name: 'Appearance' }).count(), 0);
+    await shortcut.press('Enter');
+    await corners.waitFor();
+    assert.equal(await search.inputValue(), '');
+    await tabs.getByRole('tab', { name: 'Appearance', selected: true }).waitFor();
+    await corners.getByRole('radio', { name: 'Rounded', exact: true }).click();
+    await page.setViewportSize({ width: 400, height: 720 });
+    await tabs.getByRole('tab', { name: 'General', exact: true }).click();
+    await shortcut.click();
+    await corners.getByRole('radio', { name: 'Rounded', checked: true }).waitFor();
+    await tabs.getByRole('tab', { name: 'General', exact: true }).click();
+    await tabs.getByRole('tab', { name: 'Appearance', exact: true }).click();
+    await corners.getByRole('radio', { name: 'Rounded', checked: true }).waitFor();
+    assert.equal(await page.getByRole('tabpanel').count(), 1);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Configuration search reveals the advanced network choice and restores the folded view when cleared', async () => {
   const { fixture } = require('./parity-fixture.cts');
   const { settingsBody } = require('./settings-fixture.cts');

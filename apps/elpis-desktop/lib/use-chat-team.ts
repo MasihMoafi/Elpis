@@ -1,6 +1,6 @@
 import { useMemo, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { agentColourSlots } from "@/components/agent-identity";
-import { agentParentId } from "@/lib/agent-runs.mts";
+import { teamParentId } from "@/lib/agent-family";
 import { agentState } from "@/lib/agents";
 import { chatSubtree, prioritizeChats, sidebarParents, type ChatGroups } from "@/lib/chat-groups";
 import type { Thread } from "@/lib/api";
@@ -40,7 +40,7 @@ export function useChatTeam({
       sidebarParents(
         threads.map(thread => thread.id),
         chatGroups,
-        Object.fromEntries(threads.map(thread => [thread.id, agentParentId(thread)])),
+        Object.fromEntries(threads.map(thread => [thread.id, teamParentId(thread)])),
       ),
     [threads, chatGroups],
   );
@@ -50,7 +50,7 @@ export function useChatTeam({
     const edges: Record<string, string> = Object.create(null);
     for (const thread of threads) {
       const parent = parents[thread.id];
-      if (parent && agentParentId(thread)) edges[thread.id] = parent;
+      if (parent && teamParentId(thread)) edges[thread.id] = parent;
     }
     return edges;
   }, [threads, parents]);
@@ -61,7 +61,7 @@ export function useChatTeam({
     if (!rootId) return [];
     const ids = new Set(chatSubtree([rootId], agentParents));
     ids.delete(rootId);
-    return threads.filter(thread => ids.has(thread.id));
+    return [...new Map(threads.filter(thread => ids.has(thread.id)).map(thread => [thread.id, thread])).values()];
   }, [agentParents, rootId, threads]);
   const team = prioritizeChats(members, thread => agentState(thread, waitingIds));
   const workingTeam = team.filter(thread => agentState(thread, waitingIds) === "working");

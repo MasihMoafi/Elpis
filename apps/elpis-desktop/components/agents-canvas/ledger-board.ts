@@ -2,7 +2,7 @@ import { MOTHER_ROUTE, workflowDefaults } from "../../bridge/workflow-models.mts
 import type { Model } from "@/lib/api";
 import type { CatalogModel, MotherSettings } from "@/lib/canvas";
 import { agent, arrange, MAX_AGENTS, nameFrom, withMother, type CanvasGraph } from "@/lib/canvas";
-import { ledgerAssignment, ledgerFlow, overlapsScope, scopedLeaf, type LedgerFlowTask } from "@/lib/ledger-flow";
+import { changedLedgerAssignment, ledgerAssignment, ledgerFlow, overlapsScope, scopedLeaf, type LedgerFlowTask } from "@/lib/ledger-flow";
 
 /** The bridge resolves automatic tasks again at launch. Never save a preview as a model override. */
 export function ledgerDefaultLabel(
@@ -81,7 +81,7 @@ export function checkLedgerAssignments(graph: CanvasGraph, source: unknown) {
   const flow = ledgerFlow(source);
   const byId = new Map(flow.tasks.map(task => [task.id, task]));
   const parents = new Set(flow.tasks.map(task => task.parent));
-  const changed = () => Error("The Ledger assignment changed. Refresh Roadmap and prepare the team again.");
+  const changed = () => Error(changedLedgerAssignment());
   const tasks: LedgerFlowTask[] = [];
   for (const node of graph.nodes) {
     if (node.type !== "agent" || !node.data.ledgerTaskId) continue;

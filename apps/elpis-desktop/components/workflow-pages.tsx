@@ -1,5 +1,5 @@
 import { useCodebaseProject } from "@/components/codebase-project-picker";
-import { WorkflowRoadmap } from "@/components/workflow-roadmap";
+import { ProjectActivity } from "@/components/workflow-roadmap";
 import { Button } from "@/components/ui/button";
 import { ledgerBoard } from "@/components/agents-canvas/ledger-board";
 import type { CanvasGraph } from "@/lib/canvas";
@@ -100,45 +100,63 @@ export function WorkflowPages({
   const { workflowCatalog } = sidebarModel;
   const { projects, workflowProject, workflowChanging, setPlanningFolder } = projectState;
   const { ready, connected, replays } = runtime;
-  // All projects is a roadmap filter. A concrete choice is also the Board's working folder.
+  // Activity uses the Board's project. Filtering to all projects never changes the working folder.
+  const [activityOpen, setActivityOpen] = useState(false);
+  const showActivity = view === "canvas" && workflowTab === "board" && activityOpen;
   const [allProjects, setAllProjects] = useState(false);
-  const ledger = useCodebaseProject(undefined, view === "canvas" && workflowTab === "roadmap", true);
+  const ledger = useCodebaseProject(undefined, showActivity, true);
   const defaultLedger = ledger.projects.find(item => item.root === ledger.root && item.hasLedger);
-  const roadmapRoot = allProjects ? "" : workflowProject?.cwd ?? defaultLedger?.root ?? "";
-  function chooseRoadmapProject(root: string) {
+  const activityRoot = allProjects ? "" : activeDelivery?.root ?? workflowProject?.cwd ?? defaultLedger?.root ?? "";
+  function chooseActivityProject(root: string) {
     if (root !== delivery?.root) setDelivery(undefined);
     setAllProjects(!root);
     if (root) setPlanningFolder(projectAt(projects, root));
   }
   useEffect(() => {
-    function openRoadmap(event: Event) {
+    function openActivity(event: Event) {
       const root = (event as CustomEvent).detail;
       if (typeof root !== "string" || !root.startsWith("/")) return;
       setAllProjects(false);
       setDelivery(undefined);
       setPlanningFolder(projectAt(projects, root));
-      setWorkflowTab("roadmap");
+      setRecordedWorkflow(undefined);
+      setWorkflowTab("board");
+      setActivityOpen(true);
       show("canvas");
     }
-    window.addEventListener("elpis:roadmap", openRoadmap);
-    return () => window.removeEventListener("elpis:roadmap", openRoadmap);
-  }, [projects, setPlanningFolder, setWorkflowTab, show]);
+    // Older embedded reports still emit the previous event.
+    window.addEventListener("elpis:roadmap", openActivity);
+    window.addEventListener("elpis:project-activity", openActivity);
+    return () => {
+      window.removeEventListener("elpis:roadmap", openActivity);
+      window.removeEventListener("elpis:project-activity", openActivity);
+    };
+  }, [projects, setPlanningFolder, setRecordedWorkflow, setWorkflowTab, show]);
+  useEffect(() => {
+    if (view !== "canvas" || workflowTab !== "board") setActivityOpen(false);
+  }, [view, workflowTab]);
   return (
     <>
       {view === "canvas" && (
         <ViewBoundary label="Workflows">
-          {workflowTab === "roadmap" && workflowCatalog && (
-            <WorkflowRoadmap catalog={workflowCatalog} threads={threads} projects={projects} plans={runtime.plans}
+          {showActivity && workflowCatalog && (
+            <ProjectActivity
+              close={() => setActivityOpen(false)}
+              catalog={workflowCatalog}
+              threads={threads}
+              projects={projects}
+              plans={runtime.plans}
               pending={new Set(runtime.approvals.map(a => a.params.threadId).filter((id): id is string => typeof id === "string"))}
-              membership={projectState.projectChats} project={roadmapRoot} discovery={ledger}
-              choose={chooseRoadmapProject} open={id => { show("chat"); openById(id); }}
+              membership={projectState.projectChats} project={activityRoot} discovery={ledger}
+              choose={chooseActivityProject} open={id => { setActivityOpen(false); show("chat"); openById(id); }}
               prepare={tasks => {
-                if (!roadmapRoot || !tasks.length) return;
-                const signature = JSON.stringify([roadmapRoot, tasks]);
+                if (!activityRoot || !tasks.length) return;
+                setActivityOpen(false);
+                const signature = JSON.stringify([activityRoot, tasks]);
                 const drafts = deliveryDrafts.current;
                 const initial = drafts.get(signature) ?? ledgerBoard(tasks);
                 setDelivery({
-                  root: roadmapRoot,
+                  root: activityRoot,
                   key: crypto.randomUUID(),
                   draft: {
                     get initial() { return drafts.get(signature) ?? initial; },
@@ -149,8 +167,9 @@ export function WorkflowPages({
                 setWorkflowTab("board");
               }}
               board={run => {
+                setActivityOpen(false);
                 setDelivery(undefined);
-                if (!run && roadmapRoot && !workflowProject) chooseRoadmapProject(roadmapRoot);
+                if (!run && activityRoot && !workflowProject) chooseActivityProject(activityRoot);
                 setRecordedWorkflow(run);
                 setWorkflowTab("board");
               }} />
@@ -196,24 +215,34 @@ export function WorkflowPages({
                   setWorkflowPrefill(workflow);
                   setWorkflowTab("scheduled");
                 }}
-                projectMenu={activeDelivery ? <>
-                  <span className="truncate" title={activeDelivery.root}>{projectAt(projects, activeDelivery.root).name}</span>
-                  <Button size="sm" variant="outline" type="button" onClick={() => setDelivery(undefined)}>
-                    Return to draft
-                  </Button>
-                </> :
-                  <ProjectMenu
-                    variant="chip"
-                    projects={projects}
-                    selected={
-                      workflowProject ?? { id: "workflow-sandbox", name: "Sandbox", cwd: workflowSandbox ?? "" }
-                    }
-                    allowNone={!!workflowProject}
-                    noneLabel="Use sandbox"
-                    disabled={!ready || workflowChanging}
-                    onSelect={async project => { await selectProject(project); setAllProjects(false); }}
-                    onAdd={() => { setAllProjects(false); void addProject(); }}
-                  />
+                projectMenu={
+                  <>
+                    {activeDelivery ? (
+                      <>
+                        <span className="truncate" title={activeDelivery.root}>{projectAt(projects, activeDelivery.root).name}</span>
+                        <Button size="sm" variant="outline" type="button" onClick={() => setDelivery(undefined)}>
+                          Return to draft
+                        </Button>
+                      </>
+                    ) : (
+                      <ProjectMenu
+                        variant="chip"
+                        projects={projects}
+                        selected={workflowProject ?? { id: "workflow-sandbox", name: "Sandbox", cwd: workflowSandbox ?? "" }}
+                        allowNone={!!workflowProject}
+                        noneLabel="Use sandbox"
+                        disabled={!ready || workflowChanging}
+                        onSelect={async project => { await selectProject(project); setAllProjects(false); }}
+                        onAdd={() => { setAllProjects(false); void addProject(); }}
+                      />
+                    )}
+                    {workflowCatalog && (
+                      <Button size="sm" variant="ghost" type="button" aria-label="Project activity"
+                        aria-haspopup="dialog" onClick={() => setActivityOpen(true)}>
+                        Activity
+                      </Button>
+                    )}
+                  </>
                 }
                 {...(!activeDelivery ? { onUseFolder: workIn } : {})}
               />

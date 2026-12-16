@@ -365,6 +365,7 @@ export function AutomationsView({
 }) {
   const [tasks, setTasks] = useState<Automation[] | null>(null),
     [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState<Filter>("all"),
     [editing, setEditing] = useState<Automation | "new" | null>(null);
   const [open, setOpen] = useState<string | null>(null),
@@ -399,9 +400,9 @@ export function AutomationsView({
     try {
       const result = await api<{ data: Automation[] }>("/automations");
       setTasks(result.data);
-      setError("");
+      setLoadError("");
     } catch (cause) {
-      setError(errorText(cause));
+      setLoadError(errorText(cause));
     }
   }, []);
   // A run changes a task (its next time, its runs); while the page is open it is read again every 20 seconds.
@@ -458,6 +459,7 @@ export function AutomationsView({
     if (filter !== "all" && saved.status !== filter) setFilter("all");
   }
   const shown = (tasks ?? []).filter(task => filter === "all" || task.status === filter);
+  const count = tasks && (filter === "all" ? `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}` : `${shown.length} of ${tasks.length}`);
   if (editing) {
     return (
       <AutomationForm
@@ -479,7 +481,7 @@ export function AutomationsView({
     <div className="automations page-scroll" aria-label="Scheduled">
       <SettingsHeader
         title="Scheduled"
-        description="Tasks run while Elpis is open or in the tray. Each missed task runs once when Elpis reopens."
+        description="Tasks run while Elpis is open or in the tray. Missed tasks run once when Elpis reopens."
         action={
           <Button ref={newButton} onClick={() => setEditing("new")}>
             <Plus aria-hidden="true" data-icon="inline-start" />
@@ -487,11 +489,14 @@ export function AutomationsView({
           </Button>
         }
       />
+      {loadError && <SettingsNotice tone="alert">
+        {loadError} <Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button>
+      </SettingsNotice>}
       {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
       <div className="automation-filter">
         <Segmented label="Show" value={filter} onChange={setFilter} options={[...FILTERS]} />
         <span className="automation-count" role="status">
-          {tasks ? `${shown.length} of ${tasks.length}` : !error && "Loading schedules…"}
+          {count ?? (!loadError && "Loading schedules…")}
         </span>
       </div>
       {tasks && !shown.length && (
@@ -510,39 +515,56 @@ export function AutomationsView({
       )}
       {shown.length > 0 && (
         <div className="settings-rows automation-list" onKeyDown={moveScheduleFocus}>
+          <div className="automation-columns" aria-hidden="true">
+            <span className="automation-title">Task</span>
+            <span className="automation-cadence">Schedule</span>
+            <span className="automation-when" id={`${listId}-next`}>Next run</span>
+          </div>
           {shown.map(task => {
             const expanded = open === task.id,
               working = busy === task.id,
               route = modelOf(task, models, threads),
+              project = task.cwd && (projects.find(item => item.cwd === task.cwd)?.name ?? task.cwd),
               timing = scheduleSummary(task),
+              nextLabel = !working && timing.next ? `${listId}-next ` : "",
               detailId = `${listId}-${task.id}`;
             return (
               <div key={task.id} className="automation" data-automation-id={task.id} data-status={task.status}>
                 <div className="automation-heading">
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="surface"
                     className="automation-summary"
+                    aria-labelledby={`${detailId}-title`}
+                    aria-describedby={`${detailId}-context ${detailId}-schedule ${nextLabel}${detailId}-when`}
                     aria-expanded={expanded}
                     aria-controls={expanded ? detailId : undefined}
                     onClick={() => setOpen(expanded ? null : task.id)}
                   >
                     <ChevronRight className="automation-chevron" aria-hidden="true" />
-                    <span className="automation-title" dir="auto">{task.title}</span>
-                    <span className="automation-badges">
-                      {task.workflow && <span className="settings-badge">Workflow</span>}
-                      {!task.workflow && route.badge && (
-                        <span className="settings-badge" data-automation-model={task.model ?? ""}>
-                          {route.badge}
-                        </span>
-                      )}
-                      {task.status !== "active" && (
-                        <span className="settings-badge">{task.status === "paused" ? "Paused" : "Ended"}</span>
-                      )}
+                    <span className="automation-identity">
+                      <span className="automation-title" id={`${detailId}-title`} dir="auto">{task.title}</span>
+                      <span className="automation-badges" id={`${detailId}-context`}>
+                        {project && <span dir="auto">{project}</span>}
+                        {task.workflow ? <span>Workflow</span> : route.badge && (
+                          <span data-automation-model={task.model ?? ""} dir="auto">{route.badge}</span>
+                        )}
+                      </span>
                     </span>
-                    <span className="automation-when">
-                      <span className="automation-cadence">{working ? "Updating…" : timing.cadence}</span>
-                      {!working && timing.next && <span className="automation-next">{timing.next}</span>}
+                    <span className="automation-cadence" id={`${detailId}-schedule`}>
+                      {timing.cadence}
+                      {!timing.next && timing.zone && <span className="automation-zone">{timing.zone}</span>}
+                    </span>
+                    <span className="automation-when" id={`${detailId}-when`}>
+                      {working ? <span className="automation-state">Updating…</span> : timing.next ? (
+                        <span>
+                          <span className="automation-next-label" aria-hidden="true">Next </span>
+                          <span className="automation-next">{timing.next}</span>
+                        </span>
+                      ) : <span className="automation-state">
+                        {task.status === "paused" ? "Paused" : task.status === "ended" ? "Ended" : "No next run"}
+                      </span>}
+                      {!working && timing.next && timing.zone && <span className="automation-zone">{timing.zone}</span>}
                     </span>
                   </Button>
                   <Tooltip content="Delete automation">
@@ -560,7 +582,12 @@ export function AutomationsView({
                   </Tooltip>
                 </div>
                 {expanded && (
-                  <div id={detailId} className="automation-detail">
+                  <div id={detailId} className="automation-detail" onKeyDown={event => {
+                    if (event.key !== "Escape" || event.defaultPrevented) return;
+                    event.preventDefault();
+                    event.currentTarget.closest(".automation")?.querySelector<HTMLButtonElement>(".automation-summary")?.focus();
+                    setOpen(null);
+                  }}>
                     {!task.background && <p className="automation-prompt">{task.prompt}</p>}
                     <p className="automation-meta">
                       {task.background || task.target === "telegram" || task.target === "matilda" ? route.line : (
@@ -569,7 +596,7 @@ export function AutomationsView({
                           {task.workflow ? "" : ` ${route.line}`}
                         </>
                       )}
-                      {task.cwd ? ` · ${projects.find(project => project.cwd === task.cwd)?.name ?? task.cwd}` : ""}
+                      {project ? ` · ${project}` : ""}
                     </p>
                     <div className="automation-actions">
                       <Button

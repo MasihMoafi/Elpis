@@ -46,7 +46,8 @@ test('scheduling puts timing and actions in sight, explains missing days and ret
     await page.getByText('No automations yet', { exact: true }).waitFor();
     assert.ok(await newTask.evaluate((el: HTMLElement) => el === document.activeElement));
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
-    await page.getByRole('region', { name: 'Project roadmap' }).waitFor();
+    await page.getByRole('radio', { name: 'Board', exact: true, checked: true }).waitFor();
+    await page.getByRole('textbox', { name: 'Workflow request', exact: true }).waitFor();
     assert.equal(f.turns.length, 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
@@ -125,7 +126,9 @@ test('a paused reminder stays visible on return and Resume shows its next run', 
     await page.getByRole('radio', { name: 'Paused', exact: true }).click();
     await row.locator('.automation-summary').click();
     await row.getByRole('button', { name: 'Resume', exact: true }).click();
-    await row.locator('.automation-next').filter({ hasText: /^next .+\d{2}:\d{2}/i }).waitFor();
+    await row.locator('.automation-next').filter({ hasText: /\d{4} at \d{2}:\d{2}$/ }).waitFor();
+    assert.equal(await row.locator('.automation-cadence').innerText(), 'Once');
+    assert.equal(await row.locator('.automation-state').count(), 0);
     assert.equal(f.turns.length, 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
@@ -224,8 +227,10 @@ test('a new automation is listed with its schedule; Run now sends it and its run
     assert.equal(await page.getByRole('button', { name: 'Time', exact: true }).innerText(), '09:00');
     await page.getByRole('button', { name: 'Create', exact: true }).click();
     const row = page.locator('.automation').filter({ hasText: 'Morning check' });
-    await row.locator('.automation-cadence').filter({ hasText: /^Every day at 09:00 \(.+\)$/ }).waitFor();
-    await row.locator('.automation-next').filter({ hasText: /^next .+\d/i }).waitFor();
+    await row.locator('.automation-cadence').filter({ hasText: /^Every day$/ }).waitFor();
+    assert.match(await row.locator('.automation-next').innerText(), /^[A-Z][a-z]+ \d{1,2}, \d{4} at 09:00$/);
+    assert.equal(await row.locator('.automation-zone').innerText(),
+      await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone));
     assert.equal(f.turns.length, 0, 'nothing is sent before its time');
 
     await row.getByRole('button', { name: 'Run now', exact: true }).click();
@@ -430,7 +435,8 @@ test('Scheduled keeps one-off times distinct from recurring dates and keyboard d
     { ...daily, id: 'once', title, target: 'matilda', nextRunAt: Date.UTC(2099, 0, 1, 19),
       rule: 'DTSTART;TZID=Asia/Kathmandu:20990102T004500\nRRULE:FREQ=DAILY;COUNT=1',
       description: 'Once, 2099-01-02 at 00:45 (Asia/Kathmandu)' },
-    { ...daily, id: 'paused', title: 'Review the complete project history', status: 'paused', model, nextRunAt: null },
+    { ...daily, id: 'paused', title: 'Review the complete project history', status: 'paused', model,
+      cwd: '/work/release-notes', nextRunAt: null },
     daily,
   ];
   const f = await fixture({ width: 1400, height: 980, routes: { '/api/automations': () => ({ data }) } });
@@ -441,35 +447,63 @@ test('Scheduled keeps one-off times distinct from recurring dates and keyboard d
     const once = list.locator('[data-automation-id="once"]');
     const paused = list.locator('[data-automation-id="paused"]');
     const recurring = list.locator('[data-automation-id="daily"]');
-    await once.getByText(title, { exact: true }).waitFor();
+    await once.getByRole('button', { name: title, exact: true }).waitFor();
+    const columns = list.locator('.automation-columns');
+    await columns.waitFor();
+    assert.deepEqual(await columns.locator('span').allTextContents(), ['Task', 'Schedule', 'Next run']);
     assert.equal(await once.locator('.automation-cadence').innerText(), 'Once');
-    assert.match(await once.locator('.automation-next').innerText(), /^next Jan 2, 2099 at 00:45 \(Asia\/Kathmandu\)$/i);
-    assert.equal(await recurring.locator('.automation-cadence').innerText(), daily.description);
-    assert.match(await recurring.locator('.automation-next').innerText(), /^next Jan 1, 2099$/i);
-    assert.deepEqual(await paused.locator('.automation-badges .settings-badge').allTextContents(), [model, 'Paused']);
+    assert.equal(await once.locator('.automation-next').innerText(), 'Jan 2, 2099 at 00:45');
+    assert.equal(await once.locator('.automation-zone').innerText(), 'Asia/Kathmandu');
+    assert.equal(await recurring.locator('.automation-cadence').innerText(), 'Every day');
+    assert.equal(await recurring.locator('.automation-next').innerText(), 'Jan 1, 2099 at 08:00');
+    assert.equal(await recurring.locator('.automation-zone').innerText(), 'UTC');
+    for (const [row, time, zone] of [[once, '00:45', 'Asia/Kathmandu'], [recurring, '08:00', 'UTC']] as const) {
+      const text = await row.locator('.automation-summary').innerText();
+      assert.equal(text.split(time).length, 2, 'show the run time once');
+      assert.equal(text.split(zone).length, 2, 'show the time zone once');
+    }
+    const identity = await paused.locator('.automation-identity').innerText();
+    assert.ok(identity.includes(model) && identity.includes('release-notes'), 'show the model and project under the task');
+    assert.equal(await paused.locator('.automation-cadence').innerText(), 'Every day at 08:00');
+    assert.equal(await paused.locator('.automation-zone').innerText(), 'UTC');
+    assert.equal(await paused.locator('.automation-state').innerText(), 'Paused');
     assert.equal(await paused.locator('.automation-next').count(), 0);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await assertUiFit(list, 'desktop schedule labels');
-    for (const selector of ['.automation-badges', '.automation-when']) {
-      const positions = await list.locator(selector).evaluateAll((items: HTMLElement[]) => items.map(item => {
+    assert.ok(await list.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1), 'desktop list fits');
+    for (const [heading, selector] of [['Task', '.automation-identity'], ['Schedule', '.automation-cadence'], ['Next run', '.automation-when']] as const) {
+      const header = await columns.getByText(heading, { exact: true }).boundingBox();
+      const positions = await list.locator('.automation ' + selector).evaluateAll((items: HTMLElement[]) => items.map(item => {
         const { x, top } = item.getBoundingClientRect();
         return { x, top };
       }));
       assert.equal(positions.length, data.length);
+      assert.ok(header && Math.abs(header.x - positions[0].x) <= 1, heading + ' lines up with its first cell');
       for (let i = 1; i < positions.length; i++) {
         assert.ok(positions[i].top > positions[i - 1].top && Math.abs(positions[i].x - positions[0].x) <= 1,
           selector + ' aligns across rows with different titles and badges: ' + JSON.stringify(positions));
       }
     }
     await page.setViewportSize({ width: 360, height: 980 });
+    await columns.waitFor({ state: 'hidden' });
     await assertUiFit(list, 'narrow schedule labels');
+    assert.match(await once.locator('.automation-when').innerText(), /Next\s*Jan 2, 2099 at 00:45/);
     assert.ok(await list.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1), 'no horizontal scrolling');
 
     const first = once.locator('.automation-summary');
     const second = paused.locator('.automation-summary');
     const remove = paused.getByRole('button', { name: 'Delete Review the complete project history', exact: true });
     const focused = (el: HTMLElement) => el === document.activeElement;
-    const before = await remove.boundingBox();
+    const deletePosition = () => remove.evaluate((button: HTMLElement) => {
+      const row = button.closest('.automation-heading')!.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      return [rect.x - row.x, rect.y - row.y, rect.width, rect.height];
+    });
+    await page.mouse.move(0, 0);
+    const before = await deletePosition();
+    await second.hover();
+    assert.deepEqual(await deletePosition(), before, 'hover keeps the reserved Delete position');
+    await page.mouse.move(0, 0);
     await first.press('ArrowDown');
     assert.ok(await second.evaluate(focused));
     await page.keyboard.press('Home');
@@ -477,15 +511,49 @@ test('Scheduled keeps one-off times distinct from recurring dates and keyboard d
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Tab');
     assert.ok(await remove.evaluate(focused));
-    assert.deepEqual(await remove.boundingBox(), before, 'revealing Delete keeps its position');
+    await paused.locator('.automation-heading').scrollIntoViewIfNeeded();
+    assert.deepEqual(await deletePosition(), before, 'keyboard focus keeps the reserved Delete position');
     await assertReachable(paused.locator('.automation-heading button'), 'summary and Delete remain separate');
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('alertdialog');
     await dialog.getByRole('button', { name: 'Cancel' }).press('Enter');
     await dialog.waitFor({ state: 'hidden' });
     await paused.locator('.automation-delete:focus').waitFor();
+    await second.press('Enter');
+    const edit = paused.getByRole('button', { name: 'Edit', exact: true });
+    await edit.focus();
+    await page.keyboard.press('Escape');
+    await paused.locator('.automation-summary:focus[aria-expanded="false"]').waitFor();
+    assert.equal(await edit.count(), 0, 'Escape closes the expanded actions');
     assert.equal(await list.locator('.automation').count(), 3);
     assert.equal(f.posts.some(({ path }: { path: string }) => path.startsWith('/api/automations')), false);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Scheduled offers Retry when the list cannot load and shows saved tasks after recovery', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  let available = false;
+  const task = { id: 'report', title: 'Review the report', prompt: 'Check the totals', target: 'new', status: 'ended',
+    rule: 'DTSTART:20200101T080000Z\nRRULE:FREQ=DAILY;COUNT=1', description: 'Once, 2020-01-01 at 08:00 (UTC)',
+    nextRunAt: null, lastRunAt: Date.UTC(2020, 0, 1, 8), runs: [], cwd: null };
+  const f = await fixture({ routes: {
+    '/api/automations': () => available ? { data: [task] } : { __http: 503, error: 'Schedule storage unavailable' },
+  } });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Schedule', exact: true }).click();
+    const view = page.locator('.automations');
+    const retry = view.getByRole('button', { name: 'Retry', exact: true });
+    await view.getByRole('alert').filter({ hasText: 'Schedule storage unavailable' }).waitFor();
+    assert.equal(await view.getByText('No automations yet').count(), 0);
+    available = true;
+    await retry.press('Enter');
+    const row = view.locator('.automation').filter({ hasText: task.title });
+    await row.locator('.automation-state').filter({ hasText: 'Ended' }).waitFor();
+    assert.equal(await row.locator('.automation-next').count(), 0);
+    assert.equal(await retry.count(), 0);
+    assert.equal(await view.getByRole('alert').count(), 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

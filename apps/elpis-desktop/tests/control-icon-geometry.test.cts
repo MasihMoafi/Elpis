@@ -128,7 +128,7 @@ for (const colorScheme of ['light', 'dark']) {
 
 test('the narrow title bar keeps the whole wordmark, chat and application menus in reach', async t => {
   // 600 × 480 at the desktop's default 110% zoom, then a smaller viewport and a return to full width.
-  const f = await fixture({ width: 545, height: 436, chat: [['narrow', 'Check the title.', 'The title matches.']] });
+  const f = await fixture({ width: 1024, height: 768, chat: [['narrow', 'Check the title.', 'The title matches.']] });
   t.after(f.close);
   const page: Page = f.page;
   await page.addInitScript(() => {

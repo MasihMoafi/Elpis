@@ -8,6 +8,12 @@
 .settings-group { margin-bottom:var(--page-section-gap); min-width:0; }
 .settings-group-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 8px; min-height:24px; }
 .settings-group-description { font-size:var(--text-sm); color:var(--muted-foreground); margin:-4px 0 10px; }
+/* SettingsHeader also serves pages outside the Settings layout. */
+.settings-mode .settings-page .settings-page-header { align-items:center; min-height:var(--settings-control-h); }
+.settings-mode .settings-page .settings-page-header h2 { font-size:var(--text-heading); font-weight:600; overflow-wrap:anywhere; }
+.settings-mode .settings-page .settings-page-header > :not(.settings-page-heading) { margin-top:0; max-width:100%; }
+.settings-mode .settings-page .settings-group-heading { margin-bottom:4px; gap:8px; }
+.settings-mode .settings-page .settings-group-description { margin:0 0 8px; }
 /* Every row draws a top hairline; the first is clipped, so rows wrapped in forms still get dividers. */
 .settings-rows { border:1px solid var(--border); background:var(--card); min-width:0; overflow:hidden; }
 /* Anything in a card that is not a row (action buttons, an alert) keeps the rows' inset, never touching the card's edge
@@ -53,9 +59,23 @@
 .settings-page .search-field { margin-bottom:16px; }
 .settings-empty { padding:24px 16px; text-align:center; font-size:var(--text-sm); color:var(--muted-foreground); }
 .settings-empty strong { display:block; color:var(--foreground); font-weight:500; margin-bottom:2px; }
+/* Keep the shared group edge for alignment with forms and bulk actions. Only the row dividers show. */
+.settings-mode .settings-page .settings-group > .settings-rows { background:transparent; border-color:transparent; }
+.settings-mode .settings-page .settings-row { padding-block:10px; }
+.settings-mode .settings-page .settings-row-title { font-size:var(--text-base); }
+.settings-mode .settings-page .settings-row-description { font-size:var(--text-sm); }
+.settings-mode .settings-page .settings-disclosure > summary { font-size:var(--text-base); }
+.settings-mode .settings-page .settings-disclosure > summary > span:last-child { font-size:var(--text-sm); }
 /* A sidebar or split pane can leave much less room than the window width suggests.
    Keep compact switches beside their descriptions, even when larger fields need a line. */
 .settings-page > [role="tabpanel"] { container:settings-panel / inline-size; }
+/* Short context fits beside a heading. A longer description wraps as a unit below it. */
+@container settings-panel (width > 480px) {
+  .settings-mode .settings-page-heading, .settings-mode .settings-row.stacked > .settings-row-text:has(> .settings-row-heading) {
+    display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px;
+  }
+  .settings-mode .settings-page-heading > p, .settings-mode .settings-row.stacked > .settings-row-text > .settings-row-description { margin-top:0; }
+}
 @container settings-panel (max-width:480px) {
   .settings-page-header, .settings-group-heading { flex-wrap:wrap; row-gap:8px; }
   .settings-row:not(:has(> .settings-row-control > [data-slot="switch"])) { flex-direction:column; align-items:stretch; gap:8px; }
@@ -67,19 +87,18 @@
   .settings-disclosure > summary { grid-template-columns:auto minmax(0,1fr); }
   .settings-disclosure > summary > span:last-child { grid-column:2; }
 }
-/* Keep the exact width beside its slider, with room for four digits and native steppers. */
-.settings-width-controls { container:width-controls / inline-size; display:grid; width:100%; min-width:0; gap:var(--settings-field-gap); }
-.settings-width-track { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:16px; }
+/* Both tracks share a right edge. Reserve four digits and room for native steppers. */
+.settings-width-controls { container:width-controls / inline-size; display:grid; width:34rem; max-width:100%; min-width:0; gap:var(--settings-field-gap); }
+.settings-width-track { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:12px; }
 .settings-width-number { display:flex; align-items:center; gap:6px; color:var(--muted-foreground); }
 .settings-width-number input { width:6rem; color:var(--foreground); font-variant-numeric:tabular-nums; }
-.settings-width-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:var(--settings-field-gap); }
-.settings-width-actions > [aria-pressed="true"] { border-color:var(--primary); background:var(--selected); }
-.settings-width-actions .settings-width-options { display:grid; grid-template-columns:repeat(4,1fr); margin-inline-end:auto; }
-@container width-controls (width < 30rem) {
-  .settings-width-actions .settings-width-options { width:100%; }
-}
+.settings-width-actions { display:flex; align-items:center; gap:2px; }
+.settings-width-actions > [aria-pressed="true"] { background:var(--selected); color:var(--accent-text); }
+.settings-width-controls .settings-width-options { display:grid; grid-template-columns:repeat(4,1fr); justify-self:start; }
 @container width-controls (width < 21rem) {
-  .settings-width-actions .settings-width-options { grid-template-columns:repeat(2,1fr); }
+  .settings-width-track { grid-template-columns:minmax(0,1fr) auto; gap:4px 8px; }
+  .settings-width-track > [data-slot="slider"] { grid-column:1 / -1; }
+  .settings-width-controls .settings-width-options { grid-template-columns:repeat(2,1fr); width:100%; }
 }
 /* Let a long saved palette name shrink before its arrow. */
 .settings-palette-controls [data-slot="select-value"] { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; }
@@ -155,29 +174,36 @@
 .key-use-label { display:flex; align-items:center; gap:8px; min-width:96px; font-size:var(--text-sm); color:var(--foreground); cursor:pointer; }
 .key-use-label:has([data-disabled]) { color:var(--muted-foreground); cursor:not-allowed; }
 .key-use-note { font-size:var(--text-xs); color:var(--muted-foreground); }
-/* In a narrow pane the section list becomes one scrolling row above the page, so the page keeps the full width. */
+/* Keep complete tabs between two navigation buttons when the sidebar moves above the page. */
+.settings-nav .settings-nav-step { display:none; }
 @container workspace (max-width:760px) {
   .settings-mode .page-scroll > .settings-layout { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
   .settings-mode .settings-layout > .settings-nav {
-    display:grid; grid-template-columns:auto auto minmax(0,1fr); align-items:center;
+    display:grid; grid-template-columns:1.75rem auto auto minmax(0,1fr) 1.75rem; align-items:center;
     min-width:0; height:auto; max-height:none; overflow:visible; border-right:0;
-    border-bottom:1px solid var(--hairline); padding:8px 12px; gap:8px 16px;
+    border-bottom:1px solid var(--hairline); padding:8px 12px; gap:4px 8px;
   }
-  .settings-mode .settings-nav > .settings-title, .settings-mode .settings-nav > .search-field { margin:0; }
+  .settings-mode .settings-nav > .back-link { grid-area:1 / 1 / 2 / 3; }
+  .settings-mode .settings-nav > .settings-title { grid-area:1 / 3; margin:0; }
+  .settings-mode .settings-nav > .search-field { grid-area:1 / 4 / 2 / -1; margin:0; }
+  .settings-nav .settings-nav-step { display:inline-flex; grid-row:2; }
   .settings-mode .settings-layout > .settings-nav > [role="tablist"] {
-    grid-column:1 / -1; display:flex; gap:16px; overflow:auto hidden; scroll-snap-type:none;
-    /* The vertical whole-row limit is inline. Leave room for the horizontal scrollbar as well. */
-    max-height:none !important;
+    grid-area:2 / 2 / 3 / -2; display:flex; gap:0; overflow:auto hidden; scroll-snap-type:x mandatory;
+    min-width:0; scrollbar-width:none; max-height:none !important;
   }
-  .settings-mode .settings-layout > .settings-nav > [role="tablist"] .settings-nav-group { display:flex; flex:none; gap:4px; }
-  .settings-mode .settings-layout > .settings-nav > [role="tablist"] :is([role="tab"], .settings-section-link) {
-    width:auto; flex:none; white-space:nowrap; align-items:center; padding-block:0;
+  .settings-mode .settings-nav [role="tablist"] .settings-nav-group { display:contents; }
+  .settings-mode .settings-nav [role="tablist"] .settings-section-link { display:none; }
+  .settings-mode .settings-nav [role="tablist"] [role="tab"] {
+    flex:0 0 var(--settings-tab-width,100%); min-width:0; justify-content:center; scroll-snap-align:start;
   }
-  .settings-mode .settings-layout > .settings-page { padding:24px 16px 48px; }
+  .settings-mode .settings-layout > .settings-page { --page-inset:16px; }
 }
+@container workspace (29rem <= width <= 760px) { .settings-nav { --settings-tab-width:50%; } }
+@container workspace (41rem <= width <= 760px) { .settings-nav { --settings-tab-width:calc(100% / 3); } }
 @container workspace (max-width:480px) {
-  .settings-mode .settings-layout > .settings-nav { grid-template-columns:auto minmax(0,1fr); }
-  .settings-mode .settings-nav > .search-field { grid-column:1 / -1; }
+  .settings-mode .settings-nav > .back-link { grid-column:1; padding:0; justify-content:center; }
+  .settings-mode .settings-nav > .back-link span { display:none; }
+  .settings-mode .settings-nav > .settings-title { grid-column:2 / 4; }
 }
 /* Settings search hides rows that miss its words (lib/use-settings-row-filter.ts, specs/settings.md S8). */
 .settings-page [data-search-miss] { display:none; }

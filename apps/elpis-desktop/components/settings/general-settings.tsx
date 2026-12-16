@@ -64,7 +64,7 @@ function DefaultFolder({ folder, onSave }: { folder: string; onSave: (folder: st
             {error}
           </span>
         ) : (
-          "New chats use this folder unless you start them in a project."
+          "Applies outside projects."
         )
       }
     >
@@ -126,7 +126,7 @@ function Speed() {
             name="serviceTier"
             title="Speed"
             scope="new chats"
-            description="How quickly new chats run. Fast uses plan limits faster. Supported models only."
+            description="Saved in the Elpis configuration. On supported models, Fast uses more of your plan."
             values={[
               { value: "default", label: "Standard" },
               { value: "fast", label: "Fast" },
@@ -168,7 +168,7 @@ function Profile({ name, save }: { name: string; save: (patch: Partial<Preferenc
   );
 }
 
-export function GeneralSettings() {
+export function GeneralSettings({ onAppearance }: { onAppearance: () => void }) {
   const preferences = usePreferences();
   const [error, setError] = useState("");
   const attemptSave = (write: () => void) => {
@@ -184,15 +184,19 @@ export function GeneralSettings() {
     <div aria-label="General">
       <SettingsHeader
         title="General"
-        description="Saved on this device, except Speed, which is saved in the Elpis config."
+        description="Saved on this device unless noted."
+        action={
+          <Button type="button" variant="outline" title="Theme, text size and reading widths" onClick={onAppearance}>
+            Appearance
+          </Button>
+        }
       />
       {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
-      <SettingsGroup title="Profile and default folder">
-        <Profile name={preferences.profileName} save={save} />
-        <DefaultFolder folder={preferences.defaultFolder} onSave={defaultFolder => save({ defaultFolder })} />
-      </SettingsGroup>
       <SettingsGroup title="Composer">
-        <SettingRow title="Send shortcut" description="Choose whether Enter sends a message or inserts a new line.">
+        <SettingRow
+          title="Send shortcut"
+          description={preferences.sendShortcut === "enter" ? "Shift+Enter starts a new line." : "Enter starts a new line."}
+        >
           <Choice
             label="Send shortcut"
             value={preferences.sendShortcut}
@@ -216,7 +220,7 @@ export function GeneralSettings() {
         </SettingRow>
         <SettingRow
           title="Show context window usage"
-          description="Show how much of the context window the chat’s latest request used, under the composer."
+          description="See how much context the last request used."
         >
           <Switch
             aria-label="Show context window usage"
@@ -225,10 +229,15 @@ export function GeneralSettings() {
           />
         </SettingRow>
       </SettingsGroup>
+      <SidebarSettings />
+      <SettingsGroup title="Profile">
+        <Profile name={preferences.profileName} save={save} />
+        <DefaultFolder folder={preferences.defaultFolder} onSave={defaultFolder => save({ defaultFolder })} />
+      </SettingsGroup>
       <SettingsGroup title="Confirmations">
         <SettingRow
           title="Confirm before closing the window"
-          description="Ask before Elpis closes. Running chats continue either way."
+          description="Running chats continue after the window closes."
         >
           <Switch
             aria-label="Confirm before closing the window"
@@ -238,7 +247,7 @@ export function GeneralSettings() {
         </SettingRow>
         <SettingRow
           title="Confirm before deleting chats"
-          description="Ask before deleting chats, pages, skills or themes. “Don’t show me this again” turns this off."
+          description="Also applies to pages, skills and themes."
         >
           <Switch
             aria-label="Confirm before deleting chats"
@@ -251,7 +260,7 @@ export function GeneralSettings() {
         <Speed />
         <SettingRow
           title="Prevent sleep while Elpis is working"
-          description="Keep this computer awake during running turns. Sleep resumes when all turns finish."
+          description="Normal sleep settings resume when all turns finish."
         >
           <Switch
             aria-label="Prevent sleep while Elpis is working"
@@ -261,7 +270,7 @@ export function GeneralSettings() {
         </SettingRow>
         <SettingRow
           title="Change the theme with the Love Spot chat"
-          description="Opening a Love Spot chat switches to its character and theme. Off keeps the theme you chose."
+          description="Use the character’s theme when you open its chat."
         >
           <Switch
             aria-label="Change the theme with the Love Spot chat"
@@ -270,7 +279,6 @@ export function GeneralSettings() {
           />
         </SettingRow>
       </SettingsGroup>
-      <SidebarSettings />
       <SystemSettings preferences={preferences} save={save} />
     </div>
   );

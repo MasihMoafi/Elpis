@@ -92,17 +92,23 @@ test('opening commands keeps one gap between work, continuing text and a mid-tur
   const commands = activity.locator('.step');
   const firstCommand = commands.first();
   const output = firstCommand.locator('.step-card');
-  const outputGaps = () => commands.evaluateAll(steps => steps.map(step => {
-    const card = step.querySelector('.step-card')?.getBoundingClientRect();
-    const header = step.querySelector('.step-head')!.getBoundingClientRect();
-    return card?.height ? card.top - header.bottom : null;
+  const secondOutput = commands.nth(1).locator('.step-card');
+  const outputGaps = () => Promise.all([output, secondOutput].map(async card => {
+    // A closed native disclosure can retain its content's last layout box.
+    if (!await card.isVisible()) return null;
+    return card.evaluate(node => {
+      const header = node.closest('.step')!.querySelector('.step-head')!.getBoundingClientRect();
+      return node.getBoundingClientRect().top - header.bottom;
+    });
   }));
   await output.waitFor();
-  await commands.nth(1).locator('.step-card').waitFor();
+  await secondOutput.waitFor();
   assert.deepEqual(await outputGaps(), [8, 8], 'both command results use two spacing units');
   assert.deepEqual(await tools(), [8, 8]);
   await firstCommand.locator('.step-head').click();
   await output.waitFor({ state: 'hidden' });
+  assert.equal(await firstCommand.evaluate(step => step.matches('details:not([open])')), true, 'the first command is closed');
+  assert.equal(await secondOutput.isVisible(), true, 'the second result remains visible');
   assert.deepEqual(await outputGaps(), [null, 8], 'closing the first leaves the second result in place under its heading');
   assert.deepEqual(await tools(), [8, 8], 'closing the first command keeps one gap');
   await firstCommand.locator('.step-head').click();

@@ -1,5 +1,6 @@
 import type { AgentPanelState } from "@/lib/use-chat-team";
 import { useCallback, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { agentFamilyRootId, excludedFromTeam, panelOnly, teamParentId } from "@/lib/agent-family";
 import { mergeListedThreads } from "@/lib/agents";
 import { api, unreadable, type Thread } from "@/lib/api";
 import type { useConversationList } from "@/lib/use-conversation-list";
@@ -14,7 +15,6 @@ type Inputs = {
 
 // The Agents panel and sidebar share live rows. Later pages fetched only for the
 // panel remain folded behind the sidebar's own More agents button.
-const panelOnly = Symbol("panelOnly");
 export function listedInSidebar(thread: Thread & { [panelOnly]?: boolean }) {
   return !thread[panelOnly];
 }
@@ -39,20 +39,30 @@ export function useChildConversations({
   setError,
   setAgentsPanelState,
 }: Inputs) {
-  const { threadsRef, hidden, captureStatuses } = conversations;
+  const { threadsRef, hidden, captureStatuses, statusRevisions } = conversations;
   const [loadingChildren, setLoadingChildren] = useState<Record<string, boolean>>({});
   const childPaging = useRef(new Set<string>()),
     loadedChildPages = useRef(new Set<string>());
-  // A selected worker can be several levels below the team requested by Map.
-  const requestedTeams = useRef(new Map<string, string | undefined>());
+  // Switching between siblings keeps the same in-flight traversal.
+  const requestedTeams = useRef(new Set<string>());
   const finishedTeam = useRef<string | null>(null);
   const checkedChildren = useRef(new Set<string>());
   const [childCursors, setChildCursors] = useState<Record<string, string | null>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // Reuse the parent already read for navigation. A live row always takes precedence.
+  const includeTeamParent = useCallback((parent: Thread) => {
+    if (excludedFromTeam(parent)) return;
+    setThreads(prev => {
+      const current = selectedRef.current;
+      if (!current || teamParentId(current) !== parent.id || hidden.current.has(parent.id) || prev.some(row => row.id === parent.id)) return prev;
+      const row = { ...parent, status: statusRevisions.current[parent.id] ?? parent.status, [panelOnly]: true };
+      return [...prev, row];
+    });
+  }, [setThreads, selectedRef, hidden, statusRevisions]);
   // Once an unavailable team read lets a draft appear, a later reply must not move it.
   const holdAgentPanel = useCallback((thread: Thread) => {
-    const root = thread.parentThreadId ?? thread.id;
-    if (checkedChildren.current.has(root) || threadsRef.current.some(item => item.parentThreadId === root)) return;
+    const root = agentFamilyRootId(thread, threadsRef.current);
+    if (checkedChildren.current.has(root) || threadsRef.current.some(item => teamParentId(item) === root)) return;
     setAgentsPanelState(previous =>
       previous.open && !previous.held.has(root) ? { ...previous, held: new Set([...previous.held, root]) } : previous,
     );
@@ -85,13 +95,14 @@ export function useChildConversations({
               setChildCursors(prev => ({ ...prev, [id]: result.nextCursor }));
             if (expand) setExpanded(prev => ({ ...prev, [id]: true }));
           }
-          if (!requestedTeams.current.has(id) || requestedTeams.current.get(id) !== selectedRef.current?.id) break;
+          const selected = selectedRef.current;
+          if (!requestedTeams.current.has(id) || !selected || agentFamilyRootId(selected, threadsRef.current) !== id) break;
           if (!result.nextCursor) finishedTeam.current = id;
           additional = true;
         }
       } catch (e) {
         const current = selectedRef.current;
-        if (current && (current.parentThreadId ?? current.id) === id) holdAgentPanel(current);
+        if (current && agentFamilyRootId(current, threadsRef.current) === id) holdAgentPanel(current);
         if (cursor) setError(String(e)); // A background read retries on its own; only his "Load more" click hears of a failure.
       } finally {
         checkedChildren.current.add(id);
@@ -107,8 +118,8 @@ export function useChildConversations({
     // refreshes the listing. Live spawn events update the same thread collection.
     if (reuse && finishedTeam.current === id) return Promise.resolve();
     finishedTeam.current = null;
-    requestedTeams.current.set(id, selectedRef.current?.id);
+    requestedTeams.current.add(id);
     return loadChildren(id);
-  }, [loadChildren, selectedRef]);
-  return { loadingChildren, checkedChildren, childCursors, expanded, setExpanded, holdAgentPanel, loadChildren, loadTeam };
+  }, [loadChildren]);
+  return { loadingChildren, checkedChildren, childCursors, expanded, setExpanded, holdAgentPanel, loadChildren, loadTeam, includeTeamParent };
 }

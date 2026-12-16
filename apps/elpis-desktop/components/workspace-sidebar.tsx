@@ -226,7 +226,7 @@ export function WorkspaceSidebar({
                     : undefined
                 }
                 onClick={() => {
-                  if (scheduleTab) pages.setWorkflowTab("roadmap");
+                  if (scheduleTab) pages.setWorkflowTab("board");
                   show(page.id);
                 }}
                 title={`${shortcutTitle(page.name, shortcut, preferences)} (drag, or Alt+Up/Down, to reorder)`}

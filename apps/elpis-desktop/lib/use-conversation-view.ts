@@ -1,5 +1,6 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useMemo, type RefObject } from "react";
 import type { Op } from "./attention-state.cts";
+import { agentFamilyRootId, teamParentId } from "@/lib/agent-family";
 import { trackCompactions } from "@/lib/attention";
 import { useHistoryFallback } from "@/lib/use-history-fallback";
 import { useRelatedConversations } from "@/lib/use-related-conversations";
@@ -54,9 +55,9 @@ export function useConversationView({
     request,
   } = session;
   const { ready, liveError } = runtime,
-    { loadTeam } = children,
+    { loadTeam, includeTeamParent } = children,
     { prefetchThread, transcripts } = history;
-  const selectedTeamId = selected?.parentThreadId ?? selected?.id;
+  const selectedTeamId = useMemo(() => selected && agentFamilyRootId(selected, threads), [selected, threads]);
   useEffect(() => {
     if (ready && selectedTeamId) void loadTeam(selectedTeamId);
   }, [ready, selectedTeamId, loadTeam]);
@@ -86,6 +87,11 @@ export function useConversationView({
   const selectedLiveError = selected ? liveError[selected.id] : undefined;
   useHistoryFallback({ session, selectedLiveError, view, history, conversations });
   const related = useRelatedConversations(selected, threads, showAgentRuns, agentRunsOpen);
+  const parentId = selected && teamParentId(selected);
+  const relatedParent = parentId ? related[parentId] : undefined;
+  useEffect(() => {
+    if (relatedParent) includeTeamParent(relatedParent);
+  }, [relatedParent, includeTeamParent]);
   const { shownEntries, newestPrompt } = useTranscriptPresentation({
     selected,
     entries,

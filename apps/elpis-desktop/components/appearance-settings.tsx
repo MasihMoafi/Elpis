@@ -117,14 +117,11 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
   return (
     <div aria-label="Appearance">
       <SettingsHeader title="Appearance" description="Saved on this device." />
-      <SettingsGroup title="Colours and shape">
-        <SettingRow title="Theme" description="Use light or dark, or follow your system.">
+      <SettingsGroup title="Layout">
+        <SettingRow title="Theme">
           <Segmented label="Theme" value={theme} options={OPTIONS} onChange={onTheme} />
         </SettingRow>
-        <SettingRow
-          title="Corner style"
-          description="Rounded gives controls smooth edges. Sharp and Cut keep straight edges."
-        >
+        <SettingRow title="Corner style" description="Choose Rounded for smooth edges.">
           <Segmented
             label="Corner style"
             value={preferences.cornerStyle}
@@ -136,14 +133,54 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
             onChange={cornerStyle => save({ cornerStyle })}
           />
         </SettingRow>
-        <SettingRow title="Colorful" description="Give each sidebar chat a stable title colour. Colours you choose take priority.">
+        <ReadingWidth scope="chat" preferences={preferences} save={save} />
+        <ReadingWidth scope="settings" preferences={preferences} save={save} />
+      </SettingsGroup>
+      <SettingsGroup title="Fonts and text size">
+        <SettingRow title="Interface font" description="Menus, sidebars and panels.">
+          <FontChoice scope="interface" preferences={preferences} fonts={fonts} save={save} />
+        </SettingRow>
+        <SettingRow title="Interface size">
+          <Segmented
+            label="Interface size"
+            value={preferences.interfaceSize}
+            options={SIZES}
+            onChange={interfaceSize => save({ interfaceSize })}
+          />
+        </SettingRow>
+        <SettingRow
+          title="Chat font"
+          description={<span className="chat-font-preview">Messages and the text you type.</span>}
+        >
+          <FontChoice scope="chat" preferences={preferences} fonts={fonts} save={save} />
+        </SettingRow>
+        <SettingRow title="Transcript text size" description="Applies to messages and drafts.">
+          <Segmented
+            label="Transcript text size"
+            value={preferences.transcriptSize}
+            options={SIZES}
+            onChange={transcriptSize => save({ transcriptSize })}
+          />
+        </SettingRow>
+        <CodeFont font={preferences.codeFont} onSave={codeFont => save({ codeFont })} />
+        <SettingRow title="Code size">
+          <Segmented
+            label="Code size"
+            value={preferences.codeSize}
+            options={SIZES}
+            onChange={codeSize => save({ codeSize })}
+          />
+        </SettingRow>
+      </SettingsGroup>
+      <SettingsGroup title="Colours">
+        <SettingRow title="Colorful" description="Colour sidebar chat titles automatically. Your own colours take priority.">
           <Switch
             aria-label="Colorful"
             checked={preferences.colorfulChats}
             onCheckedChange={colorfulChats => save({ colorfulChats })}
           />
         </SettingRow>
-        <SettingRow title="Colour palette" description="Choose Elpis colours or make and save your own full theme.">
+        <SettingRow title="Colour palette" description="Create a theme to edit individual colours.">
           <div className="settings-palette-controls flex w-52 min-w-0 max-w-full flex-col gap-2 [&>.settings-choice]:w-full">
             <Choice
               label="Theme palette"
@@ -160,7 +197,7 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
           </div>
         </SettingRow>
         {selectedId === "elpis" && (
-          <SettingRow title="Accent colour" description="Highlights, links and controls in every view.">
+          <SettingRow title="Accent colour" description="Highlights, links and controls.">
             <Choice
               label="Accent colour"
               value={preferences.accent}
@@ -169,46 +206,6 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
             />
           </SettingRow>
         )}
-      </SettingsGroup>
-      <SettingsGroup title="Layout">
-        <ReadingWidth scope="chat" preferences={preferences} save={save} />
-        <ReadingWidth scope="settings" preferences={preferences} save={save} />
-      </SettingsGroup>
-      <SettingsGroup title="Fonts and text size">
-        <SettingRow title="Interface font" description="Menus, sidebars and panels.">
-          <FontChoice scope="interface" preferences={preferences} fonts={fonts} save={save} />
-        </SettingRow>
-        <SettingRow
-          title="Chat font"
-          description={<span className="chat-font-preview">Messages and the text you type.</span>}
-        >
-          <FontChoice scope="chat" preferences={preferences} fonts={fonts} save={save} />
-        </SettingRow>
-        <SettingRow title="Transcript text size" description="Size of the conversation transcript text.">
-          <Segmented
-            label="Transcript text size"
-            value={preferences.transcriptSize}
-            options={SIZES}
-            onChange={transcriptSize => save({ transcriptSize })}
-          />
-        </SettingRow>
-        <SettingRow title="Interface size" description="Size of text across menus, sidebars, and panels.">
-          <Segmented
-            label="Interface size"
-            value={preferences.interfaceSize}
-            options={SIZES}
-            onChange={interfaceSize => save({ interfaceSize })}
-          />
-        </SettingRow>
-        <SettingRow title="Code size" description="Text size in code blocks, file editors, diffs, and terminals.">
-          <Segmented
-            label="Code size"
-            value={preferences.codeSize}
-            options={SIZES}
-            onChange={codeSize => save({ codeSize })}
-          />
-        </SettingRow>
-        <CodeFont font={preferences.codeFont} onSave={codeFont => save({ codeFont })} />
       </SettingsGroup>
       {selectedTheme && (
         <ThemeEditor theme={selectedTheme} onSave={saveTheme} onDelete={() => setDeleting(selectedTheme)} />
@@ -382,7 +379,7 @@ function ThemeEditor({
   return (
     <SettingsGroup
       title="Build your theme"
-      description="Set the full palette for light and dark mode. Colours apply across the app when saved."
+      description="Save to apply both palettes across the app."
     >
       <SettingRow title="Theme name" description="Up to 40 characters.">
         <Input
@@ -393,18 +390,10 @@ function ThemeEditor({
           onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}
         />
       </SettingRow>
-      <SettingRow
-        stacked
-        title="Light theme colors"
-        description="Used when Theme is set to Light, or System follows a light appearance."
-      >
+      <SettingRow stacked title="Light theme colours">
         <div className="settings-theme-colors">{colorFields("light")}</div>
       </SettingRow>
-      <SettingRow
-        stacked
-        title="Dark theme colors"
-        description="Used when Theme is set to Dark, or System follows a dark appearance."
-      >
+      <SettingRow stacked title="Dark theme colours">
         <div className="settings-theme-colors">{colorFields("dark")}</div>
       </SettingRow>
       {!valid && (
@@ -451,7 +440,7 @@ function CodeFont({ font, onSave }: { font: string; onSave: (font: string) => vo
             {problem}
           </span>
         ) : (
-          "Set a custom monospace font for code and terminal."
+          "Monospace font for code, diffs and terminals."
         )
       }
     >

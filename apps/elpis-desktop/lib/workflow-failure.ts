@@ -1,4 +1,5 @@
 import { bridgedProviderOf } from "./bridged-models.mts";
+import { changedLedgerAssignment } from "./ledger-flow.ts";
 
 /** Why a workflow run ended badly and the one next step that fits, for History (W5: a failed run showed only "failed").
  * The reason comes from the run record: its error, else the failed agent's. The kinds are the ones his runs end with. */
@@ -16,6 +17,14 @@ export type FailedRun = {
   }[];
 };
 export type FailureStep = { label: string; chat: string } | { label: string; folder: string };
+
+// Older run records point to the former Roadmap tab. Keep the saved record intact.
+function staleAssignment(error?: string | null) {
+  const match = error?.trim().match(/^(?:Ledger task (.+) changed or is no longer ready|The Ledger assignment changed)\. (.+)$/);
+  if (!match) return null;
+  const current = changedLedgerAssignment(match[1]);
+  return error?.trim() === current || match[2] === "Refresh Roadmap and prepare the team again." ? current : null;
+}
 
 const sentence = (text: string) => {
   const plain = text.replace(/`/g, "").replace(/\s+/g, " ").trim();
@@ -37,9 +46,10 @@ export function ledgerFailure(run: FailedRun): { reason: string; step: FailureSt
         : { label: "Review the run's chat", chat: run.rootThreadId },
     };
   }
-  const stale = /^Ledger task .+ changed or is no longer ready\. Refresh Roadmap and prepare the team again\.$/;
-  const reason = run.error?.trim() || run.tasks?.find(task => stale.test(task.failureReason?.trim() ?? ""))?.failureReason?.trim();
-  if (reason && stale.test(reason))
+  const reason = run.error?.trim()
+    ? staleAssignment(run.error)
+    : run.tasks?.map(task => staleAssignment(task.failureReason)).find(Boolean);
+  if (reason)
     return { reason, step: { label: "Open the run's chat", chat: run.rootThreadId } };
   return null;
 }

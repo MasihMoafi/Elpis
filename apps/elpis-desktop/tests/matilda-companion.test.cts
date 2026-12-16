@@ -442,10 +442,16 @@ for (const zenMode of [false, true]) test(`chats outside projects never prompt M
     await page.getByRole('region', { name: 'Pinned Matilda', exact: true }).waitFor();
     assert.equal(await note.count(), 0, 'pinning Matilda should not prompt a tidy');
     await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
-    const toggle = page.getByRole('switch', { name: 'Zen mode', exact: true });
+    const mini = page.getByRole('dialog', { name: 'Small chat with Matilda', exact: true });
+    const toggle = mini.getByRole('switch', { name: 'Zen mode', exact: true });
     await toggle.waitFor();
     assert.equal(await toggle.getAttribute('aria-checked'), String(zenMode));
-    await toggle.click();
+    assert.equal(await mini.getByText('Zen', { exact: true }).count(), 0);
+    assert.equal(await toggle.locator('svg:visible').count(), 1);
+    await toggle.hover();
+    await page.getByRole('tooltip').filter({ hasText: zenMode ? 'Turn off Zen' : 'Turn on Zen' }).waitFor();
+    await toggle.press('Space');
+    await mini.getByRole('switch', { name: 'Zen mode', checked: !zenMode }).waitFor();
     await page.keyboard.press('Escape');
     await page.getByRole('dialog', { name: 'Small chat with Matilda', exact: true }).waitFor({ state: 'hidden' });
     assert.equal(await note.count(), 0, 'changing Zen mode should not prompt a tidy');

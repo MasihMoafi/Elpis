@@ -46,6 +46,12 @@ async function openCodebase(page: Page) {
   await page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true }).click();
   await page.getByRole('radio', { name: 'Codebase', exact: true }).click();
 }
+async function openProjectActivity(page: import('playwright-core').Page) {
+  await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Project activity', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Project activity', exact: true });
+  await dialog.waitFor();
+  return dialog;
+}
 /** The boxes of the controls `selector` finds inside a row, in page order. */
 const boxes = (row: Locator, selector: string): Promise<Box[]> =>
   row.evaluate((element: HTMLElement, found: string) => [...element.querySelectorAll(found)].map(control => {
@@ -181,6 +187,14 @@ test('old Ledger bookmarks open the requested native view without loading a repo
   try {
     const { page } = f;
     const origin = new URL(page.url()).origin;
+    const before = f.posts.length;
+    await page.goto(origin + '/codebase/report.html?root=' + encodeURIComponent(root) + '#roadmap');
+    const checklist = page.getByRole('region', { name: 'Project ledger', exact: true });
+    await checklist.getByRole('radio', { name: 'Checklist', exact: true, checked: true }).waitFor();
+    await checklist.getByText(root, { exact: true }).waitFor();
+    assert.deepEqual(reports, [], 'an old Roadmap link opens the Ledger without reading the report');
+    assert.deepEqual(f.posts.slice(before).filter(({ path }: { path: string }) =>
+      /^\/api\/(threads|canvas\/plan|workflows\/(run|.+\/resume))$/.test(path)), []);
     for (const [hash, view] of [['#ledger', 'Checklist'], ['#dependencies', 'Dependencies']] as const) {
       const previous = reports.length;
       const start = origin + '/codebase/report.html';
@@ -334,7 +348,7 @@ test('each report opens in sight with reachable navigation', async () => {
 
 const { captureReview } = require('./controls.cts');
 
-for (const colorScheme of ['light', 'dark']) test(`Codebase opens the live project roadmap and separates checks from messages (${colorScheme})`, async () => {
+for (const colorScheme of ['light', 'dark']) test(`Codebase opens live project activity and separates checks from messages (${colorScheme})`, async () => {
   const criteria = ['Resume a session without losing its unsent message'];
   const run = { id: 'release-7', name: 'Release rehearsal', rootThreadId: 'lead', projectCwd: '/work/demo', status: 'running',
     tasks: [
@@ -356,8 +370,7 @@ for (const colorScheme of ['light', 'dark']) test(`Codebase opens the live proje
   try {
     const { page } = f;
     await openCodebase(page);
-    await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
-    const view = page.getByRole('region', { name: 'Project roadmap' });
+    const view = await openProjectActivity(page);
     await view.getByText('Release rehearsal', { exact: true }).first().waitFor();
     assert.equal(await view.getByText('Unrelated run').count(), 0);
     const milestones = view.getByRole('region', { name: 'Milestones' });
@@ -406,8 +419,7 @@ test('a project without workflow runs still lists its own chats and outstanding 
   try {
     const { page } = f;
     await openCodebase(page);
-    await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
-    const view = page.getByRole('region', { name: 'Project roadmap' });
+    const view = await openProjectActivity(page);
     await view.getByText('Needs you', { exact: true }).waitFor();
     await view.getByText('Needs review', { exact: true }).waitFor();
     f.emit('message', { method: 'turn/plan/updated', params: { threadId: 'chat-a', turnId: 'draft',
@@ -564,8 +576,9 @@ test('one Ledger writer waits for a confirmed worktree before creating a chat or
   try {
     const { page } = f;
     await openCodebase(page);
-    await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
-    await page.getByRole('button', { name: /Prepare on Board/ }).click();
+    const activity = await openProjectActivity(page);
+    await activity.getByRole('button', { name: /Prepare on Board/ }).click();
+    await activity.waitFor({ state: 'hidden' });
     const run = page.getByRole('button', { name: 'Run graph', exact: true });
     const launches = () => f.posts.filter(({ path }: { path: string }) =>
       ['/api/threads', '/api/canvas/plan', '/api/workflows/run'].includes(path));
@@ -628,8 +641,8 @@ test('Ledger prepares independent work on a separate Board and keeps blocked wor
   try {
     const { page } = f;
     await openCodebase(page);
-    await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
-    const flow = page.getByRole('region', { name: 'Project delivery' });
+    const activity = await openProjectActivity(page);
+    const flow = activity.getByRole('region', { name: 'Project delivery' });
     const open = flow.getByRole('button', { name: /^Open\s*8$/ });
     await open.waitFor();
     await flow.getByRole('button', { name: /^Blocked\s*1$/ }).waitFor();
@@ -742,8 +755,8 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
   try {
     const { page } = f;
     await openCodebase(page);
-    await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
-    const flow = page.getByRole('region', { name: 'Project delivery' });
+    const activity = await openProjectActivity(page);
+    const flow = activity.getByRole('region', { name: 'Project delivery' });
     const receipts = flow.getByRole('list', { name: 'Recorded runs' });
     const original = receipts.getByRole('button', { name: /Original delivery.*Verified.*abc1234/ });
     await original.waitFor();
@@ -752,7 +765,7 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
     const retry = receipts.getByRole('button', { name: /Interrupted retry.*Outcome unknown/ });
     await retry.waitFor();
     assert.equal(await receipts.getByRole('button').count(), 2);
-    const milestones = page.getByRole('region', { name: 'Milestones' });
+    const milestones = activity.getByRole('region', { name: 'Milestones' });
     await milestones.getByText('Scanning files', { exact: true }).waitFor();
     await milestones.getByText('Build index', { exact: true }).first().waitFor();
     assert.equal(await milestones.getByText('Private worker prompt').count(), 0);
@@ -767,8 +780,11 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
     const board = page.getByRole('region', { name: 'Workflows', exact: true });
     await board.getByText('Saved workflow', { exact: true }).waitFor();
     assert.equal(await board.getByRole('textbox', { name: 'Graph name' }).inputValue(), saved.name);
-    await page.getByRole('radio', { name: 'Roadmap', exact: true }).click();
+    await activity.waitFor({ state: 'hidden' });
+    await board.getByRole('button', { name: 'Project activity', exact: true }).click();
+    await activity.waitFor();
     await retry.click();
+    await activity.waitFor({ state: 'hidden' });
     await board.getByRole('alert').filter({ hasText: /saved workflow could not be loaded/i }).waitFor();
     assert.equal(await board.getByText('Saved workflow', { exact: true }).count(), 0);
     await board.getByRole('button', { name: 'New workflow', exact: true }).click();
@@ -779,7 +795,7 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
   } finally { await f.close(); }
 });
 
-test('Roadmap follows a check before the team ends and rechecks delivery on return without launching work', async () => {
+test('Project activity follows a check before the team ends and rechecks delivery on return without launching work', async () => {
   const project = '/work/demo';
   const check = { id: 'check', title: 'Verify drafts', kind: 'verify', dependsOn: ['write'], status: 'running' };
   const run = { id: 'team', rootThreadId: 'ledger-root', projectCwd: project, name: 'Team', status: 'running',
@@ -797,8 +813,8 @@ test('Roadmap follows a check before the team ends and rechecks delivery on retu
   try {
     const { page } = f;
     await openCodebase(page);
-    await page.frameLocator('iframe[title="Codebase"]').getByRole('button', { name: 'Roadmap', exact: true }).click();
-    const flow = page.getByRole('region', { name: 'Project delivery' });
+    const activity = await openProjectActivity(page);
+    const flow = activity.getByRole('region', { name: 'Project delivery' });
     const prepare = flow.getByRole('button', { name: /Prepare on Board/ });
     await flow.getByRole('button', { name: /^Needs review\s*1$/ }).waitFor();
     check.status = 'succeeded';

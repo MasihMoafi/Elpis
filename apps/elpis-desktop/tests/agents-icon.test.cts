@@ -202,16 +202,152 @@ test('Agents shows the five leads and their 45 helpers, even when a lead becomes
     const rows = panel.locator('.team-row[data-thread-id]');
     await panel.getByText('50 working · 50 total', { exact: true }).waitFor();
     assert.equal(await rows.count(), 50);
+    for (const lead of leads) {
+      const branch = panel.locator(`.team-branch[data-agent-id="${lead.id}"]`);
+      const direct = branch.locator(':scope > .team-children > li');
+      assert.deepEqual(await direct.evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.agentId).sort()),
+        helpers.filter(helper => helper.parentThreadId === lead.id).map(helper => helper.id).sort());
+    }
     assert.equal(await panel.locator('[data-thread-id="unrelated"]').count(), 0);
     const status = (threadId: string, type: string) =>
       f.emit('message', { method: 'thread/status/changed', params: { threadId, status: { type } } });
     status('lead-0', 'idle');
     await panel.getByText('49 working · 50 total', { exact: true }).waitFor();
+    await panel.locator('.team-row.idle[data-thread-id="lead-0"]').waitFor();
+    assert.equal(await rows.count(), 50, 'an idle lead remains visible above working helpers');
     await panel.locator('[data-thread-id="lead-0-helper-0"]').waitFor();
     status('lead-0-helper-0', 'idle');
     await panel.getByText('48 working · 50 total', { exact: true }).waitFor();
+    assert.equal(await rows.count(), 49, 'the idle leaf is filtered while its lead stays');
     await panel.getByRole('button', { name: 'Working agents only' }).click();
     assert.equal(await rows.count(), 50);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('switching nested siblings during a team scan keeps the final page and reads each cursor once', async () => {
+  const member = (id: string, parentThreadId: string, type = 'active') => ({
+    id, name: id, cwd: CWD, parentThreadId, status: { type },
+    source: { subAgent: { thread_spawn: { parent_thread_id: parentThreadId, agent_path: `/root/lead/${id}` } } },
+  });
+  const lead = member('lead', parent.id, 'idle');
+  const first = member('first', lead.id), second = member('second', lead.id);
+  const middle = member('middle', lead.id), last = member('last', lead.id);
+  const reads: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ staticDir: process.env.ELPIS_RENDERER_OUT, width: 1440, height: 1000, threads: [parent, lead, first, second],
+    routes: {
+      '/api/threads': async (_: unknown, url: URL) => {
+        const owner = url.searchParams.get('ancestorThreadId');
+        if (!owner) return { data: [parent, lead, first, second], nextCursor: null };
+        if (owner !== parent.id) return { data: [], nextCursor: null };
+        const cursor = url.searchParams.get('cursor') ?? 'start';
+        reads.push(cursor);
+        if (cursor === 'start') return { data: [lead, first, second], nextCursor: 'middle' };
+        if (cursor === 'middle') { await held; return { data: [middle], nextCursor: 'last' }; }
+        return { data: [last], nextCursor: null };
+      },
+      ...Object.fromEntries([first, second].flatMap(thread => [
+        [`/api/threads/${thread.id}`, () => ({ thread, data: [
+          { turnId: thread.id, item: { id: thread.id, type: 'agentMessage', text: `Opened ${thread.name} worker` } },
+        ], nextCursor: null })],
+        [`/api/threads/${thread.id}/resume`, () => ({ thread, activeTurnId: thread.id })],
+      ])),
+    },
+  });
+  try {
+    const panel = f.page.getByRole('complementary', { name: 'Agents in this chat' });
+    const pending = f.page.waitForRequest((request: { url(): string }) => new URL(request.url()).searchParams.get('cursor') === 'middle');
+    await f.open(parent.id);
+    await pending;
+    for (const thread of [first, second]) {
+      await panel.locator(`.team-row[data-thread-id="${thread.id}"]`).click();
+      await f.page.getByText(`Opened ${thread.name} worker`, { exact: true }).waitFor();
+    }
+    assert.deepEqual(reads, ['start', 'middle']);
+    release();
+    await panel.getByText('4 working · 5 total', { exact: true }).waitFor();
+    await panel.getByText('Main chat · 1 direct', { exact: true }).waitFor();
+    const branch = panel.locator('.team-branch[data-agent-id="lead"]');
+    await branch.getByText('4 direct', { exact: true }).waitFor();
+    await branch.locator(':scope > .team-children > li[data-agent-id="last"]').waitFor();
+    assert.equal(await branch.locator(':scope > .team-children > li').count(), 4);
+    await branch.locator('.team-row.active[data-thread-id="second"]').waitFor();
+    assert.deepEqual(reads, ['start', 'middle', 'last']);
+    assert.deepEqual(f.errors, []);
+  } finally { release(); await f.close(); }
+});
+
+test('Agents keeps uneven branches, keyboard disclosure and nested navigation scoped to their main chat', async () => {
+  const member = (id: string, name: string, parentThreadId: string, type = 'idle') => ({
+    id, name, cwd: CWD, parentThreadId, status: { type },
+    source: { subAgent: { thread_spawn: { parent_thread_id: parentThreadId, agent_path: `/root/${id}` } } },
+  });
+  const lead = member('parser', 'Parser lead', parent.id);
+  const review = member('review', 'Check parser', lead.id);
+  const worker = member('unicode', 'Unicode checks', review.id, 'active');
+  const idle = member('types', 'Type checks', lead.id);
+  const side = member('release', 'Release lead', parent.id, 'active');
+  const other = { ...parent, id: 'chat-b', name: 'Another project' };
+  const outside = member('independent', 'Independent task', other.id, 'active');
+  const team = [worker, side, idle, review, lead];
+  const threads = [parent, other, ...team, outside];
+  const f = await fixture({ staticDir: process.env.ELPIS_RENDERER_OUT, width: 1440, height: 1000, threads,
+    routes: {
+      '/api/threads': (_: unknown, url: URL) => {
+        const owner = url.searchParams.get('ancestorThreadId');
+        const data = !owner ? threads : owner === parent.id ? team : owner === other.id ? [outside] :
+          team.filter(member => member.parentThreadId === owner);
+        return { data, nextCursor: null };
+      },
+      '/api/threads/unicode': () => ({ thread: worker, nextCursor: null, data: [
+        { turnId: 'running', item: { id: 'status', type: 'agentMessage', text: 'Checking Unicode offsets.' } },
+      ] }),
+      '/api/threads/unicode/resume': () => ({ thread: worker, activeTurnId: 'running' }),
+    },
+  });
+  try {
+    const panel = f.page.getByRole('complementary', { name: 'Agents in this chat' });
+    const branch = (id: string) => panel.locator(`.team-branch[data-agent-id="${id}"]`);
+    const row = (id: string) => panel.locator(`.team-row[data-thread-id="${id}"]`);
+    const toggle = (action: string) => panel.getByRole('button', { name: `${action} ${lead.name}`, exact: true });
+    const filter = panel.getByRole('button', { name: 'Working agents only' });
+    const count = panel.getByText('2 working · 5 total', { exact: true });
+    await f.open(parent.id);
+    await count.waitFor();
+    await branch(lead.id).locator(':scope > .team-children > li[data-agent-id="review"] > .team-children > li[data-agent-id="unicode"]').waitFor();
+    assert.equal(await panel.locator('.team-row.idle').count(), 2);
+    assert.equal(await panel.locator('.team-row.working').count(), 2);
+    assert.equal(await row(idle.id).count(), 0);
+    assert.equal(await row(outside.id).count(), 0);
+    assert.equal(await toggle('Collapse').getAttribute('aria-expanded'), 'true');
+    await toggle('Collapse').press('Enter');
+    await row(worker.id).waitFor({ state: 'hidden' });
+    assert.equal(await toggle('Expand').getAttribute('aria-expanded'), 'false');
+    await row(side.id).waitFor();
+    await count.waitFor();
+    await toggle('Expand').press('Space');
+    await row(worker.id).waitFor();
+    await filter.click();
+    await branch(lead.id).getByText('2 direct', { exact: true }).waitFor();
+    await branch(review.id).getByText('1 direct', { exact: true }).waitFor();
+    assert.equal(await branch(lead.id).locator(':scope > .team-children > li').count(), 2);
+    await row(idle.id).waitFor();
+    await filter.click();
+    await row(worker.id).press('Enter');
+    await f.page.getByText('Checking Unicode offsets.', { exact: true }).waitFor();
+    await panel.locator('.team-row.active[data-thread-id="unicode"]').waitFor();
+    await panel.locator('.team-row.root').getByText(parent.name, { exact: true }).waitFor();
+    await row(side.id).waitFor();
+    await f.open(other.id);
+    await panel.getByText('1 working · 1 total', { exact: true }).waitFor();
+    await row(outside.id).waitFor();
+    assert.equal(await branch(lead.id).count(), 0);
+    await f.open(parent.id);
+    await count.waitFor();
+    await row(worker.id).waitFor();
+    assert.equal(await row(outside.id).count(), 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

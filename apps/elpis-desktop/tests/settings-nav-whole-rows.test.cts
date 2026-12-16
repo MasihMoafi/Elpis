@@ -29,13 +29,84 @@ for (const colorScheme of ['light']) test(`Settings navigation never shows a par
       await page.setViewportSize({ width: 1130, height });
       await page.waitForTimeout(350);
       assert.deepEqual(await cutTabs(page), [], `at rest, ${height}px`);
+      const search = page.getByLabel('Search settings', { exact: true });
+      const pinned = await search.boundingBox();
       const max = await page.locator('.settings-nav [role="tablist"]').evaluate((nav: HTMLElement) => nav.scrollHeight - nav.clientHeight);
       for (const top of [Math.round(max / 2), max]) {
         await page.locator('.settings-nav [role="tablist"]').evaluate((nav: HTMLElement, value: number) => { nav.scrollTop = value; }, top);
         await page.waitForTimeout(450);
         assert.deepEqual(await cutTabs(page), [], `scrolled to ${top} of ${max}, ${height}px`);
+        assert.deepEqual(await search.boundingBox(), pinned, 'scrolling the page list keeps search in place');
       }
       if (height === 660 && process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-nav-${colorScheme}.png` });
+    }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Appearance stays selected through filtering, keyboard navigation and a change of window width', async () => {
+  const f = await fixture({ width: 1130, height: 650, colorScheme: 'dark' });
+  try {
+    const page: import('playwright-core').Page = f.page;
+    await openSettings(page, 'General');
+    const tabs = page.getByRole('tablist', { name: 'Settings sections' });
+    const search = page.getByLabel('Search settings', { exact: true });
+    const groups = tabs.locator('.settings-section-link');
+    const order = ['Personal', 'Integrations', 'Coding', 'Archived'];
+    const selected = async (name: string) => {
+      await tabs.getByRole('tab', { name, exact: true, selected: true }).waitFor();
+      await page.getByRole('tabpanel', { name, exact: true }).waitFor();
+    };
+    const appearance = tabs.getByRole('tab', { name: 'Appearance', exact: true });
+    const wholeTabs = () => page.waitForFunction(() => {
+      const strip = document.querySelector('[role="tablist"][aria-orientation="horizontal"]');
+      if (!strip) return false;
+      const bounds = strip.getBoundingClientRect();
+      const visible = [...strip.querySelectorAll('[role="tab"]')].filter(tab => {
+        const box = tab.getBoundingClientRect();
+        return box.width && getComputedStyle(tab).visibility === 'visible' &&
+          box.right > bounds.left + 1 && box.left < bounds.right - 1;
+      });
+      return visible.some(tab => tab.getAttribute('aria-selected') === 'true') && visible.every(tab => {
+        const box = tab.getBoundingClientRect();
+        return box.left >= bounds.left - 1 && box.right <= bounds.right + 1 &&
+          box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1;
+      });
+    });
+    await tabs.getByRole('tab', { name: 'General', exact: true }).press('ArrowDown');
+    await selected('Appearance');
+    for (const width of [1130, 400, 560, 720, 1130]) {
+      await page.setViewportSize({ width, height: 650 });
+      const narrow = width < 761;
+      await tabs.and(page.locator(narrow ? '[aria-orientation="horizontal"]' : '[aria-orientation="vertical"]')).waitFor();
+      await selected('Appearance');
+      if (!narrow) assert.deepEqual(await groups.allTextContents(), order);
+      const pinned = await search.boundingBox();
+      await search.fill('corner style');
+      await page.getByRole('radiogroup', { name: 'Corner style' }).waitFor();
+      assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['Appearance']);
+      await search.press('Escape');
+      await selected('Appearance');
+      if (!narrow) assert.deepEqual(await groups.allTextContents(), order);
+      await search.press('Enter');
+      await appearance.and(page.locator(':focus')).waitFor();
+      await page.keyboard.press(narrow ? 'ArrowLeft' : 'ArrowUp');
+      await selected('General');
+      await page.keyboard.press(narrow ? 'ArrowRight' : 'ArrowDown');
+      await selected('Appearance');
+      if (narrow) {
+        const previous = page.getByRole('button', { name: 'Previous settings page', exact: true });
+        const next = page.getByRole('button', { name: 'Next settings page', exact: true });
+        await wholeTabs();
+        await previous.click();
+        await selected('General');
+        await wholeTabs();
+        assert.ok(await previous.isDisabled());
+        await next.click();
+        await selected('Appearance');
+        await wholeTabs();
+      }
+      assert.deepEqual(await search.boundingBox(), pinned);
     }
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }

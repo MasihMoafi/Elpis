@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import { RotateCcw } from "lucide-react";
+import { MoveHorizontal, RotateCcw } from "lucide-react";
 import { Segmented, SettingRow, SettingsNotice } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -72,11 +72,17 @@ export function ReadingWidth({ scope, preferences, save }: Props) {
 
   return (
     <SettingRow
-      stacked
       title={label}
       description={full ? `${subject} use all available space.` : `${subject} use up to ${pixels}px.`}
     >
-      <div className="settings-width-controls">
+      <div
+        className="settings-width-controls"
+        onMouseDown={event => {
+          // A blur here would resize the panel between pressing and releasing the button.
+          if (event.button === 0 && draft !== null && document.activeElement === numberInput.current &&
+            event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+        }}
+      >
         <div className="settings-width-track">
           <Slider
             aria-label={label}
@@ -122,49 +128,45 @@ export function ReadingWidth({ scope, preferences, save }: Props) {
             />
             <span>px</span>
           </label>
+          <div className="settings-width-actions">
+            <Tooltip content={full ? "Restore previous width" : "Use full width"}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={`Use full ${scope} width`}
+                aria-pressed={full}
+                onClick={() => {
+                  if (!full) previous.current = override;
+                  apply(full ? previous.current : -1);
+                }}
+              >
+                <MoveHorizontal aria-hidden="true" />
+              </Button>
+            </Tooltip>
+            <Tooltip content={reset}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={reset}
+                disabled={atDefault && draft === null}
+                onClick={() => apply(0, chat ? DEFAULT_PREFERENCES.transcriptWidth : undefined)}
+              >
+                <RotateCcw aria-hidden="true" />
+              </Button>
+            </Tooltip>
+          </div>
         </div>
-        <div
-          className="settings-width-actions"
-          onMouseDown={event => {
-            // A blur here would resize the panel between pressing and releasing the button.
-            if (event.button === 0 && draft !== null && document.activeElement === numberInput.current &&
-              event.target instanceof Element && event.target.closest("button")) event.preventDefault();
-          }}
-        >
-          {chat && (
-            <Segmented
-              className="settings-width-options"
-              label="Transcript width"
-              value={full ? "" : selected ?? ""}
-              options={presets}
-              onChange={value => { if (value) apply(0, value); }}
-            />
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            aria-label={`Use full ${scope} width`}
-            aria-pressed={full}
-            onClick={() => {
-              if (!full) previous.current = override;
-              apply(full ? previous.current : -1);
-            }}
-          >
-            Full width
-          </Button>
-          <Tooltip content={reset}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={reset}
-              disabled={atDefault && draft === null}
-              onClick={() => apply(0, chat ? DEFAULT_PREFERENCES.transcriptWidth : undefined)}
-            >
-              <RotateCcw aria-hidden="true" />
-            </Button>
-          </Tooltip>
-        </div>
+        {chat && (
+          <Segmented
+            className="settings-width-options"
+            label="Transcript width"
+            value={full ? "" : selected ?? ""}
+            options={presets}
+            onChange={value => { if (value) apply(0, value); }}
+          />
+        )}
         {invalid && (
           <SettingsNotice tone="alert">
             <span id={errorId}>Enter {WIDTH_MIN} to {WIDTH_MAX} pixels in steps of {WIDTH_STEP}.</span>

@@ -29,6 +29,11 @@ export function ledgerAssignment({ id, title, note, needs, scope }: z.infer<type
   return JSON.stringify({ id, title, note, needs, scope });
 }
 
+export function changedLedgerAssignment(id?: string) {
+  const reason = id ? `Ledger task ${id} changed or is no longer ready.` : "The Ledger assignment changed.";
+  return `${reason} Open Activity on the Board and prepare the team again.`;
+}
+
 function stage(status: string, waiting: boolean): Stage {
   switch (status) {
     case "Installed":

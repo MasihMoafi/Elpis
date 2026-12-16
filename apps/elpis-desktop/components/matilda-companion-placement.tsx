@@ -69,12 +69,18 @@ export function useCompanionPlacement(previous: CompanionState) {
         const controls = form.querySelector(".composer-controls")?.getBoundingClientRect();
         if (!controls?.height) continue;
         const ceiling = Math.floor(controls.top) - 8;
-        limit = Math.min(limit ?? ceiling, ceiling);
         // Keep the draft clear too when there is room above it, including a
         // side-by-side popup in a short desktop window.
         const overDraft = Math.floor(box.top) - 8;
         const beside = Math.max(left, innerWidth - left - size) >= sideRoom();
         const needed = PANEL_HEIGHT + (beside ? 0 : GAP + EDGE + size);
+        // When neither layout fits above the controls, keep the portrait away
+        // from Send and let the popover open below it over the available window.
+        if (!beside && ceiling - chrome < needed) {
+          if (top + size > ceiling) top = chrome + EDGE;
+          continue;
+        }
+        limit = Math.min(limit ?? ceiling, ceiling);
         top = Math.min(top, Math.max(chrome, (overDraft - chrome >= needed ? overDraft : ceiling) - size));
       }
     }

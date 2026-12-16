@@ -1,6 +1,6 @@
 "use client";
 
-import { Children, type ReactNode } from "react";
+import { Children, useId, type ReactNode } from "react";
 import { plainMessage } from "@/lib/use-workspace-notices";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -81,15 +81,16 @@ export function SettingsGroup({
   action?: ReactNode;
   children: ReactNode;
 }) {
+  const descriptionId = useId();
   return (
-    <section className="settings-group" aria-label={title}>
+    <section className="settings-group" aria-label={title} aria-describedby={description ? descriptionId : undefined}>
       {(title || action) && (
         <div className="settings-group-heading">
           {title && <h3>{title}</h3>}
           {action}
         </div>
       )}
-      {description && <p className="settings-group-description">{description}</p>}
+      {description && <p id={descriptionId} className="settings-group-description">{description}</p>}
       <div className="settings-rows">{children}</div>
     </section>
   );
@@ -163,9 +164,9 @@ export function SettingRow({ title, description, children, leading, stacked, id,
         <div className="settings-row-title" id={id}>
           {title}
         </div>
-        {scope && <span className="settings-scope">{scope}</span>}
+        {scope && <span className="settings-scope"> {scope}</span>}
       </div>
-      {description && <div className="settings-row-description">{description}</div>}
+      {description && <div className="settings-row-description"> {description}</div>}
     </RowFrame>
   );
 }

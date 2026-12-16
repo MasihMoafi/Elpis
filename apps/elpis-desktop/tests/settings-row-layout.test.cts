@@ -48,3 +48,54 @@ test('every Settings row puts its control on the right, centred, and each group 
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('short and narrow Settings keep controls clear of their labels, including expanded sidebar pages', async () => {
+  const { settingsFixture, visit } = require('./settings-row-audit.cts');
+  const app = await settingsFixture('dark', { width: 1024, height: 540 });
+  try {
+    const page: import('playwright-core').Page = app.page;
+    await visit(page, 'General');
+    const panel = page.getByRole('tabpanel', { name: 'General', exact: true });
+    const disclosure = panel.locator('details[aria-label="Sidebar sections"]');
+    await disclosure.locator('summary').press('Enter');
+    await disclosure.getByRole('combobox', { name: 'Observability sidebar display', exact: true }).waitFor();
+    for (const width of [1024, 400]) {
+      await page.setViewportSize({ width, height: 540 });
+      const result = await panel.evaluate(async root => {
+        await document.fonts.ready;
+        const pane = root.closest('.settings-page')!;
+        const problems: string[] = [];
+        const rows = [...root.querySelectorAll<HTMLElement>('[data-slot="settings-row"]')].filter(row => row.checkVisibility());
+        for (const row of rows) {
+          const text = row.querySelector('.settings-row-text'), control = row.querySelector('.settings-row-control');
+          if (!text || !control) continue;
+          const name = text.querySelector('.settings-row-title')?.textContent ?? 'Actions';
+          const label = text.getBoundingClientRect(), field = control.getBoundingClientRect(), frame = row.getBoundingClientRect();
+          if (field.top < label.bottom - 0.5 && field.left < label.right - 0.5) problems.push(name + ' overlaps');
+          if (text.scrollWidth > text.clientWidth + 1) problems.push(name + ' label overflows');
+          for (const button of control.querySelectorAll('button, input:not([type="hidden"])')) {
+            if (!button.checkVisibility()) continue;
+            const box = button.getBoundingClientRect();
+            if (box.left < frame.left - 1 || box.right > frame.right + 1 || box.bottom > frame.bottom + 1)
+              problems.push(name + ' control is clipped');
+          }
+        }
+        const beside = (selector: string) => {
+          const field = root.querySelector(selector)!.closest('.settings-row-control')!;
+          return field.getBoundingClientRect().left >= field.parentElement!.querySelector('.settings-row-text')!.getBoundingClientRect().right;
+        };
+        return {
+          problems, overflow: pane.scrollWidth - pane.clientWidth,
+          top: parseFloat(getComputedStyle(pane).paddingTop),
+          choiceBeside: beside('[aria-label="Send shortcut"]'),
+          switchBeside: beside('[aria-label="Confirm before deleting chats"]'),
+        };
+      });
+      assert.deepEqual(result.problems, [], String(width));
+      assert.ok(result.overflow <= 1 && result.top <= 16, JSON.stringify(result));
+      assert.equal(result.switchBeside, true);
+      assert.equal(result.choiceBeside, width === 1024);
+    }
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});

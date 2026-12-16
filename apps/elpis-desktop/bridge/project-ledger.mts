@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { independentCheck } from "../lib/agent-runs.mts";
-import { ledgerAssignment, ledgerFlow, scopedLeaf } from "../lib/ledger-flow.ts";
+import { changedLedgerAssignment, ledgerAssignment, ledgerFlow, scopedLeaf } from "../lib/ledger-flow.ts";
 import { requirePassingCheck } from "./workflow-acp/validation.mts";
 import { BridgeError } from "./validate.mts";
 import type { StoredTask, WorkflowRecord, WorkflowParams } from "./workflow-acp/types.mts";
@@ -87,7 +87,7 @@ function validateWriters(
   const reports = new Set<string>();
   for (const writer of writers) {
     const id = writer.ledgerTaskId!;
-    const changed = () => new BridgeError(`Ledger task ${id} changed or is no longer ready. Refresh Roadmap and prepare the team again.`, 409);
+    const changed = () => new BridgeError(changedLedgerAssignment(id), 409);
     if (writer.kind !== "implement" || writer.unchecked)
       throw new BridgeError(`Ledger task ${id} requires a directly dependent check.`, 409);
     const task = index.get(id);

@@ -1,9 +1,9 @@
-/** Which view the Workflows page shows: the project roadmap, the session map, the Board, or the Scheduled list. */
-export type WorkflowTab = "roadmap" | "map" | "board" | "scheduled";
+/** Which view the Workflows page shows: the session map, the Board, or the Scheduled list. */
+export type WorkflowTab = "map" | "board" | "scheduled";
 
 export const WORKFLOWS_VIEW_KEY = "elpis-workflows-view-v1";
 
-/** Workflows opens on the roadmap, and after that on the view he last used. */
+/** Open the Board for new users and retired views, including Roadmap. */
 export function storedWorkflowTab(raw: string | null | undefined): WorkflowTab {
-  return raw === "board" || raw === "scheduled" || raw === "map" ? raw : "roadmap";
+  return raw === "scheduled" || raw === "map" ? raw : "board";
 }

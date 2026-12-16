@@ -274,7 +274,7 @@ for (const colorScheme of ['light']) test(`workflows start in their sandbox with
   } finally { await f.close(); }
 });
 
-test('Roadmap keeps folder checkpoints and reads delivery only for a discovered repository', async () => {
+test('Project activity keeps folder checkpoints and reads delivery only for a discovered repository', async () => {
   const projects = [{ id: 'work', name: 'work', cwd: '/work' }, { id: 'notes', name: 'notes', cwd: '/notes' }];
   const demo = { root: '/work/demo', name: 'demo', usedAt: 0 };
   let offline = false;
@@ -295,11 +295,13 @@ test('Roadmap keeps folder checkpoints and reads delivery only for a discovered 
       if (url.pathname === '/api/codebase/ledger') reads.push(url.searchParams.get('root'));
     });
     await page.getByRole('button', { name: 'Workflows', exact: true }).click();
-    const picker = page.getByRole('combobox', { name: 'Project', exact: true });
-    const delivery = page.getByRole('region', { name: 'Project delivery' });
+    await page.getByRole('button', { name: 'Project activity', exact: true }).click();
+    const activity = page.getByRole('dialog', { name: 'Project activity', exact: true });
+    const picker = activity.getByRole('combobox', { name: 'Project', exact: true });
+    const delivery = activity.getByRole('region', { name: 'Project delivery' });
     await picker.click();
     await page.locator('[data-project-root="/work"]').click();
-    await page.getByRole('article', { name: 'Chat checkpoints' }).getByText('Fix the parser').waitFor();
+    await activity.getByRole('article', { name: 'Chat checkpoints' }).getByText('Fix the parser').waitFor();
     const open = delivery.getByRole('button', { name: 'Open demo' });
     await open.waitFor();
     await captureReview(page, 'roadmap-parent-folder');
@@ -327,7 +329,7 @@ test('Roadmap keeps folder checkpoints and reads delivery only for a discovered 
   } finally { await f.close(); }
 });
 
-test('switching directly between Roadmap and Board keeps the project and never plans with the previous folders', async () => {
+test('a legacy Roadmap preference opens the Board and Project activity shares its project without losing the draft', async () => {
   const projects = [
     { id: 'one', name: 'Desktop', cwd: '/tmp/desktop' },
     { id: 'two', name: 'Study', cwd: '/tmp/study' },
@@ -343,23 +345,41 @@ test('switching directly between Roadmap and Board keeps the project and never p
   try {
     const { page } = f;
     await page.getByRole('button', { name: 'Workflows', exact: true }).click();
-    const roadmap = page.getByRole('combobox', { name: 'Project', exact: true });
-    await roadmap.click();
-    await page.locator('[data-project-root="/tmp/study"]').click();
-    await page.getByRole('radio', { name: 'Board', exact: true }).click();
     const canvas = page.getByRole('region', { name: 'Workflows', exact: true });
+    const request = canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
     const project = canvas.getByRole('button', { name: 'Choose project', exact: true });
+    const trigger = page.getByRole('button', { name: 'Project activity', exact: true });
+    const activity = page.getByRole('dialog', { name: 'Project activity', exact: true });
+    const picker = activity.getByRole('combobox', { name: 'Project', exact: true });
+    await request.waitFor();
+    assert.equal(await page.getByRole('radio', { name: 'Roadmap', exact: true }).count(), 0);
+    assert.equal(await activity.count(), 0);
+    assert.equal(await project.getAttribute('title'), '/tmp/desktop');
+    const goal = 'Review the notes.\nKeep the examples.';
+    await request.fill(goal);
+    await trigger.click();
+    await picker.click();
+    await page.locator('[data-project-root="/tmp/study"]').click();
+    await page.keyboard.press('Escape');
+    await activity.waitFor({ state: 'hidden' });
     assert.equal(await project.getAttribute('title'), '/tmp/study');
-    await canvas.getByRole('textbox', { name: 'Workflow request', exact: true }).fill('Review the notes');
+    assert.equal(await request.inputValue(), goal);
+    assert.deepEqual(f.posts.filter(post => ['/api/canvas/plan', '/api/threads', '/api/workflows/run'].includes(post.path)), []);
     const planned = page.waitForResponse(response => response.url().endsWith('/api/canvas/plan'));
     await canvas.getByRole('button', { name: 'New workflow', exact: true }).click();
     await planned;
-    assert.equal(required(f.posts.filter(post => post.path === '/api/canvas/plan').at(-1)).body.cwd, '/tmp/study');
+    const plan = required(f.posts.filter(post => post.path === '/api/canvas/plan').at(-1));
+    assert.equal(plan.body.cwd, '/tmp/study');
+    assert.equal(plan.body.goal, goal);
     await project.click();
     await page.getByRole('menuitem', { name: /Desktop/ }).click();
     await project.filter({ hasText: 'Desktop' }).waitFor();
-    await page.getByRole('radio', { name: 'Roadmap', exact: true }).click();
-    assert.equal(await roadmap.getAttribute('title'), '/tmp/desktop');
+    await trigger.click();
+    assert.equal(await picker.getAttribute('title'), '/tmp/desktop');
+    await activity.getByRole('button', { name: 'Close project activity', exact: true }).click();
+    await activity.waitFor({ state: 'hidden' });
+    assert.equal(await request.inputValue(), goal);
+    assert.equal(f.posts.filter(post => post.path === '/api/canvas/plan').length, 1);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

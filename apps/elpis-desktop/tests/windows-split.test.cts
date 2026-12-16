@@ -104,6 +104,7 @@ test('Zen is one click and an optional expand shortcut keeps both chat drafts', 
   try {
     await f.open('chat-a');
     const zen = page.getByRole('button', { name: 'Zen', exact: true });
+    assert.equal(await zen.innerText(), '');
     await zen.click();
     assert.equal(await zen.getAttribute('aria-pressed'), 'true');
     await composer.fill('Draft in the main chat');
@@ -123,6 +124,44 @@ test('Zen is one click and an optional expand shortcut keeps both chat drafts', 
     assert.equal(await zen.getAttribute('aria-pressed'), 'true');
     await zen.click();
     assert.equal(await zen.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('the desktop Zen leaf stays centered and keyboard accessible as the title bar narrows', async () => {
+  const f = await fixture({ width: 1400, height: 850 });
+  const { page } = f;
+  try {
+    await f.open('chat-a');
+    const zen = page.getByRole('button', { name: 'Zen', exact: true });
+    const check = async (pressed: boolean) => {
+      assert.equal(await zen.getAttribute('aria-pressed'), String(pressed));
+      assert.match(await zen.getAttribute('title'), pressed ? /Turn off Zen/ : /Turn on Zen/);
+      const geometry = await zen.evaluate((button: HTMLElement) => {
+        const glyph = button.querySelector('svg')!.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        return {
+          size: [glyph.width, glyph.height],
+          dx: glyph.left + glyph.right - box.left - box.right,
+          dy: glyph.top + glyph.bottom - box.top - box.bottom,
+          visible: box.left >= 0 && box.right <= innerWidth,
+        };
+      });
+      assert.deepEqual(geometry.size, [16, 16]);
+      assert.ok(geometry.visible && Math.abs(geometry.dx) <= 1 && Math.abs(geometry.dy) <= 1, JSON.stringify(geometry));
+      assert.doesNotMatch(await page.locator('.title-bar, .workspace-header').evaluateAll(
+        (nodes: HTMLElement[]) => nodes.map(node => node.innerText).join(' ')), /\bZen\b/);
+    };
+    await check(false);
+    await zen.click();
+    await check(true);
+    await page.setViewportSize({ width: 545, height: 436 });
+    await check(true);
+    await zen.press('Space');
+    await check(false);
+    assert.ok(await zen.evaluate((button: HTMLElement) => button === document.activeElement));
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await check(false);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

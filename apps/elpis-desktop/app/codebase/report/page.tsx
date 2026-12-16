@@ -56,9 +56,9 @@ function Project({ report, hidden }: { report: CodebaseReport; hidden: boolean }
           if (window.parent === window) location.hash = "ledger";
           else window.parent.dispatchEvent(new Event("elpis:project-ledger"));
         }}>Ledger</Button>
-        <Button variant="ghost" size="sm" onClick={() =>
-          window.parent.dispatchEvent(new CustomEvent("elpis:roadmap", { detail: report.root }))
-        }>Roadmap</Button>
+        {window.parent !== window && <Button variant="ghost" size="sm" aria-label="Project activity" onClick={() =>
+          window.parent.dispatchEvent(new CustomEvent("elpis:project-activity", { detail: report.root }))
+        }>Activity</Button>}
       </div></nav>
       <main ref={content} aria-label={active.title} tabIndex={0}>
         <div className="report-body"><active.View report={report} /></div>
@@ -88,7 +88,8 @@ function followAppearance() {
 
 function currentRoute() {
   const params = new URLSearchParams(location.search);
-  const ledger: LedgerView | null = location.hash === "#ledger" ? "checklist" : location.hash === "#dependencies" ? "dependencies" : null;
+  const ledger: LedgerView | null = location.hash === "#ledger" || location.hash === "#roadmap"
+    ? "checklist" : location.hash === "#dependencies" ? "dependencies" : null;
   return { root: params.get("root"), thread: params.get("thread"), ledger };
 }
 

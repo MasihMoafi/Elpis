@@ -4,10 +4,10 @@ import { storedWorkflowTab } from "../lib/workflows-view.ts";
 import { workflowBlockers } from "../lib/workflow-blockers.ts";
 import type { WorkflowTask } from "../lib/workflow-identity.ts";
 
-test("Workflows opens on the roadmap until he has chosen another view", () => {
-  assert.equal(storedWorkflowTab(null), "roadmap");
-  assert.equal(storedWorkflowTab(undefined), "roadmap");
-  assert.equal(storedWorkflowTab("roadmap"), "roadmap");
+test("Workflows opens on the Board on first use and after the Roadmap view retires", () => {
+  assert.equal(storedWorkflowTab(null), "board");
+  assert.equal(storedWorkflowTab(undefined), "board");
+  assert.equal(storedWorkflowTab("roadmap"), "board");
 });
 
 test("Workflows reopens on the view he last used", () => {
@@ -16,9 +16,9 @@ test("Workflows reopens on the view he last used", () => {
   assert.equal(storedWorkflowTab("scheduled"), "scheduled");
 });
 
-test("a stored value that is not a view falls back to the roadmap", () => {
-  assert.equal(storedWorkflowTab("canvas"), "roadmap");
-  assert.equal(storedWorkflowTab(""), "roadmap");
+test("an unknown stored view falls back to the Board", () => {
+  assert.equal(storedWorkflowTab("canvas"), "board");
+  assert.equal(storedWorkflowTab(""), "board");
 });
 
 test("a cascade opens the failed check or its sole writer when the check never opened a chat", () => {

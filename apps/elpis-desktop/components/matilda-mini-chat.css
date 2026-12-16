@@ -9,7 +9,6 @@
 .matilda-mini-bar > .matilda-profile-switch { flex:none; flex-wrap:nowrap; margin-inline-end:auto; }
 .matilda-mini-bar > .matilda-profile-switch > button { padding-inline:6px; font-size:var(--text-small); }
 .matilda-mini-bar > .matilda-profile-switch > button:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
-.matilda-mini-bar > label { gap:4px; margin-inline-end:0; }
 .matilda-mini-message > .matilda-outreach-face { flex:none; }
 .matilda-mini-inbox { display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:9rem; margin-top:var(--mini-section); padding-bottom:var(--mini-section); border-bottom:1px solid var(--hairline); overflow:auto; overscroll-behavior:contain; }
 .matilda-mini-inbox > button { min-height:var(--row-h); }

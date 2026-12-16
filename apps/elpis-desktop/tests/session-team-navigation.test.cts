@@ -25,13 +25,63 @@ const globalGraph = {
 const history = (thread: typeof selected) => ({
   thread, data: [{ turnId: 'result', item: { id: 'reply', type: 'agentMessage', text: `Result from ${thread.name}` } }], nextCursor: null,
 });
+const restoredWorker = {
+  'elpis-workflows-view-v1': 'map',
+  'elpis-chat-tabs-v1': JSON.stringify({ tabs: [{ id: 'current', threadId: selected.id, title: selected.name }], activeId: 'current' }),
+};
+
+test('a restored worker recovers its missing lead once and shows the same main chat in Agents and Map', async () => {
+  const initial = [root, selected];
+  const limits: (string | null)[] = [], ancestors: string[] = [];
+  const f = await fixture({
+    threads: initial, width: 1440, height: 900, storage: restoredWorker,
+    routes: {
+      '/api/threads': (_: unknown, url: URL) => {
+        const owner = url.searchParams.get('ancestorThreadId');
+        if (!owner) return { data: initial, nextCursor: null };
+        ancestors.push(owner);
+        const data = owner === root.id ? [lead, reviewer, selected, worker] : owner === lead.id ? [selected, worker] : [];
+        return { data, nextCursor: null };
+      },
+      '/api/threads/nested': () => history(selected),
+      '/api/threads/lead': (_: unknown, url: URL) => {
+        limits.push(url.searchParams.get('limit'));
+        return { thread: lead, data: [], nextCursor: null };
+      },
+      '/api/sessions-map': () => globalGraph,
+      '/api/workflows/workspace': () => ({ cwd: CWD }),
+    },
+  });
+  const { page } = f;
+  try {
+    await page.getByText(`Result from ${selected.name}`, { exact: true }).waitFor();
+    const panel = page.getByRole('complementary', { name: 'Agents in this chat' });
+    await panel.locator('.team-row.root').getByText(root.name, { exact: true }).waitFor();
+    await panel.getByText('1 working · 4 total', { exact: true }).waitFor();
+    await panel.getByRole('button', { name: 'Working agents only' }).click();
+    await panel.locator('.team-row.active[data-thread-id="nested"]').waitFor();
+    await panel.locator('.team-branch[data-agent-id="lead"] .team-row[data-thread-id="worker"]').waitFor();
+    await panel.locator('.team-row[data-thread-id="review"]').waitFor();
+    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    const map = page.getByRole('region', { name: 'Sessions map' });
+    await map.locator('[data-id="thread:chat-a"]').getByText(root.name, { exact: true }).waitFor();
+    for (const [from, to] of [[root, lead], [root, reviewer], [lead, selected], [lead, worker]] as const) {
+      await map.locator(`.react-flow__edge[data-id="thread:${from.id}:thread:${to.id}"]`).waitFor({ state: 'attached' });
+    }
+    assert.equal(await map.locator('.react-flow__node').count(), 5);
+    assert.deepEqual(limits, ['1'], 'only the missing parent needs a small lookup');
+    assert.ok(ancestors.includes(root.id));
+    assert.deepEqual(ancestors.filter(id => id !== root.id && id !== lead.id), []);
+    assert.deepEqual(f.requests.filter(({ path }) => /^\/api\/threads\/(worker|review)(\/|$)/.test(path)), []);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 test('Map follows a nested worker to its team, jumps without opening a chat, and restores the global view', async () => {
   const f = await fixture({
     threads, width: 1160, height: 760,
     storage: {
-      'elpis-workflows-view-v1': 'map',
-      'elpis-chat-tabs-v1': JSON.stringify({ tabs: [{ id: 'current', threadId: selected.id, title: selected.name }], activeId: 'current' }),
+      ...restoredWorker,
       'elpis-projects-v1': JSON.stringify({ projects: [{ id: 'other', name: 'Other project', cwd: other.cwd }], selectedId: null }),
       'elpis-project-chats-v1': JSON.stringify({ [other.id]: 'other' }),
     },

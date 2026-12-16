@@ -1,4 +1,4 @@
-import { agentParentId } from "./agent-runs.mts";
+import { excludedFromTeam, teamParentId } from "./agent-family.ts";
 import { agentState } from "./agents.ts";
 import { title, type Thread } from "./api.ts";
 import type { MapState, SessionsGraph } from "./sessions-map.ts";
@@ -34,12 +34,12 @@ export function sessionTeamMap(
   loaded.set(rootId, root);
   for (const [id, thread] of loaded) {
     parents.delete(id);
-    if (thread.archivedAt != null || thread.source === "exec" || ("archived" in thread && thread.archived === true)) {
+    if (excludedFromTeam(thread)) {
       loaded.delete(id);
       cards.delete(id);
       continue;
     }
-    const parent = agentParentId(thread);
+    const parent = teamParentId(thread);
     if (parent && id !== rootId) parents.set(id, "thread:" + parent);
   }
 

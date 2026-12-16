@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { api, type Thread } from "@/lib/api";
+import { panelOnly } from "@/lib/agent-family";
 import { mergeListedThreads } from "@/lib/agents";
 import { loadConversationPage } from "@/lib/conversation-page";
 
@@ -103,6 +104,7 @@ export function useConversationList(
     // Listed rows omit forkedFromId (native stored rows); keep what thread/read or a fork already reported.
     const known = (t: Thread, prev: Thread[]) => ({
       ...t,
+      [panelOnly]: false,
       status: status(
         t,
         prev.find(p => p.id === t.id),
@@ -137,7 +139,8 @@ export function useConversationList(
     try {
       const result = await loadConversationPage(api, nextCursor);
       loadedRootPages.current = true;
-      setThreads(prev => mergeListedThreads(prev, result.data, hidden.current));
+      const page = result.data.map(thread => ({ ...thread, [panelOnly]: false }));
+      setThreads(prev => mergeListedThreads(prev, page, hidden.current));
       setNextCursor(result.nextCursor);
     } catch (cause) {
       setError(String(cause));

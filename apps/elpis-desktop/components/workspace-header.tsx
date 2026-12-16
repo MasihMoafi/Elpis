@@ -151,9 +151,8 @@ export function WorkspaceHeader({
             value={workflowTab}
             onChange={setWorkflowTab}
             options={[
-              { value: "roadmap", label: "Roadmap" },
-              { value: "map", label: "Map" },
               { value: "board", label: "Board" },
+              { value: "map", label: "Map" },
               { value: "scheduled", label: "Scheduled" },
             ]}
           />

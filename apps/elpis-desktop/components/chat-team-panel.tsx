@@ -1,10 +1,12 @@
-import type { Dispatch, SetStateAction } from "react";
-import { ListFilter } from "lucide-react";
+import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { ChevronRight, ListFilter } from "lucide-react";
 import { AgentIdentity } from "@/components/agent-identity";
 import { AgentsIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { agentModelLabel, title, type Model, type Thread } from "@/lib/api";
-import { agentParentId } from "@/lib/agent-runs.mts";
+import { teamParentId } from "@/lib/agent-family";
+import { Tooltip } from "@/components/ui/tooltip";
+import "@/components/chat-team-panel.css";
 import { agentState, stateLabels } from "@/lib/agents";
 
 export function ChatTeamPanel({
@@ -36,7 +38,102 @@ export function ChatTeamPanel({
   openById: (id: string) => Promise<void>;
   openThread: (thread: Thread) => Promise<void>;
 }) {
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const byId = new Map(team.map(thread => [thread.id, thread]));
+  const children = new Map<string, Thread[]>();
+  // A deliberately moved agent may belong to a different panel. Keep its actual
+  // descendants together, without inventing a connection to an unrelated lead.
+  const owner = (thread: Thread) => {
+    const parent = teamParentId(thread);
+    return parent && byId.has(parent) ? parent : teamRoot.id;
+  };
+  for (const thread of byId.values()) {
+    const parent = owner(thread);
+    const group = children.get(parent) ?? [];
+    group.push(thread);
+    children.set(parent, group);
+  }
+  const visible = new Set<string>();
+  for (const member of shownTeam) {
+    let current: Thread | undefined = member;
+    while (current && !visible.has(current.id)) {
+      visible.add(current.id);
+      current = byId.get(owner(current));
+    }
+  }
+  const direct = (id: string) => children.get(id) ?? [];
+  const included = (thread: Thread) => visible.has(thread.id);
+  const leads = [...children.keys()].filter(id => visible.has(id) && direct(id).some(included));
+  const allClosed = leads.every(id => collapsed.has(id));
+  const nested = children.size > 1;
+  function fold(ids: string[], close: boolean) {
+    setCollapsed(previous => {
+      const next = new Set(previous);
+      for (const id of ids) {
+        if (close) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }
+  function branch(thread: Thread): ReactNode {
+    const state = agentState(thread, waitingIds);
+    const runtime = agentModelLabel(thread, models);
+    const name = title(thread);
+    const task = state === "working" ? activity[thread.id] : undefined;
+    const reports = direct(thread.id);
+    const shown = reports.filter(included);
+    const expanded = !collapsed.has(thread.id);
+    const parent = byId.get(owner(thread));
+    const metadata = [stateLabels[state], runtime, task, parent && `Under ${title(parent)}`].filter(Boolean).join(" · ");
+    const count = reports.length > 0 && (
+      <span className="text-xs tabular-nums text-muted-foreground">{reports.length} direct</span>
+    );
+    return (
+      <li key={thread.id} className="team-branch" data-agent-id={thread.id}>
+        <div className="flex min-w-0 items-center">
+          <Tooltip content={<span className="wrap-anywhere">{name}</span>} detail={<span className="wrap-anywhere">{metadata}</span>}>
+            <Button
+              variant="surface"
+              data-slot="team-row"
+              data-thread-id={thread.id}
+              className={`team-row min-w-0 flex-1 ${state}${selected.id === thread.id ? " active" : ""}`}
+              aria-current={selected.id === thread.id ? "page" : undefined}
+              onClick={() => void openThread(thread)}
+            >
+              <span className="team-state" aria-label={stateLabels[state]}><i /></span>
+              <AgentIdentity
+                compact
+                id={thread.id}
+                colourSlot={agentColours.get(thread.id)}
+                name={name}
+                nameClassName="team-title"
+                {...(!nested && team.length === 1 && runtime ? { role: runtime } : {})}
+                detail={nested ? stateLabels[state] : task ?? stateLabels[state]}
+              />
+            </Button>
+          </Tooltip>
+          {shown.length ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="gap-1 px-1"
+              aria-expanded={expanded}
+              aria-label={`${expanded ? "Collapse" : "Expand"} ${name}`}
+              aria-description={`${reports.length} direct, ${shown.length} match the filter or lead matching agents`}
+              onClick={() => fold([thread.id], expanded)}
+            >
+              {count}
+              <ChevronRight className={expanded ? "rotate-90" : ""} aria-hidden="true" />
+            </Button>
+          ) : count}
+        </div>
+        {expanded && shown.length > 0 && (
+          <ul className="team-children" aria-label={`Agents under ${name}`}>{shown.map(branch)}</ul>
+        )}
+      </li>
+    );
+  }
   return (
     <aside className="team-panel" aria-label="Agents in this chat">
       <div className="team-heading">
@@ -62,53 +159,30 @@ export function ChatTeamPanel({
           </Button>
         </span>
       </div>
-      <Button variant="surface"
-        data-slot="team-row"
-        className={`team-row root${selected.id === teamRoot.id ? " active" : ""}`}
-        onClick={() => void openById(teamRoot.id)}
-      >
-        <span className="team-state">
-          <i />
-        </span>
-        <span className="team-title">{title(teamRoot)}</span>
-        <small>Main chat</small>
-      </Button>
+      <div className="flex shrink-0 items-center gap-1">
+        <Button
+          variant="surface"
+          data-slot="team-row"
+          className={`team-row root min-w-0 flex-1${selected.id === teamRoot.id ? " active" : ""}`}
+          onClick={() => void openById(teamRoot.id)}
+          title={title(teamRoot)}
+        >
+          <span className="team-state"><i /></span>
+          <span className="team-title">{title(teamRoot)}</span>
+          <small>Main chat{nested ? ` · ${direct(teamRoot.id).length} direct` : ""}</small>
+        </Button>
+        {leads.length > 1 && (
+          <Button variant="ghost" size="xs" onClick={() => fold(leads, !allClosed)}>
+            {allClosed ? "Expand all" : "Collapse all"}
+          </Button>
+        )}
+      </div>
       {workingAgentsOnly && !shownTeam.length && (
         <p className="px-2 text-xs text-muted-foreground">No working agents</p>
       )}
-      {shownTeam.map(thread => {
-        const state = agentState(thread, waitingIds),
-          runtime = agentModelLabel(thread, models),
-          lead = byId.get(agentParentId(thread) ?? ""),
-          task = state === "working" ? activity[thread.id] : undefined,
-          detail = lead ? [title(lead), task].filter(Boolean).join(" · ") : task;
-        const colourSlot = agentColours.get(thread.id);
-        return (
-          <Button variant="surface"
-            data-slot="team-row"
-            data-thread-id={thread.id}
-            key={thread.id}
-            className={`team-row ${state}${selected.id === thread.id ? " active" : ""}`}
-            onClick={() => void openThread(thread)}
-            title={activity[thread.id] || title(thread)}
-          >
-            <span className="team-state" aria-label={stateLabels[state]}>
-              <i />
-            </span>
-            <AgentIdentity
-              compact
-              id={thread.id}
-              {...(colourSlot === undefined ? {} : { colourSlot })}
-              name={title(thread)}
-              nameClassName="team-title"
-              model={null}
-              provider={null}
-              {...(runtime ? { role: runtime } : {})}
-              detail={detail}
-            />
-          </Button>
-        );
-      })}
+      <ul className="team-list" key={teamRoot.id} aria-label="Agent hierarchy">
+        {direct(teamRoot.id).filter(included).map(branch)}
+      </ul>
     </aside>
   );
 }

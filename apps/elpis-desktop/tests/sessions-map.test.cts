@@ -3,16 +3,52 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const { fixture, THREADS } = require('./parity-fixture.cts');
 
+async function checkAgentList(panel: import('playwright-core').Locator) {
+  const list = panel.locator('.team-list');
+  const last = list.locator('.team-row[data-thread-id]').last();
+  const filter = panel.getByRole('button', { name: 'Working agents only' });
+  const tooltip = panel.page().getByRole('tooltip').filter({ hasText: 'GPT-6.1-Sol · high' });
+  assert.equal(await panel.locator('.agent-model').count(), 0);
+  const original = await panel.evaluate(el => el.style.width);
+  try {
+    for (const width of [300, 360]) {
+      if (width === 360) await panel.evaluate(el => { el.style.width = '360px'; });
+      assert.equal(await panel.evaluate(el => el.getBoundingClientRect().width), width);
+      await last.scrollIntoViewIfNeeded();
+      assert.ok(await list.evaluate(el => el.scrollTop > 0 && el.scrollWidth <= el.clientWidth + 1), `vertical scrolling only at ${width}px`);
+      assert.ok(await filter.evaluate(el => {
+        const button = el.getBoundingClientRect();
+        const heading = el.closest('.team-heading')!.getBoundingClientRect();
+        const panel = el.closest('.team-panel')!.getBoundingClientRect();
+        return heading.top >= panel.top && heading.bottom <= panel.bottom &&
+          el.contains(document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2));
+      }), 'the heading stays in view and the filter can be clicked');
+      assert.ok(await last.locator('.team-title').evaluate(el => {
+        const title = el.getBoundingClientRect();
+        const list = el.closest('.team-list')!.getBoundingClientRect();
+        return title.width > 0 && title.height > 0 && title.top >= list.top && title.bottom <= list.bottom &&
+          title.left >= list.left && title.right <= list.right;
+      }), 'the last worker title is visible inside the list');
+      await last.hover();
+      await tooltip.waitFor();
+      await filter.hover();
+      await tooltip.waitFor({ state: 'hidden' });
+    }
+  } finally { await panel.evaluate((el, width) => { el.style.width = width; }, original); }
+}
+
 test('Map follows a paged native team through the leads to the last worker', async () => {
   const root = { ...THREADS[0], status: { type: 'active' } };
   const member = (id: string, parent: string) => ({
-    id, name: id, cwd: root.cwd, status: { type: 'active' },
+    id, name: id, cwd: root.cwd, status: { type: 'active' }, model: 'sol', reasoningEffort: 'high',
     source: { subAgent: { thread_spawn: { parent_thread_id: parent, agent_path: parent === root.id ? `/root/${id}` : `/root/${parent}/${id}` } } },
   });
   const leads = Array.from({ length: 5 }, (_, i) => member(`lead-${i + 1}`, root.id));
   const workers = leads.flatMap(lead => Array.from({ length: 9 }, (_, i) => member(`${lead.id}-worker-${i + 1}`, lead.id)));
   const team = [...leads, ...workers];
   const last = workers.at(-1)!;
+  const shuffled = [...workers].sort((a, b) => a.id.slice(-1).localeCompare(b.id.slice(-1)));
+  const reads: string[] = [];
   const f = await fixture({ width: 1440, height: 1280, running: true, threads: [root, ...THREADS.slice(1), ...team],
     storage: { 'elpis-workflows-view-v1': 'map' }, routes: {
       '/api/sessions-map': () => ({ nodes: [], edges: [] }),
@@ -21,10 +57,11 @@ test('Map follows a paged native team through the leads to the last worker', asy
         const ancestor = url.searchParams.get('ancestorThreadId');
         if (url.searchParams.get('archived') === 'true') return { data: [], nextCursor: null };
         if (!ancestor) return { data: [root, ...THREADS.slice(1)], nextCursor: null };
+        reads.push(ancestor);
         if (ancestor !== root.id) return { data: [], nextCursor: null };
         return url.searchParams.get('cursor') === 'remaining'
-          ? { data: [leads.at(-1), ...workers.slice(20)], nextCursor: null }
-          : { data: [root, ...leads, ...workers.slice(0, 20)], nextCursor: 'remaining' };
+          ? { data: [leads.at(-1), ...shuffled.slice(20)], nextCursor: null }
+          : { data: [root, ...shuffled.slice(0, 20), ...leads], nextCursor: 'remaining' };
       },
       [`/api/threads/${last.id}`]: () => ({ thread: last, nextCursor: null,
         data: [{ turnId: 'work', item: { id: 'output', type: 'agentMessage', text: 'Final worker result' } }] }),
@@ -33,7 +70,27 @@ test('Map follows a paged native team through the leads to the last worker', asy
   try {
     await f.open(root.id);
     const { page } = f;
-    await page.getByRole('complementary', { name: 'Agents in this chat' }).getByText('50 working · 50 total', { exact: true }).waitFor();
+    const panel = page.getByRole('complementary', { name: 'Agents in this chat' });
+    await panel.getByText('50 working · 50 total', { exact: true }).waitFor();
+    const visibleAgents = () => panel.locator('.team-row[data-thread-id]:visible').evaluateAll(
+      (rows: HTMLElement[]) => rows.map(row => row.dataset.threadId).sort());
+    assert.deepEqual(await visibleAgents(), team.map(t => t.id).sort());
+    assert.equal(await panel.locator('.team-branch[data-agent-id]:has(> .team-children)').count(), 5);
+    await checkAgentList(panel);
+    const beforeCollapse = reads.length;
+    for (const lead of leads) {
+      const branch = panel.locator(`.team-branch[data-agent-id="${lead.id}"]`);
+      const direct = branch.locator(':scope > .team-children > li');
+      await branch.getByText('9 direct', { exact: true }).waitFor();
+      assert.equal(await direct.count(), 9);
+      const listed = await direct.locator('.team-row[data-thread-id]').evaluateAll(
+        (rows: HTMLElement[]) => rows.map(row => row.dataset.threadId).sort());
+      assert.deepEqual(listed, workers.filter(w => w.source.subAgent.thread_spawn.parent_thread_id === lead.id).map(w => w.id).sort());
+      await branch.getByRole('button', { name: `Collapse ${lead.name}`, exact: true, expanded: true }).click();
+      await branch.getByRole('button', { name: `Expand ${lead.name}`, exact: true, expanded: false }).waitFor();
+    }
+    assert.deepEqual(await visibleAgents(), leads.map(lead => lead.id).sort());
+    assert.equal(reads.length, beforeCollapse, 'collapsing branches does not reload the team');
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
     const map = page.getByRole('region', { name: 'Sessions map' });
     const nodes = map.locator('.react-flow__node');

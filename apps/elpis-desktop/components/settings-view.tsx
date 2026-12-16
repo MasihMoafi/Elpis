@@ -18,7 +18,7 @@ import { PersonalizationSettings } from "@/components/settings/personalization-s
 import { ShortcutSettings } from "@/components/settings/shortcut-settings";
 import { UsageSettings } from "@/components/settings/usage-settings";
 import { VoiceSettings } from "@/components/settings/voice-settings";
-import { ArrowLeft, Info } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Info } from "lucide-react";
 import {
   ModelsIcon,
   ArchiveIcon,
@@ -56,7 +56,7 @@ const TABS = [
     words: [
       "name profile default folder love spot theme sleep confirm delete chats close window speed send shortcut follow-up queue steer context system tray quick entry global hotkey",
       "sidebar sections composer confirmations chat preferences context window usage",
-      "pages order reorder hide restore reset section icons",
+      "pages order reorder hide restore reset section icons display icon only labels",
       SCHEDULE_LABEL,
       ...NAV_PAGES.map(page => page.name),
       ...SIDEBAR_SECTIONS.map(([, title]) => title),
@@ -70,6 +70,7 @@ const TABS = [
     words: [
       "theme dark light system corners style smooth edges rounded sharp cut palette accent colour color colorful",
       "sidebar chats fonts interface transcript text size width code settings pages reading compact wide composer messages",
+      "layout dimensions full narrow medium reset pixels slider typeface",
     ].join(" "),
   },
   {
@@ -151,6 +152,7 @@ const TABS = [
     words: [
       "default model provider new chats approval sandbox web search output reasoning background model smart prune pruning",
       "config file advanced custom configuration network proxy connection permissions conversation defaults",
+      "codex main choices parallel subagents helper limit system",
     ].join(" "),
   },
   {
@@ -265,6 +267,26 @@ export function SettingsView({
     setTab(next);
     if (settingsLoaded() && CONFIG_PAGES.includes(next)) reloadSettings().catch(() => {});
   };
+  const selectedIndex = shown.findIndex(item => item.id === tab);
+  const adjacentTab = (direction: -1 | 1) => {
+    const next = selectedIndex < 0 ? undefined : shown[selectedIndex + direction];
+    const label = direction < 0 ? "Previous settings page" : "Next settings page";
+    const Icon = direction < 0 ? ChevronLeft : ChevronRight;
+    return (
+      <Button
+        className="settings-nav-step"
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={label}
+        title={next?.label ?? label}
+        disabled={!next}
+        onClick={() => next && selectTab(next.id)}
+      >
+        <Icon aria-hidden="true" />
+      </Button>
+    );
+  };
   const matches = shown.map(item => item.id).join(" ");
   useEffect(() => {
     if (!terms.length || !shown[0] || shown.some(item => item.id === tab)) return;
@@ -279,7 +301,7 @@ export function SettingsView({
   const page = (section: Tab) => {
     switch (section) {
       case "general":
-        return <GeneralSettings />;
+        return <GeneralSettings onAppearance={() => { setQuery(""); selectTab("appearance"); }} />;
       case "about":
         return <AboutSettings />;
       case "notifications":
@@ -379,15 +401,15 @@ export function SettingsView({
     <div className="settings-layout">
       <nav className="settings-nav" aria-label="Settings navigation">
         {onBack && (
-          <Button variant="surface" data-slot="nav-row" type="button" className="back-link" onClick={onBack}>
+          <Button variant="surface" data-slot="nav-row" type="button" className="back-link" aria-label="Back to app" title="Back to app" onClick={onBack}>
             <ArrowLeft size={18} aria-hidden="true" />
-            Back to app
+            <span>Back to app</span>
           </Button>
         )}
         <h1 className="settings-title">Settings</h1>
         <SearchField
           aria-label="Search settings"
-          placeholder="Search"
+          placeholder="Search settings"
           value={query}
           maxLength={80}
           onChange={event => setQuery(event.target.value)}
@@ -404,6 +426,7 @@ export function SettingsView({
             }
           }}
         />
+        {adjacentTab(-1)}
         <div
           ref={list}
           role="tablist"
@@ -438,6 +461,7 @@ export function SettingsView({
           })}
           {!visibleGroups.length && <p role="status" className="settings-nav-empty">No setting matches.</p>}
         </div>
+        {adjacentTab(1)}
       </nav>
       <div className="settings-page" ref={settingsPage}>
         {visited.map(section => (

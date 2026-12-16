@@ -78,14 +78,13 @@ export function WorkspaceTitleBar({
   const zen = showZen && (
     <Button
       variant={preferences.zenMode ? "secondary" : "ghost"}
-      size="sm"
+      size="icon-sm"
       aria-label="Zen"
       aria-pressed={preferences.zenMode}
-      title={preferences.zenMode ? "Turn off Zen" : "Pin this window and quiet routine alerts"}
+      title={preferences.zenMode ? "Turn off Zen and unpin this window" : "Turn on Zen to pin this window and quiet routine alerts"}
       onClick={() => savePreferences({ zenMode: !preferences.zenMode })}
     >
       <Leaf size={16} aria-hidden="true" />
-      <span className="max-lg:hidden">Zen</span>
     </Button>
   );
   return (

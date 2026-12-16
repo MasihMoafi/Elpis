@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo } from "react";
-import { CheckCircle2, Circle, CircleAlert, CircleDot, RefreshCw } from "lucide-react";
+import { Dialog } from "@base-ui/react/dialog";
+import { CheckCircle2, Circle, CircleAlert, CircleDot, RefreshCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -30,10 +31,13 @@ type Props = {
   open: (id: string) => void;
   prepare: (tasks: LedgerFlowTask[]) => void;
   board: (run?: RecordedWorkflow) => void;
+  close: () => void;
 };
 const folderName = (root: string) => root.split("/").filter(Boolean).at(-1) || root;
 
-export function WorkflowRoadmap({ catalog, threads, projects, membership, project, discovery, choose, open, prepare, board, plans, pending }: Props) {
+export function ProjectActivity({
+  catalog, threads, projects, membership, project, discovery, choose, open, prepare, board, plans, pending, close,
+}: Props) {
   const { messages, earlier, error } = useExchanges();
   const { runs, identities, refresh } = catalog;
   useEffect(() => {
@@ -113,16 +117,9 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
     const order = ["Needs you", "Blocked", "In progress", "Needs review"];
     return order.indexOf(a.state) - order.indexOf(b.state) || (b.thread.updatedAt ?? 0) - (a.thread.updatedAt ?? 0);
   });
-  const count = (state: string) => steps.filter(step => step.state === state).length + chats.filter(chat => chat.state === state).length;
   const next = steps.find(s => s.state === "In progress") ?? steps.find(s => s.state === "Blocked") ?? steps.find(s => s.state !== "Verified");
-  return <section className="workflow-roadmap" aria-label="Project roadmap">
+  const body = (
     <div className="roadmap-body">
-      <header className="flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto text-xl font-semibold">Project roadmap</h1>
-        <CodebaseProjectPicker root={project} onChoose={choose}
-          projects={[{ root: "", name: "All projects", usedAt: 0 }, ...Array.from(folders, ([root, label]) => ({ root, name: label, usedAt: 0 }))]} />
-        <Button size="sm" variant="outline" onClick={() => board()}>Plan on Board</Button>
-      </header>
       {!project || isRepository ?
         <LedgerFlow key={project} root={project} runs={runs} prepare={prepare} receipts={receipts} /> :
         <section className="ledger-flow" aria-label="Project delivery">
@@ -144,14 +141,6 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
             </div>}
         </section>}
       {catalog.error && <p role="alert">{catalog.error}</p>}
-      <div className="roadmap-status">
-        {!!chats.length && <span><strong>{chats.length}</strong> chat checkpoints</span>}
-        {!!steps.length && <span><strong>{count("Verified")} / {steps.length}</strong> verified</span>}
-        <strong>Recorded runs</strong>
-        <span>{count("In progress")} in progress</span>
-        <span>{count("Blocked")} blocked</span>
-        <span>{count("Needs evidence")} {count("Needs evidence") === 1 ? "needs" : "need"} evidence</span>
-      </div>
       {next && <p className="roadmap-next"><strong>Next checkpoint</strong> {next.task.title || next.task.id} · {next.next}</p>}
       <div className="roadmap-columns">
         <section aria-label="Milestones">
@@ -226,5 +215,36 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
         </section>
       </div>
     </div>
-  </section>;
+  );
+  return (
+    <Dialog.Root open onOpenChange={visible => { if (!visible) close(); }}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-[var(--resume-backdrop)]" />
+        <Dialog.Popup className="hud-dialog project-activity fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 outline-none">
+          <header className="activity-header">
+            <Dialog.Title className="text-base font-semibold">Project activity</Dialog.Title>
+            <div className="activity-actions">
+              <CodebaseProjectPicker
+                root={project}
+                onChoose={choose}
+                projects={[
+                  { root: "", name: "All projects", usedAt: 0 },
+                  ...Array.from(folders, ([root, label]) => ({ root, name: label, usedAt: 0 })),
+                ]}
+              />
+              <Button size="sm" variant="outline" onClick={() => board()}>Plan on Board</Button>
+            </div>
+            <Dialog.Close
+              render={<Button variant="ghost" size="icon-sm" />}
+              aria-label="Close project activity"
+              title="Close project activity"
+            >
+              <X aria-hidden />
+            </Dialog.Close>
+          </header>
+          {body}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
 }

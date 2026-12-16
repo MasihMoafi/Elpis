@@ -1,3 +1,4 @@
+import type { Page as BrowserPage } from 'playwright-core';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -51,10 +52,10 @@ test('Appearance offers the reading options; Large and Wide change the transcrip
     assert.deepEqual(await width.getByRole('radio').allInnerTexts(), ['Compact', 'Narrow', 'Medium', 'Wide']);
     assert.deepEqual([await checked(size), await checked(width)], ['Medium', 'Narrow']);
     for (const text of [
-      'Size of the conversation transcript text.',
+      'Applies to messages and drafts.',
       'Messages and the composer use up to 740px.',
       'Settings pages use up to 860px.',
-      'Set a custom monospace font for code and terminal.',
+      'Monospace font for code, diffs and terminals.',
     ]) await settings.getByText(text, { exact: true }).waitFor();
     assert.equal(await settings.getByRole('textbox', { name: 'Code font' }).inputValue(), '');
     await size.getByRole('radio', { name: 'Large' }).click();
@@ -81,6 +82,66 @@ test('Appearance offers the reading options; Large and Wide change the transcrip
     await leaveSettings(page);
     for (const text of [reply(page), prompt(page), f.composer]) assert.equal(await style(text, 'fontSize'), '13px');
     assert.equal(await style(page.locator('.chat-content'), 'maxWidth'), '900px');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Appearance exposes both width sliders immediately and keeps them usable in a small window', async () => {
+  const f = await fixture({ width: 1280, height: 800 });
+  const page: BrowserPage = f.page;
+  try {
+    await f.open('chat-a');
+    await openSettings(page, 'Appearance');
+    const panel = page.getByRole('tabpanel', { name: 'Appearance', exact: true });
+    const scroll = page.locator('.settings-page');
+    const widths = ['Chat width', 'Settings width'].map(name => {
+      const slider = page.getByRole('slider', { name, exact: true });
+      const track = panel.locator('[data-slot="slider"]').filter({ has: slider }).locator('[data-slot="slider-control"]');
+      const number = panel.getByRole('spinbutton', { name: `${name} in pixels`, exact: true });
+      return { name, slider, track, number };
+    });
+    for (const { name, track, number } of widths) {
+      for (const target of [panel.getByText(name, { exact: true }), track, number]) {
+        assert.ok(await target.evaluate(node => {
+          const box = node.getBoundingClientRect();
+          return box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth &&
+            node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        }), `${name} is visible and unobstructed without scrolling`);
+      }
+    }
+    assert.equal(await scroll.evaluate(node => node.scrollTop), 0);
+    await captureReview(page, 'appearance-widths-desktop');
+    for (const { track, number } of widths) {
+      const before = Number(await number.inputValue());
+      const box = await track.boundingBox();
+      if (!box) throw Error('Missing slider track');
+      await page.mouse.click(box.x + box.width * 0.75, box.y + box.height / 2);
+      await eventually(async () => assert.ok(Number(await number.inputValue()) > before));
+    }
+    await page.setViewportSize({ width: 545, height: 436 });
+    for (const { name, track, slider, number } of widths) {
+      await track.scrollIntoViewIfNeeded();
+      assert.ok(await track.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && [0.1, 0.9].every(fraction =>
+          node.contains(document.elementFromPoint(box.x + box.width * fraction, box.y + box.height / 2)));
+      }), `${name} track can be reached at both ends`);
+      const before = Number(await number.inputValue());
+      await slider.press('ArrowLeft');
+      await eventually(async () => assert.equal(Number(await number.inputValue()), before - 10));
+      assert.ok(await scroll.evaluate(node => node.scrollWidth <= node.clientWidth), 'no horizontal scrolling');
+      assert.ok(await number.evaluate(node => {
+        const row = node.closest('.settings-width-controls');
+        if (!row) return false;
+        const bounds = row.getBoundingClientRect();
+        return [...row.querySelectorAll('input[type="number"], button')].every(control => {
+          const box = control.getBoundingClientRect();
+          return box.width > 0 && box.left >= bounds.left - 0.5 && box.right <= bounds.right + 0.5;
+        });
+      }), `${name} field and buttons stay inside their row`);
+      await captureReview(page, `appearance-widths-small-${name.split(' ')[0]?.toLowerCase()}`);
+    }
+    assert.ok(await scroll.evaluate(node => node.scrollTop > 0), 'the small window scrolls to the lower slider');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
