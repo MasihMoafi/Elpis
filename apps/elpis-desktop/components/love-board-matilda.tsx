@@ -9,9 +9,9 @@ import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
 import { appStorage } from "@/lib/projects";
 import { selectedBoardPortrait } from "@/lib/theme-characters";
 import { useMatilda } from "@/components/love-spot-matilda";
-import { api, chatProvider, providerChoices } from "@/lib/api";
-import { MATILDA_CHANGED } from "@/lib/matilda";
-import { useMatildaSettings, type MatildaSettings } from "@/lib/matilda-settings";
+import { api, chatProvider, providerChoices, subscriptionOf, SUBSCRIPTIONS } from "@/lib/api";
+import { LEGACY_MODEL_KEY, legacyModel, MATILDA_CHANGED } from "@/lib/matilda";
+import { useMatildaSettings } from "@/lib/matilda-settings";
 import { lightImage } from "@/lib/love-spot";
 import { told } from "@/lib/matilda";
 import type { LoveBoardPages } from "./love-board-pages";
@@ -22,7 +22,6 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
   const {
     settings,
     models,
-    pick,
     editor,
     opening,
     boardArea,
@@ -35,9 +34,8 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
     speech,
     setError,
     sendWithBoard,
-    voiceVersion,
+    voice,
     mounted,
-    voiceEnabled,
     noticeStyle,
     persistChange,
     choosing,
@@ -62,7 +60,6 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
   const choices = providerChoices(models, settings).filter(
     choice => !standaloneApp || !SUBSCRIPTION_CHOICE.test(choice.id),
   );
-  const pickedProvider = choices.find(choice => choice.id === pick.choiceId)?.provider;
   useEffect(() => {
     if (!editor || !opening.current.length) return;
     const ids = new Set(opening.current);
@@ -96,27 +93,49 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
     replies = shared.settings?.replies !== false;
   const repliesRef = useRef(replies);
   repliesRef.current = replies;
-  // Until 31 Oct the board kept its own switch and model; carry them into the one shared setting once.
-  const migrated = useRef(false);
+  const migratedReplies = useRef(false);
+  const migratedModel = useRef(false);
   useEffect(() => {
-    if (!shared.settings || migrated.current) return;
-    migrated.current = true;
-    const change: Partial<MatildaSettings> = {};
-    if (appStorage().getItem(REPLIES_KEY) === "off" && shared.settings.replies) change.replies = false;
-    if (!shared.settings.model && pick.model)
-      Object.assign(change, { model: pick.model, provider: pickedProvider ?? null });
-    try {
-      appStorage().removeItem(REPLIES_KEY);
-    } catch {
-      /* nothing to carry next time either way */
+    if (!shared.settings) return;
+    const storage = appStorage();
+    if (!migratedReplies.current && storage.getItem(REPLIES_KEY) === "off") {
+      migratedReplies.current = true;
+      const save = shared.settings.replies ? shared.update({ replies: false }) : Promise.resolve();
+      void save.then(() => storage.removeItem(REPLIES_KEY)).catch(report);
     }
-    if (Object.keys(change).length) void shared.update(change).catch(report);
-  }, [shared, pick.model, pickedProvider, report]);
+    if (shared.settings.modelChosen || shared.settings.model || shared.settings.provider) {
+      if (storage.getItem(LEGACY_MODEL_KEY) !== null) storage.removeItem(LEGACY_MODEL_KEY);
+      return;
+    }
+    if (!settings || migratedModel.current) return;
+    const legacy = legacyModel();
+    if (!legacy) return;
+    // Wait for the original connection. A missing catalog entry is never permission to use a different account.
+    const choice = choices.find(item => item.id === legacy.choiceId);
+    const route = subscriptionOf(legacy.model);
+    if (!choice || route?.prefix !== SUBSCRIPTIONS.find(item => item.prefix === choice.id)?.prefix) return;
+    migratedModel.current = true;
+    void shared.update({ model: legacy.model, provider: choice.provider ?? null, ifUnchosen: true }).catch(report);
+  }, [shared, settings, choices, report]);
   const chooseReplies = (on: boolean) => {
-    repliesRef.current = on;
-    if (!on) void matilda.quiet();
-    void shared.update({ replies: on }).catch(report);
+    if (!on) {
+      repliesRef.current = false;
+      void matilda.quiet();
+    }
+    void shared.update({ replies: on }).catch(error => {
+      repliesRef.current = replies;
+      report(error);
+    });
   };
+  const boardTurn = useRef<string | null>(null);
+  const latestVoice = useRef(voice);
+  latestVoice.current = voice;
+  const wasMuted = useRef(voice.muted);
+  useEffect(() => {
+    if (wasMuted.current && voice.enabled && voice.turnId && voice.turnId === boardTurn.current)
+      speech?.stream("matilda");
+    wasMuted.current = voice.muted;
+  }, [voice, speech]);
   const matilda = useMatilda({
     ...(page?.session === undefined ? {} : { context: page.session }),
     enabled: () => repliesRef.current,
@@ -143,10 +162,10 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
     },
     send: (text, persona, isCurrent, drawingOnly) =>
       sendWithBoard(async (revision, pageSession) => {
-        const version = voiceVersion.current;
+        boardTurn.current = null;
         // 5 Nov: a board change must not cut her voice. `ready` holds the next turn until she has finished speaking.
         // Her model is the one shared setting (lib/matilda-settings.ts); the bridge applies it to every message.
-        const reply = await api<{ voice: MatildaVoice; waitingForPicture?: boolean }>("/love-spot/talk", {
+        const reply = await api<{ voice: MatildaVoice; turn?: { id: string }; waitingForPicture?: boolean }>("/love-spot/talk", {
           text,
           persona,
           portrait: await selectedBoardPortrait(),
@@ -155,10 +174,8 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
           ...(pageSession ? { pageSession } : {}),
         });
         window.dispatchEvent(new Event(MATILDA_CHANGED));
-        if (mounted.current && version === voiceVersion.current) {
-          voiceEnabled.current = reply.voice.enabled;
-        }
-        if (mounted.current && !reply.waitingForPicture && voiceEnabled.current && reply.voice.enabled)
+        boardTurn.current = reply.turn?.id ?? null;
+        if (mounted.current && !reply.waitingForPicture && !latestVoice.current.muted && reply.voice.enabled)
           speech?.stream("matilda");
         return !reply.waitingForPicture;
       }, isCurrent),

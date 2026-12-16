@@ -1,31 +1,39 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
-import { api, signedIn } from "@/lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, signedIn, unreadable } from "@/lib/api";
 import { subscribeLoveSpotEvents } from "@/lib/love-spot-events";
 
-/** The one Matilda setting the bridge keeps (bridge/love-spot-store.cts, matildaSettings): whether she answers, and her
- * model. The board, the small chat and her chat tab all read this, so she is the same Matilda everywhere. */
-export type MatildaSettings = { replies: boolean; model: string | null; provider: string | null };
+export type MatildaSettings = {
+  replies: boolean;
+  model: string | null;
+  provider: string | null;
+  modelChosen: boolean;
+  revision: number;
+};
+type Change = { replies: boolean } | { model: string | null; provider: string | null; ifUnchosen?: true };
+const path = "/love-spot/matilda";
 
 export function useMatildaSettings() {
   const [settings, setSettings] = useState<MatildaSettings | null>(null);
+  // A bootstrap, change event and save acknowledgement can arrive in any order.
+  const confirm = useCallback((next: MatildaSettings) => {
+    if (typeof next?.replies !== "boolean") throw unreadable("Matilda settings");
+    setSettings(current => current && current.revision > next.revision ? current : next);
+  }, []);
   useEffect(() => {
     let live = true,
       stop = () => {};
-    // Nothing is read or subscribed before sign-in: a launch token still being exchanged, or refused, must not let the
-    // live stream through unauthenticated.
     void signedIn(() => live).then(ok => {
       if (!ok || !live) return;
-      void api<MatildaSettings>("/love-spot/matilda")
+      void api<MatildaSettings>(path)
         .then(value => {
-          if (live) setSettings(value);
+          if (live) confirm(value);
         })
         .catch(() => {});
-      // The Love Spot stream every window already keeps open carries changes; no extra connection per window.
       stop = subscribeLoveSpotEvents(event => {
         try {
           const data = JSON.parse(event.data);
-          if (live && data?.type === "matilda" && typeof data.matilda?.replies === "boolean") setSettings(data.matilda);
+          if (live && data?.type === "matilda") confirm(data.matilda);
         } catch {
           /* not a settings update */
         }
@@ -35,11 +43,23 @@ export function useMatildaSettings() {
       live = false;
       stop();
     };
-  }, []);
-  const update = useCallback(async (change: Partial<MatildaSettings>) => {
-    setSettings(current => current && { ...current, ...change });
-    const snapshot = await api<{ matilda: MatildaSettings }>("/love-spot/matilda", change);
-    setSettings(snapshot.matilda);
-  }, []);
+  }, [confirm]);
+  const pending = useRef(Promise.resolve());
+  const save = useCallback(async (change: Change) => {
+    try {
+      const snapshot = await api<{ matilda: MatildaSettings }>(path, change);
+      confirm(snapshot.matilda);
+    } catch (error) {
+      // The write may have reached disk even if the acknowledgement failed. Never replay it.
+      await api<MatildaSettings>(path).then(confirm).catch(() => {});
+      throw error;
+    }
+  }, [confirm]);
+  // Preserve the order of picks in this window even if the previous save failed.
+  const update = useCallback((change: Change) => {
+    const next = pending.current.then(() => save(change));
+    pending.current = next.catch(() => {});
+    return next;
+  }, [save]);
   return { settings, update };
 }

@@ -161,3 +161,44 @@ test('resuming a note while its picture is queued cancels dispatch and keeps the
     assert.deepEqual(f.errors, []);
   } finally { release?.(); await f.close(); }
 });
+
+test('both boards display the confirmed connection after a refused change and a reset', async () => {
+  const f = await loveSpotFixture({
+    configureClient(client: object) {
+      const current = client as { settings(): Promise<object> };
+      const settings = current.settings;
+      current.settings = async () => ({
+        ...await settings(),
+        providers: [{ id: 'openai', displayName: 'OpenAI' }, { id: 'openrouter', displayName: 'OpenRouter' }],
+      });
+    },
+  });
+  try {
+    const { page } = f, other = await f.newPage();
+    await f.open(page); await f.open(other);
+    const picker = (target: import('playwright-core').Page) =>
+      target.getByRole('group', { name: "Matilda's model" }).getByRole('combobox');
+    const expectBoth = async (label: string) => {
+      for (const target of [page, other]) await picker(target).filter({ hasText: label }).waitFor();
+    };
+    await picker(page).click();
+    await page.getByRole('option', { name: /GPT-6-Luna.*OpenRouter/ }).click();
+    await expectBoth('OpenRouter');
+    await other.route('**/api/love-spot/matilda', (route: import('playwright-core').Route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({ status: 409, json: { error: 'Connection change refused' } })
+        : route.continue());
+    await picker(other).click();
+    await other.getByRole('option', { name: /GPT-6-Luna.*OpenAI/ }).click();
+    await other.getByText(/Connection change refused/).first().waitFor();
+    await expectBoth('OpenRouter');
+    await picker(page).click();
+    await page.getByRole('button', { name: 'Use app default' }).click();
+    await expectBoth('OpenAI');
+    await page.evaluate(() => window.elpisDesktop!.storage!.setItem('elpis-matilda-model', JSON.stringify({ model: 'luna', choiceId: 'openrouter' })));
+    await page.reload(); await f.open(page);
+    await page.waitForFunction(() => !window.elpisDesktop!.storage!.getItem('elpis-matilda-model'));
+    await expectBoth('OpenAI');
+    assert.equal(await picker(page).getAttribute('data-value'), 'sol');
+  } finally { await f.close(); }
+});

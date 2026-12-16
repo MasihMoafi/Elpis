@@ -117,7 +117,9 @@ export const pictureAttachment = (picture: string): Attachment => ({
 });
 
 export function validateMatildaSettings(body: Record<string, unknown>) {
-  object(body, ["replies", "model", "provider"]);
+  object(body, ["replies", "model", "provider", "ifUnchosen"]);
+  if (body.ifUnchosen !== undefined && (body.ifUnchosen !== true || !body.model || "replies" in body))
+    throw new BridgeError("Invalid Matilda migration");
   if (body.replies !== undefined && typeof body.replies !== "boolean") throw new BridgeError("Invalid Matilda setting");
   for (const key of ["model", "provider"]) if (body[key] !== undefined && body[key] !== null) text(body[key], key, 200);
 }

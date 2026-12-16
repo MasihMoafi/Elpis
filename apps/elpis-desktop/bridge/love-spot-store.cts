@@ -285,7 +285,10 @@ function createLoveSpotImpl({
   // she answers, and with which model, is one setting here that the board, the small chat and her chat tab all read.
   // Each app has its own board, so each keeps its own choice (7 Nov).
   const matildaFile = path.join(directory, ".matilda-settings.json");
-  async function matildaSettings(update?: Record<string, unknown>) {
+  function matildaSettings(update?: Record<string, unknown>) {
+    return update ? locked(() => readMatilda(update)) : readMatilda();
+  }
+  async function readMatilda(update?: Record<string, unknown>) {
     let value: Record<string, unknown> = {};
     try {
       const saved = JSON.parse(await fs.readFile(matildaFile, "utf8"));
@@ -294,20 +297,25 @@ function createLoveSpotImpl({
       if ((e as NodeJS.ErrnoException & { loveSpot?: boolean }).code !== "ENOENT" && !(e instanceof SyntaxError))
         throw e;
     }
-    if (update) {
-      value = { ...value, ...update };
-      for (const key of Object.keys(value)) if (value[key] === null) delete value[key];
-      // A new board (Love Spot inside Elpis since 7 Nov) may get her model before anything is drawn.
-      await fs.mkdir(directory, { recursive: true });
+    // Keep an explicit null on disk. A cleared choice must beat even a late migration from another window.
+    const chosen = () => Object.hasOwn(value, "model") || typeof value.provider === "string";
+    const revision = typeof value.revision === "number" ? value.revision : 0;
+    const write = update && !(update.ifUnchosen && chosen());
+    if (update && write) {
+      const { ifUnchosen: _migration, ...change } = update;
+      if ("model" in change && (!change.model || !("provider" in change))) change.provider = null;
+      value = { ...value, ...change, revision: revision + 1 };
       await atomic(matildaFile, JSON.stringify(value));
     }
     const settings = {
+      revision: write ? revision + 1 : revision,
+      modelChosen: chosen(),
       replies: value.replies !== false,
       model: typeof value.model === "string" ? value.model : null,
       provider: typeof value.provider === "string" ? value.provider : null,
     };
     // Every open window hears a change on the Love Spot stream it already has open (no extra connection per window).
-    if (update) watcher.publishMatilda(settings);
+    if (write) watcher.publishMatilda(settings);
     return settings;
   }
   async function listPages() {
@@ -407,23 +415,25 @@ function createLoveSpotImpl({
   ) {
     return replyMoved({ locked, read, samePage, persist }, turnId, text, agentColor, page, shapes, options);
   }
-  async function voice(muted?: boolean) {
+  async function voice(muted?: boolean, migrateMuted = false) {
     return locked(async () => {
       const file = path.join(directory, ".voice.json");
-      if (muted !== undefined) {
-        if (typeof muted !== "boolean") throw fail("Invalid voice preference");
-        const temporary = `${file}.${randomUUID()}.tmp`;
-        await fs.writeFile(temporary, JSON.stringify({ muted }), { mode: 0o600 });
-        await fs.rename(temporary, file);
+      if (muted === undefined || migrateMuted) {
+        try {
+          const saved = JSON.parse(await fs.readFile(file, "utf8"));
+          if (typeof saved?.muted !== "boolean") throw fail("Invalid Voice preference");
+          // A stale window must never reapply its old mini-chat mute after an explicit unmute.
+          if (!migrateMuted || saved.shared === true) return saved.muted as boolean;
+        } catch (cause) {
+          if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+          if (!migrateMuted) return false;
+        }
       }
-      try {
-        const saved = JSON.parse(await fs.readFile(file, "utf8"));
-        if (typeof saved?.muted !== "boolean") throw fail("Invalid Voice preference");
-        return saved.muted;
-      } catch (cause) {
-        if ((cause as NodeJS.ErrnoException & { loveSpot?: boolean }).code !== "ENOENT") throw cause;
-        return false;
-      }
+      if (typeof muted !== "boolean") throw fail("Invalid voice preference");
+      const temporary = `${file}.${randomUUID()}.tmp`;
+      await fs.writeFile(temporary, JSON.stringify({ muted, shared: true }), { mode: 0o600 });
+      await fs.rename(temporary, file);
+      return muted;
     });
   }
   /** Correct the ignored-origin bug only when the recorded geometry still matches the drawing. */

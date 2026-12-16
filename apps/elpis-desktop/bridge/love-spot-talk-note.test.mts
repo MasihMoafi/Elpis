@@ -466,3 +466,43 @@ test("Matilda feeds speech and one growing board note before completion, excludi
   assert.equal(scene.elements.find(e => e.id === "love-reply-turn-1")?.originalText, "Hello. \n\nStill here. The tail");
   assert.equal(scene.elements.filter(e => e.id.startsWith("love-paint-turn-1-")).length, 1);
 });
+
+test("Matilda keeps one connection through a failed write, a provider change and a deliberate reset", async t => {
+  const f = await fixture(t);
+  f.client.createThread = async value => {
+    f.created.push(value);
+    return { thread: { id: "chat", ...value, modelProvider: value.provider ?? "openai" } };
+  };
+  await f.talk.setMatilda({ model: "text", provider: "openai", ifUnchosen: true });
+  await assert.rejects(f.talk.setMatilda({ model: "text", provider: 42 }));
+  await f.talk.send({ text: "On the board" });
+  f.finish();
+  await f.talk.idle();
+  await f.talk.setMatilda({ model: "text", provider: "openrouter" });
+  await f.talk.send({ text: "From the pin", pinned: true });
+  f.finish("turn-2");
+  await f.talk.idle();
+  await f.talk.setMatilda({ model: null, provider: null });
+  const reopened = createLoveSpot({ directory: f.directory, screenshots: path.join(f.directory, "shots") });
+  t.after(() => reopened.close());
+  const reset = await reopened.matildaSettings();
+  const late = await f.store.matildaSettings({ model: "text", provider: "openrouter", ifUnchosen: true });
+  assert.deepEqual(late, reset, "a delayed migration cannot undo the reset");
+  await f.talk.send({ text: "App default" });
+  f.finish("turn-3");
+  await f.talk.idle();
+  assert.deepEqual(f.created.map(item => [item.model, item.provider ?? "default"]), [
+    ["text", "openai"], ["text", "openrouter"], ["luna", "default"],
+  ]);
+});
+
+test("simultaneous Matilda changes preserve both the connection and the reply switch", async t => {
+  const f = await fixture(t);
+  const changes = await Promise.all([
+    f.store.matildaSettings({ model: "text", provider: "openai" }),
+    f.store.matildaSettings({ replies: false }),
+  ]);
+  assert.notEqual(changes[0].revision, changes[1].revision);
+  const saved = await f.store.matildaSettings();
+  assert.deepEqual([saved.model, saved.provider, saved.replies], ["text", "openai", false]);
+});

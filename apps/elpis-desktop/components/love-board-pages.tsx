@@ -9,15 +9,13 @@ import { useReadAloud } from "@/components/read-aloud";
 import { useDrawingStyle } from "@/components/drawing-style";
 import { api, unreadable, type ProviderSettings } from "@/lib/api";
 import { loadModelsOnOpen, refreshModelCatalog, useModelCatalog } from "@/lib/model-catalog";
-import { savedModel } from "@/lib/matilda";
 import { LOVE_SPOT_AUDIO } from "@/lib/love-spot-audio";
 import { errorText } from "@/lib/error-text.mts";
-import type { MatildaVoice } from "./love-board-shared";
+import { useMatildaSpeech } from "@/lib/matilda-speech";
 
 export function useLoveBoardPages({ dark, toolbarHost }: LoveSpotProps) {
   const speech = useReadAloud();
-  const voiceEnabled = useRef(false);
-  const voiceVersion = useRef(0);
+  const voice = useMatildaSpeech(LOVE_SPOT_AUDIO.available);
   const calling = false;
   // no voice call with her any more (1 Nov)
   const [attempt, setAttempt] = useState(0);
@@ -32,8 +30,7 @@ export function useLoveBoardPages({ dark, toolbarHost }: LoveSpotProps) {
     [whoOpen, setWhoOpen] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false),
     [accountRefresh, setAccountRefresh] = useState(0);
-  const { models } = useModelCatalog(),
-    [pick, setPick] = useState(savedModel);
+  const { models } = useModelCatalog();
   const [screenshots, setScreenshots] = useState<Screenshot[]>([]),
     [choosing, setChoosing] = useState(false);
   const [page, setPage] = useState<BoardPage>(),
@@ -145,26 +142,9 @@ export function useLoveBoardPages({ dark, toolbarHost }: LoveSpotProps) {
       active = false;
     };
   }, [report]);
-  useEffect(() => {
-    if (!LOVE_SPOT_AUDIO.available) return;
-    let active = true;
-    void api<MatildaVoice>("/love-spot/voice/settings")
-      .then(value => {
-        if (active) {
-          voiceEnabled.current = value.enabled;
-        }
-      })
-      .catch(cause => {
-        if (active) report(cause);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
   return {
     speech,
-    voiceEnabled,
-    voiceVersion,
+    voice,
     calling,
     setAttempt,
     editor,
@@ -180,8 +160,6 @@ export function useLoveBoardPages({ dark, toolbarHost }: LoveSpotProps) {
     setAccountsOpen,
     accountRefresh,
     models,
-    pick,
-    setPick,
     screenshots,
     setScreenshots,
     choosing,

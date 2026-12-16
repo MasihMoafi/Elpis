@@ -60,25 +60,17 @@ export const keepPersona = async (value: string) => {
   appStorage().setItem(PERSONA_KEY, value);
 };
 
-/** The model she runs on: empty means the app's main model (Settings), anything else is the person's choice in "Who Matilda is". */
-const MODEL_KEY = "elpis-matilda-model";
-export type ModelPick = { model: string; choiceId: string };
-export const savedModel = (): ModelPick => {
+/** Only used until the bridge has confirmed a choice, including an explicit reset. */
+export const LEGACY_MODEL_KEY = "elpis-matilda-model";
+export function legacyModel(): { model: string; choiceId: string } | null {
   try {
-    const value = JSON.parse(appStorage().getItem(MODEL_KEY) || "null");
-    if (typeof value?.model === "string" && typeof value?.choiceId === "string") return value;
+    const value = JSON.parse(appStorage().getItem(LEGACY_MODEL_KEY) || "null");
+    if (typeof value?.model === "string" && value.model && typeof value.choiceId === "string") return value;
   } catch {
-    /* The main model is the default. */
+    /* An unreadable selection cannot authorize a connection. */
   }
-  return { model: "", choiceId: "" };
-};
-export const keepModel = (value: ModelPick) => {
-  try {
-    appStorage().setItem(MODEL_KEY, JSON.stringify(value));
-  } catch {
-    /* The model is a convenience. */
-  }
-};
+  return null;
+}
 
 /** What she answers: her own notes, paintings and face never count, a new shape does, a note does when its words change, and moving a shape does not. */
 const hers = (e: ExcalidrawElement) => e.id.startsWith("love-") || (e.type === "text" && agentColor(e.strokeColor));

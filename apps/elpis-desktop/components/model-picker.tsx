@@ -177,6 +177,7 @@ export function ModelPicker({
   showInitialLoading = false,
   disabled,
   allowCustom = true,
+  allowDefault = false,
   onChange,
   onConfigure,
   onKeySaved,
@@ -192,6 +193,7 @@ export function ModelPicker({
   showInitialLoading?: boolean;
   disabled: boolean;
   allowCustom?: boolean;
+  allowDefault?: boolean;
   onChange: (choice: { model: string; choiceId: string }) => void;
   onConfigure?: () => void;
   onKeySaved?: () => void;
@@ -452,6 +454,11 @@ export function ModelPicker({
             </ComboboxList>
           </Tabs.Panel>
         </Tabs.Root>
+        {allowDefault && (
+          <Button type="button" variant="ghost" size="sm" onClick={() => choose({ model: "", choiceId: "" })}>
+            Use app default
+          </Button>
+        )}
         {allowCustom && configured.length > 0 && (
           <Disclosure className="model-custom">
             <DisclosureSummary>Advanced: use an unlisted model</DisclosureSummary>

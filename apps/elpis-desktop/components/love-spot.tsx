@@ -7,6 +7,7 @@ import { LoveSpotControls } from "./love-spot-controls";
 
 import "@/lib/love-spot-assets";
 
+import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Heart, ImagePlus, X } from "lucide-react";
 import { ModelsIcon } from "@/components/elpis-icons";
@@ -33,7 +34,8 @@ import { ConfirmDelete } from "@/components/confirm-delete";
 
 import { MatildaWho } from "@/components/love-spot-matilda";
 
-import { keepModel } from "@/lib/matilda";
+import { subscriptionOf } from "@/lib/api";
+import { errorText, plainMessage } from "@/lib/error-text.mts";
 
 import { LOVE_SPOT_AUDIO } from "@/lib/love-spot-audio";
 
@@ -82,12 +84,9 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
     choices,
     models,
     shared,
-    pick,
     settings,
     setAccountsOpen,
     reloadAccounts,
-    setPick,
-    report,
     provider,
     insertion,
     addVoiceNote,
@@ -117,6 +116,9 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
     lastPoint,
     dark,
   } = useLoveBoardMatilda(useLoveBoardPages(props));
+  const [modelError, setModelError] = useState("");
+  const model = shared.settings?.model ?? settings?.main.model ?? "";
+  const choiceId = subscriptionOf(model)?.prefix ?? shared.settings?.provider ?? settings?.main.provider ?? "";
   // Pages not kept go to the system trash after a week untouched (bridge/love-spot-store.cts, "Page lifecycle").
   const currentKept = !!pages.find(item => item.name === page?.name)?.kept;
   const tools = (
@@ -147,21 +149,21 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
       model={{
         choices,
         models,
-        model: shared.settings?.model || pick.model || settings?.main.model || "",
-        choiceId: pick.choiceId,
-        disabled: !choices.length,
+        model,
+        choiceId,
+        disabled: !shared.settings || !settings || !choices.length,
+        allowDefault: !!shared.settings?.model || !!shared.settings?.provider,
         allowCustom: false,
         onConfigure: () => setAccountsOpen(true),
         onKeySaved: () => void reloadAccounts(),
         onChange: value => {
-          setPick(value);
-          keepModel(value);
-          void shared
-            .update({
-              model: value.model,
-              provider: choices.find(choice => choice.id === value.choiceId)?.provider ?? null,
-            })
-            .catch(report);
+          const choice = choices.find(item => item.id === value.choiceId);
+          if (value.model && !choice) return;
+          const provider = value.model ? choice?.provider ?? null : null;
+          setModelError("");
+          void shared.update({ model: value.model || null, provider }).catch(cause => {
+            setModelError(plainMessage(errorText(cause, "Could not save Matilda’s model.")));
+          });
         },
       }}
       dictation={{
@@ -293,7 +295,12 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
           </AlertDialogContent>
         </AlertDialog>
       )}
-      {error && (
+      {modelError ? (
+        <div className="love-spot-status" role="alert">
+          {modelError}
+          <Button variant="ghost" size="sm" onClick={() => setModelError("")}>Dismiss</Button>
+        </div>
+      ) : error && (
         <div className="love-spot-status" role="alert">
           {error}
           <Button
