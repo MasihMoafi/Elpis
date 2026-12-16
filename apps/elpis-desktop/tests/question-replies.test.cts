@@ -259,8 +259,23 @@ test('long questions leave Later, Submit and the expanded draft reachable', asyn
   assert.equal(await reachable(later), true);
   assert.equal(await reachable(submit), true);
   assert.equal(await reachable(f.composer), true);
-  await card.getByRole('radio', { name: 'Team', exact: true }).click();
-  await card.getByRole('textbox', { name: 'Answer: What language?' }).fill('فارسی');
+  const team = card.getByRole('radio', { name: 'Team', exact: true });
+  const position = () => card.evaluate(node => node.querySelector('.decision-body')!.scrollTop);
+  const start = await position();
+  assert.ok(await team.evaluate(node => node.clientHeight < node.closest('.decision-body')!.clientHeight));
+  await team.click();
+  assert.equal(await position(), start, 'a long alternative must not push the selected choice out of sight');
+  const answer = card.getByRole('textbox', { name: 'Answer: What language?' });
+  await answer.fill('فارسی');
+  assert.ok(await answer.evaluate(node => {
+    const field = node.getBoundingClientRect(), body = node.closest('.decision-body')!.getBoundingClientRect();
+    return field.top >= body.top - 1 && field.bottom <= body.bottom + 1;
+  }), 'the full focus ring stays above the actions');
+  const reading = await position();
+  emitItem(f, { id: 'later-answer', type: 'agentMessage', text: 'I can continue while you decide.' });
+  await f.page.getByText('I can continue while you decide.', { exact: true }).waitFor({ state: 'attached' });
+  assert.equal(await position(), reading);
+  assert.equal(await answer.inputValue(), 'فارسی');
   assert.equal(await submit.evaluate(node => node.matches(':enabled')), true);
   assert.equal(await reachable(later), true);
   assert.equal(await reachable(submit), true);

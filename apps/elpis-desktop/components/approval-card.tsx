@@ -348,6 +348,9 @@ export function ApprovalCard({
 function focusAnswer(control: HTMLElement | null | undefined) {
   if (!control) return;
   control.focus({ preventScroll: true });
+  revealAnswer(control);
+}
+function revealAnswer(control: HTMLElement) {
   const body = control.closest<HTMLElement>(".async-questions .decision-body");
   if (!body || body.scrollHeight <= body.clientHeight) return;
   const viewport = body.getBoundingClientRect();
@@ -497,6 +500,8 @@ export function QuestionCard({
                 <Input
                   aria-label={`Answer: ${question.header || question.id}`}
                   placeholder="Your answer"
+                  title=""
+                  onFocus={event => revealAnswer(event.currentTarget)}
                   type={question.isSecret ? "password" : "text"}
                   disabled={card.busy}
                   value={answers[question.id]?.[0] || ""}
@@ -540,6 +545,8 @@ export function QuestionCard({
                 <Input
                   aria-label={`Other answer: ${question.question}`}
                   placeholder="Type your own answer here"
+                  title=""
+                  onFocus={event => revealAnswer(event.currentTarget)}
                   type={question.isSecret ? "password" : "text"}
                   disabled={card.busy}
                   value={state.other}

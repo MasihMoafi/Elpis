@@ -47,8 +47,8 @@
 .async-questions .decision-title { padding:8px 12px 0; }
 .async-questions .decision-body { padding:0 12px; overflow-y:auto; overscroll-behavior:contain; }
 .async-questions .decision-question-text { padding:0; }
-.async-questions .decision-choices { grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr)); padding:4px 0 0; }
-.async-questions .choice { grid-template-columns:20px minmax(0,1fr) var(--icon-size); }
+.async-questions .decision-choices { display:flex; flex-wrap:wrap; align-items:flex-start; padding:4px 0 0; }
+.async-questions .choice { flex:1 1 max-content; width:auto; min-width:min(100%,8rem); max-width:100%; grid-template-columns:20px minmax(0,1fr) var(--icon-size); }
 .async-questions .decision-free { grid-template-columns:minmax(0,1fr); gap:8px; margin:0; padding:0 0 4px; }
 .async-questions .decision-other { padding:6px 0 4px; }
 /* Keyboard navigation can place the answer flush against the scrolling edge. */
