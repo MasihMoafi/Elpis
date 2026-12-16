@@ -340,7 +340,14 @@ test('Agents keeps uneven branches, keyboard disclosure and nested navigation sc
     assert.equal(await toggle('Expand').getAttribute('aria-expanded'), 'false');
     await row(side.id).waitFor();
     await count.waitFor();
+    // The nested reviewer is still expanded, but hidden behind the collapsed parser lead.
+    const expandAll = panel.getByRole('button', { name: 'Expand all', exact: true });
+    await expandAll.waitFor();
     await toggle('Expand').press('Space');
+    await row(worker.id).waitFor();
+    await panel.getByRole('button', { name: 'Collapse all', exact: true }).press('Enter');
+    await row(review.id).waitFor({ state: 'hidden' });
+    await expandAll.press('Enter');
     await row(worker.id).waitFor();
     await filter.click();
     await toggle('Collapse').getByText('2', { exact: true }).waitFor();

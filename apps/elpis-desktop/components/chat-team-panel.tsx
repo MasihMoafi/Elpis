@@ -67,7 +67,8 @@ export function ChatTeamPanel({
   // The filter determines the initial view. Deliberately opening a lead reveals all its reports.
   const leads = [...children.keys()].filter(id => visible.has(id));
   const isExpanded = (id: string) => expansion.get(id) ?? direct(id).some(included);
-  const allClosed = !leads.some(isExpanded);
+  // A collapsed lead hides the open state retained by its descendants.
+  const allClosed = !direct(teamRoot.id).some(thread => included(thread) && direct(thread.id).length > 0 && isExpanded(thread.id));
   const nested = children.size > 1;
   function expand(ids: string[], open: boolean) {
     setExpansion(previous => {

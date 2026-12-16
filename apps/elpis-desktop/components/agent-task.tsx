@@ -89,8 +89,8 @@ export function AgentAssignment({ thread }: { thread: Thread }) {
     <Popover>
       <PopoverTrigger render={<Button variant="link" size="xs" />}>Assignment</PopoverTrigger>
       <PopoverContent aria-label="Agent assignment" className="grid max-h-(--available-height) gap-2 overflow-auto p-3 text-sm wrap-anywhere">
-        {assignment && <p dir="auto"><strong className="block">Assigned</strong>{assignment}</p>}
-        {now && <p dir="auto"><strong className="block">Now</strong>{now}</p>}
+        {assignment && <p dir="auto"><strong className="block">Assigned</strong><span>{assignment}</span></p>}
+        {now && <p dir="auto"><strong className="block">Now</strong><span>{now}</span></p>}
         <span className="text-xs text-muted-foreground">{status}</span>
       </PopoverContent>
     </Popover>

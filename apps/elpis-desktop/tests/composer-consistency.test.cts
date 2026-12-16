@@ -101,6 +101,38 @@ test('composer fits multiline text and wrapping, then scrolls at its height limi
   } finally { await f.close(); }
 });
 
+test('New chat joins the project bar to the frame without cutting the editor corners', async () => {
+  const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({ cornerStyle: 'rounded' }) } });
+  try {
+    await f.open('chat-a');
+    await f.page.locator('.nav-list').getByRole('button', { name: 'New chat', exact: true }).click();
+    const tray = f.page.locator('.composer-tray');
+    await tray.waitFor();
+    await f.composer.fill('Draft · پیش نویس');
+    for (const width of [1150, 720]) {
+      await f.page.setViewportSize({ width, height: 700 });
+      await waitForDraftFit(f.page);
+      const shape = await tray.evaluate((bar: HTMLElement) => {
+        const editor = document.querySelector('.composer')!;
+        const frame = editor.parentElement!;
+        const top = bar.getBoundingClientRect(), outside = frame.getBoundingClientRect();
+        const edge = getComputedStyle(bar), box = getComputedStyle(editor);
+        return {
+          aligned: Math.abs(top.bottom - outside.top) < 0.5 && Math.abs(top.left - outside.left) < 0.5 &&
+            Math.abs(top.right - outside.right) < 0.5,
+          joined: edge.backgroundColor === getComputedStyle(frame).backgroundColor &&
+            getComputedStyle(bar, '::before').content === 'none',
+          rounded: parseFloat(edge.borderTopLeftRadius) > 0 && parseFloat(box.borderTopLeftRadius) > 0 &&
+            box.borderTopLeftRadius === box.borderBottomRightRadius,
+        };
+      });
+      assert.deepEqual(shape, { aligned: true, joined: true, rounded: true });
+    }
+    assert.equal(await f.composer.inputValue(), 'Draft · پیش نویس');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 for (const cornerStyle of ['rounded', 'cut', 'sharp']) test(`composer and footer framing with ${cornerStyle} corners`, async (t: import('node:test').TestContext) => {
   const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({ cornerStyle }) } });
   t.after(async () => { await f.close(); assert.deepEqual(f.errors, []); });
