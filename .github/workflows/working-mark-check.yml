@@ -1,0 +1,65 @@
+name: Working mark check
+on:
+  push:
+    branches: [check/working-mark-1216]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    env:
+      ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+      ELPIS_CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Compare animations
+        run: |
+          uptime
+          nproc
+          node <<'JS'
+          const {fixture} = require('./tests/parity-fixture.cts')
+          const assert = require('node:assert/strict')
+          ;(async()=>{
+            const f = await fixture({running:true})
+            const page = f.page
+            try {
+              await f.open('chat-a')
+              await page.waitForSelector('.elpis-working-mark')
+              const session = await page.context().newCDPSession(page)
+              await session.send('Performance.enable')
+              const metrics = async()=>Object.fromEntries((await session.send('Performance.getMetrics')).metrics.map(m=>[m.name,m.value]))
+              for(let i=0;i<10;i++){
+                const old = i%2===0
+                const style = await page.addStyleTag({content:old?'.elpis-working-mark{animation:none!important}.elpis-working-rotor{animation:spin 4s linear infinite!important;transform-origin:32px 32px}':''})
+                await page.waitForTimeout(300)
+                const selector = old?'.elpis-working-rotor':'.elpis-working-mark'
+                const state = ()=>page.locator(selector).evaluateAll(els=>els.map(e=>getComputedStyle(e).transform))
+                const before = await state()
+                const a = await metrics()
+                await page.waitForTimeout(1000)
+                const b = await metrics()
+                const after = await state()
+                assert.ok(before.length && before.length===after.length && before.every((v,j)=>v!==after[j]))
+                console.log('SAMPLE',old?'old':'new',before.length,b.LayoutCount-a.LayoutCount,b.TaskDuration-a.TaskDuration,b.Timestamp-a.Timestamp)
+                if(i<2) console.log('FRAME'+i,(await page.locator('aside .thread-row').first().screenshot()).toString('base64'))
+                await style.evaluate(e=>e.remove())
+              }
+              assert.deepEqual(f.errors,[])
+            } finally {await f.close()}
+          })()
+          JS
+      - name: Check working states
+        if: always()
+        run: |
+          node --test --test-concurrency=1 --test-name-pattern='running chats animate|a running step has|the router shows one animated|working marks select' tests/{sidebar-working-mark,step-sentences,elpis-single-entry}.test.cts tests/working-shapes.test.mts
