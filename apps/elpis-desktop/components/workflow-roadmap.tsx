@@ -121,7 +121,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
         <h1 className="mr-auto text-xl font-semibold">Project roadmap</h1>
         <CodebaseProjectPicker root={project} onChoose={choose}
           projects={[{ root: "", name: "All projects", usedAt: 0 }, ...Array.from(folders, ([root, label]) => ({ root, name: label, usedAt: 0 }))]} />
-        <Button size="sm" variant="outline" onClick={() => board()}>Plan on Board</Button>
+        <Button variant="outline" onClick={() => board()}>Plan on Board</Button>
       </header>
       {!project || isRepository ?
         <LedgerFlow key={project} root={project} runs={runs} prepare={prepare} receipts={receipts} /> :
@@ -129,7 +129,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
           <div className="flex items-center gap-2">
             <h2>Project delivery</h2>
             <Tooltip content="Refresh repositories">
-              <Button variant="ghost" size="icon-sm" aria-label="Refresh repositories"
+              <Button variant="ghost" size="icon" aria-label="Refresh repositories"
                 disabled={discovery.loading} onClick={discovery.refresh}><RefreshCw aria-hidden /></Button>
             </Tooltip>
           </div>
@@ -139,7 +139,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
               <p>{suggestion ? "Open the Git repository to see its delivery plan." :
                 nearby.length ? "Choose a Git repository from the project menu to see its delivery plan." :
                 "This folder isn’t a known Git repository root. Choose a repository or start a chat in one and refresh."}</p>
-              {suggestion && <Button variant="outline" size="sm" className="max-w-full" title={suggestion.root}
+              {suggestion && <Button variant="outline" className="max-w-full" title={suggestion.root}
                 onClick={() => choose(suggestion.root)}>Open <bdi className="truncate">{suggestion.name}</bdi></Button>}
             </div>}
         </section>}

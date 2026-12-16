@@ -304,7 +304,7 @@ export function WorkflowChat({
       {record.review && <WorkflowChanges review={record.review} pending={pending && reviewReady} />}
       {issue && <p role="alert" className="text-destructive">{issue}</p>}
       {reviewReady && record.status === "succeeded" && (
-        <Button size="sm" disabled={disabled || !!readError} onClick={() => void request("merge")}>
+        <Button disabled={disabled || !!readError} onClick={() => void request("merge")}>
           {pending ? "Reviewing…" : "Review and apply"}
         </Button>
       )}
@@ -318,14 +318,13 @@ export function WorkflowChat({
         }}
       />
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" onClick={() => onOpenCanvas(record)}>
+        <Button variant="outline" onClick={() => onOpenCanvas(record)}>
           Open workflow canvas
         </Button>
         {["failed", "blocked", "cancelled"].includes(record.status) && (
           <>
             <Button
               variant="outline"
-              size="sm"
               disabled={disabled || record.review?.status === "reviewing"}
               title={working ? "A workflow agent is already working; open its chat to steer it." : undefined}
               onClick={() => void request("resume")}

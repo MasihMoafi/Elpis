@@ -190,7 +190,7 @@ export function ContextFiles({
       {error && (
         <div className="context-files-error">
           <p role="alert">{error}</p>
-          <Button size="sm" variant="ghost" disabled={saving !== null} onClick={() => void refresh()}>
+          <Button variant="ghost" disabled={saving !== null} onClick={() => void refresh()}>
             Retry context files
           </Button>
         </div>
@@ -205,7 +205,6 @@ export function ContextFiles({
                 <span className="context-file-meta">{sources.goal.status.replaceAll("_", " ")}</span>
                 {["active", "paused", "blocked", "usageLimited", "usage_limited"].includes(sources.goal.status) && (
                   <Button
-                    size="sm"
                     variant="outline"
                     disabled={saving !== null || sources.writable === false}
                     onClick={() => void changeGoal({ status: sources.goal?.status === "active" ? "paused" : "active" })}
@@ -214,7 +213,6 @@ export function ContextFiles({
                   </Button>
                 )}
                 <Button
-                  size="sm"
                   variant="ghost"
                   disabled={saving !== null || sources.writable === false}
                   onClick={() => void changeGoal({ clear: true })}
