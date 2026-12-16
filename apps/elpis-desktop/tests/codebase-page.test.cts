@@ -506,6 +506,55 @@ for (const colorScheme of ['light', 'dark']) test(`Codebase opens live project a
   } finally { await f.close(); }
 });
 
+test('Project activity keeps repeated task IDs, dependencies and evidence local to each stage', async () => {
+  const criteria = ['Reopen the saved draft'];
+  const stage = (title: string, author: string, reviewer: string, proof: string) => ({
+    status: 'succeeded', tasks: [
+      { id: 'write', title, kind: 'implement', ledgerTaskId: 'Drafts', assignedThreadId: author,
+        status: 'succeeded', acceptanceCriteria: criteria },
+      { id: 'check', title: 'Review ' + title, kind: 'verify', assignedThreadId: reviewer, dependsOn: ['write'],
+        status: 'succeeded', acceptanceCriteria: criteria, result: { checks: [proof] }, evidence: ['One draft restored'] },
+    ],
+  });
+  const next = stage('Sync draft', 'sync', 'chat-c', 'Synced remotely');
+  const run = { id: 'drafts', name: 'Draft recovery', rootThreadId: 'lead', projectCwd: '/work/demo',
+    ...stage('Save draft', 'writer', 'chat-b', 'Saved locally'),
+    next: { status: 'failed', threadId: 'next-lead', tasks: [...next.tasks,
+      { id: 'publish', title: 'Share draft', dependsOn: ['check'], status: 'blocked', failureReason: 'Missing destination' },
+    ] } };
+  const f = await fixture({ routes: {
+    ...routes(PROJECTS.map(item => ({ ...item, hasLedger: true })), run.projectCwd),
+    '/api/workflows/history': () => ({ data: [run] }),
+    '/api/codebase/ledger': () => ({ tasks: [{ id: 'Drafts', title: 'Drafts', area: 'Editor', priority: 1,
+      status: 'Verify', scope: ['src/Drafts'], note: '', needs: [] }] }),
+  } });
+  try {
+    await openCodebase(f.page);
+    const view = await openProjectActivity(f.page);
+    const milestones = view.getByRole('region', { name: 'Milestones' });
+    await milestones.getByText('After Sync draft', { exact: true }).waitFor();
+    await milestones.getByText('After Save draft', { exact: true }).waitFor();
+    await view.locator('.roadmap-next').filter({ hasText: /Share draft.*Missing destination/ }).waitFor();
+    const receipts = view.getByRole('list', { name: 'Recorded runs' });
+    await receipts.getByRole('button', { name: /Draft recovery.*Next stage.*Verified/ }).waitFor();
+    assert.equal(await receipts.getByRole('button').count(), 2);
+    const links = view.getByRole('region', { name: 'Agent connections' });
+    await links.getByRole('button', { name: /Plan the release.*Depends on.*Sync draft/ }).waitFor();
+    const writer = (title: string) => milestones.locator('li[data-stage]').filter({
+      has: f.page.getByText(title, { exact: true }).and(f.page.locator('strong')),
+    });
+    const first = writer('Save draft'), second = writer('Sync draft');
+    await first.getByText('Acceptance criteria and evidence').click();
+    await second.getByText('Acceptance criteria and evidence').click();
+    await first.getByText(/Saved locally/).waitFor();
+    await second.getByText(/Synced remotely/).waitFor();
+    assert.doesNotMatch(await second.innerText(), /Saved locally/);
+    await second.getByRole('button', { name: 'Open check by Plan the release' }).click();
+    await f.page.locator('.thread-row.active[data-thread-id="chat-c"]').waitFor({ state: 'attached' });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('a project without workflow runs still lists its own chats and outstanding decisions', async () => {
   const threads = [
     { id: 'chat-a', name: 'Review the draft', cwd: '/work/demo', status: { type: 'active', activeFlags: ['waitingOnApproval'] } },

@@ -101,8 +101,29 @@ function agentNode(task: RecordedTask, position: { x: number; y: number }): Canv
   };
 }
 
+// Board keys are local to the view. Keep the writer and its generated check in the same namespace.
+export function continuationKey(first: readonly { id: string }[]) {
+  const ids = new Set(first.map(task => task.id.replace(/-check$/, "")));
+  return (id: string) => ids.has(id.replace(/-check$/, "")) ? `next:${id}` : id;
+}
+
+export function savedBoardTasks(run: RecordedWorkflow) {
+  const first = run.tasks ?? [];
+  function stage(tasks: RecordedTask[], runId: string | undefined, key: (id: string) => string) {
+    const local = new Set(tasks.map(task => task.id));
+    return tasks.map(task => ({
+      ...task,
+      id: key(task.id),
+      title: task.title || task.id,
+      dependsOn: (task.dependsOn ?? []).filter(id => local.has(id)).map(key),
+      source: { runId, taskId: task.id },
+    }));
+  }
+  return [...stage(first, run.id, id => id), ...stage(run.next?.tasks ?? [], run.next?.graphId, continuationKey(first))];
+}
+
 export function graphForWorkflow(run: RecordedWorkflow, liveAgents: readonly Thread[] = []): CanvasGraph {
-  const tasks = [...(run.tasks ?? []), ...(run.next?.tasks ?? [])],
+  const tasks = savedBoardTasks(run),
     byId = new Map(tasks.map(task => [task.id, task]));
   const agents = tasks.filter(task => task.kind !== "verify");
   const ids = new Set(agents.map(task => task.id));

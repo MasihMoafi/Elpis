@@ -34,7 +34,7 @@ export type LiveActivity = "" | "hearing" | "working" | "speaking";
 export type LiveCallState = {
   threadId: string;
   persistent: boolean;
-  phase: "connecting" | "listening";
+  phase: "connecting" | "reconnecting" | "listening";
   activity: LiveActivity;
   said: string;
   micMuted: boolean;
@@ -230,11 +230,22 @@ export function LiveVoiceProvider({ children }: { children: ReactNode }) {
       current.audio = audio;
       peer.onconnectionstatechange = () => {
         if (call.current !== current) return;
+        if (peer.connectionState === "disconnected") {
+          if (stateRef.current?.phase === "reconnecting") return;
+          if (current.timer) clearTimeout(current.timer);
+          update({ phase: "reconnecting", activity: "" });
+          current.timer = setTimeout(() => {
+            if (call.current === current) end("Voice disconnected. Start again to reconnect.");
+          }, 10000);
+          return;
+        }
         if (peer.connectionState === "connected") {
+          if (stateRef.current?.phase === "listening") return;
           if (current.timer) clearTimeout(current.timer);
           current.timer = null;
           current.heard.listened = true;
           update({ phase: "listening" });
+          if (current.sampler !== null) return;
           // What came in and went out so far, for the call report: sampled while the peer is still open.
           current.sampler = setInterval(
             () =>
@@ -255,7 +266,7 @@ export function LiveVoiceProvider({ children }: { children: ReactNode }) {
             2000,
           );
         }
-        if (["failed", "closed", "disconnected"].includes(peer.connectionState))
+        if (peer.connectionState === "failed" || peer.connectionState === "closed")
           end("Voice disconnected. Start again to reconnect.");
       };
       await peer.setLocalDescription(await peer.createOffer());
@@ -328,6 +339,8 @@ export function LiveVoiceProvider({ children }: { children: ReactNode }) {
               if (event.role === "user") {
                 update({ said: "" });
                 note("hearing");
+                // A late transcript must not replace the connection deadline with a reply deadline.
+                if (stateRef.current?.phase !== "listening") continue;
                 if (current.timer) clearTimeout(current.timer);
                 current.timer = null;
                 // V3 interleaves late user transcripts with the reply. The realtime peer owns barge-in cancellation.

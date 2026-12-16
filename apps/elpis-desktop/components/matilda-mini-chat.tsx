@@ -25,7 +25,9 @@ import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds,
 import { pinnedTalk } from "@/lib/love-spot-talk-events";
 import type { MatildaProfile } from "./matilda-profile-switch";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
-import { attachedFile } from "@/lib/prompt-history";
+import { BOARD_NOTES_HEADER, loveSpotContextIndices } from "@/lib/love-spot-context.mts";
+import { fileAttachment } from "@/components/chat-message-parts";
+import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { noticeOf } from "@/lib/workflow-notice";
 import { isPortraitInstruction } from "@/bridge/matilda-face.cts";
 import { LoadOnScroll } from "@/components/load-on-scroll";
@@ -53,7 +55,12 @@ function received(value: Conversation, profile: MatildaProfile) {
     entries: value.entries.filter(entry => profile === "bb" || !notice(entry)).map(entry => {
       const { item } = entry;
       if (item.type !== "userMessage" || !Array.isArray(item.content)) return entry;
-      const content = item.content.filter(part => !attachedFile(part) && !isPortraitInstruction(part));
+      const context = loveSpotContextIndices(item.content);
+      const content = item.content.filter((part, index) => {
+        if (context?.has(index) || isPortraitInstruction(part)) return false;
+        // Some pin records carry just the tagged board notes without the painting instructions.
+        return !(part.text?.startsWith(`File: Love Spot notes.txt\n${BOARD_NOTES_HEADER}`) && fileAttachment(part) === "Love Spot notes.txt");
+      });
       return { ...entry, item: { ...item, content } };
     }),
   };
@@ -297,9 +304,17 @@ function message(entry: Entry) {
   if (entry.item.type === "agentMessage") return typeof entry.item.text === "string" ? entry.item.text : "";
   if (entry.item.type !== "userMessage" || !Array.isArray(entry.item.content)) return "";
   return entry.item.content
-    .filter(part => part && typeof part === "object" && part.type === "text")
+    .filter(part => part && typeof part === "object" && part.type === "text" && !fileAttachment(part))
     .map(part => part.text)
     .join("\n");
+}
+
+function messageFiles(entry: Entry) {
+  if (entry.item.type !== "userMessage" || !Array.isArray(entry.item.content)) return [];
+  return entry.item.content.flatMap(part => {
+    const name = fileAttachment(part);
+    return name && part.text ? [{ name, text: part.text.slice(`File: ${name}\n`.length) }] : [];
+  });
 }
 
 function messageImages(entry: Entry) {
@@ -416,7 +431,8 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
   const said = chat.conversation.entries.filter(entry =>
     entry.item.type === "agentMessage"
       ? shownReply(message(entry)).trim()
-      : !noticeOf(entry.item) && (message(entry).trim() || messageImages(entry).length),
+      : entry.item.type === "userMessage" && !noticeOf(entry.item) &&
+        (entry.item.content?.some(part => part.type === "text" && part.text?.trim()) || messageImages(entry).length),
   );
   const before: Entry[] = [], fresh: Entry[] = [];
   for (const entry of said) (chat.earlier && !chat.earlier.has(entry.turnId) ? fresh : before).push(entry);
@@ -503,6 +519,12 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
                   <span className="sr-only">{entry.item.type === "userMessage" ? "You" : name}: </span>
                   {messageImages(entry).map((src, index) => (
                     <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />
+                  ))}
+                  {messageFiles(entry).map(({ name, text }, index) => (
+                    <Disclosure key={index}>
+                      <DisclosureSummary className="cursor-pointer wrap-anywhere">{name}</DisclosureSummary>
+                      <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-start" dir="auto">{text}</pre>
+                    </Disclosure>
                   ))}
                   <MarkdownText
                     reply={entry.item.type === "agentMessage"}

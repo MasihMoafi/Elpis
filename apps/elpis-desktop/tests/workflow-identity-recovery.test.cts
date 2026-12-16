@@ -30,6 +30,55 @@ test('saved workflow board folds checker chats into their agent while retaining 
   } finally { await f.close(); }
 });
 
+for (const stage of ['first', 'next']) test(`saved Board opens the ${stage} agent when both stages reuse task and check IDs`, async () => {
+  const tasks = (title: string, chat: string, status: string) => [
+    { id: 'writer', title, assignedThreadId: chat, status },
+    { id: 'writer-check', title: 'Check ' + title, kind: 'verify', dependsOn: ['writer'], status },
+    { id: 'submit', title: 'Submit ' + title, dependsOn: ['writer-check'], status },
+  ];
+  const saved = { id: 'shared-run', rootThreadId: 'chat-a', name: 'Two stages', status: 'succeeded',
+    tasks: tasks('Draft', 'draft-chat', 'succeeded'),
+    next: { threadId: 'next-root', graphId: 'next-run', status: 'blocked', reported: true,
+      tasks: tasks('Revision', 'revision-chat', 'blocked') } };
+  const root = base('chat-a', saved.name);
+  const children = [base('draft-chat', 'Draft agent'), base('revision-chat', 'Revision agent')];
+  const history = (id: string, text: string) => ({
+    thread: children.find(child => child.id === id), nextCursor: null,
+    data: [{ turnId: 'turn', item: { id: 'report', type: 'agentMessage', text } }],
+  });
+  const f = await open('light', [saved], {}, {}, {
+    '/api/workflows': () => ({ data: [saved] }),
+    '/api/threads': (_body, url) => ({ data: url.searchParams.has('ancestorThreadId') ? children : [root, ...children], nextCursor: null }),
+    '/api/threads/chat-a': () => ({ thread: root, data: [], nextCursor: null }),
+    '/api/threads/draft-chat': () => history('draft-chat', 'Original draft report'),
+    '/api/threads/revision-chat': () => history('revision-chat', 'Revised draft report'),
+    '/api/threads/revision-chat/resume': () => ({ thread: children[1], activeTurnId: null }),
+  });
+  try {
+    const { page } = f;
+    await row(page, 'chat-a').locator('.thread-link').click();
+    await page.getByRole('button', { name: 'Open workflow canvas', exact: true }).click();
+    const board = page.getByRole('application', { name: 'Workflow board' });
+    const node = (name: string) => board.locator(`.react-flow__node:has(.agent-node-title[title="${name}"])`);
+    await board.locator('.agent-node-title').filter({ hasText: /^Revision$/ }).waitFor();
+    assert.equal(await board.locator('.agent-node').count(), 4);
+    for (const [title, status] of [['Draft', 'succeeded'], ['Revision', 'blocked']] as const) {
+      const writer = node(title);
+      assert.equal(await writer.locator('.agent-node').getAttribute('data-status'), status);
+      const from = await writer.getAttribute('data-id'), to = await node('Submit ' + title).getAttribute('data-id');
+      await board.locator(`.react-flow__edge[data-id="${from}->${to}"]`).waitFor({ state: 'attached' });
+    }
+    const selected = stage === 'first' ? 'Draft' : 'Revision';
+    await node(selected).locator('.agent-node-title').click({ clickCount: 2 });
+    const info = page.getByRole('dialog', { name: selected + ' info', exact: true });
+    await info.getByRole('button', { name: 'Open its chat' }).click();
+    await board.waitFor({ state: 'hidden' });
+    await page.getByText(stage === 'first' ? 'Original draft report' : 'Revised draft report', { exact: true }).first().waitFor();
+    assert.equal(f.posts.some(post => /^\/api\/workflows\/(?:run|[^/]+\/resume)$/.test(post.path)), false);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('a resumed earlier second-stage chat updates its saved Board node and returns to blocked when idle', async () => {
   const saved = {
     id: 'later-run', rootThreadId: 'chat-a', name: 'Later stage', status: 'succeeded',

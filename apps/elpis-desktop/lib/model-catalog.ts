@@ -8,6 +8,8 @@ import { useEffect, useState } from "react";
 import type { Model, ProviderChoice } from "./api";
 import { errorText } from "./error-text.mts";
 
+export const requiresProviderKey = (detail = "") => /add (?:an?|one) (?:OpenRouter )?API key|OPENROUTER_API_KEY/i.test(detail);
+
 export type ProviderCatalogs = Record<string, {
   version: string; data: Model[]; loaded: boolean; loading: boolean; error: string;
 }>;

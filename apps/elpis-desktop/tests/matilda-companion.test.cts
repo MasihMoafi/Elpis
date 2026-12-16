@@ -305,6 +305,52 @@ for (const colorScheme of ['light'] as const) test(`Matilda mini chat, mute and 
   assert.deepEqual(f.errors, []);
 });
 
+test('pin history keeps personal files separate from generated board instructions after reload', async t => {
+  const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
+  const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
+  const file = (name: string, value: string) => {
+    const text = `File: ${name}\n${value}`;
+    return { type: 'text', text, text_elements: [{ byteRange: { start: 0, end: Buffer.byteLength(text) }, placeholder: `Attachment: ${name}` }] };
+  };
+  const entries = [
+    { turnId: 'earlier', item: { id: 'upload', type: 'userMessage', content: [file('outline.txt', 'Only a file')] } },
+    { turnId: 'earlier', item: { id: 'first', type: 'agentMessage', text: 'Read it.' } },
+    { turnId: 'latest', item: { id: 'mixed', type: 'userMessage', content: [
+      { type: 'text', text: 'Keep my Who you are.txt' },
+      file('Love Spot notes.txt', 'Current Love Spot board notes (by colour):\n[]'),
+      file('Who you are.txt', 'Private board persona'),
+      file('How to paint.txt', 'When you draw, include only new shapes that add to the existing artwork.'),
+      file('Who you are.txt', 'یادداشت من'),
+      file('Love Spot notes.txt', 'My own notes'),
+    ] } },
+    { turnId: 'latest', item: { id: 'last', type: 'agentMessage', text: 'I kept both.' } },
+  ];
+  const f = await fixture({ width: 1000, height: 800, routes: {
+    '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', reason: '' }),
+    '/api/love-spot/talk': () => ({ entries, busy: false }),
+  } });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const { page } = f;
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+    const log = page.getByRole('log', { name: 'Matilda conversation' });
+    await log.getByText('Keep my Who you are.txt', { exact: true }).waitFor();
+    assert.deepEqual(await log.locator('summary').allTextContents(), ['Who you are.txt', 'Love Spot notes.txt']);
+    assert.doesNotMatch(await log.textContent() ?? '', /Private board persona|Current Love Spot board notes|When you draw/);
+    await log.getByText('Who you are.txt', { exact: true }).press('Enter');
+    await log.getByText('یادداشت من', { exact: true }).waitFor();
+    await log.getByText('Love Spot notes.txt', { exact: true }).click();
+    await log.getByText('My own notes', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Show earlier messages' }).click();
+    await log.getByText('outline.txt', { exact: true }).click();
+    await log.getByText('Only a file', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+  }
+  assert.deepEqual(f.errors, []);
+});
+
 test('a pinned follow-up remains visible between acceptance and the recorded item', async t => {
   const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
   const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');

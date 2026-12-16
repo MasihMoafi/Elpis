@@ -6,6 +6,7 @@ import {
   graphForWorkflow,
   motherDecisionLines,
   readWorkflowRun,
+  savedBoardTasks,
   taskState,
   type RecordedWorkflow,
 } from "@/components/workflow-chat";
@@ -50,14 +51,16 @@ export function useCanvasRunState({
   const liveTeam = useWorkflowTeam(savedRecord, ready, threads);
   const states = useMemo(() => {
     const next = { ...savedStates };
-    const assigned = savedRecord && workflowAssignments(savedRecord);
+    const assigned = savedRecord && workflowAssignments(recordedRun
+      ? { id: savedRecord.id, rootThreadId: savedRecord.rootThreadId, status: savedRecord.status, tasks: savedBoardTasks(savedRecord) }
+      : savedRecord);
     for (const thread of liveTeam.agents) {
       const id = assigned?.get(thread.id)?.id ?? `live:${thread.id}`;
       if (workflowThreadActive(thread)) next[id] = { status: "running", chat: thread.id };
       else if (!next[id]) next[id] = { status: "pending", chat: thread.id };
     }
     return next;
-  }, [savedStates, savedRecord, liveTeam.agents]);
+  }, [savedStates, savedRecord, liveTeam.agents, recordedRun]);
   const liveTopology = JSON.stringify(
     liveTeam.agents
       .map(thread => [thread.id, agentParentId(thread)])
@@ -94,14 +97,14 @@ export function useCanvasRunState({
         if (!live) return;
         setSavedRecord(record);
         if (recordedRun) setGraph(graphForWorkflow(record));
-        const tasks = [...(record.tasks ?? []), ...(record.next?.tasks ?? [])];
+        const tasks = recordedRun ? savedBoardTasks(record) : [...(record.tasks ?? []), ...(record.next?.tasks ?? [])];
         setStates(
           Object.fromEntries(
             tasks.map(task => [
               task.id,
               {
                 status: taskState(task.status),
-                chat: task.assignedThreadId ?? null,
+                chat: task.assignedThreadId ?? task.threads?.at(-1) ?? null,
                 activity: currentActivity(task) || undefined,
               },
             ]),

@@ -92,8 +92,15 @@ export function checkpoints(run: Pick<RecordedWorkflow, "tasks">) {
 }
 
 // A continuation is a separate graph. Its task identifiers and proofs are local to that stage.
+export function workflowStages(run: RecordedWorkflow) {
+  const first = { run, rootThreadId: run.rootThreadId, tasks: run.tasks ?? [], status: run.status, continuation: false };
+  return run.next ? [first, {
+    run, rootThreadId: run.next.threadId || run.rootThreadId, tasks: run.next.tasks ?? [], status: run.next.status, continuation: true,
+  }] : [first];
+}
+
 export function workflowCompletion(run: RecordedWorkflow) {
-  const stages = [run, ...(run.next ? [run.next] : [])];
+  const stages = workflowStages(run);
   const remaining = stages.flatMap((stage, index) =>
     checkpoints(stage)
       .filter(item => item.state !== "Verified")
@@ -109,7 +116,7 @@ export function workflowCompletion(run: RecordedWorkflow) {
 }
 
 export type Connection = { from: string; to: string; kind: "Messages" | "Depends on" | "Delegated"; messages: Exchange[] };
-export function connections(runs: RecordedWorkflow[], messages: Exchange[]) {
+export function connections(runs: Pick<RecordedWorkflow, "rootThreadId" | "tasks">[], messages: Exchange[]) {
   const links = new Map<string, Connection>();
   function add(from: string | undefined, to: string | undefined, kind: Connection["kind"], message?: Exchange) {
     if (!from || !to || from === to) return;

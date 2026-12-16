@@ -49,13 +49,14 @@ test('a long message folds and opens with its chevron; a short one does not fold
   const chatBar = await page.locator('.chat-scroll').evaluate(scrollbar);
   assert.equal(chatBar.nativeWidth, 'auto');
   assert.equal(chatBar.nativeColor, 'auto');
-  assert.equal(chatBar.image, 'none', 'the thumb has one solid fill');
+  assert.equal(chatBar.image, 'none', 'the thumb has a uniform fill');
   assert.ok(await page.evaluate((color: string) => {
     const context = document.createElement('canvas').getContext('2d')!;
     context.fillStyle = color;
     context.fillRect(0, 0, 1, 1);
-    return context.getImageData(0, 0, 1, 1).data[3] === 255;
-  }, chatBar.color), 'the surface underneath cannot tint the thumb');
+    const alpha = context.getImageData(0, 0, 1, 1).data[3] ?? 0;
+    return alpha >= 204 && alpha < 255;
+  }, chatBar.color), 'the scrollbar thumb is visible and translucent');
   assert.deepEqual(await body.evaluate(scrollbar), chatBar, 'folded message matches chat');
   assert.deepEqual(await page.locator('.sidebar .thread-list').evaluate(scrollbar), chatBar, 'sidebar matches chat');
   const top = await page.locator('.chat-scroll').evaluate((node: HTMLElement) => node.scrollTop);

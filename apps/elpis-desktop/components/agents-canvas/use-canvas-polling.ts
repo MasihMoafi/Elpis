@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { motherDecisionLines, withAddedAgents, type RecordedWorkflow } from "@/components/workflow-chat";
+import { continuationKey, motherDecisionLines, withAddedAgents, type RecordedWorkflow } from "@/components/workflow-chat";
 import { api } from "@/lib/api";
 import { filesText, mergeStops, stopText } from "@/lib/canvas-isolation";
 import { type CanvasGraph, type CanvasNode, type TaskStatus } from "@/lib/canvas";
@@ -11,6 +11,7 @@ import { Run, Listed, Props } from "./types";
 import { over, stoppedLine, currentActivity, sameData, runFailure } from "./run-state";
 
 export function useCanvasPolling({
+  recorded,
   ready,
   run,
   setStates,
@@ -26,6 +27,7 @@ export function useCanvasPolling({
   setLog,
   setRun,
 }: {
+  recorded: boolean;
   ready: Props["ready"];
   run: Run | null;
   setStates: React.Dispatch<
@@ -48,10 +50,11 @@ export function useCanvasPolling({
     if (!ready || !run || over(run)) return;
     let live = true,
       polling = false;
-    const read = async (threadId: string, graphId: string) => {
+    const read = async (threadId: string, graphId: string, key?: (id: string) => string) => {
       if (!live) return;
       const listed = await api<Listed>(`/workflows?threadId=${encodeURIComponent(threadId)}`),
-        found = listed.data.find(item => item.id === graphId);
+        row = listed.data.find(item => item.id === graphId);
+      const found = key && row ? { ...row, tasks: row.tasks.map(task => ({ ...task, id: key(task.id) })) } : row;
       if (found && live) {
         // A merge clash (lib/canvas-isolation.ts) stops the run on an agent: it shows as failed, though its own task may have succeeded.
         const stops = mergeStops(found),
@@ -164,8 +167,8 @@ export function useCanvasPolling({
         }
         if (stage?.error && live) setNotice(stage.status === "blocked" ? stage.error : runFailure(stage.error));
         // His own run is read in a poll that did not just change him: the change restarts this effect, which reads at once.
-        if (!over(next) && next.father === father && father?.threadId && father.graphId && !father.reported) {
-          const his = await read(father.threadId, father.graphId);
+        if ((!recorded || hers) && !over(next) && next.father === father && father?.threadId && father.graphId && !father.reported) {
+          const his = await read(father.threadId, father.graphId, recorded ? continuationKey(hers?.tasks ?? []) : undefined);
           // After an interruption the original run can still be waiting for a report that will never arrive.
           if (his?.status === "blocked" && live) {
             next = { ...next, father: { ...father, status: his.status } };
@@ -189,6 +192,6 @@ export function useCanvasPolling({
       live = false;
       clearInterval(timer);
     };
-  }, [run, ready]);
+  }, [run, ready, recorded]);
   return {};
 }

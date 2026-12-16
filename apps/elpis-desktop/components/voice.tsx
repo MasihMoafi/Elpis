@@ -66,8 +66,8 @@ export function Voice({
   // The same row, buttons and status as dictation, because it is the same kind of control.
   const status = !mine
     ? ""
-    : mine.phase === "connecting"
-      ? "Connecting…"
+    : mine.phase !== "listening"
+      ? mine.phase === "reconnecting" ? "Reconnecting…" : "Connecting…"
       : mine.paused
         ? "Paused"
         : mine.micMuted
@@ -102,7 +102,7 @@ export function Voice({
           </Button>
         ) : (
           <>
-            {mine.phase === "listening" && (
+            {mine.phase !== "connecting" && (
               <Button
                 type="button"
                 size="icon"

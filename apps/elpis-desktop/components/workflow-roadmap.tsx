@@ -15,7 +15,7 @@ import type { LedgerFlowTask } from "@/lib/ledger-flow";
 import type { Thread } from "@/lib/api";
 import { TaskList, type TaskPlan } from "@/components/task-list";
 import type { Project } from "@/lib/projects";
-import { checkpoints, connections, owner } from "@/lib/roadmap";
+import { checkpoints, connections, owner, workflowStages } from "@/lib/roadmap";
 import "./workflow-roadmap.css";
 
 type Props = {
@@ -47,9 +47,11 @@ export function ProjectActivity({
   }, [refresh]);
   const byId = useMemo(() => new Map(threads.map(t => [t.id, t])), [threads]);
   const labels = new Map<string, string>();
-  for (const run of runs) {
-    labels.set(run.rootThreadId, identities[run.id]?.name || run.name || "Coordinator");
-    for (const task of run.tasks ?? []) {
+  const stages = runs.flatMap(workflowStages);
+  for (const { run, rootThreadId, tasks, continuation } of stages) {
+    const title = identities[run.id]?.name || run.name || "Coordinator";
+    labels.set(rootThreadId, continuation && rootThreadId !== run.rootThreadId ? title + " · Next stage" : title);
+    for (const task of tasks) {
       const id = owner(task);
       if (id) labels.set(id, task.title || task.id);
     }
@@ -70,27 +72,29 @@ export function ProjectActivity({
   const isRepository = repositories.some(repo => repo.root === project);
   const nearby = repositories.filter(repo => inProject(repo.root) || project.startsWith(repo.root + "/"));
   const suggestion = nearby.length === 1 ? nearby[0] : undefined;
-  const selected = runs.filter(run => inProject(rootOf(run)));
-  const members = new Set(selected.flatMap(run => [run.rootThreadId, ...(run.tasks ?? []).flatMap(t => t.threads ?? []),
-    ...(run.tasks ?? []).map(owner)]));
+  const selected = stages.filter(({ run }) => inProject(rootOf(run)));
+  const members = new Set(selected.flatMap(({ rootThreadId, tasks }) => [rootThreadId, ...tasks.flatMap(t => t.threads ?? []),
+    ...tasks.map(owner)]));
   const included = (id: string) => members.has(id) || inProject(rootFor(id));
   const links = connections(selected, messages.filter(m => included(m.from) || included(m.to)));
-  const groups = selected.map(run => ({ run, milestones: checkpoints(run) }));
+  const groups = selected.map(stage => ({
+    ...stage, milestones: checkpoints(stage), key: JSON.stringify([stage.run.id, stage.continuation]),
+  }));
   function receipts(id: string) {
-    const attempts = groups.flatMap(({ run, milestones }) => {
+    const attempts = groups.flatMap(({ run, milestones, key, continuation }) => {
       if (run.projectCwd !== project) return [];
       const step = milestones.find(item => item.task.ledgerTaskId === id);
-      return step ? [{ run, ...step }] : [];
+      return step ? [{ run, key, continuation, ...step }] : [];
     });
     if (!attempts.length) return null;
     return <div className="ledger-relations mt-3">
       <h3>Recorded runs</h3>
       <ul aria-label="Recorded runs">
-        {attempts.map(({ run, task, state }) => {
+        {attempts.map(({ run, task, state, key, continuation }) => {
           const result = typeof task.result === "object" ? task.result : null;
-          return <li key={run.id}>
+          return <li key={key}>
             <Button size="content" variant="ghost" onClick={() => board(run)}>
-              <span>Open <bdi>{identities[run.id]?.name || run.name || run.id}</bdi></span>
+              <span>Open <bdi>{identities[run.id]?.name || run.name || run.id}</bdi>{continuation && " · Next stage"}</span>
               <span data-blocked={state === "Blocked"}>
                 {task.ledgerOutcomeUnknown ? "Outcome unknown" : task.status === "failed" ? "Failed" : state}
                 {result?.candidateCommit && <> · <code>{result.candidateCommit.slice(0, 12)}</code></>}
@@ -167,9 +171,9 @@ export function ProjectActivity({
             </ol>
           </article>}
           {!steps.length && !chats.length && <p className="text-muted-foreground">No milestones yet. Plan the steps, owners and acceptance checks on the Board.</p>}
-          {groups.map(({ run, milestones }) => <article key={run.id}>
+          {groups.map(({ run, milestones, tasks, key, continuation }) => <article key={key}>
             <div className="flex items-center justify-between gap-2">
-              <h3>{identities[run.id]?.name || run.name || name(run.rootThreadId)}</h3>
+              <h3>{identities[run.id]?.name || run.name || name(run.rootThreadId)}{continuation && " · Next stage"}</h3>
               <Button size="sm" variant="ghost" onClick={() => board(run)}>Inspect run</Button>
             </div>
             <ol>
@@ -186,7 +190,7 @@ export function ProjectActivity({
                       <strong>{task.title || task.id}</strong><span className="roadmap-state">{state}</span>
                     </div>
                     {agent ? <Button variant="link" size="sm" className="h-auto p-0" onClick={() => open(agent)}>{name(agent)}</Button> : "Unassigned"}
-                    {!!task.dependsOn?.length && <p>After {task.dependsOn.map(id => run.tasks?.find(t => t.id === id)?.title || id).join(", ")}</p>}
+                    {!!task.dependsOn?.length && <p>After {task.dependsOn.map(id => tasks.find(t => t.id === id)?.title || id).join(", ")}</p>}
                     {state === "In progress" && progress && <p>{progress}</p>}
                     {state !== "Verified" && <p className="roadmap-action">{action}</p>}
                     <Disclosure>

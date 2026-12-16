@@ -14,6 +14,7 @@ import {
   SettingsHeader,
   SettingsNotice,
 } from "@/components/settings/rows";
+import { requiresProviderKey } from "@/lib/model-catalog";
 import { errorText, plainMessage } from "@/lib/error-text.mts";
 
 type Backend = "openrouter" | "codex" | "local";
@@ -32,7 +33,6 @@ function readVoice(data: VoiceConfig): VoiceConfig {
   return data;
 }
 const message = (e: unknown) => errorText(e);
-const needsKey = (detail = "") => /add (?:an?|one) (?:OpenRouter )?API key|OPENROUTER_API_KEY/i.test(detail);
 const ENGINE = { auto: "Automatic", codex: "ChatGPT", local: "Local WhisperType", openrouter: "OpenRouter" };
 
 function Details({ detail }: { detail: string }) {
@@ -123,7 +123,7 @@ function WhisperTypeSettings({
   // only a draft, and the model catalog alone cannot confirm transcription.
   const changed = mode !== savedMode || selected !== savedBackend || (selected === "openrouter" && model !== savedModel);
   const mismatch = selected !== "auto" && route?.backend && route.backend !== selected;
-  const missingKey = selected === "openrouter" && savedBackend === "openrouter" && needsKey(route?.reason);
+  const missingKey = selected === "openrouter" && savedBackend === "openrouter" && requiresProviderKey(route?.reason);
   const configured = !changed && !mismatch && route?.available;
   const status = busy ? "Saving…" : missingKey ? "API key needed" : refreshing ? "Checking…"
     : needsModel ? "Model needed" : changed ? "Not saved" : configured ? "Configured" : "Unavailable";
@@ -139,7 +139,7 @@ function WhisperTypeSettings({
     : configured ? (mode === "provider" ? `Per chat · ${savedProvider} fallback` : savedProvider)
     : knownReason ? reason : `Check ${ENGINE[selected]} dictation settings.`;
   const catalogHelp = readingModels ? "Loading OpenRouter audio models…"
-    : needsKey(catalogError) ? "Add an API key for this connection. Go to Models & accounts."
+    : requiresProviderKey(catalogError) ? "Add an API key for this connection. Go to Models & accounts."
     : catalogError ? "Couldn’t load audio models. Check the connection or enter a custom model."
     : !models.length ? "No audio models found. Enter a custom model."
     : mode === "openrouter" ? "Used for dictation in every chat." : "Choose a model that accepts audio.";
@@ -178,7 +178,7 @@ function WhisperTypeSettings({
         description={
           <>
             <span id="openrouter-transcription-status" role="status">{catalogHelp}</span>
-            {catalogError && !needsKey(catalogError) && <Details detail={catalogError} />}
+            {catalogError && !requiresProviderKey(catalogError) && <Details detail={catalogError} />}
           </>
         }
       >

@@ -13,7 +13,7 @@ import { AgentRunOutput } from "./dashboard";
 export function SelectedAgent({
   states,
   selected,
-  outputRunId,
+  outputSource,
   ready,
   nameField,
   promptField,
@@ -43,7 +43,7 @@ export function SelectedAgent({
 }: Pick<
   CanvasController,
   | "states"
-  | "outputRunId"
+  | "outputSource"
   | "ready"
   | "nameField"
   | "promptField"
@@ -80,10 +80,10 @@ export function SelectedAgent({
         Agent{states[selected.id]?.status ? ` · ${STATUS_LABEL[states[selected.id]?.status ?? "idle"]}` : ""} ·{" "}
         {CHECK_LABEL[states[checkOf(selected.id)]?.status ?? "idle"]}
       </p>
-      {outputRunId && (
+      {outputSource?.runId && (
         <AgentRunOutput
-          runId={outputRunId}
-          taskId={selected.id}
+          runId={outputSource.runId}
+          taskId={outputSource.taskId}
           working={states[selected.id]?.status === "running"}
           ready={ready}
         />

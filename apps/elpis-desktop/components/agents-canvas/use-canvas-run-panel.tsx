@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { savedBoardTasks } from "@/components/workflow-chat";
 import { executionGraph } from "@/lib/canvas";
 import { subscriptionOf } from "@/lib/api";
 import { CHECK_LABEL, MOTHER, STATUS_LABEL, waits, checkOf, type AgentData } from "@/lib/canvas";
@@ -333,12 +334,9 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
       );
   }, [scheduled, ready, workflowCatalog.hydrated]);
   const chat = selected ? states[selected.id]?.chat : null;
-  const outputRunId =
-    selected &&
-    savedRecord &&
-    [...(savedRecord.tasks ?? []), ...(savedRecord.next?.tasks ?? [])].some(task => task.id === selected.id)
-      ? savedRecord.id
-      : null;
+  const outputSource = selected && savedRecord
+    ? savedBoardTasks(savedRecord).find(task => task.id === selected.id)?.source
+    : undefined;
   const found =
     finding === null
       ? []
@@ -488,7 +486,7 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
     letElpis,
     start,
     chat,
-    outputRunId,
+    outputSource,
     found,
     findAgent,
     scope,

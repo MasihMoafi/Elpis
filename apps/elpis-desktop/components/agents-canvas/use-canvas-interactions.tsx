@@ -274,6 +274,7 @@ export function useCanvasInteractions(previous: CanvasBoardModel) {
   });
   const titleOf = (id: string) => agents.find(node => node.id === id)?.data.title || "Untitled";
   useCanvasPolling({
+    recorded: !!previous.recordedRun,
     ready,
     run,
     setStates,

@@ -27,7 +27,14 @@ import {
   type Model,
 } from "@/lib/api";
 import { providerLogin } from "@/lib/provider-login";
-import { catalogFor, isLoadingFirstModelList, refreshModelCatalog, useModelCatalog, useProviderCatalogs } from "@/lib/model-catalog";
+import {
+  catalogFor,
+  isLoadingFirstModelList,
+  refreshModelCatalog,
+  requiresProviderKey,
+  useModelCatalog,
+  useProviderCatalogs,
+} from "@/lib/model-catalog";
 import { errorText } from "@/lib/error-text.mts";
 import { modelLogo } from "@/lib/model-logos";
 
@@ -90,7 +97,7 @@ export function ProviderKeyForm({
       onKeyDown={event => event.stopPropagation()}
     >
       <p>
-        <strong>{label} needs an API key.</strong> {KEY_PAGES[provider] && <>Get one at {KEY_PAGES[provider]}. </>}It is
+        <strong>Add an API key to use {label} models.</strong> {KEY_PAGES[provider] && <>Get one at {KEY_PAGES[provider]}. </>}It is
         saved on this computer, readable by you alone, and never shown again.
       </p>
       <div className="provider-key-row">
@@ -231,6 +238,7 @@ export function ModelPicker({
   const activeConnection = choices.find(choice => choice.id === tab);
   const catalog = catalogFor(catalogs, activeConnection);
   const needsKey = !!activeConnection?.needsKey && !keysSaved.includes(activeConnection.id);
+  const showCatalogStatus = !needsKey || (activeConnection?.provider === "openrouter" && !requiresProviderKey(catalog?.error));
   // The open tab's connection lists live; the All tab lists every connection that needs no key (5 Nov: since the ChatGPT
   // default took its own list on 2 Nov, All showed only the Claude models until its OpenAI tab had been opened once).
   const targets = activeConnection
@@ -413,8 +421,9 @@ export function ModelPicker({
                 </p>
               )
             )}
-            {needsKey && activeConnection?.provider ? (
+            {needsKey && activeConnection?.provider && (
               <ProviderKeyForm
+                key={activeConnection.id}
                 provider={activeConnection.provider}
                 label={activeConnection.label}
                 onSaved={() => {
@@ -423,7 +432,8 @@ export function ModelPicker({
                   onKeySaved?.();
                 }}
               />
-            ) : catalog?.loading ? (
+            )}
+            {!showCatalogStatus ? null : catalog?.loading ? (
               <p role="status" className="p-4 text-sm text-muted-foreground">
                 Loading models from {activeConnection?.label}…
               </p>

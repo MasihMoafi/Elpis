@@ -2,10 +2,10 @@ const { test } = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 import type { Locator, Page } from './playwright-types.mts';
 type VoiceBody = { voice: string; version: string; action: string; enabled: boolean; backend: string | null; everyChat?: boolean; model: string | null; text: string; listened: boolean; events: Record<string, number> };
-type VoiceFixture = { page: Page; composer: Locator; posts: { path: string; body: VoiceBody }[]; errors: string[]; open(id: string): Promise<void>; emit(type: string, data: unknown): void; emitLove(data: unknown): void; loveListening(): number; close(): Promise<void> };
+type VoiceFixture = { page: Page & Pick<import('playwright-core').Page, 'clock'>; composer: Locator; posts: { path: string; body: VoiceBody }[]; errors: string[]; open(id: string): Promise<void>; emit(type: string, data: unknown): void; emitLove(data: unknown): void; loveListening(): number; close(): Promise<void> };
 type VoiceOptions = { colorScheme?: string; chat?: [string, string, string][]; threads?: object[]; loveScene?: unknown; routes?: Record<string, (body: VoiceBody, url: URL, response: import('node:http').ServerResponse) => unknown> };
 const { fixture }: { fixture(options: VoiceOptions): Promise<VoiceFixture> } = require('./parity-fixture.cts');
-type FakeVoicePeer = { connectionState: string };
+type FakeVoicePeer = { connectionState: string; onconnectionstatechange?: () => void; samples: number };
 type VoiceTest = { mode: string; tracks: MediaStreamTrack[]; peers: FakeVoicePeer[]; resolve: (() => void) | null; channel?: { onmessage(event: { data: string }): void } };
 declare global { interface Window { voiceTest: VoiceTest; voiceLaunches: { microphone: number; peers: number } } }
 const { chooseOption, controlValue, leaveSettings, openSettings } = require('./controls.cts');
@@ -391,6 +391,7 @@ test('voice controls release the microphone after denial, cancelled startup, mut
   } } });
   try {
     const { page } = f; page.setDefaultTimeout(5000);
+    await page.clock.install();
     await page.addInitScript(() => {
       window.voiceTest = { mode: 'deny', tracks: [], peers: [], resolve: null };
       Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
@@ -402,6 +403,8 @@ test('voice controls release the microphone after denial, cancelled startup, mut
       } });
       Reflect.set(window, 'RTCPeerConnection', class {
         iceGatheringState = 'complete'; connectionState = 'new'; localDescription: RTCSessionDescriptionInit | null = null; declare onconnectionstatechange?: () => void;
+        samples = 0;
+        async getStats() { this.samples++; return new Map(); }
         constructor() { window.voiceTest.peers.push(this); }
         addTrack() {} createDataChannel() { const channel = {} as { onmessage(event: { data: string }): void }; window.voiceTest.channel = channel; return channel; } async createOffer() { return { type: 'offer', sdp: 'v=0\r\ntest offer' }; }
         async setLocalDescription(value: RTCSessionDescriptionInit) { this.localDescription = value; }
@@ -443,6 +446,43 @@ test('voice controls release the microphone after denial, cancelled startup, mut
     await page.waitForFunction(() => window.voiceTest.tracks.every(track => track.readyState === 'ended') && window.voiceTest.peers.every(peer => peer.connectionState === 'closed'));
     // Ending leaves one report of what the call heard and sent, with kinds and counts only.
     await eventually(() => { const sent = f.posts.filter(row => row.path === '/api/voice/report'); assert.ok(sent.length >= 1, 'the call reported itself'); const last = sent.at(-1); assert.ok(last); assert.equal(last.body.listened, true); assert.equal(last.body.events['input_transcript.added'], 1); assert.equal(last.body.events['output_transcript.added'], 1); assert.deepEqual(Object.keys(last.body).sort(), ['error', 'events', 'inboundBytes', 'inboundEnergy', 'inboundPackets', 'listened', 'micEnergy', 'seconds']); });
+    const connection = (state: RTCPeerConnectionState) => page.evaluate(state => {
+      const peer = window.voiceTest.peers.at(-1);
+      if (!peer?.onconnectionstatechange) throw Error('No active voice peer');
+      peer.connectionState = state;
+      peer.onconnectionstatechange();
+    }, state);
+    const reconnecting = page.getByRole('status').filter({ hasText: 'Reconnecting' });
+    const disconnected = page.getByRole('alert').filter({ hasText: 'Voice disconnected' });
+    const released = () => page.waitForFunction(() => window.voiceTest.tracks.every(track => track.readyState === 'ended') &&
+      window.voiceTest.peers.every(peer => peer.connectionState === 'closed'));
+    await start.click(); await status.filter({ hasText: 'Listening' }).waitFor();
+    const calls = () => f.posts.filter(row => row.path === '/api/voice').length;
+    const beforeDrop = calls();
+    await connection('disconnected'); await reconnecting.waitFor();
+    await page.getByRole('button', { name: 'Mute microphone', exact: true }).click();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+    const previousSamples = await page.evaluate(() => window.voiceTest.peers.at(-1)?.samples);
+    assert.ok(previousSamples !== undefined);
+    await connection('connected'); await page.clock.fastForward(11000);
+    assert.deepEqual(await page.evaluate(() => {
+      const call = window.voiceTest;
+      return [call.peers.length, call.peers.at(-1)?.samples, call.tracks.at(-1)?.enabled];
+    }), [2, previousSamples + 1, false], 'one peer and one stats sampler for the recovered call, microphone still muted');
+    await page.clock.resume(); await status.filter({ hasText: 'Muted' }).waitFor();
+    assert.equal(calls(), beforeDrop, 'recovery never starts another voice request');
+    await connection('disconnected'); await reconnecting.waitFor();
+    await page.getByRole('button', { name: 'End voice chat' }).click();
+    await released(); await page.clock.fastForward(11000);
+    assert.equal(await disconnected.count(), 0, 'ending during recovery cancels the timeout');
+    await start.click(); await status.filter({ hasText: 'Listening' }).waitFor();
+    await connection('disconnected'); await reconnecting.waitFor();
+    await page.clock.fastForward(6000); await connection('disconnected');
+    await page.clock.fastForward(5000);
+    await disconnected.waitFor(); await released();
+    assert.equal(calls(), beforeDrop + 1, 'repeated disconnects cannot extend recovery or start another call');
+    await start.click(); await status.filter({ hasText: 'Listening' }).waitFor();
+    await connection('failed'); await disconnected.waitFor(); await released();
     await start.click(); await page.getByRole('button', { name: 'Mute microphone', exact: true }).waitFor();
     await f.open('chat-b');
     await page.waitForFunction(() => window.voiceTest.tracks.every(track => track.readyState === 'ended') && window.voiceTest.peers.every(peer => peer.connectionState === 'closed'));

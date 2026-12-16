@@ -132,13 +132,16 @@ html { font-size:var(--interface-size, 16px); }
  * draws its native bar with arrow buttons. So those two are never set globally: one scrollbar look, here. */
 *::-webkit-scrollbar { width:var(--scrollbar-size); height:var(--scrollbar-size); }
 *::-webkit-scrollbar-track { background:transparent; }
-/* Resolve the fill against the theme once so the panel underneath cannot tint the thumb. */
-:root { --scroll-thumb:rgb(206 209 218); }
-.dark { --scroll-thumb:color-mix(in srgb, var(--foreground) 25%, var(--background)); }
+/* Keep the composer's rim and shadow opaque. Only the scrollbar uses the translucent fill. */
+:root { --scroll-thumb:#ced1da; --scroll-ink:var(--scroll-thumb); }
+.dark {
+  --scroll-thumb:color-mix(in srgb, var(--foreground) 25%, var(--background));
+  --scroll-ink:color-mix(in srgb, var(--foreground) 34%, var(--background));
+}
 :root, .dark {
   --composer-shadow:0 0 4px var(--scroll-thumb);
-  --scroll-thumb-hover:color-mix(in oklab, var(--foreground) 38%, var(--background));
-  --scroll-thumb-active:color-mix(in oklab, var(--foreground) 50%, var(--background));
+  --scroll-thumb-hover:color-mix(in srgb, var(--scroll-ink) 82%, var(--foreground));
+  --scroll-thumb-active:color-mix(in srgb, var(--scroll-ink) 68%, var(--foreground));
 }
 :is(svg[data-elpis-add], svg.lucide-plus) { color:var(--muted-foreground); stroke:currentColor; stroke-width:1.25; }
 :is(svg[data-elpis-add], svg.lucide-plus) > path { vector-effect:non-scaling-stroke; }
@@ -146,11 +149,10 @@ html { font-size:var(--interface-size, 16px); }
 :where(button[data-variant="default"], button[data-variant="cutPrimary"]) :is(svg[data-elpis-add], svg.lucide-plus) { color:inherit; }
 *::-webkit-scrollbar-thumb {
   border:2px solid transparent; border-radius:999px;
-  background:var(--scroll-thumb) content-box;
+  background:color-mix(in srgb, var(--scroll-ink) 90%, transparent) content-box;
 }
-/* Keep one opaque fill on every pane. A pressed or hovered thumb gains an inner stroke. */
-*::-webkit-scrollbar-thumb:hover { box-shadow:inset 0 0 0 1px var(--scroll-thumb-hover); }
-*::-webkit-scrollbar-thumb:active { box-shadow:inset 0 0 0 2px var(--scroll-thumb-active); }
+*::-webkit-scrollbar-thumb:hover { background-color:color-mix(in srgb, var(--scroll-thumb-hover) 92%, transparent); }
+*::-webkit-scrollbar-thumb:active { background-color:color-mix(in srgb, var(--scroll-thumb-active) 96%, transparent); }
 *::-webkit-scrollbar-button { display:none; width:0; height:0; }
 *::-webkit-scrollbar-corner { background:transparent; }
 /* Keep scrollbars inside beveled corners (bottom-right --cut-lg chamfer) on floating/scrollable HUD surfaces. */
