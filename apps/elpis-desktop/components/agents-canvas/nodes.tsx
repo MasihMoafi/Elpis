@@ -1,5 +1,5 @@
-import { type CSSProperties } from "react";
-import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
+import { useEffect, type CSSProperties } from "react";
+import { Handle, Position, useStore, useUpdateNodeInternals, type Node, type NodeProps } from "@xyflow/react";
 import { Check, X } from "lucide-react";
 import { PlusIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
@@ -9,11 +9,26 @@ import { CanvasTextEdit } from "@/components/canvas-text-edit";
 import { agentCount, agentColor, CHECK_LABEL, STATUS_LABEL, type NoteData } from "@/lib/canvas";
 import { AgentNodeData, MotherData } from "./types";
 
+// Restoring the card's size can leave its connection points unmeasured without another resize.
+function useConnectionBounds(id: string) {
+  const measure = useUpdateNodeInternals();
+  const missing = useStore(state => {
+    const node = state.nodeLookup.get(id);
+    if (!node?.measured.width || !node.measured.height || node.hidden) return false;
+    const bounds = node.internals.handleBounds;
+    return !bounds?.source?.length || (node.type === "agent" && !bounds.target?.length);
+  });
+  useEffect(() => {
+    if (missing) measure(id);
+  }, [id, missing, measure]);
+}
+
 /** An agent on the canvas: it writes. Its run-order wave, name, model and state, with an input on the left (what it
  * waits for) and an output on the right (what waits for it), as Deus Ex's hacking screen links its nodes. The ring at
  * its corner is its check: empty until it runs, turning while it runs, then a tick or a cross. Clicking a dot opens
  * the command bar to add agents on that side. */
 export function AgentNode({ id, data }: NodeProps<Node<AgentNodeData>>) {
+  useConnectionBounds(id);
   const status = data.status ?? "idle",
     check = data.check ?? "idle";
   const verdict =
@@ -101,6 +116,7 @@ export function AgentNode({ id, data }: NodeProps<Node<AgentNodeData>>) {
 
 /** The Mother: the run's chat. She starts the agents that wait for no one (her wires) and receives every report. */
 export function MotherNode({ id, data }: NodeProps<Node<MotherData>>) {
+  useConnectionBounds(id);
   return (
     <div
       className="agent-node mother-node"
@@ -138,7 +154,8 @@ export function NoteNode({ id, data }: NodeProps<Node<NoteData & { onText?: (id:
 
 /** The Father: he runs the agents past the Mother's ten, in his own chat, once her part has succeeded, and reports to
  * her. Drawn only when the graph needs him. */
-export function FatherNode({ data }: NodeProps<Node<MotherData>>) {
+export function FatherNode({ id, data }: NodeProps<Node<MotherData>>) {
+  useConnectionBounds(id);
   return (
     <div
       className="agent-node mother-node"
