@@ -1,4 +1,4 @@
-import { requestChanged } from "./graph-key";
+import { launchKey, requestChanged } from "./graph-key";
 import type { WorkflowIdentity } from "@/lib/workflow-identity";
 import { executionGraph } from "@/lib/canvas";
 import { api, type Thread } from "@/lib/api";
@@ -8,7 +8,6 @@ import {
   runParts,
   type CanvasGraph,
   type CanvasNode,
-  type CatalogModel,
   type MotherSettings,
   type RunTask,
   type TaskStatus,
@@ -49,8 +48,8 @@ export function canvasRun({
   followLog,
   workflowCatalog,
   identity,
-  models,
-  catalog,
+  latest,
+  modelAvailable,
   setIdentity,
   setRun,
   startedThread,
@@ -84,8 +83,8 @@ export function canvasRun({
   followLog: React.RefObject<boolean>;
   workflowCatalog: Props["workflowCatalog"];
   identity: WorkflowIdentity | undefined;
-  models: Props["models"];
-  catalog: CatalogModel[];
+  latest: React.RefObject<CanvasGraph>;
+  modelAvailable: (model: string | null, provider?: string | null) => boolean;
   setIdentity: (patch: Partial<Pick<CanvasGraph, "workflowId" | "name">>) => void;
   setRun: React.Dispatch<React.SetStateAction<Run | null>>;
   startedThread: React.RefObject<string | null>;
@@ -159,8 +158,8 @@ export function canvasRun({
       setNotice("The request changed. Create a new plan before running.");
       return;
     }
-    const current = runtimeAttempt();
-    if (!current()) return;
+    const connected = runtimeAttempt();
+    if (!connected()) return;
     if (startingRun.current || planning || (run && !over(run))) {
       setNotice("Wait for this run to finish before starting another.");
       return;
@@ -170,23 +169,40 @@ export function canvasRun({
       return;
     }
     const motherRoute = mother.model ? { model: mother.model, provider: mother.provider ?? null } : null;
-    if (motherRoute) {
-      const offered = [...models.map(item => ({ model: item.model, provider: null as string | null })), ...catalog];
-      const available = offered.some(
-        item => item.model === motherRoute.model && (item.provider ?? null) === motherRoute.provider,
-      );
-      if (!available) {
-        setNotice(
-          `Mother agent's model, ${motherRoute.model}, is unavailable. Choose an available model in Mother agent settings and run again.`,
-        );
-        return;
+    let expected = graph;
+    let awaitingFill = false;
+    let scope = executionGraph(graph, targets);
+    // Recheck after each wait, including creation of the root chat. React may still
+    // be displaying the initial graph while committing the planner's own fill.
+    const current = () => {
+      if (!connected()) return false;
+      if (latest.current !== graph) awaitingFill = false;
+      if (!awaitingFill && latest.current !== expected && launchKey(latest.current) !== launchKey(expected)) {
+        setNotice("The workflow changed while starting. Review the current plan and run again.");
+        return false;
       }
-    }
+      if (!modelAvailable(mother.model, mother.provider)) {
+        setNotice(
+          `Mother agent's model, ${mother.model || mother.provider}, is unavailable. Choose an available model in Mother agent settings and run again.`,
+        );
+        return false;
+      }
+      for (const node of scope.nodes) {
+        if (node.type !== "agent" || node.data.join || !node.data.model) continue;
+        if (!modelAvailable(node.data.model, node.data.provider)) {
+          setNotice(
+            `“${node.data.title}” uses an unavailable model, ${node.data.model}. Choose an available model and run again.`,
+          );
+          return false;
+        }
+      }
+      return true;
+    };
+    if (!current()) return;
     startingRun.current = true;
     setStarting(true);
     try {
       // Fill only when work in this execution scope needs it; muted and unrelated agents never start it.
-      const scope = executionGraph(graph, targets);
       if (scope.nodes.some(node => node.type === "agent" && node.data.ledgerTaskId)) {
         const ledger = await api<unknown>(`/codebase/ledger?root=${encodeURIComponent(cwd)}`);
         if (!current()) return;
@@ -205,9 +221,12 @@ export function canvasRun({
             true,
           )
         : graph;
-      if (!planned || !current()) return;
-      const ready = executionGraph(planned, targets),
-        built = runParts(ready);
+      if (!planned) return;
+      expected = planned;
+      awaitingFill = planned !== graph;
+      scope = executionGraph(planned, targets);
+      if (!current()) return;
+      const built = runParts(scope);
       if ("error" in built) {
         setNotice(built.error);
         return;
@@ -225,7 +244,7 @@ export function canvasRun({
       followLog.current = true;
       const runIdentity = workflowCatalog.ensure(
         identity?.rootThreadId ? crypto.randomUUID() : graph.workflowId || crypto.randomUUID(),
-        ready.name,
+        scope.name,
       );
       const created = await api<{ thread: Thread }>("/threads", {
         ...(cwd ? { cwd } : {}),

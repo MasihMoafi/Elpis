@@ -2,6 +2,9 @@ export { runParts, runTasks, linkedIds, executionGraph, boardForPlan, applyPlan,
 import type { AgentData, Position, CanvasNode, CanvasEdge, CanvasGraph, TaskStatus } from "./canvas-types.ts";
 import { characters } from "./agent-characters";
 import { waits } from "./canvas-delete-flow";
+import { PER_PARENT } from "./workflow-limits.mts";
+
+export { PER_PARENT };
 /** The words both views of the board (flat and isometric) use for an agent's state, and for its check: the read-only
  * verify task Elpis runs after every agent that writes (`runTasks`). */
 /** "1 agent", "4 agents": the same words on the flat and the isometric board. */
@@ -28,12 +31,11 @@ export const CHECK_LABEL: Record<TaskStatus | "idle", string> = {
  * owns the run's reports. She is drawn, never sent: the scheduler takes her chat as its root thread. */
 export const MOTHER = "mother";
 /** The default most agents a graph holds; past 10 a Father agent is to share the work (lat.md/tasks.md). */
-export const MAX_AGENTS = 10;
+export const MAX_AGENTS = PER_PARENT;
 export const maxAgents = (graph: CanvasGraph) => graph.maxAgents ?? MAX_AGENTS;
 /** The Father: past this many agents, the rest run under him, in his own chat, after the Mother's part has finished,
  * and he reports to her (lat.md/tasks.md, 17 October 2026). Elpis runs one graph per chat, so he needs his own. */
 export const FATHER = "father";
-export const PER_PARENT = 10;
 /** Which agents the Mother runs and which the Father runs: the first PER_PARENT in run order (Kahn's waves, then
  * board order) are hers. Everything an agent waits for comes earlier in run order, so hers never wait for his. */
 export function parents(graph: CanvasGraph): {

@@ -9,6 +9,7 @@ import { EventEmitter } from "node:events";
 import { fileURLToPath } from "node:url";
 import { DesktopClient } from "./client.mts";
 import { createWorkflowRuns } from "./workflow-acp.mts";
+import { fakeReviewEnv } from "./workflow-coding.fixtures.mts";
 import { createMemoryBudget } from "./memory-budget.mts";
 
 export const ROOT = "00000000-0000-0000-0000-000000000001";
@@ -161,6 +162,7 @@ export function fixture(t: TestContext, overrides: Overrides = {}, clientOptions
                 }),
               }
             : {}),
+          ...fakeReviewEnv(node),
           ...((env as unknown as FakeEnv).workflowFake?.[node.name] ?? {}),
         },
         model: node.name === "Mother agent" ? "opus" : node.model,

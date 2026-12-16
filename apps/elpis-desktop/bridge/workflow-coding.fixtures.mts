@@ -71,6 +71,24 @@ export async function until<T>(read: () => T | Promise<T>, check: (value: T) => 
   assert.fail("Workflow condition did not settle");
 }
 
+export function passingReview(reviewedCommit: string) {
+  return {
+    passed: true,
+    summary: "The result survives reopening and the seed is unchanged",
+    reviewedCommit,
+    observations: {
+      original: { input: "Read the result", expected: "Saved text", actual: "Saved text", evidence: "src/result" },
+      variation: { input: "Reopen the project", expected: "Same text", actual: "Same text", evidence: "src/result" },
+      protected: { input: "Read the seed", expected: "base", actual: "base", evidence: "src/seed" },
+    },
+  };
+}
+
+export function fakeReviewEnv(node: Parameters<NodeSpec>[0]): NodeJS.ProcessEnv {
+  const commit = node.name === "Mother agent" && /"reviewedCommit"\s*:\s*"([a-f0-9]{40})"/i.exec(node.prompt)?.[1];
+  return commit ? { FAKE_ACP_ANSWER: JSON.stringify(passingReview(commit)) } : {};
+}
+
 export function fixture(t: TestContext, options: FixtureOptions = {}) {
   const home = fs.mkdtempSync(path.join(TEST_ROOT, "wfrun-test-"));
   const cwd = path.join(home, "project");
@@ -111,9 +129,7 @@ export function fixture(t: TestContext, options: FixtureOptions = {}) {
           FAKE_ACP_MODELS: "m-fast,m-slow,opus,gpt-6.1-sol,gemini-4-argon-high",
           FAKE_ACP_EFFORTS: "low,medium,high",
           FAKE_ACP_LOG: path.join(home, `${node.name}.jsonl`),
-          ...(node.name === "Mother agent"
-            ? { FAKE_ACP_ANSWER: JSON.stringify({ passed: true, summary: "Reviewed the candidate diff and tests" }) }
-            : {}),
+          ...fakeReviewEnv(node),
           ...(options.env?.[node.name] ?? {}),
         },
       };

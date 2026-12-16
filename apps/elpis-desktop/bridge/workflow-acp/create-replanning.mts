@@ -60,15 +60,16 @@ export function createReplanning({
       logLine(record, `Mother agent · ${line}`.slice(0, 400));
     };
     try {
-      const done = record.tasks
-        .filter(task => task.status === "succeeded")
-        .map(task => ({
-          id: task.id,
-          title: task.title,
-          kind: task.kind,
-          justFinished: finished.includes(task.id),
-          ...handed(task),
-        }));
+      // A failed check can send a writer back while Mother is reading its first answer.
+      const completed = record.tasks.filter(task => task.status === "succeeded");
+      const inputs = completed.map(task => ({ task, result: task.result }));
+      const done = completed.map(task => ({
+        id: task.id,
+        title: task.title,
+        kind: task.kind,
+        justFinished: finished.includes(task.id),
+        ...handed(task),
+      }));
       const left = record.tasks
         .filter(task => task.status !== "succeeded")
         .map(task => ({
@@ -104,6 +105,8 @@ Prefer continue. Add missing work only. Cancel obsolete work with its check, nev
       }
       const why = typeof answer?.why === "string" ? answer.why.trim().slice(0, 300) : "";
       if (!why) throw new BridgeError("her answer gave no reason");
+      if (inputs.some(input => input.task.status !== "succeeded" || input.task.result !== input.result))
+        throw new BridgeError("A finished result changed during review");
       if (answer.decision === "continue") note("continue", `Continued — ${why}`);
       else if (answer.decision === "add") {
         if (!Array.isArray(answer.agents) || !answer.agents.length || answer.agents.length > ADD_LIMIT)

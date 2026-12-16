@@ -8,6 +8,7 @@ import type { createReplanning } from "./create-replanning.mts";
 import type { createReview } from "./create-review.mts";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { PER_PARENT } from "../../lib/workflow-limits.mts";
 import { checkLedgerStep } from "../project-ledger.mts";
 import { BridgeError } from "../validate.mts";
 import { WorkflowScopeError, workflowWorktrees } from "../workflow-worktrees.mts";
@@ -71,6 +72,7 @@ export function createExecution({
   async function execute(record: WorkflowRecord, root: Root, controller: AbortController, resuming = false) {
     let isolation: Awaited<ReturnType<typeof workflowWorktrees>> | null = null;
     const inflight = new Set<Promise<void>>();
+    const childLimit = Math.min(record.maxConcurrency ?? PER_PARENT, PER_PARENT);
     // When the run deadline expires, stop all agents and record the reason.
     // Each agent also has its own maxRuntimeSeconds.
     let overTime = false;
@@ -326,11 +328,7 @@ export function createExecution({
               task.status = "blocked";
               continue;
             }
-            if (
-              running.size >= (record.maxConcurrency ?? Infinity) ||
-              !task.dependsOn.every(id => settled(byId.get(id)!))
-            )
-              continue;
+            if (running.size >= childLimit || !task.dependsOn.every(id => settled(byId.get(id)!))) continue;
             if (
               !isolation &&
               record.tasks.some(

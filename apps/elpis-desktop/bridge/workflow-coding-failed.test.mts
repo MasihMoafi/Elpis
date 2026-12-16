@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { workflowModelRoutes } from "./workflow-models.mts";
-import { required, TEST_ROOT, FAKE, task, until, fixture, leftovers, NOTHING, ROOT, desktopClient } from "./workflow-coding.fixtures.mts";
+import { required, TEST_ROOT, FAKE, task, until, fixture, passingReview, leftovers, NOTHING, ROOT, desktopClient } from "./workflow-coding.fixtures.mts";
 
 test(
   "isolated results expose commits and diff; final review merges only a successful run into its unchanged clean source",
@@ -74,6 +74,38 @@ test(
     }
   },
 );
+
+test("empty, summary-only or stale approval leaves the candidate ready and the project untouched", { timeout: 20000 }, async t => {
+  const env: Record<string, NodeJS.ProcessEnv> = {
+    writer: { FAKE_ACP_WRITE: JSON.stringify({ file: "src/result", text: "pending review" }) },
+  };
+  const f = fixture(t, { env });
+  const baseline = f.git("rev-parse", "HEAD");
+  const run = await f.start([task("writer", { writeScopes: ["src"] })], { isolation: "worktree" });
+  const candidate = required((await f.finished(run.graphId)).review);
+  assert.equal(candidate.status, "ready");
+  const review = passingReview(required(candidate.commit));
+  const { original, variation } = review.observations;
+  for (const [verdict, reason] of [
+    [{ ...review, summary: "  " }, /summary/i],
+    [{ passed: true, summary: "Looks good", reviewedCommit: candidate.commit }, /observation/i],
+    [{ ...review, observations: { original, variation } }, /protected observation/i],
+    [{ ...review, observations: { ...review.observations, variation: original } }, /repeated input/i],
+    [{ ...review, reviewedCommit: baseline }, /reviewed commit/i],
+  ] as const) {
+    env["Mother agent"] = { FAKE_ACP_ANSWER: JSON.stringify(verdict) };
+    await assert.rejects(f.runs.merge(run.graphId), reason);
+    const refused = await f.record(run.graphId);
+    assert.equal(refused.mother?.status, "failed");
+    assert.equal(refused.review?.status, "ready");
+    assert.equal(refused.review?.commit, candidate.commit);
+    assert.equal(f.git("rev-parse", "HEAD"), baseline);
+    assert.equal(fs.existsSync(path.join(f.cwd, "src/result")), false);
+  }
+  env["Mother agent"] = { FAKE_ACP_ANSWER: JSON.stringify(review) };
+  assert.equal(required((await f.runs.merge(run.graphId)).review).status, "merged");
+  assert.equal(fs.readFileSync(path.join(f.cwd, "src/result"), "utf8"), "pending review");
+});
 
 // Masih, 29 Oct: "so leftovers don't exist". A run's worktrees and branches end when its work has reached the project.
 test(

@@ -17,6 +17,7 @@ type NodeInput = Parameters<NodeSpec>[0];
 type FixtureOptions = {
   held?: string[];
   mother?: (string | Record<string, unknown>)[];
+  failFirstCheck?: string;
   motherEnv?: (node: NodeInput) => NodeJS.ProcessEnv;
   runner?: Partial<WorkflowOptions>;
 };
@@ -54,7 +55,7 @@ async function until<T>(read: () => T | Promise<T>, check: (value: T) => boolean
 }
 
 /** `held`: children that wait for `release(name)`. `mother`: her answers in order (then "continue"). */
-function fixture(t: TestContext, { held = [], mother = [], motherEnv = () => ({}), runner = {} }: FixtureOptions = {}) {
+function fixture(t: TestContext, { held = [], mother = [], failFirstCheck, motherEnv = () => ({}), runner = {} }: FixtureOptions = {}) {
   const home = fs.mkdtempSync(path.join(TEST_ROOT, "replan-test-"));
   const cwd = path.join(home, "project");
   fs.mkdirSync(cwd);
@@ -74,7 +75,9 @@ function fixture(t: TestContext, { held = [], mother = [], motherEnv = () => ({}
             ...motherEnv(node),
           }
         : node.prompt.includes('Return only JSON: {"passed"')
-          ? { FAKE_ACP_ANSWER: JSON.stringify({ passed: true, summary: "Observed the work" }) }
+          ? { FAKE_ACP_ANSWER: JSON.stringify(node.name === failFirstCheck && !specs.some(spec => spec.name === node.name)
+            ? { passed: false, summary: "Missing a section" }
+            : { passed: true, summary: "Observed the work" }) }
           : {}),
       ...(held.includes(node.name)
         ? { FAKE_ACP_HOLD_TURN: "1", FAKE_ACP_RELEASE: path.join(home, `release-${node.name}`) }
@@ -280,6 +283,33 @@ test("replanning cannot drop a pending check while keeping its writer", { timeou
   const done = await f.finished(graphId);
   assert.equal(done.status, "succeeded", done.error ?? undefined);
   assert.equal(f.prompts("proof").length, 1);
+});
+
+test("a decision based on a replaced draft cannot cancel independent work", { timeout: 30000 }, async t => {
+  const f = fixture(t, {
+    held: [MOTHER, "proof", "source"],
+    failFirstCheck: "proof",
+    mother: [{ decision: "cancel", why: "The draft covers the appendix", taskIds: ["appendix"] }],
+  });
+  const { graphId } = await f.start([
+    task("draft", { kind: "implement", writeScopes: ["draft"] }),
+    task("proof", { kind: "verify", dependsOn: ["draft"] }),
+    task("source"),
+    task("appendix", { dependsOn: ["source"] }),
+  ]);
+  await until(() => f.prompts(MOTHER), prompts => prompts.length === 1, "initial review");
+  f.release("proof");
+  await until(() => f.record(graphId), record =>
+    record.tasks.some(item => item.id === "proof" && item.status === "succeeded"), "repaired draft");
+  assert.equal(f.prompts("draft").length, 2);
+  f.release(MOTHER);
+  const after = await f.decisions(graphId, 1);
+  assert.equal(after.mother?.decisions[0]?.decision, "invalid");
+  assert.equal(after.mother?.decisions[0]?.summary, "Ignored her answer — A finished result changed during review");
+  f.release("source");
+  const done = await f.finished(graphId);
+  assert.equal(done.status, "succeeded", done.error ?? undefined);
+  assert.equal(f.prompts("appendix").length, 1);
 });
 
 test("added work waits for its source's actual check even under a custom name", { timeout: 30000 }, async t => {

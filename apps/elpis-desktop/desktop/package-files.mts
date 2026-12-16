@@ -199,6 +199,7 @@ export const productionFiles = [
   "desktop/love-spot-icon.svg",
   "lib/agent-runs.mts",
   "lib/ledger-flow.ts",
+  "lib/workflow-limits.mts",
   "lib/router-envelope.mts",
   "lib/projects.ts",
   "lib/chat-groups.ts",

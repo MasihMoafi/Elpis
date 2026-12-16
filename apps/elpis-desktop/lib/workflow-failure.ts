@@ -1,3 +1,5 @@
+import { bridgedProviderOf } from "./bridged-models.mts";
+
 /** Why a workflow run ended badly and the one next step that fits, for History (W5: a failed run showed only "failed").
  * The reason comes from the run record: its error, else the failed agent's. The kinds are the ones his runs end with. */
 export type FailedRun = {
@@ -19,8 +21,9 @@ const sentence = (text: string) => {
 export function runFailure(run: FailedRun, canOpenFolder: boolean): { reason: string; step: FailureStep } | null {
   // A run he stopped says so in its status; a run stopped by its time limit carries that as its error.
   if (run.status !== "failed" && !(run.status === "cancelled" && run.error)) return null;
-  const task = run.tasks?.find(item => item.status === "failed" && item.failureReason);
-  const error = (run.error || task?.failureReason || "").trim();
+  const failed = run.tasks?.filter(item => item.status === "failed" && item.failureReason);
+  const task = failed?.find(item => item.failureReason?.trim() === run.error?.trim()) ?? failed?.[0];
+  const error = run.error?.trim() || task?.failureReason?.trim() || "";
   const runChat: FailureStep = { label: "Open the run's chat", chat: run.rootThreadId };
   const agentChat: FailureStep = task?.assignedThreadId
     ? { label: "Open the agent's chat", chat: task.assignedThreadId }
@@ -41,13 +44,22 @@ export function runFailure(run: FailedRun, canOpenFolder: boolean): { reason: st
   // A subscription without quota stops its agent rather than moving it to another (E17); the run's chat resumes it, on
   // another model or after the reset. The line is bridge/workflow-models.mts quotaStopLine.
   const quota = error.match(
-    /^(.+?) on .+? (did not run|stopped) because (the .+? usage limit (?:is|was) reached.*?); wait for the reset/,
+    /^(.+?) on .+? (did not run|stopped) because (the .+? usage limit (?:is|was) reached[^;]*); /,
   );
-  if (quota)
+  if (quota) {
+    // Older credit stops also suggested waiting for a subscription reset.
+    const provider = bridgedProviderOf(quota[1]);
+    const credits = provider?.id === "openai-credits";
+    const model = credits ? `${quota[1]!.slice(provider.prefix.length)} using OpenAI credits` : quota[1];
+    const reason = credits ? quota[3]!.replace("openai-credits", "OpenAI") : quota[3];
     return {
-      reason: `${who} ${quota[2] === "stopped" ? "stopped on" : "could not run"} ${quota[1]}: ${quota[3]}. Finished work is kept.`,
-      step: { label: "Choose another model or wait, then resume", chat: run.rootThreadId },
+      reason: `${who} ${quota[2] === "stopped" ? "stopped on" : "could not run"} ${model}: ${reason}. Finished work is kept.`,
+      step: {
+        label: credits ? "Check credits and usage limits before resuming" : "Choose another model or wait, then resume",
+        chat: run.rootThreadId,
+      },
     };
+  }
   if (/time limit/.test(error)) return { reason: sentence(error), step: runChat };
   if (!error) return { reason: "It ended without saying why.", step: runChat };
   // An agent's own error, often its provider's reply as JSON: "Quillon · Answer 1: {"error":{"message":"…"}}".

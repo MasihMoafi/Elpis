@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { createWorkflowRuns } from "./workflow-acp.mts";
 import { startDesktopServer } from "./server.mts";
 import type { WorkflowRecord } from "./workflow-acp/types.mts";
-import { required, logParams, logPrompt, FAKE, pause, task, until, fixture, desktopClient } from "./workflow-coding.fixtures.mts";
+import { required, logParams, logPrompt, pause, task, until, fixture, desktopClient } from "./workflow-coding.fixtures.mts";
 
 test("isolated join output reaches dependent steps and the final review", { timeout: 20000 }, async t => {
   const f = fixture(t, { env: { check: { FAKE_ACP_ANSWER: JSON.stringify({ passed: true, summary: "Checked" }) } } });
@@ -192,17 +192,12 @@ test(
   async t => {
     for (const mode of ["approve", "reject", "next-stage"]) {
       const approved = mode !== "reject";
-      const f = fixture(t, {
-        env: {
-          writer: { FAKE_ACP_WRITE: JSON.stringify({ file: "src/result", text: "mother review evidence\n" }) },
-          "Mother agent": {
-            FAKE_ACP_ANSWER: JSON.stringify({
-              passed: approved,
-              summary: approved ? "Observed passing checks" : "Regression remains",
-            }),
-          },
-        },
-      });
+      const env: Record<string, NodeJS.ProcessEnv> = {
+        writer: { FAKE_ACP_WRITE: JSON.stringify({ file: "src/result", text: "mother review evidence\n" }) },
+      };
+      if (!approved)
+        env["Mother agent"] = { FAKE_ACP_ANSWER: JSON.stringify({ passed: false, summary: "Regression remains" }) };
+      const f = fixture(t, { env });
       const baseline = f.git("rev-parse", "HEAD");
       const run = await f.start([task("writer", { writeScopes: ["src"] })], {
         isolation: "worktree",
@@ -227,17 +222,7 @@ test(
         assert.equal(fs.existsSync(path.join(f.cwd, "src/result")), false);
         // A temporary Mother failure can be retried without rerunning or changing the children's work.
         const before = f.log("writer").length;
-        f.runnerOptions.nodeSpec = node => ({
-          name: node.name,
-          command: process.execPath,
-          args: [FAKE],
-          model: "opus",
-          env: {
-            FAKE_ACP_MODELS: "opus",
-            FAKE_ACP_EFFORTS: "low",
-            FAKE_ACP_ANSWER: JSON.stringify({ passed: true, summary: "Rechecked passing candidate" }),
-          },
-        });
+        delete env["Mother agent"];
         const retried = await f.restore().merge(run.graphId);
         assert.equal(required(retried.review).status, "merged");
         assert.equal(retried.review.error, undefined, "a successful retry clears the previous failure");

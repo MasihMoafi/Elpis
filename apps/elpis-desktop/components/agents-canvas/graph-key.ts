@@ -1,8 +1,20 @@
 import { type CanvasGraph } from "@/lib/canvas";
 
-/** Only a prompt-generated plan is tied to the wording that produced it. */
-export const requestChanged = (graph: CanvasGraph) =>
-  typeof graph.plannedRequest === "string" && graph.request?.trim() !== graph.plannedRequest.trim();
+/** Older document workflows saved the original request in Mother's brief. */
+export const requestChanged = (graph: CanvasGraph) => {
+  const document = graph.result && (graph.planningPattern === "translate" || graph.planningPattern === "transcribe");
+  const planned = graph.plannedRequest ?? (document ? graph.mother?.brief : undefined);
+  return typeof planned === "string" && graph.request?.trim() !== planned.trim();
+};
+
+/** Auto-arrange may move cards while Run waits for the repository or root chat. */
+export const launchKey = (graph: CanvasGraph) =>
+  JSON.stringify({
+    ...graph,
+    nodes: graph.nodes.filter(node => node.type === "agent").map(({ id, data }) => ({ id, data })),
+    frames: undefined,
+    minimap: undefined,
+  });
 
 /** A board's structure, without positions: its agents and wires. */
 export const shapeKey = (graph: CanvasGraph) =>

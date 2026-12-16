@@ -92,3 +92,65 @@ test('a new workflow can be designed at laptop width while the previous run keep
     assert.deepEqual(fixture.errors, []);
   } finally { await fixture.close(); }
 });
+
+const plannedBoard = {
+  name: 'Check the notes', request: 'Review the notes', plannedRequest: 'Review the notes',
+  nodes: [{ id: 'notes', type: 'agent' as const, position: { x: 300, y: 0 }, data: {
+    title: 'Review notes', instruction: 'Review the notes and record findings.', model: null,
+    writeScopes: ['docs'], acceptanceCriteria: ['Return the findings'],
+  } }], edges: [],
+};
+
+test('a saved Mother model on an unavailable provider cannot silently switch providers to plan or run', async () => {
+  const mother = { brief: plannedBoard.request, model: 'gpt-6.1-sol', provider: 'unavailable-credits' };
+  const f: import('./canvas-fixture.cts').CanvasFixture = await openCanvas({ tools: false, graph: { ...plannedBoard, mother } });
+  try {
+    const unavailable = f.canvas.getByText(/Mother agent's model.*is unavailable/);
+    await f.canvas.getByRole('button', { name: 'New workflow', exact: true }).click();
+    await unavailable.waitFor();
+    await f.canvas.getByRole('button', { name: 'Dismiss', exact: true }).click();
+    await unavailable.waitFor({ state: 'hidden' });
+    await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
+    await unavailable.waitFor();
+    assert.deepEqual((await f.saved()).mother, mother);
+    assert.deepEqual(f.posts.filter(post => ['/api/threads', '/api/canvas/plan', '/api/workflows/run'].includes(post.path)), []);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('editing a request while the run chat opens cancels dispatch of the old plan', async () => {
+  const f: import('./canvas-fixture.cts').CanvasFixture = await openCanvas({ graph: plannedBoard, tools: false });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await f.page.route('**/api/threads', async route => {
+      if (route.request().method() === 'POST') await held;
+      await route.continue();
+    });
+    const opening = f.page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/threads'));
+    const run = f.canvas.getByRole('button', { name: 'Run graph', exact: true });
+    await run.click();
+    await opening;
+    const revised = 'Review the glossary instead';
+    await f.canvas.getByRole('textbox', { name: 'Workflow request', exact: true }).fill(revised);
+    release();
+    await f.canvas.getByText(/workflow changed while starting/i).waitFor();
+    await run.waitFor();
+    assert.equal(await run.isDisabled(), true);
+    assert.equal((await f.saved()).request, revised);
+    assert.equal(f.posts.filter(post => post.path === '/api/threads').length, 1);
+    assert.deepEqual(f.runs, []);
+    assert.deepEqual(f.errors, []);
+  } finally { release(); await f.close(); }
+});
+
+test('a missing writer model blocks the run before opening a chat or filling a blank instruction', async () => {
+  const nodes = plannedBoard.nodes.map(node => ({ ...node, data: { ...node.data, model: 'retired-writer', instruction: '' } }));
+  const f: import('./canvas-fixture.cts').CanvasFixture = await openCanvas({ graph: { ...plannedBoard, nodes } });
+  try {
+    await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
+    await f.canvas.getByText(/Review notes.*unavailable model.*retired-writer/).waitFor();
+    assert.deepEqual(f.posts.filter(post => ['/api/threads', '/api/canvas/plan', '/api/workflows/run'].includes(post.path)), []);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

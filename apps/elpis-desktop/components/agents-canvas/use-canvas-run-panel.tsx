@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { executionGraph } from "@/lib/canvas";
 import { subscriptionOf } from "@/lib/api";
@@ -39,7 +39,7 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
     setGraph,
     flow,
     planStop,
-    runtimeAttempt,
+    runtimeAttempt: connectionAttempt,
     recordedRun,
     planning,
     startingRun,
@@ -192,6 +192,9 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
     : undefined;
   const { readyMade, buildReadyMade, pickReadyMade, chosenWorkflow, chooseFolderFor, openResult } = canvasReadyMade({
     graph,
+    latest,
+    startingRun,
+    planStop,
     project,
     cwd,
     run,
@@ -207,7 +210,28 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
     setGraph,
     flow,
   });
+  // Leaving the draft while a chat opens must not dispatch the previous board.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const runtimeAttempt = () => {
+    const connected = connectionAttempt();
+    return () => mounted.current && connected();
+  };
+  // A saved provider is part of the choice, even if another provider offers the same model.
+  const offered = useRef({ models, catalog });
+  offered.current = { models, catalog };
+  const modelAvailable = (model: string | null, provider?: string | null) =>
+    !model
+      ? !provider
+      : (!provider && offered.current.models.some(item => item.model === model)) ||
+        offered.current.catalog.some(item => item.model === model && item.provider === (provider ?? null));
   const { letElpis } = canvasPlanning({
+    modelAvailable,
     planStop,
     runtimeAttempt,
     recordedRun,
@@ -235,6 +259,8 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
     flow,
   });
   const { start } = canvasRun({
+    latest,
+    modelAvailable,
     allowed,
     mother,
     graph,
@@ -261,8 +287,6 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
     followLog,
     workflowCatalog,
     identity,
-    models,
-    catalog,
     setIdentity,
     setRun,
     startedThread,

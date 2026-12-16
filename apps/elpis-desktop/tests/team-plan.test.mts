@@ -111,3 +111,22 @@ test("an alternative can replace two conflicting assignments without making held
     assert.deepEqual(ids(held.ready), ["first", "second"]);
   }
 });
+
+test("reopening a shared prerequisite suspends a saved pick until fresh delivery", () => {
+  const snapshot = (status: string) => ledgerFlow({ tasks: [
+    task("base", status),
+    { ...task("left", "Installed"), needs: ["base"] },
+    { ...task("right", "Live"), needs: ["base"] },
+    { ...task("child"), needs: ["left", "right"] },
+    task("independent"),
+  ] });
+  const selected = teamPlan(snapshot("Live"), 2).suggested;
+  assert.equal(selected?.id, "child");
+  for (const status of ["Blocked", "Verify", "Tested"]) {
+    const held = teamPlan(snapshot(status), 2, selected);
+    assert.deepEqual(held.batch, []);
+    assert.deepEqual(ids(held.ready), ["independent"]);
+    assert.deepEqual(held.waiting.find(item => item.id === "child")?.blockers, ["base"]);
+  }
+  assert.deepEqual(ids(teamPlan(snapshot("Installed"), 2, selected).batch), ["child", "independent"]);
+});

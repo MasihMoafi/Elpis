@@ -402,6 +402,24 @@ test(
   },
 );
 
+test("one parent holds its eleventh child until capacity opens, then starts it once", { timeout: 30000 }, async t => {
+  const f = budgetFixture(t, createMemoryBudget({ env: {}, cap: 12, ...plenty }));
+  const ids = Array.from({ length: 11 }, (_, i) => `child-${i + 1}`);
+  const run = await f.start(
+    "family",
+    ids.map(id => task(id)),
+    { maxConcurrency: 12 },
+  );
+  await f.until(() => f.started(ids).length >= 10, "ten children start");
+  const held = await f.record(run.graphId);
+  assert.equal(held.tasks.filter(item => item.status === "running").length, 10);
+  assert.equal(held.tasks.find(item => item.id === "child-11")?.status, "pending");
+  assert.equal(f.log("child-11").length, 0);
+  f.release();
+  assert.equal((await f.finished(run.graphId)).status, "succeeded");
+  for (const id of ids) assert.equal(f.log(id).filter(row => row.method === "session/prompt").length, 1, id);
+});
+
 test("a workflow's own maxConcurrency still bounds it when the global cap allows more", { timeout: 20000 }, async t => {
   const f = budgetFixture(t, createMemoryBudget({ env: { ELPIS_WORKER_CAP: "8" }, ...plenty }));
   const ids = ["c1", "c2", "c3"];

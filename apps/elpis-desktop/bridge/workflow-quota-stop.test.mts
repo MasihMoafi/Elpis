@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { workflowModelRoutes, workflowRoute, MOTHER_ROUTE, MOTHER_FALLBACK } from "./workflow-models.mts";
+import { runFailure } from "../lib/workflow-failure.ts";
 import { providersSnapshot } from "./provider-projections.mts";
 import { required, task, fixture } from "./workflow-coding.fixtures.mts";
 
@@ -222,4 +223,34 @@ test("the Mother still falls back from Opus to Sonnet inside the Claude subscrip
     JSON.stringify(required(mother.routing).attempts),
   );
   assert.equal(mother.decisions.at(-1)?.decision, "stop", "the Sonnet fallback gave her decision");
+});
+
+test("an explicit credit limit stops on the selected route even with room on the subscription", async t => {
+  const model = "openai-credits/gpt-6-luna";
+  const f = fixture(t, {
+    env: {
+      metered: {
+        FAKE_ACP_MODELS: model,
+        FAKE_ACP_PROMPT_ERROR: "You have exceeded your credit limit.",
+        FAKE_ACP_ERROR_KIND: "insufficient_quota",
+      },
+    },
+    runner: { modelRoutes: async () => workflowModelRoutes(MODELS, providers(null, 10), {}) },
+  });
+  const completed = await f.finished((await f.start([task("metered", { model, provider: "openai" })])).graphId);
+  const node = required(completed.tasks[0]);
+  assert.equal(completed.status, "failed");
+  assert.deepEqual(
+    required(node.routing).attempts.map(attempt => [attempt.model, attempt.provider, attempt.status]),
+    [[model, "openai-credits", "failed"]],
+  );
+  assert.equal(f.log("metered").filter(row => row.method === "session/prompt").length, 1);
+  assert.match(required(completed.error), /check your OpenAI credit balance and usage limits/);
+  assert.doesNotMatch(required(completed.error), /wait for the reset|ChatGPT/);
+  assert.equal(texts(node).at(-1), completed.error);
+  assert.deepEqual(runFailure(completed, false)?.step, {
+    label: "Check credits and usage limits before resuming",
+    chat: completed.rootThreadId,
+  });
+  assert.equal(f.log("Mother agent").length, 0);
 });

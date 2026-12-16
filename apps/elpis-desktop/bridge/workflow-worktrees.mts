@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { BridgeError } from "./validate.mts";
+import { projectFolder } from "./workflow-acp/validation.mts";
 
 export class WorkflowScopeError extends BridgeError {}
 
@@ -276,6 +277,10 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
       // Ledger writers and their checks must preserve the exact paths reviewed for this assignment.
       if (!task.ledgerRevision && outside.length && scopes.length && !scopes.includes(".") &&
           outside.every(name => untracked.has(name))) {
+        // The worker may have replaced its folder with a link since dispatch.
+        const destination = await projectFolder(made.root, scopes[0]!, "reserve");
+        if (destination !== path.resolve(made.root, scopes[0]!))
+          throw new WorkflowScopeError("The workflow relocation folder changed. Existing work was preserved.", 409);
         for (const name of outside) {
           let target = path.posix.join(scopes[0]!, path.posix.basename(name));
           for (

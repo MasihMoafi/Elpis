@@ -14,11 +14,15 @@ import { errorText } from "@/lib/error-text.mts";
 import type * as React from "react";
 import { Run, Props } from "./types";
 import { over } from "./run-state";
+import { editKey } from "./graph-key";
 import { FIT, MOTHER_FIRST } from "./constants";
 import { useProjectFolders } from "./folders";
 
 export function canvasReadyMade({
   graph,
+  latest,
+  startingRun,
+  planStop,
   project,
   cwd,
   run,
@@ -35,6 +39,9 @@ export function canvasReadyMade({
   flow,
 }: {
   graph: CanvasGraph;
+  latest: React.RefObject<CanvasGraph>;
+  startingRun: React.RefObject<boolean>;
+  planStop: React.RefObject<AbortController | null>;
   project: ReturnType<typeof useProjectFolders>;
   cwd: Props["cwd"];
   run: Run | null;
@@ -156,6 +163,16 @@ export function canvasReadyMade({
     // The subscriptions (Antigravity's Gemini, Claude) are in the engine's own list; a run routes them by their prefix.
     // The live list as the run starts, so a model added since the board opened can be chosen.
     await refreshModelCatalog();
+    // The picker sets the pattern or language immediately. File reads must not replace later edits.
+    const expected = {
+      ...graph,
+      planningPattern: workflow.id,
+      ...(latest.current.language === language.id ? { language: language.id } : {}),
+    };
+    if (startingRun.current || planStop.current || editKey(latest.current) !== editKey(expected)) {
+      setNotice("The workflow changed while loading. Your changes are kept. Choose the workflow again.");
+      return null;
+    }
     const listed = modelCatalogSnapshot().models.length ? modelCatalogSnapshot().models : models;
     const offered = [...listed.map(item => ({ model: item.model, provider: null as string | null })), ...catalog];
     const pick = (test: RegExp) => offered.find(item => test.test(item.model));
@@ -182,9 +199,11 @@ export function canvasReadyMade({
     setSelection([]);
     setRun(null);
     setStates({});
+    const request = workflow.subject ? subject : brief;
     setGraph(current => ({
       ...team,
-      request: workflow.subject ? subject : brief,
+      request,
+      plannedRequest: request,
       maxAgents: Math.max(current.maxAgents ?? 10, agents),
       mother: { brief, model: boss?.model ?? null, provider: boss?.provider ?? null },
     }));

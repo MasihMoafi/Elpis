@@ -127,8 +127,13 @@ export function createRunApi({
           [
             record.mother?.assignedThreadId,
             record.mother?.sessionId,
+            ...(record.mother?.threads ?? []),
             record.next?.threadId,
-            ...[...record.tasks, ...(record.next?.tasks ?? [])].map(task => task.assignedThreadId),
+            // An earlier attempt can be resumed independently, even when the latest chat is idle.
+            ...[...record.tasks, ...(record.next?.tasks ?? [])].flatMap(task => [
+              task.assignedThreadId,
+              ...(task.threads ?? []),
+            ]),
           ].filter((id): id is string => Boolean(id && id !== record.rootThreadId)),
         );
         if (listThreadDescendants) {
@@ -168,6 +173,7 @@ export function createRunApi({
           let observed;
           try {
             observed = await Promise.all(ids.slice(offset, offset + 3).map(id => observeThread(id)));
+            if (observed.some(thread => !thread?.status?.type)) throw new Error("Missing agent status");
           } catch {
             throw new BridgeError(
               "Could not check the workflow’s current agents. Refresh live progress or open their chats before retrying recovery.",

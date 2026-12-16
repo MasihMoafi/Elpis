@@ -7,26 +7,10 @@ const test: typeof import('node:test').test = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 type Agent = Extract<CanvasNode, { type: 'agent' }>;
 type DraftState = Pick<CanvasGraph, 'result' | 'language' | 'request'>;
-type Locator = {
-  getByRole(role: string, options?: object): Locator;
-  getByText(text: string, options?: object): Locator;
-  nth(index: number): Locator;
-  allInnerTexts(): Promise<string[]>;
-  click(): Promise<void>;
-  fill(value: string): Promise<void>;
-  press(key: string): Promise<void>;
-  waitFor(): Promise<void>;
-};
-type Page = {
-  getByRole(role: string, options?: object): Locator;
-  keyboard: { press(key: string): Promise<void> };
-  evaluate<T>(fn: () => T): Promise<Awaited<T>>;
-  waitForFunction(fn: () => boolean): Promise<void>;
-};
-type Fixture = { page: Page; canvas: Locator; runs: { tasks: RunTask[] }[]; plans: unknown[]; errors: unknown[]; saved(): Promise<CanvasGraph>; close(): Promise<void> };
+type Fixture = Omit<import('./canvas-fixture.cts').CanvasFixture, 'runs'> & { runs: { tasks: RunTask[] }[] };
 type TestWindow = typeof window & { __chosen: string[]; __opened: string[] };
 const { openCanvas }: { openCanvas(options: object): Promise<Fixture> } = require('./canvas-fixture.cts');
-const { chooseOption }: { chooseOption(locator: Locator, value: string): Promise<void> } = require('./controls.cts');
+const { chooseOption }: { chooseOption(locator: Fixture['canvas'], value: string): Promise<void> } = require('./controls.cts');
 
 const MODELS = { extraModels: [{ id: 'opus', model: 'claude/opus', displayName: 'Opus 5.5' }, { id: 'g38', model: 'agy/gemini-3.8-flash-high', displayName: 'Gemini 3.8 Flash (High)' }, { id: 'g38m', model: 'agy/gemini-3.8-flash-medium', displayName: 'Gemini 3.8 Flash (Medium)' }] };
 const words = (n: number, word: string) => Array.from({ length: n }, () => word).join(' ');
@@ -122,6 +106,51 @@ test('Translate to German picks the OpenRouter model that writes German best, na
     await language.fill('swahili'); await language.press('Enter');
     await f.page.waitForFunction(() => (JSON.parse(localStorage.getItem('elpis-workflow-draft-v1') ?? 'null') as DraftState | null)?.language === 'swahili');
     await f.page.waitForFunction(() => /into Swahili/.test((JSON.parse(localStorage.getItem('elpis-workflow-draft-v1') ?? 'null') as DraftState | null)?.request ?? ''));
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a reopened Translate draft keeps its extra agent and rejects both ways of running an edited request', async () => {
+  const f = await openCanvas({ desktop: true, files: { '/tmp/demo|.': ['transcription.md'] }, texts: { 'transcription.md': english }, ...MODELS });
+  try {
+    const { page, canvas } = f;
+    await chooseOption(canvas.getByRole('combobox', { name: 'Workflow pattern', exact: true }), 'translate');
+    await page.waitForFunction(() => (JSON.parse(localStorage.getItem('elpis-workflow-draft-v1') ?? 'null') as DraftState | null)?.result === 'translation.md');
+    await f.agentCount(4, 'the translation team is ready');
+    await canvas.getByRole('button', { name: 'Add agent', exact: true }).click();
+    await f.agentCount(5, 'the extra agent joins the translators');
+    const before = await f.saved();
+    assert.equal(before.request, 'Translate the English in demo into Farsi in translation.md');
+    await page.reload();
+    await page.getByRole('button', { name: 'Workflows', exact: true }).click();
+    const request = canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
+    const run = canvas.getByRole('button', { name: 'Run graph', exact: true });
+    assert.equal(await request.inputValue(), before.request);
+    assert.equal(await canvas.getByRole('textbox').count(), 1);
+    assert.equal(await run.isEnabled(), true);
+    await request.fill('Translate the glossary only.');
+    assert.equal(await run.isDisabled(), true);
+    await canvas.getByRole('button', { name: 'Board tools', exact: true }).click();
+    await f.agentCount(5, 'the saved team is still editable');
+    const after = await f.saved();
+    const assignments = (graph: CanvasGraph) => graph.nodes.filter(node => node.type === 'agent').map(({ id, data }) => ({ id, data }));
+    assert.deepEqual(assignments(after), assignments(before));
+    assert.deepEqual(after.edges, before.edges);
+    await page.route('**/api/workflows/history', route => route.fulfill({ json: { data: [] } }));
+    await canvas.getByRole('button', { name: 'History', exact: true }).click();
+    await page.getByText('No workflows in history.').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('region', { name: 'Workflow history' }).waitFor({ state: 'hidden' });
+    const changed = canvas.getByText('The request changed. Create a new plan before running.', { exact: true });
+    await run.click();
+    await changed.waitFor();
+    await canvas.getByRole('alert').getByRole('button', { name: 'Dismiss' }).click();
+    await changed.waitFor({ state: 'hidden' });
+    await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+    await page.keyboard.press('Control+Enter');
+    await changed.waitFor();
+    assert.equal(await request.inputValue(), 'Translate the glossary only.');
+    assert.deepEqual(f.posts.filter(post => ['/api/threads', '/api/canvas/plan', '/api/workflows/run'].includes(post.path)), []);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

@@ -326,7 +326,19 @@ test("failed verification blocks consumers wired to either the writer or its che
   fs.mkdirSync(path.join(f.dir, "src"));
   const a = { ...task("writer"), kind: "implement", writeScopes: ["src"] };
   const check = { ...task("check", ["writer"], "[fail-check]"), kind: "verify" };
-  const r = await f.run([a, check, task("next", ["writer"]), task("explicit", ["check"])]);
+  // With one slot the unrelated branch can only start after the check has exhausted its repair.
+  const r = await f.run(
+    [
+      a,
+      check,
+      task("next", ["writer"]),
+      task("explicit", ["check"]),
+      task("independent"),
+      task("followup", ["independent"]),
+      task("combined", ["followup", "next"]),
+    ],
+    { maxConcurrency: 1 },
+  );
   const g = await f.finished(r.graphId);
   assert.equal(g.status, "failed");
   const checkResult = g.tasks.find(t => t.id === "check");
@@ -334,6 +346,12 @@ test("failed verification blocks consumers wired to either the writer or its che
   assert.equal(checkResult.status, "failed");
   assert.equal(f.log("next").length, 0);
   assert.equal(f.log("explicit").length, 0);
+  assert.equal(g.tasks.find(t => t.id === "combined")?.status, "blocked");
+  assert.equal(f.log("combined").length, 0);
+  for (const id of ["independent", "followup"]) {
+    assert.equal(g.tasks.find(t => t.id === id)?.status, "succeeded");
+    assert.equal(f.log(id).filter(row => row.method === "session/prompt").length, 1);
+  }
 });
 
 // 28 Oct, Masih: "Why is it taking so excruciatingly long?" Putting finished parts together needs no agent, no model and

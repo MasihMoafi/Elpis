@@ -202,7 +202,7 @@ for (const failure of [
     }
   });
 
-for (const activeMember of ["nested", "next-stage", "unrelated"])
+for (const activeMember of ["nested", "next-stage", "earlier", "unobserved", "unrelated"])
   test(`recovery checks paginated ${activeMember} work before starting an agent`, async t => {
     const cleanup: { run?: ReturnType<typeof createWorkflowRuns> } = {};
     t.after(async () => {
@@ -218,6 +218,7 @@ for (const activeMember of ["nested", "next-stage", "unrelated"])
       id = randomUUID(),
       rootThreadId = randomUUID(),
       childId = randomUUID(),
+      earlierId = randomUUID(),
       nextId = randomUUID();
     const retained = {
       id,
@@ -225,7 +226,7 @@ for (const activeMember of ["nested", "next-stage", "unrelated"])
       status: "failed",
       round: 1,
       projectCwd: f.cwd,
-      tasks: [task("evidence", { assignedThreadId: childId, status: "failed" })],
+      tasks: [task("evidence", { assignedThreadId: childId, threads: [earlierId, childId], status: "failed" })],
       next: { threadId: randomUUID(), tasks: [task("next", { assignedThreadId: nextId, status: "failed" })] },
     };
     const file = path.join(f.home, "state", `${id}.json`);
@@ -235,17 +236,15 @@ for (const activeMember of ["nested", "next-stage", "unrelated"])
       pages: Parameters<NonNullable<WorkflowOptions["listThreadDescendants"]>>[0][] = [];
     const restored = createWorkflowRuns({
       ...f.runnerOptions,
-      observeThread: async threadId => ({
-        id: threadId,
-        status: {
-          type:
-            threadId === "foreign" ||
-            (activeMember === "next-stage" && threadId === nextId) ||
-            (activeMember === "nested" && threadId === "grandchild")
-              ? "active"
-              : "idle",
-        },
-      }),
+      observeThread: async threadId => {
+        if (activeMember === "unobserved" && threadId === earlierId) return null;
+        const active =
+          threadId === "foreign" ||
+          (activeMember === "earlier" && threadId === earlierId) ||
+          (activeMember === "next-stage" && threadId === nextId) ||
+          (activeMember === "nested" && threadId === "grandchild");
+        return { id: threadId, status: { type: active ? "active" : "idle" } };
+      },
       listThreadDescendants: async options => {
         pages.push(options);
         return options.cursor
@@ -271,7 +270,10 @@ for (const activeMember of ["nested", "next-stage", "unrelated"])
     });
     cleanup.run = restored;
     if (activeMember !== "unrelated") {
-      await assert.rejects(restored.resume(id, { cwd: f.cwd }), /already working/);
+      await assert.rejects(
+        restored.resume(id, { cwd: f.cwd }),
+        activeMember === "unobserved" ? /Could not check/ : /already working/,
+      );
       assert.equal(fs.readFileSync(file, "utf8"), before, "refused recovery preserves the saved run and model");
       assert.equal(f.log("evidence").length, 0);
     } else {

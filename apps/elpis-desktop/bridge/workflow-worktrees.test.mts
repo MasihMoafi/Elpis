@@ -175,3 +175,26 @@ test("Ledger work keeps stray files for review and checks both sides of a rename
     }
   }
 });
+
+test("a writer cannot redirect automatic file relocation into another writer’s checkout", async t => {
+  const { dir } = fixture(t);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.test", ...args], { cwd: dir });
+  git("init", "-q");
+  git("commit", "--allow-empty", "-qm", "base");
+  const run = await workflowWorktrees(dir, "relocation-isolation");
+  const writer = { ...task("writer"), kind: "implement", writeScopes: ["src"] };
+  const sibling = { ...task("sibling"), kind: "implement", writeScopes: ["docs"] };
+  const [cwd, other] = await Promise.all([run.prepare(writer, 1), run.prepare(sibling, 1)]);
+  fs.mkdirSync(path.join(other, "docs"));
+  fs.symlinkSync(path.join(other, "docs"), path.join(cwd, "src"), "dir");
+  fs.writeFileSync(path.join(cwd, "stray.txt"), "preserve");
+  await assert.rejects(run.complete(writer, 1), /Write scopes must be project folders/);
+  assert.deepEqual(fs.readdirSync(path.join(other, "docs")), []);
+  fs.unlinkSync(path.join(cwd, "src"));
+  fs.mkdirSync(path.join(cwd, "docs"));
+  fs.symlinkSync("docs", path.join(cwd, "src"), "dir");
+  await assert.rejects(run.complete(writer, 1), /relocation folder changed/);
+  assert.deepEqual(fs.readdirSync(path.join(cwd, "docs")), []);
+  assert.equal(fs.readFileSync(path.join(cwd, "stray.txt"), "utf8"), "preserve");
+});

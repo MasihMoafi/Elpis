@@ -39,14 +39,16 @@ export function quotaStopLine(
   resetsAt?: number | null,
   whom: "agent" | "automation" = "agent",
 ) {
-  const name = providerName(route.provider);
+  const credits = route.provider === "openai-credits";
+  const name = credits ? "OpenAI" : providerName(route.provider);
   const until = resetsAt
     ? ` until ${new Date(resetsAt * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`
     : "";
   const why = during
     ? `stopped because the ${name} usage limit was reached during its work`
     : `did not run because the ${name} usage limit is reached${until}`;
-  return `${route.model || name} on ${name} ${why}; wait for the reset, or ${another(whom)}.`;
+  const action = credits ? "check your OpenAI credit balance and usage limits" : "wait for the reset";
+  return `${route.model || name} on ${name} ${why}; ${action}, or ${another(whom)}.`;
 }
 /** The line for a chosen model the current model list no longer has (or never had): nothing runs on another model. */
 export function unlistedModelLine(route: { model: string; provider: string }, whom: "agent" | "automation" = "agent") {

@@ -37,3 +37,20 @@ test("another provider error still reads as the agent's error and opens its chat
     step: { label: "Open the agent's chat", chat: "chat-b" },
   });
 });
+
+test("History corrects old credit reset advice and identifies the agent whose error ended the run", () => {
+  const prior =
+    "openai-credits/gpt-6-luna on openai-credits stopped because the openai-credits usage limit was reached during its work; wait for the reset, or choose another model for this agent and resume.";
+  const record = run(prior);
+  record.tasks.unshift({
+    title: "Another agent",
+    status: "failed",
+    failureReason: "Tool crashed",
+    assignedThreadId: "chat-c",
+  });
+  assert.deepEqual(runFailure(record, false), {
+    reason:
+      "Quillon · Answer 1 stopped on gpt-6-luna using OpenAI credits: the OpenAI usage limit was reached during its work. Finished work is kept.",
+    step: { label: "Check credits and usage limits before resuming", chat: "chat-a" },
+  });
+});

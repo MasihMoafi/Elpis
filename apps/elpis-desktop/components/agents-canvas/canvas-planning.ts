@@ -19,6 +19,7 @@ import { FIT } from "./constants";
 import { useProjectFolders } from "./folders";
 
 export function canvasPlanning({
+  modelAvailable,
   runtimeAttempt,
   recordedRun,
   planning,
@@ -45,6 +46,7 @@ export function canvasPlanning({
   setSelection,
   flow,
 }: {
+  modelAvailable: (model: string | null, provider?: string | null) => boolean;
   runtimeAttempt: () => () => boolean;
   recordedRun: Props["recordedRun"];
   planning: string;
@@ -83,7 +85,7 @@ export function canvasPlanning({
     const current = runtimeAttempt();
     if (!current()) return null;
     if (recordedRun) return null;
-    if (planning || (startingRun.current && !forRun)) {
+    if (planning || planStop.current || (startingRun.current && !forRun)) {
       setNotice("Wait for the current design to finish.");
       return null;
     }
@@ -94,6 +96,12 @@ export function canvasPlanning({
     const pattern = automatic ? "auto" : graph.planningPattern;
     const readyWorkflow = newWorkflow && readyMade(pattern);
     if (readyWorkflow) return buildReadyMade(readyWorkflow, goal);
+    if (!modelAvailable(mother.model, mother.provider)) {
+      setNotice(
+        `Mother agent's model, ${mother.model || mother.provider}, is unavailable. Choose an available model before designing.`,
+      );
+      return null;
+    }
     const chosenPattern = newWorkflow ? TEMPLATES.find(item => item.id === pattern) : undefined;
     const starter = chosenPattern?.build();
     const base = newWorkflow
@@ -138,6 +146,9 @@ export function canvasPlanning({
         stop.signal,
       );
       if (!current()) return null;
+      stop.signal.throwIfAborted();
+      if (!modelAvailable(mother.model, mother.provider))
+        throw Error("Mother agent’s model is no longer available. Choose an available model before designing.");
       if (editKey(latest.current) !== editKey(graph))
         throw Error("The current workflow changed while Elpis was designing. Your changes are kept; try again.");
       if (chosenPattern) {
@@ -184,7 +195,11 @@ export function canvasPlanning({
         setDashboardId(null);
         setUndoLoad(null);
       }
-      setGraph({ ...next, plannedRequest: automatic ? goal : undefined });
+      // Filling gaps during Run must preserve the request that authorized this plan.
+      const planned = !forRun && (newWorkflow || goal === graph.request)
+        ? { ...next, plannedRequest: goal, mother: { ...mother, brief: goal } }
+        : next;
+      setGraph(planned);
       setSelection([]);
       // The planner says why it chose one agent or a team (28 Oct: Mother as a parent who does a simple task herself).
       if (newWorkflow && plan.why?.trim())
@@ -192,7 +207,7 @@ export function canvasPlanning({
           `${plan.mode === "direct" ? "One agent does it" : `A team of ${plan.agents.length}`}: ${plan.why.trim()}`,
         );
       setTimeout(() => void flow.fitView({ ...FIT, duration: 250 }), 60);
-      return next;
+      return planned;
     } catch (error) {
       if (current())
         setNotice(
