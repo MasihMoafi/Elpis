@@ -120,6 +120,30 @@ test("a missing Qwen installation rejects before starting a subprocess", async (
   reader.close();
 });
 
+test("Matilda keeps a selected feminine voice and uses a file-only alternative only for file playback", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-matilda-file-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const spoken: (string | null)[] = [];
+  let installed = ["qwen_aiden", "qwen_serena", "qwen_vivian", "af_heart"];
+  const reader = createReadAloudProvider({ home, kokoro: {
+    available: () => true, voices: async () => installed, canStream: voice => !!voice?.startsWith("qwen_"),
+    stream: async (_text, voice) => { spoken.push(voice); return Readable.from([]); },
+    speak: async (_text, voice) => { spoken.push(voice); return Buffer.from("audio"); },
+  }, provider: async () => { throw Error("No provider expected"); } });
+  const reply = { text: "Hello.", speaker: "matilda" };
+  await reader.save({ source: "local", model: null, voice: "qwen_vivian" });
+  await reader.speak(reply);
+  assert.deepEqual(spoken, ["qwen_vivian"]);
+
+  installed = ["qwen_aiden", "af_heart"];
+  await reader.save({ source: "local", model: null, voice: "qwen_aiden" });
+  await reader.speak(reply);
+  const ticket = await reader.prepare(reply);
+  await reader.stream(ticket.url.split("/").at(-1)!, new AbortController().signal);
+  await reader.speak({ text: reply.text });
+  assert.deepEqual(spoken, ["qwen_vivian", "af_heart", "qwen_aiden", "qwen_aiden"]);
+});
+
 test("Matilda's streaming and file readings use an installed feminine voice without changing the shared reader", async t => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-matilda-"));
   t.after(() => fs.rm(home, { recursive: true, force: true }));

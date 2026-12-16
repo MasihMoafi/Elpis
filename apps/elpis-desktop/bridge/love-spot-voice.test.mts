@@ -6,10 +6,49 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import { createLoveSpot } from "./love-spot-store.cts";
 import { createLoveSpotTalk } from "./love-spot-talk.mts";
+import { CHAT, fixture, offer, required, until } from "./read-aloud.fixtures.mts";
 import { startDesktopServer } from "./server.mts";
 import { createTestTempDir, removeTestTempDir } from "../tests/temp-root.cts";
 
 const enabledAudio = { available: true };
+
+test("Matilda's live call uses Juniper without changing the saved Cove voice for the next chat reading", async t => {
+  const f = await fixture(t, { loveSpotAudio: enabledAudio });
+  f.state.voice = "cove";
+  const call = await f.post("love-spot/voice/call", { sdp: offer });
+  assert.equal(call.status, 200);
+  await until(() => f.controls.some(event => event.type === "sdp"));
+  assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, "juniper");
+  await call.body.cancel();
+  await until(() => f.methods("thread/unsubscribe").length === 1);
+
+  const reading = await f.open();
+  assert.equal((await reading.next()).type, "session");
+  assert.equal((await reading.next()).type, "sdp");
+  assert.equal(required(f.methods("thread/realtime/start")[1]).params.voice, "cove");
+  assert.equal(f.methods("config/batchWrite").length, 0);
+  reading.controller.abort();
+});
+
+for (const speaker of ["matilda", undefined] as const) {
+  test(`board reading uses ${speaker ? "Juniper for Matilda" : "saved Cove for another character"}`, async t => {
+    const f = await fixture(t, { loveSpotAudio: enabledAudio });
+    f.state.voice = "cove";
+    Object.assign(f.client, {
+      settings: async () => ({ main: { model: "text", provider: "openai" } }),
+      models: async () => ({ data: [{ model: "text", inputModalities: ["text"] }] }),
+      createThread: async () => ({ thread: { id: CHAT, modelProvider: "openai" } }),
+      setServiceTier: async () => ({}),
+      send: async () => ({ turn: { id: "board-turn" } }),
+    });
+    assert.equal((await f.post("love-spot/talk", { text: "Hello", model: "text", provider: "openai" })).status, 200);
+    const reading = await f.post("love-spot/voice", { sdp: offer, speaker });
+    assert.equal(reading.status, 200);
+    await until(() => f.controls.some(event => event.type === "sdp"));
+    assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, speaker ? "juniper" : "cove");
+    await reading.body.cancel();
+  });
+}
 
 test("live Matilda carries board/persona context and saves growing speech once; mute and hang-up reject later output", async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lovevoice-unit-"));

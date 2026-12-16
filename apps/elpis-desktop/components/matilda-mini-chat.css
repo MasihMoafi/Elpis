@@ -31,9 +31,17 @@
 .matilda-mini-message, .matilda-mini-status, .matilda-mini-error { flex:none; }
 .matilda-mini-chat .matilda-mini-message { margin-bottom:0; }
 .matilda-mini-message[data-speaker="matilda"] { display:flex; align-items:flex-start; gap:var(--mini-gap); }
-.matilda-mini-reply { display:flex; flex-direction:column; gap:var(--mini-gap); min-width:0; }
+.matilda-mini-message[data-speaker="you"], .matilda-mini-reply {
+  max-width:90%; padding:6px var(--mini-section); line-height:var(--reply-line-height);
+}
+.matilda-mini-reply {
+  display:flex; flex-direction:column; gap:var(--mini-gap); min-width:0;
+  background:var(--composer); border:1px solid var(--hairline);
+  border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel);
+}
 .matilda-mini-reply > button { align-self:flex-start; min-width:0; }
-.matilda-mini-message[data-speaker="you"] { max-width:90%; padding:6px var(--mini-gap); line-height:var(--reply-line-height); }
+.matilda-mini-message .markdown > :first-child { margin-block-start:0; }
+.matilda-mini-message .markdown > :last-child { margin-block-end:0; }
 .matilda-mini-message[data-speaker="you"] .markdown > :is(p,ul,ol,pre) { margin-block:0; }
 .matilda-mini-message[data-speaker="you"] .markdown > :is(p,ul,ol,pre) + :is(p,ul,ol,pre) { margin-top:var(--reply-paragraph-gap); }
 .matilda-mini-message pre { max-width:100%; overflow:auto; }

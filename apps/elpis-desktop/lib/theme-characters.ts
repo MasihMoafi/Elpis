@@ -49,7 +49,7 @@ export async function selectedBoardPortrait(): Promise<string | undefined> {
     reader.readAsDataURL(blob);
   });
 }
-/** The selected palette's character, or null for Matilda herself. */
+/** An explicit companion takes precedence over the palette default. */
 export function useThemeCharacter() {
   const { selectedPalette, selectedCharacter, customThemes } = usePreferences(), { characters } = useCustomCharacters();
   const custom = characters.find(item => item.id === selectedCharacter);

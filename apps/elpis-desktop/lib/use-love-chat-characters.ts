@@ -94,10 +94,12 @@ export function useLoveChatCharacters(
     if (assigned) savePreferences({ loveChatCharacters: JSON.stringify(assigned) });
   }, [assigned]);
   // Only on opening a chat, so choosing another theme while in it is not undone.
-  const character = selected && !isAgent(selected) ? saved[selected.id] : undefined;
+  const id = selected && !isAgent(selected) ? saved[selected.id] : undefined;
+  // Loading custom portraits must not replay a built-in selection after a manual switch.
+  const character = id?.startsWith("custom-") && !loaded ? undefined : id;
   useEffect(() => {
     const now = latest.current;
-    if (!character || (character.startsWith("custom-") && !loaded)) return;
+    if (!character) return;
     if (character === MATILDA || THEME_CHARACTERS[character] || character.startsWith("custom-")) {
       const patch = characterChoice(character, characters, now.themeFollowsLoveChat);
       if (
@@ -106,7 +108,7 @@ export function useLoveChatCharacters(
       )
         savePreferences(patch);
     }
-  }, [selected?.id, character, loaded]);
+  }, [selected?.id, character]);
   return useMemo(
     () => (thread: Thread | null) => conversationSpeaker(thread, identities, characters),
     [identities, characters],

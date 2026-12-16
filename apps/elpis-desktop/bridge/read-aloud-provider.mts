@@ -166,7 +166,7 @@ export function createReadAloudProvider({
       return { ...choice, revision: revision(choice), available: false, reason: (error as Error).message };
     }
   }
-  async function playbackVoice(choice: Awaited<ReturnType<typeof read>>, speaker: unknown) {
+  async function playbackVoice(choice: Awaited<ReturnType<typeof read>>, speaker: unknown, streaming = false) {
     if (speaker === undefined) return choice.voice;
     if (speaker !== "matilda") throw new BridgeError("Unknown speaker.");
     if (choice.source !== "local") {
@@ -179,7 +179,8 @@ export function createReadAloudProvider({
     const kokoroVoices = ["af_heart", ...installed.filter(name => /^[ab]f_/.test(name))];
     const current = choice.voice ?? kokoro.defaultVoice;
     const preferred = current?.startsWith("qwen_") ? [...qwen, ...kokoroVoices] : [...kokoroVoices, ...qwen];
-    return preferred.find(name => installed.includes(name) && (!kokoro.canStream?.(choice.voice) || kokoro.canStream(name))) ?? choice.voice;
+    if (current && preferred.includes(current)) preferred.unshift(current);
+    return preferred.find(name => installed.includes(name) && (!streaming || kokoro.canStream?.(name))) ?? choice.voice;
   }
   async function speak(raw: unknown, signal?: AbortSignal) {
     const input = object(raw, ["text", "revision", "speaker"]) as Record<string, unknown>;
@@ -255,7 +256,7 @@ export function createReadAloudProvider({
       throw new BridgeError("Choose an installed streaming voice.");
     if (input.revision !== undefined && input.revision !== revision(choice))
       throw new BridgeError("Read aloud source changed. Try again.", 409);
-    const voice = await playbackVoice(choice, input.speaker);
+    const voice = await playbackVoice(choice, input.speaker, true);
     for (const [id, job] of prepared) if (Date.now() - job.at > 120_000) prepared.delete(id);
     if (prepared.size >= 24) throw new BridgeError("Stop the previous reading before starting another.", 429);
     const id = randomUUID();

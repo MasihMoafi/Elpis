@@ -4,7 +4,8 @@ import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { ViewBoundary } from "@/components/view-boundary";
 import { appStorage } from "@/lib/projects";
-import { PREFERENCES_KEY } from "@/lib/preferences";
+import { PREFERENCES_KEY, usePreferences } from "@/lib/preferences";
+import { speaksAsMatilda } from "@/lib/use-love-chat-characters";
 import { AppUpdate } from "@/components/app-update";
 import { WindowControls } from "@/components/window-controls";
 import { MatildaCompanion } from "@/components/matilda-companion";
@@ -19,6 +20,7 @@ const LoveSpot = dynamic(() => import("@/components/love-spot"), {
 
 /** The dock uses the same editor and bridge as Elpis, without the chat workspace. */
 export default function LoveSpotWindow() {
+  const preferences = usePreferences();
   const [dark, setDark] = useState(false);
   const [desktop, setDesktop] = useState(false);
   const { attention, autoRead } = useChatAttention({}, console.error);
@@ -47,7 +49,7 @@ export default function LoveSpotWindow() {
     };
   }, []);
   return (
-    <ReadAloud threadId="love-spot" enabled>
+    <ReadAloud threadId="love-spot" matilda={speaksAsMatilda(preferences)} enabled>
       <main className={`flex h-dvh min-w-0 flex-col bg-background text-foreground${dark ? " dark" : ""}`}>
         <title>Love Spot · Elpis</title>
         <div className="title-bar shrink-0">

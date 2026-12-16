@@ -14,6 +14,9 @@ import { useMatildaSpeech } from "@/lib/matilda-speech";
 import { appStorage } from "@/lib/projects";
 const SpeechContext = createContext<Speech | null>(null);
 export const useReadAloud = () => useContext(SpeechContext);
+// A pinned reply can arrive before its reader. Keep it queued until the initial status resolves.
+const ReaderPending = createContext(false);
+export const useReadAloudPending = () => useContext(ReaderPending);
 
 /** One player with generated silence as input. Closing its request also retires its native session. */
 export function ReadAloud({
@@ -473,7 +476,10 @@ export function ReadAloud({
       const response = await fetch(text === undefined ? "/api/love-spot/voice" : "/api/voice/read-aloud", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...(text === undefined ? {} : { threadId, text }), sdp: peer.localDescription?.sdp }),
+        body: JSON.stringify({
+          ...(text !== undefined ? { threadId, text } : matilda ? { speaker: "matilda" } : {}),
+          sdp: peer.localDescription?.sdp,
+        }),
         signal: current.controller.signal,
       });
       if (!response.ok) {
@@ -552,7 +558,7 @@ export function ReadAloud({
             }
       }
     >
-      {children}
+      <ReaderPending.Provider value={!!source.pending}>{children}</ReaderPending.Provider>
     </SpeechContext.Provider>
   );
 }

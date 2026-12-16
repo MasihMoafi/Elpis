@@ -270,6 +270,29 @@ test("Talk is Matilda: who she is goes with every message, and only as text she 
   assert.equal(f.sent.length, 3);
 });
 
+test("switching from a saved character in the pin to the default on the board keeps each reply's own portrait", async t => {
+  const f = await fixture(t);
+  const portrait = `data:image/png;base64,${PNG}`;
+  const persona = "You are Lyra.\n\nExplain with examples from astronomy.";
+  await f.talk.send({ text: "Hello", pinned: true, model: "text", persona, portrait });
+  f.finish("turn-1", "completed", "Hello from Lyra.");
+  await f.talk.idle();
+  await f.talk.send({ text: "Continue", model: "text", persona: "You are Matilda." });
+  f.finish("turn-2", "completed", "Let's continue.");
+  await f.talk.idle();
+
+  assert.equal(f.created.length, 1);
+  assert.deepEqual(f.sent.map(turn => turn.attachments.filter(a => a.name === "Who you are.txt").map(a => a.text)),
+    [[persona], ["You are Matilda."]]);
+  assert.ok(f.sent.every(turn => turn.attachments.every(a => a.dataUrl !== portrait)), "a portrait stays local");
+  const { scene } = await f.store.read();
+  const first = scene.elements.find(e => e.id === "love-face-turn-1");
+  const second = scene.elements.find(e => e.id === "love-face-turn-2");
+  assert.ok(first?.fileId && second?.fileId);
+  assert.equal(scene.files[first.fileId]?.dataURL, portrait);
+  assert.notEqual(scene.files[second.fileId]?.dataURL, portrait);
+});
+
 test("reopening a recorded painting repairs legacy arrow origins while preserving moved arrows and deletions", async t => {
   const f = await fixture(t, { audio: LOVE_SPOT_AUDIO });
   const source = (shapes: unknown[]) => "```excalidraw\n" + JSON.stringify(shapes) + "\n```";

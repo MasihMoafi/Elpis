@@ -19,7 +19,7 @@ const ALL_CHARACTERS = [
   ['palette-ink', 'Ink'],
 ];
 
-test('Matilda takes each palette\'s character across all 11 character themes, is selectable directly in Love Spot, and returns to Matilda on the Elpis palette', async () => {
+test('the portrait follows Appearance until a character is chosen in Love Spot, where all 11 characters and Matilda keep the current palette', async () => {
   const f = await loveSpotFixture();
   try {
     const { page } = f;
@@ -28,6 +28,9 @@ test('Matilda takes each palette\'s character across all 11 character themes, is
     const character = () => pin.locator('img[data-character]').getAttribute('data-character').catch(() => null);
     // Negative: the Elpis palette is Matilda herself.
     assert.equal(await pin.locator('img[data-character]').count(), 0, 'Elpis shows Matilda');
+    const backgrounds = () => page.locator('html').evaluate((root: HTMLElement) =>
+      ['light', 'dark'].map(mode => root.style.getPropertyValue(`--palette-${mode}-background`).trim()));
+    const ice = ['#f7f8fa', '#101215'];
     for (const [palette, name] of ALL_CHARACTERS.slice(0, 3)) {
       await openSettings(page);
       await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
@@ -36,11 +39,7 @@ test('Matilda takes each palette\'s character across all 11 character themes, is
       await page.waitForFunction((name: string) => document.querySelector('.title-bar img[data-character]')?.getAttribute('data-character') === name, name);
       assert.equal(await character(), name);
       assert.ok(await pin.locator('img[data-character]').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), `${name}'s picture loads`);
-      if (name === 'Ice') {
-        const backgrounds = await page.locator('html').evaluate((root: HTMLElement) =>
-          ['light', 'dark'].map(mode => root.style.getPropertyValue(`--palette-${mode}-background`).trim()));
-        assert.deepEqual(backgrounds, ['#f7f8fa', '#101215'], 'Ice carries Silver colours with her portrait');
-      }
+      if (name === 'Ice') assert.deepEqual(await backgrounds(), ice, 'Ice carries Silver colours with her portrait');
     }
     // Pinned, her big face is the character too.
     await pin.click();
@@ -59,6 +58,7 @@ test('Matilda takes each palette\'s character across all 11 character themes, is
       await item.click();
       await page.waitForFunction((expected: string) => document.querySelector('section[aria-label="Pinned Matilda"] img[data-character]')?.getAttribute('data-character') === expected, name);
       assert.equal(await pinned.locator('img[data-character]').getAttribute('data-character'), name);
+      assert.deepEqual(await backgrounds(), ice, `${name} keeps the Ice palette`);
       assert.ok(await pinned.locator('img[data-character]').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), `${name}'s picture loads in Love Spot`);
     }
 
@@ -68,9 +68,52 @@ test('Matilda takes each palette\'s character across all 11 character themes, is
     await page.waitForFunction(() => !document.querySelector('section[aria-label="Pinned Matilda"] img[data-character]'));
     assert.equal(await pinned.locator('img[data-character]').count(), 0, 'Matilda default restored from Love Spot');
 
+    assert.deepEqual(await backgrounds(), ice, 'restoring Matilda keeps the Ice palette');
     await pinned.locator('.matilda-face').click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('.title-bar img[data-character]'));
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Violet and then Matilda survive reload without replacing a custom palette', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  const { STARTER_THEME } = require('../lib/theme-palettes.ts');
+  const theme = {
+    ...STARTER_THEME, id: 'custom-harbour', name: 'Harbour',
+    light: { ...STARTER_THEME.light, accent: '#274860' },
+    dark: { ...STARTER_THEME.dark, accent: '#a0d4f9' },
+  };
+  const f = await fixture({
+    routes: { '/api/characters': () => ({ characters: [] }) },
+    storage: { 'elpis-preferences-v1': JSON.stringify({ selectedPalette: theme.id, customThemes: JSON.stringify([theme]) }) },
+  });
+  try {
+    const { page } = f;
+    const title = page.locator('.title-bar');
+    const picker = title.getByRole('button', { name: 'Character', exact: true });
+    const checkPalette = async () => {
+      const accents = await page.locator('html').evaluate((root: HTMLElement) =>
+        ['light', 'dark'].map(mode => root.style.getPropertyValue(`--palette-${mode}-accent`).trim()));
+      assert.deepEqual(accents, [theme.light.accent, theme.dark.accent]);
+    };
+    await picker.waitFor();
+    await checkPalette();
+    for (const [id, portrait] of [['palette-violet', 'img[data-character="Violet"]'], ['elpis', '.matilda-avatar-light']]) {
+      await picker.click();
+      await page.locator(`[data-matilda-character-menu] [data-character-id="${id}"]`).click();
+      const face = title.locator(`.matilda-pin ${portrait}`);
+      await face.waitFor();
+      await checkPalette();
+      await page.reload();
+      await page.locator('.startup-splash').waitFor({ state: 'detached' });
+      await face.waitFor();
+      await checkPalette();
+      await picker.click();
+      const current = page.locator('[data-matilda-character-menu] [aria-current="true"]');
+      assert.equal(await current.getAttribute('data-character-id'), id);
+      await page.keyboard.press('Escape');
+    }
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
@@ -152,6 +195,45 @@ test('the character picker offers existing characters without a creation action'
     assert.ok(await menu.locator('[data-character-id="elpis"]').count());
     await menu.locator('[data-character-id="palette-paper"]').click();
     await page.waitForFunction(() => document.querySelector('.title-bar .matilda-pin img[data-character]')?.getAttribute('data-character') === 'Ice');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+for (const follow of [false, true]) test(`reopening Violet restores her conversation and ${follow ? 'uses her palette when enabled' : 'keeps the current palette by default'}`, async () => {
+  const { fixture, CWD } = require('./parity-fixture.cts');
+  const { BUILT_IN_THEMES } = require('../lib/theme-palettes.ts');
+  const threads = ['chat-a', 'chat-b'].map(id => ({ id, name: 'Love Spot', cwd: CWD, status: { type: 'idle' } }));
+  const preferences = {
+    selectedPalette: 'palette-paper',
+    loveChatCharacters: JSON.stringify({ 'chat-a': 'palette-violet', 'chat-b': 'palette-gold' }),
+    ...(follow ? { themeFollowsLoveChat: true } : {}),
+  };
+  const f = await fixture({
+    threads,
+    chat: [['one', 'Where shall we meet?', 'At the library.']],
+    storage: { 'elpis-preferences-v1': JSON.stringify(preferences) },
+    routes: {
+      '/api/characters': () => ({ characters: [] }),
+      '/api/threads/chat-b': () => ({
+        thread: threads[1], nextCursor: null,
+        data: [{ turnId: 'two', item: { id: 'other-reply', type: 'agentMessage', text: 'Bring the sketchbook.' } }],
+      }),
+    },
+  });
+  try {
+    const { page } = f;
+    const violet = ['chat-a', 'Violet', 'At the library.', 'palette-violet'];
+    const gold = ['chat-b', 'Gold', 'Bring the sketchbook.', 'palette-gold'];
+    for (const [id, name, text, palette] of [violet, gold, violet]) {
+      await f.open(id);
+      await page.locator(`.title-bar .matilda-pin img[data-character="${name}"]`).waitFor();
+      const reply = page.locator('.message.agent:visible').filter({ hasText: text });
+      assert.equal(await reply.locator('.speaker').innerText(), name);
+      assert.equal(await page.locator('.message.agent:visible').count(), 1);
+      const expected = BUILT_IN_THEMES.find((theme: { id: string }) => theme.id === (follow ? palette : preferences.selectedPalette));
+      const accent = await page.locator('html').evaluate((root: HTMLElement) => root.style.getPropertyValue('--palette-light-accent').trim());
+      assert.equal(accent, expected.light.accent, `${name} opens with ${expected.name} colours`);
+    }
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

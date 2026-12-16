@@ -28,7 +28,7 @@ export function herReplies(entries: Entry[], earlier: Set<string>): SpokenReply[
 export type MiniVoice = {
   said: Map<string, number>;
   stopped: Set<string>;
-  live: { id: string; speech: LiveSpeech } | null;
+  live: LiveSpeech | null;
   suppress: boolean;
 };
 
@@ -53,7 +53,7 @@ export function speakReplies(
   { busy, enabled, open }: { busy: boolean; enabled: boolean; open: (id: string) => LiveSpeech | null },
 ) {
   let unavailable = false;
-  for (const { id, text } of replies) {
+  for (const [index, { id, text }] of replies.entries()) {
     const shown = shownReply(text);
     if (state.suppress || state.stopped.has(id) || !enabled) {
       state.said.set(id, wordCount(speakable(shown)));
@@ -61,26 +61,28 @@ export function speakReplies(
       if (!enabled) state.live = null;
       continue;
     }
-    const ready = speakablePrefix(shown, busy),
+    // Once the next item starts, the previous item’s unpunctuated tail belongs before it.
+    const ready = speakablePrefix(shown, busy && index === replies.length - 1),
       said = state.said.get(id) ?? 0,
       start = afterWords(ready, said);
     const next = start < 0 ? "" : ready.slice(start);
     if (!next.trim()) continue;
-    if (state.live?.id !== id) {
+    // Opening a new player stops the current one and drops its queued audio.
+    if (!state.live) {
       const opened = open(id);
       if (!opened) {
         unavailable = true;
         state.said.set(id, wordCount(speakable(shown)));
         continue;
       }
-      state.live = { id, speech: opened };
+      state.live = opened;
     }
     state.said.set(id, said + wordCount(next));
-    state.live.speech.feed(next);
+    state.live.feed(next);
   }
   if (!busy) {
     state.suppress = false;
-    state.live?.speech.end();
+    state.live?.end();
     state.live = null;
   }
   return unavailable;

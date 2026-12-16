@@ -18,9 +18,10 @@ test('leaving an open edit never sends it on leave or return, but completion sen
     '@/lib/api': { api: async (_url: string, body: { text: string }) => { if (body) posts.push(body.text); return {}; } },
     '@/lib/projects': { appStorage: () => ({ getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value) }) },
     '@/lib/matilda': { PROTOCOL: 'persona', savedPersona: () => 'persona', keepPersona: async () => {} },
-    '@/lib/preferences': { usePreferences: () => ({}) },
+    '@/lib/preferences': { usePreferences: () => ({ selectedCharacter: '' }) },
+    '@/lib/custom-character-types.mts': require('../lib/custom-character-types.mts'),
     '@/lib/custom-characters': { useCustomCharacters: () => ({ characters: [] }) },
-    '@/lib/theme-characters': { selectedBoardPortrait: async () => undefined },
+    '@/lib/theme-characters': { selectedBoardPortrait: async () => undefined, useCompanionName: () => 'Matilda' },
     '@/lib/error-text.mts': { errorText: String },
   };
   const file = path.join(__dirname, '../components/love-spot-matilda.tsx');

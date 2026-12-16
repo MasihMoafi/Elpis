@@ -12,12 +12,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import { PROTOCOL, keepPersona, savedPersona } from "@/lib/matilda";
+import { DEFAULT_PERSONALITY, PROTOCOL, keepPersona, savedPersona } from "@/lib/matilda";
 import { appStorage } from "@/lib/projects";
 import { errorText } from "@/lib/error-text.mts";
+import { CHARACTER_LIMITS } from "@/lib/custom-character-types.mts";
 import { useCustomCharacters } from "@/lib/custom-characters";
 import { usePreferences } from "@/lib/preferences";
-import { selectedBoardPortrait } from "@/lib/theme-characters";
+import { selectedBoardPortrait, useCompanionName } from "@/lib/theme-characters";
 
 /** How long the board stays quiet before she looks at what was written or drawn (ms). */
 const QUIET = 300;
@@ -99,6 +100,10 @@ export function useMatilda({
     [replying, setReplying] = useState(false);
   const { selectedCharacter } = usePreferences(),
     { characters } = useCustomCharacters();
+  const character = characters.find(item => item.id === selectedCharacter);
+  const unavailable = selectedCharacter.startsWith("custom-") && !character;
+  const name = useCompanionName();
+  const title = unavailable ? "Character personality" : `Who ${name} is`;
   useEffect(() => {
     setPersona(savedPersona());
   }, [selectedCharacter, characters]);
@@ -383,12 +388,10 @@ export function useMatilda({
     }
   }, []);
   return {
-    persona,
-    keep: (value: string) => {
-      setPersona(value);
-      void keepPersona(value).catch(cause =>
-        latest.current.onError(errorText(cause, "Personality could not be saved.")),
-      );
+    personaEditor: { selectedCharacter, character, unavailable, title, name, persona },
+    keep: async (value: string) => {
+      await keepPersona(value, selectedCharacter);
+      setPersona(savedPersona());
     },
     replying,
     notice,
@@ -401,48 +404,63 @@ export function useMatilda({
 export function MatildaWho({
   open,
   onOpenChange,
-  persona,
+  editor,
   onSave,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  persona: string;
-  onSave: (persona: string) => void;
+  editor: ReturnType<typeof useMatilda>["personaEditor"];
+  onSave: (persona: string) => Promise<void>;
 }) {
-  const [draft, setDraft] = useState(persona);
+  const { selectedCharacter, character, unavailable, title, name, persona } = editor;
+  const usual = character ? DEFAULT_PERSONALITY : PROTOCOL;
+  const [edit, setEdit] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const draft = edit ?? character?.personality ?? (unavailable ? "" : persona);
+  const limit = character ? CHARACTER_LIMITS.personality : 4000;
   useEffect(() => {
-    if (open) setDraft(persona);
-  }, [open, persona]);
+    setEdit(null);
+    setError("");
+  }, [open, selectedCharacter]);
+  const save = async () => {
+    setSaving(true);
+    try {
+      await onSave(draft);
+      onOpenChange(false);
+    } catch (cause) {
+      setError(errorText(cause, "Personality could not be saved."));
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={next => { if (!saving) onOpenChange(next); }}>
       <AlertDialogContent role="dialog">
         <AlertDialogHeader>
-          <AlertDialogTitle>Who Matilda is</AlertDialogTitle>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
-            She follows this protocol in everything she answers. Write her the method of any profession you like.
+            {unavailable ? "The selected character is unavailable." :
+              `Describe how ${name} should respond in the pinned chat and on the board.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <Textarea
-          aria-label="Who Matilda is"
+          aria-label={title}
+          disabled={saving || unavailable}
           rows={8}
           value={draft}
-          onChange={event => setDraft(event.target.value)}
+          onChange={event => setEdit(event.target.value)}
           autoFocus
         />
+        {draft.length > limit ? <p role="alert">Use at most {limit} characters.</p> : error && <p role="alert">{error}</p>}
         <AlertDialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button variant="outline" disabled={draft === PROTOCOL} onClick={() => setDraft(PROTOCOL)}>
-            Back to her usual way
+          <Button variant="outline" disabled={saving || unavailable || draft === usual} onClick={() => setEdit(usual)}>
+            {character ? "Use default personality" : "Back to her usual way"}
           </Button>
-          <Button
-            disabled={!draft.trim()}
-            onClick={() => {
-              onSave(draft);
-              onOpenChange(false);
-            }}
-          >
+          <Button disabled={saving || unavailable || draft.length > limit || !draft.trim()} onClick={() => void save()}>
             Save
           </Button>
         </AlertDialogFooter>

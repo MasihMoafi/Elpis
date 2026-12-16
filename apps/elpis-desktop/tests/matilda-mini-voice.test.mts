@@ -87,6 +87,34 @@ test("long prose streams whole words and a repeated final snapshot never replays
   assert.equal(ended, 1);
 });
 
+test("a second reply item plays after the first item's tail without restarting the pinned reader", () => {
+  const voice = miniVoice(), played: string[] = [];
+  let opened = 0, ended = 0;
+  const update = (items: string[], busy: boolean) =>
+    speakReplies(voice, items.map((text, index) => ({ id: `turn:reply-${index}`, text })), {
+      busy, enabled: true,
+      open: () => {
+        opened++;
+        return {
+          feed: text => played.push(...words(text)),
+          end: () => { ended++; },
+          done: Promise.resolve(),
+        };
+      },
+    });
+
+  const first = "Start here. One last thought";
+  update([first], true);
+  assert.deepEqual(played, words("Start here."));
+  update([first, "Next step. Still"], true);
+  assert.deepEqual(played, words("Start here. One last thought Next step."));
+  assert.equal(ended, 0);
+  update([first, "Next step. Still writing"], false);
+  assert.deepEqual(played, words("Start here. One last thought Next step. Still writing"));
+  assert.equal(opened, 1, "opening a second player would cut off the queued speech");
+  assert.equal(ended, 1);
+});
+
 test("a reply with a painting and a list is spoken as shown, without the painting", async t => {
   const reply = [
     "<!--matilda:listening-->",

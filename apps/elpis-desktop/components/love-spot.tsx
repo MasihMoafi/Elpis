@@ -273,7 +273,7 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
       <MatildaWho
         open={whoOpen}
         onOpenChange={setWhoOpen}
-        persona={matilda.persona}
+        editor={matilda.personaEditor}
         onSave={persona => matilda.keep(persona)}
       />
       {accountsOpen && (
@@ -358,7 +358,7 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
                 <MainMenu.DefaultItems.ClearCanvas />
                 <MainMenu.Separator />
                 <MainMenu.Item icon={<Heart size={16} aria-hidden="true" />} onSelect={() => setWhoOpen(true)}>
-                  Who Matilda is…
+                  {matilda.personaEditor.title}…
                 </MainMenu.Item>
                 <MainMenu.Item
                   icon={<ModelsIcon size={16} aria-hidden="true" />}

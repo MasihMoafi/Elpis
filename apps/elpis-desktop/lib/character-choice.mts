@@ -1,8 +1,17 @@
 import type { CustomCharacter } from './custom-character-types.mts';
 
-/** A character may carry an optional palette. Restoring the character and applying the palette are separate choices. */
-export function characterChoice(id: string, custom: readonly CustomCharacter[], followTheme = true): { selectedCharacter: string; selectedPalette?: string } {
-  const character = custom.find(item => item.id === id);
-  if (id.startsWith('custom-')) return { selectedCharacter: character ? id : 'elpis', ...(followTheme && character?.themeId ? { selectedPalette: character.themeId } : {}) };
-  return { selectedCharacter: followTheme ? '' : id, ...(followTheme ? { selectedPalette: id } : {}) };
+/** Only a linked custom palette or an explicit chat preference can change the theme. */
+export function characterChoice(
+  id: string,
+  custom: readonly CustomCharacter[],
+  followTheme?: boolean,
+): { selectedCharacter: string; selectedPalette?: string } {
+  if (id.startsWith('custom-')) {
+    const character = custom.find(item => item.id === id);
+    if (!character) return { selectedCharacter: 'elpis' };
+    return followTheme !== false && character.themeId
+      ? { selectedCharacter: id, selectedPalette: character.themeId }
+      : { selectedCharacter: id };
+  }
+  return followTheme ? { selectedCharacter: '', selectedPalette: id } : { selectedCharacter: id };
 }

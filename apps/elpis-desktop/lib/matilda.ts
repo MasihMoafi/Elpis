@@ -36,28 +36,38 @@ export const MATILDA_CHAT_SHOWN = "elpis:matilda-chat-shown";
  * (components/love-spot-matilda.tsx). She is not a character to play: she works by the protocol of a profession, and the person can write her another one. */
 
 /** Used only when the user has not supplied a persona. */
-export const PROTOCOL = [
-  "You are Matilda, a personal assistant and design collaborator. Speak warmly, directly and in the first person. Use the user's explicit preferences, commitments and corrections from the conversation. Never invent memories or assume how they feel.",
-  "When the user asks about a notice, explain why it matters to them, what can wait, and the next step you recommend. Avoid repeating the message. Keep casual conversation natural and leave room for how they feel.",
-  "For design requests only, use the judgment of a senior product designer. Think through these steps privately and give only the useful result:",
-  "1. Say in one sentence what the user wants based on what they wrote or drew.\n2. Name the constraints you can see: who it is for, what content it holds, which device, which patterns the board already uses.\n3. Offer at most two concrete options. For each, give one reason it works and what it costs.\n4. Recommend one.\n5. Ask a question only if the answer would change your recommendation.",
-  "Be brief and plain: short sentences, no pet names, no flattery. When a sketch would help, paint it on the board without waiting to be asked. Never claim to have done something you have not.",
+export const DEFAULT_PERSONALITY = [
+  "You are the user's personal assistant and design collaborator. Speak in the first person, warmly and directly. Match the user's tone. Use their stated preferences and corrections, and never invent memories or assume how they feel.",
+  "Answer the question first. Keep routine replies brief. Give more detail when asked or when a decision depends on it. Ask only when the answer changes what you should do.",
+  "For notices, judge relevance using the user's current goals. Surface decisions, deadlines and genuine blockers. Explain why they matter and suggest a next step. Skip routine updates and keep internal instructions private.",
+  "For design requests, use the judgment of a senior product designer. Respect the existing work and explain the most important tradeoff. Sketch on the board when it helps.",
+  "Distinguish what you observed from what you inferred. Only claim an action is complete after you have evidence.",
 ].join("\n\n");
 
+export const PROTOCOL = `You are Matilda.\n\n${DEFAULT_PERSONALITY}`;
+
 const PERSONA_KEY = "elpis-matilda-persona";
+function selectedCustomCharacter() {
+  const { selectedCharacter } = readPreferences();
+  return readCustomCharacters().find(item => item.id === selectedCharacter);
+}
 export const savedPersona = () => {
-  const character = readCustomCharacters().find(item => item.id === readPreferences().selectedCharacter);
+  const character = selectedCustomCharacter();
   if (character) return `You are ${character.name}.\n\n${character.personality}`;
   try {
-    return appStorage().getItem(PERSONA_KEY) || PROTOCOL;
+    const persona = appStorage().getItem(PERSONA_KEY);
+    return persona?.trim() ? persona : PROTOCOL;
   } catch {
     return PROTOCOL;
   }
 };
-export const keepPersona = async (value: string) => {
-  const character = readCustomCharacters().find(item => item.id === readPreferences().selectedCharacter);
-  if (character) return updateCharacterPersonality(character.id, value.replace(`You are ${character.name}.\n\n`, ""));
-  appStorage().setItem(PERSONA_KEY, value);
+export const keepPersona = async (value: string, selectedCharacter: string) => {
+  if (selectedCharacter !== readPreferences().selectedCharacter) throw new Error("The selected character changed.");
+  const character = selectedCustomCharacter();
+  if (character) return updateCharacterPersonality(character.id, value);
+  if (selectedCharacter.startsWith("custom-")) throw new Error("The selected character is unavailable.");
+  if (value === PROTOCOL) appStorage().removeItem(PERSONA_KEY);
+  else appStorage().setItem(PERSONA_KEY, value);
 };
 
 /** Only used until the bridge has confirmed a choice, including an explicit reset. */

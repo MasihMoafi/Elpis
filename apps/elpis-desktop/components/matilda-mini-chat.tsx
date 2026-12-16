@@ -13,7 +13,7 @@ import { Dictation } from "@/components/dictation";
 import { insertTranscript } from "@/lib/dictation";
 import { isSendKey, usePreferences } from "@/lib/preferences";
 import { setMatildaMuted, useMatildaSpeech } from "@/lib/matilda-speech";
-import { useReadAloud } from "@/components/read-aloud";
+import { useReadAloud, useReadAloudPending } from "@/components/read-aloud";
 import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
 import { herReplies, miniVoice, shownReply, speakReplies } from "@/components/matilda-mini-voice";
 import { SendIcon } from "@/components/elpis-icons";
@@ -315,11 +315,13 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     draft = useRef(chat.draft);
   draft.current = chat.draft;
   const speech = useReadAloud(),
+    readerPending = useReadAloudPending(),
     speechRef = useRef(speech);
   speechRef.current = speech;
   const preferences = usePreferences();
   const voice = useRef(miniVoice());
   const sharedVoice = useMatildaSpeech();
+  const voiceLoaded = useRef(false);
   const [voiceError, setVoiceError] = useState(""),
     toldUnavailable = useRef(false);
   const stopSpeech = useCallback(() => {
@@ -338,7 +340,10 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
   );
   useEffect(() => () => stopSpeech(), [stopSpeech]);
   useEffect(() => {
-    if (!chat.earlier) return;
+    // The initial muted value is a placeholder. Keep early words until the saved setting arrives.
+    // Later pending changes are deliberate mute actions and must stop playback immediately.
+    if (!sharedVoice.pending) voiceLoaded.current = true;
+    if (!chat.earlier || !voiceLoaded.current || (readerPending && !sharedVoice.muted)) return;
     if (sharedVoice.muted && (voice.current.live || (speech?.active && voice.current.said.has(speech.active))))
       speech?.stop();
     const unavailable = speakReplies(voice.current, herReplies(chat.conversation.entries.filter(entry => !notice(entry)), chat.earlier), {
@@ -351,7 +356,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
       toldUnavailable.current = true;
       setVoiceError("The selected read aloud source is unavailable. Check Models & accounts.");
     }
-  }, [chat.conversation, chat.earlier, sharedVoice.muted, speech]);
+  }, [chat.conversation, chat.earlier, sharedVoice.muted, sharedVoice.pending, readerPending, speech]);
   useEffect(() => {
     if (speech?.error) setVoiceError(speech.error.message);
   }, [speech?.error]);

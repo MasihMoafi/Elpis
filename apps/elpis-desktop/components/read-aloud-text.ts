@@ -164,9 +164,9 @@ export function replayBuffer() {
 }
 
 /** The chosen read-aloud source; refresh after Settings changes it. */
-type ReaderStatus = { available: boolean; revision?: string; streaming?: boolean; nativeTempo?: boolean; preferredSpeed?: number };
+type ReaderStatus = { available: boolean; pending?: boolean; revision?: string; streaming?: boolean; nativeTempo?: boolean; preferredSpeed?: number };
 export function useReadAloudSource() {
-  const [source, setSource] = useState<ReaderStatus>({ available: false });
+  const [source, setSource] = useState<ReaderStatus>({ available: false, pending: true });
   useEffect(() => {
     let active = true,
       request = 0;

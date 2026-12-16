@@ -33,7 +33,7 @@ import {
 } from "@/lib/theme-characters";
 import { shortcutTitle } from "@/lib/shortcuts";
 
-/** Love Spot and the companion share the same character and palette choice. */
+/** Love Spot and the companion share the selected character. */
 export function MatildaCharacterPicker({ compact = false }: { compact?: boolean }) {
   const preferences = usePreferences(),
     { selectedPalette } = preferences,

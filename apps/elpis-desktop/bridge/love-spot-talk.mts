@@ -22,6 +22,7 @@ import { boardNoticeId } from "../lib/love-activity.ts";
 import { splitPainting, withoutPainting } from "./love-spot-painting.cts";
 import { LOVE_SPOT_AUDIO } from "../lib/love-spot-audio.mts";
 import { replyPortrait } from "./matilda-face.cts";
+import voiceHandoff from "./voice-handoff.cts";
 
 // Board notices can predate the linked chat or its latest history page. Keep the
 // recorded copy when present, including its real turn ID and original text.
@@ -82,11 +83,16 @@ export function createLoveSpotTalk({
     turnPages = new Map<string, { page: Page; boardQuestion: boolean }>(),
     fastAsked = new Set<string>(),
     seen = new Map<string, string>();
+  const internalInput = (turnId: string, item: Item) =>
+    item.type === "userMessage" &&
+    (voiceHandoff.isVoiceHandoff(item) || (threadId && client.scheduledInputs?.hidden(threadId, turnId, item)));
   /** The panel shows her note, not the block she paints with. */
   const shown = (entry: Entry) => {
+    // A board notice can warm this cache before the scheduler restores its receipts.
+    if (internalInput(entry.turnId, entry.item)) return null;
+    if (entry.item.type !== "agentMessage") return entry;
     const writing = writer.now();
     const buffer = writing?.id === entry.turnId && writing.items.get(entry.item.id)?.buffer;
-    if (entry.item.type !== "agentMessage") return entry;
     const raw = entry.item.text ?? "";
     const notice = entry.item.id.startsWith("notice-");
     const text = buffer && !writing!.done ? buffer.text() : withoutPainting(raw);
@@ -103,7 +109,7 @@ export function createLoveSpotTalk({
     };
   };
   const snapshot = () => ({
-    thread,
+    thread: thread && client.scheduledInputs ? client.scheduledInputs.project(thread) : thread,
     entries: entries.map(shown).filter(entry => entry !== null),
     busy: !!sending || !!activeTurnId,
     activeTurnId,
@@ -202,6 +208,8 @@ export function createLoveSpotTalk({
     }
     if (method === "item/started" && params.item?.type === "agentMessage") upsert(params.turnId, params.item);
     if (method === "item/completed" && ["userMessage", "agentMessage"].includes(params.item?.type as string)) {
+      // An internal input cannot acknowledge a pending message from the pin.
+      if (internalInput(params.turnId, params.item)) return;
       if (params.item.type === "userMessage")
         entries = entries.filter(e => e.turnId !== params.turnId || !e.item.id.startsWith("love-prompt-"));
       upsert(params.turnId, params.item);
