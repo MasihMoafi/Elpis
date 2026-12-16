@@ -300,7 +300,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
           className="matilda-pin"
           data-speaking={voice.speaking || undefined}
           aria-label="Pin Matilda"
-          title={important ? "Read important notices" : nudge ? "Matilda has a message for you. Pin her to read it." : "Pin Matilda"}
+          title={important ? "Read important notices" : "Pin Matilda"}
           disabled={busy}
           onClick={() => void act("pin", important)}
         >
@@ -319,13 +319,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
               </>
             )}
             {voice.speaking && <span className="matilda-speaking-ring" aria-hidden="true" />}
-            {/* A message of hers shows on her button by itself (11 Nov, Masih: "the pin should show like 1 message
-              for me, proactively not when I click on it"); pinning her opens it. */}
-            {badge || (nudge && (
-              <span className="matilda-pin-count" role="status" aria-label="1 message from Matilda">
-                1
-              </span>
-            ))}
+            {badge}
           </>
         </Button>
       )}

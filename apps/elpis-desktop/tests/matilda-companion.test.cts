@@ -462,9 +462,7 @@ test('pinned Matilda says when the sidebar is full, and Tidy asks Elpis', async 
   } finally { await f.close(); }
 });
 
-// 11 Nov, Masih: "the pin should show like 1 message for me, proactively not when I click on it." With her not
-// floating, her title-bar button carries the count by itself; pinning her shows the message.
-test('a message of Matilda shows as a count on her title-bar button, and pinning her shows it', async () => {
+for (const zenMode of [false, true]) test(`a sidebar suggestion never claims an unread message (Zen ${zenMode})`, async () => {
   const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
   const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
   const chat = (id: string, name: string, extra: object = {}) => ({
@@ -472,7 +470,8 @@ test('a message of Matilda shows as a count on her title-bar button, and pinning
     desktopAccess: { writable: true, mode: 'direct' }, ...extra,
   });
   const loose = Array.from({ length: 10 }, (_, n) => chat(`loose-${n}`, `Loose chat ${n}`));
-  const more = { threads: [chat('elpis', 'Elpis', { motherAgent: true }), ...loose], readyThreadId: 'loose-0' };
+  const more = { threads: [chat('elpis', 'Elpis', { motherAgent: true }), ...loose], readyThreadId: 'loose-0',
+    storage: { 'elpis-preferences-v1': JSON.stringify({ zenMode }) } };
   let pinned = false;
   const f = await fixture({ width: 1100, height: 800, ...more, routes: {
     '/api/love-spot/companion': body => {
@@ -484,13 +483,22 @@ test('a message of Matilda shows as a count on her title-bar button, and pinning
     const { page } = f;
     const button = page.getByRole('button', { name: 'Pin Matilda', exact: true });
     await button.waitFor();
-    const count = button.getByRole('status', { name: '1 message from Matilda', exact: true });
-    await count.waitFor();
-    assert.equal((await count.innerText()).trim(), '1');
-    assert.equal(await page.getByRole('status', { name: 'Matilda says', exact: true }).count(), 0, 'the message itself waits for the pin');
+    await page.locator('aside.sidebar .thread-row').first().waitFor();
+    assert.equal(await button.getAttribute('title'), 'Pin Matilda');
+    assert.equal(await button.locator('.matilda-pin-count').count(), 0);
+    const note = page.getByRole('status', { name: 'Matilda says', exact: true });
+    assert.equal(await note.count(), 0);
     await button.click();
     await page.getByRole('region', { name: 'Pinned Matilda', exact: true }).waitFor();
-    const note = page.getByRole('status', { name: 'Matilda says', exact: true });
+    if (zenMode) {
+      assert.equal(await note.count(), 0);
+      await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+      const toggle = page.getByRole('switch', { name: 'Zen mode', exact: true });
+      await toggle.waitFor();
+      assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+      await toggle.click();
+      await page.keyboard.press('Escape');
+    }
     await note.waitFor();
     assert.match(await note.innerText(), /Your sidebar is filling up: 10 chats outside a project/);
     assert.deepEqual(f.errors, []);
