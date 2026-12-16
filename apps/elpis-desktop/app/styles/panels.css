@@ -9,7 +9,7 @@
 .thread-dot[data-state="error"] { border-color:var(--destructive); background:var(--destructive); }
 .thread-dot.workflow-mark { display:inline-block; margin:0 3px; border-color:var(--workflow-colour); background:var(--workflow-colour); vertical-align:middle; }
 /* The read button’s hit area fills this slot without covering the arrow or chat link. */
-.conversation-state-slot, .conversation-activity-slot { position:relative; display:flex; align-items:center; justify-content:center; flex-shrink:0; width:var(--icon-size); height:24px; }
+.conversation-state-slot, .conversation-activity-slot { display:flex; align-items:center; justify-content:center; flex-shrink:0; width:var(--icon-size); height:24px; }
 /* Reserve the same column even when a chat has no children. */
 .conversation-state-slot { margin-inline-start:calc(var(--disclosure-inset) + var(--disclosure-size) + var(--disclosure-gap)); }
 :is(.conversation-state-slot, .conversation-activity-slot) .thread-dot { margin:0; }
