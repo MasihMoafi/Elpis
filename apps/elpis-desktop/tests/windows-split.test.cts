@@ -1,4 +1,4 @@
-const { threadMenuItem } = require('./controls.cts');
+const { checkZenLeaf, threadMenuItem } = require('./controls.cts');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -137,6 +137,7 @@ test('the desktop Zen leaf stays centered and keyboard accessible as the title b
     const check = async (pressed: boolean) => {
       assert.equal(await zen.getAttribute('aria-pressed'), String(pressed));
       assert.match(await zen.getAttribute('title'), pressed ? /Turn off Zen/ : /Turn on Zen/);
+      await checkZenLeaf(zen, pressed);
       const geometry = await zen.evaluate((button: HTMLElement) => {
         const glyph = button.querySelector('svg')!.getBoundingClientRect();
         const box = button.getBoundingClientRect();

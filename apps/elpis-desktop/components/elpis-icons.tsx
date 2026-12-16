@@ -1,9 +1,21 @@
 "use client";
 
 import type { SVGProps } from "react";
-import { Diamond } from "lucide-react";
+import { Diamond, Leaf } from "lucide-react";
 import { AGENTS_ARTWORK } from "@/components/agents-artwork";
 import { MUSIC_ARTWORK } from "@/components/music-artwork";
+
+/** The leaf follows Zen state independently of the selected accent. */
+export function ZenLeaf({ enabled }: { enabled: boolean }) {
+  return (
+    <Leaf
+      size={16}
+      aria-hidden="true"
+      fill={enabled ? "var(--zen-leaf-green)" : "var(--zen-leaf-yellow)"}
+      stroke={enabled ? "var(--success)" : "var(--warning)"}
+    />
+  );
+}
 
 /** Elpis's own icons: drawn with ImageGen as one sheet (16 October 2026), traced with SVG Studio.
  * Icons default to the text colour; `size` sets width and height in pixels. */

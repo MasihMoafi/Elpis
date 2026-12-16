@@ -4,6 +4,8 @@
 @import "./styles/panels.css";
 
 :root {
+  --zen-leaf-green:#32b65b;
+  --zen-leaf-yellow:#f4d937;
   --annotation-blue:#2f6fed;
   --annotation-ink:#fff;
   --dictation-stop:oklch(70.4% 0.191 22.216);

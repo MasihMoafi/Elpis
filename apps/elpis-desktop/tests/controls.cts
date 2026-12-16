@@ -256,4 +256,15 @@ async function reopenChat(page: Page) {
   await page.locator(`.thread-row[data-thread-id="${id}"] .thread-link`).first().click();
 }
 
-module.exports = { reopenChat, untilTrue, scrollToLoadEarlier, openBoardTools, openPatterns, rowAction, threadMenuItem, dismissThreadMenu, LOGO_ACCENT, assertDialogActionsExplained, captureReview, chooseOption, chooseTheme, controlValue, guardDesktopStore, leaveSettings, openSettings, optionsCut, oranges, unapprovedOranges, sidebar, widenSidePanel };
+/** Both Zen controls must visibly change the leaf interior, even with a custom accent. */
+async function checkZenLeaf(control: Locator, enabled: boolean) {
+  const fill = await control.locator('svg:visible').evaluate(svg => {
+    const shape = svg.querySelector('path') ?? svg;
+    return getComputedStyle(shape).fill;
+  });
+  const [red = 0, green = 0, blue = 0] = (fill.match(/\d+/g) ?? []).map(Number);
+  const matches = enabled ? green > red && green > blue : red >= green && green > blue * 2;
+  if (!matches || !fill.startsWith('rgb(')) throw Error(`Expected a solid ${enabled ? 'green' : 'yellow'} Zen leaf, got ${fill}`);
+}
+
+module.exports = { checkZenLeaf, reopenChat, untilTrue, scrollToLoadEarlier, openBoardTools, openPatterns, rowAction, threadMenuItem, dismissThreadMenu, LOGO_ACCENT, assertDialogActionsExplained, captureReview, chooseOption, chooseTheme, controlValue, guardDesktopStore, leaveSettings, openSettings, optionsCut, oranges, unapprovedOranges, sidebar, widenSidePanel };

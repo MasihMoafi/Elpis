@@ -7,6 +7,7 @@ type Options = { colorScheme?: string; nativeClipboard?: boolean; width: number;
 type TestWindow = typeof window & { __push(patch: object): void };
 const test: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
+const { checkZenLeaf } = require('./controls.cts');
 const { loveSpotFixture }: { loveSpotFixture(options: LoveSpotOptions): Promise<LoveSpotFixture> } = require('./love-spot-fixture.cts');
 
 // Fitting her into a narrow window is temporary: it never rewrites where she was put (27 Oct: she "jumps from top
@@ -447,11 +448,12 @@ for (const zenMode of [false, true]) test(`chats outside projects never prompt M
     await toggle.waitFor();
     assert.equal(await toggle.getAttribute('aria-checked'), String(zenMode));
     assert.equal(await mini.getByText('Zen', { exact: true }).count(), 0);
-    assert.equal(await toggle.locator('svg:visible').count(), 1);
+    await checkZenLeaf(toggle, zenMode);
     await toggle.hover();
     await page.getByRole('tooltip').filter({ hasText: zenMode ? 'Turn off Zen' : 'Turn on Zen' }).waitFor();
     await toggle.press('Space');
     await mini.getByRole('switch', { name: 'Zen mode', checked: !zenMode }).waitFor();
+    await checkZenLeaf(toggle, !zenMode);
     await page.keyboard.press('Escape');
     await page.getByRole('dialog', { name: 'Small chat with Matilda', exact: true }).waitFor({ state: 'hidden' });
     assert.equal(await note.count(), 0, 'changing Zen mode should not prompt a tidy');

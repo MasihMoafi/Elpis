@@ -1,6 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { PanelLeft, Pause, Play, Leaf } from "lucide-react";
-import { StopIcon } from "@/components/elpis-icons";
+import { PanelLeft, Pause, Play } from "lucide-react";
+import { StopIcon, ZenLeaf } from "@/components/elpis-icons";
 import { useReadAloud } from "@/components/read-aloud";
 import { AppMenus } from "@/components/app-menus";
 import { AppUpdate } from "@/components/app-update";
@@ -84,7 +84,7 @@ export function WorkspaceTitleBar({
       title={preferences.zenMode ? "Turn off Zen and unpin this window" : "Turn on Zen to pin this window and quiet routine alerts"}
       onClick={() => savePreferences({ zenMode: !preferences.zenMode })}
     >
-      <Leaf size={16} aria-hidden="true" />
+      <ZenLeaf enabled={preferences.zenMode} />
     </Button>
   );
   return (

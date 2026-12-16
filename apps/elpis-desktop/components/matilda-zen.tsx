@@ -1,11 +1,12 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ChevronRight, Leaf, Maximize, MessageSquare, Minimize } from "lucide-react";
+import { ChevronRight, Maximize, MessageSquare, Minimize } from "lucide-react";
 import { agentState } from "@/lib/agents";
 import { title, type Thread } from "@/lib/api";
 import { workflowBlockers, type WorkflowBlocker } from "@/lib/workflow-blockers";
 import { savePreferences } from "@/lib/preferences";
+import { ZenLeaf } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { WorkspaceController } from "@/components/use-workspace-controller";
@@ -127,7 +128,7 @@ export function ZenToggle() {
           size="icon-sm"
           onClick={() => savePreferences({ zenMode: !zen.enabled })}
         >
-          <Leaf size={16} aria-hidden="true" />
+          <ZenLeaf enabled={zen.enabled} />
         </Button>
       </Tooltip>
       {(zen.enabled || full) && (
