@@ -14,15 +14,13 @@ export function WorkflowChanges({ review, pending }: { review: WorkflowReview; p
   const merged = review.status === "merged";
   const reviewing = pending || review.status === "reviewing";
   if (!merged && !reviewing && review.status !== "ready") return null;
+  let status = "Changes are separate from the project. The Mother agent must approve them before they can be applied.";
+  if (merged) status = "Changes applied to the project.";
+  else if (reviewing) status = "The Mother agent is reviewing the changes.";
+  else if (review.error?.trim()) status = "Changes were not applied. Check the review issue before trying again.";
   return (
     <div className="min-w-0 space-y-2 rounded-md border border-border p-3">
-      <p role="status">
-        {merged
-          ? "Changes applied to the project."
-          : reviewing
-            ? "The Mother agent is reviewing the changes."
-            : "Changes are separate from the project. The Mother agent must approve them before they can be applied."}
-      </p>
+      <p role="status">{status}</p>
       {review.source && <p className="text-muted-foreground break-all">{review.source}</p>}
       <Disclosure>
         <DisclosureSummary>View changes</DisclosureSummary>

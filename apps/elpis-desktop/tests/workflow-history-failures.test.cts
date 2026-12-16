@@ -75,3 +75,46 @@ test('History says why each failed run ended and offers the next step that fits;
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('reopening a refused change explains the hold once and replaces it during a deliberate retry', async () => {
+  const { base, open, row }: import('./workflow-identity.fixtures.cts').Fixtures = require('./workflow-identity.fixtures.cts');
+  const error = 'Mother agent did not approve: incomplete variation observation';
+  const saved = {
+    id: 'held-change', rootThreadId: 'chat-a', name: 'Saved edit', status: 'succeeded',
+    tasks: [task('Writer', 'succeeded', { kind: 'implement' })],
+    review: { status: 'ready', error, diff: '+Keep this edit' },
+  };
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  let attempts = 0;
+  const f = await open('light', [saved], {}, {}, {
+    '/api/workflows': () => ({ data: [saved] }),
+    '/api/threads/chat-a': () => ({ thread: base('chat-a', saved.name), data: [], nextCursor: null }),
+    '/api/workflows/held-change/merge': async () => {
+      attempts++;
+      await waiting;
+      saved.review.status = 'merged';
+      return { review: saved.review };
+    },
+  });
+  try {
+    await row(f.page, 'chat-a').locator('.thread-link').click();
+    const run = f.page.getByRole('region', { name: 'Workflow run', exact: true });
+    const held = run.getByRole('status').filter({ hasText: 'Changes were not applied' });
+    await held.waitFor();
+    await run.getByRole('alert').filter({ hasText: error }).waitFor();
+    assert.equal(await run.getByText(error, { exact: true }).count(), 1);
+    await run.getByText('View changes', { exact: true }).click();
+    await run.getByText('+Keep this edit', { exact: true }).waitFor();
+    assert.equal(attempts, 0);
+    await run.getByRole('button', { name: 'Review and apply', exact: true }).click();
+    await run.getByText('The Mother agent is reviewing the changes.', { exact: true }).waitFor();
+    assert.equal(await held.count(), 0);
+    assert.equal(await run.getByText(error, { exact: true }).count(), 0);
+    release();
+    await run.getByText('Changes applied to the project.', { exact: true }).waitFor();
+    assert.equal(await held.count(), 0);
+    assert.equal(attempts, 1);
+    assert.deepEqual(f.errors, []);
+  } finally { release(); await f.close(); }
+});

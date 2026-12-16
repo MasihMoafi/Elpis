@@ -18,9 +18,7 @@ export function MotherSettingsPanel({
   offlineReasonId,
   planning,
   modelPatch,
-  modelOptions,
-  subscriptions,
-  subscriptionOptions,
+  motherModelOptions,
   graph,
   run,
   setGraph,
@@ -41,9 +39,7 @@ export function MotherSettingsPanel({
   | "offlineReasonId"
   | "planning"
   | "modelPatch"
-  | "modelOptions"
-  | "subscriptions"
-  | "subscriptionOptions"
+  | "motherModelOptions"
   | "graph"
   | "run"
   | "setGraph"
@@ -92,9 +88,7 @@ export function MotherSettingsPanel({
             setMother({ model: patch.model ?? null, provider: patch.provider ?? null });
           }}
         >
-          {modelOptions()}
-          {/* Her default is Claude Opus on the subscription (3 Nov); the subscriptions' models are hers to pick too (5 Nov: the menu showed "|claude/opus"). */}
-          {subscriptions.flatMap(choice => subscriptionOptions(choice.id))}
+          {motherModelOptions()}
         </OptionSelect>
       </label>
       {/* One switch for the whole run (1 Nov): when a child succeeds she may add, cancel or steer agents, at most 5 times. */}

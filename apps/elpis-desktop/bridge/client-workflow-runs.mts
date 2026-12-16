@@ -2,7 +2,9 @@ import type { DesktopClient } from "./client.mts";
 import type { DesktopClientOptions } from "./client-options.mts";
 import { createWorkflowRuns } from "./workflow-acp.mts";
 import path from "node:path";
-import { workflowDefaults, workflowModelRoutes } from "./workflow-models.mts";
+import { workflowDefaults, workflowModelRoutes, type MotherModel } from "./workflow-models.mts";
+import { choices, motherCandidates } from "./mother-candidates.mts";
+import { BridgeError } from "./validate.mts";
 import { ClientState } from "./client-state.mts";
 import { internal_rpc } from "./client-rpc.mts";
 import { internal_releaseNode } from "./client-rewind.mts";
@@ -45,22 +47,28 @@ export function createClientWorkflowRuns(
             policy.requirements as Parameters<typeof workflowModelRoutes>[2],
           );
     },
-    // Default models for a run's agents, from the real catalogue: Antigravity's and Claude's in the main list.
-    // A list that cannot be read in time leaves its default empty, so the run keeps its earlier choice.
-    modelDefaults: async () => {
-      // The fallback timer is cleared once the list arrives, so a closed client never waits 15 s to exit.
-      const within = <T,>(promise: Promise<T>): Promise<T | null> => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        return Promise.race([
-          promise,
-          new Promise<null>(resolve => {
-            timer = setTimeout(resolve, 15000, null);
-          }),
-        ])
-          .catch(() => null)
-          .finally(() => clearTimeout(timer));
+    modelDefaults: async (explicitMother?: MotherModel) => {
+      const resolve = async () => {
+        const options = await choices(client);
+        const { primary, fallback } = await motherCandidates(client, explicitMother, options);
+        // Keep the full catalogue for children. Only the Mother's routes come from the eligibility decision.
+        const { child } = workflowDefaults(options.catalog?.data ?? []);
+        return { child, mother: primary, motherFallback: fallback ?? null };
       };
-      return workflowDefaults((await within(client.models()))?.data ?? []);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          resolve(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new BridgeError("Checking the Mother model timed out. Reconnect and try again.", 504)),
+              15000,
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
     },
     ...workflowOptions,
     env: workflowEnv,

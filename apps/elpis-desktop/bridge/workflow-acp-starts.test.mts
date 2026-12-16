@@ -8,6 +8,65 @@ import { createMemoryBudget } from "./memory-budget.mts";
 import { ROOT, FATHER, pause, task, fixture, staged, fatherPart, budgetFixture, plenty } from "./workflow-acp.fixtures.mts";
 import type { WorkflowInput, FakeEnv } from "./workflow-acp.fixtures.mts";
 
+test("Mother eligibility is checked again before each start, before any worker runs", async t => {
+  const f = fixture(t);
+  await f.client.initialize();
+  const writer = { ...task("denied"), kind: "implement", writeScopes: ["draft"], unchecked: true };
+  f.subscriptions.managedProvider = "openai";
+  await assert.rejects(f.run([writer]), /managed|policy/i);
+  f.subscriptions.managedProvider = null;
+  f.subscriptions.claudeUsage = 100;
+  await assert.rejects(f.run([writer]), /usage limit/i);
+  f.subscriptions.claudeUsage = 0;
+  await assert.rejects(
+    f.run([writer], { motherModel: { model: "claude/opus", provider: "openai" } }),
+    /claude\/opus|provider/i,
+  );
+  assert.deepEqual((await f.client.workflows(ROOT)).data, []);
+  assert.equal(fs.existsSync(path.join(f.dir, "draft")), false);
+  assert.equal(f.log("denied").length, 0);
+  assert.equal(f.log("Mother agent").length, 0);
+});
+
+test("a missing or disconnected Mother never falls through to the chat model", async t => {
+  for (const reason of ["unlisted", "signed out", "removed provider"]) {
+    const f = fixture(t);
+    if (reason === "unlisted") f.subscriptions.claudeModels = [];
+    if (reason === "signed out") f.subscriptions.claudeSignedOut = true;
+    await f.client.initialize();
+    if (reason === "removed provider") {
+      // The chat still offers this same model on a different connection.
+      await assert.rejects(
+        f.run([task("denied")], { motherModel: { model: "m-fast", provider: "removed" } }),
+        /m-fast.*unavailable/i,
+      );
+    } else await assert.rejects(f.run([task("denied")]), /Claude connection/i);
+    assert.deepEqual((await f.client.workflows(ROOT)).data, [], reason);
+    assert.equal(f.log("denied").length, 0, reason);
+    assert.equal(f.log("Mother agent").length, 0, reason);
+  }
+});
+
+test("automatic Mother starts on Opus while a selected Sonnet runs without fallback", { timeout: 30000 }, async t => {
+  for (const selected of [false, true]) {
+    const f = fixture(t);
+    await f.client.initialize();
+    const started = await f.run(
+      [task("worker", [], "[crash]")],
+      selected ? { motherModel: { model: "claude/sonnet" } } : {},
+    );
+    const run = await f.finished(started.graphId);
+    const model = selected ? "claude/sonnet" : "claude/opus";
+    assert.equal(run.defaults?.mother?.model, model);
+    assert.equal(run.defaults?.motherFallback?.model, selected ? undefined : "claude/sonnet");
+    assert.deepEqual(run.mother?.routing?.actual, { model, provider: "claude" });
+    const calls = f.log("Mother agent");
+    assert.ok(calls.some(row => row.method === "session/prompt"));
+    const choice = calls.find(row => row.method === "session/set_config_option" && row.params.configId === "model");
+    assert.equal(choice?.params.value, selected ? "sonnet" : "opus");
+  }
+});
+
 // 29 Oct, Masih: "use sol high or med in fast mode". A task's Fast tier reaches its agent; a task without it sends none.
 test("a task in Fast runs its agent on the Fast tier; an unknown tier is refused", { timeout: 20000 }, async t => {
   const f = fixture(t);

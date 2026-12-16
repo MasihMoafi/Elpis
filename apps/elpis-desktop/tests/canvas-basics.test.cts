@@ -35,6 +35,13 @@ test('a new Board plans directly from one request and waits for an explicit run'
     await captureReview(page, 'workflow-first-prompt');
     const goal = 'Build a dark theme from scratch.\nمتن فارسی را هم بررسی کن.';
     await request.fill(goal);
+    await request.press('Control+Enter');
+    await request.press('Meta+Enter');
+    await request.blur();
+    await page.keyboard.press('Control+Enter');
+    assert.equal((await f.saved()).request, goal);
+    assert.deepEqual(f.posts.filter(post => ['/api/canvas/plan', '/api/threads', '/api/workflows/run'].includes(post.path)), [],
+      'a run shortcut cannot plan the draft or start the hidden template');
     await create.click();
     await f.agentCount(2, 'the first request reveals the planned team');
     assert.deepEqual(f.plans.map(plan => [plan.goal, plan.agents]), [[goal, []]]);
@@ -78,6 +85,151 @@ test('a saved Board opens with its request and graph and keeps the selected agen
     assert.equal(await selected.count(), 1);
     assert.equal((await f.saved()).request, 'Keep this edited request');
     assert.equal(f.plans.length + f.runs.length, 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a saved manual Board requires a fresh plan for an edited request even after reopening', async () => {
+  const graph: CanvasGraph = { name: 'Manual review', request: 'Check the notes.', nodes: [
+    { id: 'notes', type: 'agent', position: { x: 300, y: 0 },
+      data: { title: 'Review notes', instruction: 'Review the notes.', model: null, writeScopes: ['docs'], acceptanceCriteria: ['Return findings'] } },
+  ], edges: [] };
+  const f = await openCanvas({ graph, tools: false });
+  try {
+    const { canvas, page } = f;
+    const run = canvas.getByRole('button', { name: 'Run graph', exact: true });
+    const request = canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
+    const reason = canvas.getByRole('status').filter({ hasText: 'The request changed. Press Enter to create a new plan before running.' });
+    assert.equal(await run.isEnabled(), true);
+    const goal = 'Build a theme from scratch.\nKeep Persian labels readable.';
+    await request.fill(goal);
+    await reason.waitFor();
+    assert.equal(await run.isDisabled(), true);
+    assert.equal((await f.saved()).request, goal);
+    await page.reload();
+    await page.getByRole('button', { name: 'Workflows', exact: true }).click();
+    await reason.waitFor();
+    assert.equal(await request.inputValue(), goal);
+    assert.equal(await run.isDisabled(), true);
+    await f.node('Review notes').waitFor();
+    await request.press('Enter');
+    await f.agentCount(2, 'Enter replaces the manual plan with the revised team');
+    await reason.waitFor({ state: 'hidden' });
+    assert.deepEqual(f.plans.map(plan => [plan.goal, plan.agents]), [[goal, []]]);
+    assert.equal(f.posts.some(post => ['/api/threads', '/api/workflows/run'].includes(post.path)), false);
+    const [response] = await Promise.all([page.waitForResponse('**/api/workflows/run'), run.click()]);
+    assert.equal(response.request().postDataJSON().goal, goal);
+    assert.equal(f.runs.length, 1);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('first-prompt planning failures give distinct recovery steps and wait for an explicit retry', async () => {
+  const cases = [
+    ['Usage limit', 'Wait for it to reset'],
+    ['Connection unavailable', 'Reconnect to the provider'],
+    ['Timeout', 'Planning timed out.'],
+  ] as const;
+  const f = await openCanvas({ tools: false, extraModels: [{ id: 'opus', model: 'claude/opus', displayName: 'Opus 5.5' }] });
+  try {
+    const goal = 'Review the example glossary.';
+    const request = f.canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
+    const attempts: PlanBody[] = [];
+    await f.page.route('**/api/canvas/plan', route => {
+      const problem = cases[attempts.length]?.[0];
+      attempts.push(route.request().postDataJSON());
+      return route.fulfill({ status: 503, json: { error: `Elpis could not plan: claude/opus: ${problem}` } });
+    });
+    await request.fill(goal);
+    for (const [index, [, recovery]] of cases.entries()) {
+      await request.press('Enter');
+      const notice = f.canvas.getByRole('alert').filter({ hasText: recovery });
+      await notice.waitFor();
+      assert.match(await notice.innerText(), /claude\/opus/);
+      assert.equal(await request.inputValue(), goal);
+      assert.equal(attempts.length, index + 1);
+      assert.equal(required(attempts[index]).goal, goal);
+    }
+    assert.equal((await f.saved()).request, goal);
+    assert.equal(attempts.length, cases.length);
+    assert.deepEqual(f.posts.filter(post => ['/api/threads', '/api/workflows/run'].includes(post.path)), []);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('a Claude planning failure during Run keeps the draft and retries only with the chosen Mother model', async () => {
+  const goal = 'Review the example notes.\nPreserve the glossary.';
+  const graph: CanvasGraph = { name: 'Glossary review', request: goal,
+    mother: { brief: goal, model: 'claude/opus', provider: null },
+    nodes: [{ id: 'notes', type: 'agent', position: { x: 300, y: 0 }, data: {
+      title: 'Review notes', instruction: '', model: 'gpt-6.1-sol', effort: 'high', writeScopes: ['docs'],
+      acceptanceCriteria: ['List changed terms'], check: 'Confirm the glossary is unchanged.',
+    } }], edges: [] };
+  const retryModel = 'agy/gemini-3.8-flash-medium';
+  const opus = { id: 'opus', model: 'claude/opus', displayName: 'Opus 5.5' };
+  const sol = { id: 'sol', model: 'gpt-6.1-sol', displayName: 'Sol 6.1' };
+  const f = await openCanvas({ graph, tools: false, providerModels: { openai: [opus, sol] }, extraModels: [
+    opus,
+    { id: 'flash', model: retryModel, displayName: 'Gemini 3.8 Flash (Medium)' },
+  ] });
+  try {
+    const { page, canvas } = f;
+    const run = canvas.getByRole('button', { name: 'Run graph', exact: true });
+    const requestId = '00000000-0000-4000-8000-000000000042';
+    const attempts: (PlanBody & { motherModel: { model: string } })[] = [];
+    await page.route('**/api/canvas/plan', async route => {
+      attempts.push(route.request().postDataJSON());
+      if (attempts.length > 1) return route.continue();
+      await route.fulfill({ status: 500, json: {
+        error: 'Elpis could not plan: Claude (ACP) error: Internal error', code: 'ELPIS_REQUEST_FAILED', requestId,
+      } });
+    });
+    const before = await f.saved();
+    await run.click();
+    const alert = canvas.getByRole('alert').filter({ hasText: 'Planning failed' });
+    await alert.waitFor();
+    const message = await alert.innerText();
+    assert.ok(message.includes('Planning failed with claude/opus on Anthropic.'));
+    assert.doesNotMatch(message, /ACP|Internal error/);
+    assert.equal(message.includes(requestId), false);
+    assert.doesNotMatch(message, /ELPIS_REQUEST_FAILED/);
+    assert.match(message, /Your draft is unchanged\./);
+    assert.match(message, /Choose another Mother agent model or try again\./);
+    assert.doesNotMatch(message, /Elpis could not (plan|fill in the team)/);
+    assert.equal(await canvas.getByRole('textbox', { name: 'Workflow request', exact: true }).inputValue(), goal);
+    assert.deepEqual(await f.saved(), before);
+    assert.deepEqual(attempts.map(call => [call.goal, call.motherModel]), [[goal, { model: 'claude/opus' }]]);
+    assert.deepEqual(required(attempts[0]).agents.map(agent => agent.key), ['notes']);
+    const launches = () => f.posts.filter(post => ['/api/threads', '/api/workflows/run'].includes(post.path));
+    assert.deepEqual(launches(), []);
+    const distinctModels = async (control: Locator) => {
+      await control.click();
+      const options = page.getByRole('option');
+      for (const value of ['|claude/opus', 'openai|gpt-6.1-sol', `|${retryModel}`]) {
+        const matching = options.and(page.locator(`[data-value="${value}"]`));
+        await matching.first().waitFor();
+        assert.equal(await matching.count(), 1, `one option for ${value}`);
+        assert.equal(await matching.isEnabled(), true);
+      }
+      assert.equal(await options.and(page.locator('[data-value="openai|claude/opus"]')).count(), 0);
+      await page.keyboard.press('Escape');
+      await options.first().waitFor({ state: 'detached' });
+    };
+    const model = canvas.getByRole('combobox', { name: 'Mother agent model', exact: true });
+    await distinctModels(model);
+    await openBoardTools(canvas);
+    await canvas.getByRole('button', { name: 'Mother agent', exact: true }).click();
+    await distinctModels(canvas.getByRole('combobox', { name: 'Her model', exact: true }));
+    await canvas.getByRole('button', { name: 'Board tools', exact: true }).click();
+    await chooseOption(model, `|${retryModel}`);
+    assert.equal(attempts.length, 1);
+    assert.deepEqual(launches(), []);
+    const [response] = await Promise.all([page.waitForResponse('**/api/workflows/run'), run.click()]);
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[1], { ...attempts[0], motherModel: { model: retryModel } });
+    assert.deepEqual(launches().map(post => post.path), ['/api/threads', '/api/workflows/run']);
+    assert.deepEqual(response.request().postDataJSON().motherModel, { model: retryModel });
+    await alert.waitFor({ state: 'hidden' });
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
@@ -377,6 +529,10 @@ test('reconnecting during run preparation cannot submit the old run and keeps ed
     await page.waitForFunction(value => JSON.parse(localStorage.getItem('elpis-workflow-draft-v1') ?? 'null')?.request === value, edited);
     assert.equal(f.posts.some(post => post.path === '/api/workflows/run'), false, 'reconnection cannot continue the old attempt after its repository read');
     assert.equal(await canvas.locator('.react-flow__node-agent').count(), 2);
+    assert.equal(await request.inputValue(), edited);
+    assert.equal(await canvas.getByRole('button', { name: 'Run graph', exact: true }).isDisabled(), true,
+      'reconnection cannot authorize the edited request against the previous plan');
+    await request.fill(graph.request);
     await page.unroute('**/api/repository**');
     const retried = page.waitForResponse(response => new URL(response.url()).pathname === '/api/workflows/run' && response.ok());
     await canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
@@ -386,7 +542,8 @@ test('reconnecting during run preparation cannot submit the old run and keeps ed
     assert.equal(created, 1, 'only the explicit retry creates a coordinator chat');
     assert.equal(required(sent[0]).body.rootThreadId, 'created-1', 'the retry uses that single conversation');
     assert.equal(required(sent[0]).body.isolation, 'worktree');
-    assert.equal(await request.inputValue(), edited);
+    assert.equal(required(sent[0]).body.goal, graph.request);
+    assert.equal(await request.inputValue(), graph.request);
     assert.deepEqual(f.errors, []);
   } finally { releaseRepository?.(); await f.close(); }
 });

@@ -4,7 +4,8 @@ import { PATTERN_GUIDES, WORKFLOW_GUIDES } from "../lib/canvas-patterns.ts";
 import { BridgeError, object, text } from "./validate.mts";
 import type { DesktopClient } from "./client.mts";
 import { askBackground } from "./side-turn.mts";
-import { workflowModelRoutes, MOTHER_ROUTE, MOTHER_FALLBACK } from "./workflow-models.mts";
+import { canRetryMother, MOTHER_FALLBACK, MOTHER_ROUTE, quotaFailure, type MotherModel, type workflowModelRoutes } from "./workflow-models.mts";
+import { choices, motherCandidates, parseMother } from "./mother-candidates.mts";
 
 /** "Elpis handle it" on the agents canvas (POST /api/canvas/plan): the Mother agent first decides whether the goal is
  * one agent's job ("direct": one agent whose prompt is the goal) or a team's ("team"), and plans it, in one call.
@@ -60,7 +61,6 @@ type BoardAgent = {
   doneWhen: string[];
   waitsFor: string[];
 };
-type MotherModel = { model: string; provider?: string; reasoningEffort?: string };
 type Request = {
   goal: string;
   cwd?: string | undefined;
@@ -121,16 +121,6 @@ function boardOf(value: unknown) {
       waitsFor: list(entry.waitsFor, "agents (waitsFor)", { max: LIMIT, size: 64 }),
     };
   });
-}
-
-function parseMother(value: unknown): MotherModel {
-  const input = object(value, ["model", "provider"]) as Record<string, unknown>;
-  const model = text(input.model, "Mother model", 200);
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/.test(model)) throw new BridgeError("Invalid Mother model");
-  if (input.provider === undefined) return { model };
-  const provider = text(input.provider, "Mother model provider", 64);
-  if (!/^[a-z][a-z0-9_-]*$/.test(provider)) throw new BridgeError("Invalid Mother model provider");
-  return { model, provider };
 }
 
 function parseRequest(value: unknown): Request {
@@ -347,60 +337,31 @@ function route(
   };
 }
 
-/** The subscription routes the planner may choose from, and the user's custom instructions as their preferences. */
-async function choices(client: PlannerClient) {
-  try {
-    if (!client.models || !client.providers) return { models: [], preferences: "" };
-    const [catalog, providers, settings] = await Promise.all([client.models(), client.providers(), client.settings()]);
-    // An unknown managed policy cannot authorize a connection (as the run's own routes, client.mjs modelRoutes).
-    const managed = settings?.managed;
-    const models = managed?.available
-      ? workflowModelRoutes(catalog?.data ?? [], providers ?? {}, { modelProvider: managed.modelProvider as string })
-      : [];
-    return { models, preferences: settings?.options?.developerInstructions ?? "", catalog, settings, providers };
-  } catch {
-    return { models: [], preferences: "" };
-  }
-}
-
-async function selectedMother(
-  client: PlannerClient,
-  { model, provider }: MotherModel,
-  options: Awaited<ReturnType<typeof choices>>,
-): Promise<MotherModel> {
-  const { settings, catalog, providers } = options;
-  const unavailable = new BridgeError(`Mother model ${model} is unavailable. Choose another model or reconnect.`, 409);
-  if (!settings?.managed?.available || !client.models) throw unavailable;
-  const required = settings.managed.modelProvider;
-  const bridge = bridgedProviderOf(model);
-  if (bridge) {
-    const route = bridge.prefix.slice(0, -1);
-    if ((provider && provider !== route) || (required && required !== route)) throw unavailable;
-    if (bridge.id === "openai-credits") {
-      if (!catalog?.data.some(item => item.model === model)) throw unavailable;
-    } else if (!options.models.some(item => item.model === model && item.provider === route && !item.exhausted)) {
-      throw unavailable;
-    }
-    return { model };
-  }
-  // The engine's startup list may belong to a different connection than the one in the picker.
-  const connection = provider ?? settings.main?.provider ?? "openai";
-  const configured = settings.providers?.find(item => item.id === connection);
-  if (
-    (required && required !== connection) ||
-    configured?.needsKey ||
-    (connection !== "openai" && !configured && connection !== settings.main?.provider)
-  ) throw unavailable;
-  const listed = await client.models({ provider: connection }).catch(() => null);
-  if (!listed?.data.some(item => item.model === model)) throw unavailable;
-  if (connection === "openai" && providers?.openai?.auth?.method !== "API key") {
-    const route = workflowModelRoutes(listed.data, providers ?? {}).find(item => item.model === model);
-    if (!route || route.exhausted) throw unavailable;
-  }
-  return { model, provider: connection };
-}
-
 // ---- The route's operation -----------------------------------------------------------------------------------
+
+// Never put a caller-supplied model name, prompt or provider response in request diagnostics.
+function failedAttempt(route: MotherModel | null, error: unknown) {
+  const known = [MOTHER_ROUTE, MOTHER_FALLBACK].find(item => item.model === route?.model);
+  const provider = bridgedProviderOf(route?.model)?.id ?? (route?.provider === "openai" ? "openai" : "other");
+  const status = error instanceof BridgeError ? error.status : 502;
+  const message = error instanceof Error ? error.message : "";
+  const failure = status === 504 || /timed out|timeout/i.test(message)
+    ? "Timeout"
+    : status === 429 || quotaFailure(error)
+      ? "Usage limit"
+      : status === 503 || /disconnect|connection (?:lost|closed)|lost connection|could not connect/i.test(message)
+        ? "Connection unavailable"
+        : "Provider error";
+  return { route: known?.model ?? provider, failure };
+}
+
+export class CanvasPlanningFailure extends BridgeError {
+  readonly attempts: ReturnType<typeof failedAttempt>[];
+  constructor(details: string[], status: number, attempts: ReturnType<typeof failedAttempt>[]) {
+    super(`Elpis could not plan: ${details.join(" · ")}`, status);
+    this.attempts = attempts;
+  }
+}
 
 /** Decides and plans for `input.goal`: `{ name, mode, why, agents }`, one agent when mode is "direct". `client` is the bridge's DesktopClient. */
 export async function planCanvas(
@@ -409,7 +370,9 @@ export async function planCanvas(
   { timeoutMs = PLAN_TIMEOUT_MS, signal }: { timeoutMs?: number; signal?: AbortSignal } = {},
 ) {
   const request = parseRequest(input);
+  signal?.throwIfAborted();
   const options = await choices(client);
+  signal?.throwIfAborted();
   // Bridged models carry their provider in the model ID and receive the schema in the prompt.
   const ask = (route: MotherModel | null) =>
     askBackground(client, {
@@ -433,21 +396,28 @@ export async function planCanvas(
       failed: "Elpis could not plan",
       late: `Elpis did not finish planning within ${timeoutMs / 1000} seconds. Try again, or add the agents yourself.`,
     });
-  const routes = request.motherModel
-    ? [await selectedMother(client, request.motherModel, options)]
-    : typeof client.models === "function"
-      ? [MOTHER_ROUTE, MOTHER_FALLBACK]
-      : [null];
-  let answer, failure;
+  // Legacy clients without a model catalogue still use their configured background model.
+  const selected = request.motherModel || client.models
+    ? await motherCandidates(client, request.motherModel, options)
+    : null;
+  const routes = selected?.fallback ? [selected.primary, selected.fallback] : [selected?.primary ?? null];
+  const failures: string[] = [];
+  const attempts = [];
+  let status = 502;
   for (const route of routes) {
+    let answer;
     try {
       answer = await ask(route);
-      break;
     } catch (error) {
       if (signal?.aborted) throw error;
-      failure = error;
+      const detail = error instanceof BridgeError ? error.message.replace(/^Elpis could not plan: /, "") : "Planning failed";
+      attempts.push(failedAttempt(route, error));
+      failures.push(route ? `${route.model}: ${detail}` : detail);
+      status = error instanceof BridgeError ? error.status : 502;
+      if (!canRetryMother(error, signal)) break;
+      continue;
     }
+    return checkPlan(answer, { ...request, models: options.models });
   }
-  if (answer === undefined) throw failure;
-  return checkPlan(answer, { ...request, models: options.models });
+  throw new CanvasPlanningFailure(failures, status, attempts);
 }

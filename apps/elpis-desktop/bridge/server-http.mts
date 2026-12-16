@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import { BridgeError } from "./validate.mts";
+import { CanvasPlanningFailure } from "./canvas-plan.mts";
 import { MAX_BRIDGE_MESSAGE_BYTES } from "./client-paths.mts";
 import { AttachmentError } from "./attachments.mts";
 
@@ -77,6 +78,7 @@ export const ERROR_AREAS = new Set([
   "providers",
   "approvals",
   "workflows",
+  "canvas",
   "files",
   "file",
   "folders",
@@ -290,6 +292,7 @@ export async function sendRequestError(
       area,
       status,
       code,
+      ...(rawError instanceof CanvasPlanningFailure ? { attempts: rawError.attempts } : {}),
       ...(runtimeCode !== undefined ? { runtimeCode } : {}),
       cause:
         rawError instanceof BridgeError
@@ -301,7 +304,9 @@ export async function sendRequestError(
   }
   if (!response.headersSent)
     json(response, status, {
-      error: known && typeof error?.message === "string" ? error.message : "Application request failed",
+      error: rawError instanceof CanvasPlanningFailure
+        ? `Elpis could not plan: ${rawError.attempts.map(item => `${item.route}: ${item.failure}`).join(" · ")}`
+        : known && typeof error?.message === "string" ? error.message : "Application request failed",
       code,
       requestId,
       ...(runtimeCode !== undefined ? { runtimeCode } : {}),

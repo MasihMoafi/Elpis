@@ -6,7 +6,14 @@ export type FailedRun = {
   status: string;
   rootThreadId: string;
   error?: string | null;
-  tasks?: { title?: string; status: string; failureReason?: string | null; assignedThreadId?: string | null }[];
+  tasks?: {
+    title?: string;
+    status: string;
+    failureReason?: string | null;
+    assignedThreadId?: string | null;
+    ledgerTaskId?: string;
+    ledgerOutcomeUnknown?: boolean;
+  }[];
 };
 export type FailureStep = { label: string; chat: string } | { label: string; folder: string };
 
@@ -18,7 +25,29 @@ const sentence = (text: string) => {
   return /[.!?…]$/.test(first) ? first : `${first}.`;
 };
 
+export function ledgerFailure(run: FailedRun): { reason: string; step: FailureStep } | null {
+  // An interrupted tool may have changed the project, even when the cancellation has no error.
+  const interrupted = run.tasks?.find(task => task.ledgerOutcomeUnknown);
+  if (interrupted) {
+    const name = interrupted.ledgerTaskId ? `Ledger task ${interrupted.ledgerTaskId}` : interrupted.title || "A task";
+    return {
+      reason: `${name} may have changed the project before it stopped. Check the project before repeating the work.`,
+      step: interrupted.assignedThreadId
+        ? { label: "Review the agent's chat", chat: interrupted.assignedThreadId }
+        : { label: "Review the run's chat", chat: run.rootThreadId },
+    };
+  }
+  const stale = /^Ledger task .+ changed or is no longer ready\. Refresh Roadmap and prepare the team again\.$/;
+  const reason = run.error?.trim() || run.tasks?.find(task => stale.test(task.failureReason?.trim() ?? ""))?.failureReason?.trim();
+  if (reason && stale.test(reason))
+    return { reason, step: { label: "Open the run's chat", chat: run.rootThreadId } };
+  return null;
+}
+
 export function runFailure(run: FailedRun, canOpenFolder: boolean): { reason: string; step: FailureStep } | null {
+  if (!["blocked", "cancelled", "failed"].includes(run.status)) return null;
+  const ledger = ledgerFailure(run);
+  if (ledger) return ledger;
   // A run he stopped says so in its status; a run stopped by its time limit carries that as its error.
   if (run.status !== "failed" && !(run.status === "cancelled" && run.error)) return null;
   const failed = run.tasks?.filter(item => item.status === "failed" && item.failureReason);

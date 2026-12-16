@@ -9,6 +9,41 @@ import { createWorkflowRuns } from "./workflow-acp.mts";
 import type { WorkflowOptions } from "./workflow-acp/types.mts";
 import { required, logPrompt, task, until, fixture, routes } from "./workflow-coding.fixtures.mts";
 
+test("a rejected Mother choice leaves the project and run journal untouched before a fresh start", async t => {
+  const selected = { model: "m-slow", provider: "openai", reasoningEffort: "medium" };
+  const choices: unknown[] = [];
+  const f = fixture(t, {
+    runner: {
+      modelDefaults: async choice => {
+        choices.push(choice);
+        if (choice?.provider) throw new Error("Selected model is unavailable");
+        return { child: null, mother: selected, motherFallback: null };
+      },
+    },
+  });
+  const tasks = [task("writer", { writeScopes: ["new-folder"] })];
+  await assert.rejects(f.start(tasks, { motherModel: selected }), /Selected model is unavailable/);
+  assert.deepEqual(choices, [selected]);
+  assert.equal(fs.existsSync(path.join(f.cwd, "new-folder")), false);
+  assert.equal(fs.existsSync(f.runnerOptions.stateDir), false);
+  assert.equal(f.log("writer").length, 0);
+  const started = await f.start(tasks);
+  const finished = await f.finished(started.graphId);
+  assert.equal(finished.status, "succeeded");
+  assert.deepEqual(choices, [selected, undefined]);
+  assert.deepEqual(finished.defaults?.mother, selected);
+  assert.equal(finished.motherModel, undefined);
+  const choice = { model: selected.model, reasoningEffort: "high" };
+  const explicit = await f.start(tasks, {
+    motherModel: choice,
+    next: { status: "waiting", tasks: [task("follow-up")], motherModel: choice },
+  });
+  const retained = await f.finished(explicit.graphId);
+  assert.deepEqual(retained.motherModel, { ...choice, provider: selected.provider });
+  assert.deepEqual(retained.next?.motherModel, retained.motherModel);
+  assert.deepEqual(choices, [selected, undefined, choice]);
+});
+
 test(
   "isolated workflow recovery keeps successful candidate commits and reuses the failed workspace",
   { timeout: 20000 },

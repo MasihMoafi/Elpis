@@ -81,3 +81,52 @@ test('failed checks stay in the log, explain blocked inputs, and stop the clock 
     await f.page.waitForTimeout(1600); assert.equal(await clock.locator('strong').innerText(), ended);
   } finally { await f.close(); }
 });
+
+test('an interrupted stage stops the clock and polling even when the next stage or its report is waiting', async () => {
+  const graph = { name: 'Staged run', maxAgents: 11, edges: [], nodes: Array.from({ length: 11 }, (_, i) => ({
+    id: `writer-${i}`, type: 'agent', position: { x: 240 + Math.floor(i / 6) * 260, y: (i % 6) * 100 },
+    data: { title: `Writer ${i}`, instruction: 'Write the result', model: null, writeScopes: ['src'], acceptanceCriteria: [] },
+  })) };
+  for (const blocked of ['graph-1', 'graph-2']) {
+    const reason = 'The outcome is unknown. Check the project before repeating the work.';
+    let reads = 0;
+    const f = await openCanvas({ graph, listed(run: { graphId: string; tasks: { id: string }[] }) {
+      reads++;
+      const status = run.graphId === blocked ? 'blocked' : 'succeeded';
+      return { id: run.graphId, status, error: status === 'blocked' ? reason : null,
+        tasks: run.tasks.map(task => ({ id: task.id, status, assignedThreadId: null })) };
+    } });
+    try {
+      await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
+      await f.canvas.locator('.canvas-header').getByRole('status').filter({ hasText: 'Blocked' }).waitFor();
+      const log = f.canvas.getByRole('log', { name: 'Run log' });
+      await log.getByText(/RUN BLOCKED.*outcome is unknown/).waitFor();
+      assert.equal(await f.canvas.getByRole('region', { name: 'Workflow error details' }).innerText(), reason);
+      assert.equal(await f.canvas.getByRole('button', { name: 'Stop run' }).count(), 0);
+      assert.equal(f.runs.length, blocked === 'graph-1' ? 1 : 2);
+      const clock = f.canvas.getByRole('region', { name: 'Run clock' });
+      const stopped = await clock.innerText(), count = reads;
+      assert.match(stopped, /Run ended/i);
+      await f.page.waitForTimeout(2800);
+      assert.equal(reads, count, 'no more requests for the interrupted run');
+      assert.equal(await clock.innerText(), stopped);
+      assert.deepEqual(f.errors, []);
+    } finally { await f.close(); }
+  }
+});
+
+test('a cancelled writer with an unconfirmed tool points to project review instead of another launch', async () => {
+  const f = await openCanvas({ listed(run: { graphId: string; tasks: { id: string }[] }) {
+    return { id: run.graphId, status: 'cancelled', tasks: run.tasks.map((task, index) => ({
+      id: task.id, status: 'cancelled', assignedThreadId: null,
+      ...(index === 0 ? { ledgerTaskId: 'draft', ledgerOutcomeUnknown: true } : {}),
+    })) };
+  } });
+  try {
+    await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
+    const notice = await f.canvas.getByRole('region', { name: 'Workflow error details' }).innerText();
+    assert.match(notice, /Ledger task draft.*Check the project before repeating the work/);
+    assert.doesNotMatch(notice, /try Run graph again/);
+    assert.equal(f.runs.length, 1);
+  } finally { await f.close(); }
+});

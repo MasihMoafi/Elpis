@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { executionGraph } from "@/lib/canvas";
 import { subscriptionOf } from "@/lib/api";
@@ -11,6 +11,8 @@ import { useCanvasKeyboard } from "./use-canvas-keyboard";
 import { canvasReadyMade } from "./canvas-ready-made";
 import { canvasPlanning } from "./canvas-planning";
 import { canvasRun } from "./canvas-run";
+import { plannedRequestOf } from "./graph-key";
+import { MOTHER_ROUTE, workflowDefaults } from "../../bridge/workflow-models.mts";
 import type { CanvasInteractions } from "./use-canvas-interactions";
 
 export function useCanvasRunPanel(previous: CanvasInteractions) {
@@ -122,6 +124,16 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
     logList,
     log,
   } = previous;
+  // Older manual boards have no plan marker. Capture their saved wording on
+  // the first edit, without treating the first keystroke of a new draft as a plan.
+  const [openedRequest] = useState(() => graph.request);
+  const editRequest = (request: string) =>
+    setGraph(current => ({
+      ...current,
+      request,
+      plannedRequest: plannedRequestOf(current) ??
+        (openedRequest?.trim() && current.request === openedRequest ? openedRequest : undefined),
+    }));
   const inputsNeeded = (id: string) =>
     graph.edges
       .filter(edge => waits(edge) && edge.target === id && agents.some(node => node.id === edge.source))
@@ -145,15 +157,17 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
       ? { provider: provider || null, model: rest.join("|"), effort: null }
       : { provider: null, model: null, effort: null };
   };
-  // The subscriptions' models (Claude, Antigravity's Gemini) come from the engine's own list (28 Oct: Mother agent's menu had no Opus).
-  const subscribed = models.filter(
-    item => subscriptionOf(item.model) && !catalog.some(entry => entry.model === item.model),
-  );
-  const modelOptions = (provider?: string | null, defaultLabel = "Default model") => [
+  // The bridge routes subscription model IDs by their prefix, even if a provider lists them too.
+  const subscribed = subscriptions.flatMap(choice => choice.models);
+  const { mother: defaultMother, motherFallback } = workflowDefaults(subscribed);
+  const motherDefaultLabel = defaultMother
+    ? `Default · Claude ${defaultMother.model === MOTHER_ROUTE.model ? "Opus" : "Sonnet"}${motherFallback ? ", then Sonnet" : ""}`
+    : "Choose a model · Claude not listed";
+  const modelOptions = (provider?: string | null, defaultLabel = "Default model", source = catalog) => [
     <option key="" value="">
       {defaultLabel}
     </option>,
-    ...catalog
+    ...source
       .filter(item => provider === undefined || item.provider === provider)
       .map(item => (
         <option
@@ -172,6 +186,8 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
         ))
       : []),
   ];
+  const motherModelOptions = () =>
+    modelOptions(undefined, motherDefaultLabel, catalog.filter(item => !subscriptionOf(item.model)));
   const subscriptionOptions = (prefix: string) =>
     subscriptions
       .find(choice => choice.id === prefix)
@@ -223,13 +239,17 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
     return () => mounted.current && connected();
   };
   // A saved provider is part of the choice, even if another provider offers the same model.
-  const offered = useRef({ models, catalog });
-  offered.current = { models, catalog };
-  const modelAvailable = (model: string | null, provider?: string | null) =>
-    !model
-      ? !provider
-      : (!provider && offered.current.models.some(item => item.model === model)) ||
-        offered.current.catalog.some(item => item.model === model && item.provider === (provider ?? null));
+  const offered = useRef({ models, catalog, subscribed });
+  offered.current = { models, catalog, subscribed };
+  const modelAvailable = (model: string | null, provider?: string | null) => {
+    if (!model) return !provider;
+    const subscription = subscriptionOf(model);
+    if (subscription)
+      return (!provider || provider === subscription.prefix.slice(0, -1)) &&
+        offered.current.subscribed.some(item => item.model === model);
+    return (!provider && offered.current.models.some(item => item.model === model)) ||
+      offered.current.catalog.some(item => item.model === model && item.provider === (provider ?? null));
+  };
   const { letElpis } = canvasPlanning({
     modelAvailable,
     planStop,
@@ -445,10 +465,12 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
   );
   return {
     ...previous,
+    editRequest,
     inputsNeeded,
     choiceKey,
     shared,
     modelPatch,
+    motherModelOptions,
     modelOptions,
     subscriptionOptions,
     mixed,

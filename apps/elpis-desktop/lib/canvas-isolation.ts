@@ -32,7 +32,7 @@ export function runPayload<T extends IsolationTask>(
 export type ListedGraph = { id: string; error?: string | null; tasks: { id: string; failureReason?: string | null }[] };
 /** What stopped the merge. `clash`: `agent`'s work clashed, with the checked-out branch (`into`, at the end of the run) or,
  * with `into` null, among the work it builds on. `blocked`: the project has uncommitted changes in files the merge
- * would change (no agent). `kept` is the engine's own line saying where the worktrees were kept. */
+ * would change (no agent). `kept` says where to inspect the worktrees. */
 export type MergeStop = {
   kind: "clash" | "blocked";
   agent: string | null;
@@ -54,8 +54,16 @@ export function mergeStops(graph: ListedGraph): MergeStop[] {
     kept = error.match(/Kept (?:for inspection|worktrees with work): .+$/)?.[0] ?? null;
   const stops: MergeStop[] = [];
   for (const task of graph.tasks) {
-    const files = task.failureReason?.match(/whose results clash in: (.+?); the conflicted worktree is kept at /)?.[1];
-    if (files) stops.push({ kind: "clash", agent: task.id, files: names(files), into: null, kept });
+    const clash = task.failureReason?.match(/whose results clash in: (.+?); the conflicted worktree is kept at (.*)/);
+    if (!clash?.[1]) continue;
+    // Polling announces each stop once, sometimes before the final graph report arrives.
+    stops.push({
+      kind: "clash",
+      agent: task.id,
+      files: names(clash[1]),
+      into: null,
+      kept: kept ?? (clash[2] ? `Inspect the conflict in ${clash[2]}.` : null),
+    });
   }
   // The branch is elpis/<graph id>/<task id>; the checked-out branch is named after "clashes with".
   const merged = error.match(/Not merged: elpis\/[^/\s]+\/(\S+) clashes with (\S+) in (.+?); \2 is untouched\./);

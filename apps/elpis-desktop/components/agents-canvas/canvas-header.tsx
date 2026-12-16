@@ -1,4 +1,4 @@
-import { BoardTools } from "./board-prompt";
+import { BoardRequest, BoardTools } from "./board-prompt";
 import type { CanvasController } from "./use-canvas-controller";
 import { CalendarClock, Copy, ExternalLink, FileText, ListOrdered, Pencil, Play } from "lucide-react";
 import { AgentsIcon, FolderIcon, StopIcon } from "@/components/elpis-icons";
@@ -18,6 +18,8 @@ import { LanguageField } from "./fields";
 
 export function CanvasHeader({ view, toggleTools }: { view: CanvasController; toggleTools: (() => void) | undefined }) {
   const { run, chosenWorkflow, onSchedule, savedRecord } = view;
+  const designDisabled =
+    !view.ready || !view.cwd || (!view.requestText.trim() && !chosenWorkflow) || Boolean(view.planning || view.starting);
   const changes = savedRecord?.id === run?.graphId && savedRecord?.review?.status === "ready";
   return (
     <header className="canvas-header">
@@ -34,24 +36,14 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
           aria-label="New workflow"
           onSubmit={event => {
             event.preventDefault();
-            void view.letElpis(view.requestText, undefined, true);
+            if (!designDisabled) void view.letElpis(view.requestText, undefined, true);
           }}
         >
           {/* The one way in (11 Nov, Masih: "default it to a mother agent? Just tell it three subagents"): a sentence
             to the Mother, who builds the team it names. */}
           <label className="field canvas-request">
             Tell the Mother agent what you want
-            <Input
-              className="h-7"
-              aria-label="Workflow request"
-              value={view.requestText}
-              maxLength={8000}
-              placeholder="Fix the failing login test. Three agents: one reads, one fixes, one checks."
-              onChange={event => {
-                const request = event.currentTarget.value;
-                view.setGraph(current => ({ ...current, request }));
-              }}
-            />
+            <BoardRequest view={view} tools describedBy={!view.ready ? view.offlineReasonId : undefined} />
           </label>
           <OptionSelect
             size="sm"
@@ -130,12 +122,7 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
               type="submit"
               size="sm"
               aria-describedby={!view.ready ? view.offlineReasonId : undefined}
-              disabled={
-                !view.ready ||
-                !view.cwd ||
-                (!view.requestText.trim() && !chosenWorkflow) ||
-                Boolean(view.planning || view.starting)
-              }
+              disabled={designDisabled}
             >
               {view.planning ? "Designing…" : "New workflow"}
             </Button>

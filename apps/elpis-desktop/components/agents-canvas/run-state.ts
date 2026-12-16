@@ -1,22 +1,28 @@
 import { Run } from "./types";
 
-/** Whether the whole run is over: her part, and his if he has one. */
-export const over = (run: Run) =>
-  FINISHED.has(run.status) &&
-  (!run.father || (FINISHED.has(run.father.status) && (!run.father.threadId || run.father.reported)));
-
-export const FINISHED = new Set(["succeeded", "failed", "cancelled", "completed"]);
-
-/** Her or his card in words, the same as the status chip: finished only when the run succeeded. */
-export const ended = (status: string): "running" | "finished" | "cancelled" | "failed" =>
-  !FINISHED.has(status) ? "running" : status === "failed" || status === "cancelled" ? status : "finished";
-
 /** An ended run in words: Finished only when it succeeded (28 Oct: "Finished · 0 of 2 done" over a cancelled run). */
 export const ENDED: Record<string, string> = {
   succeeded: "Finished",
   completed: "Finished",
   failed: "Failed",
   cancelled: "Cancelled",
+  blocked: "Blocked",
+};
+
+export const FINISHED = new Set(Object.keys(ENDED));
+
+/** Interrupted Ledger runs cannot start a waiting stage or deliver its report. */
+export const over = (run: Run) =>
+  FINISHED.has(run.status) &&
+  (run.status === "blocked" ||
+    !run.father ||
+    run.father.status === "blocked" ||
+    (FINISHED.has(run.father.status) && (!run.father.threadId || run.father.reported)));
+
+export const ended = (status: string): "running" | "finished" | "cancelled" | "failed" => {
+  if (!FINISHED.has(status)) return "running";
+  if (status === "blocked") return "failed";
+  return status === "failed" || status === "cancelled" ? status : "finished";
 };
 
 /** `at`: when it was seen; a saved run reopened later has no time to show, like its other lines. */
@@ -25,7 +31,7 @@ export const stoppedLine = (
   error?: string | null,
   at?: number,
 ): { at?: number; text: string; tone: "fail" }[] =>
-  status === "failed" || status === "cancelled"
+  status === "failed" || status === "cancelled" || status === "blocked"
     ? [
         {
           ...(at === undefined ? {} : { at }),
@@ -65,6 +71,8 @@ export const sameData = (left: unknown, right: unknown) => JSON.stringify(left) 
 export const OFFLINE_WORKFLOW = "Reconnect to design or run workflows. Your draft stays editable.";
 
 export function runFailure(detail: string) {
+  // A refused Ledger launch already names the prerequisite or claim to check before another run.
+  if (detail.startsWith("Ledger ")) return detail;
   if (/EACCES|EPERM|permission|write.*(?:refused|denied)|not writable/i.test(detail))
     return `Elpis could not write the run's files. Choose a project you can write to or allow the requested write, then run again. ${detail}`;
   return `${detail} Review this message and the agents' Info, then try Run graph again.`;

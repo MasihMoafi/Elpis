@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { useWorkflowTeam, workflowThreadActive } from "@/components/workflow-progress";
+import { useWorkflowTeam, workflowAssignments, workflowThreadActive } from "@/components/workflow-progress";
 import { agentParentId } from "@/lib/agent-runs.mts";
 import {
   graphForWorkflow,
@@ -44,17 +44,15 @@ export function useCanvasRunState({
   const [savedStates, setStates] = useState<
     Record<string, { status: TaskStatus; chat: string | null; activity?: string | undefined }>
   >({});
-  const [savedRecord, setSavedRecord] = useState<RecordedWorkflow>();
+  const [loadedRecord, setSavedRecord] = useState<RecordedWorkflow>();
+  // A duplicated Board keeps the task IDs, but its chats and results belong to the original run.
+  const savedRecord = loadedRecord?.id === graph.workflowId ? loadedRecord : undefined;
   const liveTeam = useWorkflowTeam(savedRecord, ready, threads);
   const states = useMemo(() => {
     const next = { ...savedStates };
-    const assigned = new Map(
-      (savedRecord?.tasks ?? []).flatMap(task =>
-        task.assignedThreadId ? [[task.assignedThreadId, task.id] as const] : [],
-      ),
-    );
+    const assigned = savedRecord && workflowAssignments(savedRecord);
     for (const thread of liveTeam.agents) {
-      const id = assigned.get(thread.id) ?? `live:${thread.id}`;
+      const id = assigned?.get(thread.id)?.id ?? `live:${thread.id}`;
       if (workflowThreadActive(thread)) next[id] = { status: "running", chat: thread.id };
       else if (!next[id]) next[id] = { status: "pending", chat: thread.id };
     }

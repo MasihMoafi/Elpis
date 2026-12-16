@@ -99,8 +99,8 @@ test("returns the validated plan as { name, mode, why, agents }", async () => {
   assert.deepEqual(result, PLAN);
 });
 
-function motherClient(fail = false) {
-  const client = fakeClient(fail ? { status: "failed", error: "Mother stopped" } : {});
+function motherClient(fail = false, silent = false) {
+  const client = fakeClient(fail ? { status: "failed", error: "Mother stopped" } : { silent });
   Object.assign(client, {
     settings: async () => ({
       main: { provider: "openai" },
@@ -177,10 +177,106 @@ test("an explicit Mother turn failure never retries on a default model", async (
   assert.deepEqual(client.sent.filter(row => row.method === "thread/start").map(row => row.params.model), ["native"]);
 });
 
+test("implicit Mother planning uses the listed Sonnet alone and never starts an unavailable default", async () => {
+  const sonnet = motherClient();
+  assert.deepEqual(await planCanvas(sonnet, BODY), PLAN);
+  assert.deepEqual(
+    sonnet.sent.filter(row => row.method === "thread/start").map(row => [row.params.model, row.params.config]),
+    [["claude/sonnet", { model_reasoning_effort: "low" }]],
+  );
+  for (const unavailable of [
+    { models: async () => ({ data: [{ model: "claude/haiku" }, { model: "agy/gemini" }] }) },
+    { providers: async () => ({ claude: { state: "disconnected" } }) },
+    { providers: async () => ({ claude: { state: "connected", usage: [{ secondary: { usedPercent: 100 } }] } }) },
+    { settings: async () => ({ managed: { available: false } }) },
+    { settings: async () => ({ managed: { available: true, modelProvider: "openai" } }) },
+  ]) {
+    const client = Object.assign(motherClient(), unavailable);
+    await refused(planCanvas(client, BODY), 409, /Mother model/i);
+    assert.deepEqual(client.sent, []);
+  }
+});
+
+function planningTurns(turns: { error?: string; answer?: string; cancel?: AbortController }[]) {
+  const client = motherClient(false, true);
+  const send = client.sideRpc;
+  let index = 0;
+  Object.assign(client, {
+    models: async () => ({ data: [{ model: "claude/sonnet" }, { model: "claude/opus" }] }),
+    sideRpc: async (method: string, params: Record<string, unknown>) => {
+      const response = await send(method, params);
+      if (method === "turn/start") {
+        const { error, answer, cancel } = turns[index++] ?? {};
+        if (cancel) cancel.abort();
+        else client.bus.emit("side", {
+          method: "turn/completed",
+          params: {
+            threadId: THREAD,
+            turn: error
+              ? { status: "failed", error: { message: error } }
+              : { status: "completed", items: [{ type: "agentMessage", text: answer ?? JSON.stringify(PLAN) }] },
+          },
+        });
+      }
+      return response;
+    },
+  });
+  return client;
+}
+
+test("implicit Mother tries Opus before Sonnet and keeps each provider failure", async () => {
+  const error = "Claude (ACP) error: Internal error";
+  for (const fallbackError of [null, "Connection closed", "Request failed"]) {
+    const client = planningTurns([{ error }, fallbackError ? { error: fallbackError } : {}]);
+    if (fallbackError) {
+      await assert.rejects(planCanvas(client, BODY), (cause: unknown) => {
+        assert.ok(cause instanceof BridgeError);
+        assert.equal(cause.status, 502);
+        assert.match(cause.message, /claude\/opus.*Internal error/i);
+        if (fallbackError === "Connection closed") assert.match(cause.message, /claude\/sonnet.*Connection closed/i);
+        return true;
+      });
+    } else assert.deepEqual(await planCanvas(client, BODY), PLAN);
+    assert.deepEqual(
+      client.sent.filter(row => row.method === "thread/start").map(row => row.params.model),
+      ["claude/opus", "claude/sonnet"],
+    );
+    assert.equal(client.methods().filter(method => method === "thread/unsubscribe").length, 2);
+  }
+});
+
+test("cancelled, uncertain, malformed, exhausted or denied plans never launch a fallback", async () => {
+  const cancel = new AbortController();
+  for (const [turn, reason] of [
+    [{ cancel }, /stopped|abort/i],
+    [{ error: "Connection lost after sending the request" }, /Connection lost/i],
+    [{ answer: "Not a plan" }, /not valid JSON/i],
+    [{ error: "Weekly usage limit reached" }, /usage limit/i],
+    [{ error: "Permission denied by managed policy" }, /permission denied/i],
+  ] as const) {
+    const client = planningTurns([turn]);
+    await assert.rejects(planCanvas(client, BODY, "cancel" in turn ? { signal: cancel.signal } : {}), reason);
+    assert.deepEqual(client.sent.filter(row => row.method === "thread/start").map(row => row.params.model), ["claude/opus"]);
+    assert.equal(client.bus.listenerCount("side"), 0);
+  }
+});
+
+test("a credit model must be explicitly selected and listed before planning", async () => {
+  const model = "openai-credits/gpt-6-luna";
+  const client = motherClient();
+  await refused(planCanvas(client, { ...BODY, motherModel: { model } }), 409, /Mother model/i);
+  Object.assign(client, { models: async () => ({ data: [{ model, isDefault: true }] }) });
+  await refused(planCanvas(client, BODY), 409, /Mother model/i);
+  assert.deepEqual(client.sent, []);
+  assert.deepEqual(await planCanvas(client, { ...BODY, motherModel: { model } }), PLAN);
+  assert.deepEqual(client.sent.filter(row => row.method === "thread/start").map(row => row.params.model), [model]);
+});
+
 // 3 Nov, Masih: each agent's model and level weigh only its job's complexity, cost and his preferences.
 test("the planner chooses each agent a listed model and level, from his subscriptions and preferences", async () => {
   const efforts = (levels: string[]) => levels.map(reasoningEffort => ({ reasoningEffort }));
   const catalog = [
+    { model: "claude/opus" },
     { model: "gpt-6.1-terra", supportedReasoningEfforts: efforts(["high", "xhigh", "max"]) },
     { model: "gpt-6.1-luna", supportedReasoningEfforts: efforts(["low", "max"]) },
   ];
@@ -193,7 +289,10 @@ test("the planner chooses each agent a listed model and level, from his subscrip
   };
   const client = Object.assign(fakeClient({ answer }), {
     models: async () => ({ data: catalog }),
-    providers: async () => ({ openai: { auth: { state: "signedIn", method: "ChatGPT" } } }),
+    providers: async () => ({
+      claude: { state: "connected" },
+      openai: { auth: { state: "signedIn", method: "ChatGPT" } },
+    }),
   });
   const settings = client.settings;
   Object.assign(client, {

@@ -43,6 +43,15 @@ test('a clash between the work an agent builds on stops that agent, with the cla
   assert.equal(stopText(stops[0], 'Join'), 'Merge stopped: the work “Join” builds on clashes in src/shared.ts, src/util.ts. Your branch is untouched. Kept worktrees with work: /p/demo-elpis/g1/a (branch elpis/g1/a).');
 });
 
+test('a clash reported before the run ends still points to the exact worktree for inspection', () => {
+  const location = '/p/Team project-elpis/g1/join (branch elpis/g1/join)';
+  const failureReason = `task \`join\` builds on elpis/g1/a and elpis/g1/b, whose results clash in: src/first draft.ts, src/second.ts; the conflicted worktree is kept at ${location}`;
+  const [stop] = mergeStops({ id: 'g1', tasks: [{ id: 'join', failureReason }] });
+  assert.ok(stop);
+  assert.deepEqual(stop.files, ['src/first draft.ts', 'src/second.ts']);
+  assert.ok(stopText(stop, 'Join').endsWith(`Inspect the conflict in ${location}.`));
+});
+
 test('uncommitted changes in the project that the merge would change stop it too, naming no agent', () => {
   const error = `Not merged: /p/demo has uncommitted changes in files the merge would change: src/app.ts; nothing was merged. ${KEPT}`;
   const stops = mergeStops({ id: 'g1', error, tasks: [{ id: 'a' }, { id: 'b' }] });

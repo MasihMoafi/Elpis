@@ -61,11 +61,18 @@ export function createRunApi({
     async start(params: WorkflowParams, root: Root): Promise<StartedRun> {
       params = { ...params, tasks: withStepChecks(params.tasks) };
       validateWorkflow(params.tasks, params.roundLimit);
+      if (!path.isAbsolute(root.cwd ?? "")) throw new BridgeError("Choose a project folder before running a workflow");
+      root = { ...root, cwd: await fs.realpath(root.cwd) };
+      // Resolve the new run's model choice before creating folders or reserving the workflow.
+      const { motherModel, ...request } = params;
+      const defaults = await modelDefaults?.(motherModel);
+      const provider = motherModel?.provider ||
+        (defaults?.mother?.model === motherModel?.model ? defaults?.mother?.provider : undefined);
+      if (motherModel && !provider)
+        throw new BridgeError("Choose an available provider for the selected Mother model before running.", 409);
       await load();
       if (mergeControllers.has(params.rootThreadId))
         throw new BridgeError("Mother agent is reviewing this workflow", 409);
-      if (!path.isAbsolute(root.cwd ?? "")) throw new BridgeError("Choose a project folder before running a workflow");
-      root = { ...root, cwd: await fs.realpath(root.cwd) };
       for (const task of params.tasks) {
         if (task.ledgerTaskId) continue;
         for (const scope of task.writeScopes)
@@ -73,14 +80,9 @@ export function createRunApi({
       }
       const lock = path.join(stateDir, `${params.rootThreadId}.lock`);
       await acquireLock(lock);
-      // The run's default models, read once from the real catalogues (workflow-models.mts workflowDefaults).
-      const defaults = modelDefaults
-        ? await Promise.resolve()
-            .then(modelDefaults)
-            .catch(() => null)
-        : null;
       const record: WorkflowRecord = {
-        ...structuredClone(params),
+        ...structuredClone(request),
+        ...(motherModel && provider ? { motherModel: { ...motherModel, provider } } : {}),
         ...(defaults ? { defaults } : {}),
         projectCwd: root.cwd,
         id: randomUUID(),
@@ -96,6 +98,8 @@ export function createRunApi({
           failureReason: null,
         })),
       };
+      // The follow-on stage must recheck the same explicit provider, even if the catalogue changes.
+      if (record.next && record.motherModel) record.next.motherModel = record.motherModel;
       const controller = new AbortController();
       active.set(params.rootThreadId, controller);
       try {

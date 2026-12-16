@@ -37,6 +37,8 @@ export type Overrides = { env?: FakeEnv; stateDir?: string; nodeSpec?: NodeSpec 
 export type LogRow = {
   method: string;
   params: {
+    configId?: string;
+    value?: string;
     threadId: string;
     cwd: string;
     developerInstructions: string;
@@ -85,6 +87,28 @@ export function fixture(t: TestContext, overrides: Overrides = {}, clientOptions
   };
   // Chats the bridge starts (the Father's) are kept, so reading one returns it.
   const threads = new Map([[ROOT, root]]);
+  const subscriptions = {
+    managedProvider: null as string | null,
+    claudeUsage: 0,
+    claudeSignedOut: false,
+    claudeModels: ["claude/opus", "claude/sonnet"],
+  };
+  const accountReply = (method: string) => {
+    switch (method) {
+      case "config/read":
+        return { config: { model: root.model, model_provider: root.modelProvider } };
+      case "configRequirements/read":
+        return { requirements: { modelProvider: subscriptions.managedProvider } };
+      case "account/read":
+        return { account: { type: "chatgpt" } };
+      case "account/rateLimits/read":
+        return { rateLimitsByLimitId: { claude: { primary: { usedPercent: subscriptions.claudeUsage } } } };
+      case "claudeSubscription/read":
+        return { signedOut: subscriptions.claudeSignedOut };
+      default:
+        return {};
+    }
+  };
   socket.send = raw => {
     const row = JSON.parse(raw) as SocketRow;
     socket.sent.push(row);
@@ -92,10 +116,7 @@ export function fixture(t: TestContext, overrides: Overrides = {}, clientOptions
     const result =
       row.method === "model/list"
         ? {
-            data: [
-              { id: "m-fast", model: "m-fast" },
-              { id: "claude/opus", model: "claude/opus" },
-            ],
+            data: ["m-fast", ...subscriptions.claudeModels].map(model => ({ id: model, model })),
           }
         : row.method === "thread/list"
           ? { data: [root], nextCursor: null }
@@ -115,7 +136,7 @@ export function fixture(t: TestContext, overrides: Overrides = {}, clientOptions
                     ? { data: [] }
                     : row.method.startsWith("workGraph/run")
                       ? { graphId: "native", threadId: ROOT }
-                      : {};
+                      : accountReply(row.method);
     queueMicrotask(() =>
       socket.emit(
         "message",
@@ -152,7 +173,7 @@ export function fixture(t: TestContext, overrides: Overrides = {}, clientOptions
         args: [FAKE],
         env: {
           FAKE_ACP_NAME: node.name,
-          FAKE_ACP_MODELS: node.name === "Mother agent" ? "opus" : "m-fast",
+          FAKE_ACP_MODELS: node.name === "Mother agent" ? "opus,sonnet" : "m-fast",
           FAKE_ACP_LOG: path.join(dir, `${node.name}.jsonl`),
           ...(node.prompt.includes("Return only JSON:")
             ? {
@@ -165,7 +186,7 @@ export function fixture(t: TestContext, overrides: Overrides = {}, clientOptions
           ...fakeReviewEnv(node),
           ...((env as unknown as FakeEnv).workflowFake?.[node.name] ?? {}),
         },
-        model: node.name === "Mother agent" ? "opus" : node.model,
+        model: node.name === "Mother agent" ? node.model.replace(/^claude\//, "") : node.model,
       })) as NodeSpec,
       ...(overrides as unknown as Record<string, unknown> & { env?: NodeJS.ProcessEnv }),
     },
@@ -186,7 +207,7 @@ export function fixture(t: TestContext, overrides: Overrides = {}, clientOptions
     }
     throw Error("workflow did not finish");
   };
-  return { client, socket, dir, root, run, log, finished, fakeEnv: overrides.env };
+  return { client, socket, dir, root, run, log, finished, subscriptions, fakeEnv: overrides.env };
 }
 
 // A41: stages belong to the bridge, not to the Workflows screen, so a run goes on when that screen is closed.

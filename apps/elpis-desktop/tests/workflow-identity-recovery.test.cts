@@ -1,7 +1,7 @@
 import type { Locator } from './playwright-types.mts';
 const { test } = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
-const { chooseTheme } = require('./controls.cts');
+const { chooseTheme, openBoardTools } = require('./controls.cts');
 const { base, open, row, eventually, shot }: import("./workflow-identity.fixtures.cts").Fixtures = require("./workflow-identity.fixtures.cts");
 
 test('saved workflow board folds checker chats into their agent while retaining real helpers', async () => {
@@ -27,6 +27,80 @@ test('saved workflow board folds checker chats into their agent while retaining 
     assert.equal(await board.locator('.react-flow__node[data-id="writer"]').count(), 1);
     assert.equal(await board.locator('.react-flow__node[data-id="live:check-chat"]').count(), 0);
     await eventually(async () => assert.match(await board.locator('.mother-node').innerText(), /finished/));
+  } finally { await f.close(); }
+});
+
+test('a resumed earlier second-stage chat updates its saved Board node and returns to blocked when idle', async () => {
+  const saved = {
+    id: 'later-run', rootThreadId: 'chat-a', name: 'Later stage', status: 'succeeded',
+    tasks: [{ id: 'write', title: 'Write', status: 'succeeded' }],
+    next: {
+      status: 'blocked', threadId: 'next-root', reported: true,
+      tasks: [{
+        id: 'inspect', title: 'Inspect', assignedThreadId: 'latest-chat', status: 'blocked',
+        threads: ['earlier-chat', 'latest-chat'],
+      }],
+    },
+  };
+  let active = true;
+  const root = base('chat-a', saved.name);
+  const latest = { ...base('latest-chat', 'Latest attempt'), parentThreadId: 'next-root' };
+  const earlier = () => ({ ...base('earlier-chat', 'Earlier attempt', active), parentThreadId: 'next-root' });
+  const f = await open('light', [saved], {}, {}, {
+    '/api/workflows': () => ({ data: [saved] }),
+    '/api/threads': (_body, url) => ({
+      data: url.searchParams.has('ancestorThreadId') ? [latest, earlier()] : [root, latest], nextCursor: null,
+    }),
+    '/api/threads/chat-a': () => ({ thread: root, data: [], nextCursor: null }),
+    '/api/threads/earlier-chat': () => ({ thread: earlier(), data: [], nextCursor: null }),
+    '/api/threads/latest-chat': () => ({ thread: latest, data: [], nextCursor: null }),
+  });
+  try {
+    const { page } = f;
+    await row(page, 'chat-a').locator('.thread-link').click();
+    await page.getByRole('button', { name: 'Open workflow canvas', exact: true }).click();
+    const board = page.getByRole('region', { name: 'Workflows', exact: true });
+    const node = board.locator('.react-flow__node[data-id="inspect"] .agent-node');
+    await eventually(async () => assert.equal(await node.getAttribute('data-status'), 'running'));
+    await board.getByText('Live team · 1 working · 1 total', { exact: true }).waitFor();
+    assert.equal(await board.locator('.react-flow__node[data-id="live:earlier-chat"]').count(), 0);
+    active = false;
+    await board.getByRole('button', { name: 'Refresh live progress', exact: true }).click();
+    await eventually(async () => assert.equal(await node.getAttribute('data-status'), 'blocked'));
+    await board.getByText('Live team · 0 working · 1 total', { exact: true }).waitFor();
+    assert.equal(f.posts.some(post => /^\/api\/workflows\/(?:run|[^/]+\/resume)$/.test(post.path)), false);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('duplicating an editable Board leaves its running chat with the original workflow', async () => {
+  const saved = {
+    id: 'run-0', rootThreadId: 'chat-a', name: 'Fix a bug', status: 'failed',
+    tasks: [{ id: 'writer', title: 'Build', assignedThreadId: 'active-writer', status: 'failed' }],
+  };
+  const writer = { ...base('active-writer', 'Build', true), parentThreadId: 'chat-a' };
+  const root = base('chat-a', saved.name);
+  const f = await open('light', [saved], {}, {}, {
+    '/api/workflows': () => ({ data: [saved] }),
+    '/api/threads': (_body, url) => ({
+      data: url.searchParams.has('ancestorThreadId') ? [writer] : [root, writer], nextCursor: null,
+    }),
+    '/api/threads/chat-a': () => ({ thread: root, data: [], nextCursor: null }),
+    '/api/threads/active-writer': () => ({ thread: writer, data: [], nextCursor: null }),
+  });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    await page.getByRole('radio', { name: 'Board', exact: true }).click();
+    const board = page.getByRole('region', { name: 'Workflows', exact: true });
+    await openBoardTools(board);
+    const node = board.locator('.react-flow__node[data-id="writer"] .agent-node');
+    await eventually(async () => assert.equal(await node.getAttribute('data-status'), 'running'));
+    await board.getByRole('button', { name: 'Duplicate workflow', exact: true }).click();
+    await eventually(async () => assert.equal(await node.getAttribute('data-status'), 'idle'));
+    assert.equal(await node.locator('.agent-node-title').innerText(), 'Build');
+    assert.equal(f.posts.some(post => post.path.endsWith('/cancel') || post.path === '/api/workflows/run'), false);
+    assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
 

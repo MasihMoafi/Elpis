@@ -37,6 +37,9 @@ async function fixture(t: import("node:test").TestContext) {
   const cookie = session.headers.get("set-cookie")!.split(";")[0]!;
   return {
     home,
+    origin,
+    cookie,
+    client,
     async fail(error: unknown, write = false) {
       failure = error;
       return fetch(origin + (write ? "/api/settings" : "/api/models?cursor=PRIVATE_QUERY"), {
@@ -52,6 +55,31 @@ async function fixture(t: import("node:test").TestContext) {
     },
   };
 }
+
+test("a planning failure identifies the canvas request without recording the draft or provider response", async t => {
+  const { home, origin, cookie, client } = await fixture(t);
+  Object.assign(client, {
+    settings: async () => ({ managed: { available: true } }),
+    providers: async () => ({ claude: { state: "connected" } }),
+    models: async () => ({ data: [{ model: "claude/opus" }] }),
+    sideRpc: async () => { throw new BridgeError("PRIVATE_PROVIDER_DETAIL", 502); },
+  });
+  const response = await fetch(origin + "/api/canvas/plan", {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ goal: "PRIVATE_DRAFT", maxAgents: 1 }),
+  });
+  assert.equal(response.status, 502);
+  const body = await response.json();
+  const log = await fs.readFile(path.join(home, "logs", "desktop-requests.jsonl"), "utf8");
+  const record = JSON.parse(log.trim());
+  assert.equal(record.area, "canvas");
+  assert.equal(record.requestId, body.requestId);
+  assert.equal(record.method, "POST");
+  assert.deepEqual(record.attempts, [{ route: "claude/opus", failure: "Provider error" }]);
+  assert.equal(body.error, "Elpis could not plan: claude/opus: Provider error");
+  assert.doesNotMatch(log + JSON.stringify(body), /PRIVATE_/);
+});
 
 test("unexpected failures correlate a sanitized local record with the HTTP code and request ID", async t => {
   const f = await fixture(t);

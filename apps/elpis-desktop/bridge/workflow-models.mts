@@ -136,6 +136,47 @@ export function workflowModelRoutes(
 export const MOTHER_ROUTE = { model: "claude/opus", provider: "claude", reasoningEffort: "medium" };
 export const MOTHER_FALLBACK = { model: "claude/sonnet", provider: "claude", reasoningEffort: "low" };
 
+export type MotherModel = { model: string; provider?: string; reasoningEffort?: string };
+export type MotherRoute = MotherModel & { provider: string };
+export type MotherIntent = { kind: "automatic" } | { kind: "selected"; route: MotherRoute };
+export type Candidates = { primary: MotherRoute; fallback?: MotherRoute };
+export type Eligible = MotherRoute & { exhausted?: boolean };
+
+/** An explicit choice never inherits a fallback. Only approved Claude defaults may be automatic. */
+export function resolveMother(
+  intent: MotherIntent,
+  eligible: readonly Eligible[],
+  policy?: { available: boolean; modelProvider?: string | null },
+): Candidates | { blocked: "policy" | "quota" | "unavailable" } {
+  const wanted = intent.kind === "selected" ? [intent.route] : [MOTHER_ROUTE, MOTHER_FALLBACK];
+  if (policy && (!policy.available || (policy.modelProvider && policy.modelProvider !== wanted[0]!.provider)))
+    return { blocked: "policy" };
+  const matches = (route: MotherRoute) =>
+    eligible.find(item => item.model === route.model && item.provider === route.provider);
+  const [primary, fallback] = wanted.filter(route => {
+    const listed = matches(route);
+    return listed && !listed.exhausted;
+  });
+  if (!primary) return { blocked: wanted.some(route => matches(route)?.exhausted) ? "quota" : "unavailable" };
+  return fallback ? { primary, fallback } : { primary };
+}
+
+/** A second provider turn is safe only after a definite refusal or provider failure. */
+export function canRetryMother(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted || !error || typeof error !== "object" || quotaFailure(error)) return false;
+  const { name, message, status, errorKind, code } = error as {
+    name?: string; message?: string; status?: number; errorKind?: string; code?: string;
+  };
+  if (name === "AbortError" || name === "TimeoutError" || [401, 403, 408, 429, 499, 504].includes(status ?? 0)) return false;
+  if (typeof message !== "string" || code !== undefined) return false;
+  const failure = message.replace(/^(?:Mother agent|Elpis could not plan): /, "");
+  if (errorKind === "server_error") return failure === "Overloaded";
+  // provider_error also wraps uncertain delivery. Accept only the known complete failure messages.
+  if (errorKind && errorKind !== "provider_error") return false;
+  return /^Claude \(ACP\) error: Internal error\.?$/i.test(failure) ||
+    /^(?:Mother agent|Claude) does not offer the model (?:claude\/)?opus\.?$/i.test(failure);
+}
+
 /** Explicit agent choices take precedence over catalogue defaults. Children use the smallest
  * non-Argon Gemini model listed by Antigravity at medium effort. The Mother uses MOTHER_ROUTE
  * or MOTHER_FALLBACK when listed. A null default preserves the run's earlier choice. */
@@ -146,11 +187,10 @@ export function workflowDefaults(catalog: { model?: unknown }[] = []) {
   const smallest = Math.min(...gemini.map(size)),
     family = gemini.filter(id => size(id) === smallest);
   const child = family.find(id => /-medium$/.test(id)) ?? family[0] ?? null;
-  const listed = new Set(ids);
-  const routes = [MOTHER_ROUTE, MOTHER_FALLBACK].filter(route => listed.has(route.model));
+  const routes = resolveMother({ kind: "automatic" }, ids.map(id => workflowRoute(id)));
   return {
     child: child ? { model: child, provider: "agy" } : null,
-    mother: routes[0] ?? null,
-    motherFallback: routes[1] ?? null,
+    mother: "blocked" in routes ? null : routes.primary,
+    motherFallback: "blocked" in routes ? null : routes.fallback ?? null,
   };
 }

@@ -460,6 +460,7 @@ test(
   async t => {
     const f = fixture(t, {
       held: ["b", "c", "d"],
+      runner: { modelDefaults: async () => workflowDefaults(CLAUDE) },
       mother: [
         "I think we are fine.",
         { decision: "cancel", why: "stop d", taskIds: ["d"] },
@@ -495,6 +496,8 @@ test(
     );
     assert.ok(before);
     assert.ok(before.mother);
+    assert.deepEqual(f.specs.filter(item => item.name === MOTHER).map(item => item.model),
+      ["claude/opus", "claude/opus", "claude/opus"], "an invalid decision never triggers another model");
     const invalid = before.mother.decisions.map(item => [item.decision, item.summary]);
     assert.deepEqual(invalid, [
       ["invalid", "Ignored her answer — her answer was not JSON"],
@@ -536,6 +539,31 @@ const AGY = [
   "claude-opus-5-5-medium",
 ].map(id => ({ model: `agy/${id}` }));
 const CLAUDE = ["claude/haiku", "claude/sonnet", "claude/opus"].map(model => ({ model }));
+
+for (const scenario of [
+  { reason: "a selected Opus failed", selected: true, message: "Claude (ACP) error: Internal error", retry: false },
+  { reason: "policy refused the request", selected: false, message: "Permission denied by policy", retry: false },
+  { reason: "delivery is uncertain", selected: false, message: "Connection dropped", retry: false },
+  { reason: "both eligible models failed", selected: false, message: "Claude (ACP) error: Internal error", retry: true },
+]) test(`replanning keeps independent work when ${scenario.reason}`, { timeout: 30000 }, async t => {
+  const f = fixture(t, {
+    held: ["peer"],
+    runner: { modelDefaults: async () => workflowDefaults(CLAUDE) },
+    motherEnv: () => ({ FAKE_ACP_PROMPT_ERROR: scenario.message, FAKE_ACP_ERROR_KIND: "provider_error" }),
+  });
+  const { graphId } = await f.start([task("draft"), task("peer")],
+    scenario.selected ? { motherModel: MOTHER_ROUTE } : {});
+  const after = await f.decisions(graphId, 1);
+  assert.equal(after.mother?.decisions[0]?.decision, "invalid");
+  f.release("peer");
+  const done = await f.finished(graphId);
+  assert.equal(done.status, "succeeded", done.error ?? undefined);
+  assert.deepEqual(done.tasks.map(item => item.status), ["succeeded", "succeeded"]);
+  const expected = scenario.retry ? [MOTHER_ROUTE, MOTHER_FALLBACK] : [MOTHER_ROUTE];
+  assert.deepEqual(f.specs.filter(item => item.name === MOTHER).map(item => [item.model, item.provider]),
+    expected.map(route => [route.model, route.provider]));
+  assert.equal(f.prompts(MOTHER).length, expected.length);
+});
 
 test("defaults: Gemini Flash for children (a smaller one if listed, never Argon), Opus on the Claude subscription for the Mother", () => {
   assert.deepEqual(workflowDefaults([{ model: "gpt-6.1-sol" }, ...AGY, ...CLAUDE]), {

@@ -2,7 +2,7 @@
 // model could not run and why, and offers the step that fits: choose another model and resume, in the run's chat.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runFailure } from "./workflow-failure.ts";
+import { ledgerFailure, runFailure } from "./workflow-failure.ts";
 
 const run = (failureReason: string) => ({
   status: "failed",
@@ -36,6 +36,46 @@ test("another provider error still reads as the agent's error and opens its chat
     reason: "Quillon · Answer 1 stopped with an error: The tool crashed.",
     step: { label: "Open the agent's chat", chat: "chat-b" },
   });
+});
+
+test("History directs a blocked writer to review its changes even after a crash without a chat", () => {
+  const record = {
+    status: "blocked",
+    rootThreadId: "run",
+    tasks: [{ status: "blocked", ledgerTaskId: "writer", ledgerOutcomeUnknown: true }],
+  };
+  assert.deepEqual(runFailure(record, false), {
+    reason: "Ledger task writer may have changed the project before it stopped. Check the project before repeating the work.",
+    step: { label: "Review the run's chat", chat: "run" },
+  });
+});
+
+test("an interrupted tool takes precedence over quota recovery or a silent cancellation", () => {
+  const limited = run(
+    "claude/opus on Claude stopped because the Claude usage limit was reached during its work; " +
+    "wait for the reset, or choose another model for this agent and resume.",
+  );
+  const writer = { status: "cancelled", ledgerTaskId: "edit", ledgerOutcomeUnknown: true, assignedThreadId: "writer" };
+  for (const record of [
+    { ...limited, tasks: [...limited.tasks, writer] },
+    { status: "cancelled", rootThreadId: "run", tasks: [writer] },
+  ]) {
+    const failure = runFailure(record, false);
+    assert.match(failure?.reason ?? "", /Check the project before repeating/);
+    assert.deepEqual(failure?.step, { label: "Review the agent's chat", chat: "writer" });
+  }
+  assert.equal(runFailure({ status: "cancelled", rootThreadId: "run" }, false), null);
+});
+
+test("a stale assignment keeps the runner's instructions to refresh Roadmap", () => {
+  const error = "Ledger task edit changed or is no longer ready. Refresh Roadmap and prepare the team again.";
+  assert.deepEqual(runFailure(run(error), false), {
+    reason: error,
+    step: { label: "Open the run's chat", chat: "chat-a" },
+  });
+  const active = { status: "running", rootThreadId: "run", tasks: [{ status: "failed", failureReason: error }] };
+  assert.equal(ledgerFailure(active)?.reason, error);
+  assert.equal(runFailure(active, false), null, "History still treats independent work as active");
 });
 
 test("a bare model name still uses the selected credit provider's recovery step", () => {

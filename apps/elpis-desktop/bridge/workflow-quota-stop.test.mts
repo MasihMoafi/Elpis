@@ -186,7 +186,10 @@ test("below 100% nothing changes: the requested model runs", async t => {
   );
 });
 
-test("the Mother still falls back from Opus to Sonnet inside the Claude subscription, and never leaves it", async t => {
+for (const failure of [
+  { kind: "usage_limit_reached", message: "You have hit your weekly limit.", retry: false },
+  { kind: "provider_error", message: "Claude (ACP) error: Internal error", retry: true },
+]) test(`Mother supervision ${failure.retry ? "tries Sonnet once" : "stops on Opus"} after ${failure.kind}`, async t => {
   const f = fixture(t, {
     env: { bad: { FAKE_ACP_PROMPT_ERROR: "The build tool broke", FAKE_ACP_ERROR_KIND: "provider_error" } },
     runner: {
@@ -205,7 +208,7 @@ test("the Mother still falls back from Opus to Sonnet inside the Claude subscrip
               ...spec.env,
               FAKE_ACP_MODELS: "opus,sonnet,m-fast",
               ...(node.model === "claude/opus"
-                ? { FAKE_ACP_PROMPT_ERROR: "You have hit your weekly limit.", FAKE_ACP_ERROR_KIND: "usage_limit_reached" }
+                ? { FAKE_ACP_PROMPT_ERROR: failure.message, FAKE_ACP_ERROR_KIND: failure.kind }
                 : { FAKE_ACP_ANSWER: JSON.stringify({ action: "stop", reason: "The step crashed; he decides." }) }),
             },
           }
@@ -214,6 +217,17 @@ test("the Mother still falls back from Opus to Sonnet inside the Claude subscrip
   const completed = await f.finished((await f.start([task("bad")])).graphId);
   assert.equal(completed.status, "failed");
   const mother = required(completed.mother);
+  const prompts = f.log("Mother agent").filter(row => row.method === "session/prompt");
+  if (!failure.retry) {
+    assert.deepEqual(required(mother.routing).attempts.map(attempt => [attempt.model, attempt.provider, attempt.status]),
+      [["claude/opus", "claude", "failed"]]);
+    assert.equal(prompts.length, 1);
+    assert.equal(mother.status, "failed");
+    assert.match(required(mother.failureReason), /usage limit|quota/i);
+    assert.equal(mother.decisions.at(-1)?.decision, "stop");
+    return;
+  }
+  assert.equal(prompts.length, 2);
   assert.deepEqual(
     required(mother.routing).attempts.map(attempt => [attempt.model, attempt.provider, attempt.status]),
     [
@@ -223,6 +237,18 @@ test("the Mother still falls back from Opus to Sonnet inside the Claude subscrip
     JSON.stringify(required(mother.routing).attempts),
   );
   assert.equal(mother.decisions.at(-1)?.decision, "stop", "the Sonnet fallback gave her decision");
+  const progress = texts(mother).join("\n");
+  assert.match(progress, /claude\/opus.*claude\/sonnet/);
+  assert.doesNotMatch(progress, /Internal error/i);
+
+  // An explicit choice on recovery must disable that same automatic fallback.
+  await f.runs.resume(completed.id, { cwd: f.cwd, model: "m-fast", modelProvider: "openai" }, MOTHER_ROUTE);
+  const resumed = await f.finished(completed.id);
+  assert.equal(resumed.status, "failed");
+  assert.equal(resumed.mother?.status, "failed");
+  assert.deepEqual(required(required(resumed.mother).routing).attempts.map(attempt => attempt.model),
+    ["claude/opus", "claude/sonnet", "claude/opus"]);
+  assert.equal(f.log("Mother agent").filter(row => row.method === "session/prompt").length, 3);
 });
 
 test("an explicit credit limit stops on the selected route even with room on the subscription", async t => {

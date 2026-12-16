@@ -1,5 +1,5 @@
 import { useReactFlow } from "@xyflow/react";
-import { api } from "@/lib/api";
+import { api, providerLabel } from "@/lib/api";
 import {
   type ReadyMade,
   TEMPLATES,
@@ -11,12 +11,33 @@ import {
   type Plan,
   type TaskStatus,
 } from "@/lib/canvas";
-import { errorText } from "@/lib/error-text.mts";
+import { errorText, plainMessage } from "@/lib/error-text.mts";
+import { MOTHER_FALLBACK, MOTHER_ROUTE, quotaFailure } from "../../bridge/workflow-models.mts";
 import type * as React from "react";
 import { Run, BoardMenu, Props } from "./types";
 import { editKey } from "./graph-key";
 import { FIT } from "./constants";
 import { useProjectFolders } from "./folders";
+
+function planningFailure(error: unknown, mother: MotherSettings) {
+  const message = plainMessage(errorText(error));
+  // Provider errors can contain private diagnostics. Only repeat known route names.
+  if (!/^Elpis could not (?:fill in the team|plan):/.test(message))
+    return `${message} Your draft is unchanged.`;
+  const provider = providerLabel(mother.provider ? null : mother.model, mother.provider);
+  const routes = [MOTHER_ROUTE, MOTHER_FALLBACK].filter(route => message.includes(`${route.model}:`));
+  const choice = mother.model
+    ? [mother.model, provider].filter(Boolean).join(" on ")
+    : routes.map(route => route.model).join(" and ") || "the default Claude model";
+  let recovery = "Choose another Mother agent model or try again.";
+  if (message.includes(": Usage limit") || quotaFailure({ message }))
+    recovery = "The usage limit was reached. Wait for it to reset or choose another Mother agent model.";
+  else if (/timed out|timeout|did not finish planning within/i.test(message))
+    recovery = "Planning timed out. Try again or add the agents yourself.";
+  else if (/connection unavailable|disconnected|lost connection|could not connect|not connected/i.test(message))
+    recovery = "Reconnect to the provider or choose another Mother agent model.";
+  return `Planning failed with ${choice}. Your draft is unchanged. ${recovery}`;
+}
 
 export function canvasPlanning({
   modelAvailable,
@@ -130,6 +151,7 @@ export function canvasPlanning({
     setMenu(null);
     const stop = new AbortController();
     planStop.current = stop;
+    let receivedPlan = false;
     try {
       const plan = await api<Plan>(
         "/canvas/plan",
@@ -145,6 +167,7 @@ export function canvasPlanning({
         },
         stop.signal,
       );
+      receivedPlan = true;
       if (!current()) return null;
       stop.signal.throwIfAborted();
       if (!modelAvailable(mother.model, mother.provider))
@@ -213,7 +236,9 @@ export function canvasPlanning({
         setNotice(
           stop.signal.aborted
             ? "Stopped. Your workflow is unchanged."
-            : `Elpis could not fill in the team: ${errorText(error)}`,
+            : receivedPlan
+              ? plainMessage(errorText(error))
+              : planningFailure(error, mother),
         );
       return null;
     } finally {

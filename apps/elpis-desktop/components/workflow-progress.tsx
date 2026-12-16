@@ -19,12 +19,19 @@ export function workflowThreadActive(thread?: Thread): boolean {
   return ["active", "running", "inProgress"].includes(thread?.status?.type ?? "");
 }
 
-function members(run: RecordedWorkflow, threads: readonly Thread[]): Thread[] {
-  const ids = new Set(
+/** Each native chat remains tied to its task across retries, including the next stage. */
+export function workflowAssignments(run: RecordedWorkflow) {
+  return new Map(
     [...(run.tasks ?? []), ...(run.next?.tasks ?? [])].flatMap(task =>
-      task.assignedThreadId ? [task.assignedThreadId] : [],
+      [task.assignedThreadId, ...(task.threads ?? [])].flatMap(id => id ? [[id, task] as const] : []),
     ),
   );
+}
+
+function members(run: RecordedWorkflow, threads: readonly Thread[]): Thread[] {
+  const assignments = workflowAssignments(run);
+  const ids = new Set(assignments.keys());
+  const working = new Set(threads.filter(workflowThreadActive).map(thread => assignments.get(thread.id)));
   const mother = run.mother?.assignedThreadId ?? run.mother?.sessionId;
   // The root can contain several saved runs. Only explicit members and their descendants belong here.
   if (mother && mother !== run.rootThreadId) ids.add(mother);
@@ -36,7 +43,12 @@ function members(run: RecordedWorkflow, threads: readonly Thread[]): Thread[] {
         changed = true;
       }
   }
-  return threads.filter(thread => ids.has(thread.id) && thread.id !== mother && thread.id !== run.rootThreadId);
+  return threads.filter(thread => {
+    if (!ids.has(thread.id) || thread.id === mother || thread.id === run.rootThreadId) return false;
+    const task = assignments.get(thread.id);
+    // Keep every real live job. Only show an idle assignment when no attempt of its task is active.
+    return !task || workflowThreadActive(thread) || (thread.id === task.assignedThreadId && !working.has(task));
+  });
 }
 
 function report(entries: Entry[]): { text: string; at: number } | undefined {
@@ -72,13 +84,7 @@ export function useWorkflowTeam(
   const currentRun = useRef(run);
   currentRun.current = run;
   const motherId = run ? (run.mother?.assignedThreadId ?? run.mother?.sessionId ?? run.rootThreadId) : undefined;
-  const seedKey = JSON.stringify(
-    run
-      ? [...(run.tasks ?? []), ...(run.next?.tasks ?? [])].flatMap(task =>
-          task.assignedThreadId ? [task.assignedThreadId] : [],
-        )
-      : [],
-  );
+  const seedKey = JSON.stringify(run ? [...workflowAssignments(run).keys()] : []);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   // Only a live run is re-read every 5s; a finished one is read once (29 Oct, Masih: "Check the load of the app when in
   // workflows as it wasn't doing it efficiently before").

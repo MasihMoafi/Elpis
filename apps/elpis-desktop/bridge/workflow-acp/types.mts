@@ -140,6 +140,14 @@ export type Mother = Partial<StoredTask> & {
   replanLimitNoted?: boolean;
 };
 
+type MotherModel = RequestedRoute & { reasoningEffort?: string };
+
+type RunDefaults = {
+  child: ReturnType<typeof workflowDefaults>["child"];
+  mother: MotherModel | null;
+  motherFallback: MotherModel | null;
+};
+
 export type WorkflowRecord = {
   chatHosted?: boolean;
   id: string;
@@ -162,8 +170,8 @@ export type WorkflowRecord = {
   autoMerge?: boolean;
   projectCwd?: string;
   ledgerScopes?: string[];
-  defaults?: ReturnType<typeof workflowDefaults>;
-  motherModel?: { model: string; provider: string; reasoningEffort?: string };
+  defaults?: RunDefaults;
+  motherModel?: MotherModel;
   mother?: Mother;
   review?: WorkflowReview;
   next?: { status: string; threadId?: string; tasks?: StoredTask[]; [key: string]: unknown };
@@ -178,7 +186,11 @@ export type WorkflowRecord = {
   log?: { at: number; text: string }[];
 };
 
-export type WorkflowParams = Omit<WorkflowRecord, "id" | "status" | "ownerPid" | "startedAt" | "round" | "tasks" | "ledgerScopes"> & {
+export type WorkflowParams = Omit<
+  WorkflowRecord,
+  "id" | "status" | "ownerPid" | "startedAt" | "round" | "tasks" | "ledgerScopes" | "motherModel"
+> & {
+  motherModel?: Omit<MotherModel, "provider"> & { provider?: string };
   tasks: Omit<StoredTask, "status">[];
 };
 
@@ -235,7 +247,7 @@ export type WorkflowOptions = {
   onSession?: (record: unknown, owner: unknown, id: string) => void | (() => void);
   onEnd?: (record: unknown) => unknown;
   modelRoutes?: () => ModelRoute[] | Promise<ModelRoute[]>;
-  modelDefaults?: () => ReturnType<typeof workflowDefaults> | Promise<ReturnType<typeof workflowDefaults>>;
+  modelDefaults?: (motherModel: WorkflowParams["motherModel"]) => RunDefaults | Promise<RunDefaults>;
   observeThread?: (id: string) => Promise<{ status?: { type?: string } | null } | null>;
   listThreadDescendants?: (options: {
     ancestorThreadId: string;

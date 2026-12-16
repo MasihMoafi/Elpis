@@ -1,4 +1,5 @@
-import { workflowOwner, type WorkflowRun, type WorkflowTask } from "./workflow-identity";
+import { workflowOwner } from "./agent-runs.mts";
+import type { WorkflowRun, WorkflowTask } from "./workflow-identity";
 
 export type WorkflowBlocker = {
   source: string;
@@ -31,7 +32,12 @@ export function workflowBlockers(runs: WorkflowRun[]) {
       // A blocked prerequisite already has its own row. Never alert on a cancelled task.
       if (!failed.length && dependencies.some(dep => dep?.status === "blocked" || dep?.status === "cancelled")) continue;
       for (const cause of failed.length ? failed : [task]) {
-        const source = workflowOwner(cause) || run.rootThreadId;
+        // A check may fail before it opens a chat. Only a single writer is an unambiguous fallback.
+        const checked = cause.kind === "verify" && cause.dependsOn?.length === 1
+          ? byId.get(cause.dependsOn[0]!)
+          : undefined;
+        const writer = checked?.kind === "implement" || checked?.kind === "fix" ? checked : undefined;
+        const source = workflowOwner(cause) || (writer && workflowOwner(writer)) || run.rootThreadId;
         if (sources.has(source)) continue;
         sources.set(source, {
           source, root: run.rootThreadId, runId: run.id,

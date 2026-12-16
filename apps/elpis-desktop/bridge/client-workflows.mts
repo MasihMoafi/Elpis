@@ -7,7 +7,7 @@ import { agentOutput } from "./agent-output.mts";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { workflowRoute } from "./workflow-models.mts";
+import { parseMother } from "./mother-candidates.mts";
 
 import { internal_current, internal_effort } from "./client-rewind.mts";
 import { internal_decorate } from "./client-thread-list.mts";
@@ -363,16 +363,8 @@ export async function impl_runWorkflow(this: DesktopClient, clientState: ClientS
     if (typeof body.replan !== "boolean") throw new BridgeError("Invalid replan switch");
     params.replan = body.replan;
   }
-  // Her model, when he chose one for her on the board; otherwise the default (workflow-models.mjs MOTHER_ROUTE).
-  if (body.motherModel !== undefined) {
-    object(body.motherModel, ["model", "provider"]);
-    const model = text(body.motherModel.model, "Mother model", 200);
-    if (!/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/.test(model)) throw new BridgeError("Invalid ACP model ID");
-    params.motherModel = workflowRoute(
-      model,
-      body.motherModel.provider === undefined ? "" : text(body.motherModel.provider, "Mother provider", 100),
-    );
-  }
+  // Preserve the submitted provider until both planning and execution check the same candidate.
+  if (body.motherModel !== undefined) params.motherModel = parseMother(body.motherModel);
   // The run's goal reaches the Mother agent when she rescues a failed step or reviews the result (28 Oct: her prompts said "Goal: .").
   if (body.goal !== undefined && String(body.goal as string).trim())
     params.goal = text(body.goal, "workflow goal", 32000);

@@ -1,9 +1,13 @@
 import { type CanvasGraph } from "@/lib/canvas";
 
 /** Older document workflows saved the original request in Mother's brief. */
-export const requestChanged = (graph: CanvasGraph) => {
+export const plannedRequestOf = (graph: CanvasGraph) => {
   const document = graph.result && (graph.planningPattern === "translate" || graph.planningPattern === "transcribe");
-  const planned = graph.plannedRequest ?? (document ? graph.mother?.brief : undefined);
+  return graph.plannedRequest ?? (document ? graph.mother?.brief : undefined);
+};
+
+export const requestChanged = (graph: CanvasGraph) => {
+  const planned = plannedRequestOf(graph);
   return typeof planned === "string" && graph.request?.trim() !== planned.trim();
 };
 

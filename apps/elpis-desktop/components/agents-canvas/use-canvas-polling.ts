@@ -5,6 +5,7 @@ import { filesText, mergeStops, stopText } from "@/lib/canvas-isolation";
 import { type CanvasGraph, type CanvasNode, type TaskStatus } from "@/lib/canvas";
 import { errorText } from "@/lib/error-text.mts";
 import { taskLogLines, type LogLine } from "@/lib/run-log";
+import { ledgerFailure } from "@/lib/workflow-failure";
 import type * as React from "react";
 import { Run, Listed, Props } from "./types";
 import { over, stoppedLine, currentActivity, sameData, runFailure } from "./run-state";
@@ -89,8 +90,11 @@ export function useCanvasPolling({
         }
         if (fresh.length) setNotice(fresh.map(stop => stopText(stop, stop.agent ? titleOf(stop.agent) : "")).join(" "));
         const failed = found.tasks.find(task => task.status === "failed" && task.failureReason);
-        if (!fresh.length && !failed && found.error) setNotice(runFailure(found.error));
-        if (!fresh.length && failed)
+        const ledger = ledgerFailure({ ...found, rootThreadId: threadId });
+        if (ledger) setNotice(ledger.reason);
+        else if (found.status === "blocked" && found.error) setNotice(found.error);
+        else if (!fresh.length && !failed && found.error) setNotice(runFailure(found.error));
+        else if (!fresh.length && failed)
           setNotice(runFailure(`${titleOf(failed.id.replace(/-check$/, ""))}: ${failed.failureReason}`));
         const stopLines = fresh.map(stop => ({
           at: Date.now(),
@@ -150,16 +154,24 @@ export function useCanvasPolling({
               reported: stage.reported,
             },
           };
+          if (stage.status === "blocked" && father.status !== "blocked" && live)
+            setLog(current => [...current, ...stoppedLine(stage.status, stage.error, Date.now())]);
           if (stage.reported && !father.reported)
             setLog(current => [
               ...current,
               { at: Date.now(), text: "FATHER REPORT RECEIVED · DATASTORE CAPTURED · Mother agent", tone: "done" },
             ]);
         }
-        if (stage?.error && live) setNotice(runFailure(stage.error));
+        if (stage?.error && live) setNotice(stage.status === "blocked" ? stage.error : runFailure(stage.error));
         // His own run is read in a poll that did not just change him: the change restarts this effect, which reads at once.
-        if (next.father === father && father?.threadId && father.graphId && !father.reported)
-          await read(father.threadId, father.graphId);
+        if (!over(next) && next.father === father && father?.threadId && father.graphId && !father.reported) {
+          const his = await read(father.threadId, father.graphId);
+          // After an interruption the original run can still be waiting for a report that will never arrive.
+          if (his?.status === "blocked" && live) {
+            next = { ...next, father: { ...father, status: his.status } };
+            setLog(current => [...current, ...stoppedLine(his.status, his.error, Date.now())]);
+          }
+        }
         if (live)
           setRun(current => {
             const value = over(next) ? { ...next, endedAt: Date.now() } : next;
