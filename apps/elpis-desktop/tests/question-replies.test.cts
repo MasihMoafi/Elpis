@@ -3,10 +3,38 @@ const { test }: typeof import('node:test') = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 type Bounds = { x: number; width: number };
-type Locator = { locator(selector: string): Locator; nth(index: number): Locator; last(): Locator; getByText(text: string, options: object): Locator; getByRole(role: string, options: object): Locator; count(): Promise<number>; innerText(): Promise<string>; inputValue(): Promise<string>; waitFor(options?: object): Promise<void>; click(): Promise<void>; fill(text: string): Promise<void>; press(key: string): Promise<void>; evaluate<T>(fn: (node: Element) => T): Promise<T>; boundingBox(): Promise<Bounds | null> };
-type Page = Locator & { waitForResponse(predicate: (response: { url(): string }) => boolean): Promise<unknown>; screenshot(options: { path: string }): Promise<void>; waitForFunction(fn: () => boolean): Promise<void> };
+type Locator = {
+  locator(selector: string): Locator;
+  nth(index: number): Locator;
+  last(): Locator;
+  getByText(text: string, options: object): Locator;
+  getByRole(role: string, options: object): Locator;
+  count(): Promise<number>;
+  innerText(): Promise<string>;
+  inputValue(): Promise<string>;
+  waitFor(options?: object): Promise<void>;
+  click(): Promise<void>;
+  fill(text: string): Promise<void>;
+  press(key: string): Promise<void>;
+  evaluate<T>(fn: (node: Element) => T): Promise<T>;
+  boundingBox(): Promise<Bounds | null>
+};
+type Page = Locator & {
+  waitForResponse(predicate: (response: { url(): string }) => boolean): Promise<unknown>;
+  screenshot(options: { path: string }): Promise<void>;
+  waitForFunction(fn: () => boolean): Promise<void>
+};
 type Post = { path: string; body: { text: string; beforeTurnId?: string } };
-type Fixture = { emit(event: string, data: unknown): void; page: Page; composer: Locator; errors: string[]; posts: Post[]; open(id: string): Promise<void>; close(): Promise<void>; copied(): Promise<string> };
+type Fixture = {
+  emit(event: string, data: unknown): void;
+  page: Page;
+  composer: Locator;
+  errors: string[];
+  posts: Post[];
+  open(id: string): Promise<void>;
+  close(): Promise<void>;
+  copied(): Promise<string>
+};
 type Options = { colorScheme?: string; running?: boolean; chat?: [string, string, string, unknown[]?][]; routes?: Record<string, () => object> };
 const { fixture } = require('./parity-fixture.cts') as { fixture(options: Options & { height: number }): Promise<Fixture> };
 

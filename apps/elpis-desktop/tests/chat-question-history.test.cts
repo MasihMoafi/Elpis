@@ -1,3 +1,4 @@
+import type { Page } from "playwright-core";
 const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const { fixture }: typeof import('./parity-fixture.cts') = require('./parity-fixture.cts');
@@ -14,7 +15,7 @@ test('later replies leave questions visible in history without expanding the wor
   ] });
   try {
     await f.open('chat-a');
-    const history = f.page.locator('.chat-content');
+    const history = (f.page as unknown as Page).locator('.chat-content');
     await history.getByText('I kept the first experiment.', { exact: true }).waitFor();
     await history.getByText(title, { exact: true }).waitFor();
     assert.equal(await history.getByText('Checking the archive.', { exact: true }).isVisible(), false);
