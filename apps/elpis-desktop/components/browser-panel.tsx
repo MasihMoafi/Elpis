@@ -144,7 +144,7 @@ export function BrowserPanel({
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-label="Back"
           disabled={!active?.canGoBack}
           onClick={() => void command("back")}
@@ -154,7 +154,7 @@ export function BrowserPanel({
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-label="Forward"
           disabled={!active?.canGoForward}
           onClick={() => void command("forward")}
@@ -164,7 +164,7 @@ export function BrowserPanel({
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-label={active?.loading ? "Stop loading page" : "Reload page"}
           onClick={() => void command(active?.loading ? "stop" : "reload")}
         >
@@ -208,7 +208,7 @@ export function BrowserPanel({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="default"
           className="browser-annotate"
           aria-pressed={state.annotating}
           aria-label="Annotate this page"
@@ -228,7 +228,7 @@ export function BrowserPanel({
           ref={drawButton}
           type="button"
           variant="ghost"
-          size="sm"
+          size="default"
           className="browser-annotate"
           aria-label="Draw on this page"
           title={drawingBlocked || "Draw on this page: arrows, pen, shapes and text over a screenshot"}
@@ -241,7 +241,7 @@ export function BrowserPanel({
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="browser-external"
           aria-label="Open in external browser"
           title="Open in external browser"

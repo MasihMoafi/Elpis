@@ -47,7 +47,7 @@
 .provider-card > header .settings-badge { margin-inline-start:auto; max-width:100%; white-space:normal; }
 .provider-card > p { overflow-wrap:anywhere; }
 .provider-card > .provider-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; }
-.provider-note code, .mcp-server code { font-size:var(--text-xs); background:var(--muted); color:var(--foreground); padding:1px 5px; border-radius:5px; }
+.provider-note code, .mcp-server code { font-size:var(--text-xs); background:var(--muted); color:var(--foreground); padding:1px 5px; border-radius:var(--corner-radius-sm, 5px); }
 .usage-list { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
 .usage-bar { height:6px; border-radius:999px; background:var(--muted); overflow:hidden; margin-top:4px; }
 .usage-bar span { display:block; height:100%; background:var(--primary); }
@@ -67,7 +67,7 @@
 @media(max-width:760px) {
  .mcp-values div { grid-template-columns:1fr; gap:0; }
 }
-.mobile-brand { display:none; border-radius:6px; flex-shrink:0; }
+.mobile-brand { display:none; border-radius:var(--corner-radius-sm, 6px); flex-shrink:0; }
 .field [data-slot="select-trigger"] { width:100%; min-height:36px; font-size:var(--text-sm); font-weight:400; }
 .field .model-picker-trigger { width:100%; height:36px; max-width:none; }
 .field select { width:100%; height:36px; border:1px solid var(--border); padding:0 10px; background:var(--background); color:var(--foreground); font-size:var(--text-base); font-weight:400; }
@@ -406,7 +406,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .context-ledger p { margin:0; }
 .context-ledger-head { display:flex; align-items:center; gap:8px; min-height:20px; padding:4px 16px; border:0; background:transparent; color:var(--muted-foreground); font:inherit; text-align:left; cursor:pointer; }
 .context-ledger-head:disabled { cursor:default; }
-.context-ledger-head:focus-visible { outline:1.5px solid var(--ring); outline-offset:-2px; border-radius:4px; }
+.context-ledger-head:focus-visible { outline:1.5px solid var(--ring); outline-offset:-2px; border-radius:var(--corner-radius-sm, 4px); }
 .context-ledger-summary { margin-left:auto; font-variant-numeric:tabular-nums; }
 .context-ledger-caret { flex:none; transition:transform .15s; }
 .context-ledger-caret[data-expanded] { transform:rotate(90deg); }

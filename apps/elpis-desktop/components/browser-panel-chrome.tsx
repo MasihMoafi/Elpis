@@ -130,7 +130,7 @@ export function BrowserOptions({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label="Browser options"
             title="Browser options"
             disabled={!tab}
