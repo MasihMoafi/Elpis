@@ -59,7 +59,7 @@ function SidebarSections({ preferences }: Pick<Props, "preferences">) {
   return (
     <DropdownMenu onOpenChange={() => setError("")}>
       <DropdownMenuTrigger
-        render={<Button variant="ghost" size="icon-sm" aria-label="Sidebar sections" title="Sidebar sections" />}
+        render={<Button variant="ghost" size="icon" aria-label="Sidebar sections" title="Sidebar sections" />}
       >
         <SlidersHorizontal aria-hidden="true" />
       </DropdownMenuTrigger>
@@ -135,18 +135,18 @@ export function WorkspaceSidebar({
           type="button"
           variant="ghost"
           size="logo"
-          className="brand-home"
+          className="brand-home h-8 border-0"
           aria-label="Elpis home"
           onClick={() => show("chat")}
         >
-          <BrandWordmark dark={dark} width={73} height={36} />
+          <BrandWordmark dark={dark} width={65} height={32} />
         </Button>
         <div className="ms-auto flex items-center gap-1">
           <SidebarSections preferences={preferences} />
           <Button
             className="sidebar-toggle"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label="Close sidebar"
             title={shortcutTitle("Close sidebar", "sidebar", preferences)}
             onClick={() => showSidebar(false)}
@@ -243,21 +243,21 @@ export function WorkspaceSidebar({
           <span className="flex items-center gap-1">
             <Button
               variant="ghost"
-              size="icon-xs"
+              size="icon"
               aria-label={dark ? "Use light theme" : "Use dark theme"}
               title={dark ? "Use light theme" : "Use dark theme"}
               onClick={() => setTheme(dark ? "light" : "dark")}
             >
-              <ThemeIcon size={14} />
+              <ThemeIcon size={16} />
             </Button>
             <Button
               variant="ghost"
-              size="icon-xs"
+              size="icon"
               aria-label="Settings"
               title="Settings (Ctrl+,)"
               onClick={() => openSettings("general")}
             >
-              <SettingsIcon size={14} />
+              <SettingsIcon size={16} />
             </Button>
           </span>
         </div>

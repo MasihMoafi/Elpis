@@ -24,6 +24,7 @@ function icon(
         width={size}
         height={size}
         fill={fill}
+        strokeWidth={2}
         aria-hidden="true"
         focusable="false"
         {...props}
@@ -59,6 +60,7 @@ export function AgentsIcon({ size = 16, ...props }: IconProps) {
       width={size}
       height={size}
       fill="currentColor"
+      strokeWidth={2}
       aria-hidden="true"
       focusable="false"
       data-icon="agents"
