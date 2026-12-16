@@ -165,6 +165,7 @@ test('clearing a Matilda chat starts a fresh Love Spot chat in both themes and k
         assert.deepEqual(await posted('/api/love-spot/talk/new', 1), {
           threadId: 'matilda', model: 'gpt-6-sonnet', provider: 'openrouter', cwd: '/tmp/elpis-fixture', permissions: 'ask', persona: 'Use concise systems design reasoning.',
         });
+        await page.locator('.thread-row.active[data-thread-id="matilda-fresh"]').first().waitFor();
         assert.equal(await page.getByText('Matilda kept the old conversation.', { exact: true }).count(), 0, 'the new chat starts empty');
         await page.getByRole('heading', { name: 'Love Spot', exact: true }).waitFor();
         await page.getByRole('main').locator('.thread-meta').filter({ hasText: /^Matilda$/ }).waitFor();
