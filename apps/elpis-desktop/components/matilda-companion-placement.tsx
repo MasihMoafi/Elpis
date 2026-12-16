@@ -220,7 +220,9 @@ export function useCompanionPlacement(previous: CompanionState) {
     () =>
       watchSavedPlace(next => {
         const now = placeRef.current;
-        if (drag.current || sizing.current || (next.panel.width === now.panel.width && next.panel.height === now.panel.height && next.right === now.right && next.bottom === now.bottom && next.size === now.size)) return;
+        if (drag.current || sizing.current) return;
+        const samePanel = next.panel.width === now.panel.width && next.panel.height === now.panel.height;
+        if (samePanel && next.right === now.right && next.bottom === now.bottom && next.size === now.size) return;
         placeRef.current = next;
         setPlace(next);
         fit();

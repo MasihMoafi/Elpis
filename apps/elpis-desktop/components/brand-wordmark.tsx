@@ -56,9 +56,15 @@ export const BrandWordmark = memo(function BrandWordmark({ dark, className, widt
       <style>{motion}</style>
       <g id={`${id}-shape`}>
         <g transform={ribbons} fill={`url(#${id}-gold)`}>
-          <g className="ribbon ribbon-0"><path id={`${id}-path-0`} d="M108 20H228C225 45 206 62 178 62H103C67 62 38 78 29 104C26 78 32 62 47 46C63 29 85 20 108 20Z" /></g>
-          <g className="ribbon ribbon-1"><path id={`${id}-path-1`} d="M72 82C52 91 36 104 35 114C34 126 51 140 75 150C90 157 105 160 124 160H155C181 160 200 142 204 115H133C94 115 70 105 72 82Z" /></g>
-          <g className="ribbon ribbon-2"><path id={`${id}-path-2`} d="M42 137C53 148 65 156 79 162C69 172 70 184 81 192C91 200 110 202 133 202H180C205 202 225 216 228 236H108C86 236 67 229 52 216C36 202 28 184 28 168C28 157 33 146 42 137Z" /></g>
+          <g className="ribbon ribbon-0">
+            <path id={`${id}-path-0`} d="M108 20H228C225 45 206 62 178 62H103C67 62 38 78 29 104C26 78 32 62 47 46C63 29 85 20 108 20Z" />
+          </g>
+          <g className="ribbon ribbon-1">
+            <path id={`${id}-path-1`} d="M72 82C52 91 36 104 35 114C34 126 51 140 75 150C90 157 105 160 124 160H155C181 160 200 142 204 115H133C94 115 70 105 72 82Z" />
+          </g>
+          <g className="ribbon ribbon-2">
+            <path id={`${id}-path-2`} d="M42 137C53 148 65 156 79 162C69 172 70 184 81 192C91 200 110 202 133 202H180C205 202 225 216 228 236H108C86 236 67 229 52 216C36 202 28 184 28 168C28 157 33 146 42 137Z" />
+          </g>
         </g>
         <g transform={letters} fill={`url(#${id}-text)`}>
           <g className="letter letter-0"><path id={`${id}-path-3`} d="M364 1490H112V0H364Z" transform="translate(187.1715 93) scale(0.0458984 -0.0458984)" /></g>
