@@ -8,6 +8,7 @@ import { ProjectLedger } from "@/components/project-ledger";
 import { Choice } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { followWindowTheme } from "@/lib/use-appearance";
 import { Churn, Code, Docs, Duplicates, Readiness, Review, Worktrees } from "./reports";
 import "./report.css";
 
@@ -70,7 +71,7 @@ function Project({ report, hidden }: { report: CodebaseReport; hidden: boolean }
 
 // The embedded page follows the workspace even when the desktop stores preferences outside browser storage.
 function followAppearance() {
-  if (window.parent === window) return;
+  if (window.parent === window) return followWindowTheme();
   const source = window.parent.document.documentElement;
   const root = document.documentElement;
   const sync = () => {

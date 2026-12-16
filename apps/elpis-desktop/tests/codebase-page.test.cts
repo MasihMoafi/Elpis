@@ -174,7 +174,7 @@ test('old Ledger bookmarks open the requested native view without loading a repo
   const name = 'Design + QA #2 & tools';
   const root = '/work/' + name;
   const reports: (string | null)[] = [];
-  const f = await fixture({ desktop: false, routes: {
+  const f = await fixture({ desktop: false, colorScheme: 'light', storage: { 'elpis-theme': 'dark' }, routes: {
     '/api/codebase/report': (_: unknown, url: URL) => {
       reports.push(url.searchParams.get('root'));
       return report(name);
@@ -204,6 +204,7 @@ test('old Ledger bookmarks open the requested native view without loading a repo
       const ledger = page.getByRole('region', { name: 'Project ledger', exact: true });
       await ledger.getByRole('radio', { name: view, exact: true, checked: true }).waitFor();
       await ledger.getByText(root, { exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark');
       const landed = new URL(page.url());
       assert.equal(landed.origin, origin);
       assert.equal(landed.pathname, '/codebase/report.html');
@@ -669,6 +670,10 @@ test('a saved checklist opened over the local preview server reads its own task 
     const seed = { tasks: [{ id: 'proof', title: 'Verify release', area: 'Delivery', priority: 0, status: 'Open', note: '', needs: [] }] };
     await page.setContent(template.replace('id="seed">null', 'id="seed">' + JSON.stringify(seed)));
     await page.locator('#rows [data-mark=proof]:disabled').waitFor();
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), colorScheme);
+    }
     assert.equal(await page.getByText('Choose a project to open its ledger.').count(), 0);
   } finally { await f.close(); }
 });

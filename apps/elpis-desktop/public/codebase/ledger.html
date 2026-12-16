@@ -4,14 +4,14 @@
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:dark;--bg:#10131c;--panel:#171c28;--hilite:#212b40;--line:#293043;--fg:#edf1fb;--sub:#adb8cf;--tint:#95acff;--good:#68d7b4;--red:#ff717c;--orange:#ffb558;--blue:#85aeff;--gray:#a8aaca}
-:root.light{color-scheme:light;--bg:#fafbff;--panel:#fff;--hilite:#eef2ff;--line:#dae0ef;--fg:#1a253b;--sub:#536180;--tint:#4454b0;--good:#037357;--red:#c32b40;--orange:#a04a00;--blue:#245ca2;--gray:#696684}
+@media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#fafbff;--panel:#fff;--hilite:#eef2ff;--line:#dae0ef;--fg:#1a253b;--sub:#536180;--tint:#4454b0;--good:#037357;--red:#c32b40;--orange:#a04a00;--blue:#245ca2;--gray:#696684}}
 /* Saved ledgers run without a desktop host. */
 :root{--ui-font:Inter,system-ui,sans-serif;--mono:ui-monospace,monospace;--text-xs:.75rem;--text-sm:.8125rem;--text-base:.875rem;--text-heading:1.125rem;--text-title:1.75rem;--label-track:.14em;--cut-sm:4px;--cut:7px;--cut-lg:10px}
 body{margin:0;background:var(--bg);color:var(--fg);font:var(--text-base)/1.5 var(--ui-font)}
 button,input,select{color:inherit;font:inherit}button,select{cursor:pointer;background:none;border:0;padding:7px 10px}
-button,select,.search,.nav,.card,.board,aside,.flag,kbd{corner-shape:var(--corner-shape,bevel);border-radius:var(--corner-radius,var(--cut) 0)}
-.card,.board,aside{border-radius:var(--corner-radius-lg,var(--cut-lg) 0)}
-.flag,kbd{border-radius:var(--corner-radius-sm,var(--cut-sm) 0)}
+button,select,.search,.nav,.card,.board,aside,.flag,kbd{corner-shape:var(--corner-shape,round);border-radius:var(--corner-radius,var(--cut))}
+.card,.board,aside{border-radius:var(--corner-radius-lg,var(--cut-lg))}
+.flag,kbd{border-radius:var(--corner-radius-sm,var(--cut-sm))}
 button:hover,select:hover,.card:hover{background:var(--hilite)}
 button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--tint);outline-offset:2px}
 button[aria-pressed=true]{color:var(--tint);background:var(--hilite)}

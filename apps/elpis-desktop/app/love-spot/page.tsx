@@ -3,8 +3,8 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { ViewBoundary } from "@/components/view-boundary";
-import { appStorage } from "@/lib/projects";
-import { PREFERENCES_KEY, usePreferences } from "@/lib/preferences";
+import { followWindowTheme } from "@/lib/use-appearance";
+import { usePreferences } from "@/lib/preferences";
 import { speaksAsMatilda } from "@/lib/use-love-chat-characters";
 import { AppUpdate } from "@/components/app-update";
 import { WindowControls } from "@/components/window-controls";
@@ -27,26 +27,7 @@ export default function LoveSpotWindow() {
   const { noticeCount } = useLoveActivity(true, desktop, attention.pending, autoRead);
   useEffect(() => {
     setDesktop(!!window.elpisDesktop);
-    const media = matchMedia("(prefers-color-scheme: dark)");
-    const refresh = () => {
-      const saved = appStorage().getItem("elpis-theme");
-      const source = saved === "dark" || saved === "light" ? saved : "system";
-      const dark = source === "dark" || (source === "system" && media.matches);
-      setDark(dark);
-      document.documentElement.classList.toggle("dark", dark);
-      window.elpisDesktop?.setTheme?.(dark, { source, background: getComputedStyle(document.body).backgroundColor });
-    };
-    refresh();
-    media.addEventListener("change", refresh);
-    window.addEventListener("storage", refresh);
-    const stop = window.elpisDesktop?.storage?.onChange?.(key => {
-      if (key === "elpis-theme" || key === PREFERENCES_KEY) refresh();
-    });
-    return () => {
-      media.removeEventListener("change", refresh);
-      window.removeEventListener("storage", refresh);
-      stop?.();
-    };
+    return followWindowTheme(setDark);
   }, []);
   return (
     <ReadAloud threadId="love-spot" matilda={speaksAsMatilda(preferences)} enabled>
