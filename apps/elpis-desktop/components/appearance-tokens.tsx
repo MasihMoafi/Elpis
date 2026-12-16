@@ -27,7 +27,8 @@ export function AppearanceTokens() {
         if (color) style.setProperty(property, color);
         else style.removeProperty(property);
       }
-    root.toggleAttribute("data-custom-palette", !!custom);
+    if (custom) root.dataset.customPalette = custom.id;
+    else delete root.dataset.customPalette;
   }, [preferences.customThemes, preferences.selectedPalette]);
   useEffect(() => {
     const root = document.documentElement.style;

@@ -58,7 +58,7 @@ html { font-size:var(--interface-size, 16px); }
  * in Settings' rhythm (48px top, 20px under the header, 24px between sections, one 860px column). */
 :root { --text-xs:0.75rem; --text-sm:0.8125rem; --text-base:0.875rem; --text-heading:1.125rem; --text-title:1.75rem; --icon-size:16px; --control-h:28px; --scrollbar-size:8px; --row-h:34px; --header-h:52px; --heading-row-gap:15px;
   --disclosure-size:14px; --disclosure-gap:2px; --icon-label-gap:10px; --disclosure-inset:8px;
-  --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:20px; --page-section-gap:24px;
+  --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:var(--compact-page-width, 860px); --page-head-gap:20px; --page-section-gap:24px;
   --chat-content-inset:13px; --chat-content-block:11px; --chat-control-gap:8px;
   --reply-line-height:1.45; --reply-paragraph-gap:.725em;
   --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
@@ -83,6 +83,7 @@ html { font-size:var(--interface-size, 16px); }
 :is(.text-primary, .agent-state.waiting, .plan-card-heading, .plan-pill) > :is(svg, i) { color:var(--primary); }
 /* User palettes set the same shared tokens for both modes; existing components keep their current color contracts. */
 :root[data-custom-palette] { --canvas:var(--palette-light-background); --ink:var(--palette-light-foreground); --background:var(--canvas); --foreground:var(--palette-light-foreground); --card:var(--palette-light-surface); --composer:var(--palette-light-surface); --sidebar:var(--palette-light-sidebar); --muted-foreground:var(--palette-light-muted); --subtle-foreground:var(--palette-light-muted); --accent-light:var(--palette-light-accent); --primary-foreground:var(--palette-light-accent-foreground); --destructive:var(--palette-light-critical); --warning:var(--palette-light-warning); --success:var(--palette-light-success); --context:var(--palette-light-context); }
+:root:not(.dark)[data-custom-palette="palette-gold"] { --accent-text:var(--foreground); }
 :root.dark[data-custom-palette] { --canvas:var(--palette-dark-background); --ink:var(--palette-dark-foreground); --background:var(--canvas); --foreground:var(--palette-dark-foreground); --card:var(--palette-dark-surface); --composer:var(--palette-dark-surface); --sidebar:var(--palette-dark-sidebar); --muted-foreground:var(--palette-dark-muted); --subtle-foreground:var(--palette-dark-muted); --accent-dark:var(--palette-dark-accent); --primary-foreground:var(--palette-dark-accent-foreground); --destructive:var(--palette-dark-critical); --warning:var(--palette-dark-warning); --success:var(--palette-dark-success); --context:var(--palette-dark-context); --gold-deep:var(--palette-dark-accent); }
 :root[data-custom-palette] .dark { --canvas:var(--palette-dark-background); --ink:var(--palette-dark-foreground); --background:var(--canvas); --foreground:var(--palette-dark-foreground); --card:var(--palette-dark-surface); --composer:var(--palette-dark-surface); --sidebar:var(--palette-dark-sidebar); --muted-foreground:var(--palette-dark-muted); --subtle-foreground:var(--palette-dark-muted); --accent-dark:var(--palette-dark-accent); --primary-foreground:var(--palette-dark-accent-foreground); --destructive:var(--palette-dark-critical); --warning:var(--palette-dark-warning); --success:var(--palette-dark-success); --context:var(--palette-dark-context); --gold-deep:var(--palette-dark-accent); }
 :root.dark[data-custom-palette], :root[data-custom-palette] .dark { --muted:color-mix(in oklab, var(--ink) 9%, var(--canvas)); --secondary:var(--muted); --recessed:color-mix(in oklab, var(--ink) 5%, var(--canvas)); }
@@ -131,7 +132,7 @@ html { font-size:var(--interface-size, 16px); }
 *::-webkit-scrollbar { width:var(--scrollbar-size); height:var(--scrollbar-size); }
 *::-webkit-scrollbar-track { background:transparent; }
 /* Resolve the fill against the theme once so the panel underneath cannot tint the thumb. */
-:root, .dark { --scroll-thumb:color-mix(in oklab, var(--foreground) 30%, var(--background)); }
+:root, .dark { --scroll-thumb:color-mix(in oklab, var(--foreground) 26%, var(--background)); }
 :is(svg[data-elpis-add], svg.lucide-plus) { color:var(--muted-foreground); stroke:currentColor; stroke-width:1.25; }
 :is(svg[data-elpis-add], svg.lucide-plus) > path { vector-effect:non-scaling-stroke; }
 /* A filled action needs its contrasting label colour. */
@@ -160,6 +161,24 @@ summary::-webkit-details-marker { display:none; }
 details[open] > .disclosure-summary > .disclosure-chevron { transform:rotate(90deg); }
 button:disabled { cursor:not-allowed; }
 :focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+/* Keep the Smooth fallback below component styles so rows and panels retain their own radii. */
+@layer base {
+  :where(:root[data-corners="rounded"]) :is(button, input, select, textarea, summary, a[href], [role="button"],
+    [role="toolbar"], [role="menubar"], [tabindex="0"]:focus-visible) {
+    border-radius:var(--corner-radius-sm);
+  }
+}
+/* Leave a clear gap between the shared outline and the control. Preserve validation rings. */
+@layer utilities {
+  :where(:root[data-corners="rounded"]) .hud-cut:focus-visible:not([aria-invalid="true"]) {
+    --tw-ring-color:transparent;
+  }
+  :where(:root[data-corners="rounded"]) .hud-cut[data-variant="ghost"]:focus-visible:not([aria-invalid="true"]) {
+    border-color:transparent;
+  }
+}
+/* The title bar has only 3px clear above its buttons and menubar. */
+:where(:root[data-corners="rounded"]) .title-bar :focus-visible { outline-offset:1px; }
 /* The intro must not interrupt a navigation click. A starting split pane still shows its read-only composer. */
 .app-shell[data-starting] > .sidebar { visibility:hidden; }
 .app-shell { display:grid; grid-template-columns:var(--sidebar-width, 256px) minmax(0,1fr); height:100dvh; overflow:hidden; background:var(--background); color:var(--foreground); }
@@ -414,7 +433,7 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .prompt-rail-marks { display:flex; flex-direction:column; width:100%; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none; }
 /* The dashes show at rest, faint, as in the ChatGPT app (Masih, 31 Oct, with its screenshot: "I don't see that mark"). */
 .prompt-rail-marks::-webkit-scrollbar { display:none; }
-.prompt-tick { flex:none; display:flex; align-items:center; justify-content:flex-start; width:var(--control-h); height:10px; padding:0 0 0 1px; border:0; border-radius:0; background:none; cursor:pointer; }
+.prompt-tick { flex:none; display:flex; align-items:center; justify-content:flex-start; width:var(--control-h); height:10px; padding:0 0 0 1px; border:0; border-radius:var(--corner-radius-sm, 0); background:none; cursor:pointer; }
 .prompt-tick i { display:block; width:6px; height:2px; border-radius:1px; background:var(--thread-tertiary); opacity:.4; transition:width .16s, opacity .16s, background-color .16s; }
 .prompt-tick[aria-current="true"] i { background:var(--foreground); opacity:.6; }
 .prompt-rail:hover .prompt-tick[aria-current="true"]:not([data-distance]) i { background:var(--thread-tertiary); opacity:.4; }
@@ -424,6 +443,7 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .prompt-tick[data-distance="1"] i { width:20px; }
 .prompt-tick[data-distance="0"] i { width:26px; background:var(--foreground); opacity:1; }
 .prompt-tick:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+@media (prefers-reduced-motion: reduce) { .prompt-tick i { transition:none; } }
 .prompt-preview { position:absolute; left:100%; transform:translateY(-50%); width:320px; max-width:calc(100vw - 80px); padding:8px; border-radius:12px; corner-shape:round; color:var(--foreground); background:var(--card); box-shadow:0 0 0 .5px var(--thread-hairline), var(--shadow-xl); }
 .prompt-preview-heading { display:flex; align-items:center; gap:8px; min-width:0; }
 .prompt-preview-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--text-sm); font-weight:500; line-height:20px; }

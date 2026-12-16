@@ -25,7 +25,7 @@ import {
   type CustomTheme,
   type ThemeColor,
 } from "@/lib/theme-palettes";
-import { codeFontProblem, textFont, type ChatFont, type ReadingStep } from "@/lib/reading";
+import { codeFontProblem, textFont, TRANSCRIPT_WIDTHS, type ChatFont, type ReadingStep, type TranscriptWidth } from "@/lib/reading";
 import { errorText } from "@/lib/error-text.mts";
 
 export type ThemeChoice = "system" | "light" | "dark";
@@ -39,7 +39,8 @@ const SIZES: { value: ReadingStep; label: string }[] = [
   { value: "m", label: "Medium" },
   { value: "l", label: "Large" },
 ];
-const WIDTHS: { value: ReadingStep; label: string }[] = [
+const WIDTHS: { value: TranscriptWidth; label: string }[] = [
+  { value: "compact", label: "Compact" },
   { value: "s", label: "Narrow" },
   { value: "m", label: "Medium" },
   { value: "l", label: "Wide" },
@@ -203,7 +204,10 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
             onChange={codeSize => save({ codeSize })}
           />
         </SettingRow>
-        <SettingRow title="Transcript width" description="Maximum width of the transcript and composer columns.">
+        <SettingRow
+          title="Transcript width"
+          description={`Chat width is capped at ${TRANSCRIPT_WIDTHS[preferences.transcriptWidth]} for messages and the composer. Compact also narrows pages.`}
+        >
           <Segmented
             label="Transcript width"
             value={preferences.transcriptWidth}

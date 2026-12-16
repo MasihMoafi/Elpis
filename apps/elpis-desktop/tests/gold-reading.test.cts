@@ -1,0 +1,73 @@
+import type { Page } from 'playwright-core';
+const { test }: typeof import('node:test') = require('node:test');
+const assert: typeof import('node:assert/strict') = require('node:assert/strict');
+const { fixture } = require('./parity-fixture.cts');
+const { openSettings, leaveSettings, chooseOption, chooseTheme, untilTrue } = require('./controls.cts');
+
+function rgb(color: string): [number, number, number] {
+  const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+  assert.ok(match, `Expected an opaque colour, got ${color}`);
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function luminance(color: string) {
+  const linear = (channel: number) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  const [r, g, b] = rgb(color);
+  return 0.2126 * linear(r / 255) + 0.7152 * linear(g / 255) + 0.0722 * linear(b / 255);
+}
+
+async function sendColors(page: Page) {
+  return page.getByRole('button', { name: 'Send message', exact: true }).evaluate(async button => {
+    await Promise.all(button.getAnimations().map(animation => animation.finished));
+    const arrow = button.querySelector('svg');
+    if (!arrow) throw Error('Send arrow missing');
+    return { fill: getComputedStyle(button).backgroundColor, ink: getComputedStyle(arrow).color };
+  });
+}
+
+test('Gold keeps the Send arrow dark on bright yellow when switching from light to dark', async t => {
+  const f = await fixture({ colorScheme: 'light' }), page: Page = f.page;
+  t.after(f.close);
+  await f.open('chat-a');
+  await openSettings(page, 'Appearance');
+  await chooseOption(page.getByLabel('Theme palette', { exact: true }), 'palette-gold');
+  await leaveSettings(page);
+  await f.composer.fill('Unsent draft');
+  const light = await sendColors(page);
+  const [red, green, blue] = rgb(light.fill);
+  assert.ok(red >= 240 && green >= 200 && green < red && blue < 100, `Gold fill: ${light.fill}`);
+  assert.ok((luminance(light.fill) + 0.05) / (luminance(light.ink) + 0.05) > 10, 'Send arrow contrast exceeds 10 to 1');
+  await chooseTheme(page, 'dark');
+  await page.waitForFunction(() => document.documentElement.classList.contains('dark'));
+  assert.deepEqual(await sendColors(page), light);
+  assert.equal(await f.composer.inputValue(), 'Unsent draft');
+  assert.deepEqual(f.errors, []);
+});
+
+test('Compact fits settings, messages and drafts, survives reload and yields to a narrow window', async t => {
+  const f = await fixture({ width: 1440, height: 900 }), page: Page = f.page;
+  t.after(f.close);
+  await f.open('chat-a');
+  await openSettings(page);
+  await page.getByLabel('Search settings', { exact: true }).fill('chat width');
+  const panel = page.getByRole('tabpanel', { name: 'Appearance', exact: true });
+  const widths = panel.getByRole('radiogroup', { name: 'Transcript width', exact: true });
+  const width = (selector: string) => page.locator(selector).evaluate(node => node.getBoundingClientRect().width);
+  const columns = () => Promise.all([width('.chat-content'), width('.composer')]);
+  await widths.getByRole('radio', { name: 'Compact', exact: true }).press('Space');
+  await untilTrue(() => panel.evaluate(node => node.getBoundingClientRect().width === 600), 'Compact narrows settings');
+  await leaveSettings(page);
+  assert.deepEqual(await columns(), [600, 600]);
+  await page.reload();
+  await f.open('chat-a');
+  assert.deepEqual(await columns(), [600, 600]);
+  await page.setViewportSize({ width: 520, height: 900 });
+  for (const size of await columns()) assert.ok(size > 0 && size <= 520, `Fits a narrow window: ${size}`);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openSettings(page, 'Appearance');
+  await widths.getByRole('radio', { name: 'Narrow', exact: true }).click();
+  await untilTrue(() => panel.evaluate(node => node.getBoundingClientRect().width === 860), 'Narrow restores settings width');
+  await leaveSettings(page);
+  assert.deepEqual(await columns(), [740, 740]);
+  assert.deepEqual(f.errors, []);
+});

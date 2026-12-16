@@ -71,16 +71,17 @@ export function ContextPanel({ threadId }: { threadId?: string }) {
 
 /** A thin context ring that fills clockwise in the chat accent. */
 export function ContextRingIcon({ pct, size = 16 }: { pct: number; size?: number }) {
-  const radius = (size - 2) / 2,
+  // Use the same 24-unit grid and two-unit stroke as the neighbouring toolbar icons.
+  const radius = 10,
     circumference = 2 * Math.PI * radius,
-    middle = size / 2;
+    middle = 12;
   return (
     <svg
       className="context-ring-icon"
       data-level={levelOf(pct)}
       width={size}
       height={size}
-      viewBox={`0 0 ${size} ${size}`}
+      viewBox="0 0 24 24"
       aria-hidden="true"
     >
       <circle cx={middle} cy={middle} r={radius} className="context-ring-track" />

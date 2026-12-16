@@ -7,7 +7,7 @@ const choices = {
   followUp: ["steer", "queue"],
   turnNotifications: ["never", "unfocused", "always"],
   transcriptSize: ["s", "m", "l"],
-  transcriptWidth: ["s", "m", "l"],
+  transcriptWidth: ["compact", "s", "m", "l"],
   interfaceFont: fonts,
   interfaceSize: ["s", "m", "l"],
   codeSize: ["s", "m", "l"],

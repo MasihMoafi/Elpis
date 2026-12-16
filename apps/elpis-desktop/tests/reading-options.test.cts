@@ -32,9 +32,9 @@ test('Appearance offers the reading options; Large and Wide change the transcrip
     const settings = await appearance(page);
     const size = settings.getByRole('radiogroup', { name: 'Transcript text size' }), width = settings.getByRole('radiogroup', { name: 'Transcript width' });
     assert.deepEqual(await size.getByRole('radio').allInnerTexts(), ['Small', 'Medium', 'Large']);
-    assert.deepEqual(await width.getByRole('radio').allInnerTexts(), ['Narrow', 'Medium', 'Wide']);
+    assert.deepEqual(await width.getByRole('radio').allInnerTexts(), ['Compact', 'Narrow', 'Medium', 'Wide']);
     assert.deepEqual([await checked(size), await checked(width)], ['Medium', 'Narrow']);
-    for (const text of ['Size of the conversation transcript text.', 'Maximum width of the transcript and composer columns.', 'Set a custom monospace font for code and terminal.']) await settings.getByText(text, { exact: true }).waitFor();
+    for (const text of ['Size of the conversation transcript text.', 'Chat width is capped at 740px for messages and the composer. Compact also narrows pages.', 'Set a custom monospace font for code and terminal.']) await settings.getByText(text, { exact: true }).waitFor();
     assert.equal(await settings.getByRole('textbox', { name: 'Code font' }).inputValue(), '');
     await size.getByRole('radio', { name: 'Large' }).click();
     await width.getByRole('radio', { name: 'Wide' }).click();

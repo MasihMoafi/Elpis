@@ -5,7 +5,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { appStorage } from "@/lib/projects";
 // Types only: desktop/state.test.cjs runs this file with nothing but appStorage to require. readingStyle (lib/reading.ts)
 // never applies a code font name it refuses, and Appearance refuses it before saving.
-import type { ChatFont, InterfaceFont, ReadingStep } from "@/lib/reading";
+import type { ChatFont, InterfaceFont, ReadingStep, TranscriptWidth } from "@/lib/reading";
 
 export type Accent = "amber" | "blue" | "teal" | "green" | "violet" | "rose" | "orange";
 
@@ -41,7 +41,7 @@ export type Preferences = {
   notificationSound: boolean;
   /** Settings → Appearance (lib/reading.ts): transcript text size and width, interface font, code font ("" default). */
   transcriptSize: ReadingStep;
-  transcriptWidth: ReadingStep;
+  transcriptWidth: TranscriptWidth;
   interfaceFont: InterfaceFont;
   interfaceFontName: string;
   chatFontName: string;
@@ -80,7 +80,7 @@ export type Preferences = {
 export const DEFAULT_PREFERENCES: Preferences = {
   selectedCharacter: "",
   loveChatCharacters: "{}",
-  themeFollowsLoveChat: true,
+  themeFollowsLoveChat: false,
   speakMatildaReplies: true,
   softWrap: true,
   defaultFolder: "",

@@ -47,6 +47,8 @@ export const STARTER_THEME: CustomTheme = {
   },
 };
 
+const GOLD_ACCENT = { accent: "#ffda39", accentForeground: "#191306" };
+
 /** Built-in full palettes use the same saved-theme tokens as user-created palettes. */
 export const BUILT_IN_THEMES: CustomTheme[] = [
   // Ice uses Silver's colours (SPEC 40). Keep the id so saved Ice choices and legacy Silver choices still open as Ice.
@@ -147,22 +149,21 @@ export const BUILT_IN_THEMES: CustomTheme[] = [
     name: "Gold",
     light: {
       ...STARTER_THEME.light,
-      background: "#fcf9f2",
-      foreground: "#332814",
-      muted: "#6b5d44",
-      surface: "#fffdf9",
-      sidebar: "#f5efe2",
-      accent: "#9a6c11",
+      background: "#fffcf0",
+      foreground: "#242321",
+      muted: "#625f54",
+      surface: "#ffffff",
+      sidebar: "#fff6cd",
+      ...GOLD_ACCENT,
     },
     dark: {
       ...STARTER_THEME.dark,
-      background: "#16120b",
-      foreground: "#f4ead7",
-      muted: "#baa98a",
-      surface: "#221c12",
-      sidebar: "#110e08",
-      accent: "#f2c15a",
-      accentForeground: "#191306",
+      background: "#121211",
+      foreground: "#fff9dd",
+      muted: "#c8c4ac",
+      surface: "#20201e",
+      sidebar: "#181815",
+      ...GOLD_ACCENT,
     },
   },
   {

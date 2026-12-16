@@ -11,14 +11,22 @@ test('SETTINGS2 interface and code sizes have independent steps and reject obsol
 });
 
 test('the defaults are today’s look: 14px transcript, 740px columns, the sans stack, the mono stack', () => {
-  assert.deepEqual(readingStyle(defaults), { '--interface-size': '16px', '--code-size': '13px', '--transcript-size': '14px', '--transcript-width': '740px', '--ui-font': SANS, '--chat-font': SANS, '--mono': MONO });
+  assert.deepEqual(readingStyle(defaults), { '--interface-size': '16px', '--code-size': '13px', '--transcript-size': '14px', '--transcript-width': '740px', '--compact-page-width': '', '--ui-font': SANS, '--chat-font': SANS, '--mono': MONO });
   assert.match(SANS, /^Inter, system-ui/);
   assert.match(MONO, /^"JetBrains Mono".*monospace$/);
 });
 
-test('text size and width each have three steps', () => {
+test('text size and standard width choices keep their original values', () => {
   assert.deepEqual(['s', 'm', 'l'].map(transcriptSize => readingStyle({ ...defaults, transcriptSize })['--transcript-size']), ['13px', '14px', '16px']);
   assert.deepEqual(['s', 'm', 'l'].map(transcriptWidth => readingStyle({ ...defaults, transcriptWidth })['--transcript-width']), ['740px', '900px', '1100px']);
+});
+
+test('Compact narrows chat and pages together, and other widths restore the page default', () => {
+  const compact = readingStyle({ transcriptWidth: 'compact' });
+  assert.equal(compact['--transcript-width'], '600px');
+  assert.equal(compact['--compact-page-width'], '600px');
+  for (const transcriptWidth of ['s', 'm', 'l', 'unknown', null])
+    assert.equal(readingStyle({ transcriptWidth })['--compact-page-width'], '');
 });
 
 test('a code font goes first, quoted, before the usual monospace fonts', () => {

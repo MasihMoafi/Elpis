@@ -105,7 +105,6 @@
 .markdown hr { border:0; border-top:1px solid var(--border); margin:20px 0; }
 .markdown h5,.markdown h6 { font-size:var(--text-sm); }
 .markdown .contains-task-list { list-style:none; padding-inline-start:0; }
-.markdown input[type="checkbox"] { margin-inline-end:6px; accent-color:var(--primary); }
 .markdown pre { direction:ltr; text-align:left; }
 .markdown pre, .markdown pre code { white-space:pre; tab-size:4; font-variant-ligatures:none; letter-spacing:normal; }
 .markdown pre[data-text-art], .markdown pre[data-text-art] code {
@@ -326,9 +325,15 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 /* Sent and edited text follow the composer. Its toolbar has a separate inset. */
 .message.user { padding:var(--chat-content-block) var(--chat-content-inset); }
 .composer { --toolbar-inset:var(--chat-control-gap); padding:var(--chat-content-block) var(--toolbar-inset) var(--toolbar-inset) var(--chat-content-inset); }
-.composer textarea { padding-right:calc(var(--chat-content-inset) - var(--toolbar-inset)); }
-.message.user.editing > textarea { border:0; padding:0; background:transparent; }
-.composer textarea, .message.user > :is(.message-body, textarea) { font-size:var(--transcript-size, 14px); line-height:22px; }
+.message.user.editing > textarea { border:0; padding-block:0; background:transparent; }
+/* Keep the bevel on the card. Give glyphs and selections room on either side without moving the text. */
+.composer > textarea, .message.user > :is(.message-body, textarea) {
+  --text-bleed:4px;
+  margin-inline:calc(-1 * var(--text-bleed)); padding-inline:var(--text-bleed);
+  border-radius:0; font-size:var(--transcript-size, 14px); line-height:22px;
+}
+:is(.composer, .message.user.editing) > textarea { width:calc(100% + 2 * var(--text-bleed)); }
+.composer > textarea { padding-right:calc(var(--text-bleed) + var(--chat-content-inset) - var(--toolbar-inset)); }
 .empty-state h2 { font-family:var(--ui-font); font-weight:300; letter-spacing:.01em; }
 .dark .empty-state .empty-mark { filter:drop-shadow(0 0 18px color-mix(in srgb, var(--primary) 35%, transparent)); }
 .composer-controls { margin-top:12px; }
@@ -392,7 +397,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .context-ring:focus-visible { outline:1.5px solid var(--ring); outline-offset:1px; }
 /* The context ring fills clockwise in its chat accent at every usage level. */
 .context-ring-icon circle { fill:none; stroke-width:2; }
-.context-ring-icon .context-ring-track { stroke:var(--border); }
+.context-ring-icon .context-ring-track { stroke:var(--muted-foreground); }
 .context-ring-icon .context-ring-fill { stroke:var(--primary); stroke-linecap:round; transition:stroke-dashoffset .3s; }
 /* Claude's tooltip on its icon buttons: the text, and a quieter line under it. */
 .hud-tooltip { display:grid; gap:2px; max-width:260px; padding:6px 10px; border:1px solid var(--hud-edge); background:var(--card); color:var(--foreground); font-size:var(--text-small); line-height:1.35; box-shadow:var(--shadow); pointer-events:none; }

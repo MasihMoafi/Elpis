@@ -32,7 +32,10 @@ function DropdownMenuContent({
       >
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
-          className={cn("hud-menu min-w-36 max-w-(--available-width) outline-none", className)}
+          className={cn(
+            "hud-menu max-h-(--available-height) min-w-[min(9rem,var(--available-width))] max-w-(--available-width) overflow-y-auto overscroll-contain wrap-anywhere outline-none",
+            className,
+          )}
           {...props}
         />
       </MenuPrimitive.Positioner>

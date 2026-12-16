@@ -1,11 +1,12 @@
 // AppearanceTokens applies these reading preferences to every renderer window.
 export type ReadingStep = "s" | "m" | "l";
 type Choices = typeof import("./preference-choices.cts").PREFERENCE_CHOICES;
+export type TranscriptWidth = Choices["transcriptWidth"][number];
 export type InterfaceFont = Choices["interfaceFont"][number];
 export type ChatFont = Choices["chatFont"][number];
 export type Reading = {
   transcriptSize: ReadingStep;
-  transcriptWidth: ReadingStep;
+  transcriptWidth: TranscriptWidth;
   interfaceFont: InterfaceFont;
   interfaceFontName: string;
   chatFontName: string;
@@ -27,7 +28,7 @@ const FONTS: Record<Exclude<InterfaceFont, "custom">, string> = {
 };
 /** Medium is ChatGPT's thread size (14px text, specs/chatgpt-chat-style.md); Narrow keeps the 740px column. */
 const SIZES: Record<ReadingStep, string> = { s: "13px", m: "14px", l: "16px" };
-const WIDTHS: Record<ReadingStep, string> = { s: "740px", m: "900px", l: "1100px" };
+export const TRANSCRIPT_WIDTHS: Record<TranscriptWidth, string> = { compact: "600px", s: "740px", m: "900px", l: "1100px" };
 const NAME_LIMIT = 80;
 const ONE_NAME = /^[\p{L}\p{N} ._-]*$/u;
 
@@ -56,11 +57,14 @@ const step = (value: unknown, fallback: ReadingStep): ReadingStep =>
 export function readingStyle(choices: { [K in keyof Reading]?: unknown }) {
   const ui = textFont(choices.interfaceFont, choices.interfaceFontName, SANS);
   const code = family(choices.codeFont);
+  const width = choices.transcriptWidth === "compact" ? "compact" : step(choices.transcriptWidth, "s");
   return {
     "--interface-size": { s: "14px", m: "16px", l: "18px" }[step(choices.interfaceSize, "m")],
     "--code-size": { s: "12px", m: "13px", l: "16px" }[step(choices.codeSize, "m")],
     "--transcript-size": SIZES[step(choices.transcriptSize, "m")],
-    "--transcript-width": WIDTHS[step(choices.transcriptWidth, "s")],
+    "--transcript-width": TRANSCRIPT_WIDTHS[width],
+    // Clear the inline override when leaving Compact so the theme owns page width again.
+    "--compact-page-width": width === "compact" ? TRANSCRIPT_WIDTHS[width] : "",
     "--ui-font": ui,
     "--chat-font": textFont(choices.chatFont, choices.chatFontName, ui),
     "--mono": code ? `"${code}", ${MONO}` : MONO,
