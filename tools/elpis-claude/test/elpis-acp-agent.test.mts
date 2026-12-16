@@ -81,6 +81,22 @@ function start(t: TestContext, { args = ["--model", "luna-test", "--provider", "
   return { dir, socketPath, runtime, child, conn, events, state, engine, updates, text, open, prompt, exited, stderr: () => stderr };
 }
 
+test("Ledger exact file scopes reach the worker without accepting links or traversal", { timeout: 20000 }, async t => {
+  const a = start(t);
+  fs.writeFileSync(path.join(a.dir, "document.txt"), "original");
+  fs.symlinkSync("document.txt", path.join(a.dir, "alias"));
+  const meta = (scope: string) => ({ elpis: { workflow: { kind: "implement", writeScopes: [scope] } } });
+  const { sessionId } = await a.open(meta("document.txt"));
+  await a.prompt(sessionId, "Check the document");
+  assert.ok(a.engine().some(message => message.method === "turn/start"));
+  for (const scope of ["alias", "../outside"]) {
+    await assert.rejects(a.conn.agent.request("session/new", {
+      cwd: a.dir, mcpServers: [], _meta: meta(scope),
+    }), /scope/i);
+  }
+  assert.equal(a.engine().filter(message => message.method === "thread/start").length, 1);
+});
+
 test("every workflow role uses Full access without asking and keeps its effort", { timeout: 20000 }, async t => {
   const a = start(t);
   fs.mkdirSync(path.join(a.dir, 'src'));

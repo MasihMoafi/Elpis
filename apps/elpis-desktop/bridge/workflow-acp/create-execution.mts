@@ -13,7 +13,7 @@ import { BridgeError } from "../validate.mts";
 import { WorkflowScopeError, workflowWorktrees } from "../workflow-worktrees.mts";
 import type { StoredTask, WorkflowRecord, Root, WorkflowOptions } from "./types.mts";
 import { ended, settled } from "./status.mts";
-import { projectFolder, requirePassingCheck } from "./validation.mts";
+import { ledgerFile, projectFolder, requirePassingCheck } from "./validation.mts";
 
 export function createExecution({
   handed,
@@ -143,7 +143,12 @@ export function createExecution({
               await save(record);
             }
             // An isolated task runs in its own worktree, where the agent folders are new again.
-            for (const scope of task.writeScopes) await projectFolder(cwd, scope);
+            for (const scope of task.writeScopes) {
+              if (task.ledgerTaskId && task.ledgerFiles?.includes(scope)) {
+                if (!await ledgerFile(cwd, scope))
+                  throw new BridgeError("The assigned Ledger file is missing from the isolated project.", 409);
+              } else await projectFolder(cwd, scope);
+            }
             const scopes = task.writeScopes;
             // A check looks for the files its criteria name where the checked agents could write (27 Oct: a correct file in
             // the agent's own folder failed a check that looked only at the workspace root).

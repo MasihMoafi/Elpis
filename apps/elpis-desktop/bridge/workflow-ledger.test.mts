@@ -28,7 +28,7 @@ function ledgerFixture(...args: Parameters<typeof fixture>) {
   git("add", ".gitignore");
   git("commit", "-qm", "base");
   const run: typeof f.run = (tasks, options) => f.run(tasks, { isolation: "worktree", ...options });
-  return { ...f, run, unisolated: f.run };
+  return { ...f, git, run, unisolated: f.run };
 }
 
 function writeLedger(dir: string, ...tasks: object[]) {
@@ -269,6 +269,78 @@ test("a fresh window reuses completed Ledger evidence until the assignment chang
   const result = await second.finished(launched.graphId);
   assert.equal(result.status, "succeeded", result.error ?? undefined);
   assert.notEqual(result.tasks[0]?.ledgerRevision, done.tasks[0]?.ledgerRevision);
+});
+
+const scopedFile = "src/document.txt";
+const sibling = "src/document.txt.bak";
+const fileAssignment = { ...assignment, scope: [scopedFile] };
+const fileWriter = {
+  ...ledgerWriter, instruction: JSON.stringify(fileAssignment), writeScopes: [scopedFile, "agents/writer"],
+};
+
+async function fileLedgerFixture(t: Parameters<typeof fixture>[0], target: string) {
+  const change = JSON.stringify({ file: target, text: "candidate" });
+  const f = ledgerFixture(t, { env: { workflowFake: {
+    writer: { FAKE_ACP_WRITE: change },
+    check: { FAKE_ACP_EXPECT: change },
+  } } });
+  await f.client.initialize();
+  fs.mkdirSync(path.join(f.dir, "src"));
+  fs.writeFileSync(path.join(f.dir, scopedFile), "original");
+  fs.writeFileSync(path.join(f.dir, sibling), "backup");
+  f.git("add", scopedFile, sibling);
+  f.git("commit", "-qm", "Track the document and its backup");
+  writeLedger(f.dir, prerequisite, { ...entry, ...fileAssignment });
+  return f;
+}
+
+test("a Ledger checker sees the tracked file edit while the source stays unchanged", async t => {
+  const f = await fileLedgerFixture(t, scopedFile);
+  const run = await f.finished((await f.run([fileWriter, ledgerCheck])).graphId);
+  assert.equal(run.status, "succeeded", run.error ?? undefined);
+  assert.equal(run.review?.status, "ready");
+  assert.equal((await f.client.projectLedger(f.dir)).tasks[1]?.status, "Tested");
+  assert.equal(fs.readFileSync(path.join(f.dir, scopedFile), "utf8"), "original");
+});
+
+test("a Ledger file scope excludes a sibling with the same name prefix", async t => {
+  const f = await fileLedgerFixture(t, sibling);
+  const run = await f.finished((await f.run([fileWriter, ledgerCheck])).graphId);
+  assert.equal(run.status, "failed");
+  const writer = run.tasks[0]!;
+  assert.match(writer.failureReason ?? "", /outside its write scopes: src\/document\.txt\.bak/);
+  assert.ok(writer.cwd);
+  assert.equal(fs.readFileSync(path.join(writer.cwd, sibling), "utf8"), "candidate");
+  assert.equal(fs.readFileSync(path.join(f.dir, sibling), "utf8"), "backup");
+  assert.equal(f.log("check").length, 0);
+});
+
+test("replacing a tracked Ledger file with a directory grants no access to its children", async t => {
+  const child = scopedFile + "/child.txt";
+  const f = await fileLedgerFixture(t, child);
+  f.fakeEnv!.workflowFake!.writer = {
+    FAKE_ACP_WRITE: JSON.stringify([{ file: scopedFile, remove: true }, { file: child, text: "candidate" }]),
+  };
+  const run = await f.finished((await f.run([fileWriter, ledgerCheck])).graphId);
+  assert.equal(run.status, "failed");
+  const writer = run.tasks[0]!;
+  assert.match(writer.failureReason ?? "", /outside its write scopes/);
+  assert.ok(writer.cwd);
+  assert.equal(fs.readFileSync(path.join(writer.cwd, child), "utf8"), "candidate");
+  assert.equal(fs.readFileSync(path.join(f.dir, scopedFile), "utf8"), "original");
+  assert.equal(f.log("check").length, 0);
+});
+
+test("Ledger refuses a tracked link outside the project before the writer starts", async t => {
+  const f = await fileLedgerFixture(t, scopedFile);
+  const outside = path.join(path.dirname(f.dir), "outside.txt");
+  fs.writeFileSync(outside, "private");
+  fs.unlinkSync(path.join(f.dir, scopedFile));
+  fs.symlinkSync(outside, path.join(f.dir, scopedFile));
+  f.git("commit", "-qm", "Replace the document with an escaping link", "--", scopedFile);
+  await assert.rejects(f.run([fileWriter, ledgerCheck]), /project|scope/i);
+  assert.equal(f.log("writer").length, 0);
+  assert.equal(fs.readFileSync(outside, "utf8"), "private");
 });
 
 test("an out-of-scope Ledger file stays available without an automatic retry", async t => {

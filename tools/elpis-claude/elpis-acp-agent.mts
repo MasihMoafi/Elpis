@@ -79,13 +79,17 @@ function workflowPolicy(input: unknown, cwd: string) {
   const value = input as { kind: string; writeScopes: string[]; reasoningEffort?: string; serviceTier?: string } | null;
   if (!value || !['implement', 'fix', 'verify', 'explore'].includes(value.kind) || !Array.isArray(value.writeScopes)) throw RequestError.invalidParams(undefined, "Invalid workflow policy");
   const writes = ['implement', 'fix'].includes(value.kind);
-  // Writers need a folder; a check or an explorer may have one for its report.
+  // Writers need an exact file or folder; a check or an explorer may have one for its report.
   if (writes && !value.writeScopes.length) throw RequestError.invalidParams(undefined, "Invalid workflow write scopes");
   const base = fs.realpathSync(cwd);
   for (const scope of value.writeScopes) {
     if (typeof scope !== 'string' || path.isAbsolute(scope) || scope.split(/[\\/]/).includes('..')) throw RequestError.invalidParams(undefined, "Invalid workflow write scope");
-    const root = fs.realpathSync(path.join(base, scope));
-    if (root !== base && !root.startsWith(`${base}${path.sep}`) || !fs.statSync(root).isDirectory()) throw RequestError.invalidParams(undefined, "Workflow write scope must be a project folder");
+    const target = path.join(base, scope);
+    const root = fs.realpathSync(target);
+    const entry = fs.statSync(root);
+    if ((root !== base && !root.startsWith(`${base}${path.sep}`)) ||
+        !(entry.isDirectory() || (writes && target === root && entry.isFile())))
+      throw RequestError.invalidParams(undefined, "Workflow write scope must be a project file or folder");
   }
   if (value.reasoningEffort !== undefined && (typeof value.reasoningEffort !== 'string' || !/^[a-z]{2,16}$/.test(value.reasoningEffort))) throw RequestError.invalidParams(undefined, "Invalid workflow reasoning effort");
   if (value.serviceTier !== undefined && (typeof value.serviceTier !== 'string' || !/^[a-z]{2,16}$/.test(value.serviceTier))) throw RequestError.invalidParams(undefined, "Invalid workflow service tier");

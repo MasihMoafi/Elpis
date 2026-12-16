@@ -5,7 +5,7 @@ import { removeWorkflowWorkspace } from "../workflow-worktrees.mts";
 import type { StoredTask, WorkflowRecord, WorkflowOptions } from "./types.mts";
 import { ended } from "./status.mts";
 import { admissionGuard, alive } from "./locks.mts";
-import { projectFolder } from "./validation.mts";
+import { ledgerFile, projectFolder } from "./validation.mts";
 import { BridgeError } from "../validate.mts";
 
 const overlaps = (a: string, b: string) =>
@@ -115,13 +115,22 @@ export function createRunStorage({
     const scopes: string[] = [];
     for (const task of record.tasks) {
       if (!task.ledgerTaskId) continue;
-      const folders: string[] = [];
-      for (const scope of task.writeScopes) folders.push(await projectFolder(cwd, scope, "reserve"));
-      if (ids.has(task.ledgerTaskId) || folders.some(folder => scopes.some(other => overlaps(folder, other))))
+      const paths: string[] = [];
+      const files: string[] = [];
+      for (const scope of task.writeScopes) {
+        if (scope !== task.writeScopes.at(-1) && await ledgerFile(cwd, scope)) {
+          files.push(scope);
+          paths.push(path.join(cwd, scope));
+        } else paths.push(await projectFolder(cwd, scope, "reserve"));
+      }
+      if (record.resumedAt && JSON.stringify(task.ledgerFiles ?? []) !== JSON.stringify(files))
+        throw new BridgeError("A Ledger file or folder changed type. Review the assignment before resuming.", 409);
+      task.ledgerFiles = files;
+      if (ids.has(task.ledgerTaskId) || paths.some(item => scopes.some(other => overlaps(item, other))))
         throw new BridgeError("Ledger writers in this run share a task or folder", 409);
       ids.add(task.ledgerTaskId);
       if (task.ledgerRevision) revisions.set(task.ledgerTaskId, task.ledgerRevision);
-      scopes.push(...folders);
+      scopes.push(...paths);
     }
     if (!ids.size) return save(record);
     record.ledgerScopes = scopes;

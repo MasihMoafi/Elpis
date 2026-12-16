@@ -211,6 +211,8 @@ jobs:
         run: npm ci --prefix ../../tools/elpis-claude --ignore-scripts --no-audit --no-fund
       - name: Check native Codex proxy isolation and edit handover
         run: node --test ../../tools/elpis-claude/test/{native-proxy,handover-subscribe}.test.mts
+      - name: Check Ledger file scopes through the worker adapter
+        run: node --test --test-name-pattern="Ledger exact file scopes" ../../tools/elpis-claude/test/elpis-acp-agent.test.mts
       - name: Install the Electron test binary
         run: node node_modules/electron/install.js
       - name: Install PDF text and audio tools the attachment and transcription tests use

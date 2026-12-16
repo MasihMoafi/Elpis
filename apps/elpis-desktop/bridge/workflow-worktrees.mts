@@ -10,6 +10,7 @@ type Review = { path: string; source: string; base: string; branch: string; comm
 type Task = {
   ledgerRevision?: string;
   ledgerTaskId?: string;
+  ledgerFiles?: string[];
   id: string;
   title: string;
   dependsOn: string[];
@@ -263,12 +264,15 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
       let changed = await listChanged();
       const prefix = relative.split(path.sep).join("/");
       const scopes = task.writeScopes.map(scope => path.posix.join(prefix, scope));
+      const exact = new Set(task.ledgerFiles?.map(scope => path.posix.join(prefix, scope)));
+      const folders = scopes.filter(scope => !exact.has(scope));
+      const allowed = (name: string) => exact.has(name) || inScope(name, folders);
       // 1 Nov live runs: Haiku saved answer-3.md at the project root instead of in answer-3/, even after a correction. A file
       // that is new and outside the agent's folders cannot touch anyone's work, so Elpis moves it into the agent's first folder;
       // a change to a file that already exists outside them still fails below.
       const relocated = [];
       const untracked = new Set(files(await git(made.root, ["ls-files", "--others", "--exclude-standard", "-z"])));
-      const outside = changed.filter(name => !inScope(name, scopes));
+      const outside = changed.filter(name => !allowed(name));
       // Ledger writers and their checks must preserve the exact paths reviewed for this assignment.
       if (!task.ledgerRevision && outside.length && scopes.length && !scopes.includes(".") &&
           outside.every(name => untracked.has(name))) {
@@ -293,9 +297,9 @@ export async function workflowWorktrees(project: string, id: string, saved?: Sav
         }
         changed = await listChanged();
       }
-      if (changed.some(name => !inScope(name, scopes)))
+      if (changed.some(name => !allowed(name)))
         throw new WorkflowScopeError(
-          `“${task.title}” changed files outside its write scopes: ${changed.filter(name => !inScope(name, scopes)).join(", ")}. Kept at ${made.root}`,
+          `“${task.title}” changed files outside its write scopes: ${changed.filter(name => !allowed(name)).join(", ")}. Kept at ${made.root}`,
           409,
         );
       // An agent may create a commit itself. Rebuild the candidate's own patch from its prerequisite HEAD, without

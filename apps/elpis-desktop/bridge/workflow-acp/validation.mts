@@ -33,6 +33,21 @@ export async function projectFolder(base: string, scope: string, mode: "create" 
   return resolved;
 }
 
+/** An exact file never authorizes its siblings. Reject aliases, including links in parent components. */
+export async function ledgerFile(base: string, scope: string) {
+  const root = await fs.realpath(base);
+  const target = path.resolve(root, scope);
+  const refused = () => new BridgeError("Ledger file scopes must name regular files inside the project.", 409);
+  if (!target.startsWith(root + path.sep)) throw refused();
+  const entry = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!entry || entry.isDirectory()) return false;
+  if (!entry.isFile() || await fs.realpath(target) !== target) throw refused();
+  return true;
+}
+
 /** Validate the complete graph before starting any ACP process. Feedback is from a previous bounded round. */
 export function validateWorkflow(tasks: WorkflowTask[], roundLimit?: number) {
   const ids = new Set(tasks.map(t => t.id));
