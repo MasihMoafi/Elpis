@@ -1,0 +1,31 @@
+/* Keep the switch in place as the selection changes or project details arrive. */
+.observability[data-view="observability"] > .observability-bar {
+  display:grid;
+  grid-template-columns:max-content minmax(0, 1fr);
+  align-items:center;
+  justify-items:start;
+}
+
+.observability-bar > .observability-health {
+  grid-column:1 / -1;
+  justify-self:stretch;
+  gap:6px 24px;
+}
+
+@container workspace (width < 560px) {
+  .observability[data-view="observability"] > .observability-bar {
+    grid-template-columns:minmax(0, 1fr);
+  }
+  .observability-bar > .segmented {
+    flex-wrap:wrap;
+  }
+}
+
+/* Two even rows leave room for the full Smart Prune label. */
+@container workspace (width < 420px) {
+  .observability-bar > .segmented {
+    display:grid;
+    grid-template-columns:repeat(2, minmax(0, 1fr));
+    justify-self:stretch;
+  }
+}

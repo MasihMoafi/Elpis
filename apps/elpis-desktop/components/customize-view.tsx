@@ -15,6 +15,7 @@ import { ConfirmDelete } from "@/components/confirm-delete";
 import { Segmented, SettingsEmpty, SettingsNotice } from "@/components/settings/rows";
 import { api, unreadable } from "@/lib/api";
 import { errorText } from "@/lib/error-text.mts";
+import "@/components/customize.css";
 
 /** Claude's Customize page (its /customize: Skills, Plugins and Connectors, each with "Your …" and Add) over what
  * Elpis has: the skills it finds for the project, the plugins installed, and gh and MCP servers as connectors
@@ -330,36 +331,38 @@ function ProjectCustomize({ cwd, onCreateSkill, onOpenSettings, onConnectGithub 
                   </span>
                   {skill.description && <Description text={skill.description} />}
                 </span>
-                {skill.deletable ? (
-                  <span className="customize-badge">{SCOPE[skill.scope]}</span>
-                ) : (
-                  !skill.plugin && (
-                    <Tooltip
-                      content={skillOrigin(skill)}
-                      detail={<span className="break-all">{skillProtection(skill)}</span>}
-                    >
-                      <span className="customize-badge">{SCOPE[skill.scope]}</span>
-                    </Tooltip>
-                  )
-                )}
-                <Switch
-                  aria-label={`Use ${skill.name}`}
-                  checked={flipped[skill.path] ?? skill.enabled}
-                  onCheckedChange={enabled => void setSkill(skill, enabled)}
-                />
-                <span className="flex size-6 shrink-0 items-center justify-center">
-                  {skill.deletable && (
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`Delete ${skill.name}`}
-                      title="Delete (Delete key)"
-                      disabled={savingSkill}
-                      onClick={() => requestDelete(skill)}
-                    >
-                      <Trash2 size={14} />
-                    </Button>
+                <span className="customize-controls">
+                  {skill.deletable ? (
+                    <span className="customize-badge">{SCOPE[skill.scope]}</span>
+                  ) : (
+                    !skill.plugin && (
+                      <Tooltip
+                        content={skillOrigin(skill)}
+                        detail={<span className="break-all">{skillProtection(skill)}</span>}
+                      >
+                        <span className="customize-badge">{SCOPE[skill.scope]}</span>
+                      </Tooltip>
+                    )
                   )}
+                  <Switch
+                    aria-label={`Use ${skill.name}`}
+                    checked={flipped[skill.path] ?? skill.enabled}
+                    onCheckedChange={enabled => void setSkill(skill, enabled)}
+                  />
+                  <span className="flex size-6 shrink-0 items-center justify-center">
+                    {skill.deletable && (
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Delete ${skill.name}`}
+                        title="Delete (Delete key)"
+                        disabled={savingSkill}
+                        onClick={() => requestDelete(skill)}
+                      >
+                        <Trash2 size={14} />
+                      </Button>
+                    )}
+                  </span>
                 </span>
               </li>
             ))}

@@ -28,24 +28,24 @@
 .iso-port[data-valid="true"] { outline:1px solid var(--primary); outline-offset:3px; }
 .iso-port[data-valid="false"] { opacity:.35; }
 .iso-link[data-inserting] .iso-wire { stroke:var(--primary); }
-/* The header fits any window: the name gives way first, then the controls wrap to a second row; nothing is cut off. */
-/* The request keeps a usable width: the controls beside it wrap to the next line instead of crushing it (28 Oct: "Cr…",
- * "Tra" and a label one word per line). `.field` alone allows any width. */
-.canvas-request { flex:1 1 17rem; min-width:min(17rem, 100%); white-space:nowrap; }
-.canvas-header { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 16px; border-bottom:1px solid var(--hairline); background:var(--background); }
-.canvas-header > * { flex-shrink:0; }
-.canvas-header > .canvas-name { flex:0 1 280px; min-width:140px; font-weight:600; }
-/* Readiness stays beside Run; errors use a contained row at the workspace's bottom. */
-.canvas-header > .canvas-run-control { display:flex; align-items:center; gap:8px; flex:0 1 auto; min-width:0; max-width:100%; }
-.canvas-run-control > button { flex:none; }
-.canvas-header > .canvas-name-group { flex-shrink:1; }
-.canvas-name-group .canvas-name { width:160px; }
+/* Keep related tools together as the sidebar changes the available width. */
+.canvas-header { grid-column:1 / -1; min-width:0; display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:12px 16px; border-bottom:1px solid var(--hairline); background:var(--background); }
+.canvas-header > form { padding-bottom:12px; border-bottom:1px solid var(--hairline); }
+.canvas-request { flex:1 1 17rem; min-width:min(17rem, 100%); }
+.canvas-header :is(.canvas-identity, .canvas-view-tools, .canvas-run-control) { display:flex; flex-wrap:wrap; align-items:center; gap:4px; max-width:100%; }
+.canvas-identity .workflow-history { margin:0; }
+.canvas-name-group .canvas-name { width:160px; max-width:100%; }
+.canvas-name-group .field { max-width:160px; overflow-wrap:anywhere; }
+.canvas-view-tools { margin-inline-start:auto; }
+.canvas-header .canvas-chip { min-height:32px; height:auto; }
+.canvas-header .canvas-dot { flex:none; }
 .canvas-toolbar > .canvas-guide { display:flex; margin-inline-start:6px; padding-inline-start:6px; border-inline-start:1px solid var(--hairline); }
 @container agents-canvas (max-width:760px) {
-  .canvas-header > .canvas-name { flex-basis:140px; }
+  .canvas-request { flex-basis:100%; }
+  .canvas-view-tools { margin-inline-start:0; }
+  .canvas-run-control { margin-inline-start:auto; }
   .canvas-board .canvas-minimap { display:none; }
 }
-.canvas-spacer { flex:1; }
 .canvas-chip { display:inline-flex; align-items:center; gap:8px; height:32px; padding:0 10px; border:1px solid var(--hairline); color:var(--muted-foreground); font-size:var(--text-sm); font-variant-numeric:tabular-nums; }
 .canvas-chip select { height:26px; }
 .canvas-dot { width:8px; height:8px; border-radius:50%; background:var(--context); box-shadow:0 0 0 3px color-mix(in oklab, var(--context) 25%, transparent); }

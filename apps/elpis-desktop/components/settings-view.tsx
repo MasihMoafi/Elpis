@@ -225,6 +225,23 @@ export function SettingsView({
   );
   const visibleGroups = groups.filter(group => shown.some(item => item.group === group.id));
   const [tab, setTab] = useState<Tab>(() => settingsTab(initialTab));
+  // Read the layout chosen by the workspace container query, including in a split window.
+  const [horizontal, setHorizontal] = useState(false);
+  useLayoutEffect(() => {
+    const tabs = list.current;
+    if (!tabs) return;
+    const sync = () => {
+      const sideways = getComputedStyle(tabs).display === "flex";
+      setHorizontal(sideways);
+      if (sideways) {
+        tabs.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    };
+    const observer = new ResizeObserver(sync);
+    observer.observe(tabs);
+    sync();
+    return () => observer.disconnect();
+  }, [tab, query]);
   // The tabs share a scroll container. A long page must not hide the next page's first controls.
   useLayoutEffect(() => {
     if (settingsPage.current) settingsPage.current.scrollTop = 0;
@@ -362,7 +379,12 @@ export function SettingsView({
           maxLength={80}
           onChange={event => setQuery(event.target.value)}
         />
-        <div ref={list} role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+        <div
+          ref={list}
+          role="tablist"
+          aria-label="Settings sections"
+          aria-orientation={horizontal ? "horizontal" : "vertical"}
+        >
           {visibleGroups.map(group => {
             const items = shown.filter(item => item.group === group.id);
             return (

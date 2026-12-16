@@ -16,6 +16,8 @@
 /* The composer can show Working before the live turn is linked to its history. */
 .chat-view:has(.composer-working > .turn-working) .turn:last-of-type {
   margin-bottom:0;
+  /* The dock already reserves space below the final collapsed command summary. */
+  & > .activity-group:last-child:not([open]) { margin-bottom:0; }
   & > .user-turn:last-child,
   & > div:last-child > .user-turn { margin-bottom:0; }
 }

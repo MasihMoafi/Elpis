@@ -41,6 +41,7 @@ export function CanvasHeader({ view }: { view: CanvasController }) {
           <label className="field canvas-request">
             Tell the Mother agent what you want
             <Input
+              className="h-7"
               aria-label="Workflow request"
               value={view.requestText}
               maxLength={8000}
@@ -49,6 +50,8 @@ export function CanvasHeader({ view }: { view: CanvasController }) {
             />
           </label>
           <OptionSelect
+            size="sm"
+            className="max-w-full"
             aria-label="Workflow pattern"
             value={view.graph.planningPattern ?? "auto"}
             disabled={Boolean(view.planning || view.starting)}
@@ -194,9 +197,15 @@ export function CanvasHeader({ view }: { view: CanvasController }) {
             </Button>
           )}
           {run && over(run) && view.graph.result && (
-            <Button type="button" variant="outline" size="sm" onClick={view.openResult}>
-              <FileText size={14} />
-              Open {view.graph.result.split("/").at(-1)}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="max-w-full"
+              onClick={view.openResult}
+            >
+              <FileText data-icon="inline-start" />
+              Open <bdi className="truncate" title={view.graph.result}>{view.graph.result.split("/").at(-1)}</bdi>
             </Button>
           )}
           {!view.ready && (
@@ -211,110 +220,115 @@ export function CanvasHeader({ view }: { view: CanvasController }) {
           <WorkflowProgress compact run={view.savedRecord} team={view.liveTeam} onOpenChat={view.onOpenChat} />
         </div>
       )}
-      <WorkflowHistory
-        catalog={view.workflowCatalog}
-        revision={`${run?.graphId ?? ""}:${run?.status ?? ""}`}
-        onOpenChat={view.onOpenChat}
-        {...(view.onOpenRecordedRun ? { onOpenCanvas: view.onOpenRecordedRun } : {})}
-      />
-      <div className="canvas-name-group relative flex min-w-0 max-w-full items-center gap-2">
-        {view.identity && view.presetName && !view.renamingPreset && !view.recordedRun && (
-          <WorkflowColourMenu identity={view.identity} catalog={view.workflowCatalog} onError={view.setNotice} />
-        )}
-        {view.presetName && !view.renamingPreset && !view.recordedRun ? (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Rename workflow"
-            title="Rename workflow"
-            onClick={() => view.setRenamingPreset(true)}
-          >
-            <Pencil size={14} />
-          </Button>
-        ) : view.identity ? (
-          <WorkflowIdentityEditor
-            key={view.identity.id}
-            identity={view.identity}
-            catalog={view.workflowCatalog}
-            name={view.graph.name}
-            onName={name => view.setGraph(current => ({ ...current, name }))}
-          />
-        ) : (
-          <Input aria-label="Graph name" className="canvas-name" value={view.graph.name} readOnly />
-        )}
-      </div>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Duplicate workflow"
-        title="Duplicate workflow"
-        onClick={() => {
-          view.setGraph(current => ({ ...current, workflowId: undefined, name: view.identity?.name ?? current.name }));
-          view.setRun(null);
-          view.setStates({});
-          view.setSelection([]);
-        }}
-      >
-        <Copy size={14} />
-      </Button>
-      {view.projectMenu && <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-        Project
-        {view.projectMenu}
-      </div>}
-      <span className="canvas-spacer" />
-      <ViewToggle iso={view.iso} onChange={view.setIso} />
-      {run && (
+      <div className="canvas-identity" role="group" aria-label="Workflow details">
+        <WorkflowHistory
+          catalog={view.workflowCatalog}
+          revision={`${run?.graphId ?? ""}:${run?.status ?? ""}`}
+          onOpenChat={view.onOpenChat}
+          {...(view.onOpenRecordedRun ? { onOpenCanvas: view.onOpenRecordedRun } : {})}
+        />
+        <div className="canvas-name-group relative flex min-w-0 max-w-full items-center gap-1">
+          {view.identity && view.presetName && !view.renamingPreset && !view.recordedRun && (
+            <WorkflowColourMenu identity={view.identity} catalog={view.workflowCatalog} onError={view.setNotice} />
+          )}
+          {view.presetName && !view.renamingPreset && !view.recordedRun ? (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Rename workflow"
+              title="Rename workflow"
+              onClick={() => view.setRenamingPreset(true)}
+            >
+              <Pencil size={14} />
+            </Button>
+          ) : view.identity ? (
+            <WorkflowIdentityEditor
+              key={view.identity.id}
+              identity={view.identity}
+              catalog={view.workflowCatalog}
+              name={view.graph.name}
+              onName={name => view.setGraph(current => ({ ...current, name }))}
+            />
+          ) : (
+            <Input aria-label="Graph name" className="canvas-name" value={view.graph.name} readOnly />
+          )}
+        </div>
         <Button
           variant="ghost"
-          size={changes ? "sm" : "icon-sm"}
-          aria-label={changes ? "View changes" : "Open run chat"}
-          title={changes ? "View pending changes in the run chat" : "Open run chat"}
-          onClick={() => view.onOpenChat(run.rootThreadId)}
+          size="icon-sm"
+          aria-label="Duplicate workflow"
+          title="Duplicate workflow"
+          onClick={() => {
+            view.setGraph(current => ({ ...current, workflowId: undefined, name: view.identity?.name ?? current.name }));
+            view.setRun(null);
+            view.setStates({});
+            view.setSelection([]);
+          }}
         >
-          <ExternalLink size={14} />
-          {changes && "View changes"}
+          <Copy size={14} />
         </Button>
+      </div>
+      {view.projectMenu && (
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1 text-xs text-muted-foreground">
+          Project
+          {view.projectMenu}
+        </div>
       )}
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-pressed={view.motherOpen}
-        onClick={() => view.setSelection([MOTHER])}
-        title="The run's settings: the brief every agent gets, her model, how many agents"
-      >
-        <i className="canvas-kind" data-kind="mother" />
-        Mother agent
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Auto-arrange"
-        aria-pressed={view.autoLayout}
-        onClick={view.toggleAuto}
-        title={
-          view.autoLayout
-            ? "Auto-arrange is on: the board keeps run-order columns (Kahn's waves) after every change. Click to place agents freely."
-            : "Auto-arrange is off. Click to arrange by run order and keep it so."
-        }
-      >
-        <ListOrdered size={14} />
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Side panel"
-        aria-pressed={view.panelOpen}
-        title={
-          view.panelOpen
-            ? "Hide the side panel: the board takes the whole width"
-            : "Show the side panel: patterns and the selected agent"
-        }
-        onClick={() => view.showPanel(!view.panelOpen)}
-      >
-        <AgentsIcon size={16} />
-      </Button>
+      <div className="canvas-view-tools" role="group" aria-label="Board controls">
+        <ViewToggle iso={view.iso} onChange={view.setIso} />
+        {run && (
+          <Button
+            variant="ghost"
+            size={changes ? "sm" : "icon-sm"}
+            aria-label={changes ? "View changes" : "Open run chat"}
+            title={changes ? "View pending changes in the run chat" : "Open run chat"}
+            onClick={() => view.onOpenChat(run.rootThreadId)}
+          >
+            <ExternalLink size={14} />
+            {changes && "View changes"}
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={view.motherOpen}
+          onClick={() => view.setSelection([MOTHER])}
+          title="The run's settings: the brief every agent gets, her model, how many agents"
+        >
+          <i className="canvas-kind" data-kind="mother" />
+          Mother agent
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Auto-arrange"
+          aria-pressed={view.autoLayout}
+          onClick={view.toggleAuto}
+          title={
+            view.autoLayout
+              ? "Auto-arrange is on: the board keeps run-order columns (Kahn's waves) after every change. Click to place agents freely."
+              : "Auto-arrange is off. Click to arrange by run order and keep it so."
+          }
+        >
+          <ListOrdered size={14} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Side panel"
+          aria-pressed={view.panelOpen}
+          title={
+            view.panelOpen
+              ? "Hide the side panel: the board takes the whole width"
+              : "Show the side panel: patterns and the selected agent"
+          }
+          onClick={() => view.showPanel(!view.panelOpen)}
+        >
+          <AgentsIcon size={16} />
+        </Button>
+      </div>
       {!view.recordedRun && (
-        <div className="canvas-run-control">
+        <div className="canvas-run-control" role="group" aria-label="Run options">
           <Button
             variant="outline"
             size="sm"

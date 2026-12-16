@@ -22,3 +22,33 @@ for (const colorScheme of ['light']) for (const width of [900]) test(`Customize 
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Narrow Customize keeps descriptions readable and controls reachable across sections', async () => {
+  const { assertReachable } = require('./ui-fit.cts');
+  const f = await fixture({ width: 900, height: 800, colorScheme: 'dark', routes: {
+    '/api/customize': () => ({
+      skills: { data: [{ id: 'preview', name: 'preview', path: '/tmp/preview/SKILL.md', scope: 'repo',
+        enabled: false, deletable: true, description, plugin: 'pstack@cursor-plugins' }] },
+      plugins: { version: 'v1', write: { available: true }, data: [{ id: 'pstack@cursor-plugins',
+        name: 'pstack', marketplace: 'Marketplace-for-very-long-plugin-names', enabled: true, description }] },
+      connectors: { data: [{ name: 'GitHub', enabled: false, transport: 'gh' }] },
+    }),
+  } });
+  const { page } = f;
+  try {
+    await page.locator('.startup-splash').waitFor({ state: 'detached' });
+    await page.locator('.nav-list').getByRole('button', { name: 'Customize', exact: true }).click();
+    await page.setViewportSize({ width: 360, height: 800 });
+    const view = page.locator('.customize');
+    for (const section of ['Skills', 'Plugins', 'Connectors']) {
+      await page.getByRole('radiogroup', { name: 'Customize', exact: true }).getByRole('radio', { name: section }).click();
+      const row = view.getByRole('listitem');
+      await row.getByRole('switch').waitFor();
+      const summary = await row.locator('.customize-description').boundingBox();
+      assert.ok(summary && summary.width >= 160, section + ' leaves room for a readable preview');
+      await assertReachable(row.locator('button, [role="switch"]'), section + ' actions are reachable');
+      await assertUiFit(view, section + ' fits');
+    }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

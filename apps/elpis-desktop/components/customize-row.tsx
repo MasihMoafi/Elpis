@@ -33,12 +33,14 @@ export function CustomizeRow({
         {notice && <SettingsNotice>{notice}</SettingsNotice>}
         {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
       </div>
-      {badge && (
-        <span className="customize-badge max-w-40 truncate" title={badge}>
-          {badge}
-        </span>
-      )}
-      {children}
+      <div className="customize-controls">
+        {badge && (
+          <span className="customize-badge max-w-40 truncate" title={badge}>
+            {badge}
+          </span>
+        )}
+        {children}
+      </div>
     </li>
   );
 }

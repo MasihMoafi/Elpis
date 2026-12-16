@@ -79,6 +79,12 @@ test('a new workflow can be designed at laptop width while the previous run keep
     const create = canvas.getByRole('button', { name: 'New workflow', exact: true });
     assert.equal(await create.isEnabled(), true);
     await assertUiFit(canvas.locator('.canvas-header'), 'new workflow remains reachable on a laptop during a run');
+    await fixture.page.setViewportSize({ width: 760, height: 750 });
+    await fixture.page.evaluate(() => document.fonts.ready);
+    await assertUiFit(canvas.locator('.canvas-header'), 'the active run and next draft fit together at narrow width');
+    const entry = await request.boundingBox(), form = await canvas.getByRole('form', { name: 'New workflow' }).boundingBox();
+    assert.ok(entry && form && entry.width >= form.width - 1, 'the next request uses the full row when space is tight');
+    assert.equal(await canvas.getByRole('button', { name: 'Stop run', exact: true }).isEnabled(), true);
     await create.click(); await fixture.agentCount(2, 'the new draft opens');
     assert.equal(fixture.runs.length, 1, 'designing a new workflow does not start another run');
     assert.equal(fixture.runs[0].ended, undefined, 'the previous run is still running');

@@ -59,7 +59,7 @@ export function CustomizeApps() {
       {open && <>
         <p className="customize-note">Connect apps through ChatGPT, then refresh here to check whether their tools are available to Elpis.</p>
         <div className="flex flex-wrap gap-2">
-          <Input aria-label="Filter loaded apps" placeholder="Filter loaded apps" value={query}
+          <Input className="flex-[1_1_12rem]" aria-label="Filter loaded apps" placeholder="Filter loaded apps" value={query}
             onChange={event => setQuery(event.target.value)} />
           <Button size="sm" variant="outline" disabled={loading} onClick={() => void load(undefined, true)}>
             Refresh app status

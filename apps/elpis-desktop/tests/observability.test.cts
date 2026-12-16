@@ -3,7 +3,7 @@
 // turns, tool calls, cache share and cache-break cause come from the chat's own rollout, read by the bridge.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { assertSectionSwitch } = require('./ui-fit.cts');
+const { assertReachable, assertSectionSwitch, assertUiFit } = require('./ui-fit.cts');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { loveSpotFixture } = require('./love-spot-fixture.cts');
@@ -191,6 +191,21 @@ test('Observability shows the selected chat as the Trajectory page, names it, an
     // The Chat menu names the chat shown; picking another shows that chat's trajectory, newest first in the list.
     const menu = page.getByRole('combobox', { name: 'Chat' });
     assert.equal((await menu.innerText()).trim(), 'List the files');
+    const bar = page.locator('.observability-bar');
+    const viewport = page.viewportSize()!;
+    for (const width of [viewport.width, 390]) {
+      await page.setViewportSize({ width, height: viewport.height });
+      await assertUiFit(bar, 'Project details and page controls fit without clipping');
+      await assertReachable(bar.locator('button'), 'Every page and the chat selector remain reachable');
+      const positions = await bar.evaluate((el: HTMLElement) => {
+        const bounds = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
+        const pages = bounds('[role="radiogroup"]'), picker = bounds('[role="combobox"]'), project = bounds('dl');
+        return { gap: project.top - Math.max(pages.bottom, picker.bottom), inset: project.left - pages.left };
+      });
+      assert.ok(positions.gap >= 8 && Math.abs(positions.inset) < 1, 'Project details start on a separate row aligned with the page switch');
+      if (process.env.ELPIS_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/observability-${width}.png` });
+    }
+    await page.setViewportSize(viewport);
     const search = frame.getByRole('searchbox', { name: 'Search trajectory' });
     await search.fill('files');
     for (const theme of ['dark', 'light']) {

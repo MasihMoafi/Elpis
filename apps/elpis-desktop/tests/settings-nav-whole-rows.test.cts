@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
-const { openSettings } = require('./controls.cts');
+const { captureReview, openSettings } = require('./controls.cts');
 
 const cutTabs = (page: { locator: (selector: string) => { evaluate: (fn: (nav: HTMLElement) => string[]) => Promise<string[]> } }) => page.locator('.settings-nav [role="tablist"]').evaluate((nav: HTMLElement) => {
   const view = nav.getBoundingClientRect();
@@ -91,6 +91,50 @@ test('Settings search hides the open page rows that miss its words, and brings t
     await page.getByRole('searchbox', { name: 'Search settings' }).or(page.getByLabel('Search settings')).first().fill('');
     await page.waitForTimeout(200);
     assert.deepEqual((await rows()).map((row: Row) => row.shown), all.map((row: Row) => row.shown), 'clearing brings every row back');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Narrow Settings keeps the selected section in view and separates wide fields from compact switches', async () => {
+  const f = await fixture({ staticDir: process.env.ELPIS_RENDERER_OUT, width: 1100, height: 750 }), { page } = f;
+  try {
+    await f.open('chat-a');
+    await openSettings(page);
+    const tabs = page.getByRole('tablist', { name: 'Settings sections' });
+    await tabs.getByRole('tab', { name: 'Archived chats' }).click();
+    await page.setViewportSize({ width: 400, height: 750 });
+    await page.locator('.settings-nav [aria-orientation="horizontal"]').waitFor();
+    const strip = await tabs.evaluate((list: HTMLElement) => {
+      const area = list.getBoundingClientRect();
+      const selected = list.querySelector('[aria-selected="true"]')!.getBoundingClientRect();
+      return {
+        visible: selected.left >= area.left - 1 && selected.right <= area.right + 1,
+        oneRow: list.scrollHeight <= list.clientHeight + 1 && list.scrollWidth > list.clientWidth,
+      };
+    });
+    assert.deepEqual(strip, { visible: true, oneRow: true });
+    await tabs.getByRole('tab', { name: 'Archived chats' }).press('Home');
+    const general = page.getByRole('tabpanel', { name: 'General', exact: true });
+    const toggle = general.getByRole('switch', { name: 'Confirm before deleting chats' });
+    const field = general.getByRole('combobox', { name: 'Send shortcut' });
+    const geometry = (control: HTMLElement) => {
+      const box = control.getBoundingClientRect();
+      const row = control.closest('.settings-row')!;
+      const text = row.querySelector('.settings-row-text')!.getBoundingClientRect();
+      return {
+        beside: box.left >= text.right && box.top < text.bottom,
+        beneath: box.top >= text.bottom + 4 && Math.abs(box.left - text.left) <= 1,
+        fits: box.right <= row.getBoundingClientRect().right && box.right <= innerWidth,
+      };
+    };
+    assert.deepEqual(await toggle.evaluate(geometry), { beside: true, beneath: false, fits: true });
+    assert.deepEqual(await field.evaluate(geometry), { beside: false, beneath: true, fits: true });
+    await captureReview(page, 'settings-narrow-general');
+    await field.scrollIntoViewIfNeeded();
+    await captureReview(page, 'settings-narrow-choices');
+    await page.setViewportSize({ width: 1100, height: 750 });
+    await page.locator('.settings-nav [aria-orientation="vertical"]').waitFor();
+    assert.deepEqual(await field.evaluate(geometry), { beside: true, beneath: false, fits: true });
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

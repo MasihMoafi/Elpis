@@ -334,7 +334,7 @@ function PluginCatalog({
         }}
       >
         <Input
-          className="flex-1"
+          className="flex-[1_1_12rem]"
           aria-label="Search plugins"
           placeholder="Search plugins"
           value={query}
@@ -419,7 +419,7 @@ function PluginCatalog({
                 }}
               >
                 <Input
-                  className="flex-1"
+                  className="flex-[1_1_12rem]"
                   aria-label="Marketplace source"
                   placeholder="https://github.com/heygen-com/hyperframes"
                   value={source}

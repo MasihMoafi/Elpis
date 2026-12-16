@@ -26,7 +26,7 @@
 .settings-row-control { flex:0 0 auto; display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:var(--settings-field-gap); min-width:0; max-width:60%; }
 .settings-row.stacked { flex-direction:column; align-items:stretch; gap:8px; }
 .settings-row.stacked .settings-row-control { max-width:none; justify-content:flex-start; }
-.settings-row-control .settings-choice, .settings-row-control [data-slot="select-trigger"] { min-width:180px; max-width:100%; }
+.settings-row-control .settings-choice, .settings-row-control [data-slot="select-trigger"] { min-width:min(180px,100%); max-width:100%; }
 /* Long paths keep their end visible: the start is clipped with an ellipsis. */
 .settings-row-control .settings-path { display:inline-flex; min-width:0; max-width:280px; font:var(--text-xs)/1.4 var(--mono); color:var(--muted-foreground); overflow:hidden; white-space:nowrap; }
 /* A path loses its middle, never its start or its last folder and file (MiddlePath in rows.tsx). */
@@ -43,9 +43,14 @@
 .settings-page .search-field { margin-bottom:16px; }
 .settings-empty { padding:24px 16px; text-align:center; font-size:var(--text-sm); color:var(--muted-foreground); }
 .settings-empty strong { display:block; color:var(--foreground); font-weight:500; margin-bottom:2px; }
-@media(max-width:760px) {
-  .settings-row { flex-direction:column; align-items:stretch; gap:8px; }
-  .settings-row-control { max-width:none; justify-content:flex-start; }
+/* A sidebar or split pane can leave much less room than the window width suggests.
+   Keep compact switches beside their descriptions, even when larger fields need a line. */
+.settings-page > [role="tabpanel"] { container:settings-panel / inline-size; }
+@container settings-panel (max-width:480px) {
+  .settings-page-header, .settings-group-heading { flex-wrap:wrap; row-gap:8px; }
+  .settings-row:not(:has(> .settings-row-control > [data-slot="switch"])) { flex-direction:column; align-items:stretch; gap:8px; }
+  .settings-row-control { max-width:100%; justify-content:flex-start; }
+  .settings-row-control > .settings-choice { width:100%; }
   .settings-row-control .settings-path { max-width:100%; }
 }
 .settings-actions { min-height:52px; }
@@ -58,7 +63,7 @@
 .settings-form, .settings-card:has(> .field) { gap:16px; }
 /* A stack ends like every Settings section, 24px above the next one (29 Oct, Masih, of "Plugins & skills" under the MCP
    servers: "hold one consistent design pattern. don't you see how these are too close?"). */
-.settings-stack { display:grid; gap:12px; min-width:0; margin-bottom:24px; }
+.settings-stack { display:grid; gap:12px; min-width:0; margin-bottom:var(--page-section-gap); }
 .settings-page .search-field:has(+ .settings-group) { margin-bottom:var(--page-section-gap); }
 /* Keep the card border separate from row padding so both snap identically at fractional zoom. */
 .archived-chats { container:archive / inline-size; }
@@ -112,12 +117,26 @@
 /* In a narrow pane the section list becomes one scrolling row above the page, so the page keeps the full width. */
 @container workspace (max-width:760px) {
   .settings-mode .settings-layout { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
-  .settings-mode .settings-nav { height:auto; max-height:none; overflow:visible; border-right:0; border-bottom:1px solid var(--hairline); padding:8px 12px; gap:8px; }
-  .settings-mode .settings-nav [role="tablist"] { display:flex; gap:4px; overflow-x:auto; padding-bottom:2px; }
-  .settings-mode .settings-nav-group { display:flex; gap:2px; }
-  .settings-mode .settings-nav .settings-section-link { width:auto; flex:0 0 auto; margin-top:0; white-space:nowrap; }
-  .settings-mode .settings-nav button[role="tab"] { width:auto; flex:0 0 auto; white-space:nowrap; }
+  .settings-mode .settings-layout > .settings-nav {
+    display:grid; grid-template-columns:auto auto minmax(0,1fr); align-items:center;
+    min-width:0; height:auto; max-height:none; overflow:visible; border-right:0;
+    border-bottom:1px solid var(--hairline); padding:8px 12px; gap:8px 16px;
+  }
+  .settings-mode .settings-nav > .settings-title, .settings-mode .settings-nav > .search-field { margin:0; }
+  .settings-mode .settings-nav > [role="tablist"] {
+    grid-column:1 / -1; display:flex; gap:16px; overflow:auto hidden; scroll-snap-type:none;
+    /* The vertical whole-row limit is inline. Leave room for the horizontal scrollbar as well. */
+    max-height:none !important;
+  }
+  .settings-mode .settings-nav > [role="tablist"] .settings-nav-group { display:flex; flex:none; gap:4px; }
+  .settings-mode .settings-nav > [role="tablist"] :is([role="tab"], .settings-section-link) {
+    width:auto; flex:none; white-space:nowrap; align-items:center; padding-block:0;
+  }
   .settings-mode .settings-page { padding:24px 16px 48px; }
+}
+@container workspace (max-width:480px) {
+  .settings-mode .settings-layout > .settings-nav { grid-template-columns:auto minmax(0,1fr); }
+  .settings-mode .settings-nav > .search-field { grid-column:1 / -1; }
 }
 /* Settings search hides rows that miss its words (lib/use-settings-row-filter.ts, specs/settings.md S8). */
 .settings-page [data-search-miss] { display:none; }

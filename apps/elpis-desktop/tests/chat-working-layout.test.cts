@@ -117,3 +117,32 @@ test('the last prompt keeps its actions clear of Working and the interrupted-tur
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('the last collapsed command group keeps the same clearance above Working while typing', async () => {
+  const thread = { id: 'chat-a', name: 'Running', cwd: '/tmp/parity-fixture', status: { type: 'active' } };
+  const f = await fixture({
+    width: 1100, height: 700, running: true,
+    routes: { '/api/threads/chat-a': () => ({ thread, nextCursor: null, data: [
+      ...[3, 2, 1].map(n => ({ turnId: 't4', item: {
+        id: 'cmd' + n, type: 'commandExecution', command: 'echo ' + n, status: 'completed', exitCode: 0,
+      } })),
+      { turnId: 't4', item: { id: 'pending', type: 'userMessage', content: [{ type: 'text', text: 'Read this.' }] } },
+      { turnId: 't3', item: { id: 'previous', type: 'agentMessage', text: 'An earlier reply. '.repeat(400) } },
+    ] }) },
+  });
+  try {
+    const page = f.page as unknown as Page;
+    await page.locator('.thread-row[data-thread-id="chat-a"] .thread-link').click();
+    const summary = page.locator('.activity-group > summary').last();
+    await summary.waitFor();
+    await page.locator('.composer-working .turn-working').waitFor();
+    for (const draft of ['', 'A long draft. '.repeat(35), 'Short draft']) {
+      await page.locator('.composer textarea').fill(draft);
+      await page.locator('.chat-scroll').evaluate(scroll => { scroll.scrollTop = scroll.scrollHeight; });
+      const gap = await summary.evaluate(row =>
+        document.querySelector('.composer-working .turn-working')!.getBoundingClientRect().top - row.getBoundingClientRect().bottom);
+      assert.ok(gap >= 3 && gap <= 12, 'clearance above Working: ' + gap);
+    }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

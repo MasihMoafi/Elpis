@@ -1,5 +1,6 @@
 "use client";
 
+import "@/components/observability-view.css";
 import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Segmented, SettingsNotice } from "@/components/settings/rows";
@@ -87,6 +88,7 @@ function ChatPicker({
   const [query, setQuery] = useState("");
   const rows = [...chats].filter(chat => !chat.parentThreadId).sort((a, b) => recency(b) - recency(a));
   const current = chats.find(chat => chat.id === picked) ?? null;
+  const currentTitle = current ? title(current) : undefined;
   return (
     <Combobox
       items={rows}
@@ -106,9 +108,11 @@ function ChatPicker({
         role="combobox"
         aria-label="Chat"
         className="observability-chat hud-cut"
-        title={current ? title(current) : undefined}
+        title={currentTitle}
       >
-        <span className="truncate">{current ? title(current) : picked ? "Chat" : "Choose a chat"}</span>
+        <span className="truncate" dir="auto" title={currentTitle}>
+          {currentTitle ?? (picked ? "Chat" : "Choose a chat")}
+        </span>
         <ChevronDown size={16} />
       </ComboboxTrigger>
       <ComboboxContent className="observability-chat-menu">
@@ -119,7 +123,7 @@ function ChatPicker({
         <ComboboxList>
           {(chat: Thread) => (
             <ComboboxItem key={chat.id} value={chat} data-thread-id={chat.id}>
-              <span className="truncate pr-6">{title(chat)}</span>
+              <span className="truncate pr-6" dir="auto" title={title(chat)}>{title(chat)}</span>
             </ComboboxItem>
           )}
         </ComboboxList>
