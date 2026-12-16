@@ -46,7 +46,6 @@ const preferenceTypes: Record<string, string | readonly string[]> = {
   confirmClose: "boolean",
   preventSleep: "boolean",
   closeToTray: "boolean",
-  quickEntryShortcut: "string",
   confirmDeleteChats: "boolean",
   inputNotifications: "boolean",
   zenMode: "boolean",
@@ -65,12 +64,13 @@ const preferenceTypes: Record<string, string | readonly string[]> = {
   settingsPageGroups: "string",
   shortcutBindings: "string",
 } satisfies Record<keyof Preferences, string | readonly string[]>;
-function preferencePatch(value: unknown) {
+function preferencePatch(value: unknown, writer: number | null | undefined) {
   return (
     value &&
     typeof value === "object" &&
     !Array.isArray(value) &&
     Object.entries(value).every(([key, item]) => {
+      if (key === "quickEntryShortcut") return writer === null && typeof item === "string";
       const type = Object.hasOwn(preferenceTypes, key) ? preferenceTypes[key] : null;
       return (
         (Array.isArray(type) ? type.includes(item) : type && typeof item === type) &&
@@ -146,7 +146,7 @@ function createStateStoreImpl(file: string) {
           : changes !== undefined
           ? value !== undefined ||
             !(key === PREFERENCES_KEY
-              ? preferencePatch(changes)
+              ? preferencePatch(changes, writer)
               : key === TEXT_JOURNAL_KEY && textJournalPatch(changes))
           : value !== null && typeof value !== "string")
       )

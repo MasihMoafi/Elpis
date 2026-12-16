@@ -125,14 +125,14 @@ test('Settings → General → System: the Quick Entry shortcut is recorded from
     assert.ok(server);
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } }); page.setDefaultTimeout(6000);
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-    await guardDesktopStore(page); await page.addInitScript(fakeDesktop, { quickEntry: { refuse: ['Ctrl+Alt+J'] } });
+    await guardDesktopStore(page); await page.addInitScript(fakeDesktop, { quickEntry: { refuse: ['Ctrl+Alt+J'], failSave: ['Ctrl+Alt+L'] } });
     await page.goto(server.url);
     await openSettings(page);
     await page.getByRole('tab', { name: 'General', exact: true }).click();
     const panel = page.getByRole('tabpanel', { name: 'General', exact: true }), system = panel.getByRole('region', { name: 'System' });
     const recorder = system.getByRole('button', { name: 'Quick Entry keyboard shortcut', exact: true });
-    assert.deepEqual(await recorder.locator('kbd').allInnerTexts(), ['Ctrl', 'Alt', 'Space'], "Claude's Linux default");
     await system.getByText('Quickly open Elpis from anywhere.').waitFor();
+    assert.deepEqual(await recorder.locator('kbd').allInnerTexts(), ['Ctrl', 'Alt', 'Space'], "Claude's Linux default");
     const tray = system.getByRole('switch', { name: 'Close to tray', exact: true });
     assert.equal(await tray.getAttribute('aria-checked'), 'false', 'off by default');
     const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('elpis-preferences-v1') || '{}'));
@@ -151,6 +151,11 @@ test('Settings → General → System: the Quick Entry shortcut is recorded from
     await system.getByRole('alert').filter({ hasText: 'already in use by another app' }).waitFor();
     assert.deepEqual(await page.evaluate(() => (window as TestWindow).__shortcuts), ['Ctrl+Alt+K', 'Ctrl+Alt+J'], 'refused keys are never registered');
     assert.equal((await saved()).quickEntryShortcut, 'Ctrl+Alt+K', 'a shortcut another app holds is not saved');
+    assert.deepEqual(await recorder.locator('kbd').allInnerTexts(), ['Ctrl', 'Alt', 'K']);
+    await page.keyboard.press('Control+Alt+L');
+    await system.getByRole('alert').filter({ hasText: 'save the Quick Entry shortcut' }).waitFor();
+    assert.deepEqual(await recorder.locator('kbd').allInnerTexts(), ['Ctrl', 'Alt', 'K']);
+    assert.equal((await saved()).quickEntryShortcut, 'Ctrl+Alt+K');
     await system.getByRole('button', { name: 'Turn off the Quick Entry shortcut', exact: true }).click();
     await recorder.getByText('Set shortcut').waitFor();
     assert.equal((await saved()).quickEntryShortcut, '');

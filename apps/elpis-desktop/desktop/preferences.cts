@@ -43,6 +43,12 @@ function quickEntryShortcutImpl(store: ReadStore | undefined) {
   const value = saved(store).quickEntryShortcut;
   return typeof value === "string" ? value : DEFAULT_SHORTCUT;
 }
+async function saveQuickEntryShortcutImpl(store: SeedStore | undefined, quickEntryShortcut: string) {
+  const baseRevision = store?.snapshot().revision;
+  if (!store || baseRevision === undefined) throw Error("Workspace unavailable");
+  await store.patch({ key: PREFERENCES_KEY_VALUE, changes: { quickEntryShortcut }, baseRevision }, null);
+}
+export declare const saveQuickEntryShortcut: typeof saveQuickEntryShortcutImpl;
 export declare const closeNeedsConfirmation: typeof closeNeedsConfirmationImpl;
 export declare const closesToTray: typeof closesToTrayImpl;
 export declare const quickEntryShortcut: typeof quickEntryShortcutImpl;
@@ -56,5 +62,6 @@ module.exports = {
   closeNeedsConfirmation: closeNeedsConfirmationImpl,
   closesToTray: closesToTrayImpl,
   quickEntryShortcut: quickEntryShortcutImpl,
+  saveQuickEntryShortcut: saveQuickEntryShortcutImpl,
   seedShippedDefaults: seedShippedDefaultsImpl,
 };

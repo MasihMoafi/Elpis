@@ -118,7 +118,7 @@ export type DesktopTerminal = {
 export type QuickEntryStatus = { supported: boolean; reason?: string; shortcut: string; problem: string | null };
 export type DesktopQuickEntry = {
   status: () => Promise<QuickEntryStatus>;
-  setShortcut: (accelerator: string) => Promise<{ shortcut: string }>;
+  setShortcut: (accelerator: string) => Promise<{ shortcut: string; requested: string; error?: string }>;
 };
 export type AppUpdateState = {
   available: boolean;

@@ -10,8 +10,7 @@ import type { ChatFont, InterfaceFont, ReadingStep } from "@/lib/reading";
 export type Accent = "amber" | "blue" | "teal" | "green" | "violet" | "rose" | "orange";
 
 /** Desktop-local preferences from Settings → General and Notifications, saved on this device
- * (desktop workspace store, or localStorage in a browser). desktop/preferences.cjs reads confirmClose, closeToTray and
- * quickEntryShortcut. */
+ * (desktop workspace store, or localStorage in a browser). desktop/preferences.cjs reads confirmClose and closeToTray. */
 export type Preferences = {
   speakMatildaReplies: boolean;
   defaultFolder: string;
@@ -34,8 +33,6 @@ export type Preferences = {
   preventSleep: boolean;
   /** Closing the window keeps Elpis in the system tray. Off by default: nothing runs after the window closes unless chosen. */
   closeToTray: boolean;
-  /** The global shortcut that opens Quick Entry, as an Electron accelerator; empty when turned off. Claude's Linux default. */
-  quickEntryShortcut: string;
   /** Off after "Don’t show me this again" in the delete confirmation; Settings → General turns it back on. */
   confirmDeleteChats: boolean;
   turnNotifications: "never" | "unfocused" | "always";
@@ -102,7 +99,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sidebarWorkflows: true,
   confirmClose: false,
   closeToTray: false,
-  quickEntryShortcut: "Ctrl+Alt+Space",
   confirmDeleteChats: true,
   turnNotifications: "unfocused",
   inputNotifications: true,

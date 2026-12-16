@@ -9,7 +9,7 @@ import type { BrowserCommand, BrowserState, BrowserTab, DesktopTerminal, QuickEn
 type State = Omit<BrowserState, 'activeId'> & { activeId: string | null | undefined };
 type Calls = { open: Parameters<DesktopTerminal['open']>[]; closed: string[]; tui: Parameters<DesktopTerminal['tui']>[]; input: [string, string][]; resize: Parameters<DesktopTerminal['resize']>[] };
 type TestWindow = typeof window & { __terminal: Calls; __commands: ({ action: string } & BrowserCommand)[]; __layouts: unknown[]; __emit(key: string, text: string): void; __browser: State; __push(patch: Partial<State>): void; __shortcuts: string[]; __newChat: ((text: string) => void) | undefined };
-type Options = { tabs?: Partial<BrowserTab>[]; quickEntry?: Partial<QuickEntryStatus> & { refuse?: string[] } };
+type Options = { tabs?: Partial<BrowserTab>[]; quickEntry?: Partial<QuickEntryStatus> & { refuse?: string[]; failSave?: string[] } };
 export type FakeDesktop = typeof fakeDesktop;
 function fakeDesktop({ tabs: initial = [], quickEntry: quick = {} }: Options = {}) {
   const target = window as TestWindow;
@@ -30,16 +30,19 @@ function fakeDesktop({ tabs: initial = [], quickEntry: quick = {} }: Options = {
     close: args => { const tabs = state.tabs.filter(tab => tab.id !== args.id); push({ tabs, activeId: tabs.at(-1)?.id ?? null, visible: tabs.length > 0 && state.visible }); },
   };
   const shellFor = (key: string) => shells[key] ? { ...shells[key], shell: 'bash', output: '', exited: null } : (shells[key] = { id: ++sessions, end: 0 }, { id: sessions, end: 0, shell: 'bash', output: '', exited: null });
-  const { refuse = [], ...status } = { supported: true, shortcut: 'Ctrl+Alt+Space', problem: null, ...quick }, changes: string[] = target.__shortcuts = [];
+  const { refuse = [], failSave = [], ...status } = { supported: true, shortcut: 'Ctrl+Alt+Space', problem: null, ...quick }, changes: string[] = target.__shortcuts = [];
   target.elpisDesktop = {
     onNewChat: callback => { target.__newChat = callback; return () => { target.__newChat = undefined; }; },
     quickEntry: {
       status: async () => ({ ...status }),
       setShortcut: async accelerator => {
         changes.push(accelerator);
-        if (refuse.includes(accelerator)) throw Error('This shortcut is already in use by another app. Try a different combination.');
+        if (refuse.includes(accelerator)) return { requested: accelerator, shortcut: status.shortcut, error: 'This shortcut is already in use by another app. Try a different combination.' };
+        if (failSave.includes(accelerator)) return { requested: accelerator, shortcut: status.shortcut, error: 'Couldn’t save the Quick Entry shortcut. Try again.' };
+        const key = 'elpis-preferences-v1';
+        localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) || '{}'), quickEntryShortcut: accelerator }));
         Object.assign(status, { shortcut: accelerator, problem: null });
-        return { shortcut: accelerator };
+        return { shortcut: accelerator, requested: accelerator };
       },
     },
     storage: { getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, String(value)), removeItem: key => localStorage.removeItem(key), onError: () => () => {} },

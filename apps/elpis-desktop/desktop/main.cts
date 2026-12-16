@@ -6,7 +6,7 @@ require("./output-errors.cts");
 const electron: typeof import("electron") = require("electron");
 const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, globalShortcut, screen } = electron;
 const path = require("node:path");
-const { closesToTray, quickEntryShortcut }: typeof import("./preferences.cts") = require("./preferences.cts");
+const { closesToTray, quickEntryShortcut, saveQuickEntryShortcut }: typeof import("./preferences.cts") = require("./preferences.cts");
 const { createStateStore }: typeof import("./state.cts") = require("./state.cts");
 const { openThreadArgument }: typeof import("./open-thread.cts") = require("./open-thread.cts");
 const { createTray, createCloseToTray }: typeof import("./tray.cts") = require("./tray.cts");
@@ -147,6 +147,7 @@ if (!app.requestSingleInstanceLock(profile.lockData)) {
       const activeQuickEntry = startQuickEntry({
         app,
         globalShortcut,
+        saveShortcut: accelerator => saveQuickEntryShortcut(store, accelerator),
         BrowserWindow,
         screen,
         ipcMain,

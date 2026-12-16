@@ -5,7 +5,7 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import type { DesktopQuickEntry, QuickEntryStatus } from "@/lib/desktop";
-import type { Preferences } from "@/lib/preferences";
+import { PREFERENCES_KEY, type Preferences } from "@/lib/preferences";
 import { keyCombination } from "@/lib/shortcuts";
 import { SettingRow, SettingsGroup } from "@/components/settings/rows";
 import { errorText } from "@/lib/error-text.mts";
@@ -93,18 +93,20 @@ export function SystemSettings({
   useEffect(() => {
     const desktop = window.elpisDesktop?.quickEntry;
     setQuick(desktop);
-    desktop
-      ?.status()
-      .then(setStatus)
-      .catch(cause => setError(message(cause)));
+    if (!desktop) return;
+    const refresh = () => desktop.status().then(setStatus).catch(cause => setError(message(cause)));
+    void refresh();
+    return window.elpisDesktop?.storage?.onChange?.(key => {
+      if (key === PREFERENCES_KEY) void refresh();
+    });
   }, []);
   if (!quick) return null;
   async function change(accelerator: string) {
     setError("");
     try {
-      const { shortcut } = await quick!.setShortcut(accelerator);
-      save({ quickEntryShortcut: shortcut });
-      setStatus(await quick!.status());
+      const { shortcut, error } = await quick!.setShortcut(accelerator);
+      setStatus(current => current && { ...current, shortcut, problem: error ? current.problem : null });
+      setError(error ?? "");
     } catch (cause) {
       setError(message(cause));
     }
@@ -128,12 +130,12 @@ export function SystemSettings({
       <SettingRow title="Quick Entry keyboard shortcut" description={description}>
         <ShortcutRecorder
           label="Quick Entry keyboard shortcut"
-          shortcut={preferences.quickEntryShortcut}
+          shortcut={status?.shortcut ?? ""}
           disabled={!status || unsupported}
           onRecord={accelerator => void change(accelerator)}
           onRefuse={setError}
         />
-        {preferences.quickEntryShortcut && !unsupported && (
+        {status?.shortcut && !unsupported && (
           <Button
             variant="ghost"
             size="icon-sm"

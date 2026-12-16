@@ -14,7 +14,9 @@ app.commandLine.appendSwitch('disable-gpu');
 app.whenReady().then(async () => {
   const store = createStateStore(path.join(app.getPath('userData'), 'workspace.json'));
   await store.set('elpis-preferences-v1', JSON.stringify({ confirmClose: false }));
-  const quickEntry = startQuickEntry({ ...electron, dark: () => false, onSubmit: () => {} });
+  const { saveQuickEntryShortcut } = require('../desktop/preferences.cts');
+  const quickEntry = startQuickEntry({ ...electron, dark: () => false, onSubmit: () => {},
+    saveShortcut: (key: string) => saveQuickEntryShortcut(store, key) });
   const browserSocket = process.env.SESSION_BROWSER_TOOLS ? await require('../desktop/browser-agent.cts').startBrowserAgentSocket() : undefined;
   if (browserSocket) Object.assign(global, { browserSocket });
   const sessionWindows = createSessionWindows({ electron, quickEntry, browserAgentSocket: browserSocket, url: process.env.SESSION_WINDOW_URL, store,

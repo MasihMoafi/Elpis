@@ -88,6 +88,7 @@ function validAcceleratorImpl(value: unknown) {
 // Claude's words for a shortcut that could not be set.
 const PROBLEMS = {
   "in-use": "This shortcut is already in use by another app. Try a different combination.",
+  storage: "Couldn’t save the Quick Entry shortcut. Try again.",
   invalid: "This shortcut combination isn’t supported. Try a different combination.",
 };
 const NO_PORTAL =
@@ -120,7 +121,7 @@ async function shortcutSupportImpl({
   return { supported: false, reason: NO_PORTAL };
 }
 
-/** The global shortcut. `set` returns null, 'invalid' or 'in-use'; on failure the previous shortcut keeps working. Released on quit. */
+/** Keep the old binding until the replacement is registered and saved. */
 function createShortcutImpl({
   app,
   globalShortcut,
@@ -131,33 +132,45 @@ function createShortcutImpl({
   onPress: () => void;
 }) {
   let current: string | null = null;
+  let pending: string | null = null;
   const register = (accelerator: string): "in-use" | "invalid" | null => {
     try {
-      return globalShortcut.register(accelerator, onPress) ? null : "in-use";
+      const registered = globalShortcut.register(accelerator, () => {
+        if (current === accelerator) onPress();
+      });
+      return registered ? null : "in-use";
     } catch {
       return "invalid";
     }
   };
   const release = () => {
+    if (pending) globalShortcut.unregister(pending);
+    pending = null;
     if (current) globalShortcut.unregister(current);
     current = null;
   };
   app.on("will-quit", release);
   return {
     current: () => current,
-    set(accelerator: string | null) {
+    async set(accelerator: string, save?: (value: string) => Promise<unknown>): Promise<keyof typeof PROBLEMS | null> {
       if (accelerator && !validAcceleratorImpl(accelerator)) return "invalid";
-      if (accelerator === current) return null;
-      const previous = current;
-      release();
-      if (!accelerator) return null;
-      const problem = register(accelerator);
-      if (!problem) {
-        current = accelerator;
-        return null;
+      if (accelerator && accelerator === current) return null;
+      if (accelerator) {
+        const problem = register(accelerator);
+        if (problem) return problem;
+        pending = accelerator;
       }
-      if (previous && !register(previous)) current = previous;
-      return problem;
+      try {
+        await save?.(accelerator);
+      } catch {
+        if (pending) globalShortcut.unregister(pending);
+        pending = null;
+        return "storage";
+      }
+      if (current) globalShortcut.unregister(current);
+      current = pending;
+      pending = null;
+      return null;
     },
     dispose() {
       release();
@@ -294,36 +307,52 @@ function startQuickEntryImpl({
   dark,
   onSubmit,
   drafts,
+  saveShortcut,
   support = shortcutSupportImpl(),
 }: QuickOptions & {
   app: Pick<App, "on" | "removeListener">;
   globalShortcut: Pick<GlobalShortcut, "register" | "unregister">;
+  saveShortcut: (accelerator: string) => Promise<unknown>;
   support?: Promise<{ supported: boolean; reason?: string }>;
 }) {
   const quick = createQuickEntryImpl({ BrowserWindow, screen, ipcMain, dark, onSubmit, drafts });
   const shortcut = createShortcutImpl({ app, globalShortcut, onPress: () => void quick.toggle() });
   let problem: string | null = null; // Why the saved shortcut is not working, until a new one is set.
-  async function change(accelerator: unknown) {
-    const { supported, reason } = await support;
-    if (!supported) return { error: reason };
-    const result = shortcut.set(typeof accelerator === "string" ? accelerator : "");
-    if (result) return { error: PROBLEMS[result] };
-    problem = null;
-    return { shortcut: shortcut.current() ?? "" };
+  let queue: Promise<unknown> = Promise.resolve();
+  function change(accelerator: unknown, startup = false) {
+    const run = async () => {
+      const { supported, reason } = await support;
+      const requested = typeof accelerator === "string" ? accelerator : "";
+      let error: string | null = null;
+      if (!supported) error = reason ?? NO_PORTAL;
+      else if (typeof accelerator !== "string") error = PROBLEMS.invalid;
+      else {
+        const result = await shortcut.set(accelerator, startup ? undefined : saveShortcut);
+        if (result) error = PROBLEMS[result];
+      }
+      if (startup || !error) problem = error;
+      return { requested, shortcut: shortcut.current() ?? "", ...(error ? { error } : {}) };
+    };
+    const response = queue.then(run);
+    queue = response.catch(() => {});
+    return response;
   }
   async function status() {
+    await queue;
     const { supported, reason } = await support;
     return { supported, ...(reason ? { reason } : {}), shortcut: shortcut.current() ?? "", problem };
   }
   return {
     toggle: quick.toggle,
-    flush: quick.flush,
+    async flush() {
+      await queue;
+      await quick.flush();
+    },
     cancelQuit: quick.cancelQuit,
     status,
-    change,
+    change: (accelerator: unknown) => change(accelerator),
     async start(saved: unknown) {
-      const result = await change(saved);
-      problem = result.error ?? null;
+      await change(saved, true);
     },
     /** Settings → General's calls; only the app's own page may make them. */
     attach({

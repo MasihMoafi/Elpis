@@ -42,27 +42,33 @@ test("Claude's Linux shortcut, Ctrl+Alt+Space, is the default; a shortcut needs 
     assert.equal(validAccelerator(bad), false, bad);
 });
 
-test("the shortcut registers at start, swaps on change, keeps the old one when the new one is taken, and is released on quit", () => {
+test("the shortcut registers at start, swaps on change, keeps the old one when the new one is taken, and is released on quit", async () => {
   const app = new EventEmitter(),
     globalShortcut = fakeShortcuts({ refuse: ["Ctrl+Alt+K"] });
   let pressed = 0;
   const shortcut = createShortcut({ app, globalShortcut, onPress: () => pressed++ } as unknown as Parameters<
     typeof createShortcut
   >[0]);
-  assert.equal(shortcut.set(DEFAULT_SHORTCUT), null);
+  assert.equal(await shortcut.set(DEFAULT_SHORTCUT), null);
   assert.deepEqual([...globalShortcut.registered.keys()], ["Ctrl+Alt+Space"]);
   globalShortcut.registered.get("Ctrl+Alt+Space")!();
   assert.equal(pressed, 1, "pressing it opens Quick Entry");
-  assert.equal(shortcut.set("Ctrl+Alt+K"), "in-use", "another app holds it");
+  assert.equal(await shortcut.set("Ctrl+Alt+K"), "in-use", "another app holds it");
   assert.equal(shortcut.current(), "Ctrl+Alt+Space", "the previous shortcut keeps working");
   assert.deepEqual([...globalShortcut.registered.keys()], ["Ctrl+Alt+Space"]);
-  assert.equal(shortcut.set("K"), "invalid");
+  assert.equal(await shortcut.set("K"), "invalid");
   assert.equal(shortcut.current(), "Ctrl+Alt+Space");
-  assert.equal(shortcut.set("Super+E"), null);
+  const write = async () => {
+    globalShortcut.registered.get("Super+E")!();
+    assert.equal(pressed, 1, "the pending shortcut cannot fire before the write completes");
+    globalShortcut.registered.get(DEFAULT_SHORTCUT)!();
+    assert.equal(pressed, 2, "the previous shortcut remains usable during the write");
+  };
+  assert.equal(await shortcut.set("Super+E", write), null);
   assert.deepEqual([...globalShortcut.registered.keys()], ["Super+E"]);
-  assert.equal(shortcut.set(""), null, "an empty shortcut turns it off");
+  assert.equal(await shortcut.set(""), null, "an empty shortcut turns it off");
   assert.equal(globalShortcut.registered.size, 0);
-  shortcut.set("Super+E");
+  await shortcut.set("Super+E");
   app.emit("will-quit");
   assert.equal(globalShortcut.registered.size, 0, "quitting releases the shortcut");
   assert.deepEqual(globalShortcut.log.at(-1), ["unregister", "Super+E"]);
@@ -276,6 +282,7 @@ test("Settings learns why the shortcut does not work: no portal on Wayland, or a
       globalShortcut,
       dark: () => false,
       onSubmit: () => {},
+      saveShortcut: async () => {},
       support: Promise.resolve(support),
     } as unknown as Parameters<typeof startQuickEntry>[0]);
     await quick.start(DEFAULT_SHORTCUT);
@@ -302,11 +309,70 @@ test("Settings learns why the shortcut does not work: no portal on Wayland, or a
     shortcut: "",
     problem: "This shortcut is already in use by another app. Try a different combination.",
   });
-  assert.deepEqual(await taken.quick.change("Super+E"), { shortcut: "Super+E" });
+  assert.deepEqual(await taken.quick.change("Super+E"), { shortcut: "Super+E", requested: "Super+E" });
   assert.deepEqual(await taken.quick.status(), { supported: true, shortcut: "Super+E", problem: null });
   assert.deepEqual(await taken.quick.change("Ctrl+"), {
+    requested: "Ctrl+",
+    shortcut: "Super+E",
     error: "This shortcut combination isn’t supported. Try a different combination.",
   });
+});
+
+test("Quick Entry keeps the committed shortcut through restart, registration refusal and failed writes", async () => {
+  const fs = require("node:fs"), os = require("node:os");
+  const { createStateStore }: typeof import("./state.cts") = require("./state.cts");
+  const { quickEntryShortcut, saveQuickEntryShortcut, PREFERENCES_KEY }: typeof import("./preferences.cts") = require("./preferences.cts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "elpis-shortcut-"));
+  const file = path.join(dir, "workspace.json");
+  const launch = async () => {
+    const store = createStateStore(file);
+    const globalShortcut = fakeShortcuts({ refuse: ["Ctrl+Alt+J"] });
+    const quick = startQuickEntry({
+      ...fakeElectron(),
+      app: new EventEmitter(),
+      globalShortcut,
+      dark: () => false,
+      onSubmit() {},
+      support: Promise.resolve({ supported: true }),
+      saveShortcut: (key: string) => saveQuickEntryShortcut(store, key),
+    } as unknown as Parameters<typeof startQuickEntry>[0]);
+    await quick.start(quickEntryShortcut(store));
+    return { quick, globalShortcut };
+  };
+  try {
+    await createStateStore(file).set(PREFERENCES_KEY, JSON.stringify({ closeToTray: true }));
+    const first = await launch();
+    assert.equal((await first.quick.change("Super+E")).shortcut, "Super+E");
+    first.quick.dispose();
+    const { quick, globalShortcut } = await launch();
+    assert.equal((await quick.status()).shortcut, "Super+E");
+    assert.deepEqual(await quick.change("Ctrl+Alt+J"), {
+      shortcut: "Super+E", requested: "Ctrl+Alt+J",
+      error: "This shortcut is already in use by another app. Try a different combination.",
+    });
+    fs.renameSync(file, file + ".saved");
+    fs.mkdirSync(file);
+    for (const requested of ["Ctrl+Alt+K", ""]) {
+      const result = await quick.change(requested);
+      assert.match(result.error ?? "", /save/i);
+      assert.equal(result.shortcut, "Super+E");
+      assert.deepEqual([...globalShortcut.registered.keys()], ["Super+E"]);
+    }
+    assert.ok(globalShortcut.log.some(([action, key]) => action === "register" && key === "Ctrl+Alt+K"));
+    assert.ok(!globalShortcut.log.some(([action, key]) => action === "unregister" && key === "Super+E"));
+    quick.dispose();
+    fs.rmdirSync(file);
+    fs.renameSync(file + ".saved", file);
+    const next = await launch();
+    assert.equal((await next.quick.status()).shortcut, "Super+E");
+    assert.equal((await next.quick.change("")).shortcut, "");
+    next.quick.dispose();
+    assert.equal(quickEntryShortcut(createStateStore(file)), "");
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.deepEqual(JSON.parse(saved[PREFERENCES_KEY]), { closeToTray: true, quickEntryShortcut: "" });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("hidden Quick Entry text is saved before Quit and restored only on the first show after reopening", async () => {

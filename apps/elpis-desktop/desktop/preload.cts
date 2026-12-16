@@ -270,7 +270,7 @@ contextBridge.exposeInMainWorld("elpisDesktop", {
   // Settings → General → Quick Entry keyboard shortcut (desktop/quick-entry.cjs).
   quickEntry: {
     status: () => ipcRenderer.invoke("elpis:quick-entry:status"),
-    setShortcut: accelerator => ipcRenderer.invoke("elpis:quick-entry:shortcut", String(accelerator)).then(checked),
+    setShortcut: accelerator => ipcRenderer.invoke("elpis:quick-entry:shortcut", accelerator),
   },
 } satisfies NonNullable<Window["elpisDesktop"]>);
 function checked<T>(result: T) {
