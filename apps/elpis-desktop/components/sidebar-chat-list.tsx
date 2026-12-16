@@ -1,4 +1,5 @@
 import type React from "react";
+import { useEffect } from "react";
 import { CheckCheck, ChevronRight, EyeOff } from "lucide-react";
 import { MoreMenu, RightClickMenu } from "@/components/action-menu";
 import type { useBrowser } from "@/components/browser-panel";
@@ -15,6 +16,7 @@ import type { useBrowserPins } from "@/lib/browser-pins";
 import type { useAppPreferences } from "@/lib/preferences";
 import { setSidebarSection } from "@/lib/sidebar-sections";
 import type { createProjectActions } from "@/lib/project-actions";
+import { CHAT_DRAG_TYPE } from "@/lib/use-chat-reorder";
 import type { useConversationList } from "@/lib/use-conversation-list";
 import type { useProjectState } from "@/lib/use-project-state";
 import type { useSidebarSearch } from "@/lib/use-sidebar-search";
@@ -60,6 +62,62 @@ type Props = {
   setAgentRunsOpen: React.Dispatch<React.SetStateAction<boolean>>;
 };
 
+function useChatDragScroll(threadList: Props["threadList"]) {
+  useEffect(() => {
+    const list = threadList.current;
+    if (!list) return;
+    let frame = 0, speed = 0, position = 0, last = 0;
+    const atLimit = (direction: number) =>
+      direction < 0 ? list.scrollTop <= 0 : list.scrollTop + list.clientHeight >= list.scrollHeight;
+    const stop = () => {
+      if (!frame) return;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      list.style.scrollSnapType = "";
+    };
+    const scroll = (now: number) => {
+      position += speed * Math.min(32, Math.max(0, now - last)) / 1000;
+      last = now;
+      // Native drag scrolling can already have carried the list past this frame's destination.
+      const gap = position - list.scrollTop;
+      if (gap * speed > 0) list.scrollTop = position;
+      else if (Math.abs(gap) > 1) position = list.scrollTop;
+      if (atLimit(speed)) return stop();
+      frame = requestAnimationFrame(scroll);
+    };
+    const over = (event: DragEvent) => {
+      if (!event.dataTransfer?.types.includes(CHAT_DRAG_TYPE)) return;
+      const { top, bottom, height } = list.getBoundingClientRect();
+      const edge = Math.min(56, height / 3);
+      const distance = Math.min(event.clientY - top, bottom - event.clientY);
+      if (distance < 0 || distance >= edge) return stop();
+      const direction = event.clientY < top + edge ? -1 : 1;
+      if (atLimit(direction)) return stop();
+      if (!frame || direction * speed < 0) {
+        position = list.scrollTop;
+        last = performance.now();
+      }
+      speed = direction * 600 * (1 - distance / edge);
+      if (frame) return;
+      list.style.scrollSnapType = "none";
+      frame = requestAnimationFrame(scroll);
+    };
+    const leave = (event: DragEvent) => {
+      if (!(event.relatedTarget instanceof Node && list.contains(event.relatedTarget))) stop();
+    };
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    list.addEventListener("dragover", over, options);
+    list.addEventListener("dragleave", leave, options);
+    window.addEventListener("dragend", stop, options);
+    window.addEventListener("drop", stop, options);
+    return () => {
+      stop();
+      controller.abort();
+    };
+  }, [threadList]);
+}
+
 export function SidebarChatList({
   model,
   projectState,
@@ -97,6 +155,7 @@ export function SidebarChatList({
   agentRunsOpen,
   setAgentRunsOpen,
 }: Props) {
+  useChatDragScroll(threadList);
   const {
     workflowCatalog,
     ordinaryThreads,

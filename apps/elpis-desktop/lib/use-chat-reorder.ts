@@ -1,13 +1,13 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useReorder } from "@/components/reorder";
 import type { Thread } from "@/lib/api";
-import { placeChat, prioritizeChats, type ChatGroup, type ChatGroups } from "@/lib/chat-groups";
+import { placeChat, prioritizeChats, sortChats, type ChatGroup, type ChatGroups } from "@/lib/chat-groups";
 import { move } from "@/lib/nav-order";
 import type { createProjectActions } from "@/lib/project-actions";
 import type { useProjectState } from "@/lib/use-project-state";
 import type { useChatGroups } from "@/lib/use-sidebar-state";
 
-const CHAT_DRAG_TYPE = "text/x-elpis-chat";
+export const CHAT_DRAG_TYPE = "text/x-elpis-chat";
 type Inputs = {
   projectState: ReturnType<typeof useProjectState>;
   chatGroups: ChatGroups;
@@ -87,24 +87,23 @@ export function useChatReorder({
         : null;
     if (parent && !canNest(moving, parent)) return;
     try {
-      const ids = ordinaryThreads.map(thread => thread.id);
-      await moveChats(moving, section === "pinned" ? undefined : destination, parent, (state, roots) => {
-        let next = state,
-          order = ids;
-        for (const movingId of place?.after ? [...roots].reverse() : roots) {
-          if (place && !roots.includes(place.target)) order = move(order, movingId, place);
-          next = placeChat(
-            next,
-            order,
-            movingId,
-            inParent || section === "pinned" || destination
-              ? undefined
-              : section === "recents"
-                ? null
-                : section.slice(6),
-          );
-        }
-        return next;
+      const orderOnly = moving.every(root => sectionOf(root) === section);
+      await moveChats(moving, section === "pinned" ? undefined : destination, parent, {
+        orderOnly,
+        arrangeGroups(state, roots) {
+          // A queued project move may finish after another list has already been reordered.
+          const chats =
+            state.sortBy === "manual" && state.order !== chatGroups.order
+              ? sortChats(ordinaryThreads, "manual", thread => thread.id, state.order)
+              : ordinaryThreads;
+          let order = chats.map(thread => thread.id);
+          if (place && !roots.includes(place.target)) {
+            for (const root of place.after ? [...roots].reverse() : roots) order = move(order, root, place);
+          }
+          if (orderOnly || inParent || section === "pinned" || destination) return placeChat(state, order, id);
+          const group = section === "recents" ? null : section.slice(6);
+          return roots.reduce((next, root) => placeChat(next, order, root, group), state);
+        },
       });
     } catch (cause) {
       setError(String(cause));
@@ -133,7 +132,8 @@ export function useChatReorder({
       }
       const section = place.into ? place.target : sectionOf(place.target);
       if (!place.into) return placeDragged(id, section, place);
-      const others = sectionChats(section).filter(thread => thread.id !== id);
+      const moving = new Set(movingIds(id));
+      const others = sectionChats(section).filter(thread => !moving.has(thread.id));
       return placeDragged(
         id,
         section,

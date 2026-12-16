@@ -79,6 +79,66 @@ test('dragging reorders Recents with a visible drop line, saves a manual order, 
   } finally { await f.close(); }
 });
 
+test('a fast drag shows only the latest insertion line before the next paint and clears it on cancel', async () => {
+  const f = await open(), { page } = f;
+  try {
+    await row(page, 'chat-f').waitFor();
+    // Send all moves in one browser task so a delayed preview cannot catch up between assertions.
+    const marks = await section(page, 'Recents').evaluate(element => {
+      const [first, second, source] = element.querySelectorAll<HTMLElement>('.thread-row');
+      const dataTransfer = new DataTransfer();
+      const send = (target: HTMLElement, type: string, bottom = false) => {
+        const box = target.getBoundingClientRect();
+        target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer,
+          clientX: box.left + box.width / 2, clientY: bottom ? box.bottom - 3 : box.top + 3 }));
+        return [first.dataset.drop ?? null, second.dataset.drop ?? null, source.hasAttribute('data-dragging')];
+      };
+      send(source, 'dragstart');
+      return [send(first, 'dragover'), send(second, 'dragover', true), send(second, 'dragover'), send(source, 'dragend')];
+    });
+    assert.deepEqual(marks, [['before', null, true], [null, 'after', true], [null, 'before', true], [null, null, false]]);
+    assert.deepEqual(await idsIn(section(page, 'Recents')), ['chat-d', 'chat-e', 'chat-f']);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('holding a dragged chat at either edge scrolls the sidebar until release', async () => {
+  const threads = LISTED.concat(Array.from({ length: 60 }, (_, i) => ({ ...LISTED[0], id: `extra-${i}`, name: `Extra ${i}` })));
+  const f = await fixture({ threads, storage: storage(), height: 760 }), { page } = f;
+  try {
+    const list = aside(page).locator('.thread-list');
+    const start = await centre(row(page, 'chat-d').locator('.thread-link'));
+    const view = await centre(list);
+    const scrollTop = () => list.evaluate(element => element.scrollTop);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x, start.y + 10, { steps: 3 });
+    await page.mouse.move(view.x, view.box.y + view.box.height - 14, { steps: 4 });
+    // The pointer stays still while multiple rows pass underneath.
+    await eventually(async () => assert.ok(await scrollTop() > 14 * start.box.height));
+    const down = await scrollTop();
+    await page.mouse.move(view.x, view.box.y + 14, { steps: 3 });
+    await eventually(async () => assert.ok(await scrollTop() < down - 2 * start.box.height));
+    await list.evaluate(element => {
+      element.addEventListener('drop', () => { element.dataset.observedDrop = 'yes'; }, { once: true, capture: true });
+    });
+    await page.mouse.up();
+    assert.equal(await list.getAttribute('data-observed-drop'), 'yes', 'the chat was released on an accepted target');
+    const positions = await list.evaluate(async element => {
+      const samples = [];
+      for (let frame = 0; frame < 12; frame++) {
+        await new Promise(requestAnimationFrame);
+        samples.push(element.scrollTop);
+      }
+      return samples;
+    });
+    assert.ok(positions[0] > start.box.height, 'release occurred away from the top scroll limit');
+    assert.ok(Math.max(...positions) - Math.min(...positions) <= start.box.height, 'only a final row snap is allowed');
+    assert.equal(await list.evaluate(element => element.querySelector('[data-dragging], [data-drop]') === null), true);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Pinned reorders inside itself only; a pinned chat cannot be dropped among Recents, nor a recent among Pinned', async () => {
   const f = await open(), { page } = f;
   try {

@@ -81,6 +81,23 @@ export function createProjectActions({
   } = projectState;
   const { patchThread, threadsRef } = conversations;
   const { ready, connected } = runtime;
+  function commitPlacement(groups: ChatGroups, roots: string[], parentId?: string, next = projectChatsRef.current) {
+    const reveals = parentId
+      ? [placementReveal(parentId, groups, next, roots)]
+      : roots.map(root => placementReveal(root, groups, next, []));
+    const revealGroups = new Set(reveals.map(reveal => reveal.group));
+    if (groups.collapsed.some(id => revealGroups.has(id)))
+      groups = { ...groups, collapsed: groups.collapsed.filter(id => !revealGroups.has(id)) };
+    if (!writeGroups(groups, appStorage())) return false;
+    commitGroups(groups);
+    if (next !== projectChatsRef.current) {
+      projectChatsRef.current = next;
+      setProjectChats(next);
+    }
+    setMarked([]);
+    revealPlacement(reveals);
+    return true;
+  }
   function assignProject(
     threadIds: string | string[],
     destination: string | null | undefined,
@@ -122,21 +139,10 @@ export function createProjectActions({
           nativeParents,
         );
         if (arrangeGroups) groups = arrangeGroups(groups, roots);
-        const reveals = parentId
-          ? [placementReveal(parentId, groups, next, roots)]
-          : roots.map(root => placementReveal(root, groups, next, []));
-        const revealGroups = new Set(reveals.map(reveal => reveal.group));
-        if (groups.collapsed.some(id => revealGroups.has(id)))
-          groups = { ...groups, collapsed: groups.collapsed.filter(id => !revealGroups.has(id)) };
-        if (!writeGroups(groups, appStorage())) {
+        if (!commitPlacement(groups, roots, parentId, next)) {
           if (destination !== undefined) await saveProjectChats(previous);
           throw Error("Could not save chat placement on this device.");
         }
-        commitGroups(groups);
-        projectChatsRef.current = next;
-        setProjectChats(next);
-        setMarked([]);
-        revealPlacement(reveals);
       })
       .catch(cause => {
         setProjectChats(projectChatsRef.current);
@@ -150,8 +156,15 @@ export function createProjectActions({
     threadIds: string[],
     destination: string | null | undefined,
     parentId?: string,
-    arrangeGroups?: (state: ChatGroups, roots: string[]) => ChatGroups,
+    drop?: { orderOnly: boolean; arrangeGroups: (state: ChatGroups, roots: string[]) => ChatGroups },
   ) {
+    const arrangeGroups = drop?.arrangeGroups;
+    // A reorder changes only the local order. Commit it in the drop event, even during a project save.
+    if (drop?.orderOnly) {
+      const groups = drop.arrangeGroups(chatGroupsRef.current, threadIds);
+      if (!commitPlacement(groups, threadIds, parentId)) throw Error("Could not save chat placement on this device.");
+      return;
+    }
     await projectChatSave.current.catch(() => {});
     const nativeParents = getNativeParents();
     const parents = sidebarParents(Object.keys(nativeParents), chatGroupsRef.current, nativeParents);

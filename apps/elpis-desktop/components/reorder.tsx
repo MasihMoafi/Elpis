@@ -3,7 +3,6 @@
 import {
   cloneElement,
   useRef,
-  useState,
   type DragEvent,
   type HTMLAttributes,
   type KeyboardEvent,
@@ -24,52 +23,65 @@ type Options = {
 /** The chat list's native drag interaction. Lists own their membership and save transaction; every row shares
  * the preview, insertion line, cancellation and keyboard movement. No wrapper changes the row or its menu. */
 export function useReorder({ dragType, order, onMove, canDrop = () => true, dropInto = () => false }: Options) {
-  const dragging = useRef<string | null>(null);
-  const [drop, setDrop] = useState<{ id: string; mark: Mark } | null>(null);
+  // Native drag feedback only touches the source and destination, even for long lists.
+  const dragging = useRef<{ id: string; source: HTMLElement; target: HTMLElement | null } | null>(null);
+  const clearPreview = () => {
+    const drag = dragging.current;
+    if (!drag?.target) return;
+    delete drag.target.dataset.drop;
+    delete drag.target.dataset.dropTarget;
+    delete drag.source.dataset.dragging;
+    drag.target = null;
+  };
   const clear = () => {
+    clearPreview();
     dragging.current = null;
-    setDrop(null);
   };
   const allowed = (id: string, place: Place) => id !== place.target && canDrop(id, place.target, place);
   function targetProps(key: string, into = false) {
-    const markAt = (event: DragEvent<HTMLElement>): Mark => {
+    const markAt = (event: DragEvent<HTMLElement>, id: string): Mark => {
+      if (into) return "into";
+      const nest = dropInto(id, key);
+      if (nest === true) return "into";
       const box = event.currentTarget.getBoundingClientRect(),
         fraction = (event.clientY - box.top) / box.height;
-      const nest = dropInto(dragging.current!, key);
-      return into || nest === true || (nest === "middle" && fraction > 0.25 && fraction < 0.75)
-        ? "into"
-        : fraction > 0.5
-          ? "after"
-          : "before";
+      if (nest === "middle" && fraction > 0.25 && fraction < 0.75) return "into";
+      return fraction > 0.5 ? "after" : "before";
     };
     const over = (event: DragEvent<HTMLElement>) => {
-      const id = dragging.current;
-      if (!id || !event.dataTransfer.types.includes(dragType)) return;
-      const mark = markAt(event),
+      const drag = dragging.current;
+      if (!drag || !event.dataTransfer.types.includes(dragType)) return;
+      const mark = markAt(event, drag.id),
         place = { target: key, after: mark === "after", into: mark === "into" };
-      if (!allowed(id, place)) {
-        setDrop(null);
+      if (!allowed(drag.id, place)) {
+        clearPreview();
         event.stopPropagation();
         return;
       }
       event.preventDefault();
       event.stopPropagation();
       event.dataTransfer.dropEffect = "move";
-      setDrop(previous => (previous?.id === key && previous.mark === mark ? previous : { id: key, mark }));
+      const target = event.currentTarget;
+      if (drag.target !== target) {
+        clearPreview();
+        drag.target = target;
+        drag.source.dataset.dragging = "";
+      } else if (target.dataset.drop === mark) return;
+      target.dataset.drop = mark;
+      if (mark === "into") target.dataset.dropTarget = "true";
+      else delete target.dataset.dropTarget;
     };
     return {
       "data-reorder": "target",
-      "data-drop": drop?.id === key ? drop.mark : undefined,
-      "data-drop-target": ((into || drop?.mark === "into") && drop?.id === key) || undefined,
       onDragEnter: over,
       onDragOver: over,
       onDragLeave: (event: DragEvent<HTMLElement>) => {
-        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
-          setDrop(previous => (previous?.id === key ? null : previous));
+        if (dragging.current?.target !== event.currentTarget) return;
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) clearPreview();
       },
       onDrop: (event: DragEvent<HTMLElement>) => {
-        const id = dragging.current,
-          mark = id ? markAt(event) : null;
+        const id = dragging.current?.id,
+          mark = id ? markAt(event, id) : null;
         const place = { target: key, after: mark === "after", into: mark === "into" };
         const accept = !!id && event.dataTransfer.types.includes(dragType) && allowed(id, place);
         clear();
@@ -88,11 +100,11 @@ export function useReorder({ dragType, order, onMove, canDrop = () => true, drop
     return {
       ...targetProps(id),
       "data-reorder": "item",
-      "data-dragging": dragging.current === id && drop ? "" : undefined,
       draggable: true,
       "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown",
       onDragStart: (event: DragEvent<HTMLElement>) => {
-        dragging.current = id;
+        clearPreview();
+        dragging.current = { id, source: event.currentTarget, target: null };
         event.stopPropagation();
         event.dataTransfer.effectAllowed = "move";
         event.dataTransfer.setData(dragType, id);

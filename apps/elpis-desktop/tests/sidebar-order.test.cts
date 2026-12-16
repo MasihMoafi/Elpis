@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const { fixture, CWD } = require('./parity-fixture.cts');
+const { drag } = require('./settings-reorder-check.cts');
 type Locator = { locator(selector: string): Locator; evaluateAll<T>(fn: (rows: HTMLElement[]) => T): Promise<T>; evaluate<T>(fn: (row: HTMLElement) => T): Promise<T>; hover(): Promise<void>; click(): Promise<void>; waitFor(): Promise<void>; count(): Promise<number>; getAttribute(name: string): Promise<string | null> };
 type Page = { locator(selector: string): Locator };
 type Chat = { id: string; name: string; cwd: string; updatedAt: number; status: { type: string; activeFlags?: string[] } };
@@ -22,6 +23,36 @@ function open(chats: Chat[], storage: Record<string, string> = {}, extra: Record
   } });
 }
 const attention = (unread: string[]) => ({ 'elpis-chat-attention-v1': JSON.stringify({ unread, plans: {} }) });
+
+for (const list of ['Recents', 'Work']) test(`dropping within ${list} immediately saves the order without waiting for project membership`, async () => {
+  const chats = [chat('chat-a', 30), chat('chat-b', 20), chat('chat-c', 10)];
+  const membership = list === 'Work' ? Object.fromEntries(chats.map(item => [item.id, 'g'])) : {};
+  const f = await open(chats, {
+    'elpis-projects-v1': JSON.stringify({ projects: [{ id: 'g', name: 'Work', cwd: CWD }], selectedId: null }),
+    'elpis-project-chats-v1': JSON.stringify(membership),
+  }), { page } = f;
+  try {
+    const rows = list === 'Work' ? page.getByRole('group', { name: list, exact: true }) : section(page, list);
+    await eventually(async () => assert.deepEqual(await ids(rows), ['chat-a', 'chat-b', 'chat-c']));
+    await page.evaluate(() => {
+      window.elpisDesktop!.storage!.saveItem = async (key, value) => {
+        if (key === 'elpis-project-chats-v1') {
+          sessionStorage.setItem('membership-pending', 'yes');
+          await new Promise<void>(() => {});
+        }
+        localStorage.setItem(key, value);
+      };
+    });
+    await drag(page, row(page, 'chat-c'), row(page, 'chat-a'));
+    const expected = ['chat-c', 'chat-a', 'chat-b'];
+    assert.deepEqual(await ids(rows), expected, 'the drop takes effect with the pointer still in the list');
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('membership-pending')), null);
+    await page.reload();
+    await eventually(async () => assert.deepEqual(await ids(rows), expected));
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('elpis-project-chats-v1') ?? 'null')), membership);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 test('new chats share a list refresh and retry when status changes precede storage', async () => {
   const chats = [chat('chat-a', 10)];
