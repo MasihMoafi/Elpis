@@ -224,8 +224,14 @@ async function threadMenuItem(page: Page, name: string | RegExp) {
   const wanted = name === 'New project from these…' ? /^New project from (?:this chat|\d+ chats)…$/ : opening[String(name)] ?? name;
   return page.getByRole('menuitem', { name: wanted, exact: typeof wanted === 'string' });
 }
-// Workflows shows its patterns only when asked (27 Oct): from the pattern menu beside New workflow.
+async function openBoardTools(scope: Locator | Page) {
+  const toggle = scope.getByRole('button', { name: 'Board tools', exact: true });
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+  await scope.getByRole('combobox', { name: 'Workflow pattern', exact: true }).waitFor();
+}
+
 async function openPatterns(scope: Locator | Page) {
+  await openBoardTools(scope);
   await chooseOption(scope.getByRole('combobox', { name: 'Workflow pattern', exact: true }), 'more');
   await scope.getByRole('complementary', { name: 'Architectures', exact: true }).waitFor();
 }
@@ -250,4 +256,4 @@ async function reopenChat(page: Page) {
   await page.locator(`.thread-row[data-thread-id="${id}"] .thread-link`).first().click();
 }
 
-module.exports = { reopenChat, untilTrue, scrollToLoadEarlier, openPatterns, rowAction, threadMenuItem, dismissThreadMenu, LOGO_ACCENT, assertDialogActionsExplained, captureReview, chooseOption, chooseTheme, controlValue, guardDesktopStore, leaveSettings, openSettings, optionsCut, oranges, unapprovedOranges, sidebar, widenSidePanel };
+module.exports = { reopenChat, untilTrue, scrollToLoadEarlier, openBoardTools, openPatterns, rowAction, threadMenuItem, dismissThreadMenu, LOGO_ACCENT, assertDialogActionsExplained, captureReview, chooseOption, chooseTheme, controlValue, guardDesktopStore, leaveSettings, openSettings, optionsCut, oranges, unapprovedOranges, sidebar, widenSidePanel };

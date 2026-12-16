@@ -1,3 +1,4 @@
+import { WORKFLOW_GUIDES } from "./canvas-patterns.ts";
 export { readGraph, initialGraph, saveGraph } from "./canvas-storage.ts";
 
 export { TEMPLATES, PATTERNS, PATTERN_TEAMS } from "./canvas-templates.ts";
@@ -84,9 +85,8 @@ export { waits };
 export const WORKFLOWS: ReadyMade[] = [
   {
     id: "transcribe",
-    name: "Transcribe images",
-    description:
-      "Choose a folder of page images: Gemini 3.8 Flash readers read a page each by vision, side by side, and Elpis joins them into transcription.md in that folder.",
+    name: WORKFLOW_GUIDES.transcribe.name,
+    description: `Choose a folder of page images: Gemini 3.8 Flash ${WORKFLOW_GUIDES.transcribe.description} in that folder.`,
     what: "page images (PNG, JPG or WebP)",
     workers: "readers",
     worker: [/gemini-3\.8-flash-low/i, /gemini-3\.8-flash-medium/i, /gemini-3\.8-flash-high/i],
@@ -109,9 +109,8 @@ export const WORKFLOWS: ReadyMade[] = [
   },
   {
     id: "translate",
-    name: "Translate",
-    description:
-      "Choose a folder of English text, such as a transcription.md, and a language: one agent writes a glossary of names and terms, translators take about 1,500 words each on the model that writes that language best, and Elpis joins them into translation.md.",
+    name: WORKFLOW_GUIDES.translate.name,
+    description: `Choose a folder of English text, such as a transcription.md, and a language: ${WORKFLOW_GUIDES.translate.description}.`,
     what: "English text (Markdown or plain text)",
     workers: "translators",
     worker: language => [...(language.worker ?? []), ...language.best],
@@ -135,9 +134,8 @@ export const WORKFLOWS: ReadyMade[] = [
   // The Designer needs the image generation tool, which agents on the ChatGPT route have (the engine's own models, `gpt-…`).
   {
     id: "logo",
-    name: "Logo",
-    description:
-      "Name the brand in the request box (or else the project is the brand): one agent draws three directions with the image generation tool and traces each into SVG through SVG Studio; you pick.",
+    name: WORKFLOW_GUIDES.logo.name,
+    description: `Name the brand in the request box (or else the project is the brand): ${WORKFLOW_GUIDES.logo.description}; you pick.`,
     what: "the brand's project",
     workers: "logo agents",
     worker: [/^gpt-6\.1-sol$/, /^gpt-/],

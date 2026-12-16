@@ -61,6 +61,7 @@ export const productionFiles = [
   "desktop/output-errors.cts",
   "desktop/screen-capture.cts",
   "bridge/canvas-plan.mts",
+  "lib/canvas-patterns.ts",
   "bridge/experiment-lab.mts",
   "bridge/client.mts",
   "bridge/custom-characters.mts",

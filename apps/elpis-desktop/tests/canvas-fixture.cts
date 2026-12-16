@@ -1,6 +1,6 @@
 // The agents canvas's test fixture: a synthetic Elpis bridge over HTTP serving the built app (out/), a project open
 // at /tmp/demo with its folders, two OpenAI models, and helpers to find agents and wires and read the saved graph.
-import type { BrowserType, Page } from 'playwright-core';
+import type { BrowserType, Locator, Page } from 'playwright-core';
 import type { CanvasGraph } from '../lib/canvas.ts';
 
 type PlanAgent = { key: string; title: string; prompt: string; folders: string[]; doneWhen: string[]; waitsFor: string[] };
@@ -9,7 +9,7 @@ type Stage = { status: string; threadId?: string; graphId?: string; reported?: b
 type RunSeed = { name: string; tasks: { id: string; title: string; instruction: string }[]; rootThreadId: string };
 type Run = RunSeed & { graphId: string; looks: number; next?: RunSeed; stage?: Stage; ended?: string };
 type ListedGraph = { id: string; name: string; status: string; tasks: { id: string; status: string; assignedThreadId: string | null }[]; next?: Stage };
-type Options = { width?: number; height?: number; repository?: boolean; graph?: CanvasGraph | null; listed?: ((run: Run, looks: number) => ListedGraph) | null; agentOutput?: object | ((ids: { runId: string; taskId: string }) => unknown) | null; settings?: Record<string, unknown>; providerModels?: Record<string, unknown[] | (() => unknown[] | Promise<unknown[]>)>; desktop?: boolean; autoLayout?: boolean; folders?: string[]; refuseReport?: string; files?: Record<string, string[]>; texts?: Record<string, string>; extraModels?: unknown[]; models?: unknown[] | null; planned?: object };
+type Options = { tools?: boolean; width?: number; height?: number; repository?: boolean; graph?: CanvasGraph | null; listed?: ((run: Run, looks: number) => ListedGraph) | null; agentOutput?: object | ((ids: { runId: string; taskId: string }) => unknown) | null; settings?: Record<string, unknown>; providerModels?: Record<string, unknown[] | (() => unknown[] | Promise<unknown[]>)>; desktop?: boolean; autoLayout?: boolean; folders?: string[]; refuseReport?: string; files?: Record<string, string[]>; texts?: Record<string, string>; extraModels?: unknown[]; models?: unknown[] | null; planned?: object };
 export type CanvasFixture = Awaited<ReturnType<typeof openCanvas>>;
 export type CanvasOptions = Options;
 export type CanvasHelpers = { openCanvas: typeof openCanvas; planFor: typeof planFor };
@@ -17,7 +17,7 @@ const http: typeof import('node:http') = require('node:http');
 const fs: typeof import('node:fs/promises') = require('node:fs/promises');
 const path: typeof import('node:path') = require('node:path');
 const { chromium }: { chromium: BrowserType } = require(process.env.ELPIS_PLAYWRIGHT_PACKAGE || 'playwright');
-const { guardDesktopStore }: { guardDesktopStore(page: Page): Promise<void> } = require('./controls.cts');
+const { openBoardTools, guardDesktopStore }: { openBoardTools(scope: Locator): Promise<void>; guardDesktopStore(page: Page): Promise<void> } = require('./controls.cts');
 const { fakeDesktop }: { fakeDesktop(options?: object): void } = require('./fake-desktop.cts');
 
 /** A stand-in for Elpis's planner (POST /api/canvas/plan): a goal "from scratch" designs a two-agent team; one starting
@@ -36,7 +36,7 @@ function planFor(body: Plan, fill = ['src']) {
  * device before the page opens; `listed(run, looks)` answers a look at the run (workGraph/list) instead of the default,
  * which runs for one look and then succeeds. */
 const ENDED = new Set(['succeeded', 'completed', 'failed', 'cancelled']);
-async function openCanvas({ width = 1440, height = 900, repository = false, graph = null, listed = null, agentOutput = null, settings = {}, providerModels = {}, desktop = false, autoLayout, folders = ['docs', 'src', 'src/lib', 'tests'], refuseReport = '', files = {}, texts = {}, extraModels = [], models = null, planned = {} }: Options = {}) {
+async function openCanvas({ tools = true, width = 1440, height = 900, repository = false, graph = null, listed = null, agentOutput = null, settings = {}, providerModels = {}, desktop = false, autoLayout, folders = ['docs', 'src', 'src/lib', 'tests'], refuseReport = '', files = {}, texts = {}, extraModels = [], models = null, planned = {} }: Options = {}) {
   const posts: { path: string; body: unknown }[] = [], plans: Plan[] = [], runs: Run[] = [];
   const server = http.createServer((req, res) => { void (async () => {
     const url = new URL(req.url ?? '/', 'http://local'); let raw = ''; for await (const chunk of req) raw += chunk;
@@ -107,8 +107,14 @@ async function openCanvas({ width = 1440, height = 900, repository = false, grap
   }, graph);
   if (autoLayout !== undefined) await page.addInitScript(on => localStorage.setItem('elpis-canvas-auto', on ? 'on' : 'off'), autoLayout);
   const address = server.address(); if (!address || typeof address === 'string') throw Error('Fixture server unavailable'); await page.goto(`http://127.0.0.1:${address.port}`);
-  await page.getByRole('button', { name: 'Workflows', exact: true }).click();
-  const canvas = page.getByRole('region', { name: 'Workflows', exact: true }); await canvas.waitFor();
+  const canvas = page.getByRole('region', { name: 'Workflows', exact: true });
+  const close = async () => { await browser.close(); server.close(); };
+  try {
+    await page.getByRole('button', { name: 'Workflows', exact: true }).click();
+    await canvas.waitFor();
+    // Editor cases use the manual tools. Entry cases leave the Board exactly as it opens.
+    if (tools) await openBoardTools(canvas);
+  } catch (error) { await close(); throw error; }
   const node = (title: string) => canvas.locator('.react-flow__node').filter({ hasText: title });
   return {
     page, canvas, posts, plans, runs, errors, node,
@@ -120,7 +126,7 @@ async function openCanvas({ width = 1440, height = 900, repository = false, grap
     /** Waits for the board to hold `count` agents, naming the step on failure. */
     agentCount: async (count: number, label: string) => { try { await page.waitForFunction(n => document.querySelectorAll('.react-flow__node-agent').length === n, count); } catch (error) { throw Error(`${label}: expected ${count} agents, ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`); } },
     fit: async () => { await canvas.getByRole('button', { name: /fit view/i }).click(); await page.waitForTimeout(400); },
-    close: async () => { await browser.close(); server.close(); },
+    close,
   };
 }
 

@@ -40,6 +40,7 @@ test('History says why each failed run ended and offers the next step that fits;
     });
     await page.getByRole('button', { name: 'Workflows', exact: true }).click();
     const canvas = page.getByRole('region', { name: 'Workflows', exact: true });
+    await canvas.getByRole('button', { name: 'Board tools', exact: true }).click();
     await canvas.getByRole('button', { name: 'History', exact: true }).click();
     const rows = page.getByRole('region', { name: 'Workflow history' }).locator('li');
     await rows.first().waitFor();

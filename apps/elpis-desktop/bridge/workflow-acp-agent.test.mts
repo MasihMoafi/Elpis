@@ -314,7 +314,7 @@ test(
   },
 );
 
-test("failed verification cannot release a downstream writer", { timeout: 20000 }, async t => {
+test("failed verification blocks consumers wired to either the writer or its check", { timeout: 20000 }, async t => {
   const f = fixture(t, {
     env: {
       workflowFake: {
@@ -326,13 +326,14 @@ test("failed verification cannot release a downstream writer", { timeout: 20000 
   fs.mkdirSync(path.join(f.dir, "src"));
   const a = { ...task("writer"), kind: "implement", writeScopes: ["src"] };
   const check = { ...task("check", ["writer"], "[fail-check]"), kind: "verify" };
-  const r = await f.run([a, check, task("next", ["check"])]);
+  const r = await f.run([a, check, task("next", ["writer"]), task("explicit", ["check"])]);
   const g = await f.finished(r.graphId);
   assert.equal(g.status, "failed");
   const checkResult = g.tasks.find(t => t.id === "check");
   assert.ok(checkResult);
   assert.equal(checkResult.status, "failed");
   assert.equal(f.log("next").length, 0);
+  assert.equal(f.log("explicit").length, 0);
 });
 
 // 28 Oct, Masih: "Why is it taking so excruciatingly long?" Putting finished parts together needs no agent, no model and

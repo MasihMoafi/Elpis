@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { loveSpotFixture } = require('./love-spot-fixture.cts');
 
+const { openBoardTools } = require('./controls.cts');
 const { assertReachable } = require('./ui-fit.cts');
 
 test('scheduling puts timing and actions in sight, explains missing days and returns to the list on cancel', async () => {
@@ -242,6 +243,7 @@ test('Schedule on the Workflows board opens the form with that workflow, and the
   try {
     const { page } = f;
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    await openBoardTools(page);
     const schedule = page.getByRole('button', { name: 'Schedule this workflow', exact: true });
     assert.equal(await schedule.isDisabled(), true, 'nothing to schedule before the workflow says what to do');
     await page.getByLabel('Workflow request', { exact: true }).fill('Review yesterday\'s pull requests');
@@ -262,6 +264,7 @@ test('Run now on a scheduled workflow replays its saved board in the window, out
   try {
     const { page } = f;
     await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    await openBoardTools(page);
     await page.getByLabel('Workflow request', { exact: true }).fill('Summarise the open issues');
     await page.getByRole('button', { name: 'Schedule this workflow', exact: true }).click();
     await page.getByRole('button', { name: 'Create', exact: true }).click();

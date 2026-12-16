@@ -1,3 +1,4 @@
+import { PATTERN_GUIDES } from "./canvas-patterns.ts";
 import { agent, wire, graphOf, chain, fan, withMother } from "./canvas-graph.ts";
 import type { Template } from "./canvas-types.ts";
 export const ANTHROPIC = "Anthropic, Building effective agents";
@@ -10,11 +11,9 @@ export const TEMPLATES: [Template, ...Template[]] = [
   // The default: split by parts, as Anthropic advises (context isolation and parallelism, not roles).
   {
     id: "split-parts",
-    name: "Split by parts",
+    ...PATTERN_GUIDES["split-parts"],
     group: "Patterns",
     source: "Anthropic, Building multi-agent systems",
-    description:
-      "Each agent owns one independent part end to end: plans, builds and tests it in its own context. A last agent joins the parts.",
     build: () => {
       const parts = [1, 2, 3].map(index =>
         agent(`Part ${index}`, `Own part ${index} end to end: plan it, build it and run its tests.`),
@@ -27,10 +26,9 @@ export const TEMPLATES: [Template, ...Template[]] = [
   },
   {
     id: "sequential",
-    name: "Sequential (prompt chaining)",
+    ...PATTERN_GUIDES["sequential"],
     group: "Patterns",
     source: ANTHROPIC,
-    description: "Each agent builds on the last one's work: the base, then the next layer, then the finish.",
     build: () => {
       const steps = [
         agent("Step 1: the base", "Build the base the next steps stand on."),
@@ -42,11 +40,10 @@ export const TEMPLATES: [Template, ...Template[]] = [
   },
   {
     id: "plan-build",
-    name: "Plan → Build",
+    ...PATTERN_GUIDES["plan-build"],
     group: "Patterns",
     source: ANTHROPIC,
     caution: BY_ROLE,
-    description: "One agent writes the plan as a file; two agents build its two halves side by side.",
     build: () => {
       const plan = agent(
         "Write the plan",
@@ -62,10 +59,9 @@ export const TEMPLATES: [Template, ...Template[]] = [
   },
   {
     id: "evaluator-optimizer",
-    name: "Evaluator–optimizer",
+    ...PATTERN_GUIDES["evaluator-optimizer"],
     group: "Patterns",
     source: ANTHROPIC,
-    description: "Draft it; its check evaluates the draft; a second agent improves it where the check found it short.",
     build: () => {
       const steps = [
         agent("Draft it", "Make the change."),
@@ -76,11 +72,9 @@ export const TEMPLATES: [Template, ...Template[]] = [
   },
   {
     id: "voting",
-    name: "Voting",
+    ...PATTERN_GUIDES["voting"],
     group: "Patterns",
     source: ANTHROPIC,
-    description:
-      "Three agents answer the same question on their own, each in a file; a fourth writes the majority answer.",
     build: () => {
       // The report is the answer file: an unnamed "file in your folder" became answer-1.md outside the agent's
       // folders when the planner had also given it a folder named answer-1 (Voting 8 and 11, 1 Nov).
@@ -99,11 +93,9 @@ export const TEMPLATES: [Template, ...Template[]] = [
   },
   {
     id: "hierarchical",
-    name: "Hierarchical (orchestrator and teams)",
+    ...PATTERN_GUIDES["hierarchical"],
     group: "Patterns",
     source: "Anthropic's orchestrator-workers; LangGraph's hierarchical teams",
-    description:
-      "A lead writes the split; two team leads write their area's plan; two workers each build; a last agent joins the areas.",
     build: () => {
       const lead = agent(
         "Lead: split the work",
@@ -136,10 +128,9 @@ export const TEMPLATES: [Template, ...Template[]] = [
   },
   {
     id: "debate",
-    name: "Debate + judge",
+    ...PATTERN_GUIDES["debate"],
     group: "Patterns",
     source: "Multi-agent debate",
-    description: "Two agents each write the strongest case for one design; a judge writes the decision, with reasons.",
     build: () => {
       const sides = ["A", "B"].map(side =>
         agent(`Case for ${side}`, `Write the strongest case for design ${side}. Your report is the case.`, {
@@ -154,11 +145,9 @@ export const TEMPLATES: [Template, ...Template[]] = [
   },
   {
     id: "research",
-    name: "Multi-agent research",
+    ...PATTERN_GUIDES["research"],
     group: "Research",
     source: "Anthropic, How we built our multi-agent research system",
-    description:
-      "A lead writes the research plan; four agents research in parallel, each writing findings; one writes the report; one checks its citations.",
     build: () => {
       const lead = agent("Lead researcher", "Split the question into four parts, one per researcher. Your report is the four parts.", {
         acceptanceCriteria: ["Four parts, each with its question"],
@@ -187,11 +176,9 @@ export const TEMPLATES: [Template, ...Template[]] = [
   },
   {
     id: "deep-research",
-    name: "Deep research",
+    ...PATTERN_GUIDES["deep-research"],
     group: "Research",
     source: "LangGraph, Open Deep Research",
-    description:
-      "Scope a brief, a supervisor splits it, three researchers write findings in parallel, one writes the final report.",
     build: () => {
       const scope = agent(
         "Scope the brief",

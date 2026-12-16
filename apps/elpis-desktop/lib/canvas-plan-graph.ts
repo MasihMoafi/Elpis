@@ -276,6 +276,8 @@ export function applyPlan(graph: CanvasGraph, plan: Plan): CanvasGraph {
       ...made,
       data: {
         ...data,
+        // A generated plan must not inherit a manual preset’s opt-out of independent review.
+        check: data.check || "",
         title: item.title || data.title,
         instruction: item.prompt || data.instruction,
         writeScopes: item.folders.length ? item.folders : data.writeScopes,

@@ -13,10 +13,39 @@ const { test }: typeof import('node:test') = require('node:test');
 const assert: typeof import('node:assert/strict') = require('node:assert/strict');
 const { openCanvas, planFor }: CanvasHelpers = require('./canvas-fixture.cts');
 const { assertUiFit }: { assertUiFit(locator: Locator, label: string): Promise<void> } = require('./ui-fit.cts');
-const { captureReview, chooseOption, chooseTheme }: { captureReview(page: Page, name: string): Promise<void>; chooseOption(locator: Locator, value: unknown): Promise<void>; chooseTheme(page: Page, theme: string): Promise<void> } = require('./controls.cts');
+const { openBoardTools, captureReview, chooseOption, chooseTheme }: { openBoardTools(scope: Locator | Page): Promise<void>; captureReview(page: Page, name: string): Promise<void>; chooseOption(locator: Locator, value: unknown): Promise<void>; chooseTheme(page: Page, theme: string): Promise<void> } = require('./controls.cts');
 const { fixture, THREADS }: { fixture(options?: ParityOptions): Promise<ParityFixture>; THREADS: { id: string; [key: string]: unknown }[] } = require('./parity-fixture.cts');
 function required<T>(value: T | null | undefined): T { assert(value !== null && value !== undefined); return value; }
 const reportPlan = (body: PlanBody) => ({ name: 'Harbor review', agents: [{ key: 'evidence', title: 'Review evidence', prompt: body.goal, folders: [], doneWhen: ['Return the observed findings'], waitsFor: [] }] });
+
+test('a new Board plans directly from one request and waits for an explicit run', async () => {
+  const f = await openCanvas({ tools: false, width: 960, height: 750 });
+  try {
+    const { canvas, page } = f;
+    const request = canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
+    const create = canvas.getByRole('button', { name: 'New workflow', exact: true });
+    const tools = canvas.getByRole('button', { name: 'Board tools', exact: true });
+    await request.waitFor();
+    assert.equal(await canvas.getByRole('textbox').count(), 1);
+    assert.equal(await tools.getAttribute('aria-expanded'), 'false');
+    assert.equal(await canvas.getByRole('combobox', { name: 'Workflow pattern' }).count(), 0);
+    assert.equal(await canvas.getByRole('button', { name: /^(Run graph|Update current|Add agent|Mother agent|History)$/ }).count(), 0);
+    assert.equal(await canvas.locator('.react-flow:visible, .iso-board:visible').count(), 0);
+    assert.equal(await create.isDisabled(), true);
+    await captureReview(page, 'workflow-first-prompt');
+    const goal = 'Build a dark theme from scratch.\nمتن فارسی را هم بررسی کن.';
+    await request.fill(goal);
+    await create.click();
+    await f.agentCount(2, 'the first request reveals the planned team');
+    assert.deepEqual(f.plans.map(plan => [plan.goal, plan.agents]), [[goal, []]]);
+    assert.equal(await request.inputValue(), goal);
+    assert.equal(await tools.getAttribute('aria-expanded'), 'false');
+    await canvas.getByRole('button', { name: 'Run graph', exact: true }).waitFor();
+    assert.equal(f.posts.some(post => ['/api/threads', '/api/workflows/run'].includes(post.path)), false);
+    await captureReview(page, 'workflow-first-plan');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 for (const colorScheme of ['light']) test(`workflows start in their sandbox without a project and keep reports scoped (${colorScheme})`, async () => {
   const sandbox = '/tmp/elpis-workflow-sandbox';
@@ -183,6 +212,7 @@ test('workflow history dismisses outside and with Escape, restores focus and kee
     const canvas = page.getByRole('region', { name: 'Workflows', exact: true });
     const request = canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
     await request.fill('Keep my unfinished workflow request.');
+    await openBoardTools(canvas);
     const history = canvas.getByRole('button', { name: 'History', exact: true });
     await history.click(); await page.getByText('No workflows in history.', { exact: true }).waitFor();
     await request.click();
@@ -231,6 +261,7 @@ test('offline workflows keep the exact request editable, block callbacks, and de
     const canvas = page.getByRole('region', { name: 'Workflows', exact: true });
     const request = canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
     await request.waitFor();
+    await openBoardTools(canvas);
     f.emit('connection', { connected: false });
     const offline = canvas.getByRole('status').filter({ hasText: 'Reconnect to design or run workflows. Your draft stays editable.' });
     await offline.waitFor();
@@ -338,6 +369,7 @@ test('New workflow stays available with a closed panel, starts from empty contex
     await f.canvas.locator('.canvas-side').waitFor({ state: 'detached' });
     await f.saved();
     await f.page.reload(); await f.page.getByRole('button', { name: 'Workflows', exact: true }).click(); await request().waitFor();
+    await openBoardTools(f.canvas);
     assert.equal(await f.canvas.locator('.canvas-side').count(), 0, 'the closed panel preference survives');
     for (const theme of ['light']) for (const width of [1440, 960]) {
       await f.page.setViewportSize({ width, height: 900 });
@@ -385,6 +417,7 @@ test('New workflow stays available with a closed panel, starts from empty contex
     await f.agentCount(1, 'the designed team survives reload');
     assert.deepEqual((await f.saved()).nodes, designed.nodes);
     assert.equal(await f.canvas.locator('.canvas-side').count(), 0);
+    await openBoardTools(f.canvas);
     await request().fill('Fix another login bug');
     await f.canvas.getByRole('button', { name: 'Update current', exact: true }).click();
     await f.agentCount(2, 'Update current keeps the saved team');
@@ -416,6 +449,7 @@ for (const colorScheme of ['light']) test(`workflow pattern explicitly chooses A
     const byId = new Map(selected.agents.map(agent => [agent.key, agent.waitsFor]));
     for (const node of saved.nodes.filter(node => node.type === 'agent')) assert.deepEqual(saved.edges.filter(edge => edge.target === node.id && edge.source !== 'mother').map(edge => edge.source).sort(), [...required(byId.get(node.id))].sort());
     await f.page.reload(); await f.page.getByRole('button', { name: 'Workflows', exact: true }).click();
+    await openBoardTools(f.canvas);
     assert.equal(await selector().getAttribute('data-value'), 'sequential', 'manual selection stays available after planning, renaming and reload');
     await f.canvas.getByRole('textbox', { name: 'Workflow request', exact: true }).fill('Keep my chosen sequence');
     const beforeRefusal = await f.saved();
@@ -448,6 +482,7 @@ test('scrolling over Workflows never scrolls the whole page', async () => {
   try {
     const { page } = f;
     await page.getByRole('button', { name: 'Workflows', exact: true }).click();
+    await openBoardTools(page);
     await page.locator('.react-flow').waitFor();
     await page.evaluate(() => { const tall = document.createElement('div'); tall.style.cssText = 'position:absolute;top:0;left:0;width:4px;height:1300px'; document.body.append(tall); });
     for (const [x, y] of [[1300, 300], [900, 500], [150, 400]] as const) { await page.mouse.move(x, y); await page.mouse.wheel(0, 900); await page.waitForTimeout(200); }
@@ -482,7 +517,7 @@ test('Ctrl+click picks several agents, and their shared Model menu puts the team
 // its one call and says why, and New workflow shows that reason. A plan with no reason adds no notice.
 for (const [planned, said] of [[{ mode: 'direct', why: 'One file, one line: no team needed.' }, 'One agent does it: One file, one line: no team needed.'],
   [{ mode: 'team', why: 'Two independent parts.' }, 'A team of 2: Two independent parts.'], [{}, null]] as const) test(`New workflow ${said ? `says "${said.split(':')[0]}"` : 'adds no notice without a reason'}`, async () => {
-  const f = await openCanvas({ planned });
+  const f = await openCanvas({ planned, tools: false });
   try {
     await f.canvas.getByRole('textbox', { name: 'Workflow request', exact: true }).fill('Write hello.txt from scratch');
     await f.canvas.getByRole('button', { name: 'New workflow', exact: true }).click();

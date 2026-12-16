@@ -234,7 +234,7 @@ for (const colorScheme of ['light']) test(`sidebar arrows cover navigation, Sear
   await page.keyboard.press('Enter'); await page.locator('.thread-row.active[data-thread-id="chat-c"]').first().waitFor();
   await page.keyboard.press('Home'); assert.equal(await start.evaluate(node => node === document.activeElement), true);
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
-  await page.getByRole('toolbar', { name: 'Add to Workflows', exact: true }).waitFor();
+  await page.getByRole('textbox', { name: 'Workflow request', exact: true }).waitFor();
   await start.click();
   await nav.getByLabel('Search conversations').fill('parser'); await page.keyboard.press('Home');
   assert.equal(await nav.getByLabel('Search conversations').evaluate(node => node === document.activeElement), true, 'Home edits a nonempty search');

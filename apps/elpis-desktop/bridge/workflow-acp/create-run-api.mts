@@ -9,7 +9,7 @@ import { BridgeError, text } from "../validate.mts";
 import { agentParentId } from "../../lib/agent-runs.mts";
 import type { SteerMessage, WorkflowRecord, WorkflowParams, StartedRun, Root, WorkflowOptions } from "./types.mts";
 import { acquireLock } from "./locks.mts";
-import { projectFolder, validateWorkflow } from "./validation.mts";
+import { projectFolder, validateWorkflow, withStepChecks } from "./validation.mts";
 
 export function createRunApi({
   admit,
@@ -59,6 +59,7 @@ export function createRunApi({
       );
     },
     async start(params: WorkflowParams, root: Root): Promise<StartedRun> {
+      params = { ...params, tasks: withStepChecks(params.tasks) };
       validateWorkflow(params.tasks, params.roundLimit);
       await load();
       if (mergeControllers.has(params.rootThreadId))

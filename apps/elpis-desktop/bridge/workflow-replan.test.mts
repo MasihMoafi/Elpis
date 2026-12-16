@@ -264,6 +264,56 @@ test(
   },
 );
 
+test("replanning cannot drop a pending check while keeping its writer", { timeout: 30000 }, async t => {
+  const f = fixture(t, {
+    held: ["draft"],
+    mother: [{ decision: "cancel", why: "Skip review", taskIds: ["proof"] }],
+  });
+  const { graphId } = await f.start([
+    task("trigger"),
+    task("draft", { kind: "implement", writeScopes: ["draft"] }),
+    task("proof", { kind: "verify", dependsOn: ["draft"] }),
+  ]);
+  const after = await f.decisions(graphId, 1);
+  assert.equal(after.mother?.decisions[0]?.decision, "invalid");
+  f.release("draft");
+  const done = await f.finished(graphId);
+  assert.equal(done.status, "succeeded", done.error ?? undefined);
+  assert.equal(f.prompts("proof").length, 1);
+});
+
+test("added work waits for its source's actual check even under a custom name", { timeout: 30000 }, async t => {
+  const f = fixture(t, {
+    held: ["proof"],
+    mother: [
+      {
+        decision: "add",
+        why: "Include the index",
+        agents: [
+          {
+            key: "index",
+            title: "Index",
+            prompt: "Index the draft",
+            folders: [],
+            doneWhen: ["Every heading is listed"],
+            waitsFor: ["draft"],
+          },
+        ],
+      },
+    ],
+  });
+  const { graphId } = await f.start([
+    task("draft", { kind: "implement", writeScopes: ["draft"] }),
+    task("proof", { kind: "verify", dependsOn: ["draft"] }),
+  ]);
+  const after = await f.decisions(graphId, 1);
+  assert.deepEqual(after.tasks.find(item => item.id === "index")?.dependsOn, ["draft", "proof"]);
+  f.release("proof");
+  const done = await f.finished(graphId);
+  assert.equal(done.status, "succeeded", done.error ?? undefined);
+  assert.match(required(f.prompts("Index")[0]), /"name":"proof"/);
+});
+
 test('"cancel" stops a pending agent and its check; the run still succeeds without it', { timeout: 30000 }, async t => {
   const f = fixture(t, { held: ["b"], mother: [{ decision: "cancel", why: "a already covered it", taskIds: ["c"] }] });
   const { graphId } = await f.start([

@@ -78,6 +78,7 @@ export function canvasPlanning({
     scope?: CanvasGraph,
     newWorkflow = false,
     forRun = false,
+    automatic = false,
   ): Promise<CanvasGraph | null> {
     const current = runtimeAttempt();
     if (!current()) return null;
@@ -90,9 +91,10 @@ export function canvasPlanning({
       setNotice("Choose the project the agents work in, then try again.");
       return null;
     }
-    const readyWorkflow = newWorkflow && readyMade(graph.planningPattern);
+    const pattern = automatic ? "auto" : graph.planningPattern;
+    const readyWorkflow = newWorkflow && readyMade(pattern);
     if (readyWorkflow) return buildReadyMade(readyWorkflow, goal);
-    const chosenPattern = newWorkflow ? TEMPLATES.find(item => item.id === graph.planningPattern) : undefined;
+    const chosenPattern = newWorkflow ? TEMPLATES.find(item => item.id === pattern) : undefined;
     const starter = chosenPattern?.build();
     const base = newWorkflow
       ? withMother({
@@ -107,7 +109,7 @@ export function canvasPlanning({
             ) ?? [],
           edges: starter?.edges ?? [],
           template: chosenPattern?.id,
-          planningPattern: graph.planningPattern ?? "auto",
+          planningPattern: pattern ?? "auto",
           maxAgents: graph.maxAgents,
           mother: { ...mother, brief: goal },
         })

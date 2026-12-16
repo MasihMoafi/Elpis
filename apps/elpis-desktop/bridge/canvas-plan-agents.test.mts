@@ -13,7 +13,7 @@ test("plans in one ephemeral, read-only, no-approval conversation on the backgro
     modelProvider: "local",
     cwd: "/work/project",
     approvalPolicy: "never",
-    permissions: ":danger-full-access",
+    permissions: ":read-only",
   });
   const turns = client.sent.filter(row => row.method === "turn/start");
   assert.equal(turns.length, 1, "one turn");
@@ -78,6 +78,22 @@ test("the prompt carries the goal, the folder list, the limit and the planning r
   assert.doesNotMatch(prompt, /Keep every existing agent's key/);
 });
 
+test("a plain request gives Mother the workflow choices in the same planning turn", async () => {
+  const goal = "Put the English book in docs into conversational Farsi.";
+  const { client } = await plan({}, {}, { ...BODY, goal });
+  const turns = client.sent.filter(row => row.method === "turn/start");
+  assert.equal(turns.length, 1);
+  const prompt = turns[0]!.params.input[0]!.text;
+  assert.ok(prompt.includes(goal));
+  assert.match(prompt, /Translate.*glossary.*1,500 words.*translation\.md/);
+  assert.match(prompt, /Transcribe images.*page.*transcription\.md/);
+  assert.match(prompt, /Logo.*three directions/);
+  assert.match(prompt, /Split by parts.*independent part/);
+  assert.match(prompt, /Sequential.*last one's work/);
+  assert.match(prompt, /Multi-agent research.*findings/);
+  assert.doesNotMatch(prompt, /Choose a folder|Blank playground/);
+});
+
 test("returns the validated plan as { name, mode, why, agents }", async () => {
   const { result } = await plan();
   assert.deepEqual(result, PLAN);
@@ -113,6 +129,7 @@ test("the planner chooses each agent a listed model and level, from his subscrip
   const prompt = client.sent.find(row => row.method === "turn/start")!.params.input[0]!.text;
   const started = client.sent.find(row => row.method === "thread/start")!.params;
   const turn = client.sent.find(row => row.method === "turn/start")!.params;
+  assert.equal(started.permissions, ":read-only");
   assert.deepEqual(
     [started.model, started.modelProvider, started.config, turn.outputSchema],
     ["claude/opus", undefined, { model_reasoning_effort: "medium" }, undefined],

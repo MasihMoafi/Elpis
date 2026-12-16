@@ -48,6 +48,24 @@ export async function ledgerFile(base: string, scope: string) {
   return true;
 }
 
+/** Board checks each have one source. A joint review of several steps can itself need a downstream
+ * artifact (for example screenshots), so it is not an individual step's gate. */
+export function withStepChecks<T extends WorkflowTask>(tasks: T[], existing: WorkflowTask[] = []): T[] {
+  const graph = [...existing, ...tasks];
+  const writers = new Set(graph.filter(writer).map(task => task.id));
+  const checks = new Map<string, string[]>();
+  for (const task of graph) {
+    const [source] = task.dependsOn;
+    if (task.kind !== "verify" || task.dependsOn.length !== 1 || !source || !writers.has(source)) continue;
+    checks.set(source, [...(checks.get(source) ?? []), task.id]);
+  }
+  return tasks.map(task => {
+    if (task.kind === "verify") return task;
+    const required = task.dependsOn.flatMap(id => checks.get(id) ?? []);
+    return required.length ? { ...task, dependsOn: [...new Set([...task.dependsOn, ...required])] } : task;
+  });
+}
+
 /** Validate the complete graph before starting any ACP process. Feedback is from a previous bounded round. */
 export function validateWorkflow(tasks: WorkflowTask[], roundLimit?: number) {
   const ids = new Set(tasks.map(t => t.id));

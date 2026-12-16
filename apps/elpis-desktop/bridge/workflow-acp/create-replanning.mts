@@ -9,7 +9,7 @@ import { checkPlan } from "../canvas-plan.mts";
 import type { StoredTask, WorkflowRecord, Root } from "./types.mts";
 import { ended } from "./status.mts";
 import { slug } from "./format.mts";
-import { validateWorkflow } from "./validation.mts";
+import { validateWorkflow, withStepChecks } from "./validation.mts";
 import { REPLAN_LIMIT, ADD_LIMIT } from "./limits.mts";
 
 export function createReplanning({
@@ -86,7 +86,7 @@ export function createReplanning({
 {"decision":"add","why":"one short line","agents":[{"key":"short-lowercase-key","title":"plain name","prompt":"what to do and where","folders":[],"doneWhen":["a check anyone can verify"],"waitsFor":["ids it builds on"]}]} (1 to ${ADD_LIMIT} agents; folders copied from the project folder list, or empty; each also gets its own folder)
 {"decision":"cancel","why":"one short line","taskIds":["ids of pending agents"]}
 {"decision":"steer","why":"one short line","taskId":"one running agent","message":"specific guidance"}
-Prefer continue. Add only for a part the plan misses; cancel only work that is no longer needed; steer only with specific new guidance.`;
+Prefer continue. Add missing work only. Cancel obsolete work with its check, never a check alone. Steer only with specific new guidance.`;
       const result = await askMother(
         record,
         route,
@@ -133,9 +133,8 @@ Prefer continue. Add only for a part the plan misses; cancel only work that is n
         }
         const known = new Set(record.tasks.map(task => task.id)),
           taken = new Set(record.tasks.flatMap(task => task.writeScopes));
-        const fresh = plan.agents.filter(agent => !known.has(agent.key)),
-          checks = new Set([...known, ...fresh.map(agent => `${agent.key}-check`)]);
-        const added = fresh.flatMap(agent => {
+        const fresh = plan.agents.filter(agent => !known.has(agent.key));
+        const additions = fresh.flatMap(agent => {
           let own = `agents/${slug(agent.title) || agent.key}`;
           for (let n = 2; taken.has(own); n++) own = `agents/${slug(agent.title) || agent.key}-${n}`;
           taken.add(own);
@@ -162,9 +161,7 @@ Prefer continue. Add only for a part the plan misses; cancel only work that is n
               ]
                 .filter(Boolean)
                 .join("\n\n"),
-              dependsOn: agent.waitsFor.flatMap(id =>
-                checks.has(`${id}-check`) && !agent.waitsFor.includes(`${id}-check`) ? [id, `${id}-check`] : [id],
-              ),
+              dependsOn: agent.waitsFor,
               writeScopes: [...agent.folders.filter(folder => folder !== own), own],
               acceptanceCriteria: criteria,
             },
@@ -180,6 +177,7 @@ Prefer continue. Add only for a part the plan misses; cancel only work that is n
             },
           ];
         });
+        const added = withStepChecks(additions, record.tasks);
         if (!added.length) throw new BridgeError("add named no new agent");
         try {
           validateWorkflow([...record.tasks, ...added], record.roundLimit);
@@ -196,6 +194,11 @@ Prefer continue. Add only for a part the plan misses; cancel only work that is n
         const targets = ids.map(id => byId.get(id)!);
         if (!ids.length || targets.some(task => task?.status !== "pending"))
           throw new BridgeError("cancel names only pending agents");
+        // A writer sent back by a failed check is pending again, but its output already exists.
+        if (targets.some(task => task.result))
+          throw new BridgeError("Work awaiting correction cannot be cancelled");
+        if (targets.some(task => task.kind === "verify" && (!task.dependsOn.length || !task.dependsOn.every(id => ids.includes(id)))))
+          throw new BridgeError("A check cannot be cancelled separately from its work");
         // An agent's own check goes with it.
         const cancelled = [
           ...targets,

@@ -143,6 +143,8 @@ try {
   };
 
   say(`engine models: ${(await api<{ data: { model: string }[] }>('/models')).data.map(model => model.model).join(', ')}`);
+  const tools = canvas.getByRole('button', { name: 'Board tools', exact: true });
+  if (await tools.getAttribute('aria-expanded') === 'false') await tools.click();
   if (chosen.ready) {
     // A ready-made workflow (Logo) is picked from the workflow menu with the brand in the request box, as a user does; it
     // keeps its own agent and model (Sol, Fast) and is not planned (tests/canvas-logo.test.cts).

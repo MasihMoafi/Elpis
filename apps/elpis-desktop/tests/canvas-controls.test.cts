@@ -47,16 +47,18 @@ test('in a short window with a run log and an error, the board stays visible and
   } finally { await f.close(); }
 });
 
-// 11 Nov, Masih: "it's still not easy to set a workflow, maybe we should default it to a mother agent? Just tell it
-// three subagents". The sentence to the Mother leads the first screen; the bar under the board only adds an agent,
-// and notes and arranging are on the board's right-click menu.
-test('the first screen leads with the sentence to the Mother, and the bar under the board only adds an agent', async () => {
-  const f = await openCanvas();
+test('Board tools preserve the draft and keep notes and arranging on the context menu', async () => {
+  const f = await openCanvas({ tools: false });
   try {
     const { page, canvas } = f;
-    await canvas.getByText('Tell the Mother agent what you want', { exact: true }).waitFor();
     const request = canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
-    assert.match(await request.getAttribute('placeholder') ?? '', /Three agents: one reads, one fixes, one checks/);
+    const tools = canvas.getByRole('button', { name: 'Board tools', exact: true });
+    const draft = 'Check the login screen.';
+    await request.fill(draft);
+    await tools.press('Enter');
+    await canvas.getByRole('combobox', { name: 'Workflow pattern', exact: true }).waitFor();
+    assert.equal(await tools.getAttribute('aria-expanded'), 'true');
+    assert.equal(await request.inputValue(), draft);
     const bar = canvas.getByRole('toolbar', { name: 'Add to Workflows', exact: true });
     await bar.getByRole('button', { name: 'Add agent', exact: true }).waitFor();
     const names = await bar.getByRole('button').evaluateAll((buttons: HTMLElement[]) => buttons.map(button => button.innerText.replace(/\s+/g, ' ').trim()));
@@ -65,6 +67,12 @@ test('the first screen leads with the sentence to the Mother, and the bar under 
     await page.mouse.click(pane.x + 40, pane.y + 40, { button: 'right' });
     await canvas.getByRole('menuitem', { name: /^Add a note/ }).waitFor();
     await canvas.getByRole('menuitem', { name: /^Arrange by run order/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await tools.click();
+    assert.equal(await tools.getAttribute('aria-expanded'), 'false');
+    assert.equal(await request.inputValue(), draft);
+    assert.equal(await bar.count(), 0);
+    assert.equal(f.plans.length, 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

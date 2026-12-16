@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { BoardPrompt } from "./board-prompt";
 import { ReactFlowProvider } from "@xyflow/react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -21,6 +23,14 @@ export function AgentsCanvas(props: Props) {
 
 function Canvas(props: Props) {
   const view = useCanvasController(props);
+  const starter = view.graph.template === "split-parts" && !view.graph.planningPattern && !view.graph.mother?.brief;
+  const [tools, setTools] = useState(() => !starter && view.graph.planningPattern !== "auto");
+  const compact = !tools && !view.run && !view.recordedRun && !view.scheduled;
+  const promptOnly = compact && starter;
+  const toggle = () => {
+    if (tools) view.showPanel(false);
+    setTools(!tools);
+  };
   const {
     recordedRun,
     panelOpen,
@@ -39,11 +49,13 @@ function Canvas(props: Props) {
       className="agents-canvas"
       aria-label="Workflows"
       data-recorded={recordedRun ? true : undefined}
-      data-panel={panelOpen ? "open" : "closed"}
+      data-prompt={promptOnly ? "only" : compact ? "plan" : undefined}
+      data-panel={!promptOnly && panelOpen ? "open" : "closed"}
     >
-      <CanvasHeader view={view} />
-      <CanvasBoard view={view} />
-      {!panelOpen ? null : sourceId ? (
+      {!compact && <CanvasHeader view={view} toggleTools={view.run || view.scheduled ? undefined : toggle} />}
+      {!promptOnly && <CanvasBoard view={view} />}
+      {compact && <BoardPrompt view={view} starter={starter} toggle={toggle} />}
+      {promptOnly || !panelOpen ? null : sourceId ? (
         <WorkflowSources id={sourceId} onBack={() => setSourceId(null)} />
       ) : selected ? (
         <SelectedAgent {...view} selected={selected} />

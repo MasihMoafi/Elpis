@@ -1,3 +1,4 @@
+import { BoardTools } from "./board-prompt";
 import type { CanvasController } from "./use-canvas-controller";
 import { CalendarClock, Copy, ExternalLink, FileText, ListOrdered, Pencil, Play } from "lucide-react";
 import { AgentsIcon, FolderIcon, StopIcon } from "@/components/elpis-icons";
@@ -15,7 +16,7 @@ import { over, ENDED, OFFLINE_WORKFLOW } from "./run-state";
 import { ENTRY_PATTERNS } from "./constants";
 import { LanguageField } from "./fields";
 
-export function CanvasHeader({ view }: { view: CanvasController }) {
+export function CanvasHeader({ view, toggleTools }: { view: CanvasController; toggleTools: (() => void) | undefined }) {
   const { run, chosenWorkflow, onSchedule, savedRecord } = view;
   const changes = savedRecord?.id === run?.graphId && savedRecord?.review?.status === "ready";
   return (
@@ -46,7 +47,10 @@ export function CanvasHeader({ view }: { view: CanvasController }) {
               value={view.requestText}
               maxLength={8000}
               placeholder="Fix the failing login test. Three agents: one reads, one fixes, one checks."
-              onChange={event => view.setGraph(current => ({ ...current, request: event.target.value }))}
+              onChange={event => {
+                const request = event.currentTarget.value;
+                view.setGraph(current => ({ ...current, request }));
+              }}
             />
           </label>
           <OptionSelect
@@ -221,6 +225,7 @@ export function CanvasHeader({ view }: { view: CanvasController }) {
         </div>
       )}
       <div className="canvas-identity" role="group" aria-label="Workflow details">
+        {toggleTools && !view.recordedRun && <BoardTools open toggle={toggleTools} />}
         <WorkflowHistory
           catalog={view.workflowCatalog}
           revision={`${run?.graphId ?? ""}:${run?.status ?? ""}`}

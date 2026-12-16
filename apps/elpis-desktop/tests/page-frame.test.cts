@@ -41,6 +41,7 @@ async function measureEdges(page: import('playwright-core').Page, name: string):
     await page.locator('.nav-list').getByRole('button', { name, exact: true }).click();
     await page.locator('main.workspace .workspace-header h1').filter({ hasText: name }).waitFor();
   }
+  if (name === 'Workflows') await page.getByRole('button', { name: 'Board tools', exact: true }).click();
   await page.waitForTimeout(300);
   return page.evaluate((name: string) => {
     const main = document.querySelector('main')!.getBoundingClientRect();

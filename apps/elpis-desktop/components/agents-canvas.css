@@ -339,3 +339,12 @@
 .canvas-pattern-command { position:absolute; bottom:48px; left:12px; right:12px; z-index:12; display:grid; gap:6px; padding:10px; }
 .canvas-round-limit { position:absolute; bottom:48px; right:12px; z-index:3; display:flex; align-items:center; gap:8px; padding:6px 10px; background:var(--card); color:var(--foreground); border:1px solid var(--border); }
 /* Reuse the installed controls and theme: the offline desktop bundle has no daisyUI stylesheet. */
+
+/* A new request starts at the composer. Only a designed plan needs a graph. */
+.agents-canvas[data-prompt] { grid-template-rows:minmax(0,1fr) auto; }
+.agents-canvas[data-prompt="only"] { grid-template-rows:minmax(0,1fr); }
+.board-prompt { grid-column:1 / -1; align-self:center; padding:16px var(--thread-inset); min-width:0; max-height:100%; overflow:auto; }
+.board-prompt .composer-controls { flex-wrap:wrap; justify-content:flex-start; }
+.board-prompt .composer textarea:not(:placeholder-shown) { height:auto; max-height:min(200px,24vh); }
+.agents-canvas[data-prompt="plan"] .canvas-side { grid-column:2; grid-row:1; }
+.agents-canvas[data-prompt="plan"] .canvas-toolbar { display:none; }
