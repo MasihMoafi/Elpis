@@ -34,7 +34,9 @@ jobs:
       - name: Check live and restored history with the candidate
         run: |
           export ELPIS_HOME="$RUNNER_TEMP/fixture"
-          node --test --test-reporter=tap bridge/bridge-native.test.mts bridge/schedule.test.mts
+          mkdir -p "$ELPIS_HOME/router"
+          printf '%s\n' '{"enabled":false}' > "$ELPIS_HOME/router/mother.json"
+          node --test --test-concurrency=1 --test-reporter=tap bridge/bridge-native.test.mts bridge/schedule.test.mts
       - name: Open the client output in the exported desktop renderer
         run: |
           npm run -s build
