@@ -3,6 +3,7 @@
 import { Panel, useReactFlow, useStore } from "@xyflow/react";
 import { Bell, ChevronDown, ChevronUp, GitBranch, MessageSquare } from "lucide-react";
 import { useState, type RefObject } from "react";
+import { AgentTaskTooltip } from "@/components/agent-task";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -97,14 +98,16 @@ export function TeamNavigation({ graph, rootId, preference }: {
               .map(({ node, working, waiting, total }) => {
                 const status = `${working}/${total} working${waiting ? `, ${waiting} ${waiting === 1 ? "needs" : "need"} you` : ""}`;
                 return (
-                  <Button key={node.id} type="button" variant="ghost" size="content" className="flex-col items-start gap-0 px-2 py-1"
-                    onClick={() => jump(node.id)} title={`${node.title} · ${status}`} aria-label={node.title} aria-description={status}>
-                    <span dir="auto" className="w-full truncate text-start">{node.title}</span>
-                    <span className="flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
-                      {working}/{total} working
-                      {waiting > 0 && <><Bell aria-hidden="true" />{waiting}</>}
-                    </span>
-                  </Button>
+                  <AgentTaskTooltip key={node.id} id={node.threadId ?? node.id} taskTitle={node.taskTitle} metadata={status}>
+                    <Button type="button" variant="ghost" size="content" className="flex-col items-start gap-0 px-2 py-1"
+                      onClick={() => jump(node.id)} aria-label={node.title} aria-description={status}>
+                      <span dir="auto" className="w-full truncate text-start">{node.title}</span>
+                      <span className="flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
+                        {working}/{total} working
+                        {waiting > 0 && <><Bell aria-hidden="true" />{waiting}</>}
+                      </span>
+                    </Button>
+                  </AgentTaskTooltip>
                 );
               })}
           </div>
@@ -113,11 +116,17 @@ export function TeamNavigation({ graph, rootId, preference }: {
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button {...trigger} />}>{summary}</DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-64">
-            {[root, ...branches.map(branch => branch.node)].map(node => (
-              <DropdownMenuItem key={node.id} onClick={() => jump(node.id)} title={node.title}>
-                {node.id === rootId ? <MessageSquare aria-hidden="true" /> : <GitBranch aria-hidden="true" />}
-                <span dir="auto" className="truncate">{node.title}</span>
-              </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => jump(root.id)} title={root.title}>
+              <MessageSquare aria-hidden="true" />
+              <span dir="auto" className="truncate">{root.title}</span>
+            </DropdownMenuItem>
+            {branches.map(({ node }) => (
+              <AgentTaskTooltip key={node.id} id={node.threadId ?? node.id} taskTitle={node.taskTitle} metadata={node.state}>
+                <DropdownMenuItem onClick={() => jump(node.id)}>
+                  <GitBranch aria-hidden="true" />
+                  <span dir="auto" className="truncate">{node.title}</span>
+                </DropdownMenuItem>
+              </AgentTaskTooltip>
             ))}
           </DropdownMenuContent>
         </DropdownMenu>

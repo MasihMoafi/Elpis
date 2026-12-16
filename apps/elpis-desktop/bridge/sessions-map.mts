@@ -6,6 +6,7 @@ export type MapThread = {
   id: string;
   name?: string | null | undefined;
   preview?: string | null | undefined;
+  workflowTaskTitle?: string | undefined;
   model?: string | null | undefined;
   archived?: boolean | undefined;
   path?: string | null | undefined;
@@ -50,8 +51,11 @@ export function buildSessionsMap(input: SessionsMapInputs): { nodes: MapNode[]; 
     if (included.has(id)) return id;
     included.add(id);
     const chosenModel = model || thread.model;
+    const agent = kind === "agent" || kind === "worker";
+    const taskTitle = agent && (title || thread.workflowTaskTitle || thread.name);
     nodes.push({
-      id, kind, title: title || thread.name || thread.preview || "Untitled",
+      id, kind, title: taskTitle || title || thread.name || (agent ? "Untitled agent" : thread.preview || "Untitled"),
+      ...(taskTitle ? { taskTitle } : {}),
       state: state(status || thread.status?.type, thread.status?.activeFlags), threadId: thread.id,
       ...(chosenModel ? { model: chosenModel } : {}),
     });

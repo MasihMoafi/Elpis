@@ -3,7 +3,7 @@ import type { TestContext } from 'node:test';
 const { test }: typeof import('node:test') = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
-const { openSettings, leaveSettings, chooseOption } = require('./controls.cts');
+const { openSettings, leaveSettings, chooseOption, captureReview } = require('./controls.cts');
 
 const pages = ['Lab', 'Workflows', 'Schedule', 'Love Spot', 'Ledger', 'Elpis', 'Observability', 'Customize'];
 async function sidebarPages(t: TestContext) {
@@ -55,10 +55,38 @@ test('General can hide Schedule separately and every page while keeping New chat
   await check(pages.filter(name => name !== 'Schedule'));
   await settings();
   for (const name of pages.filter(name => name !== 'Schedule')) await choose(name, 'Hidden');
+  assert.ok(await page.getByRole('button', { name: 'All icons', exact: true }).isDisabled());
   await leaveSettings(page);
   await check([]);
   await page.reload();
   await check([]);
+});
+
+test('All icons changes only visible pages and restores labels in the saved order', async t => {
+  const { page, nav, settings, display, choose, check } = await sidebarPages(t);
+  const order = ['Lab', 'Workflows', 'Schedule', 'Ledger', 'Love Spot', 'Elpis', 'Observability'];
+  await settings();
+  await page.getByRole('button', { name: 'Move Ledger up', exact: true }).click();
+  await choose('Customize', 'Hidden');
+  await choose('Lab', 'Icon only');
+  await page.getByRole('button', { name: 'All icons', exact: true }).press('Enter');
+  for (const name of order) assert.equal(await display(name).innerText(), 'Icon only', name);
+  assert.equal(await display('Customize').innerText(), 'Hidden');
+  await captureReview(page, 'sidebar-all-icons-settings');
+  await leaveSettings(page);
+  await page.reload();
+  await nav.getByRole('button', { name: 'Schedule' }).waitFor();
+  assert.deepEqual(await nav.getByRole('button').evaluateAll(rows => rows.map(row => row.getAttribute('aria-label'))),
+    ['New chat', ...order]);
+  await check(order.map(() => ''));
+  await captureReview(page, 'sidebar-all-icons');
+  await page.keyboard.press('Control+u');
+  await page.getByRole('radiogroup', { name: 'Customize', exact: true }).waitFor();
+  await settings();
+  await page.getByRole('button', { name: 'Icons and text', exact: true }).click();
+  assert.equal(await display('Customize').innerText(), 'Hidden');
+  await leaveSettings(page);
+  await check(order);
 });
 
 test('keyboard reordering keeps a hidden page in its original slot across reload', async t => {

@@ -1,5 +1,6 @@
 import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { ChevronRight, ListFilter } from "lucide-react";
+import { AgentTaskTooltip, agentAction } from "@/components/agent-task";
 import { AgentIdentity } from "@/components/agent-identity";
 import { AgentsIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
@@ -80,18 +81,18 @@ export function ChatTeamPanel({
     const state = agentState(thread, waitingIds);
     const runtime = agentModelLabel(thread, models);
     const name = title(thread);
-    const task = state === "working" ? activity[thread.id] : undefined;
+    const task = state === "working" ? agentAction(activity[thread.id]) : undefined;
     const reports = direct(thread.id);
     const shown = reports.filter(included);
     const expanded = !collapsed.has(thread.id);
     const parent = byId.get(owner(thread));
-    const metadata = [stateLabels[state], runtime, task, parent && `Under ${title(parent)}`].filter(Boolean).join(" · ");
+    const metadata = [stateLabels[state], runtime, parent && `Under ${title({ ...parent, preview: "" })}`].filter(Boolean).join(" · ");
     const countLabel = `${reports.length} ${reports.length === 1 ? "agent" : "agents"} reporting directly to ${name}`;
     const count = reports.length > 0 && <span className="text-xs tabular-nums text-muted-foreground">{reports.length}</span>;
     return (
       <li key={thread.id} className="team-branch" data-agent-id={thread.id}>
         <div className="flex min-w-0 items-center">
-          <Tooltip content={<span className="wrap-anywhere">{name}</span>} detail={<span className="wrap-anywhere">{metadata}</span>}>
+          <AgentTaskTooltip id={thread.id} metadata={metadata}>
             <Button
               variant="surface"
               data-slot="team-row"
@@ -111,7 +112,7 @@ export function ChatTeamPanel({
                 detail={nested ? stateLabels[state] : task ?? stateLabels[state]}
               />
             </Button>
-          </Tooltip>
+          </AgentTaskTooltip>
           {shown.length ? (
             <Tooltip content={countLabel} detail={shown.length < reports.length ? `${shown.length} shown with this filter` : undefined}>
               <Button

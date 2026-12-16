@@ -18,8 +18,9 @@ import {
   saveSidebarPageOrder,
   setSidebarPageDisplay,
   setSidebarSection,
+  setVisiblePageIcons,
   sidebarPageDisplay,
-  sidebarPageVisible,
+  visibleSidebarPages,
   type SidebarPageDisplay,
   type SidebarPageKey,
 } from "@/lib/sidebar-sections";
@@ -35,8 +36,9 @@ export function SidebarSettings() {
   const [error, setError] = useState("");
   const pages = orderedSidebarPages(preferences);
   const ids = pages.map(page => page.id);
-  const schedule = sidebarPageVisible(preferences, "schedule");
-  const pageCount = ids.filter(id => sidebarPageVisible(preferences, id)).length + Number(schedule);
+  const visible = visibleSidebarPages(preferences);
+  const pageCount = visible.length;
+  const iconsOnly = pageCount > 0 && visible.every(id => sidebarPageDisplay(preferences, id) === "icon");
   const sectionCount = SIDEBAR_SECTIONS.filter(([key]) => preferences[key]).length;
   function save(write: () => void) {
     try {
@@ -80,7 +82,15 @@ export function SidebarSettings() {
         title={<h3>Pages</h3>}
         description="Drag pages or press Alt + ↑ or ↓ to reorder them. New chat stays first."
       >
-        <Button type="button" variant="outline" onClick={() => save(resetSidebarPages)}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!pageCount}
+          onClick={() => save(() => setVisiblePageIcons(!iconsOnly))}
+        >
+          {iconsOnly ? "Icons and text" : "All icons"}
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => save(resetSidebarPages)}>
           Reset pages
         </Button>
       </SettingRow>

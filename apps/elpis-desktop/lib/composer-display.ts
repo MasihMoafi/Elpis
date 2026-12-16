@@ -75,6 +75,15 @@ export function composerLabel(prefs: Labels, key: Control): boolean | undefined 
   return labelOverrides(prefs.composerControlLabels)[key];
 }
 
+export function visibleComposerLabels(prefs: Visibility & Labels, show: boolean): Labels {
+  const visible = composerVisibility(prefs);
+  const labels = { ...labelOverrides(prefs.composerControlLabels) };
+  for (const [key] of controls) {
+    if (visible(key)) labels[key] = show;
+  }
+  return { composerControlLabels: JSON.stringify(labels) };
+}
+
 export function setComposerLabel(prefs: Visibility & Labels, key: Control, show: boolean): Partial<Preferences> {
   const labels = { ...labelOverrides(prefs.composerControlLabels), [key]: show };
   return {

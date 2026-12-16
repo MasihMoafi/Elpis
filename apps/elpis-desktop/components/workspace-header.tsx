@@ -9,6 +9,7 @@ import { Segmented } from "@/components/settings/rows";
 import type { useSidePanel } from "@/components/side-panel";
 import type { useSessionSplit } from "@/components/session-split";
 import { TabStrip } from "@/components/tab-strip";
+import { AgentAssignment } from "@/components/agent-task";
 import { Button } from "@/components/ui/button";
 import { agentModelLabel, title, type Approval, type Model, type Thread } from "@/lib/api";
 import { isAgentRun } from "@/lib/agent-runs.mts";
@@ -189,6 +190,7 @@ export function WorkspaceHeader({
                 Agent of {parent ? title(parent) : "its parent conversation"}
               </Button>
             )}
+            {selected.parentThreadId && <AgentAssignment key={selected.id} thread={selected} />}
             {selected.forkedFromId && (
               <Button
                 variant="link"

@@ -14,7 +14,7 @@ import { connections } from "@/lib/roadmap";
 import type { WorkflowRun } from "@/lib/workflow-identity";
 import { sessionTeamMap } from "@/lib/session-team-map";
 import { TeamNavigation } from "./team-navigation";
-import { SessionNode } from "./session-node";
+import { FocusedSession, SessionNode } from "./session-node";
 
 function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) {
   const { sourceX, sourceY, targetX, targetY } = ends;
@@ -77,6 +77,7 @@ export function SessionsMap({
   /** The names he gave his workflow runs, by run id. A run's card shows that name, as History and the sidebar do. */
   runNames?: Record<string, { name: string }>;
 }) {
+  const [keyboardCard, setKeyboardCard] = useState<string>();
   const [focused, setFocused] = useState<SessionsGraph | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<MapNode>>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
@@ -197,7 +198,12 @@ export function SessionsMap({
   const to = edge && endpoint(edge.target);
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Sessions map"
+      onFocusCapture={event => {
+        if (event.target.matches(".react-flow__node")) setKeyboardCard(event.target.dataset.id);
+      }}
+      onBlurCapture={() => setKeyboardCard(undefined)}
       onKeyDownCapture={event => {
+        if (event.key === "Escape") setKeyboardCard(undefined);
         if (event.key === "Escape" && selected) {
           close();
           event.preventDefault();
@@ -236,6 +242,7 @@ export function SessionsMap({
           <p className="p-4">No chats with agents yet. Start a workflow on the Board, or ask Elpis to run something.</p>
         ) : (
           <div className="canvas-board relative flex-1 min-h-0">
+            <FocusedSession.Provider value={keyboardCard}>
             <ReactFlow key={focused ? "team" : "sessions"} nodes={nodes}
               edges={edge ? edges.map(e => e.id === selected ? { ...e, selected: true } : e) : edges}
               nodeTypes={NODE_TYPES} edgeTypes={MAP_EDGES}
@@ -261,6 +268,7 @@ export function SessionsMap({
               <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
               <Controls showInteractive={false} fitViewOptions={{ padding: 0.08, maxZoom: 1 }} />
             </ReactFlow>
+            </FocusedSession.Provider>
             {edge && from && to && <ExchangeDialogue key={edge.id}
               messages={messages} from={from.threadId ?? from.id} to={to.threadId ?? to.id}
               pending={!loaded} error={historyError} close={close} open={onOpenChat}

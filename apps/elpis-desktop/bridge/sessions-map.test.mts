@@ -77,7 +77,7 @@ test("includes workflow runs with their agents and real states", () => {
   });
   assert.deepEqual(graph.nodes, [
     { id: "workflow:run", kind: "workflow", title: "Review", state: "failed", threadId: "root", model: "m1" },
-    { id: "thread:agent", kind: "agent", title: "Check", state: "working", threadId: "agent", model: "m2" },
+    { id: "thread:agent", kind: "agent", title: "Check", taskTitle: "Check", state: "working", threadId: "agent", model: "m2" },
   ]);
   assert.deepEqual(graph.edges, [{ source: "workflow:run", target: "thread:agent" }]);
 });
@@ -106,4 +106,16 @@ test("uses the sidebar's error state for failed chats", () => {
     thread("parent", { status: { type: "systemError" } }), thread("child", { parentThreadId: "parent" }),
   ] });
   assert.equal(graph.nodes[0]?.state, "failed");
+});
+
+
+test("agents outside the loaded chat list use recorded titles without returning their private kickoff", () => {
+  const graph = buildSessionsMap({ threads: [
+    thread("root"),
+    { id: "named", parentThreadId: "root", name: "Review imports", preview: "PRIVATE_KICKOFF" },
+    { id: "unnamed", parentThreadId: "root", preview: "PRIVATE_KICKOFF" },
+  ] });
+  assert.equal(graph.nodes.find(node => node.threadId === "named")?.taskTitle, "Review imports");
+  assert.equal(graph.nodes.find(node => node.threadId === "unnamed")?.taskTitle, undefined);
+  assert.doesNotMatch(JSON.stringify(graph), /PRIVATE_KICKOFF/);
 });

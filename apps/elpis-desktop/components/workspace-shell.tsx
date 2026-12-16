@@ -31,6 +31,7 @@ import { WorkspaceCommandDialogs } from "@/components/workspace-command-dialogs"
 import type { WorkspaceController } from "@/components/use-workspace-controller";
 import { MatildaZen } from "@/components/matilda-zen";
 import { WorkspaceChatPage } from "@/components/workspace-chat-page";
+import { AgentTasks } from "@/components/agent-task";
 import { ImprovementActivityProvider } from "@/components/improvement-activity";
 
 /** The workspace page's layout. */
@@ -86,6 +87,8 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
           unavailableReason={LOVE_SPOT_AUDIO.available ? undefined : LOVE_SPOT_AUDIO.reason}
         >
           <ImprovementActivityProvider onCreated={workspace.conversations.upsertThread}>
+          <AgentTasks threads={workspace.threads} activity={workspace.activity} plans={workspace.runtime.plans}
+            waitingIds={workspace.waitingIds} activeTurns={workspace.runtime.activeTurns} workflowSteps={workspace.sidebarModel.workflowSteps}>
           <div
             data-workspace={workspace.view}
             data-chat-expanded={expanded || undefined}
@@ -442,6 +445,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
               )}
             </main>
           </div>
+          </AgentTasks>
           </ImprovementActivityProvider>
         </ReadAloud>
       </LiveVoiceProvider>

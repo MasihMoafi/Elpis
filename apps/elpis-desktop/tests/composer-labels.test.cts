@@ -2,6 +2,55 @@ import type { Locator, Page } from 'playwright-core';
 const { test }: typeof import('node:test') = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture, CWD } = require('./parity-fixture.cts');
+const { captureReview } = require('./controls.cts');
+
+test('All icons leaves hidden controls, their label choices and a draft intact', async t => {
+  const f = await fixture({ width: 1440, height: 980, storage: {
+    'elpis-preferences-v1': JSON.stringify({
+      hiddenComposerControls: 'permissions', showContextUsage: false,
+      composerControlLabels: JSON.stringify({ permissions: false, context: true, add: true }),
+    }),
+  } });
+  t.after(() => f.close());
+  const page: Page = f.page;
+  await f.open('chat-a');
+  const bar = page.getByRole('group', { name: 'Chat controls', exact: true });
+  const menu = page.getByRole('menu', { name: 'Chat controls', exact: true });
+  const project = page.locator('.composer-meta').getByRole('button', { name: 'Change folder', exact: true });
+  const agents = page.getByRole('group', { name: 'Elpis features' })
+    .getByRole('button', { name: 'Subagents', exact: true });
+  const add = bar.getByRole('button', { name: 'Add files and more', exact: true });
+  const draft = 'Keep this draft — ادامه بده';
+  await f.composer.fill(draft);
+  await project.click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'All icons', exact: true }).click();
+  await menu.waitFor({ state: 'hidden' });
+  for (const button of [add, project, agents]) {
+    assert.equal((await button.innerText()).trim(), '');
+    assert.ok(await button.locator('svg').first().isVisible());
+  }
+  assert.equal(await f.composer.inputValue(), draft);
+  await captureReview(page, 'composer-all-icons');
+  await page.reload();
+  await f.open('chat-a');
+  await f.composer.fill(draft);
+  await bar.press('Shift+F10');
+  await menu.getByRole('menuitem', { name: 'Icons and text', exact: true }).click();
+  await menu.waitFor({ state: 'hidden' });
+  assert.equal((await add.innerText()).trim(), 'Add');
+  assert.equal((await agents.innerText()).trim(), 'Subagents');
+  assert.equal((await project.innerText()).trim(), CWD.split('/').at(-1));
+  assert.equal(await f.composer.inputValue(), draft);
+  await bar.press('Shift+F10');
+  for (const name of ['Permissions', 'Context usage']) {
+    assert.equal(await menu.getByRole('menuitemcheckbox', { name, exact: true }).getAttribute('aria-checked'), 'false');
+  }
+  await menu.getByRole('menuitem', { name: 'Show labels', exact: true }).click();
+  const labels = page.getByRole('menu', { name: 'Show labels', exact: true });
+  assert.equal(await labels.getByRole('menuitemcheckbox', { name: 'Permissions' }).getAttribute('aria-checked'), 'false');
+  assert.equal(await labels.getByRole('menuitemcheckbox', { name: 'Context usage' }).getAttribute('aria-checked'), 'true');
+  assert.deepEqual(f.errors, []);
+});
 
 test('label choices survive hiding and restoring controls, while Reset restores the defaults', async t => {
   const f = await fixture({

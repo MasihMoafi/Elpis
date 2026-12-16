@@ -3,6 +3,8 @@ export type MapNode = {
   id: string;
   kind: "router" | "worker" | "chat" | "agent" | "workflow";
   title: string;
+  /** Recorded assignment, without a chat preview fallback. */
+  taskTitle?: string;
   state: MapState;
   model?: string;
   threadId?: string;

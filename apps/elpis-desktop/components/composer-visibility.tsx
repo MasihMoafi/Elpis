@@ -12,6 +12,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
+import { recordChatStep } from "@/lib/chat-undo";
 import {
   composerLabel,
   composerVisibility,
@@ -19,6 +20,7 @@ import {
   defaultComposerLabel,
   setComposerLabel,
   setComposerVisible,
+  visibleComposerLabels,
   type Control,
 } from "@/lib/composer-display";
 import { DEFAULT_PREFERENCES, readPreferences, savePreferences, usePreferences, type Preferences } from "@/lib/preferences";
@@ -34,6 +36,8 @@ const rowControls = {
 export function ComposerRow({ className, children }: { className: keyof typeof rowControls; children: ReactNode }) {
   const preferences = usePreferences();
   const visible = composerVisibility(preferences);
+  const shown = controls.filter(([key]) => visible(key));
+  const iconsOnly = shown.length > 0 && shown.every(([key]) => !(composerLabel(preferences, key) ?? defaultComposerLabel(key)));
   const keysFor = (show: boolean) =>
     rowControls[className].filter(key => composerLabel(preferences, key) === show).join(" ") || undefined;
   const [error, setError] = useState<"visibility" | "labels" | null>(null);
@@ -85,6 +89,23 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
           ))}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
+        <DropdownMenuItem
+          disabled={!shown.length}
+          onClick={event => {
+            const prefs = readPreferences();
+            const next = visibleComposerLabels(prefs, iconsOnly);
+            if (!save(next)) return event.preventDefault();
+            const previous = { composerControlLabels: prefs.composerControlLabels };
+            recordChatStep({
+              kind: "visibility",
+              label: iconsOnly ? "showed chat control labels" : "hid chat control labels",
+              undo: () => Promise.resolve(savePreferences(previous)),
+              redo: () => Promise.resolve(savePreferences(next)),
+            });
+          }}
+        >
+          {iconsOnly ? "Icons and text" : "All icons"}
+        </DropdownMenuItem>
         <DropdownMenuSub onOpenChange={() => setError(null)}>
           <DropdownMenuSubTrigger>Show labels</DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="w-56">

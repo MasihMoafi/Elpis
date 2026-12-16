@@ -466,6 +466,7 @@
     "tests/workflow-provider.test.cts",
     "tests/workflow.test.cts",
     "tests/agent-runs.test.cts",
+    "tests/agent-task.test.cts",
     "tests/agents-icon.test.cts",
     "tests/chat-spacing.test.cts",
     "tests/stop-response.test.cts",

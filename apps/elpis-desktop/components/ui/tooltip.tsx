@@ -10,6 +10,7 @@ function Tooltip({
   children,
   side = "top",
   suppressed = false,
+  keyboardFocused,
   glass = false,
 }: {
   content: ReactNode;
@@ -17,14 +18,16 @@ function Tooltip({
   children: ReactElement<{ "aria-describedby"?: string | undefined }>;
   side?: "top" | "bottom";
   suppressed?: boolean;
+  /** A composite widget may keep keyboard focus on the trigger’s outer container. */
+  keyboardFocused?: boolean | undefined;
   glass?: boolean;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const describedBy =
-    [children.props["aria-describedby"], open && !suppressed ? id : undefined].filter(Boolean).join(" ") || undefined;
+    [children.props["aria-describedby"], (open || keyboardFocused) && !suppressed ? id : undefined].filter(Boolean).join(" ") || undefined;
   return (
-    <Primitive.Root open={suppressed ? false : undefined} onOpenChange={setOpen}>
+    <Primitive.Root open={suppressed ? false : keyboardFocused === undefined ? undefined : keyboardFocused || open} onOpenChange={setOpen}>
       <Primitive.Trigger
         delay={300}
         closeDelay={0}

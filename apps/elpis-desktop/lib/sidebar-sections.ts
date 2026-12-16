@@ -50,6 +50,26 @@ export function sidebarPageDisplay(prefs: PagePreferences, key: SidebarPageKey):
   return sidebarPageVisible(prefs, key) ? visibleDisplay(prefs, key) : "hidden";
 }
 
+export function visibleSidebarPages(prefs: PagePreferences) {
+  const keys: SidebarPageKey[] = [...NAV_PAGES.map(page => page.id), "schedule"];
+  return keys.filter(key => sidebarPageVisible(prefs, key));
+}
+
+export function setVisiblePageIcons(iconsOnly: boolean) {
+  const prefs = readPreferences();
+  const icons = new Set(prefs.sidebarIconPages.split(",").filter(Boolean));
+  for (const key of visibleSidebarPages(prefs)) {
+    if (iconsOnly) icons.add(key);
+    else icons.delete(key);
+  }
+  changePages(
+    "visibility",
+    iconsOnly ? "hid sidebar page labels" : "showed sidebar page labels",
+    { sidebarIconPages: prefs.sidebarIconPages },
+    { sidebarIconPages: [...icons].join(",") },
+  );
+}
+
 function changePages(
   kind: "visibility" | "move",
   label: string,
