@@ -105,6 +105,7 @@ export function createLoveSpotTalk({
     thread,
     entries: entries.map(shown).filter(entry => entry !== null),
     busy: !!sending || !!activeTurnId,
+    activeTurnId,
     error,
     voice: talkVoice.state(),
     matilda,
@@ -412,6 +413,12 @@ export function createLoveSpotTalk({
       return talkVoice.refresh();
     },
     async setVoice(body: Record<string, unknown>) {
+      if (body.migrateMuted === true) {
+        object(body, ["migrateMuted"]);
+        talkVoice.requireAudio();
+        await load();
+        return talkVoice.migrateMuted();
+      }
       object(body, ["enabled"]);
       if (typeof body.enabled !== "boolean") throw new BridgeError("Invalid Voice preference");
       talkVoice.requireAudio();

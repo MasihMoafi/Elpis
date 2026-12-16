@@ -76,7 +76,7 @@ export async function handleLoveSpotRoutes(
   }
   if (url.pathname === "/api/love-spot/voice/settings" && ["GET", "POST"].includes(method)) {
     const voiceState = method === "GET" ? await loveTalk.voice() : await loveTalk.setVoice(await body(request));
-    if (method === "POST") await voice.closeStream();
+    if (method === "POST" && voiceState.muted) await voice.closeStream();
     json(response, 200, voiceState);
     return true;
   }

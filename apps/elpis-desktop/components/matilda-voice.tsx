@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Pause, Phone, PhoneOff, Play } from "lucide-react";
-import { SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
+import { SoundIcon } from "@/components/elpis-icons";
 import { useLiveVoice } from "@/components/live-voice";
 import { useReadAloud } from "@/components/read-aloud";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { setMatildaMuted } from "@/lib/matilda-speech";
 import { MATILDA_SHOTS } from "@/bridge/matilda-face.cts";
 
 export type Mood = Exclude<keyof typeof MATILDA_SHOTS, "listening">;
@@ -143,7 +144,6 @@ export function HerVoiceControls({
         <Phone size={14} />
       </Button>
     ) : null;
-  const muted = !!call?.herMuted;
   return (
     <>
       {/* During a call Pause already silences her; one mute is enough (5 Nov, Masih: "it has two mute buttons, one is enough!").
@@ -152,15 +152,14 @@ export function HerVoiceControls({
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label={muted ? "Unmute Matilda" : "Mute Matilda"}
-          title={muted ? "Unmute Matilda" : "Mute Matilda"}
-          aria-pressed={muted}
+          aria-label="Mute Matilda"
+          title="Mute Matilda"
           onClick={() => {
-            if (call) live?.setHerMuted(!muted);
-            else speech?.stop();
+            speech?.stop();
+            void setMatildaMuted(true);
           }}
         >
-          {muted ? <SoundOffIcon size={16} /> : <SoundIcon size={16} />}
+          <SoundIcon size={16} />
         </Button>
       )}
       {call && (

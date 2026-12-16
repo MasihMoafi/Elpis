@@ -11,7 +11,8 @@ import { entryKey, rememberSubmittedMessages, submittedContent, withSubmittedMes
 import { History, Paperclip, Volume2, VolumeX } from "lucide-react";
 import { Dictation } from "@/components/dictation";
 import { insertTranscript } from "@/lib/dictation";
-import { isSendKey, savePreferences, usePreferences } from "@/lib/preferences";
+import { isSendKey, usePreferences } from "@/lib/preferences";
+import { setMatildaMuted, useMatildaSpeech } from "@/lib/matilda-speech";
 import { useReadAloud } from "@/components/read-aloud";
 import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
 import { herReplies, miniVoice, shownReply, speakReplies } from "@/components/matilda-mini-voice";
@@ -318,6 +319,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
   speechRef.current = speech;
   const preferences = usePreferences();
   const voice = useRef(miniVoice());
+  const sharedVoice = useMatildaSpeech();
   const [voiceError, setVoiceError] = useState(""),
     toldUnavailable = useRef(false);
   const stopSpeech = useCallback(() => {
@@ -337,9 +339,11 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
   useEffect(() => () => stopSpeech(), [stopSpeech]);
   useEffect(() => {
     if (!chat.earlier) return;
+    if (sharedVoice.muted && (voice.current.live || (speech?.active && voice.current.said.has(speech.active))))
+      speech?.stop();
     const unavailable = speakReplies(voice.current, herReplies(chat.conversation.entries.filter(entry => !notice(entry)), chat.earlier), {
       busy: chat.conversation.busy,
-      enabled: preferences.speakMatildaReplies,
+      enabled: !sharedVoice.muted,
       open: id => speech?.live(id) ?? null,
     });
     // Said once per opening, not after every reply while the voice stays unavailable.
@@ -347,7 +351,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
       toldUnavailable.current = true;
       setVoiceError("The selected read aloud source is unavailable. Check Models & accounts.");
     }
-  }, [chat.conversation, chat.earlier, preferences.speakMatildaReplies, speech]);
+  }, [chat.conversation, chat.earlier, sharedVoice.muted, speech]);
   useEffect(() => {
     if (speech?.error) setVoiceError(speech.error.message);
   }, [speech?.error]);
@@ -410,14 +414,14 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           size="icon-sm"
           aria-label="Speak Matilda's replies"
           title="Speak Matilda's replies"
-          aria-pressed={preferences.speakMatildaReplies}
+          aria-pressed={!sharedVoice.muted}
+          disabled={sharedVoice.pending}
           onClick={() => {
-            if (preferences.speakMatildaReplies) stopSpeech();
             setVoiceError("");
-            savePreferences({ speakMatildaReplies: !preferences.speakMatildaReplies });
+            void setMatildaMuted(!sharedVoice.muted);
           }}
         >
-          {preferences.speakMatildaReplies ? <Volume2 size={14} /> : <VolumeX size={14} />}
+          {!sharedVoice.muted ? <Volume2 size={14} /> : <VolumeX size={14} />}
         </Button>
         {before.length > restored.length && (
           <Button
@@ -485,9 +489,9 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           </Button>
         </div>
       )}
-      {voiceError && (
+      {(voiceError || sharedVoice.error) && (
         <p className="matilda-mini-error" aria-live="polite">
-          {voiceError}
+          {voiceError || sharedVoice.error}
         </p>
       )}
       {chat.pictures.notice && <p className="matilda-mini-error" role="alert">{chat.pictures.notice}</p>}

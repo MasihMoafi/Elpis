@@ -16,13 +16,14 @@ export function createTalkVoice({
   threadId: () => string | null;
   publish: () => void;
 }) {
-  let muted = false,
+  let muted = true,
     available = false,
     reason: string | undefined = "",
     voiceError = "",
     feed: SpeechFeed | undefined;
   const state = () => ({
     enabled: available && !muted,
+    muted,
     available,
     reason,
     error: voiceError,
@@ -42,6 +43,7 @@ export function createTalkVoice({
     try {
       muted = await store.voice();
     } catch {
+      muted = true;
       return off("Voice settings could not be read. Writing can continue.");
     }
     try {
@@ -83,11 +85,18 @@ export function createTalkVoice({
     requireAudio: () => {
       if (!audio.available) throw new BridgeError(audio.reason, 403);
     },
+    async migrateMuted() {
+      muted = await store.voice(true, true);
+      if (muted) emit({ type: "stop" });
+      publish();
+      return state();
+    },
     async set(enabled: boolean, writing: Writing | undefined) {
       if (!enabled) emit({ type: "stop" });
       for (const item of writing?.items.values() ?? []) item.buffer.discard();
-      await store.voice(!enabled);
-      await refresh();
+      muted = await store.voice(!enabled);
+      // Muting local playback must not wait for a voice connection check.
+      if (enabled) await refresh();
       if (enabled && available && writing && !writing.done) {
         for (const item of writing.items.values()) item.buffer.discard();
         voiceError = "";

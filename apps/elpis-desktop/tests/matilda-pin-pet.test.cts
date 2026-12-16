@@ -57,14 +57,20 @@ test('small chat dictates into the draft and remembers whether to speak new repl
   let pinned = false, turn = 0, busy = false;
   let entries: { turnId: string; item: object }[] = [];
   const voiced: string[] = [];
+  let muted = false;
+  const voice = () => ({ muted, available: false, enabled: false });
   const f = await fixture({ routes: {
+    '/api/love-spot/voice/settings': (body: { enabled: boolean } | null) => {
+      if (body) muted = !body.enabled;
+      return voice();
+    },
     '/api/love-spot/companion': (body: { action?: string } | null) => {
       if (body?.action === 'pin') pinned = true;
       return { pinned, face: FACE_DATA_URL, threadId: 'chat-a', favorite: null, music: null, reason: '' };
     },
     '/api/love-spot/talk': (body: { text: string } | null) => {
       if (body) { turn++; busy = turn === 1; entries = [...entries, { turnId: String(turn), item: { id: `q${turn}`, type: 'userMessage', content: [{ type: 'text', text: body.text }] } }, { turnId: String(turn), item: { id: `a${turn}`, type: 'agentMessage', text: turn === 1 ? '**Hello** there.' : 'Voice is off.' } }]; }
-      return { entries, busy };
+      return { entries, busy, voice: voice() };
     },
   } });
   t.after(() => f.close());
@@ -114,7 +120,14 @@ test('small chat dictates into the draft and remembers whether to speak new repl
   assert.deepEqual(voiced, ['Hello there.']);
   await f.page.keyboard.press('Escape');
   await f.page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
-  assert.equal(await f.page.getByRole('button', { name: "Speak Matilda's replies" }).getAttribute('aria-pressed'), 'false');
+  const toggle = mini.getByRole('button', { name: "Speak Matilda's replies" });
+  await mini.locator('button[aria-pressed="false"]:enabled[aria-label^="Speak Matilda"]').waitFor();
+  assert.equal(muted, true, 'the bridge owns the mute even without a live voice connection');
+  muted = false;
+  f.emitLoveTalk({ entries, busy, voice: voice() });
+  await mini.locator('button[aria-pressed="true"][aria-label^="Speak Matilda"]').waitFor();
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(voiced, ['Hello there.'], 'another window unmuting never replays history');
 });
 
 test('pinned chat accepts text and images during a reply', async (t: import('node:test').TestContext) => {

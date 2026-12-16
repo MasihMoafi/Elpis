@@ -145,7 +145,7 @@ test("a text-only model does not disable real-time Voice while typed read-aloud 
   );
   assert.deepEqual(
     (await f.talk.read()).voice,
-    { enabled: true, available: true, reason: "", error: "" },
+    { enabled: true, muted: false, available: true, reason: "", error: "" },
     "text-only image support does not disable real-time Voice",
   );
   assert.match(

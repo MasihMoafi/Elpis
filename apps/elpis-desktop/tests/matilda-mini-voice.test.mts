@@ -115,3 +115,18 @@ test("with her voice off, or after he stops her, nothing more of the reply is sp
   speakReplies(voice, reply("Hello there. More words. And the end."), { busy: false, enabled: true, open });
   assert.deepEqual(fed, ["Hello there. "], "stopped mid-reply stays stopped");
 });
+
+test("unmuting a growing reply speaks only the words added after unmute", () => {
+  const voice = miniVoice(), played: string[] = [];
+  const update = (text: string, enabled: boolean, busy = true) =>
+    speakReplies(voice, [{ id: "turn:reply", text }], {
+      busy, enabled,
+      open: () => ({ feed: value => played.push(value.trim()), end() {}, done: Promise.resolve() }),
+    });
+  update("First. ", true);
+  update("First. Quiet words. ", false);
+  update("First. Quiet words. ", true);
+  update("First. Quiet words. New words. ", true);
+  update("First. Quiet words. New words.", true, false);
+  assert.deepEqual(played, ["First.", "New words."]);
+});

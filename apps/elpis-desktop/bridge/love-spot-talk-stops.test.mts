@@ -296,3 +296,28 @@ test("one Matilda setting: off refuses every message and stops her; her model is
   await f.talk.send({ text: "Back again" });
   assert.equal(f.sent.length, 4);
 });
+
+test("a legacy mini-chat mute wins once, even offline, and a later explicit unmute survives another window", async t => {
+  const f = await fixture(t);
+  await fs.writeFile(path.join(f.directory, ".voice.json"), JSON.stringify({ muted: false }));
+  f.client.voiceStatus = async () => ({ available: false });
+  const updates: boolean[] = [];
+  const stop = await f.talk.watch(value => { updates.push(value.voice.muted); });
+  t.after(() => { stop(); });
+  assert.equal((await f.talk.read()).voice.muted, false);
+  await f.talk.setVoice({ migrateMuted: true });
+  assert.equal(updates.at(-1), true);
+  assert.equal(await f.store.voice(), true);
+  const offline = await f.talk.setVoice({ enabled: true });
+  assert.equal(offline.enabled, false);
+  assert.equal(offline.muted, false);
+  assert.equal(updates.at(-1), false);
+  f.client.voiceStatus = async () => ({ available: true });
+  const other = createLoveSpotTalk({
+    client: f.client as unknown as Parameters<typeof createLoveSpotTalk>[0]["client"],
+    store: f.store, audio: enabledAudio,
+  });
+  t.after(() => other.close());
+  assert.equal((await other.setVoice({ migrateMuted: true })).enabled, true);
+  assert.equal(await f.store.voice(), false);
+});

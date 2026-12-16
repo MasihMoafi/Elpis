@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useReadAloud } from "@/components/read-aloud";
 import { api, type Entry } from "@/lib/api";
+import { useMatildaSpeech } from "@/lib/matilda-speech";
 import { entryKey } from "@/lib/submitted-messages";
 import { errorText } from "@/lib/error-text.mts";
 
@@ -19,8 +20,7 @@ export function MatildaAutoVoice({
   disabled: boolean;
 }) {
   const speech = useReadAloud();
-  const latest = useRef({ speech, threadId, disabled });
-  latest.current = { speech, threadId, disabled };
+  const voice = useMatildaSpeech();
   const alive = useRef(false),
     spoken = useRef(new Set<string>());
   const [ready, setReady] = useState(false),
@@ -39,7 +39,11 @@ export function MatildaAutoVoice({
     };
   }, [threadId]);
   useEffect(() => {
-    if (!ready || disabled || !activeTurnId || !latest.current.speech || spoken.current.has(activeTurnId)) return;
+    if (!voice.enabled) {
+      if (voice.muted && activeTurnId) spoken.current.delete(activeTurnId);
+      return;
+    }
+    if (!ready || disabled || !activeTurnId || !speech || spoken.current.has(activeTurnId)) return;
     const entry = entries.find(
       entry =>
         entry.turnId === activeTurnId &&
@@ -51,15 +55,8 @@ export function MatildaAutoVoice({
     if (!entry) return;
     spoken.current.add(activeTurnId);
     setError("");
-    void api<{ enabled: boolean }>("/love-spot/voice/settings")
-      .then(voice => {
-        if (alive.current && latest.current.threadId === threadId && !latest.current.disabled && voice.enabled)
-          latest.current.speech?.stream(entryKey(entry));
-      })
-      .catch(cause => {
-        if (alive.current) setError(errorText(cause, "Automatic voice could not start."));
-      });
-  }, [ready, disabled, activeTurnId, entries, threadId]);
+    speech.stream(entryKey(entry));
+  }, [ready, disabled, activeTurnId, entries, speech, voice]);
   return error ? (
     <p role="alert" className="text-sm text-destructive">
       {error}

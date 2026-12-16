@@ -10,6 +10,7 @@ import { api, sessionReady } from "@/lib/api";
 import { READ_ALOUD_AUDIO } from "@/lib/love-spot-audio";
 import { errorText } from "@/lib/error-text.mts";
 import { playStreamingAudio } from "@/lib/streaming-audio";
+import { useMatildaSpeech } from "@/lib/matilda-speech";
 import { appStorage } from "@/lib/projects";
 const SpeechContext = createContext<Speech | null>(null);
 export const useReadAloud = () => useContext(SpeechContext);
@@ -54,6 +55,10 @@ export function ReadAloud({
     try { appStorage().setItem(speedKey, String(value)); } catch { /* Applies for this session. */ }
   }
   const call = useRef<Playback | null>(null);
+  const voice = useMatildaSpeech(!!call.current);
+  useEffect(() => {
+    if (call.current && voice.muted && !voice.pending) stop();
+  }, [voice]);
   const [replay] = useState(replayBuffer);
   const local = useRef<{
     controller: AbortController;

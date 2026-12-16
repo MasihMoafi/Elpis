@@ -57,7 +57,8 @@ export function speakReplies(
     const shown = shownReply(text);
     if (state.suppress || state.stopped.has(id) || !enabled) {
       state.said.set(id, wordCount(speakable(shown)));
-      state.stopped.add(id);
+      if (state.suppress) state.stopped.add(id);
+      if (!enabled) state.live = null;
       continue;
     }
     const ready = speakablePrefix(shown, busy),
