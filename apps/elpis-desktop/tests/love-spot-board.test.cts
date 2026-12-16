@@ -322,8 +322,16 @@ test('the Matilda replies switch keeps her quiet while he draws, and she answers
     const replies = f.page.getByRole('switch', { name: 'Matilda', exact: true });
     await replies.waitFor();
     assert.equal(await replies.getAttribute('aria-checked'), 'true', 'replies are on by default');
-    await replies.click();
-    assert.equal(await replies.getAttribute('aria-checked'), 'false');
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await f.page.route('**/api/love-spot/matilda', async route => {
+      if (route.request().method() === 'POST') await pending;
+      await route.fallback();
+    });
+    try {
+      await replies.click();
+      assert.equal(await replies.getAttribute('aria-checked'), 'false', 'quiet while the setting is still saving');
+    } finally { release(); }
     await note(f, 'Drawing for you, stay quiet');
     await f.page.waitForTimeout(4000);
     assert.equal(f.turns.length, 0, 'with replies off she sends nothing while he draws');

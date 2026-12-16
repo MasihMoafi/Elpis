@@ -122,10 +122,7 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
       repliesRef.current = false;
       void matilda.quiet();
     }
-    void shared.update({ replies: on }).catch(error => {
-      repliesRef.current = replies;
-      report(error);
-    });
+    void shared.update({ replies: on }).catch(report);
   };
   const boardTurn = useRef<string | null>(null);
   const latestVoice = useRef(voice);

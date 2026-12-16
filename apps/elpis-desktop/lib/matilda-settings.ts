@@ -44,6 +44,9 @@ export function useMatildaSettings() {
       stop();
     };
   }, [confirm]);
+  // Silence locally on click, even if a model save is ahead of this request.
+  // Never start replying on an unconfirmed enable.
+  const [quietRequests, setQuietRequests] = useState(0);
   const pending = useRef(Promise.resolve());
   const save = useCallback(async (change: Change) => {
     try {
@@ -57,9 +60,13 @@ export function useMatildaSettings() {
   }, [confirm]);
   // Preserve the order of picks in this window even if the previous save failed.
   const update = useCallback((change: Change) => {
-    const next = pending.current.then(() => save(change));
+    const quiet = "replies" in change && !change.replies;
+    if (quiet) setQuietRequests(count => count + 1);
+    const next = pending.current.then(() => save(change)).finally(() => {
+      if (quiet) setQuietRequests(count => count - 1);
+    });
     pending.current = next.catch(() => {});
     return next;
   }, [save]);
-  return { settings, update };
+  return { settings: quietRequests && settings ? { ...settings, replies: false } : settings, update };
 }
