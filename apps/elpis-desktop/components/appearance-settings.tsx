@@ -145,7 +145,7 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
           />
         </SettingRow>
         <SettingRow title="Colour palette" description="Choose Elpis colours or make and save your own full theme.">
-          <div className="flex min-w-0 flex-wrap gap-2">
+          <div className="flex w-52 min-w-0 max-w-full flex-col gap-2 [&>.settings-choice]:w-full">
             <Choice
               label="Theme palette"
               value={selectedId}
