@@ -11,6 +11,8 @@ import rehypeKatex from "rehype-katex";
 import { dollarMath } from "@/lib/dollar-math";
 import "katex/dist/katex.min.css";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { copyMath } from "@/lib/copy-math";
 import { FileRefLink } from "@/components/file-ref";
 import { linkFilePaths, parseHref, resolveRef } from "@/lib/file-refs";
 import { fileAssetUrl, fileScope, useHost } from "@/lib/files-pane";
@@ -146,6 +148,16 @@ const components: Components = {
       directional(tag),
     ]),
   ),
+  input: ({ type, checked, defaultChecked }) =>
+    type === "checkbox" ? (
+      <Checkbox
+        checked={checked ?? defaultChecked ?? false}
+        disabled
+        readOnly
+        aria-label="Task"
+        className="me-1.5 inline-flex align-middle"
+      />
+    ) : null,
   pre: ({ node, ...props }) => (
     <CodeBlock
       language={languageOf(node)}
@@ -173,33 +185,6 @@ const HIGHLIGHT: NonNullable<React.ComponentProps<typeof Markdown>["rehypePlugin
 const urlTransform = (url: string) => (url.startsWith("file:///") ? url : defaultUrlTransform(url));
 const PLUGINS = [remarkGfm, remarkMath, linkFilePaths];
 const noImage = ({ alt }: React.ComponentProps<"img">) => (alt ? <span>{alt}</span> : null);
-
-// KaTeX renders both accessible MathML and visual HTML. Copy one TeX expression
-// per formula, including when a drag starts or ends inside a superscript.
-function copyMath(event: React.ClipboardEvent<HTMLDivElement>) {
-  const selection = window.getSelection();
-  if (!selection?.rangeCount || selection.isCollapsed) return;
-  const range = selection.getRangeAt(0).cloneRange();
-  const formula = (node: Node) =>
-    (node instanceof Element ? node : node.parentElement)?.closest(".katex-display, .katex");
-  const start = formula(range.startContainer);
-  const end = formula(range.endContainer);
-  if (start) range.setStartBefore(start.closest(".katex-display") ?? start);
-  if (end) range.setEndAfter(end.closest(".katex-display") ?? end);
-
-  const copy = document.createElement("div");
-  copy.append(range.cloneContents());
-  const annotations = copy.querySelectorAll('.katex-mathml annotation[encoding="application/x-tex"]');
-  if (!annotations.length) return;
-  event.clipboardData.setData("text/html", copy.innerHTML);
-  for (const annotation of annotations) {
-    const display = annotation.closest(".katex-display");
-    const delimiter = display ? "$$" : "$";
-    (display ?? annotation.closest(".katex"))?.replaceWith(delimiter + annotation.textContent + delimiter);
-  }
-  event.clipboardData.setData("text/plain", copy.textContent);
-  event.preventDefault();
-}
 
 type MarkdownProps = { text: string; file?: { cwd: string; path: string }; allowImages?: boolean };
 function MarkdownBody({

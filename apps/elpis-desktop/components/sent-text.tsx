@@ -1,0 +1,59 @@
+"use client";
+
+import { Fragment, memo, type ReactNode } from "react";
+import katex from "katex";
+import { displaySentEmoji } from "@/components/custom-emoji";
+import { codeRanges, isCurrency } from "@/lib/dollar-math";
+
+// Only the display changes. Never send normalized text back into editing, history or the model.
+const explicit = /(\b(?:[a-z][a-z\d+.\-]*:\/\/|www\.)\S+)|(?<!\\)\\\[([\s\S]+?)\\\]|(?<!\\)\\\(([^\n]+?)\\\)|(?<!\\)\$\$([^$]+)\$\$|(?<![\\$])\$(?![\s$])([^$\n]+?)(?<![\\\s])\$(?![\d$])/giu;
+// Restrict inferred powers to short mathematical operands. Never join separate lines or consume bold prose.
+const power = /(?<![\p{L}\p{N}_.\\$^]|\*\*)([a-zA-Z]|\d+|\([a-zA-Z0-9+\- ]{1,40}\))[ \t]*(?:\*\*|\^)[ \t]*(-?\d+|[a-zA-Z]|\([a-zA-Z0-9+\- ]{1,40}\))(?![\p{L}\p{N}_]|\.\d|\*\*|\^)/gu;
+
+function math(source: string, fallback: string, displayMode: boolean) {
+  if (!source.trim()) return fallback;
+  try {
+    const html = katex.renderToString(source, {
+      trust: false, throwOnError: true, maxSize: 20, maxExpand: 500, displayMode,
+    });
+    return <span data-sent-source={fallback} dir="ltr" dangerouslySetInnerHTML={{ __html: html }} />;
+  } catch {
+    return fallback;
+  }
+}
+
+function inferred(text: string) {
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const match of text.matchAll(power)) {
+    const [raw, base, exponent] = match;
+    if (/[a-z]{2}|\( *\)/i.test(raw)) continue;
+    parts.push(<Fragment key={match.index}>{displaySentEmoji(text.slice(at, match.index))}
+      {math(base + "^{" + exponent + "}", raw, false)}</Fragment>);
+    at = match.index + raw.length;
+  }
+  return <>{parts}{displaySentEmoji(text.slice(at))}</>;
+}
+
+function prose(text: string) {
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const match of text.matchAll(explicit)) {
+    const [raw, url, block, inline, dollars, single] = match;
+    if (single && isCurrency(text, match.index)) continue;
+    parts.push(<Fragment key={match.index}>{inferred(text.slice(at, match.index))}
+      {url ?? math(block ?? inline ?? dollars ?? single!, raw, !!(block || dollars))}</Fragment>);
+    at = match.index + raw.length;
+  }
+  return <>{parts}{inferred(text.slice(at))}</>;
+}
+
+export const SentText = memo(function SentText({ text }: { text: string }) {
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const { start, end } of codeRanges(text)) {
+    parts.push(<Fragment key={start}>{prose(text.slice(at, start))}{text.slice(start, end)}</Fragment>);
+    at = end;
+  }
+  return <>{parts}{prose(text.slice(at))}</>;
+});

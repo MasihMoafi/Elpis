@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { emojiSymbol, emojiToken } from "@/lib/chat-emoji";
 
 function emoji(key: string, description: string, src: string) {
   const name = `:${key}:`;
@@ -34,13 +35,20 @@ export function EmojiProvider({ children }: { children: ReactNode }) {
   return <EmojiContext.Provider value={items}>{children}</EmojiContext.Provider>;
 }
 
-function InlineEmoji({ name }: { name: string }) {
+function InlineEmoji({ name, symbol }: { name: string; symbol?: string | undefined }) {
   const item = useContext(EmojiContext).get(name);
-  return item ? <img className="inline-emoji" src={item.src} alt={item.description} title={name} draggable={false} /> : name;
+  if (item) return <img className="inline-emoji" src={item.src} alt={item.description} data-sent-source={name} title={name} draggable={false} />;
+  return symbol ? <span data-sent-source={name}>{symbol}</span> : name;
 }
 
 export function displayCustomEmoji(text: string) {
   if (!text.includes(":")) return text;
   return text.split(/(:[a-z_]{1,24}:)/gu).map((part, index) =>
     index % 2 ? <InlineEmoji key={index} name={part} /> : part);
+}
+
+/** Only sent prose expands shortcuts. An existing personal :name: always wins. */
+export function displaySentEmoji(text: string) {
+  return text.split(emojiToken).map((part, index) =>
+    index % 2 ? <InlineEmoji key={index} name={part} symbol={emojiSymbol(part)} /> : displayCustomEmoji(part));
 }

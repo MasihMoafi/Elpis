@@ -19,6 +19,7 @@ type Locator = {
   click(options?: object): Promise<void>;
   count(): Promise<number>;
   fill(value: string): Promise<void>;
+  press(key: string): Promise<void>;
 };
 type Page = { getByRole(role: string, options?: object): Locator; reload(): Promise<void> };
 type FixtureArgs = { page: Page; link(id: string): Locator; strip: Locator; names(): Promise<string[]>; shown(): Promise<string>; composer: Locator; posts: string[]; reads: string[]; shoot(name: string): Promise<void>; terminal(): Promise<unknown>; commands(): Promise<string[]>; port: number };
@@ -84,6 +85,35 @@ test('model and effort stay in their own draft tab', () => fixture(async ({ page
   await strip.getByRole('tab').nth(0).click();
   await eventually(async () => assert.equal(await controlValue(model), 'gpt-6-luna'));
   assert.equal(await controlValue(effort), 'high');
+}));
+
+test('/clear keeps fresh typing through tab changes and reload without replacing the New chat draft', () => fixture(async ({ page, link, strip, composer, posts }) => {
+  await composer.fill('Draft before opening the parser');
+  await link('chat-one').click();
+  await strip.getByRole('tab', { name: 'Fix the parser' }).waitFor();
+  await composer.fill('/clear');
+  await page.getByRole('listbox', { name: 'Slash commands' }).waitFor();
+  await composer.press('Enter');
+  await strip.getByRole('tab', { name: 'New chat' }).waitFor();
+  assert.equal(await controlValue(composer), '');
+  await composer.fill('Fresh draft');
+  await page.getByRole('button', { name: 'New chat tab', exact: true }).click();
+  assert.equal(await controlValue(composer), '');
+  await composer.fill('Sibling draft');
+  const tabs = strip.getByRole('tab');
+  await tabs.nth(0).click();
+  await eventually(async () => assert.equal(await controlValue(composer), 'Fresh draft'));
+  await page.reload();
+  await eventually(async () => assert.equal(await controlValue(composer), 'Fresh draft'));
+  await tabs.nth(1).click();
+  await eventually(async () => assert.equal(await controlValue(composer), 'Sibling draft'));
+  await tabs.nth(0).click();
+  await link('chat-one').click();
+  await strip.getByRole('tab', { name: 'Fix the parser' }).waitFor();
+  assert.equal(await controlValue(composer), '', 'the original chat does not retain the slash command');
+  await page.getByRole('button', { name: 'New chat', exact: true }).nth(0).click();
+  await eventually(async () => assert.equal(await controlValue(composer), 'Draft before opening the parser'));
+  assert.deepEqual(posts.filter(path => path === '/api/threads' || path.endsWith('/turns')), []);
 }));
 
 test('the top strip holds chats: + opens an empty sibling chat, a tab switches to its chat, drafts stay with their chat', () => fixture(async ({ page, link, strip, names, shown, composer, posts }) => {

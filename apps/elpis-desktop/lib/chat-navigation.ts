@@ -9,6 +9,8 @@ import {
   closeTab,
   cycle,
   makeTab,
+  newChatDraftKey,
+  rememberClearedDraft,
   tabFor,
   type ChatTab,
 } from "@/lib/chat-tabs";
@@ -78,6 +80,7 @@ export function createChatNavigation({
     session.setSubmissions(previous => previous.some(sent => sent.scope === draftKey)
       ? previous.filter(sent => sent.scope !== draftKey)
       : previous);
+    updateTabs(rememberClearedDraft(tabsRef.current, draftKey));
     newDraftKey.current = draftKey;
     request.current++;
     stickToBottom.current = true;
@@ -100,7 +103,7 @@ export function createChatNavigation({
   const newChat = () => {
     setProjectId(null);
     setCwd("");
-    openNewChat(activeTab(tabsRef.current)!.draftKey ?? "new");
+    openNewChat(newChatDraftKey(activeTab(tabsRef.current)!));
   };
   /** An empty tab keeps its unsent text under its own key; the first one uses the project's new-chat draft. */
   const tabDraftKey = (tab: ChatTab) => tab.draftKey ?? "new";

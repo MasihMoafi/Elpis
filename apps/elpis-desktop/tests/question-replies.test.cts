@@ -35,7 +35,7 @@ type Fixture = {
   close(): Promise<void>;
   copied(): Promise<string>
 };
-type Options = { colorScheme?: string; running?: boolean; chat?: [string, string, string, unknown[]?][]; routes?: Record<string, () => object> };
+type Options = { height?: number; width?: number; colorScheme?: string; running?: boolean; chat?: [string, string, string, unknown[]?][]; routes?: Record<string, () => object> };
 const { fixture } = require('./parity-fixture.cts') as { fixture(options: Options & { height: number }): Promise<Fixture> };
 
 const first = {
@@ -171,6 +171,34 @@ test('an async choice sends only on Submit, steering the running chat without cl
   assert.deepEqual(f.posts.filter(post => post.path.endsWith('/steer')).map(post => post.body.text), [envelope([audience])]);
   assert.equal(await f.composer.inputValue(), 'Unrelated draft');
   await card.waitFor({ state: 'hidden' });
+  assert.deepEqual(f.errors, []);
+});
+
+test('short questions fit above the draft and pointer choices keep the reading position', async t => {
+  const f = await using(t, { width: 1024, height: 660, colorScheme: 'dark' });
+  await f.composer.fill('Unrelated draft');
+  emitItem(f, { ...ask, questions: [...ask.questions, { title: 'What language?', options: ['English', 'فارسی'] }] });
+  const card = cardOf(f);
+  const choice = card.getByRole('radio', { name: 'Customers' });
+  await choice.waitFor();
+  const fits = () => card.evaluate(node => {
+    const body = node.querySelector('.decision-body')!;
+    const host = node.closest('.async-questions')!;
+    return [body, host].every(element => element.scrollHeight <= element.clientHeight + 1 &&
+      element.scrollWidth <= element.clientWidth + 1);
+  });
+  assert.equal(await fits(), true, 'both questions and actions fit without scrolling');
+  const top = await choice.evaluate(node => node.getBoundingClientRect().top);
+  await choice.click();
+  await f.page.waitForFunction(() => document.activeElement?.getAttribute('aria-checked') === 'true');
+  assert.equal(await choice.evaluate(node => node === document.activeElement), true);
+  assert.equal(await choice.evaluate(node => node.getBoundingClientRect().top), top);
+  assert.equal(await fits(), true);
+  await choice.press('2');
+  await f.page.waitForFunction(() => document.activeElement?.textContent === 'Submit');
+  assert.equal(await card.getByRole('radio', { name: 'فارسی' }).evaluate(node => node.getAttribute('aria-checked')), 'true');
+  assert.equal(await f.composer.inputValue(), 'Unrelated draft');
+  assert.equal(f.posts.some(post => /\/(steer|turns)$/.test(post.path)), false);
   assert.deepEqual(f.errors, []);
 });
 

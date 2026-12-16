@@ -11,6 +11,8 @@ export type ChatTab = {
   title?: string;
   /** Where an empty tab keeps its unsent text; tabs without one use the project's new-chat draft. */
   draftKey?: string;
+  /** New chat still opens the original draft while this tab shows a fresh /clear draft. */
+  newChatDraftKey?: string;
 };
 export type ChatTabs = { tabs: ChatTab[]; activeId: string };
 
@@ -31,6 +33,19 @@ export function startTabs(): ChatTabs {
 
 export const activeTab = (state: ChatTabs) => state.tabs.find(tab => tab.id === state.activeId) ?? state.tabs[0];
 export const tabFor = (state: ChatTabs, threadId: string) => state.tabs.find(tab => tab.threadId === threadId);
+
+export const newChatDraftKey = (tab: ChatTab) => tab.newChatDraftKey ?? tab.draftKey ?? "new";
+
+/** Returning to a cleared tab should reopen its draft without replacing the regular New chat draft. */
+export function rememberClearedDraft(state: ChatTabs, draftKey: string): ChatTabs {
+  const tab = activeTab(state);
+  if (!tab || tab.draftKey === draftKey || (!tab.newChatDraftKey && !draftKey.startsWith("clear-"))) return state;
+  const { newChatDraftKey: _, ...rest } = tab;
+  const next = draftKey.startsWith("clear-")
+    ? { ...rest, draftKey, newChatDraftKey: newChatDraftKey(tab) }
+    : { ...rest, draftKey: newChatDraftKey(tab) };
+  return { ...state, tabs: state.tabs.map(item => item === tab ? next : item) };
+}
 
 /** Opens a tab at the end and shows it. */
 export function addTab(state: ChatTabs, tab: ChatTab = makeTab()): ChatTabs {
@@ -123,6 +138,8 @@ export function readTabs(storage: TabStorage): ChatTabs | null {
         id: raw.id,
         threadId: raw.threadId,
         ...(typeof raw.title === "string" && raw.title ? { title: raw.title.slice(0, 200) } : {}),
+        ...(typeof raw.newChatDraftKey === "string" && raw.newChatDraftKey
+          ? { newChatDraftKey: raw.newChatDraftKey.slice(0, 200) } : {}),
         ...(typeof raw.draftKey === "string" && raw.draftKey ? { draftKey: raw.draftKey.slice(0, 200) } : {}),
       });
     }

@@ -16,8 +16,10 @@ import {
 } from "lucide-react";
 import { MoreMenu, RightClickMenu, type MenuAction } from "@/components/action-menu";
 import { Button } from "@/components/ui/button";
-import { displayEmoji, MessageInput } from "@/components/message-input";
+import { MessageInput } from "@/components/message-input";
+import { SentText } from "@/components/sent-text";
 import { CopyButton } from "@/components/markdown-text";
+import { copyMath } from "@/lib/copy-math";
 import { plainText } from "@/lib/message-copy";
 import { InkRow } from "@/components/ink-row";
 import { messageDomId } from "@/lib/message-reply";
@@ -329,13 +331,14 @@ export function UserMessage({
         {replyContent}
         <div
           ref={bodyRef}
+          onCopy={copyMath}
           className="message-body"
           dir="auto"
           data-clamped={folded ? "" : undefined}
           tabIndex={folded ? 0 : undefined}
           onScroll={event => markOverflow(event.currentTarget)}
         >
-          {bodyContent ?? displayEmoji(body)}
+          {bodyContent ?? <SentText text={body} />}
         </div>
         {long && (
           <Button

@@ -10,7 +10,13 @@ const PROMPT = 'Private pencil verdict 714\n\nمتن فارسی';
 const user = (turnId: string, id: string, text: string) => ({ turnId, item: { id, type: 'userMessage', content: [{ type: 'text', text }] } });
 const reply = (turnId: string, text: string) => ({ turnId, item: { id: `reply-${turnId}`, type: 'agentMessage', text } });
 type Locator = { evaluate<T>(fn: (element: Element) => T): Promise<T>; locator(selector: string): Locator; filter(options: object): Locator; getByRole(role: string, options?: object): Locator; click(): Promise<void>; dblclick(): Promise<void>; fill(value: string): Promise<void>; press(value: string): Promise<void>; inputValue(): Promise<string>; innerText(): Promise<string>; count(): Promise<number>; waitFor(): Promise<void> };
-type Page = { locator(selector: string): Locator; getByRole(role: string, options: object): Locator; getByText(text: string, options: object): Locator };
+type Page = {
+  locator(selector: string): Locator;
+  getByRole(role: string, options: object): Locator;
+  getByText(text: string, options: object): Locator;
+  keyboard: { press(key: string): Promise<void> };
+  evaluate<T>(fn: () => Promise<T>): Promise<T>;
+};
 type Fixture = {
   emit(event: string, data: object): void;
   page: Page;
@@ -27,12 +33,12 @@ const eventually = async (check: () => Promise<void>) => {
   const deadline = Date.now() + 4000;
   for (;;) { try { return await check(); } catch (error) { if (Date.now() >= deadline) throw error; await new Promise(resolve => setTimeout(resolve, 40)); } }
 };
-async function using(t: TestContext, extra: Record<string, unknown>, run: (f: Fixture, control: Control) => Promise<void>) {
-  const history: History = [user('earlier', 'earlier-user', 'Earlier input'), reply('earlier', 'Earlier reply'), user('latest', 'latest-user', PROMPT)];
+async function using(t: TestContext, extra: Record<string, unknown>, run: (f: Fixture, control: Control) => Promise<void>, { prompt = PROMPT, colorScheme = 'light', nativeClipboard = false } = {}) {
+  const history: History = [user('earlier', 'earlier-user', 'Earlier input'), reply('earlier', 'Earlier reply'), user('latest', 'latest-user', prompt)];
   let fail = true;
   const f = await fixture({
     ...(process.env.ELPIS_MESSAGE_EDIT_STATIC_DIR ? { staticDir: process.env.ELPIS_MESSAGE_EDIT_STATIC_DIR } : {}),
-    chat: [['earlier', 'Earlier input', 'Earlier reply']], height: 900,
+    chat: [['earlier', 'Earlier input', 'Earlier reply']], height: 900, colorScheme, nativeClipboard,
     routes: {
       '/api/threads/chat-a/resume': () => ({ thread, activeTurnId: null }),
       '/api/threads/chat-a': () => ({ thread, data: [...history].reverse(), nextCursor: 'older-page' }),
@@ -44,6 +50,55 @@ async function using(t: TestContext, extra: Record<string, unknown>, run: (f: Fi
   await f.open('chat-a');
   await run(f, { history, allow: () => { fail = false; } });
   assert.deepEqual(f.errors, []);
+}
+
+test('reply tasks expose their completion state without making ordinary bullets interactive', t => using(t, {
+  '/api/threads/chat-a': () => ({ thread, nextCursor: null, data: [
+    reply('latest', '- [x] Reviewed\n- [ ] Pending\n- Ordinary note'), user('latest', 'latest-user', 'List progress'),
+    reply('earlier', 'Earlier reply'), user('earlier', 'earlier-user', 'Earlier input'),
+  ] }),
+}, async ({ page }) => {
+  const row = (text: string) => page.locator('.message.agent .markdown li').filter({ hasText: text });
+  await row('Ordinary note').waitFor();
+  assert.equal(await row('Reviewed').getByRole('checkbox', { checked: true, disabled: true }).count(), 1);
+  assert.equal(await row('Pending').getByRole('checkbox', { checked: false, disabled: true }).count(), 1);
+  assert.equal(await row('Ordinary note').getByRole('checkbox').count(), 0);
+}));
+
+for (const colorScheme of ['light', 'dark']) {
+  const literals = [
+    '**bold** x<3 <30 foo:cry :crying',
+    'https://example.org/m**2/:cry',
+    '`m**2 :cry` and ``a ` b <3 m**2``',
+    '```txt\n$x^2$ :D =)))\n```',
+  ];
+  const prompt = ['Area m**2 costs $5 and $x^2$ follows.', 'سلام :cry، <3 :D =))) :butt:', ...literals].join('\n');
+  test(`sent formulas and emoji preserve literal text and the source for Copy and Edit · ${colorScheme}`, t => using(t, {}, async ({ page }) => {
+    const turn = page.locator('.user-turn').filter({ hasText: 'Area' });
+    const body = turn.locator('.message-body');
+    assert.deepEqual(await body.evaluate(element =>
+      Array.from(element.querySelectorAll('math annotation'), node => node.textContent)), ['m^{2}', 'x^2']);
+    const visible = await body.innerText();
+    assert.ok(visible.includes('costs $5 and'));
+    assert.ok(visible.includes('سلام 😢، ❤️ 😃 🤣'));
+    assert.equal(await body.getByRole('img', { name: 'Cheeky heart' }).count(), 1);
+    for (const literal of literals) assert.ok(visible.includes(literal), literal);
+    const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+    await turn.getByRole('button', { name: 'Copy message', exact: true }).click();
+    await turn.getByRole('status').filter({ hasText: /^Copied$/ }).waitFor();
+    assert.equal(await clipboard(), prompt);
+    await body.evaluate(element => window.getSelection()!.selectAllChildren(element.querySelector('.katex-html .msupsub')!));
+    await page.keyboard.press('ControlOrMeta+c');
+    assert.equal(await clipboard(), 'm**2');
+    await body.evaluate(element => window.getSelection()!.selectAllChildren(element));
+    await page.keyboard.press('ControlOrMeta+c');
+    assert.equal(await clipboard(), prompt);
+    await turn.getByRole('button', { name: 'Edit message', exact: true }).click();
+    const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+    assert.equal(await edit.inputValue(), prompt);
+    await edit.press('Escape');
+    assert.equal(await body.innerText(), visible);
+  }, { prompt, colorScheme, nativeClipboard: true }));
 }
 
 test('draft, sent message and inline edit keep the same text insets', t => using(t, {}, async ({ page, composer }) => {

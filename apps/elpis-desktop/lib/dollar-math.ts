@@ -2,6 +2,11 @@
 const AMOUNT =
   /^\d[\d,]*(?:\.\d+)?(?:[kKmMbB]\b)?(?:$|\*\*|[.,;:!?)\]]+(?:\s|$)|\s+(?:\*\*|[^\s+\-=<>*/^\\×·])|\s*$|[-–]\$|\/[A-Za-z])/;
 
+export function isCurrency(part: string, at: number) {
+  // A compact fraction with its own closing dollar ($1/x$) is not a rate ($5/month).
+  return AMOUNT.test(part.slice(at + 1, at + 40)) && !/^\d+(?:\.\d+)?\/[^\s$]+\$(?!\d)/.test(part.slice(at + 1));
+}
+
 /**
  * A dollar that is not the edge of a formula is written as money: `\$`. Two rules decide. A dollar followed by a
  * number and then a word, a bold mark, the end of the sentence or a range ("$5-$10") is an amount. Of the dollars
@@ -16,9 +21,7 @@ function money(part: string): string {
   const dollars: number[] = [];
   for (let at = 0; at < part.length; at++) {
     if (!single(at)) continue;
-    // A compact fraction with its own closing dollar ($1/x$) is not a rate ($5/month).
-    const amount = AMOUNT.test(part.slice(at + 1, at + 40));
-    if (amount && !/^\d+(?:\.\d+)?\/[^\s$]+\$(?!\d)/.test(part.slice(at + 1))) escaped.add(at);
+    if (isCurrency(part, at)) escaped.add(at);
     else dollars.push(at);
   }
   for (let i = 0; i < dollars.length; i++) {
@@ -57,11 +60,19 @@ function bracketDisplay(match: string, math: string, offset: number, source: str
  * a dollar of an amount of money is no formula. */
 export function dollarMath(text: string): string {
   if (!text.includes("\\(") && !text.includes("\\[") && !text.includes("$")) return text;
-  // Fences can contain shorter runs of the marker. While streaming, leave
-  // everything after an unclosed fence untouched, including partial formulas.
+  let result = "";
+  let start = 0;
+  for (const range of codeRanges(text)) {
+    result += prose(text.slice(start, range.start)) + text.slice(range.start, range.end);
+    start = range.end;
+  }
+  return result + prose(text.slice(start));
+}
+
+/** A fenced block includes shorter runs of its marker and, while open, the rest of the message. */
+export function* codeRanges(text: string) {
   const code = /^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})([^\n]*)|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\3(?!`)/gm;
   let fence: string | undefined;
-  let result = "";
   let start = 0;
   for (const match of text.matchAll(code)) {
     const marker = match[1];
@@ -69,16 +80,13 @@ export function dollarMath(text: string): string {
       if (!marker?.startsWith(fence) || match[2]?.trim()) continue;
       fence = undefined;
     } else {
-      result += prose(text.slice(start, match.index));
       start = match.index;
       fence = marker;
       if (fence) continue;
     }
-    const end = match.index + match[0].length;
-    result += text.slice(start, end);
-    start = end;
+    yield { start, end: match.index + match[0].length };
   }
-  return result + (fence ? text.slice(start) : prose(text.slice(start)));
+  if (fence) yield { start, end: text.length };
 }
 
 function prose(part: string): string {

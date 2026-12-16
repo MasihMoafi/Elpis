@@ -44,7 +44,7 @@ export function AsyncQuestions({
     void send(questionReplyMessage(replies), "steer");
   }
   return (
-    <div className="async-questions mx-auto max-h-[35vh] w-full max-w-[var(--transcript-width,740px)] overflow-y-auto">
+    <div className="async-questions mx-auto mb-2 w-full max-w-[var(--transcript-width,740px)]">
       {draft?.collapsed === key ? (
         <Button size="sm" variant="ghost" onClick={() => save({ answers })}>
           {questions.length === 1 ? "Answer question" : `Answer ${questions.length} questions`}

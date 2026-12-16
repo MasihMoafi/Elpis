@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { FilePathText } from "@/components/file-ref";
 import { Input } from "@/components/ui/input";
@@ -371,7 +371,7 @@ export function QuestionCard({
         state = states[at];
       if (state && !state.answered) return at;
     }
-    return from;
+    return -1;
   };
   const [active, setActive] = useState(() =>
     Math.max(
@@ -380,8 +380,30 @@ export function QuestionCard({
     ),
   );
   const complete = states.every(state => state.answered);
-  const others = useRef<Record<string, HTMLInputElement | null>>({});
-  function pick(at: number, option: number) {
+  const groups = useRef<(HTMLDivElement | null)[]>([]);
+  const submit = useRef<HTMLButtonElement>(null);
+  function advance(at: number, keyboard: boolean) {
+    const next = firstOpen(at);
+    setActive(next < 0 ? at : next);
+    if (!keyboard) return;
+    // Keyboard answers follow the active question without scrolling the chat.
+    requestAnimationFrame(() => {
+      if (next < 0) {
+        submit.current?.focus({ preventScroll: true });
+        return;
+      }
+      const group = groups.current[next];
+      const control = group?.querySelector("input") ?? group?.querySelector<HTMLButtonElement>('[role="radio"]');
+      control?.focus({ preventScroll: true });
+    });
+  }
+  function answerKey(event: KeyboardEvent<HTMLInputElement>, at: number) {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    if (complete) onSubmit();
+    else if (states[at]?.answered) advance(at, true);
+  }
+  function pick(at: number, option: number, keyboard = false) {
     const question = questions[at],
       state = states[at];
     if (!question || !state) return;
@@ -390,11 +412,11 @@ export function QuestionCard({
     if (selected) {
       onChange(question.id, [selected.label]);
       states[at] = { ...state, answered: true };
-      setActive(firstOpen(at));
+      advance(at, keyboard);
     } else {
       onChange(question.id, [OTHER_ANSWER, `user_note: ${state.other}`]);
       setActive(at);
-      requestAnimationFrame(() => others.current[question.id]?.focus());
+      if (keyboard) requestAnimationFrame(() => groups.current[at]?.querySelector("input")?.focus({ preventScroll: true }));
     }
   }
   const current = questions[active],
@@ -405,7 +427,7 @@ export function QuestionCard({
       title={questions.length === 1 ? "Elpis has a question" : `Elpis has ${questions.length} questions`}
       keys={{
         count,
-        pick: option => pick(active, option),
+        pick: option => pick(active, option, true),
         enter: () => {
           if (complete) onSubmit();
         },
@@ -413,7 +435,7 @@ export function QuestionCard({
       actions={
         <>
           {onCollapse && <Button variant="ghost" size="sm" onClick={onCollapse}>Later</Button>}
-          <Button size="sm" disabled={card.busy || !complete} onClick={onSubmit}>
+          <Button ref={submit} size="sm" disabled={card.busy || !complete} onClick={onSubmit}>
             Submit
           </Button>
         </>
@@ -423,9 +445,12 @@ export function QuestionCard({
         const state = states[at],
           numbered = at === active;
         if (!state) return null;
+        const groupRef = (element: HTMLDivElement | null) => {
+          groups.current[at] = element;
+        };
         if (!question.options?.length)
           return (
-            <div key={question.id} className="decision-question">
+            <div key={question.id} ref={groupRef} className="decision-question">
               <label className="decision-free">
                 {question.question}
                 <Input
@@ -435,12 +460,13 @@ export function QuestionCard({
                   disabled={card.busy}
                   value={answers[question.id]?.[0] || ""}
                   onChange={event => onChange(question.id, [event.target.value])}
+                  onKeyDown={event => answerKey(event, at)}
                 />
               </label>
             </div>
           );
         return (
-          <div key={question.id} className="decision-question">
+          <div key={question.id} ref={groupRef} className="decision-question">
             <p className="decision-question-text" id={`${question.id}-question`}>
               {question.question}
             </p>
@@ -469,24 +495,13 @@ export function QuestionCard({
             {state.choice === "other" && (
               <div className="decision-other">
                 <Input
-                  ref={element => {
-                    others.current[question.id] = element;
-                  }}
                   aria-label={`Other answer: ${question.question}`}
                   placeholder="Type your own answer here"
                   type={question.isSecret ? "password" : "text"}
                   disabled={card.busy}
                   value={state.other}
                   onChange={event => onChange(question.id, [OTHER_ANSWER, `user_note: ${event.target.value}`])}
-                  onKeyDown={event => {
-                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-                    event.preventDefault();
-                    if (complete) onSubmit();
-                    else {
-                      setActive(firstOpen(at));
-                      event.currentTarget.closest<HTMLElement>("[data-decision-card]")?.focus();
-                    }
-                  }}
+                  onKeyDown={event => answerKey(event, at)}
                 />
               </div>
             )}

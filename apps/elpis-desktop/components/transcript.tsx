@@ -171,6 +171,9 @@ function turnsOf(entries: Entry[]): TurnEntries[] {
   const turns: TurnEntries[] = [];
   const byId = new Map<string, TurnEntries>();
   for (const entry of entries) {
+    // Hook feedback belongs to the runner. Keep it in history for replay, but never
+    // create a chat row, disclosure, or time separator for it. Never match user text.
+    if (entry.item.type === "hookPrompt") continue;
     let turn = byId.get(entry.turnId);
     if (!turn) {
       turn = { id: entry.turnId, entries: [] };

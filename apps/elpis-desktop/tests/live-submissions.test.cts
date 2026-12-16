@@ -164,3 +164,38 @@ for (const colorScheme of ['light']) test(`three messages appear immediately dur
     await f.page.screenshot({ path: path.join(process.env.ELPIS_LIVE_EVIDENCE, `chat-${colorScheme}.png`) });
   }
 });
+
+test('hook prompts stay out of saved and live turns while matching chat messages and Working remain visible', async t => {
+  const original = THREADS[0]; assert.ok(original);
+  const thread = { ...original, status: { type: 'active' } };
+  const text = 'Retry with tests.';
+  const hook = (id: string) => ({ id, type: 'hookPrompt', fragments: [{ hookRunId: 'run-' + id, text }] });
+  const now = Date.now();
+  const earlier = now - 7_200_000;
+  const entries = [
+    { turnId: 't1', item: { id: 'ask', type: 'userMessage', content: [{ type: 'text', text }] }, startedAtMs: earlier },
+    { turnId: 't1', item: hook('mixed'), startedAtMs: earlier },
+    { turnId: 't1', item: { id: 'reply', type: 'agentMessage', text: 'Saved reply.' }, startedAtMs: earlier },
+    { turnId: 't2', item: hook('finished'), startedAtMs: now - 1000, completedAtMs: now - 1000 },
+    { turnId: 't4', item: hook('running'), startedAtMs: now },
+  ];
+  const f = await fixture({ running: true, chat: [['t1', text, 'Saved reply.']], routes: {
+    '/api/threads/chat-a': () => ({ thread, data: [...entries].reverse(), nextCursor: null }),
+  } });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const { page } = f;
+  await page.locator('.turn-working').waitFor();
+  await page.locator('.message.user').getByText(text, { exact: true }).waitFor();
+  assert.equal(await page.locator('section.turn').count(), 1, 'neither hook-only turn creates a row');
+  assert.equal(await page.locator('.turn-time, .worked-for').count(), 0, 'no time separator or work disclosure for hooks');
+
+  for (const item of [hook('live'), { id: 'answer', type: 'agentMessage', text }]) {
+    f.emit('message', { method: 'item/completed', params: { threadId: 'chat-a', turnId: 't4', item } });
+  }
+  await page.locator('.message.agent').getByText(text, { exact: true }).waitFor();
+  assert.equal(await page.locator('section.turn').count(), 2);
+  assert.equal(await page.locator('section.turn').getByText(text, { exact: true }).count(), 2);
+  assert.equal(await page.locator('.worked-for, .activity-group').count(), 0);
+  assert.deepEqual(f.errors, []);
+});
