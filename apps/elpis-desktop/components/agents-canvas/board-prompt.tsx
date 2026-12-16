@@ -1,3 +1,4 @@
+import { requestChanged } from "./graph-key";
 import { SlidersHorizontal, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,7 +22,7 @@ export function BoardPrompt({ view, starter, toggle }: {
   toggle: () => void;
 }) {
   const { mother, planning, starting, ready, cwd, requestText } = view;
-  const changed = !starter && view.graph.planningPattern === "auto" && requestText.trim() !== mother.brief.trim();
+  const changed = requestChanged(view.graph);
   const disabled = !ready || !cwd || !!planning || starting || !requestText.trim();
   return (
     <div className="board-prompt">

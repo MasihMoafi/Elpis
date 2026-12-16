@@ -80,7 +80,8 @@ test("reading options patch the preferences as the renderer saves them; wrong va
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "elpis-reading-state-")), "workspace.json");
   const store = createStateStore(file),
     key = "elpis-preferences-v1";
-  const reading = { transcriptSize: "l", transcriptWidth: "m", interfaceFont: "custom", interfaceFontName: "Vazirmatn", chatFont: "custom", chatFontName: "Lato", codeFont: "DejaVu Sans Mono" };
+  const reading = { transcriptSize: "l", transcriptWidth: "m", interfaceFont: "custom", interfaceFontName: "Vazirmatn",
+    chatFont: "custom", chatFontName: "Lato", codeFont: "DejaVu Sans Mono" };
   await store.patch({ key, baseRevision: 0, changes: reading });
   assert.deepEqual(JSON.parse(createStateStore(file).read()[key]), reading);
   for (const changes of [

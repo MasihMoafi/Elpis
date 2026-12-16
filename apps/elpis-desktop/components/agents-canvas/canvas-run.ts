@@ -1,3 +1,4 @@
+import { requestChanged } from "./graph-key";
 import type { WorkflowIdentity } from "@/lib/workflow-identity";
 import { executionGraph } from "@/lib/canvas";
 import { api, type Thread } from "@/lib/api";
@@ -154,6 +155,10 @@ export function canvasRun({
   }
   async function start(targets?: string[]) {
     if (recordedRun) return;
+    if (requestChanged(graph)) {
+      setNotice("The request changed. Create a new plan before running.");
+      return;
+    }
     const current = runtimeAttempt();
     if (!current()) return;
     if (startingRun.current || planning || (run && !over(run))) {

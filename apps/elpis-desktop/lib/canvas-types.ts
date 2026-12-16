@@ -88,6 +88,7 @@ export type CanvasGraph = {
   timeLimit?: number;
   template?: string | undefined;
   planningPattern?: string;
+  plannedRequest?: string | undefined;
   result?: string; /** Translate: the target language's id. */
   language?: string;
   mother?: MotherSettings | undefined;

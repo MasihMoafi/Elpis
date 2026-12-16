@@ -1,5 +1,9 @@
 import { type CanvasGraph } from "@/lib/canvas";
 
+/** Only a prompt-generated plan is tied to the wording that produced it. */
+export const requestChanged = (graph: CanvasGraph) =>
+  typeof graph.plannedRequest === "string" && graph.request?.trim() !== graph.plannedRequest.trim();
+
 /** A board's structure, without positions: its agents and wires. */
 export const shapeKey = (graph: CanvasGraph) =>
   `${graph.nodes

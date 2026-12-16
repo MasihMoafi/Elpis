@@ -21,7 +21,9 @@ for (const colorScheme of ['light'] as const) test(`her chat hugs its messages, 
   const { fixture }: { fixture(options: FixtureOptions): Promise<ParityFixture> } = require('./parity-fixture.cts');
   const question = (n: number) => `Question ${n}: I read the first chapter; can you explain certain parts, including those images and other tricky parts that I need to know here?`;
   const say = (turnId: string, type: 'agentMessage' | 'userMessage', text: string) => ({ turnId, item: type === 'agentMessage' ? { id: `${turnId}-a`, type, text } : { id: `${turnId}-u`, type, content: [{ type: 'text', text }] } });
-  let entries = [1, 2, 3].flatMap(n => [say(`t${n}`, 'userMessage', question(n)), say(`t${n}`, 'agentMessage', `Answer ${n}: the images show the transaction log.\n\nRead the timestamps from top to bottom to see when each change happened.`)]), busy = false;
+  let entries = [1, 2, 3].flatMap(n => [say(`t${n}`, 'userMessage', question(n)),
+    say(`t${n}`, 'agentMessage',
+      `Answer ${n}: the images show the transaction log.\n\nRead the timestamps from top to bottom to see when each change happened.`)]), busy = false;
   const f = await fixture({ colorScheme, width: 1000, height: 800, routes: {
     '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', favorite: null, music: null, reason: '' }),
     '/api/love-spot/talk': body => {

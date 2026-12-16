@@ -184,7 +184,7 @@ export function canvasPlanning({
         setDashboardId(null);
         setUndoLoad(null);
       }
-      setGraph(next);
+      setGraph({ ...next, plannedRequest: automatic ? goal : undefined });
       setSelection([]);
       // The planner says why it chose one agent or a team (28 Oct: Mother as a parent who does a simple task herself).
       if (newWorkflow && plan.why?.trim())

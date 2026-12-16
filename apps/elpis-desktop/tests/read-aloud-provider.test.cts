@@ -78,7 +78,8 @@ test('read aloud plays an MP3 response through the shared audio player', async (
   Reflect.set(global, 'Audio', class { declare src: string; declare onended: (() => void) | undefined; pause() {} removeAttribute() {} play() { played.push(this.src); queueMicrotask(() => this.onended?.()); return Promise.resolve(); } });
   const requests: unknown[] = [];
   global.fetch = async (_url, init) => {
-    requests.push(JSON.parse(String(init?.body)));
+    if (typeof init?.body !== 'string') throw Error('Expected a speech request body');
+    requests.push(JSON.parse(init.body));
     return new Response(Buffer.from('ID3-test-mp3'), { headers: { 'content-type': 'audio/mpeg' } });
   };
   try {
