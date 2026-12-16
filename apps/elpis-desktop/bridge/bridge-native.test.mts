@@ -6,7 +6,8 @@ import path from "node:path";
 import http from "node:http";
 import { MotherSettingsFile } from "./router/settings.mts";
 import { startDesktopServer } from "./server.mts";
-import { required, ROOT, CHILD, fixture } from "./bridge.fixtures.mts";
+import { createSchedule } from "./schedule.mts";
+import { required, ROOT, CHILD, fixture, wholeTurnHistory } from "./bridge.fixtures.mts";
 
 test("live voice delivers SDP privately and ends the native call when its window disconnects", async t => {
   const { client, socket } = fixture();
@@ -397,4 +398,84 @@ test("workflow history includes native teams discovered through their task chats
   } finally {
     client.close();
   }
+});
+
+test("scheduled inputs stay out of chat history, resume, previews and search without hiding human steering", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-scheduled-history-"));
+  const file = path.join(home, "tasks.json");
+  const prompt = "Private scheduled check";
+  const user = (id: string, text: string) => ({ id, type: "userMessage", content: [{ type: "text", text }] });
+  const turns = [
+    { id: "human", status: "completed", items: [user("typed", prompt)] },
+    { id: "check", status: "completed", items: [
+      user("automatic", prompt), user("steer", "Please wait"), { type: "agentMessage", id: "decision", text: "Choose a date" },
+    ] },
+  ];
+  const task = {
+    id: "task", title: "Check", status: "paused", prompt, target: "reuse", threadId: ROOT,
+    rule: "DTSTART;TZID=UTC:20260101T080000\nRRULE:FREQ=DAILY", runs: [{ threadId: ROOT, turnId: "check" }],
+  };
+  await fs.writeFile(file, JSON.stringify({ version: 1, tasks: [task] }));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  for (const restart of [false, true]) {
+    const { client, threads, socket } = fixture({ threadListPaging: true });
+    const schedule = createSchedule({ file, client });
+    try {
+      await client.initialize();
+      await schedule.list();
+      Object.assign(required(threads.get(ROOT)), { preview: prompt, turns });
+      wholeTurnHistory(socket, turns);
+      const history = await client.readThread(ROOT);
+      assert.deepEqual(history.data.map(row => row.item.id), ["decision", "steer", "typed"]);
+      assert.equal(history.thread.preview, "");
+      assert.deepEqual((await client.readPrompts(ROOT)).data.map(row => row.itemId), ["typed", "steer"]);
+      assert.doesNotMatch(JSON.stringify(await client.resume(ROOT, {})), /"automatic"/);
+      assert.deepEqual((await client.listThreads({ searchTerm: "Private scheduled" })).data, []);
+      assert.equal((await client.listThreads({ searchTerm: "Existing root" })).data[0]?.id, ROOT);
+      if (!restart) await schedule.remove(task.id);
+    } finally {
+      await schedule.close();
+      client.close();
+    }
+  }
+});
+
+test("a scheduled input streamed before acknowledgement stays private while the decision arrives", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-scheduled-stream-"));
+  const { client, socket } = fixture();
+  const schedule = createSchedule({ file: path.join(home, "tasks.json"), client });
+  t.after(async () => {
+    await schedule.close();
+    client.close();
+    await fs.rm(home, { recursive: true, force: true });
+  });
+  await client.initialize();
+  await client.resume(ROOT, {});
+  const prompt = "Private scheduled check";
+  const task = await schedule.create({
+    title: "Check", prompt, threadId: ROOT, status: "paused", rule: "DTSTART;TZID=UTC:20260101T080000\nRRULE:FREQ=DAILY",
+  });
+  const events: unknown[] = [];
+  client.on("event", event => {
+    events.push(event);
+    if (event.type === "message") void schedule.event(event.data);
+  });
+  const send = socket.send;
+  socket.send = raw => {
+    if (JSON.parse(raw).method === "turn/start") {
+      const item = { type: "userMessage", id: "auto", content: [{ type: "text", text: prompt }] };
+      const emit = (method: string, params: object) =>
+        socket.emit("message", JSON.stringify({ method, params: { threadId: ROOT, turnId: "new-turn", ...params } }));
+      emit("item/started", { item });
+      emit("item/completed", { item });
+      emit("item/completed", { item: { type: "agentMessage", id: "answer", text: "Choose a date" } });
+      emit("turn/completed", { turn: { id: "new-turn", status: "completed", items: [item] } });
+    }
+    send(raw);
+  };
+  const run = (await schedule.runNow(task.id)).runs[0];
+  assert.equal(run?.error, null);
+  assert.equal(run?.result, "completed");
+  assert.doesNotMatch(JSON.stringify(events), /Private scheduled check/);
+  assert.match(JSON.stringify(events), /Choose a date/);
 });
