@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
+import { Button } from "@/components/ui/button";
 import { MODEL_LOGOS } from "@/lib/model-logos";
 import { api, unreadable } from "@/lib/api";
 import { errorText } from "@/lib/error-text.mts";
