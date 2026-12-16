@@ -120,7 +120,7 @@ export function ZenToggle() {
       </label>
       {(zen.enabled || full) && (
         <Button type="button" variant="ghost" size="icon-sm" aria-label={label}
-          title={full ? "Exit full screen (Esc)" : label} onClick={toggle}>
+          title={full ? "Exit full screen (Esc)" : label} onClick={() => void toggle()}>
           {full ? <Minimize size={14} /> : <Maximize size={14} />}
         </Button>
       )}
