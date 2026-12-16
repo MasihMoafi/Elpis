@@ -2,7 +2,15 @@ import type { APP_MENUS } from "./app-menu-commands.cts";
 type MenuEntry = (typeof APP_MENUS)[number]["items"][number];
 export type AppMenuCommand = Extract<MenuEntry, { id: string }>["id"];
 export type NativeMenuCommand = Extract<MenuEntry, { target: "native" }>["id"];
+export type TextMenuRequest = {
+  id: number;
+  x: number;
+  y: number;
+  items: ({ label: string; enabled: boolean; shortcut: string } | null)[];
+};
 export type DesktopMenu = {
+  onTextMenu?: (show: (menu: TextMenuRequest) => void) => () => void;
+  chooseTextItem?: (id: number, index: number | null) => void;
   command: (command: NativeMenuCommand) => Promise<{ performed: boolean }>;
   subscribe: (callback: (command: AppMenuCommand) => void) => () => void;
 };

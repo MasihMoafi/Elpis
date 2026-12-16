@@ -3,6 +3,7 @@ import type React from "react";
 import { PanelLeft, PanelRightClose, PanelRightOpen, X } from "lucide-react";
 import { BrandWordmark } from "@/components/brand-wordmark";
 import { AgentsIcon, LoveSpotIcon, PlusIcon } from "@/components/elpis-icons";
+import { DesktopTextMenu } from "@/components/desktop-text-menu";
 import { ImproveElpis } from "@/components/improve-elpis";
 import { PendingInputTrigger } from "@/components/pending-input";
 import { Segmented } from "@/components/settings/rows";
@@ -112,6 +113,7 @@ export function WorkspaceHeader({
   );
   return (
     <header className={`workspace-header${heading ? "" : " untitled"}`}>
+      <DesktopTextMenu />
       <ImproveElpis {...(view === "chat" && selected ? { threadId: selected.id } : {})} />
       {outsideChatApprovals.length > 0 && (
         <PendingInputTrigger

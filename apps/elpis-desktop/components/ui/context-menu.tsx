@@ -31,8 +31,8 @@ function ContextMenu({ onOpenChange, ...props }: ContextMenuPrimitive.Root.Props
   );
 }
 
-/** Text, links, images and fields keep Electron's native menu (desktop/context-menu.cjs): for those the area stays out of the way. */
-function wantsNativeMenu(event: MouseEvent<HTMLElement>) {
+/** Electron supplies the available actions for text, links, images and fields. */
+function wantsDesktopMenu(event: MouseEvent<HTMLElement>) {
   if (
     (event.target as Element).closest("input, textarea, a[href], img, [contenteditable]:not([contenteditable=false])")
   )
@@ -56,8 +56,8 @@ function ContextMenuTrigger({ onContextMenuCapture, ...props }: ContextMenuPrimi
       onContextMenuCapture={event => {
         onContextMenuCapture?.(event);
         // Base UI cancels every right-click in its area from a document listener; stopping the event here
-        // lets the native menu through.
-        if (wantsNativeMenu(event)) {
+        // lets the desktop collect spelling suggestions and editing actions.
+        if (wantsDesktopMenu(event)) {
           event.stopPropagation();
           event.nativeEvent.stopImmediatePropagation();
         }

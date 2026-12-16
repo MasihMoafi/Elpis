@@ -20,3 +20,65 @@ test('Edit restores the text field and selection before requesting native Paste'
     assert.deepEqual(await f.page.evaluate(() => (window as Window & { __menuCalls?: unknown[] }).__menuCalls), [{ command: 'paste', label: 'Message Elpis', start: 0, end: 8 }]);
   } finally { await f.close(); }
 });
+
+test('the text menu fits near the bottom edge and gives Paste and Escape the original selection', async () => {
+  const f = await fixture();
+  try {
+    await f.page.addInitScript(() => {
+      if (!window.elpisDesktop) throw Error('Desktop bridge missing');
+      window.elpisDesktop.improve = {
+        onPoint: () => () => {},
+        capture: async () => ({ image: '' }),
+      };
+      window.elpisDesktop.menu = {
+        command: async () => ({ performed: true }),
+        subscribe: () => () => {},
+        onTextMenu: show => {
+          const open = (event: MouseEvent) => {
+            if (!(event.target instanceof HTMLTextAreaElement)) return;
+            event.preventDefault();
+            show({ id: 7, x: event.clientX, y: event.clientY, items: [
+              { label: 'Cut', enabled: false, shortcut: 'Ctrl+X' },
+              { label: 'Paste', enabled: true, shortcut: 'Ctrl+V' },
+              null, { label: 'Change this…', enabled: true, shortcut: '' },
+            ] });
+          };
+          document.addEventListener('contextmenu', open, true);
+          return () => document.removeEventListener('contextmenu', open, true);
+        },
+        chooseTextItem: (id, index) => {
+          const field = document.activeElement;
+          if (!(field instanceof HTMLTextAreaElement)) return;
+          field.dataset.choice = [id, index, field.selectionStart, field.selectionEnd].join('/');
+        },
+      };
+    });
+    await f.page.reload();
+    await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
+    await f.page.setViewportSize({ width: 420, height: 610 });
+    const input = f.page.getByLabel('Message Elpis', { exact: true });
+    await input.fill('Keep this draft.');
+    const menu = f.page.getByRole('menu', { name: 'Editing actions' });
+    for (const action of ['paste', 'escape']) {
+      await input.evaluate((field: HTMLTextAreaElement) => {
+        field.focus();
+        field.setSelectionRange(5, 9);
+        field.dispatchEvent(new MouseEvent('contextmenu', {
+          clientX: innerWidth - 3, clientY: innerHeight - 3, bubbles: true, cancelable: true,
+        }));
+      });
+      await menu.waitFor();
+      const bounds = await menu.boundingBox();
+      assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 &&
+        bounds.x + bounds.width <= 421 && bounds.y + bounds.height <= 611);
+      assert.equal(await menu.getByRole('menuitem', { name: 'Cut' }).isDisabled(), true);
+      assert.equal(await menu.getByText('Change this…', { exact: true }).count(), 1);
+      if (action === 'paste') await menu.getByRole('menuitem', { name: 'Paste' }).click();
+      else await f.page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+      const expected = action === 'paste' ? '7/1/5/9' : '7//5/9';
+      await f.page.locator('[data-choice="' + expected + '"]').waitFor();
+      assert.equal(await input.inputValue(), 'Keep this draft.');
+    }
+  } finally { await f.close(); }
+});

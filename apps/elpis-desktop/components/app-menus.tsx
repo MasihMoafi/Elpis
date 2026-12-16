@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { rememberMenuTarget } from "@/lib/menu-target";
 import { errorText } from "@/lib/error-text.mts";
 
 type Action = () => void;
@@ -36,10 +37,8 @@ export function AppMenus(props: AppMenusProps) {
   const callbacks = useRef(props);
   callbacks.current = props;
   const [native, setNative] = useState(false);
-  const previous = useRef<HTMLElement | null>(null),
-    selection = useRef<Range | null>(null);
+  const restore = useRef<(() => boolean) | null>(null);
   const trigger = useRef<HTMLElement | null>(null);
-  const textSelection = useRef<{ start: number; end: number } | null>(null);
   const pending = useRef<AppMenuCommand | null>(null),
     chosen = useRef(false);
   const run = (command: AppMenuCommand) => {
@@ -53,17 +52,7 @@ export function AppMenus(props: AppMenusProps) {
       forward: p.onForward,
       shortcuts: p.onShortcuts,
     };
-    const target = previous.current;
-    if (target?.isConnected) {
-      target.focus({ preventScroll: true });
-      if ((target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && textSelection.current)
-        target.setSelectionRange(textSelection.current.start, textSelection.current.end);
-      else if (selection.current?.startContainer.isConnected) {
-        const current = window.getSelection();
-        current?.removeAllRanges();
-        current?.addRange(selection.current);
-      }
-    }
+    restore.current?.();
     if (actions[command]) {
       actions[command]!();
       return;
@@ -86,13 +75,7 @@ export function AppMenus(props: AppMenusProps) {
   const remember = () => {
     const target = document.activeElement;
     if (!(target instanceof HTMLElement) || target.closest('[role="menubar"], [role="menu"]')) return;
-    previous.current = target;
-    textSelection.current =
-      (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && target.selectionStart !== null
-        ? { start: target.selectionStart, end: target.selectionEnd ?? target.selectionStart }
-        : null;
-    const current = window.getSelection();
-    selection.current = current?.rangeCount ? current.getRangeAt(0).cloneRange() : null;
+    restore.current = rememberMenuTarget(target);
   };
   const finish = (open: boolean) => {
     if (open || !pending.current) return;

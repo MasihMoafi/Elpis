@@ -14,16 +14,19 @@ function DropdownMenuTrigger(props: MenuPrimitive.Trigger.Props) {
 }
 
 function DropdownMenuContent({
+  anchor,
   className,
   align = "end",
   side,
   sideOffset = 4,
   alignOffset,
   ...props
-}: MenuPrimitive.Popup.Props & Pick<MenuPrimitive.Positioner.Props, "align" | "side" | "sideOffset" | "alignOffset">) {
+}: MenuPrimitive.Popup.Props &
+  Pick<MenuPrimitive.Positioner.Props, "anchor" | "align" | "side" | "sideOffset" | "alignOffset">) {
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
+        anchor={anchor}
         className="z-50 outline-none"
         align={align}
         side={side}

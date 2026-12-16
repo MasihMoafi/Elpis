@@ -1,5 +1,5 @@
 "use strict";
-import type { AppMenuCommand, AppUpdateState, BrowserState, DocumentRequest } from "../lib/desktop.ts";
+import type { AppMenuCommand, AppUpdateState, BrowserState, DocumentRequest, TextMenuRequest } from "../lib/desktop.ts";
 import type { IpcRendererEvent } from "electron";
 const { contextBridge, ipcRenderer }: typeof import("electron") = require("electron");
 type Snapshot = { values?: Record<string, string>; revision?: number; error?: string };
@@ -82,6 +82,16 @@ function write(key: string, update: Update) {
 }
 contextBridge.exposeInMainWorld("elpisDesktop", {
   menu: {
+    onTextMenu: show => {
+      const receive = (_event: IpcRendererEvent, request: TextMenuRequest) => show(request);
+      ipcRenderer.on("elpis:text-menu", receive);
+      ipcRenderer.send("elpis:text-menu", "ready");
+      return () => {
+        ipcRenderer.removeListener("elpis:text-menu", receive);
+        ipcRenderer.send("elpis:text-menu", "detach");
+      };
+    },
+    chooseTextItem: (id, index) => ipcRenderer.send("elpis:text-menu", id, index),
     command: command => ipcRenderer.invoke("elpis:menu:command", command).then(checked),
     subscribe: callback => {
       const listener = (_event: IpcRendererEvent, command: AppMenuCommand) => callback(command);

@@ -3,11 +3,22 @@
 import type {
   BrowserWindow,
   ContextMenuParams,
-  MenuItemConstructorOptions,
+  IpcMainEvent,
   WebContents,
   Menu as ElectronMenu,
   Event as ElectronEvent,
 } from "electron";
+import type { TextMenuRequest } from "../lib/desktop.ts";
+import type { createWindowIpc } from "./window-ipc.cts";
+const { trustedBrowserSender }: typeof import("./browser-policy.cts") = require("./browser-policy.cts");
+type Entry = { type: "separator" } | {
+  type?: "normal";
+  label: string;
+  enabled?: boolean;
+  accelerator?: string;
+  registerAccelerator?: boolean;
+  click?: () => void;
+};
 type Options = {
   contents: WebContents;
   clipboard: { writeText: (text: string) => void };
@@ -15,11 +26,11 @@ type Options = {
   origin: string;
   changeThis?: ((point: { x: number; y: number }) => void) | undefined;
 };
-type AttachOptions = Omit<Options, "contents"> & { Menu: typeof ElectronMenu; window: BrowserWindow };
-
-// Electron shows no menu on right-click by itself. This is the ChatGPT app's text menu: spelling
-// suggestions, Cut/Copy/Paste/Select all in fields, Copy for selected text, link and image items.
-// App objects (chats, projects, tabs, messages) draw their own menu in the page and cancel this one.
+type AttachOptions = Omit<Options, "contents"> & {
+  Menu: typeof ElectronMenu;
+  window: BrowserWindow;
+  ipcMain?: ReturnType<ReturnType<typeof createWindowIpc>>;
+};
 
 const external = (url: string, origin: string) => {
   try {
@@ -43,7 +54,7 @@ function contextMenuTemplateImpl(
     enabled,
     click,
   });
-  const groups: MenuItemConstructorOptions[][] = [];
+  const groups: Entry[][] = [];
   if (params.isEditable && params.misspelledWord) {
     const word = params.misspelledWord,
       suggestions = params.dictionarySuggestions ?? [];
@@ -85,20 +96,63 @@ function contextMenuTemplateImpl(
     ]);
   }
   if (changeThis) groups.push([{ label: "Change this…", click: () => changeThis({ x: params.x, y: params.y }) }]);
-  return groups.flatMap((group, index) => (index ? [{ type: "separator" as const }, ...group] : group));
+  return groups.flatMap<Entry>((group, index) => (index ? [{ type: "separator" }, ...group] : group));
 }
 
-/** Shows that menu for right-clicks in these web contents. Returns a function that detaches it. */
+// Keep command closures in the owning window. A reply can only choose one enabled row of its current menu.
 function attachContextMenuImpl(
   contents: WebContents,
-  { Menu, clipboard, openLink, origin, window, changeThis }: AttachOptions,
+  { Menu, clipboard, openLink, origin, window, changeThis, ipcMain }: AttachOptions,
 ) {
-  const show = (_event: ElectronEvent, params: ContextMenuParams) => {
-    const template = contextMenuTemplateImpl(params, { contents, clipboard, openLink, origin, changeThis });
-    if (template.length) Menu.buildFromTemplate(template).popup({ window });
+  let ready = false;
+  let serial = 0;
+  let pending: Entry[] | undefined;
+  const reset = () => {
+    ready = false;
+    pending = undefined;
   };
+  const receive = (event: IpcMainEvent, id: unknown, index: unknown) => {
+    if (!trustedBrowserSender(event, contents, origin)) return;
+    if (id === "ready" || id === "detach") {
+      reset();
+      ready = id === "ready";
+      return;
+    }
+    if (!pending || id !== serial) return;
+    const item = typeof index === "number" && Number.isInteger(index) ? pending[index] : undefined;
+    pending = undefined;
+    if (item && item.type !== "separator" && item.enabled !== false) item.click?.();
+  };
+  const show = (_event: ElectronEvent, params: ContextMenuParams) => {
+    pending = undefined;
+    const template = contextMenuTemplateImpl(params, { contents, clipboard, openLink, origin, changeThis });
+    if (!template.length) return;
+    if (!ready || !params.frame || params.frame !== contents.mainFrame) {
+      Menu.buildFromTemplate(template).popup({ window });
+      return;
+    }
+    pending = template;
+    const request: TextMenuRequest = {
+      id: ++serial,
+      x: params.x / contents.getZoomFactor(),
+      y: params.y / contents.getZoomFactor(),
+      items: template.map(item => item.type === "separator" ? null : {
+        label: item.label,
+        enabled: item.enabled !== false,
+        shortcut: item.accelerator?.replace("CmdOrCtrl", process.platform === "darwin" ? "⌘" : "Ctrl") ?? "",
+      }),
+    };
+    contents.send("elpis:text-menu", request);
+  };
+  ipcMain?.on("elpis:text-menu", receive);
+  contents.on("did-navigate", reset);
   contents.on("context-menu", show);
-  return () => contents.removeListener("context-menu", show);
+  return () => {
+    reset();
+    ipcMain?.removeListener("elpis:text-menu", receive);
+    contents.removeListener("did-navigate", reset);
+    contents.removeListener("context-menu", show);
+  };
 }
 
 export declare const contextMenuTemplate: typeof contextMenuTemplateImpl;

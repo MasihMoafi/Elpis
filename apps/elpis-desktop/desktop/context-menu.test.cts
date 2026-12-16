@@ -230,3 +230,53 @@ test("the menu is attached to a window and pops up only when it has items", () =
   dispose();
   assert.equal(listeners.size, 0);
 });
+
+test("the app can choose only an enabled item from its own latest text menu, once", () => {
+  const { calls, contents, openLink, clipboard } = setup();
+  const { EventEmitter } = require("node:events");
+  const ipcMain = new EventEmitter();
+  const frame = { url: ORIGIN + "/" };
+  type Request = { id: number; x: number; items: ({ label: string; enabled: boolean } | null)[] };
+  const sent: Request[] = [];
+  let fallback = 0;
+  const host = Object.assign(new EventEmitter(), contents, {
+    mainFrame: frame,
+    getZoomFactor: () => 1.25,
+    send: (_name: string, request: Request) => sent.push(request),
+  });
+  const Menu = { buildFromTemplate: () => ({ popup: () => fallback++ }) };
+  const dispose = attachContextMenu(host, { Menu, window: {}, ipcMain, clipboard, openLink, origin: ORIGIN });
+  const show = () => host.emit("context-menu", {}, params({
+    frame, isEditable: true, x: 125, selectionText: "private draft", misspelledWord: "teh",
+    dictionarySuggestions: ["the"], editFlags: flags({ canPaste: true }),
+  }));
+  const send = (id: string | number, index?: number, senderFrame = frame) =>
+    ipcMain.emit("elpis:text-menu", { sender: host, senderFrame }, id, index);
+  show();
+  assert.equal(fallback, 1);
+  send("ready");
+  show();
+  const first = sent[0]!;
+  assert.equal(first.x, 100);
+  assert.equal(JSON.stringify(first).includes("private draft"), false);
+  assert.equal(first.items[0]?.label, "the");
+  const cut = first.items.findIndex(item => item?.label === "Cut");
+  assert.equal(first.items[cut]?.enabled, false);
+  send(first.id, cut);
+  show();
+  const next = sent[1]!;
+  send(first.id, 0);
+  send(next.id, 0, { ...frame });
+  assert.deepEqual(calls, []);
+  send(next.id, 0);
+  send(next.id, 0);
+  assert.deepEqual(calls, [["replaceMisspelling", "the"]]);
+  show();
+  host.emit("did-navigate");
+  send(sent[2]!.id, 0);
+  show();
+  assert.equal(fallback, 2);
+  assert.equal(calls.length, 1);
+  dispose();
+  assert.equal(ipcMain.listenerCount("elpis:text-menu"), 0);
+});

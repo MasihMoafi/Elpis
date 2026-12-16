@@ -292,6 +292,7 @@ function createSessionWindowsImpl({
       return { action: "deny" };
     });
     const detachContextMenu = attachContextMenu(window.webContents, {
+      ipcMain,
       Menu,
       clipboard,
       openLink: openInBrowser,
