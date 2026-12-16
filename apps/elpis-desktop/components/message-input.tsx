@@ -4,7 +4,7 @@ import { useContext, useEffect, useId, useState, type ComponentProps } from "rea
 import { Textarea } from "@/components/ui/textarea";
 import { OptionList } from "@/components/slash-menu";
 import { EmojiContext } from "@/components/custom-emoji";
-import { emojiQuery, favorites } from "@/lib/chat-emoji";
+import { emojiQuery, favorites, matchingFavorites } from "@/lib/chat-emoji";
 
 type Match = { field: HTMLTextAreaElement; end: number } & NonNullable<ReturnType<typeof emojiQuery>>;
 
@@ -29,15 +29,21 @@ export function MessageInput({
   }, [match]);
   const options = !emoji || !match ? [] : match.emoticon
     ? favorites.filter(item => item.key === match.query)
-    : [...favorites, ...customEmoji.values()].filter(item =>
-      item.key.startsWith(match.query) || item.description.toLowerCase().startsWith(match.query)
-    ).map(item => "src" in item ? { ...item, key: item.name } : item);
+    : [
+      ...matchingFavorites(match.query),
+      ...[...customEmoji.values()].filter(item =>
+        // The individual heart colors are available by name or by typing :bu.
+        match.query ? item.key.startsWith(match.query) || item.description.toLowerCase().startsWith(match.query)
+          : !item.variant
+      ).map(item => ({ ...item, key: item.name })),
+    ];
   // An exact personal name selects its artwork first. Prefixes retain the usual favorite order.
   if (match && !match.emoticon) {
     const exact = options.findIndex(item => item.name === `:${match.query}:`);
     if (exact > 0) options.unshift(...options.splice(exact, 1));
   }
   const open = options.length > 0;
+  const selected = Math.min(active, options.length - 1);
   const pick = (index: number) => {
     const option = options[index];
     if (!match || !option) return;
@@ -56,11 +62,11 @@ export function MessageInput({
   return (
     <>
       {open && (
-        <OptionList id={id} label="Emoji" options={options} active={active} onHover={setActive} onPick={pick} />
+        <OptionList id={id} label="Emoji" options={options} gridColumns={Math.min(options.length, 5)} active={selected} onHover={setActive} onPick={pick} />
       )}
       <Textarea
         {...props}
-        {...(open ? { "aria-controls": id, "aria-activedescendant": `${id}-${options[active]?.key}`, "aria-autocomplete": "list" } as const : {})}
+        {...(open ? { "aria-controls": id, "aria-activedescendant": `${id}-${options[selected]?.key}`, "aria-autocomplete": "list" } as const : {})}
         onChange={event => {
           onChange?.(event);
           const field = event.currentTarget;
@@ -80,10 +86,20 @@ export function MessageInput({
             return onKeyDown?.(event);
           }
           if (event.key === "Escape") setMatch(null);
-          else if (event.key === "Tab" || event.key === "Enter") pick(active);
-          else if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
-            const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
-            setActive((active + options.length + step) % options.length);
+          else if (event.key === "Tab" || event.key === "Enter") pick(selected);
+          else if (event.key === "Home" || event.key === "End") setActive(event.key === "Home" ? 0 : options.length - 1);
+          else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            setActive((selected + options.length + (event.key === "ArrowRight" ? 1 : -1)) % options.length);
+          } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            // Read the actual grid after narrow layouts and scrollbars have reduced the column count.
+            const list = document.getElementById(id);
+            const columns = list ? getComputedStyle(list).gridTemplateColumns.split(" ").length : 1;
+            const stride = columns >= options.length ? 1 : columns;
+            const column = selected % stride;
+            const last = column + Math.floor((options.length - 1 - column) / stride) * stride;
+            setActive(event.key === "ArrowDown"
+              ? selected === last ? column : selected + stride
+              : selected === column ? last : selected - stride);
           } else return onKeyDown?.(event);
           event.preventDefault();
           event.stopPropagation();

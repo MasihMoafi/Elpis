@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { commandMatches, splitCommand } from "@/lib/slash";
 
 /** A terminal slash command the app performs (codex-rs/tui/src/slash_command.rs); unavailable ones are left out of the menu.
@@ -92,6 +92,7 @@ export function OptionList({
   onHover,
   onPick,
   kind,
+  gridColumns,
   status,
 }: {
   id: string;
@@ -101,10 +102,14 @@ export function OptionList({
   onHover: (index: number) => void;
   onPick: (index: number) => void;
   /** The description is a kind (File, Chat), set at the right edge. */ kind?: boolean;
+  gridColumns?: number;
   status?: string;
 }) {
   return (
-    <div className={`slash-menu hud-menu${kind ? " option-list-kind" : ""}`}>
+    <div
+      className={`slash-menu hud-menu${kind ? " option-list-kind" : ""}${gridColumns ? " option-grid" : ""}`}
+      style={gridColumns ? { "--option-columns": gridColumns } as CSSProperties : undefined}
+    >
       {status && <div role="status" className="hud-menu-title">{status}</div>}
       <div role="listbox" id={id} aria-label={label}>
       {options.map((option, index) => (
@@ -115,7 +120,7 @@ export function OptionList({
           aria-selected={index === active}
           className="slash-option hud-menu-item"
           ref={index === active ? element => {
-            const menu = element?.closest<HTMLElement>(".slash-menu");
+            const menu = gridColumns ? element?.parentElement : element?.closest<HTMLElement>(".slash-menu");
             if (!element || !menu || menu.scrollHeight <= menu.clientHeight) return;
             if (element.offsetTop < menu.scrollTop) menu.scrollTop = element.offsetTop;
             else if (element.offsetTop + element.offsetHeight > menu.scrollTop + menu.clientHeight)

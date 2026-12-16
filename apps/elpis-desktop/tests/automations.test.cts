@@ -42,6 +42,21 @@ test('scheduling puts timing and actions in sight, explains missing days and ret
     await page.getByText('Choose at least one weekday.', { exact: true }).waitFor();
     await page.getByRole('button', { name: /^Weekday / }).first().click();
     assert.equal(await create.isEnabled(), true);
+
+    await repeat.click();
+    await page.getByRole('option', { name: 'Every N minutes', exact: true }).click();
+    const interval = page.getByRole('spinbutton', { name: 'Interval', exact: true });
+    await interval.fill('9999');
+    const fieldWidth = await interval.evaluate((el: HTMLElement) => el.clientWidth);
+    await page.setViewportSize({ width: 300, height: 980 });
+    await interval.scrollIntoViewIfNeeded();
+    const timing = page.getByRole('region', { name: 'Run time', exact: true });
+    assert.ok(await timing.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1),
+      'a four-digit interval and its label fit without horizontal scrolling');
+    assert.equal(await interval.evaluate((el: HTMLElement) => el.clientWidth), fieldWidth, 'all four digits keep their space');
+    await button('Decrease interval').click();
+    assert.equal(await interval.inputValue(), '9998');
+    await page.setViewportSize({ width: 900, height: 680 });
     await button('Cancel').click();
     await page.getByText('No automations yet', { exact: true }).waitFor();
     assert.ok(await newTask.evaluate((el: HTMLElement) => el === document.activeElement));

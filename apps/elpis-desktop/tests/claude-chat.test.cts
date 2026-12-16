@@ -379,3 +379,38 @@ test('command chevrons align their visible stroke to the reply and nested step e
   await script.waitFor();
   await aligned(step, 28);
 }));
+
+for (const colorScheme of ['light', 'dark']) test(`read-only task marks stay visible in a ${colorScheme} reply`, () => using({
+  colorScheme, chat: [['tasks', 'Show progress.', '- [ ] Review the draft\n- [x] Save the draft']],
+}, async f => {
+  await f.open('chat-a');
+  const tasks = f.page.getByRole('checkbox', { name: 'Task', exact: true });
+  await tasks.nth(1).waitFor();
+  assert.equal(await tasks.count(), 2);
+  for (const [index, checked] of [false, true].entries()) {
+    const task = tasks.nth(index);
+    assert.ok(await task.isDisabled());
+    assert.equal(await task.getAttribute('aria-checked'), String(checked));
+    const result = await task.evaluate(box => {
+      const style = getComputedStyle(box);
+      const canvas = document.createElement('canvas').getContext('2d')!;
+      const luminance = (paint: string) => {
+        canvas.clearRect(0, 0, 1, 1);
+        canvas.fillStyle = paint;
+        canvas.fillRect(0, 0, 1, 1);
+        const channels = [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3).map(channel => {
+          const c = channel / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+      };
+      const tick = box.querySelector('svg');
+      const ink = luminance(tick ? getComputedStyle(tick).stroke : style.borderLeftColor);
+      const paper = luminance(tick ? style.backgroundColor : style.getPropertyValue('--background'));
+      return { opacity: style.opacity, tick: !!tick, contrast: (Math.max(ink, paper) + .05) / (Math.min(ink, paper) + .05) };
+    });
+    assert.equal(result.opacity, '1');
+    assert.equal(result.tick, checked);
+    assert.ok(result.contrast >= 3, JSON.stringify(result));
+  }
+}));

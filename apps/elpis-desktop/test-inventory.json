@@ -521,6 +521,7 @@
     "tests/code-opens.test.cts",
     "tests/composer-files.test.cts",
     "tests/composer-keys.test.cts",
+    "tests/emoji-picker.test.cts",
     "tests/composer-model-loading.test.cts",
     "tests/context-files.test.cts",
     "tests/context-menu.test.cts",

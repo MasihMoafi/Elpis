@@ -58,9 +58,18 @@ test('short and narrow Settings keep controls clear of their labels, including e
     const panel = page.getByRole('tabpanel', { name: 'General', exact: true });
     const disclosure = panel.locator('details[aria-label="Sidebar sections"]');
     await disclosure.locator('summary').press('Enter');
-    await disclosure.getByRole('combobox', { name: 'Observability sidebar display', exact: true }).waitFor();
+    const display = disclosure.getByRole('combobox', { name: 'Observability sidebar display', exact: true });
+    await display.waitFor();
     for (const width of [1024, 400]) {
       await page.setViewportSize({ width, height: 540 });
+      const center = (control: import('playwright-core').Locator) => control.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return box.top + box.height / 2;
+      });
+      for (const direction of ['up', 'down']) {
+        const move = disclosure.getByRole('button', { name: `Move Observability ${direction}`, exact: true });
+        assert.ok(Math.abs(await center(move) - await center(display)) <= 1, `Move ${direction} wraps at ${width}px`);
+      }
       const result = await panel.evaluate(async root => {
         await document.fonts.ready;
         const pane = root.closest('.settings-page')!;

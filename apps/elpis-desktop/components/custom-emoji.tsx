@@ -3,17 +3,17 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { emojiSymbol, emojiToken } from "@/lib/chat-emoji";
 
-function emoji(key: string, description: string, src: string) {
+function emoji(key: string, description: string, src: string, variant = false) {
   const name = `:${key}:`;
   const icon = <img className="inline-emoji" src={src} alt="" title={name} draggable={false} />;
-  return { key, name, description, icon, src };
+  return { key, name, description, icon, src, variant };
 }
 
 const heart = "/cheeky-heart.svg";
 const defaults = [
   emoji("butt", "Cheeky heart", heart),
   ...["light", "peach", "tan", "brown", "deep"].map(color =>
-    emoji(`butt_${color}`, `${color[0]!.toUpperCase()}${color.slice(1)} heart`, `${heart}#${color}`)),
+    emoji(`butt_${color}`, `${color[0]!.toUpperCase()}${color.slice(1)} heart`, `${heart}#${color}`, true)),
 ];
 const catalog = (items: typeof defaults) => new Map(items.map(item => [item.name, item]));
 const builtIn = catalog(defaults);

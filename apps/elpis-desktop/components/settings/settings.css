@@ -39,10 +39,12 @@
 .settings-section-link[aria-current="page"] { color:var(--accent-text); background:var(--selected); }
 .settings-row-description { font-size:var(--text-xs); line-height:1.45; color:var(--muted-foreground); margin-top:2px; overflow-wrap:anywhere; }
 /* A control keeps the width its content needs (max-width still caps it); a long description wraps instead of squeezing it. */
-.settings-row-control { flex:0 0 auto; display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:var(--settings-field-gap); min-width:0; max-width:60%; }
+.settings-row-control { --settings-choice-width:180px; flex:0 0 auto; display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:var(--settings-field-gap); min-width:0; max-width:60%; }
 .settings-row.stacked { flex-direction:column; align-items:stretch; gap:8px; }
 .settings-row.stacked .settings-row-control { max-width:none; justify-content:flex-start; }
-.settings-row-control .settings-choice, .settings-row-control [data-slot="select-trigger"] { min-width:min(180px,100%); max-width:100%; }
+.settings-row-control .settings-choice, .settings-row-control [data-slot="select-trigger"] { min-width:min(var(--settings-choice-width),100%); max-width:100%; }
+/* Reserve the selector's width before the row measures its reorder buttons, including for a short value like Hidden. */
+.settings-row-control > .settings-page-display { width:var(--settings-choice-width); }
 /* Long paths keep their end visible: the start is clipped with an ellipsis. */
 .settings-row-control .settings-path { display:inline-flex; min-width:0; max-width:280px; font:var(--text-xs)/1.4 var(--mono); color:var(--muted-foreground); overflow:hidden; white-space:nowrap; }
 /* A path loses its middle, never its start or its last folder and file (MiddlePath in rows.tsx). */

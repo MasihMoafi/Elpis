@@ -7,12 +7,23 @@ export const favorites = [
   { key: "grin", name: "😃", description: "Grinning" },
   { key: "smile", name: "🙂", description: "Smiling" },
   { key: "wink", name: "😉", description: "Winking" },
-  { key: "joy", name: "😂", description: "Tears of joy" },
   { key: "rofl", name: "🤣", description: "Rolling with laughter" },
   { key: "sad", name: "🙁", description: "Sad" },
+  { key: "thumbsup", name: "👍", description: "Thumbs up" },
+  { key: "fire", name: "🔥", description: "Fire" },
+  { key: "party", name: "🎉", description: "Party" },
+  { key: "check", name: "✅", description: "Check mark" },
 ];
 
-const names = new Map(favorites.map(({ key, name }) => [key, name]));
+// Keep both spellings searchable without showing the same face twice on a bare colon.
+const aliases = [{ key: "joy", name: "😂", description: "Tears of joy" }];
+const names = new Map([...favorites, ...aliases].map(({ key, name }) => [key, name]));
+
+export function matchingFavorites(query: string) {
+  const matches = [...favorites, ...aliases].filter(item =>
+    item.key.startsWith(query) || item.description.toLowerCase().startsWith(query));
+  return matches.filter((item, index) => matches.findIndex(other => other.name === item.name) === index);
+}
 const faces = new Map([
   ["<3", "heart"], [":D", "grin"], [":-D", "grin"], [":)", "smile"], [":-)", "smile"],
   [";)", "wink"], [";-)", "wink"], [":(", "sad"], [":-(", "sad"], ["=)", "smile"],

@@ -49,6 +49,7 @@ export function SidebarSettings() {
   function displayChoice(id: SidebarPageKey, name: string) {
     return (
       <OptionSelect
+        className="settings-page-display"
         id={`sidebar-page-${id}`}
         aria-label={`${name} sidebar display`}
         value={sidebarPageDisplay(preferences, id)}
