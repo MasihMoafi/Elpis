@@ -1,4 +1,6 @@
 //! Native, read-only view of the coordinator's project snapshot. No agent or network access.
+mod drawing;
+
 use eframe::egui::{self, Color32, RichText};
 use serde::Deserialize;
 
@@ -158,6 +160,10 @@ impl eframe::App for Roadmap {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "--drawing-roundtrip") {
+        return drawing::roundtrip(args.collect());
+    }
     let rows = serde_json::from_reader(std::io::stdin().lock())?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

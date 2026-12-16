@@ -1,0 +1,12 @@
+[
+  {"id":"a","title":"Release review","draft":"","busy":false,"messages":[
+    {"role":"user","text":"What do we still need to check before release?"},
+    {"role":"assistant","text":"Open the previous version’s draft, make a change, then reconnect. Confirm the edit survives and the reply appears once."},
+    {"role":"user","text":"And if the connection drops during a send?"},
+    {"role":"assistant","text":"Check the saved turn before retrying. Leave uncertain actions for review."}
+  ]},
+  {"id":"b","title":"Drawing notes","draft":"","busy":false,"messages":[
+    {"role":"user","text":"What should a drawing preserve?"},
+    {"role":"assistant","text":"The original labels, embedded images, links and surrounding notes."}
+  ]}
+]

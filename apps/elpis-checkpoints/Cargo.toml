@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
-eframe = { version = "=0.37.0", default-features = false, features = ["glow", "x11", "wayland", "default_fonts"] }
+eframe = { version = "=0.37.0", default-features = false, features = ["glow", "x11", "wayland", "default_fonts", "clipboard"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+
+[[bin]]
+name = "elpis-chat"
+path = "src/chat.rs"
