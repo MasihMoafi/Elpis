@@ -20,7 +20,6 @@ type Digest = {
   open: (entry: Pick<Entry, "thread" | "blocker">) => void;
 };
 const Zen = createContext<Digest | undefined>(undefined);
-// The pin suppresses sidebar nudges only while Zen is enabled.
 export function useZen() {
   const digest = useContext(Zen);
   return digest?.enabled ? digest : undefined;

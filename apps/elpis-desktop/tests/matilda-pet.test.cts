@@ -128,3 +128,50 @@ for (const colorScheme of ['light'] as const) test(`her chat hugs its messages, 
   assert.ok(answered.newestShown && answered.popupScroll === 0, `her new answer comes into view: ${JSON.stringify(answered)}`);
   assert.deepEqual(f.errors, []);
 });
+
+test('source actions sit below the reply text and keep long chat names inside the pin', async t => {
+  const { fixture, THREADS }: { fixture(options: FixtureOptions & { threads: object[] }): Promise<ParityFixture>; THREADS: { id: string }[] } = require('./parity-fixture.cts');
+  const name = 'بازبینی Release ' + 'LongSourceName'.repeat(8);
+  const entries = ['chat-b', 'chat-c'].map((source, i) => ({
+    turnId: source, item: { id: `notice-${source}`, type: 'agentMessage', noticeSource: source, text: i ? 'The review is ready.' : 'The board is ready.' },
+  }));
+  const f = await fixture({ colorScheme: 'dark', width: 1000, height: 800,
+    threads: THREADS.map(thread => ({ ...thread, name: thread.id === 'chat-c' ? name : thread.id === 'chat-b' ? 'Love Spot' : 'Parser' })),
+    routes: {
+      '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', favorite: null, music: null, reason: '' }),
+      '/api/love-spot/talk': () => ({ entries, busy: false }),
+    },
+  });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const { page } = f;
+  await page.getByRole('region', { name: 'Pinned Matilda' }).getByRole('button', { name: 'Chat with Matilda' }).click();
+  const log = page.getByRole('log', { name: 'Matilda conversation' });
+  const board = log.getByRole('button', { name: /Open source chat.*Love Spot/ });
+  const review = log.getByRole('button', { name: /Open source chat.*Release/ });
+  await board.waitFor();
+  await review.waitFor();
+  for (const action of [board, review]) {
+    if (action === review) {
+      await page.setViewportSize({ width: 320, height: 800 });
+      await page.waitForFunction(() => (document.querySelector('.matilda-mini-popup')?.getBoundingClientRect().width ?? Infinity) < innerWidth);
+    }
+    const layout = await action.evaluate(button => {
+      const row = button.closest('[data-speaker="matilda"]');
+      const text = row?.querySelector('.markdown')?.getBoundingClientRect();
+      if (!row || !text) throw Error('Missing notice text');
+      const link = button.getBoundingClientRect();
+      return {
+        aligned: Math.abs(link.left - text.left) < 1,
+        separated: link.top - text.bottom >= parseFloat(getComputedStyle(row).columnGap) - 0.5,
+        fits: link.right <= row.getBoundingClientRect().right + 1 && button.scrollWidth <= button.clientWidth + 1,
+      };
+    });
+    assert.deepEqual(layout, { aligned: true, separated: true, fits: true });
+    if (process.env.ELPIS_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/matilda-source-${action === board ? 'board' : 'narrow'}.png` });
+  }
+  await review.press('Enter');
+  await log.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => localStorage.getItem('elpis-last-chat') === 'chat-c');
+  assert.deepEqual(f.errors, []);
+});

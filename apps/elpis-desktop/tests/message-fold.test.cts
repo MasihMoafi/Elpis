@@ -2,6 +2,7 @@
 // "when a message is too long there should be an option to collapse it").
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { openSettings } = require('./controls.cts');
 const { fixture, CWD } = require('./parity-fixture.cts');
 
 const LONG = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of a long pasted brief.`).join('\n');
@@ -38,10 +39,25 @@ test('a long message folds and opens with its chevron; a short one does not fold
   const scrollbar = (node: Element) => {
     const style = getComputedStyle(node);
     const thumb = getComputedStyle(node, '::-webkit-scrollbar-thumb');
-    return [style.scrollbarWidth, style.scrollbarColor, thumb.backgroundColor, thumb.backgroundImage, thumb.borderRadius];
+    const bar = getComputedStyle(node, '::-webkit-scrollbar');
+    return {
+      nativeWidth: style.scrollbarWidth, nativeColor: style.scrollbarColor,
+      width: bar.width, height: bar.height, inset: thumb.borderWidth, radius: thumb.borderRadius,
+      color: thumb.backgroundColor, image: thumb.backgroundImage, clip: thumb.backgroundClip,
+    };
   };
-  assert.deepEqual(await body.evaluate(scrollbar), await page.locator('.chat-scroll').evaluate(scrollbar),
-    'scrolling a folded message uses the same scrollbar as the surrounding chat');
+  const chatBar = await page.locator('.chat-scroll').evaluate(scrollbar);
+  assert.equal(chatBar.nativeWidth, 'auto');
+  assert.equal(chatBar.nativeColor, 'auto');
+  assert.equal(chatBar.image, 'none', 'the thumb has one solid fill');
+  assert.ok(await page.evaluate((color: string) => {
+    const context = document.createElement('canvas').getContext('2d')!;
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return context.getImageData(0, 0, 1, 1).data[3] === 255;
+  }, chatBar.color), 'the surface underneath cannot tint the thumb');
+  assert.deepEqual(await body.evaluate(scrollbar), chatBar, 'folded message matches chat');
+  assert.deepEqual(await page.locator('.sidebar .thread-list').evaluate(scrollbar), chatBar, 'sidebar matches chat');
   const top = await page.locator('.chat-scroll').evaluate((node: HTMLElement) => node.scrollTop);
   await body.hover();
   await page.mouse.wheel(0, 130);
@@ -59,5 +75,7 @@ test('a long message folds and opens with its chevron; a short one does not fold
   assert.ok(opened > folded + 200, `opens to the whole message: ${folded} → ${opened}`);
   await long.getByRole('button', { name: 'Collapse message', exact: true }).click();
   assert.ok((await body.boundingBox()).height <= 290, 'folds again');
+  await openSettings(page);
+  assert.deepEqual(await page.locator('.settings-page').evaluate(scrollbar), chatBar, 'settings match chat');
   assert.deepEqual(f.errors, []);
 });

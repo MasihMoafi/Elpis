@@ -51,6 +51,37 @@ test('a new Board plans directly from one request and waits for an explicit run'
   } finally { await f.close(); }
 });
 
+test('a saved Board opens with its request and graph and keeps the selected agent across tools', async () => {
+  const graph: CanvasGraph = { name: 'Saved review', request: 'Review the notes. بررسی کن.', nodes: [
+    { id: 'reviewer', type: 'agent', position: { x: 300, y: 0 },
+      data: { title: 'Reviewer', instruction: 'Review the notes.', model: null, provider: null, effort: null, writeScopes: [], acceptanceCriteria: ['Return findings'] } },
+  ], edges: [] };
+  const f = await openCanvas({ graph, tools: false, width: 960, height: 750 });
+  try {
+    const { canvas } = f;
+    const tools = canvas.getByRole('button', { name: 'Board tools', exact: true });
+    const request = canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
+    assert.equal(await tools.getAttribute('aria-expanded'), 'false');
+    assert.equal(await request.inputValue(), graph.request);
+    assert.equal(await canvas.getByRole('combobox', { name: 'Workflow pattern' }).count(), 0);
+    await f.node('Reviewer').waitFor();
+    await captureReview(f.page, 'workflow-saved-prompt');
+    await request.fill('Keep this edited request');
+    await f.node('Reviewer').click();
+    const selected = canvas.locator('.react-flow__node-agent.selected').filter({ hasText: 'Reviewer' });
+    await selected.waitFor();
+    await openBoardTools(canvas);
+    assert.equal(await request.inputValue(), 'Keep this edited request');
+    assert.equal(await selected.count(), 1);
+    await tools.click();
+    assert.equal(await tools.getAttribute('aria-expanded'), 'false');
+    assert.equal(await selected.count(), 1);
+    assert.equal((await f.saved()).request, 'Keep this edited request');
+    assert.equal(f.plans.length + f.runs.length, 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 for (const colorScheme of ['light']) test(`workflows start in their sandbox without a project and keep reports scoped (${colorScheme})`, async () => {
   const sandbox = '/tmp/elpis-workflow-sandbox';
   const root = { id: 'sandbox-root', name: 'Harbor review', cwd: sandbox, status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } };

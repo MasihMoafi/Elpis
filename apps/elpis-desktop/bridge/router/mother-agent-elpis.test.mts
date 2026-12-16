@@ -412,7 +412,13 @@ test("Tidy goes to the configured Elpis chat and can be retried after enabling i
     const main = [...h.workers.threads.keys()][0]!;
     await waitFor(() => assert.ok(h.workers.threads.get(main)?.turns.length));
     const input = h.workers.threads.get(main)!.turns[0]!.items[0] as { content: { text: string }[] };
-    assert.match(input.content[0]!.text, /Tidy my chats/);
+    const request = input.content[0]!.text;
+    assert.match(request, /Tidy my chats/);
+    assert.match(request, /Archive only confirmed clutter/);
+    assert.match(request, /Keep chat names, project placements and nesting unchanged/);
+    assert.match(request, /Being outside a project is never a reason to archive/);
+    assert.match(request, /Leave my chat named mother alone/);
+    assert.doesNotMatch(request, /file clear project matches|group task chats/i);
   } finally {
     await mother.close();
     h.client.close();

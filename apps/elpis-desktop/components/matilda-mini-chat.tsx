@@ -455,7 +455,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
                   size={32}
                 />
               )}
-              <div className="min-w-0">
+              <div className={entry.item.type === "agentMessage" ? "matilda-mini-reply" : "min-w-0"}>
                 <span className="sr-only">{entry.item.type === "userMessage" ? "You" : "Matilda"}: </span>
                 {messageImages(entry).map((src, index) => (
                   <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />

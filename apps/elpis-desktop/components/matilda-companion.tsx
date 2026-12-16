@@ -1,8 +1,5 @@
 "use client";
 
-import { useState } from "react";
-import { errorText } from "@/lib/error-text.mts";
-import { useSidebarNudge } from "@/lib/use-sidebar-nudge";
 import { useCompanionState } from "./matilda-companion-state";
 import { useCompanionPlacement } from "./matilda-companion-placement";
 import { MOODS, HerVoiceControls } from "./matilda-voice";
@@ -59,9 +56,6 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
       {error}
     </p>
   ) : null;
-  // What she has to say about the sidebar (11 Nov, Masih: "via the pinned agent, say matilda, it should ping me
-  // whenever it feels the side-bar is full"): a note beside her with what to do, and no model call for it.
-  const nudge = useSidebarNudge();
   const zen = useZen();
   const importantCount = noticeCount + (zen?.decisions.length ?? 0);
   const important = importantCount > 0 && !chatOpen;
@@ -69,52 +63,6 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
     <span className="matilda-pin-count" role="status" aria-label={importantCount === 1 ? "1 important notice" : `${importantCount} important notices`}>
       {importantCount > 9 ? "9+" : importantCount}
     </span>
-  );
-  const [nudgeError, setNudgeError] = useState("");
-  const note = !zen && nudge && !chatOpen && !important && (
-    <div
-      className="hud-popover matilda-note-popup"
-      role="status"
-      aria-label="Matilda says"
-      aria-busy={nudge.sending}
-      data-side={side}
-      style={chatPlace()}
-    >
-      <p>{nudge.text}</p>
-      {nudgeError && (
-        <p role="alert" className="matilda-alert">
-          {nudgeError}
-        </p>
-      )}
-      <div className="flex justify-end gap-2">
-        <Button
-          variant="ghost"
-          size="xs"
-          disabled={nudge.sending}
-          onClick={() => {
-            nudge.later();
-            void act("unpin");
-          }}
-        >
-          {nudge.tidy ? "Later" : "OK"}
-        </Button>
-        {nudge.tidy && (
-          <Button
-            size="xs"
-            disabled={nudge.sending}
-            onClick={() => {
-              setNudgeError("");
-              nudge
-                .tidy?.()
-                .then(() => act("unpin"))
-                .catch((cause: unknown) => setNudgeError(errorText(cause)));
-            }}
-          >
-            Tidy
-          </Button>
-        )}
-      </div>
-    </div>
   );
   const floating = state?.pinned && (
     <section
@@ -245,7 +193,6 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
           </div>
         )
       )}
-      {!alert && note}
       <button
         type="button"
         className="matilda-resize"

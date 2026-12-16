@@ -31,6 +31,8 @@
 .matilda-mini-message, .matilda-mini-status, .matilda-mini-error { flex:none; }
 .matilda-mini-chat .matilda-mini-message { margin-bottom:0; }
 .matilda-mini-message[data-speaker="matilda"] { display:flex; align-items:flex-start; gap:var(--mini-gap); }
+.matilda-mini-reply { display:flex; flex-direction:column; gap:var(--mini-gap); min-width:0; }
+.matilda-mini-reply > button { align-self:flex-start; min-width:0; }
 .matilda-mini-message[data-speaker="you"] { max-width:90%; padding:6px var(--mini-gap); line-height:var(--reply-line-height); }
 .matilda-mini-message[data-speaker="you"] .markdown > :is(p,ul,ol,pre) { margin-block:0; }
 .matilda-mini-message[data-speaker="you"] .markdown > :is(p,ul,ol,pre) + :is(p,ul,ol,pre) { margin-top:var(--reply-paragraph-gap); }
@@ -91,8 +93,5 @@ html.matilda-dragging { user-select:none; -webkit-user-select:none; }
 @keyframes matilda-speaking { from { box-shadow:0 0 0 0 color-mix(in oklab, var(--love-red, var(--primary)) 70%, transparent); } to { box-shadow:0 0 0 10px transparent; } }
 @media (prefers-reduced-motion: reduce) { .matilda-speaking-ring { animation:none; box-shadow:0 0 0 3px var(--love-red, var(--primary)); } }
 
-/* What pinned Matilda says about the sidebar: a small note beside her, with its two answers. */
-.hud-popover.matilda-note-popup { position:absolute; z-index:1; height:auto; width:17rem; display:grid; gap:8px; padding:10px; background:var(--matilda-panel); font-size:var(--text-sm); app-region:no-drag; -webkit-app-region:no-drag; }
-.matilda-note-popup p { margin:0; }
 /* One message waiting, shown on her title-bar button without a click. */
 .matilda-pin-count { position:absolute; top:-3px; right:-3px; min-width:14px; height:14px; padding:0 3px; border-radius:7px; display:inline-flex; align-items:center; justify-content:center; font-size:var(--text-xs); line-height:1; font-weight:600; background:var(--primary); color:var(--primary-foreground); pointer-events:none; }

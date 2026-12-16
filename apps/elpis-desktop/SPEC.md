@@ -115,7 +115,7 @@ The requirements with their checks and evidence: [production.md](../../docs/spec
    In a connected writable chat, previous recorded user messages offer Edit while the chat is Working. In ordinary chats, submitting an edit stops the active turn before replacing and resending from the edited turn; pending messages and read-only or continuing chats cannot be edited. The Elpis tab sends the edit as a new message, as above.
 88. It answers questions about his chats itself, with no ticket and no worker: what is running, what waits for him, what a chat said. When he asks, it acts on a chat: writes in it, starts a new one in a folder with a model, stops, renames, archives or restores it. It never deletes a chat, never acts on its own chats, and does nothing to his chats while a Source that carries outside text is on. A picture he attached goes with the message it writes or the chat it starts, also when he sent the picture in the message before his words. (R11–R13, R19)
 89. Work he wants done becomes a ticket with one worker chat, named by the ticket: an ordinary chat he can open and write in. When the worker finishes, the app itself puts the worker's result in the Elpis chat, once. (R1–R5, R7)
-90. It tells him in the Elpis chat when one of his chats finishes, fails or starts waiting for him. (R14) His pinned agent says once, in a note beside her, when the sidebar is full (ten chats at rest outside any project) and offers the tidy. (R18)
+90. It tells him in the Elpis chat when one of his chats finishes, fails or starts waiting for him. (R14) Chats outside projects never trigger a tidy reminder. (R18)
 
 ## Permissions
 

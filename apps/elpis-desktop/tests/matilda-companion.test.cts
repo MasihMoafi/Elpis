@@ -412,57 +412,7 @@ test('the sound control shows only while music plays', { timeout: 60000 }, async
   assert.deepEqual(f.errors, []);
 });
 
-// 11 Nov, Masih: "via the pinned agent, say matilda, it should ping me whenever it feels the side-bar is full, say 10
-// conversation without a project". She says so in a note beside her, once; Tidy asks Elpis, Later is remembered.
-test('pinned Matilda says when the sidebar is full, and Tidy asks Elpis', async () => {
-  const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
-  const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
-  const chat = (id: string, name: string, extra: object = {}) => ({
-    id, name, preview: name, cwd: '/tmp/parity-fixture', model: 'sol', modelProvider: 'openai', status: { type: 'idle' },
-    desktopAccess: { writable: true, mode: 'direct' }, ...extra,
-  });
-  const loose = Array.from({ length: 11 }, (_, n) => chat(`loose-${n}`, n === 0 ? 'mother' : `Loose chat ${n}`));
-  const working = chat('busy', 'A chat at work', { status: { type: 'active', activeFlags: [] } });
-  let attempts = 0;
-  const pending = Promise.withResolvers<object>();
-  const more = { threads: [working, ...loose], readyThreadId: 'loose-0' };
-  let pinned = true;
-  const f = await fixture({ width: 1100, height: 800, ...more,
-    routes: {
-      '/api/love-spot/companion': body => {
-        if (body?.action === 'unpin') pinned = false;
-        if (body?.action === 'pin') pinned = true;
-        return { pinned, face: FACE_DATA_URL, threadId: null, favorite: null, music: null, reason: '' };
-      },
-      '/api/mother-agent/tidy': () => ++attempts === 1 ? { __http: 503, error: 'Router temporarily unavailable' } : pending.promise,
-    } });
-  try {
-    const { page } = f;
-    await page.getByRole('region', { name: 'Pinned Matilda', exact: true }).waitFor();
-    const note = page.getByRole('status', { name: 'Matilda says', exact: true });
-    await note.waitFor();
-    assert.match(await note.innerText(), /Your sidebar is filling up: 11 chats outside a project\. Shall I tidy it\?/, 'the chat at work is not counted');
-    await note.getByRole('button', { name: 'Tidy', exact: true }).click();
-    await note.getByRole('alert').filter({ hasText: 'Router temporarily unavailable' }).waitFor();
-    await note.getByRole('button', { name: 'Tidy', exact: true }).click();
-    await page.locator('[aria-label="Matilda says"][aria-busy="true"]').waitFor();
-    assert.equal(await note.getByRole('button', { name: 'Tidy' }).isDisabled(), true);
-    assert.equal(await note.getByRole('button', { name: 'Later' }).isDisabled(), true);
-    pending.resolve({ turn: { id: 'router-1' }, routed: true });
-    await note.waitFor({ state: 'detached' });
-    assert.equal(attempts, 2);
-    assert.equal(f.posts.some(post => post.path === '/api/threads/loose-0/turns'), false);
-    await page.getByRole('button', { name: 'Pin Matilda', exact: true }).waitFor();
-    pinned = true;
-    await page.reload();
-    await page.getByRole('region', { name: 'Pinned Matilda', exact: true }).waitFor();
-    await page.waitForTimeout(1200);
-    assert.equal(await note.count(), 0, 'she said it once: the same sidebar is not news after a restart');
-    assert.deepEqual(f.errors, []);
-  } finally { await f.close(); }
-});
-
-for (const zenMode of [false, true]) test(`a sidebar suggestion never claims an unread message (Zen ${zenMode})`, async () => {
+for (const zenMode of [false, true]) test(`chats outside projects never prompt Matilda to tidy (Zen ${zenMode})`, async () => {
   const { fixture }: { fixture(options: Options): Promise<ParityFixture> } = require('./parity-fixture.cts');
   const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
   const chat = (id: string, name: string, extra: object = {}) => ({
@@ -490,17 +440,16 @@ for (const zenMode of [false, true]) test(`a sidebar suggestion never claims an 
     assert.equal(await note.count(), 0);
     await button.click();
     await page.getByRole('region', { name: 'Pinned Matilda', exact: true }).waitFor();
-    if (zenMode) {
-      assert.equal(await note.count(), 0);
-      await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
-      const toggle = page.getByRole('switch', { name: 'Zen mode', exact: true });
-      await toggle.waitFor();
-      assert.equal(await toggle.getAttribute('aria-checked'), 'true');
-      await toggle.click();
-      await page.keyboard.press('Escape');
-    }
-    await note.waitFor();
-    assert.match(await note.innerText(), /Your sidebar is filling up: 10 chats outside a project/);
+    assert.equal(await note.count(), 0, 'pinning Matilda should not prompt a tidy');
+    await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+    const toggle = page.getByRole('switch', { name: 'Zen mode', exact: true });
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute('aria-checked'), String(zenMode));
+    await toggle.click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: 'Small chat with Matilda', exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await note.count(), 0, 'changing Zen mode should not prompt a tidy');
+    assert.equal(f.posts.some(post => post.path === '/api/mother-agent/tidy'), false);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

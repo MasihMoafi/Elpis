@@ -539,8 +539,9 @@ export class MotherAgent {
     const { threadId } = config;
     if (!threadId) throw new BridgeError(this.error ?? "Elpis could not open its router chat. Try Tidy again.", 503);
     return this.send(threadId, {
-      text: "Tidy my chats. Archive temporary or unwanted chats. Leave my chat named mother alone. " +
-        "File clear project matches, group task chats under the chat directing them, and tell me what changed and what needs my attention.",
+      text: "Tidy my chats. Archive only confirmed clutter. Leave my chat named mother alone. " +
+        "Keep chat names, project placements and nesting unchanged. Being outside a project is never a reason to archive. " +
+        "Tell me what changed and what needs my attention.",
     });
   }
 
