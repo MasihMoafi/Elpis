@@ -154,6 +154,11 @@ for (const connected of [true, false]) test(`transcription menu ${connected ? 'r
     } else {
       await panel.getByRole('status').filter({ hasText: 'Add an API key for this connection.' }).waitFor();
       assert.equal(await control.isDisabled(), true);
+      await panel.getByText('Configured', { exact: true }).waitFor();
+      assert.equal(await panel.getByText('API key needed', { exact: true }).count(), 0, 'the local fallback is still available');
+      await panel.getByText('Advanced: custom model', { exact: true }).click();
+      await panel.getByLabel('Custom OpenRouter transcription model', { exact: true }).fill('user/offline-model');
+      assert.equal(await controlValue(control), 'user/offline-model', 'a catalog refusal still allows a custom model');
     }
     assert.deepEqual(f.posts.filter(post => post.path === '/api/mcp'), [], 'reading and choosing never writes transcription settings');
   } finally { await f.close(); }

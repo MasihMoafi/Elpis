@@ -139,6 +139,7 @@ function WhisperTypeSettings({
     : configured ? (mode === "provider" ? `Per chat · ${savedProvider} fallback` : savedProvider)
     : knownReason ? reason : `Check ${ENGINE[selected]} dictation settings.`;
   const catalogHelp = readingModels ? "Loading OpenRouter audio models…"
+    : needsKey(catalogError) ? "Add an API key for this connection. Go to Models & accounts."
     : catalogError ? "Couldn’t load audio models. Check the connection or enter a custom model."
     : !models.length ? "No audio models found. Enter a custom model."
     : mode === "openrouter" ? "Used for dictation in every chat." : "Choose a model that accepts audio.";

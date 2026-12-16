@@ -40,8 +40,9 @@ test('the sidebar edge drags to resize, by pointer and keys, clamps, persists an
     const box = await edge.boundingBox(), y = box.y + box.height / 2, x = box.x + box.width / 2;
     await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 50, y); await page.mouse.move(x + 100, y); await page.mouse.up();
     assert.equal(await width(), 356);
+    const resized = await sidebar.boundingBox();
     const main = await page.locator('.workspace').first().boundingBox();
-    assert.ok(Math.abs(main.x - 356) <= 1, `the work area starts at the sidebar's new edge (${main.x})`);
+    assert.ok(Math.abs(main.x - (resized.x + resized.width)) <= 1, `the work area starts at the sidebar's new edge (${main.x})`);
 
     // Too far either way stops at the limits.
     const far = await edge.boundingBox();

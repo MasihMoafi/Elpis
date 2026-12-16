@@ -382,7 +382,11 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 /* Sent and edited text follow the composer. Its toolbar has a separate inset. */
 .message.user { padding:var(--chat-content-block) var(--chat-content-inset); }
 .composer { --toolbar-inset:var(--chat-control-gap); padding:var(--chat-content-block) var(--toolbar-inset) var(--toolbar-inset) var(--chat-content-inset); }
-.composer > [data-slot="attachment-chips"] { padding-inline:0 calc(var(--chat-content-inset) - var(--toolbar-inset)); }
+/* Scroll long attachment lists independently so the draft and toolbar stay in view. */
+.composer > [data-slot="attachment-chips"] {
+  padding-inline:0 calc(var(--chat-content-inset) - var(--toolbar-inset));
+  max-height:min(25dvh, 12.5rem); overflow-y:auto; scroll-padding-block:var(--chat-control-gap);
+}
 .message.user.editing > textarea { border:0; padding-block:0; background:transparent; }
 /* Keep the bevel on the card. Give glyphs and selections room on either side without moving the text. */
 .composer > textarea, .message.user > :is(.message-body, textarea) {

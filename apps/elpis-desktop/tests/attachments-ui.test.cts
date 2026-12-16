@@ -146,6 +146,11 @@ test('twenty files fit; of twenty-two the last two are named in one notice and t
   await transfer(page, 'drop', [{ name: 'one-more.txt' }]);
   await alerts(page).filter({ hasText: 'one-more.txt' }).waitFor();
   assert.equal(await chips(page).count(), 20);
+  await list(page).getByRole('button', { name: 'Remove file-19.txt', exact: true }).click();
+  assert.equal(await chips(page).count(), 19);
+  await plus(page).click();
+  assert.equal(await page.getByRole('menuitem', { name: /^Add files or photos/ }).isEnabled(), true);
+  await page.keyboard.press('Escape');
 }));
 
 test('a picture past 2048 px or 3.5 MB is shrunk to a JPEG that fits, a smaller one goes as it was', () => using({}, async f => {
@@ -229,6 +234,11 @@ for (const colorScheme of ['light']) for (const width of [390]) {
         assert.ok(row.every(box => box.bottom === first.bottom), 'chips in a row line up');
       }
       assert.equal(fit.scrolls, false, 'the page does not scroll sideways');
+      await plus(f.page).click({ trial: true });
+      await list(f.page).getByRole('button', { name: 'Remove chart.png', exact: true }).click({ trial: true });
+      assert.ok(await list(f.page).evaluate(node => node.scrollTop > 0), 'the last attachment is reachable by scrolling the file list');
+      await f.composer.fill('Review all files');
+      await f.page.getByRole('button', { name: 'Send message', exact: true }).click({ trial: true });
       if (shots) { fs.mkdirSync(shots, { recursive: true }); await f.page.screenshot({ path: path.join(shots, `attachments-${colorScheme}-${width}.png`) }); }
       assert.deepEqual(f.errors, []);
     } finally { await f.close(); }

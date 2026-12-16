@@ -16,10 +16,17 @@ export function taskFromPath(path: unknown) {
   return task ? task.charAt(0).toUpperCase() + task.slice(1) : "";
 }
 
-/** A chat name can be copied from private kickoff instructions. */
-export function recordedAgentName(thread: { name?: string | null | undefined; preview?: string | null | undefined }) {
+/** A direct chat can have a parent and repeat its title in the preview.
+ * A spawned agent's matching name can instead be its private kickoff. */
+export function recordedAgentName(thread: {
+  name?: string | null | undefined;
+  preview?: string | null | undefined;
+  source?: unknown;
+  desktopAccess?: { mode?: string } | undefined;
+}) {
   const name = thread.name?.trim();
-  return name && name !== thread.preview?.trim() ? name : undefined;
+  if (!name || name !== thread.preview?.trim()) return name || undefined;
+  return thread.desktopAccess?.mode === "direct" && !isAgentRun(thread) ? name : undefined;
 }
 
 /** A user's own chat may also be titled "Worker". Only trust the recorded source. */

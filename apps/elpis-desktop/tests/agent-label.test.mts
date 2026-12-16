@@ -28,3 +28,14 @@ test('helper tasks lead and their recorded names follow without duplication', ()
   assert.equal(title({ id: 'ordinary', source: 'vscode', name: 'Nash · My notes', agentNickname: 'Nash' }), 'Nash · My notes');
   assert.equal(title({ ...agent, name: 'Compaction review', agentNickname: null, agentRole: null }), 'Compaction review');
 });
+
+test('direct child chats keep explicit titles while spawned and unclassified helpers hide copied kickoffs', () => {
+  const child = { id: 'child', parentThreadId: 'root', name: 'Source checker', preview: 'Source checker' };
+  const desktopAccess = { writable: true, mode: 'direct' as const, reason: null };
+  assert.equal(title({ ...child, desktopAccess }), child.name);
+  assert.equal(title({ ...child, desktopAccess, source: 'vscode' }), child.name);
+  assert.match(title(child), /^Untitled agent/);
+  assert.equal(title({ ...child, desktopAccess, source: { subagent: {
+    thread_spawn: { agent_path: '/root/check_imports' },
+  } } }), 'Check imports');
+});
