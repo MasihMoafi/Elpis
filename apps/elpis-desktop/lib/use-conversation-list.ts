@@ -47,16 +47,20 @@ export function useConversationList(
   useEffect(() => {
     threadsRef.current = threads;
   }, [threads]);
-  const statusRevisions = useRef<Record<string, number>>({});
+  // Object identity marks the revision. Keep its value too, since an event can
+  // arrive before a later page first supplies the agent's row and parent.
+  const statusRevisions = useRef<Record<string, NonNullable<Thread["status"]>>>({});
   // A list snapshot must not undo a live update received while the request was in flight.
   const captureStatuses = useCallback(() => {
     const atRequest = { ...statusRevisions.current };
     return (listed: Thread, current: Thread | undefined) =>
-      statusRevisions.current[listed.id] !== atRequest[listed.id] ? (current?.status ?? listed.status) : listed.status;
+      statusRevisions.current[listed.id] !== atRequest[listed.id]
+        ? (current?.status ?? statusRevisions.current[listed.id] ?? listed.status)
+        : listed.status;
   }, []);
   const patchThread = useCallback(
     (id: string, patch: Partial<Thread>, spawn?: Thread) => {
-      if (patch.status) statusRevisions.current[id] = (statusRevisions.current[id] ?? 0) + 1;
+      if (patch.status) statusRevisions.current[id] = { ...patch.status };
       setThreads(prev => {
         // A parent can announce a spawn before the child is listed. Keep the real row once it arrives.
         if (spawn && !prev.some(thread => thread.id === id))

@@ -54,12 +54,12 @@ export function useConversationView({
     request,
   } = session;
   const { ready, liveError } = runtime,
-    { loadChildren } = children,
+    { loadTeam } = children,
     { prefetchThread, transcripts } = history;
   const selectedTeamId = selected?.parentThreadId ?? selected?.id;
   useEffect(() => {
-    if (ready && selectedTeamId) void loadChildren(selectedTeamId);
-  }, [ready, selectedTeamId, loadChildren]);
+    if (ready && selectedTeamId) void loadTeam(selectedTeamId);
+  }, [ready, selectedTeamId, loadTeam]);
   // Warm the top recent chats in the background so switching in the sidebar is instant.
   useEffect(() => {
     if (!ready || loading || !threads.length) return;

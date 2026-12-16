@@ -106,7 +106,7 @@ test('Agents follows a second assignment without treating every message as work'
       for (const method of ['item/started', 'item/completed'])
         f.emit('message', { method, params: { threadId: parent.id, turnId: 'run', item } });
     };
-    await check(1);
+    await check(2);
     activity('review', 'started', 'spawn-review');
     await check(2, 'review');
     activity('review', 'completed', 'subagent-completed-first');
@@ -134,4 +134,50 @@ test('Agents follows a second assignment without treating every message as work'
     await check(3, 'verify');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
+});
+
+test('Agents includes later pages on open while the sidebar still loads them on demand', async () => {
+  const team = Array.from({ length: 103 }, (_, i) => ({
+    ...children[0], id: `worker-${i + 1}`, name: `Worker ${i + 1}`, status: { type: i === 102 ? 'active' : 'idle' },
+  }));
+  let laterReads = 0;
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture({ staticDir: process.env.ELPIS_RENDERER_OUT, width: 1440, height: 1000, threads: [parent],
+    routes: { '/api/threads': async (_: unknown, url: URL) => {
+      if (url.searchParams.get('ancestorThreadId') !== parent.id) return { data: [parent], nextCursor: null };
+      if (!url.searchParams.has('cursor')) return { data: team.slice(0, 100), nextCursor: 'later' };
+      laterReads++;
+      await delayed;
+      return { data: team.slice(99), nextCursor: laterReads === 1 ? 'later' : null };
+    } },
+  });
+  try {
+    await f.open(parent.id);
+    const panel = f.page.getByRole('complementary', { name: 'Agents in this chat' });
+    await panel.getByText('0 working · 100 total', { exact: true }).waitFor();
+    const status = (threadId: string, type: string) =>
+      f.emit('message', { method: 'thread/status/changed', params: { threadId, status: { type } } });
+    status('worker-102', 'active');
+    status('worker-100', 'active');
+    await panel.locator('[data-thread-id="worker-100"].working').waitFor();
+    release();
+    await panel.getByText('3 working · 103 total', { exact: true }).waitFor();
+    assert.deepEqual(await panel.locator('.team-row.working').evaluateAll(
+      (rows: HTMLElement[]) => rows.map(row => row.dataset.threadId).sort()), ['worker-100', 'worker-102', 'worker-103']);
+    assert.equal(laterReads, 1, 'a repeated cursor ends the automatic scan');
+    await panel.getByRole('button', { name: 'Working agents only' }).click();
+    assert.equal(await panel.locator('.team-row[data-thread-id]').count(), 103);
+    const sidebar = f.page.locator('aside.sidebar');
+    await sidebar.getByRole('button', { name: `Expand agents in ${parent.name}`, exact: true }).click();
+    const more = sidebar.getByRole('button', { name: `More agents from ${parent.name}`, exact: true });
+    await more.waitFor();
+    const last = sidebar.locator('.thread-row[data-thread-id="worker-103"]');
+    assert.equal(await last.count(), 0);
+    await more.click();
+    await last.waitFor();
+    await more.waitFor({ state: 'detached' });
+    assert.equal(await panel.locator('.team-row[data-thread-id]').count(), 103);
+    assert.deepEqual(f.errors, []);
+  } finally { release(); await f.close(); }
 });

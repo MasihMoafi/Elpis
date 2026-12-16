@@ -10,6 +10,7 @@ import { chatOrigin } from "@/lib/love-activity";
 import type { useLoveChatCharacters } from "@/lib/use-love-chat-characters";
 import { savePreferences, type useAppPreferences } from "@/lib/preferences";
 import { rankBySearch } from "@/lib/search-rank";
+import { listedInSidebar } from "@/lib/use-child-conversations";
 import type { useConversationList } from "@/lib/use-conversation-list";
 import type { useLoveActivity } from "@/lib/use-love-activity";
 import type { useSidebarSearch } from "@/lib/use-sidebar-search";
@@ -97,7 +98,7 @@ export function useSidebarThreads({
   ) || undefined;
   const sidebarThreads = useMemo(
     () => [
-      ...threads,
+      ...threads.filter(listedInSidebar),
       ...[...workflowRoots.values()]
         .filter(run => !threads.some(thread => thread.id === run.rootThreadId))
         .map(

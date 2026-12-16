@@ -12,12 +12,24 @@ type Inputs = {
   setAgentsPanelState: Dispatch<SetStateAction<AgentPanelState>>;
 };
 
-export async function childPage(id: string, cursor?: string) {
-  const result = await api<{ data: Thread[]; nextCursor: string | null }>(
-    `/threads?ancestorThreadId=${encodeURIComponent(id)}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
-  );
-  if (!Array.isArray(result.data)) throw unreadable("conversations");
-  return result;
+// The Agents panel and sidebar share live rows. Later pages fetched only for the
+// panel remain folded behind the sidebar's own More agents button.
+const panelOnly = Symbol("panelOnly");
+export function listedInSidebar(thread: Thread & { [panelOnly]?: boolean }) {
+  return !thread[panelOnly];
+}
+
+export async function* childPages(id: string, cursor?: string) {
+  const seen = new Set<string>();
+  do {
+    if (cursor) seen.add(cursor);
+    const result = await api<{ data: Thread[]; nextCursor: string | null }>(
+      `/threads?ancestorThreadId=${encodeURIComponent(id)}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+    );
+    if (!Array.isArray(result.data)) throw unreadable("conversations");
+    cursor = result.nextCursor && !seen.has(result.nextCursor) ? result.nextCursor : undefined;
+    yield { data: result.data, nextCursor: cursor ?? null };
+  } while (cursor);
 }
 
 export function useChildConversations({
@@ -31,6 +43,7 @@ export function useChildConversations({
   const [loadingChildren, setLoadingChildren] = useState<Record<string, boolean>>({});
   const childPaging = useRef(new Set<string>()),
     loadedChildPages = useRef(new Set<string>());
+  const requestedTeams = useRef(new Set<string>());
   const checkedChildren = useRef(new Set<string>());
   const [childCursors, setChildCursors] = useState<Record<string, string | null>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -49,27 +62,48 @@ export function useChildConversations({
       setLoadingChildren(prev => ({ ...prev, [id]: true }));
       try {
         const status = captureStatuses();
-        const result = await childPage(id, cursor);
-        setThreads(prev => {
-          const current = new Map(prev.map(thread => [thread.id, thread]));
-          const children = result.data.map(thread => ({ ...thread, status: status(thread, current.get(thread.id)) }));
-          return mergeListedThreads(prev, children, hidden.current);
-        });
-        if (cursor) loadedChildPages.current.add(id);
-        if (cursor || !loadedChildPages.current.has(id))
-          setChildCursors(prev => ({ ...prev, [id]: result.nextCursor }));
-        if (expand) setExpanded(prev => ({ ...prev, [id]: true }));
+        let additional = false;
+        for await (const result of childPages(id, cursor)) {
+          const forPanel = additional;
+          setThreads(prev => {
+            const current = new Map(prev.map(thread => [thread.id, thread]));
+            const children = result.data.map(thread => {
+              const known = current.get(thread.id);
+              return {
+                ...thread,
+                status: status(thread, known),
+                [panelOnly]: forPanel && (!known || !listedInSidebar(known)),
+              };
+            });
+            return mergeListedThreads(prev, children, hidden.current);
+          });
+          if (!additional) {
+            if (cursor) loadedChildPages.current.add(id);
+            if (cursor || !loadedChildPages.current.has(id))
+              setChildCursors(prev => ({ ...prev, [id]: result.nextCursor }));
+            if (expand) setExpanded(prev => ({ ...prev, [id]: true }));
+          }
+          const selected = selectedRef.current;
+          if (!requestedTeams.current.has(id) || (selected?.parentThreadId ?? selected?.id) !== id) break;
+          additional = true;
+        }
       } catch (e) {
         const current = selectedRef.current;
         if (current && (current.parentThreadId ?? current.id) === id) holdAgentPanel(current);
         if (cursor) setError(String(e)); // A background read retries on its own; only his "Load more" click hears of a failure.
       } finally {
         checkedChildren.current.add(id);
+        requestedTeams.current.delete(id);
         childPaging.current.delete(id);
         setLoadingChildren(prev => ({ ...prev, [id]: false }));
       }
     },
     [holdAgentPanel, captureStatuses],
   );
-  return { loadingChildren, checkedChildren, childCursors, expanded, setExpanded, holdAgentPanel, loadChildren };
+  const loadTeam = useCallback((id: string) => {
+    // Upgrade an in-flight sidebar read rather than starting a competing request.
+    requestedTeams.current.add(id);
+    return loadChildren(id);
+  }, [loadChildren]);
+  return { loadingChildren, checkedChildren, childCursors, expanded, setExpanded, holdAgentPanel, loadChildren, loadTeam };
 }

@@ -86,7 +86,7 @@ export function useOpenConversation({
       const thread = remember(live.thread);
       upsertThread(thread);
       if (selectedRef.current?.id === id) select({ ...selectedRef.current, ...thread });
-      if (live.thread.status) statusRevisions.current[id] = (statusRevisions.current[id] ?? 0) + 1;
+      if (live.thread.status) statusRevisions.current[id] = { ...live.thread.status };
       turnRevisions.current[id] = (turnRevisions.current[id] ?? 0) + 1;
       if (stoppingTurnsRef.current[id] !== live.activeTurnId) clearTurnStopping(id);
       setActiveTurns(previous =>

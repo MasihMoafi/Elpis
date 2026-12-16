@@ -25,7 +25,7 @@ import { HEART_REACTION, nativeHeartReaction } from "@/lib/heart-reactions";
 import { CONTEXT_CHANGED, liveEventItemKey, mergeLiveItem, RETRYING, retryRecovered, runtimeErrorNotice } from "@/lib/live-events";
 import { notifyApproval, notifyRuntimeEvent } from "@/lib/notifications";
 import { reloadSettings } from "@/lib/settings-store";
-import { childPage } from "@/lib/use-child-conversations";
+import { childPages } from "@/lib/use-child-conversations";
 import type { useConversationList } from "@/lib/use-conversation-list";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
 import type { useTranscriptHistory } from "@/lib/use-transcript-history";
@@ -132,10 +132,7 @@ export function useRuntimeEvents({
       interactions.set(id, call);
       const revision = statusRevisions.current[id];
       try {
-        const seen = new Set<string>();
-        let cursor: string | undefined;
-        for (;;) {
-          const page = await childPage(parent, cursor);
+        for await (const page of childPages(parent)) {
           if (disposed || hidden.current.has(id) || interactions.get(id) !== call ||
               statusRevisions.current[id] !== revision) return;
           const child = page.data.find(thread => thread.id === id);
@@ -143,9 +140,6 @@ export function useRuntimeEvents({
             if (child.status?.type === "active") patchThread(id, { status: child.status }, child);
             return;
           }
-          if (!page.nextCursor || seen.has(page.nextCursor)) return;
-          seen.add(page.nextCursor);
-          cursor = page.nextCursor;
         }
       } finally {
         if (interactions.get(id) === call) interactions.delete(id);
