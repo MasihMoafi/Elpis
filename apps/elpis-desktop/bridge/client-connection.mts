@@ -352,7 +352,14 @@ function internal_receive(this: DesktopClient, clientState: ClientState, raw: un
       return;
     }
     const deliver = () => {
-      if (id && turnId && clientState.inbox.hidden(id, turnId, message.params.item)) return;
+      const scheduled = clientState.scheduledInputs;
+      if (id && scheduled.defer(id, deliver)) return;
+      if (id && turnId && (clientState.inbox.hidden(id, turnId, message.params.item) ||
+          scheduled.hidden(id, turnId, message.params.item))) return;
+      const { thread, turn } = message.params;
+      if (thread) message.params.thread = scheduled.project(thread);
+      if (id && turn && Array.isArray(turn.items))
+        turn.items = turn.items.filter(item => !scheduled.hidden(id, turn.id, item));
       this.emit("event", { type: "message", data: { method: message.method, params: message.params } });
     };
     const pending = id && turnId && clientState.inbox.pending.get(id);

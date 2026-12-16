@@ -50,6 +50,7 @@ type Task = {
 type Route = { model: string; provider: string | null; effort: string | null };
 type Timers = { set: (fn: () => void, ms: number) => object; clear: (handle: object) => unknown };
 type Client = {
+  scheduledInputs?: import("./scheduled-inputs.mts").ScheduledInputs;
   createThread: (body: {
     cwd?: string;
     name: string;
@@ -57,7 +58,7 @@ type Client = {
     model?: string;
     provider?: string;
   }) => Promise<{ thread?: { id?: string } }>;
-  send: (id: string, body: { text: string; automatic: boolean; effort?: string }) => Promise<unknown>;
+  send: (id: string, body: { text: string; automatic: boolean; effort?: string }, source: "schedule") => Promise<unknown>;
   /** The current model list: the engine's, or one connection's (bridge/client-models.mts). */
   models?: (options?: { provider?: string }) => Promise<{ data?: { model: string }[] }>;
   /** The subscriptions and their usage (bridge/client-settings.mts impl_providers). */
@@ -142,6 +143,7 @@ export function createSchedule({
   const loaded = (async () => {
     try {
       const saved = JSON.parse(await fs.readFile(file, "utf8")) as {
+        scheduledInputs?: unknown;
         tasks?: (Task & { anchor?: number; background?: unknown })[];
       };
       // Rules saved before 6 Nov were local-time objects; they become RFC 5545 text in this computer's zone.
@@ -149,6 +151,10 @@ export function createSchedule({
         ...task,
         rule: legacyRule(task.rule, task.anchor ?? task.createdAt),
       }));
+      client.scheduledInputs?.restore(saved?.scheduledInputs);
+      for (const task of tasks)
+        for (const run of task.runs ?? [])
+          if (run.threadId && run.turnId) client.scheduledInputs?.previous(run.threadId, run.turnId, task.prompt);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT")
         throw new BridgeError(`Automations could not be read from ${file}: ${(error as Error).message}`, 500);
@@ -165,7 +171,7 @@ export function createSchedule({
     (writing = writing.then(async () => {
       await fs.mkdir(path.dirname(file), { recursive: true });
       const temporary = `${file}.${process.pid}.tmp`;
-      await fs.writeFile(temporary, JSON.stringify({ version: 1, tasks }, null, 2));
+      await fs.writeFile(temporary, JSON.stringify({ version: 1, tasks, scheduledInputs: client.scheduledInputs }, null, 2));
       await fs.rename(temporary, file);
     }));
   const find = (id: string) => {
@@ -347,7 +353,7 @@ export function createSchedule({
     sending.set(record, early);
     const sent = await client.send(threadId, {
       text: task.prompt, automatic: true, ...(route?.effort ? { effort: route.effort } : {}),
-    }) as { turn?: { id?: unknown } } | undefined;
+    }, "schedule") as { turn?: { id?: unknown } } | undefined;
     const turnId = sent?.turn?.id;
     if (typeof turnId === "string" && turnId) {
       record.turnId = turnId;

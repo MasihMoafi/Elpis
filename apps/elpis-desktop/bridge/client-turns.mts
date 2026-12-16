@@ -37,17 +37,17 @@ export async function impl_requestInboxReply(this: DesktopClient, state: ClientS
 }
 
 /** Writing in an archived chat brings it back first (with the agents archived with it), as a reply brings an archived mail thread back to the inbox. */
-export async function impl_send(this: DesktopClient, clientState: ClientState, id: unknown, body: unknown) {
+export async function impl_send(this: DesktopClient, clientState: ClientState, id: unknown, body: unknown, source?: "schedule") {
   try {
-    return await internal_send.call(this, clientState, id, body);
+    return await internal_send.call(this, clientState, id, body, source);
   } catch (error) {
     if (!archivedSession(error)) throw error;
     await this.unarchiveThread(id, {});
-    return internal_send.call(this, clientState, id, body);
+    return internal_send.call(this, clientState, id, body, source);
   }
 }
 
-async function internal_send(this: DesktopClient, clientState: ClientState, id: unknown, raw: unknown) {
+async function internal_send(this: DesktopClient, clientState: ClientState, id: unknown, raw: unknown, source?: "schedule") {
   const body = object(raw, [
     "text",
     "model",
@@ -129,7 +129,10 @@ async function internal_send(this: DesktopClient, clientState: ClientState, id: 
       }
       if (thread.status?.type === "active")
         throw new BridgeError("This conversation is running. Use Steer with its active turn ID.", 409);
-      return internal_startTurn.call(this, clientState, thread, { threadId: id, input, ...overrides }, "send");
+      const start = () => internal_startTurn.call(this, clientState, thread, { threadId: id, input, ...overrides }, "send");
+      return source === "schedule" && typeof body.text === "string"
+        ? clientState.scheduledInputs.start(thread.id, body.text, start)
+        : start();
     },
     true,
   );

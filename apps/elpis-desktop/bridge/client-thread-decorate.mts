@@ -200,6 +200,7 @@ export async function internal_learnSpawn(
 export function internal_decorate<T>(this: DesktopClient, clientState: ClientState, raw: T) {
   let thread = raw as T & DecoratedInput;
   if (!thread || typeof thread.id !== "string") throw new BridgeError("Elpis returned an invalid thread", 502);
+  thread = clientState.scheduledInputs.project(thread);
   if (thread.turns?.length) {
     const { inbox } = clientState;
     const turns = thread.turns.flatMap(turn => {

@@ -150,6 +150,9 @@ export class DesktopClient extends EventEmitter {
   hasLocalActivity() {
     return clientConnection.impl_hasLocalActivity.call(this, this.#state);
   }
+  get scheduledInputs() {
+    return this.#state.scheduledInputs;
+  }
   get pendingApprovals() {
     return clientConnection.impl_pendingApprovals.call(this, this.#state);
   }
@@ -496,8 +499,8 @@ export class DesktopClient extends EventEmitter {
   async requestInboxReply(to: string, from: string, item: string) {
     return clientTurns.impl_requestInboxReply.call(this, this.#state, to, from, item);
   }
-  async send(id?: unknown, body?: unknown) {
-    return clientTurns.impl_send.call(this, this.#state, id, body);
+  async send(id?: unknown, body?: unknown, source?: "schedule") {
+    return clientTurns.impl_send.call(this, this.#state, id, body, source);
   }
   async setServiceTier(id?: unknown, body?: unknown) {
     return clientTurns.impl_setServiceTier.call(this, this.#state, id, body);
