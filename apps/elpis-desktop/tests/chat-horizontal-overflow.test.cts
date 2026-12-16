@@ -57,6 +57,13 @@ test('quoted display math renders without quote markers and selected formulas co
     const body = page.locator('.message.agent .markdown').first();
     await body.locator('.katex').first().waitFor();
     const displays = body.locator('blockquote .katex-display');
+    const sizes = await page.evaluate(() => Array.from(document.querySelectorAll('.message.agent .markdown .katex'), formula => ({
+      display: Boolean(formula.closest('.katex-display')),
+      text: parseFloat(getComputedStyle(formula.parentElement!).fontSize),
+      math: parseFloat(getComputedStyle(formula).fontSize),
+    })));
+    assert.deepEqual(sizes.map(({ display }) => display), [false, false, true, true]);
+    for (const { math, text } of sizes) assert.ok(Math.abs(math - (1.21 * text + 1)) < 0.02, 'math is one pixel above its usual scale');
     assert.deepEqual(await displays.locator('math annotation').allTextContents(), [equation, 'x > 2']);
     assert.doesNotMatch(await displays.first().locator('.katex-html').innerText(), />/);
     assert.match(await displays.last().locator('.katex-html').innerText(), />/);
