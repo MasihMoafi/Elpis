@@ -107,6 +107,7 @@ function useChatDragScroll(threadList: Props["threadList"]) {
     };
     const controller = new AbortController();
     const options = { capture: true, signal: controller.signal };
+    list.addEventListener("dragenter", over, options);
     list.addEventListener("dragover", over, options);
     list.addEventListener("dragleave", leave, options);
     window.addEventListener("dragend", stop, options);

@@ -1,7 +1,7 @@
 "use client";
 
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
-import { ChevronRight, MessageSquare } from "lucide-react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { ChevronRight, Maximize, MessageSquare, Minimize } from "lucide-react";
 import { agentState } from "@/lib/agents";
 import { title, type Thread } from "@/lib/api";
 import { workflowBlockers, type WorkflowBlocker } from "@/lib/workflow-blockers";
@@ -30,6 +30,16 @@ export function useZen() {
 export function MatildaZen({ workspace, children }: { workspace: WorkspaceController; children: ReactNode }) {
   const { preferences, sidebarModel, attention, waitingIds, openThread } = workspace;
   const { workflowRuns, sidebarThreads, setOpenedRunId } = sidebarModel;
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || document.fullscreenElement !== document.documentElement) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      void document.exitFullscreen().catch(() => {});
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, []);
   const blockers = useMemo(() => workflowBlockers(workflowRuns), [workflowRuns]);
   const digest = useMemo(() => {
     const decisions: Entry[] = [], blocked: Entry[] = [], replies: Entry[] = [];
@@ -81,12 +91,41 @@ export function NoticeSource({ source, close }: { source: string; close: () => v
 
 export function ZenToggle() {
   const zen = useContext(Zen);
+  const [full, setFull] = useState(false);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const sync = () => {
+      setFull(document.fullscreenElement === document.documentElement);
+      setError(false);
+    };
+    sync();
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
   if (zen === undefined) return null;
+  const label = full ? "Exit full screen" : "Enter full screen";
+  const toggle = async () => {
+    try {
+      if (full) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      setError(true);
+    }
+  };
   return (
-    <label className="me-auto flex items-center gap-2 text-muted-foreground" title="Hide routine updates and keep requests for your attention visible">
-      <Switch aria-label="Zen mode" checked={zen.enabled} onCheckedChange={zenMode => savePreferences({ zenMode })} />
-      Zen
-    </label>
+    <>
+      <label className="me-auto flex items-center gap-2 text-muted-foreground" title="Hide routine updates and keep requests for your attention visible">
+        <Switch aria-label="Zen mode" checked={zen.enabled} onCheckedChange={zenMode => savePreferences({ zenMode })} />
+        Zen
+      </label>
+      {(zen.enabled || full) && (
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={label}
+          title={full ? "Exit full screen (Esc)" : label} onClick={toggle}>
+          {full ? <Minimize size={14} /> : <Maximize size={14} />}
+        </Button>
+      )}
+      {error && <span role="alert">Full screen unavailable</span>}
+    </>
   );
 }
 

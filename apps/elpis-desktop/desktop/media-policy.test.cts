@@ -65,3 +65,15 @@ test("Elpis can copy text without granting clipboard reads or allowing websites 
     false,
   );
 });
+
+test("full screen is restricted to the app's own top-level document", () => {
+  const { appPermission } = require("./media-policy.cts");
+  const origin = "http://127.0.0.1:4000";
+  const contents = { getURL: () => origin + "/" };
+  const host = { webContents: contents };
+  const details = { requestingUrl: origin + "/", isMainFrame: true };
+  const allowed = (request: object) => appPermission(contents, host, "fullscreen", request, origin);
+  assert.equal(allowed(details), true);
+  assert.equal(allowed({ ...details, isMainFrame: false }), false);
+  assert.equal(allowed({ ...details, requestingUrl: "https://example.com/" }), false);
+});

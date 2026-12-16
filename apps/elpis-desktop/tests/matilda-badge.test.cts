@@ -363,3 +363,34 @@ test('Matilda keeps one local blocker per source and opens the owner without sen
   assert.equal(f.turns.length, 0);
   assert.deepEqual(f.errors, []);
 });
+
+test('Zen full screen exits by key or button and preserves drafts', async (t: import('node:test').TestContext) => {
+  const f = await loveSpotFixture({ reply: 'Ready' });
+  t.after(() => f.close());
+  const { page } = f;
+  await page.getByRole('button', { name: 'Pin Matilda', exact: true }).click();
+  const pin = page.getByRole('region', { name: 'Pinned Matilda' });
+  await pin.getByRole('button', { name: 'Chat with Matilda' }).click();
+  const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
+  const toggle = mini.getByRole('switch', { name: 'Zen mode' });
+  const enter = mini.getByRole('button', { name: 'Enter full screen' });
+  const exit = mini.getByRole('button', { name: 'Exit full screen' });
+  const input = mini.getByRole('textbox', { name: 'Message Matilda' });
+  await input.fill('Still typing');
+  await toggle.click();
+  await enter.click();
+  await exit.waitFor();
+  assert.ok(await page.evaluate(() => document.fullscreenElement === document.documentElement));
+  await input.press('Escape');
+  await enter.waitFor();
+  assert.equal(await input.inputValue(), 'Still typing');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  await enter.click();
+  await exit.click();
+  await enter.waitFor();
+  assert.ok(await page.evaluate(() => !document.fullscreenElement));
+  await toggle.click();
+  await enter.waitFor({ state: 'hidden' });
+  assert.equal(f.turns.length, 0);
+  assert.deepEqual(f.errors, []);
+});

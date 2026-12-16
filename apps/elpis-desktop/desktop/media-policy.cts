@@ -33,8 +33,11 @@ function appClipboardImpl(contents: Contents, host: Host, permission: string, de
     fromApp(contents, host, details, origin)
   );
 }
+function appFullscreen(contents: Contents, host: Host, permission: string, details: Details, origin: string) {
+  return permission === "fullscreen" && details.isMainFrame === true && fromApp(contents, host, details, origin);
+}
 const appPermissionImpl = (...args: Parameters<typeof appAudioImpl>) =>
-  appAudioImpl(...args) || appNotificationsImpl(...args) || appClipboardImpl(...args);
+  appAudioImpl(...args) || appNotificationsImpl(...args) || appClipboardImpl(...args) || appFullscreen(...args);
 export declare const appAudio: typeof appAudioImpl;
 export declare const appNotifications: typeof appNotificationsImpl;
 export declare const appClipboard: typeof appClipboardImpl;
