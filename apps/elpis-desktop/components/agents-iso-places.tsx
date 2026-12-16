@@ -3,8 +3,10 @@
 import { WorkflowMark } from "@/components/workflow-identity";
 import { type CSSProperties, type PointerEvent } from "react";
 import { CanvasTextEdit } from "@/components/canvas-text-edit";
+import { Button } from "@/components/ui/button";
 import { agentColor, MOTHER, type AgentData } from "@/lib/canvas";
 import { project, type Ground } from "@/lib/iso";
+import { cn } from "@/lib/utils";
 import type { IsoScene } from "./use-iso-scene";
 import {
   INSET,
@@ -17,6 +19,9 @@ import {
   shapeOf,
   textWidth,
 } from "./agents-iso-shared";
+
+// The port marks a point on the canvas and stays circular in every corner style.
+const portClass = "iso-port [--corner-shape:round] [--corner-radius:50%]";
 
 /** A left press on a port or wire end starts dragging a wire from it, keeping the pointer on the board. */
 function startWireDrag(scene: IsoScene, event: PointerEvent, drag: NonNullable<Parameters<IsoScene["setWireDrag"]>[0]>) {
@@ -51,12 +56,13 @@ export function IsoPlaces({ scene }: { scene: IsoScene }) {
                   scene.wireDrag.alongside || scene.wireDrag.edge?.kind === "alongside",
                 );
             return (
-              <button
+              <Button
+                variant="surface"
                 data-valid={valid}
                 data-slot="iso-port"
                 key={`${place.id}-${end}`}
                 type="button"
-                className="iso-port"
+                className={portClass}
                 data-kind="agent"
                 data-node={place.id}
                 data-end={end}
@@ -100,9 +106,10 @@ export function IsoPlaces({ scene }: { scene: IsoScene }) {
             const at = scene.screen(place.at),
               origin = scene.screen(fixed.at);
             return (
-              <button
+              <Button
+                variant="surface"
                 type="button"
-                className="iso-port iso-wire-end"
+                className={cn(portClass, "iso-wire-end")}
                 key={`${edge.id}-${end}`}
                 aria-label={`Reconnect ${end} of wire`}
                 style={{ left: at.x, top: at.y - 18 }}
@@ -314,7 +321,8 @@ export function IsoPlaces({ scene }: { scene: IsoScene }) {
               <svg className="iso-flow-leader" aria-hidden="true">
                 <line x1={at.x} y1={at.y} x2={position.x} y2={position.y} />
               </svg>
-              <button
+              <Button
+                variant="surface"
                 data-slot="flow-label"
                 className="iso-flow-label"
                 title={wire.label}
@@ -322,7 +330,7 @@ export function IsoPlaces({ scene }: { scene: IsoScene }) {
                 onClick={event => scene.onWireClick(event, wire)}
               >
                 {wire.label}
-              </button>
+              </Button>
             </span>
           );
         })}

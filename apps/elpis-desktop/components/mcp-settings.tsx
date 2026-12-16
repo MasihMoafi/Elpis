@@ -4,10 +4,11 @@ import { message } from "./mcp-credentials";
 export { message, LOCAL_RERANKERS, providerName } from "./mcp-credentials";
 import { Key, CredentialSettings, RagSettings, keyNames } from "./mcp-credentials";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { PlusIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
@@ -57,6 +58,7 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
   const [data, setData] = useState<Mcp | null>(null);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<ClaudePreview | null>(null);
+  const importLabel = useId();
   const [selected, setSelected] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -216,19 +218,17 @@ export function McpSettings({ onOpenVoice, onCustomize }: { onOpenVoice?: () => 
             {preview.servers.length === 0 && (
               <SettingsEmpty title="No Claude Code servers found">No global MCP servers were found.</SettingsEmpty>
             )}
-            {preview.servers.map(server => (
+            {preview.servers.map((server, index) => (
               <label className="flex items-center gap-2 text-sm" key={server.name}>
-                <input
-                  type="checkbox"
+                <Checkbox
+                  aria-labelledby={`${importLabel}-${index}`}
                   checked={selected.includes(server.name)}
                   disabled={importing || server.status !== "available"}
-                  onChange={event =>
-                    setSelected(old =>
-                      event.target.checked ? [...old, server.name] : old.filter(name => name !== server.name),
-                    )
+                  onCheckedChange={checked =>
+                    setSelected(old => checked ? [...old, server.name] : old.filter(name => name !== server.name))
                   }
                 />
-                <span>
+                <span id={`${importLabel}-${index}`}>
                   {server.name} · {server.transport}
                   {server.status === "exists"
                     ? " · already in Elpis"

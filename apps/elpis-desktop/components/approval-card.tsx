@@ -2,6 +2,7 @@
 
 import { useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { FilePathText } from "@/components/file-ref";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
@@ -273,17 +274,14 @@ export function ApprovalCard({
                   <legend>{label}</legend>
                   {options.map(option => (
                     <label key={option.value} className="grid-cols-[auto_1fr] items-center gap-2">
-                      <input
-                        type="checkbox"
-                        className="checkbox accent-primary"
+                      <Checkbox
+                        aria-label={option.label}
+                        disabled={busy}
                         checked={(value ? (JSON.parse(value) as string[]) : []).includes(option.value)}
-                        onChange={event => {
+                        onCheckedChange={checked => {
                           const values: string[] = value ? JSON.parse(value) : [];
-                          changeAnswer(key, [
-                            JSON.stringify(
-                              event.target.checked ? [...values, option.value] : values.filter(v => v !== option.value),
-                            ),
-                          ]);
+                          const next = checked ? [...values, option.value] : values.filter(v => v !== option.value);
+                          changeAnswer(key, [JSON.stringify(next)]);
                         }}
                       />
                       {option.label}

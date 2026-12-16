@@ -168,7 +168,8 @@ export function BrowserOptions({
           >
             −
           </Button>
-          <button
+          <Button
+            variant="surface"
             data-slot="zoom-reset"
             type="button"
             className="browser-zoom-value"
@@ -177,7 +178,7 @@ export function BrowserOptions({
             onClick={() => void command("zoom", { value: "reset" })}
           >
             {tab?.zoom ?? 100}%
-          </button>
+          </Button>
           <Button
             type="button"
             variant="ghost"

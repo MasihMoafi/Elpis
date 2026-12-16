@@ -149,7 +149,7 @@ export function GroupAndSortMenu({
           />
         }
       >
-        <ListFilter size={13} viewBox="-1 -1 26 26" />
+        <ListFilter size={16} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52" aria-label={label}>
         <DropdownMenuGroup>

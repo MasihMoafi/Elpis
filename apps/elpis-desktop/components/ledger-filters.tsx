@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { OptionSelect } from "@/components/ui/option-select";
 import { SearchField } from "@/components/ui/search-field";
-import type { LedgerFlowTask } from "@/lib/ledger-flow";
+import { ledgerPriorities, type LedgerFlowTask } from "@/lib/ledger-flow";
 
 const slices = {
   remaining: (task: LedgerFlowTask) => task.group !== "done",
@@ -63,9 +63,11 @@ export function LedgerFilters({ tasks, value, onChange }: Props) {
     return () => document.removeEventListener("keydown", focusSearch);
   }, []);
 
-  const areas = [...new Set(tasks.map(task => task.area).filter(Boolean))];
-  const statuses = [...new Set(tasks.map(task => task.status).filter(Boolean))].sort();
-  const priorities = [...new Map(tasks.map(task => [task.priority, task.priorityLabel]))].sort(([a], [b]) => a - b);
+  // A refresh can remove the last matching task. Keep its active filters readable until cleared.
+  const areas = [...new Set([...tasks.map(task => task.area), value.area])].filter(Boolean);
+  const statuses = [...new Set([...tasks.map(task => task.status), value.status])].filter(Boolean).sort();
+  const priorities = new Set(tasks.map(task => task.priority));
+  if (value.priority) priorities.add(Number(value.priority));
   const totals = [
     ["remaining", "Remaining", `${tasks.length} tracked tasks`],
     ["critical", "Critical", "Highest priority · open"],
@@ -116,7 +118,9 @@ export function LedgerFilters({ tasks, value, onChange }: Props) {
           onChange={event => onChange({ ...value, priority: event.target.value })}
         >
           <option value="">All priorities</option>
-          {priorities.map(([rank, label]) => <option key={rank} value={rank}>{label}</option>)}
+          {ledgerPriorities.map((label, rank) => priorities.has(rank) && (
+            <option key={rank} value={rank}>{label}</option>
+          ))}
         </OptionSelect>
         <OptionSelect
           aria-label="State"

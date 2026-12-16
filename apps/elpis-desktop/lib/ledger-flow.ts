@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const priorities = ["Critical", "High", "Normal", "Later"];
+export const ledgerPriorities = ["Critical", "High", "Normal", "Later"] as const;
 const stages = [
   ["ready", "Open"], ["review", "Needs review"], ["release", "Release check"],
   ["decision", "Needs decision"], ["blocked", "Blocked"], ["other", "Other"], ["done", "Completed"],
@@ -11,7 +11,7 @@ type Stage = typeof stages[number][0];
 const taskSchema = z.object({
   id: z.string().regex(/^[A-Za-z0-9_-]{1,60}$/),
   title: z.string(), area: z.string(), note: z.string(), status: z.string(),
-  priority: z.number().int().min(0).max(priorities.length - 1),
+  priority: z.number().int().min(0).max(ledgerPriorities.length - 1),
   needs: z.array(z.string()).refine(ids => new Set(ids).size === ids.length),
   parent: z.string().nullish().transform(value => value ?? undefined),
   scope: z.array(z.string()).catch([]),
@@ -81,7 +81,7 @@ export function ledgerFlow(data: unknown): LedgerFlow {
     }
     visiting.delete(id);
     const result = {
-      ...task, priorityLabel: priorities[task.priority]!, blockers: [...pending],
+      ...task, priorityLabel: ledgerPriorities[task.priority]!, blockers: [...pending],
       group: stage(task.status, pending.size > 0),
     };
     resolved.set(id, result);

@@ -1,6 +1,7 @@
 "use client";
 
 import { BookOpen, Scissors, UsersRound } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { composerVisibility } from "@/components/composer-visibility";
 import { usePreferences } from "@/lib/preferences";
 import { switchLocked, switchRows, useContextSwitches } from "@/components/context-usage";
@@ -22,7 +23,8 @@ export function ElpisFeatures({ subagents = true }: { subagents?: boolean }) {
         const on = saving === row.field ? !row.on : row.on;
         const Icon = featureIcons[row.field];
         return (
-          <button
+          <Button
+            variant="surface"
             data-slot="feature-chip"
             data-composer-control={row.field}
             key={row.field}
@@ -37,7 +39,7 @@ export function ElpisFeatures({ subagents = true }: { subagents?: boolean }) {
             <i className="feature-dot" aria-hidden="true" />
             <Icon data-control-icon="" aria-hidden="true" />
             <span data-control-label="">{row.label}</span>
-          </button>
+          </Button>
         );
       })}
     </div>

@@ -1,5 +1,4 @@
 import { speakable, speakablePrefix } from "./read-aloud-text.ts";
-import type { MatildaProfile } from "./matilda-profile-switch";
 import type { LiveSpeech } from "./read-aloud-text.ts";
 import type { Entry } from "../lib/api.ts";
 import { replyPortrait } from "../bridge/matilda-face.cts";
@@ -12,6 +11,7 @@ export type SpokenReply = { id: string; text: string };
 
 // Only the Outreach pin uses this namespace. Board readings and calls belong to BB.
 const pinPrefix = { bb: "bb:", outreach: "outreach:" } as const;
+export type MatildaProfile = keyof typeof pinPrefix;
 export function readingProfile(id: string): MatildaProfile {
   return id.startsWith(pinPrefix.outreach) ? "outreach" : "bb";
 }

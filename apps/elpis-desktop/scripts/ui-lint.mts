@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lint, readConfig } from './ui-lint.generated.mjs';
@@ -22,15 +22,13 @@ for (const src of config.src ?? ['src']) {
   }
   await requireReadableTree(join(dir, src));
 }
-const findings = (await lint(dir, config)).map(f => ({ ...f, where: `${f.file}:${f.line}`, key: `${f.rule}|${f.file}|${f.msg}` }));
-const known = new Map<string, number>(Object.entries(JSON.parse(await readFile(join(dir, 'ui-check.known.json'), 'utf8').catch(() => '{}'))));
-const budget = new Map(known);
-const fresh = findings.filter(f => { const left = budget.get(f.key) ?? 0; budget.set(f.key, left - 1); return left <= 0; });
-const debt = findings.length - fresh.length;
+// The remaining visual exceptions describe rendered measurements. They may
+// never excuse a hand-written control or another source violation.
+const fresh = (await lint(dir, config)).map(f => ({ ...f, where: `${f.file}:${f.line}` }));
 if (!fresh.length) {
-  console.log(`ui-check: pass (${findings.length ? `${debt} known findings left to fix` : 'no findings'})`);
+  console.log("ui-check: pass (no source findings)");
   process.exit(0);
 }
-console.log(`ui-check: ${fresh.length} new violation(s) of the shared design rules${debt ? ` (+${debt} known)` : ''}`);
+console.log(`ui-check: ${fresh.length} violation(s) of the shared design rules`);
 for (const f of fresh.sort((a, b) => a.rule.localeCompare(b.rule) || a.where.localeCompare(b.where))) console.log(`  ${f.rule}  ${f.where}  ${f.msg}`);
 process.exit(1);

@@ -86,6 +86,31 @@ test('mixed chats keep projects, pins, tabs and searches while linked agents fol
     assert.equal(await aside.locator('section[aria-label="Pinned"] .thread-row').count(), 0, 'previously pinned agents stay under their parent without a duplicate row');
     const toggle = aside.getByRole('button', { name: 'Agent runs (1)', exact: true });
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    const marks = await aside.evaluate((root: HTMLElement) => {
+      const bounds = (selector: string) => {
+        const svg = root.querySelector<SVGSVGElement>(selector);
+        if (!svg) throw Error(`Missing sidebar artwork: ${selector}`);
+        const paths = [...svg.querySelectorAll('path, rect')].map(shape => {
+          const box = shape.getBoundingClientRect();
+          const style = getComputedStyle(shape);
+          const matrix = (shape as SVGGraphicsElement).getScreenCTM()!;
+          const radius = style.stroke === 'none' ? 0 : parseFloat(style.strokeWidth) * Math.hypot(matrix.a, matrix.b) / 2;
+          return [box.left - radius, box.right + radius] as const;
+        });
+        const left = Math.min(...paths.map(([x]) => x)), right = Math.max(...paths.map(([, x]) => x));
+        return { center: (left + right) / 2, width: right - left, size: svg.getBoundingClientRect().width };
+      };
+      return {
+        projects: bounds('[aria-label="Projects"] > svg:not(.section-chevron)'),
+        folder: bounds('.project-toggle > svg:not(.sidebar-group-chevron)'),
+        agents: bounds('[aria-controls="agent-runs"] > svg[data-icon="agents"]'),
+      };
+    });
+    for (const mark of [marks.projects, marks.folder, marks.agents]) {
+      assert.equal(mark.size, 16);
+      assert.ok(mark.width >= 12 && mark.width <= mark.size, JSON.stringify(marks));
+      assert.ok(Math.abs(mark.center - marks.projects.center) <= 0.5, JSON.stringify(marks));
+    }
     f.emit('message', { method: 'turn/completed', params: { threadId: 'exec-run', turn: { id: 'done', status: 'completed' } } });
     await page.waitForTimeout(150);
     assert.equal(await aside.getByRole('button', { name: 'Mark all as read' }).count(), 0, 'run completions do not enter unread counts');

@@ -58,11 +58,11 @@ export function ChatTeamPanel({
             onClick={() => setWorkingAgentsOnly(value => !value)}
           >
             {/* The Recents filter turned upside down (Masih, 31 Oct: "a simple ^ opposite of this ^"). */}
-            <ListFilter size={13} viewBox="-2 -2 28 28" className="-scale-y-100" aria-hidden="true" />
+            <ListFilter size={16} className="-scale-y-100" aria-hidden="true" />
           </Button>
         </span>
       </div>
-      <button
+      <Button variant="surface"
         data-slot="team-row"
         className={`team-row root${selected.id === teamRoot.id ? " active" : ""}`}
         onClick={() => void openById(teamRoot.id)}
@@ -72,7 +72,7 @@ export function ChatTeamPanel({
         </span>
         <span className="team-title">{title(teamRoot)}</span>
         <small>Main chat</small>
-      </button>
+      </Button>
       {workingAgentsOnly && !shownTeam.length && (
         <p className="px-2 text-xs text-muted-foreground">No working agents</p>
       )}
@@ -84,7 +84,7 @@ export function ChatTeamPanel({
           detail = lead ? [title(lead), task].filter(Boolean).join(" · ") : task;
         const colourSlot = agentColours.get(thread.id);
         return (
-          <button
+          <Button variant="surface"
             data-slot="team-row"
             data-thread-id={thread.id}
             key={thread.id}
@@ -106,7 +106,7 @@ export function ChatTeamPanel({
               {...(runtime ? { role: runtime } : {})}
               detail={detail}
             />
-          </button>
+          </Button>
         );
       })}
     </aside>

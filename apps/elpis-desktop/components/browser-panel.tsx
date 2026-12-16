@@ -193,7 +193,8 @@ export function BrowserPanel({
             autoComplete="off"
           />
           {active && active.zoom !== 100 && (
-            <button
+            <Button
+              variant="surface"
               data-slot="zoom-reset"
               type="button"
               className="browser-zoom"
@@ -201,7 +202,7 @@ export function BrowserPanel({
               onClick={() => void command("zoom", { value: "reset" })}
             >
               {active.zoom}%
-            </button>
+            </Button>
           )}
         </div>
         <Button

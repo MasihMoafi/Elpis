@@ -94,7 +94,8 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
         <ContextMenuPrimitive.Trigger className="contents">
           {/* A glass label rather than the system's dark tooltip (5 Nov, Masih: "this should be liquid blur glass"). */}
           <Tooltip content={important ? "Read important notices from BB" : chatLabel} detail="Drag to move" suppressed={chatOpen} glass>
-            <button
+            <Button
+              variant="surface"
               ref={faceRef}
               type="button"
               className="matilda-face"
@@ -184,7 +185,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
               )}
               {voice.speaking && <span className="matilda-speaking-ring" aria-hidden="true" />}
               {badge}
-            </button>
+            </Button>
           </Tooltip>
         </ContextMenuPrimitive.Trigger>
         <ContextMenuContent>
@@ -203,7 +204,8 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
           </div>
         )
       )}
-      <button
+      <Button
+        variant="surface"
         type="button"
         className="matilda-resize"
         aria-label="Resize Matilda"
@@ -216,7 +218,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
         onKeyDown={keys(true)}
       />
       <div className="matilda-float-controls">
-        <MatildaCharacterPicker compact />
+        {!outreach && <MatildaCharacterPicker compact />}
         {/* Only while music plays (or she muted it), as an icon (29 Oct, Masih: "no music is playing!", "I don't want texts; I want visuals"). */}
         {/* Not during her call: no music plays then (5 Nov, Masih: "while call happens no music is playing"). */}
         {!voice.call && track?.canMute && (track.status === "Playing" || track.muted) && (
@@ -283,7 +285,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
           </>
         </Button>
       )}
-      {!floating && <MatildaCharacterPicker compact />}
+      {!floating && !outreach && <MatildaCharacterPicker compact />}
       {!floating && alert && <div className="hud-popover matilda-alert-popup matilda-alert-anchor">{alert}</div>}
     </div>
   );

@@ -258,7 +258,8 @@ export function ContextFiles({
                     {file.exists === false ? (
                       <span className="context-file-name">{file.name}</span>
                     ) : (
-                      <button
+                      <Button
+                        variant="surface"
                         data-slot="file-name-link"
                         type="button"
                         className="context-file-name"
@@ -267,7 +268,7 @@ export function ContextFiles({
                         onClick={() => open(file)}
                       >
                         <bdi>{file.name}</bdi>
-                      </button>
+                      </Button>
                     )}
                     <div className="context-file-meta">
                       {file.exists === false ? (

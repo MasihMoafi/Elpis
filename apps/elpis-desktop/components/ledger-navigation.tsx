@@ -1,12 +1,14 @@
 "use client";
 
-import { Download } from "lucide-react";
+import { Download, RefreshCw } from "lucide-react";
 import { Segmented } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { LedgerFlowTask } from "@/lib/ledger-flow";
-import type { LedgerFilter } from "./ledger-filters";
 
-function exportChecklist(name: string, tasks: LedgerFlowTask[]) {
+export type LedgerView = "checklist" | "dependencies";
+
+function exportLedger(name: string, tasks: LedgerFlowTask[]) {
   const line = (value: string) => value.replace(/[\r\n]/g, " ");
   const rows = tasks.map(task => {
     const mark = task.group === "done" ? "x" : " ";
@@ -21,11 +23,14 @@ function exportChecklist(name: string, tasks: LedgerFlowTask[]) {
   setTimeout(() => URL.revokeObjectURL(download.href), 1000);
 }
 
-export function LedgerHeader({ name, asOf, tasks, onDependencies }: {
+export function LedgerHeader({ name, asOf, tasks, view, onView, onRefresh, refreshing }: {
   name: string;
   asOf: string;
   tasks: LedgerFlowTask[];
-  onDependencies: () => void;
+  view: LedgerView;
+  onView: (view: LedgerView) => void;
+  onRefresh: () => void;
+  refreshing: boolean;
 }) {
   return (
     <header className="ledger-header">
@@ -35,40 +40,20 @@ export function LedgerHeader({ name, asOf, tasks, onDependencies }: {
         <div className="ledger-stamp">{[asOf, "Read-only"].filter(Boolean).join(" · ")}</div>
       </div>
       <div className="ledger-actions">
-        <Segmented label="Ledger view" value="checklist" options={[
+        <Segmented<LedgerView> label="Ledger view" value={view} options={[
           { value: "checklist", label: "Checklist" },
           { value: "dependencies", label: "Dependencies" },
-        ]} onChange={view => { if (view === "dependencies") onDependencies(); }} />
-        <Button variant="outline" onClick={() => exportChecklist(name, tasks)}>
+        ]} onChange={onView} />
+        <Button variant="outline" onClick={() => exportLedger(name, tasks)}>
           <Download aria-hidden="true" /> Export
         </Button>
+        <Tooltip content="Refresh project ledger">
+          <Button variant="ghost" size="icon" aria-label="Refresh project ledger"
+            aria-busy={refreshing} disabled={refreshing} onClick={onRefresh}>
+            <RefreshCw aria-hidden="true" className={refreshing ? "motion-safe:animate-spin" : undefined} />
+          </Button>
+        </Tooltip>
       </div>
     </header>
-  );
-}
-
-export function LedgerDependencies({ root, selected, trace, filters, onChecklist }: {
-  root: string;
-  selected: string;
-  trace: boolean;
-  filters: LedgerFilter;
-  onChecklist: (id: string, filters: LedgerFilter) => void;
-}) {
-  return (
-    <iframe
-      className="ledger-dependencies"
-      title="Project ledger"
-      src={`/codebase/ledger.html?root=${encodeURIComponent(root)}#dependencies`}
-      data-ledger-view={JSON.stringify({ selected, trace, filters })}
-      ref={frame => {
-        if (!frame) return;
-        const showChecklist = (event: Event) => {
-          const view = (event as CustomEvent<{ selected: string; filters: LedgerFilter }>).detail;
-          onChecklist(view.selected, view.filters);
-        };
-        frame.addEventListener("ledger-checklist", showChecklist);
-        return () => frame.removeEventListener("ledger-checklist", showChecklist);
-      }}
-    />
   );
 }

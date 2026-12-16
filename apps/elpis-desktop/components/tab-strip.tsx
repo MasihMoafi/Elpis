@@ -104,7 +104,8 @@ export function Tab({
   );
   const content = (menu: ReactNode) => (
     <>
-      <button
+      <Button
+        variant="surface"
         data-slot="tab"
         type="button"
         role="tab"
@@ -114,7 +115,7 @@ export function Tab({
       >
         {icon}
         <span title={label}>{label}</span>
-      </button>
+      </Button>
       {trailing && menu}
       <Button type="button" variant="ghost" size="icon-xs" aria-label={closeLabel} onClick={onClose}>
         <X size={12} />

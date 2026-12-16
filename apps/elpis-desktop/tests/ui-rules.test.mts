@@ -26,6 +26,19 @@ test("the shared rules run in a clean checkout and catch a new violation", t => 
   assert.equal(missing.status, 2, "missing source must not count as a clean check");
   assert.match(missing.stderr, /components/);
   mkdirSync(join(root, "components"));
+  // The primitive may own the native element. Recreating it in a screen is a regression,
+  // even when an older installation has a stale allowance for this exact path.
+  const kit = join(root, "components", "ui");
+  mkdirSync(kit);
+  writeFileSync(join(kit, "button.tsx"), "export const Button = () => <button>Review</button>;");
+  const page = join(root, "components", "review.tsx");
+  writeFileSync(page, "export const Review = () => <button>Review</button>;");
+  const key = "R5|components/review.tsx|hand-written control; use the shadcn/ui component from components/ui";
+  writeFileSync(join(root, "ui-check.known.json"), JSON.stringify({ [key]: 1 }));
+  const bypass = check();
+  assert.equal(bypass.status, 1);
+  assert.match(bypass.stdout, /R5 .*review\.tsx/);
+  writeFileSync(page, "import { Button } from './ui/button'; export const Review = () => <Button />;");
   const file = join(root, "components", "note.css");
   writeFileSync(file, ".note { color:var(--foreground); overflow:auto; }");
   const valid = check();

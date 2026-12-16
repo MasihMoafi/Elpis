@@ -75,7 +75,7 @@ test('archived chats: select all across pages, delete all after one confirmation
       await page.setViewportSize({ width, height: 1000 });
       const layout = await list.evaluate((root: HTMLElement) => {
         const box = (selector: string) => root.querySelector(selector)!.getBoundingClientRect();
-        const bulk = box('.archived-bulk input'), check = box('.archived-row input');
+        const bulk = box('.archived-bulk [data-slot="checkbox"]'), check = box('.archived-row [data-slot="checkbox"]');
         const text = box('.archived-row .settings-row-text');
         const edge = box('.archived-row .settings-row-control').right;
         const buttons = Array.from(root.querySelectorAll('.archived-bulk button'), button => button.getBoundingClientRect());

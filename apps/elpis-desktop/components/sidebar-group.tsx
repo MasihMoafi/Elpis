@@ -2,7 +2,7 @@
 
 import type { HTMLAttributes, ReactElement, ReactNode } from "react";
 import { ChevronRight, Folders, Globe, History, Pin, Workflow } from "lucide-react";
-import { LoveSpotIcon } from "@/components/elpis-icons";
+import { AgentsIcon, LoveSpotIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 
 /** The class names each kind adds beside the shared `sidebar-group*` ones (a project's are the ones it always had). */
@@ -64,7 +64,8 @@ export function SidebarGroup({
     <div className={`sidebar-group ${own.group}`} role="group" aria-label={name} {...dropProps}>
       {wrap(<div className={`sidebar-group-row ${own.row}${active ? " active" : ""}`} />, menu => (
         <>
-          <button
+          <Button
+            variant="surface"
             data-slot="group-toggle"
             type="button"
             className={`sidebar-group-toggle ${own.toggle}`}
@@ -78,7 +79,7 @@ export function SidebarGroup({
               {name}
             </span>
             {note}
-          </button>
+          </Button>
           <span className={`sidebar-group-actions ${own.actions}`}>{menu}</span>
           {trailing}
         </>
@@ -100,9 +101,11 @@ const sectionHeadings = {
   love: ["Love Spot", LoveSpotIcon],
   workflows: ["Workflows", Workflow],
   recents: ["Recents", History],
+  agentRuns: ["Agent runs", AgentsIcon],
 } as const;
 
-export type Foldable = (section: keyof typeof sectionHeadings, count: number) => ReactNode;
+// Background runs keep their own open state, separate from the saved section folds.
+export type Foldable = (section: Exclude<keyof typeof sectionHeadings, "agentRuns">, count: number) => ReactNode;
 
 export function SectionToggle({ section, icons, count, open, onToggle }: {
   section: keyof typeof sectionHeadings;
@@ -112,6 +115,7 @@ export function SectionToggle({ section, icons, count, open, onToggle }: {
   onToggle: () => void;
 }) {
   const [name, Icon] = sectionHeadings[section];
+  const runs = section === "agentRuns";
   return (
     <div className="section-label">
       <Button
@@ -119,9 +123,11 @@ export function SectionToggle({ section, icons, count, open, onToggle }: {
         variant="ghost"
         size="logo"
         className="section-toggle"
-        aria-label={name}
+        data-sidebar-stop={runs || undefined}
+        aria-controls={runs ? "agent-runs" : undefined}
+        aria-label={runs ? `${name} (${count})` : name}
         title={icons ? name : undefined}
-        aria-description={`${count} ${count === 1 ? "item" : "items"}`}
+        aria-description={runs ? undefined : `${count} ${count === 1 ? "item" : "items"}`}
         aria-expanded={open}
         onClick={onToggle}
       >

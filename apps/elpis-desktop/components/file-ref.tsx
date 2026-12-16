@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { RightClickMenu } from "@/components/action-menu";
 import { useFileActions } from "@/components/file-actions";
 import { parseCodeRef, parseHref, resolveRef, withoutTail, type FileRef } from "@/lib/file-refs";
@@ -49,7 +50,8 @@ export function FileRefLink({
       <RightClickMenu
         actions={actions}
         area={
-          <button
+          <Button
+            variant="surface"
             data-slot="file-ref"
             type="button"
             aria-label={label}

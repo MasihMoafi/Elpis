@@ -93,3 +93,83 @@ test('Ledger retries an empty project and invalid prerequisite without leaving t
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Ledger traces through prerequisites and dependents, keeps refreshed evidence and clears empty results', async () => {
+  const project = { root: '/work/demo', name: 'demo', hasLedger: true, usedAt: 1 };
+  const task = (id: string, title: string, needs: string[], note = '') =>
+    ({ id, title, needs, note, area: 'Editor', status: 'Open', priority: 1 });
+  const review = task('review', 'Check recovery', ['restore'], 'Check pending');
+  const tasks = [
+    task('disk', 'Open storage', []), task('save', 'Save text', ['disk']),
+    task('restore', 'Restore text', ['save'], 'Recover the unsent draft'), review,
+    task('ship', 'Release editor', ['review']), task('history', 'Browse past versions', ['save']),
+  ];
+  let response = tasks;
+  const f = await fixture({ width: 1400, height: 900, routes: {
+    '/api/codebase/projects': () => ({ projects: [project], current: project.root }),
+    '/api/codebase/ledger': () => ({ name: project.name, tasks: response }),
+  } });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Ledger', exact: true }).click();
+    const ledger = page.locator('.project-ledger');
+    const details = ledger.locator('.ledger-details');
+    const search = ledger.getByRole('searchbox');
+    const graph = ledger.locator('.ledger-dependencies');
+    const nodes = () => graph.locator('[data-pick]').evaluateAll((buttons: HTMLElement[]) => buttons.map(el => el.dataset.pick));
+    const dependencies = ledger.getByRole('radio', { name: 'Dependencies', exact: true });
+    const checklist = ledger.getByRole('radio', { name: 'Checklist', exact: true });
+    await search.fill('unsent draft');
+    await dependencies.click();
+    await details.getByRole('heading', { name: 'Restore text' }).waitFor();
+    assert.deepEqual(await nodes(), ['disk', 'save', 'restore'], 'search includes prerequisite context');
+    assert.equal(await graph.getByRole('button', { name: /Prerequisite outside the current filters/ }).count(), 2);
+
+    await details.getByRole('button', { name: 'Trace this path' }).click();
+    assert.equal(await search.inputValue(), '');
+    const path = ['disk', 'save', 'restore', 'review', 'ship'];
+    assert.deepEqual(await nodes(), path, 'a shared prerequisite does not bring in a sibling');
+    await graph.locator('[data-pick="restore"]').press('ArrowDown');
+    await graph.locator('[data-pick="review"]:focus').waitFor();
+    assert.equal(await graph.locator('[data-pick="restore"]').getAttribute('aria-pressed'), 'true');
+    await page.keyboard.press('Enter');
+    await details.getByText('Check pending', { exact: true }).waitFor();
+    review.note = 'Reopened twice and recovered every character';
+    const refresh = ledger.getByRole('button', { name: 'Refresh project ledger' });
+    await refresh.click();
+    await details.getByText(review.note, { exact: true }).waitFor();
+    assert.equal(await dependencies.getAttribute('aria-checked'), 'true');
+    assert.deepEqual(await nodes(), path, 'refresh preserves the trace');
+
+    response = [task('review', 'Check recovery', ['missing'], 'Incomplete update')];
+    await refresh.click();
+    const warning = ledger.getByRole('alert').filter({ hasText: 'Showing the previous ledger' });
+    await warning.waitFor();
+    assert.match(await warning.innerText(), /prerequisite is missing/i);
+    assert.deepEqual(await nodes(), path, 'invalid data cannot replace the last valid trace');
+    assert.equal(await graph.locator('[data-pick="review"]').getAttribute('aria-pressed'), 'true');
+    await details.getByText(review.note, { exact: true }).waitFor();
+
+    review.note = 'Recovery verified after a fresh restart';
+    response = tasks;
+    await refresh.click();
+    await details.getByText(review.note, { exact: true }).waitFor();
+    assert.equal(await warning.count(), 0);
+    assert.deepEqual(await nodes(), path);
+    await checklist.click();
+    await ledger.locator('.ledger-rows [data-pick="review"][aria-pressed="true"]').waitFor();
+    await details.getByText(review.note, { exact: true }).waitFor();
+
+    await dependencies.click();
+    await search.fill('absent evidence');
+    await ledger.getByText(/No matches/).waitFor();
+    assert.deepEqual(await nodes(), []);
+    assert.equal(await details.count(), 0, 'no evidence from a previous selection');
+    await ledger.getByRole('button', { name: 'Reset', exact: true }).click();
+    await graph.locator('[data-pick="history"]').waitFor();
+    assert.equal((await nodes()).length, tasks.length);
+    await checklist.click();
+    await ledger.locator('.ledger-rows [data-pick="history"]').waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

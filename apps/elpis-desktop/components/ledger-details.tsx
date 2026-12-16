@@ -10,11 +10,13 @@ type Props = {
   tasks: LedgerFlowTask[];
   task: LedgerFlowTask;
   onGo: (id: string) => void;
+  traceRoot: string | undefined;
   onTrace: () => void;
+  onClearTrace: () => void;
   onBack: () => void;
 };
 
-export function LedgerDetails({ tasks, task, onGo, onTrace, onBack }: Props) {
+export function LedgerDetails({ tasks, task, onGo, traceRoot, onTrace, onClearTrace, onBack }: Props) {
   const panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (panel.current) panel.current.scrollTop = 0;
@@ -46,6 +48,10 @@ export function LedgerDetails({ tasks, task, onGo, onTrace, onBack }: Props) {
     <h2 dir="auto">{task.title.trim() || task.id}</h2>
     <small className="ledger-source"><bdi>{task.area.trim() || "Unassigned"}</bdi> / <bdi>{task.id}</bdi></small>
     <p dir="auto" className="whitespace-pre-wrap">{task.note}</p>
+    {traceRoot && <section className="ledger-active-trace">
+      <h3>Path through <bdi>{byId.get(traceRoot)?.title.trim() || traceRoot}</bdi></h3>
+      <Button variant="outline" onClick={onClearTrace}>Show all dependencies</Button>
+    </section>}
     {parent && <section><h3>Part of</h3>{relation(parent)}</section>}
     {parts.length > 0 && <section>
       <h3>Subtasks · {parts.length}</h3>
@@ -60,7 +66,7 @@ export function LedgerDetails({ tasks, task, onGo, onTrace, onBack }: Props) {
       <h3>Unlocks · {other.length}</h3>
       {other.length ? other.map(item => relation(item)) : <small>No dependent task recorded</small>}
     </section>}
-    {linked && <Button className="ledger-trace" onClick={onTrace}>Trace this path</Button>}
+    {linked && traceRoot !== task.id && <Button className="ledger-trace" onClick={onTrace}>Trace this path</Button>}
     {parallel.length > 0 && <section>
       <h3>Can run alongside</h3>
       {parallel.map(item => relation(item))}

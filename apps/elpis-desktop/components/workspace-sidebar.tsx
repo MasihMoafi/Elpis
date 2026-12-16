@@ -167,7 +167,7 @@ export function WorkspaceSidebar({
           type="button"
           variant="ghost"
           size="logo"
-          className="brand-home -ms-0.75"
+          className="brand-home"
           aria-label="Elpis home"
           onClick={() => show("chat")}
         >

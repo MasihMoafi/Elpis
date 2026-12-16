@@ -5,8 +5,9 @@ import { cn } from "@/lib/utils";
 
 // Colours and edges change at once (no transition): dark edges and text are gold, and switching to light must not fade
 // through orange.
-const buttonVariants = cva(
-  "group/button hud-cut inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-[background-color,box-shadow,opacity,translate] outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--icon-size)",
+const buttonBase = "group/button hud-cut disabled:pointer-events-none disabled:opacity-50";
+const actionVariants = cva(
+  [buttonBase, "inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-[background-color,box-shadow,opacity,translate] outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--icon-size)"],
   {
     variants: {
       variant: {
@@ -47,6 +48,20 @@ const buttonVariants = cva(
   },
 );
 
+type ActionStyle = VariantProps<typeof actionVariants>;
+
+// Rows, diagram ports and inline links supply their own geometry. The shared button
+// still owns the focus indicator, disabled state, corners and keyboard activation.
+function buttonVariants({ variant, size, className }: {
+  variant?: ActionStyle["variant"] | "surface";
+  size?: ActionStyle["size"];
+  className?: string | undefined;
+} = {}) {
+  return variant === "surface"
+    ? cn(buttonBase, "focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2", className)
+    : actionVariants({ variant, size, className });
+}
+
 function Button({
   className,
   variant = "default",
@@ -58,7 +73,7 @@ function Button({
     <ButtonPrimitive
       data-slot="button"
       data-variant={variant ?? "default"}
-      data-size={size ?? "default"}
+      data-size={variant === "surface" ? undefined : size ?? "default"}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
     />

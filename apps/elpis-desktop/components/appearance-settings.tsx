@@ -362,9 +362,9 @@ function ThemeEditor({
           className="grid min-w-0 settings-theme-color items-center gap-2 text-sm"
         >
           <span>{label}</span>
-          <input
+          <Input
             aria-label={`${modeName} ${label} picker`}
-            className="h-8 w-9 cursor-pointer rounded-md border border-input bg-transparent p-1"
+            className="w-9 cursor-pointer p-1"
             type="color"
             value={color}
             onChange={event => setColor(mode, key, event.target.value)}

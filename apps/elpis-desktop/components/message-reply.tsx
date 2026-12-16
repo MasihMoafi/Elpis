@@ -38,7 +38,7 @@ export function ReplyPreview({
       data-slot="reply-preview"
       className="flex min-w-0 gap-2 rounded-md border-s-2 border-primary bg-muted/30 px-3 py-2 text-start text-sm"
     >
-      <button
+      <Button variant="surface"
         data-slot="reply-quote"
         type="button"
         className="grid min-w-0 flex-1 gap-1 text-start"
@@ -58,7 +58,7 @@ export function ReplyPreview({
             The original message is no longer in this view.
           </span>
         )}
-      </button>
+      </Button>
       {onRemove && (
         <Button
           type="button"

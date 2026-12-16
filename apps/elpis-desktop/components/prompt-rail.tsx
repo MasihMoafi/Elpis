@@ -160,7 +160,7 @@ export function PromptRail({
     );
     place();
   };
-  const show = (turnId: string, button: HTMLButtonElement) => {
+  const show = (turnId: string, button: HTMLElement) => {
     cancelPreview();
     if (!rail.current) return;
     const rect = button.getBoundingClientRect();
@@ -168,7 +168,7 @@ export function PromptRail({
   };
   // Crossing the gutter on the way to the sidebar should not flash a card.
   // Once open, follow adjacent ticks immediately while the pointer scrubs.
-  const hover = (turnId: string, button: HTMLButtonElement) => {
+  const hover = (turnId: string, button: HTMLElement) => {
     if (hovered) return show(turnId, button);
     cancelPreview();
     previewTimer.current = window.setTimeout(() => {
@@ -450,7 +450,7 @@ export function PromptRail({
           const distance = activeIndex < 0 ? -1 : Math.abs(index - activeIndex);
           const bookmarked = bookmarks.has(prompt.turnId);
           return (
-            <button
+            <Button variant="surface"
               data-slot="prompt-mark"
               data-distance={distance >= 0 && distance <= 3 ? distance : undefined}
               data-bookmarked={bookmarked || undefined}
@@ -465,7 +465,7 @@ export function PromptRail({
               onClick={() => select(prompt)}
             >
               <i aria-hidden="true" />
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -481,9 +481,8 @@ export function PromptRail({
               className="prompt-preview-title block truncate text-left font-medium hover:underline" onClick={() => select(preview)}>
               {firstLine(preview.text)}
             </Button>
-            <button
-              type="button"
-              className="prompt-bookmark btn btn-ghost btn-square btn-xs"
+            <Button
+              type="button" variant="ghost" size="icon-xs" className="prompt-bookmark"
               aria-label={bookmarks.has(preview.turnId) ? "Remove bookmark" : "Bookmark turn"}
               aria-pressed={bookmarks.has(preview.turnId)}
               onClick={event => {
@@ -492,7 +491,7 @@ export function PromptRail({
               }}
             >
               <Bookmark size={16} fill={bookmarks.has(preview.turnId) ? "currentColor" : "none"} aria-hidden="true" />
-            </button>
+            </Button>
           </div>
           {typeof reply === "string" ? (
             <div data-preview-text className="prompt-preview-reply text-muted-foreground">

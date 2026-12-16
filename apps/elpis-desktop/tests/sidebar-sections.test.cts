@@ -408,7 +408,7 @@ test('long sidebar lists keep every visible chat row and heading whole at rest, 
   } finally { await f.close(); }
 });
 
-test('command and chat arrows share spacing and the read button leaves the whole arrow clickable', async () => {
+test('command ink aligns with the reply and the sidebar keeps its centered arrow and full read target', async () => {
   const parent = chat('chat-a', 'Planning');
   const child = { ...chat('child', 'Research'), parentThreadId: parent.id };
   const command = {
@@ -427,16 +427,31 @@ test('command and chat arrows share spacing and the read button leaves the whole
     const toggle = row.getByRole('button', { name: /agents in Planning/ });
     await toggle.hover();
     const spacing = (container: import('playwright-core').Locator, icon: string, next: string) =>
-      container.evaluate((element, [icon, next]) => {
+      container.evaluate(async (element, [icon, next]) => {
+        const glyph = element.querySelector(icon)!;
+        await Promise.allSettled(glyph.getAnimations().map(animation => animation.finished));
         const box = element.getBoundingClientRect();
-        const arrow = element.querySelector(icon)!.getBoundingClientRect();
+        const arrow = glyph.getBoundingClientRect();
         const neighbour = element.querySelector(next)!.getBoundingClientRect();
         return [arrow.width, arrow.left - box.left, arrow.top - box.top, box.bottom - arrow.bottom, neighbour.left - arrow.right] as const;
       }, [icon, next] as const);
     const commandSpacing = await spacing(summary, 'svg', '.activity-group-label');
-    assert.ok(commandSpacing[4] > 0 && commandSpacing[2] === commandSpacing[3], JSON.stringify(commandSpacing));
+    assert.equal(commandSpacing[0], 14);
+    assert.equal(commandSpacing[2], commandSpacing[3], 'command arrow is vertically centered');
+    assert.ok(commandSpacing[1] > 0 && commandSpacing[4] > 0, JSON.stringify(commandSpacing));
+    const inkLeft = await summary.locator('svg path').first().evaluate((path: SVGPathElement) => {
+      const matrix = path.getScreenCTM()!;
+      const radius = parseFloat(getComputedStyle(path).strokeWidth) * Math.hypot(matrix.a, matrix.b) / 2;
+      return path.getBoundingClientRect().left - radius;
+    });
+    const replyLeft = await page.getByText('Done.', { exact: true }).evaluate((reply: Element) => {
+      const text = document.createRange();
+      text.selectNodeContents(reply);
+      return text.getBoundingClientRect().left;
+    });
+    assert.ok(Math.abs(inkLeft - replyLeft) <= .5, `command ink ${inkLeft} aligns with reply ${replyLeft}`);
     const check = async () => {
-      assert.deepEqual(await spacing(row, 'button[aria-expanded] svg', '.conversation-state-slot'), commandSpacing);
+      assert.deepEqual(await spacing(row, 'button[aria-expanded] svg', '.conversation-state-slot'), [14, 8, 12, 12, 2]);
       const targets = await row.evaluate((element: HTMLElement) => {
         const slot = element.querySelector('.conversation-state-slot')!.getBoundingClientRect();
         const link = element.querySelector('.thread-link')!.getBoundingClientRect();

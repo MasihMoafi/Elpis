@@ -1,96 +1,145 @@
 "use client";
 
 import "@/components/project-ledger.css";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { LedgerDependencies } from "@/components/ledger-dependencies";
 import { LedgerDetails } from "@/components/ledger-details";
-import { emptyFilter, LedgerFilters, matchesLedger, type LedgerFilter } from "@/components/ledger-filters";
-import { LedgerDependencies, LedgerHeader } from "@/components/ledger-navigation";
+import { emptyFilter, LedgerFilters, matchesLedger } from "@/components/ledger-filters";
+import { LedgerHeader, type LedgerView } from "@/components/ledger-navigation";
 import { LedgerRows } from "@/components/ledger-rows";
 import { SettingsNotice } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { dependencyPath } from "@/lib/ledger-dependencies";
 import { loadChecklist, type ProjectChecklist } from "@/lib/project-checklist";
 
 export function ProjectLedger({ root }: { root: string }) {
   const [data, setData] = useState<ProjectChecklist>();
   const [error, setError] = useState("");
+  const [refreshing, setRefreshing] = useState(true);
   const [attempt, setAttempt] = useState(0);
+  function refresh() {
+    setError("");
+    setRefreshing(true);
+    setAttempt(count => count + 1);
+  }
   useEffect(() => {
     const controller = new AbortController();
     loadChecklist(root, controller.signal).then(result => {
-      if (!controller.signal.aborted) setData(result);
+      if (!controller.signal.aborted) {
+        setData(result);
+        setRefreshing(false);
+      }
     }, reason => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Cannot read this ledger.");
+      if (!controller.signal.aborted) {
+        setError(reason instanceof Error ? reason.message : "Cannot read this ledger.");
+        setRefreshing(false);
+      }
     });
     return () => controller.abort();
   }, [root, attempt]);
 
-  if (error || data?.tasks.length === 0) return (
-    <SettingsNotice tone={error ? "alert" : "status"}>
-      {error || "This project has no ledger yet. Add .elpis-ledger.json at its root."}{" "}
-      <Button variant="outline" onClick={() => {
-        setData(undefined);
-        setError("");
-        setAttempt(count => count + 1);
-      }}>Retry</Button>
-    </SettingsNotice>
-  );
-  if (!data) return <SettingsNotice>Opening the project ledger…</SettingsNotice>;
-  return <Checklist root={root} data={data} />;
+  if (!data?.tasks.length) {
+    if (refreshing) return <SettingsNotice>Opening the project ledger…</SettingsNotice>;
+    return (
+      <SettingsNotice tone={error ? "alert" : "status"}>
+        {error || "This project has no ledger yet. Add .elpis-ledger.json at its root."}{" "}
+        <Button variant="outline" onClick={refresh}>Retry</Button>
+      </SettingsNotice>
+    );
+  }
+  return <LedgerContent data={data} error={error} refreshing={refreshing} onRefresh={refresh} />;
 }
 
-function Checklist({ root, data }: { root: string; data: ProjectChecklist }) {
+function LedgerContent({ data, error, refreshing, onRefresh }: {
+  data: ProjectChecklist;
+  error: string;
+  refreshing: boolean;
+  onRefresh: () => void;
+}) {
   const { tasks } = data;
+  const [view, setView] = useState<LedgerView>("checklist");
   const [filters, setFilters] = useState(emptyFilter);
   const [picked, setPicked] = useState(() => tasks.find(task => task.priority === 0 && task.group !== "done")?.id);
-  const [graph, setGraph] = useState<"dependencies" | "trace">();
-  const layout = useRef<HTMLDivElement>(null);
-  const visible = tasks.filter(task => matchesLedger(task, filters));
+  const [trace, setTrace] = useState<string>();
+  const traceRoot = trace && tasks.some(task => task.id === trace) ? trace : undefined;
+  const visible = useMemo(() => {
+    if (!traceRoot) return tasks.filter(task => matchesLedger(task, filters));
+    const path = dependencyPath(tasks, traceRoot);
+    return tasks.filter(task => path.has(task.id));
+  }, [tasks, filters, traceRoot]);
   const selected = visible.find(task => task.id === picked) ?? visible[0];
-  const focus = useRef<"row" | "evidence" | null>(null);
+  const layout = useRef<HTMLDivElement>(null);
+  const focus = useRef<"row" | "evidence" | "scroll" | null>(null);
 
-  function focusSelection() {
+  const focusSelection = useCallback(() => {
     const panel = layout.current;
-    if (!panel || !focus.current || !selected) return;
-    const stacked = getComputedStyle(panel).getPropertyValue("--ledger-stacked").trim() === "1";
-    const target = focus.current === "row" ? panel.querySelector<HTMLElement>('[data-pick][aria-pressed="true"]')
-      : stacked ? panel.querySelector<HTMLElement>(".ledger-details") : null;
+    const intent = focus.current;
     focus.current = null;
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: "nearest" });
-  }
+    if (!panel || !intent) return;
+    const stacked = getComputedStyle(panel).getPropertyValue("--ledger-stacked").trim() === "1";
+    if ((intent === "evidence" && !stacked) || (intent === "scroll" && stacked)) return;
+    const target = panel.querySelector<HTMLElement>(
+      intent === "evidence" ? ".ledger-details" : '[data-pick][aria-pressed="true"]',
+    );
+    if (intent !== "scroll") target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, []);
   useLayoutEffect(focusSelection);
 
-  function reveal(id: string, value: LedgerFilter = filters) {
-    const task = tasks.find(item => item.id === id);
-    setFilters(task && !matchesLedger(task, value) ? emptyFilter : value);
-    setPicked(id);
-    setGraph(undefined);
-    focus.current = task ? "row" : null;
-  }
-
-  if (graph) return (
-    <LedgerDependencies root={root} selected={selected?.id ?? ""} trace={graph === "trace"}
-      filters={filters} onChecklist={reveal} />
-  );
+  // Prerequisites can be present as context even when a filter excludes them.
+  const choose = useCallback((id: string, intent: "row" | "evidence") => {
+    if (!visible.some(task => task.id === id)) {
+      setFilters(emptyFilter);
+      setTrace(undefined);
+    }
+    focus.current = intent;
+    if (id === picked && id === selected?.id) focusSelection();
+    else setPicked(id);
+  }, [visible, picked, selected?.id, focusSelection]);
+  const pick = useCallback((id: string) => choose(id, "evidence"), [choose]);
 
   return (
     <section className="project-ledger" aria-label="Project ledger">
-      <LedgerHeader name={data.name} asOf={data.asOf} tasks={visible} onDependencies={() => setGraph("dependencies")} />
-      <LedgerFilters tasks={tasks} value={filters} onChange={setFilters} />
+      <LedgerHeader name={data.name} asOf={data.asOf} tasks={visible}
+        view={view} refreshing={refreshing} onRefresh={onRefresh}
+        onView={next => {
+          if (next === view && !traceRoot) return;
+          setPicked(selected?.id);
+          setTrace(undefined);
+          setView(next);
+          focus.current = "scroll";
+        }}
+      />
+      {error && <SettingsNotice tone="alert">Refresh failed. Showing the previous ledger. {error}</SettingsNotice>}
+      <LedgerFilters tasks={tasks} value={filters} onChange={value => {
+        setFilters(value);
+        setTrace(undefined);
+      }} />
       <div className="ledger-layout" ref={layout}>
         {selected ? <>
-          <LedgerRows tasks={visible} selected={selected.id} onPick={id => {
-            focus.current = "evidence";
-            if (id === picked) focusSelection();
-            else setPicked(id);
-          }} />
-          <LedgerDetails tasks={tasks} task={selected} onGo={reveal} onTrace={() => setGraph("trace")}
+          {view === "dependencies"
+            ? <LedgerDependencies tasks={tasks} visible={visible} selected={selected.id} onPick={pick} />
+            : <LedgerRows tasks={visible} selected={selected.id} onPick={pick} />}
+          <LedgerDetails tasks={tasks} task={selected} onGo={id => choose(id, "row")}
+            traceRoot={traceRoot} onClearTrace={() => {
+              setTrace(undefined);
+              focus.current = "row";
+            }}
+            onTrace={() => {
+              setFilters(emptyFilter);
+              setPicked(selected.id);
+              setTrace(selected.id);
+              setView("dependencies");
+              focus.current = "row";
+            }}
             onBack={() => { focus.current = "row"; focusSelection(); }} />
         </> : <p className="ledger-empty" role="status">No matches. Reset the filters to see every task.</p>}
       </div>
       <footer>
-        <span>{visible.length} of {tasks.length} tasks · Checkmarks show recorded releases. Select a task to see its evidence.</span>
+        <span>{visible.length} of {tasks.length} tasks · {view === "dependencies"
+          ? "Lines run from prerequisites to dependents. Dimmed tasks provide context."
+          : "Checkmarks show recorded releases. Select a task to see its evidence."}</span>
         <Disclosure>
           <DisclosureSummary>How to read this ledger</DisclosureSummary>
           <p>Priority suggests an order. Live means checked in the running desktop. Installed means shipped with a recorded check.

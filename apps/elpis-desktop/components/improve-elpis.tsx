@@ -288,7 +288,8 @@ export function ImproveElpis({ threadId }: { threadId?: string }) {
             : "";
   const blockedReason = changeBlockedReason(change, busy);
   const changeItem = (
-    <button
+    <Button
+      variant="surface"
       data-slot="change-menuitem"
       type="button"
       role="menuitem"
@@ -299,7 +300,7 @@ export function ImproveElpis({ threadId }: { threadId?: string }) {
       }}
     >
       {changeLabel}
-    </button>
+    </Button>
   );
   return (
     <>

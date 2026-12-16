@@ -86,7 +86,8 @@ export function LedgerView({
   const measured = used !== null;
   return (
     <>
-      <button
+      <Button
+        variant="surface"
         data-slot="ledger-head"
         type="button"
         className="context-ledger-head"
@@ -104,7 +105,7 @@ export function LedgerView({
             data-expanded={expanded || undefined}
           />
         )}
-      </button>
+      </Button>
       {measured && <LedgerBar ledger={ledger} />}
       {!measured && !loading && (
         <p className="context-ledger-note" role={unavailable ? "status" : undefined}>

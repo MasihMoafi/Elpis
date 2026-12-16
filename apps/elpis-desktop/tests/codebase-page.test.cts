@@ -86,20 +86,33 @@ test('a week reveals its files and read-only Ledger keeps the project and prereq
     await mark.evaluate((control: HTMLElement) => control.click());
     assert.equal(await mark.isChecked(), false);
     await ledger.getByRole('button', { name: 'Trace this path' }).click();
-    const graph = p.frameLocator('iframe[title="Project ledger"]');
-    await graph.locator('#graph [data-pick=two]').click();
-    await graph.getByRole('button', { name: 'Checklist' }).click();
+    const graph = ledger.locator('.ledger-dependencies');
+    const details = ledger.locator('.ledger-details');
+    const checklist = ledger.getByRole('radio', { name: 'Checklist', exact: true });
+    const dependencies = ledger.getByRole('radio', { name: 'Dependencies', exact: true });
+    const search = ledger.getByRole('searchbox');
+    await graph.locator('[data-pick=one][aria-pressed=true]').waitFor();
+    assert.equal(await p.locator('.project-ledger iframe, iframe[title="Project ledger"]').count(), 0);
+    assert.equal(await dependencies.getAttribute('aria-checked'), 'true');
+    await graph.locator('[data-pick=one]').press('ArrowDown');
+    assert.equal(await graph.locator('[data-pick=two]').evaluate((el: HTMLElement) => el === document.activeElement), true);
+    await p.keyboard.press('Enter');
+    await details.getByRole('heading', { name: 'Retry sending', exact: true }).waitFor();
+    await checklist.click();
+    assert.equal(await checklist.getAttribute('aria-checked'), 'true');
     await ledger.getByRole('button', { name: /Retry sending/, pressed: true }).waitFor();
-    await ledger.getByText('Reconnect', { exact: true }).waitFor();
+    await details.getByText('Reconnect', { exact: true }).waitFor();
 
-    await ledger.getByRole('searchbox').fill('Reconnect');
-    await ledger.getByRole('radio', { name: 'Dependencies', exact: true }).click();
-    await graph.getByRole('heading', { name: 'Retry sending', exact: true }).waitFor();
-    assert.equal(await graph.getByRole('searchbox').inputValue(), 'Reconnect');
-    await graph.getByRole('searchbox').fill('Reload');
-    await graph.getByRole('heading', { name: 'Restore drafts', exact: true }).waitFor();
-    await graph.getByRole('button', { name: 'Checklist' }).click();
-    assert.equal(await ledger.getByRole('searchbox').inputValue(), 'Reload');
+    await search.fill('Reconnect');
+    await dependencies.click();
+    await graph.locator('[data-pick=two][aria-pressed=true]').waitFor();
+    await graph.locator('[data-pick=one]').waitFor();
+    await details.getByRole('heading', { name: 'Retry sending', exact: true }).waitFor();
+    assert.equal(await search.inputValue(), 'Reconnect');
+    await search.fill('Reload');
+    await details.getByRole('heading', { name: 'Restore drafts', exact: true }).waitFor();
+    await checklist.click();
+    assert.equal(await search.inputValue(), 'Reload');
     await ledger.getByRole('button', { name: /Restore drafts/, pressed: true }).waitFor();
     assert.equal(await ledger.locator('.ledger-rows [data-mark=two]').count(), 0);
 
@@ -388,9 +401,13 @@ for (const colorScheme of ['light', 'dark']) test(`Ledger keeps the project and 
       return [style.fontFamily, style.fontSize, style.borderRadius, style.getPropertyValue('corner-shape')];
     };
     const chooser = page.getByRole('combobox', { name: 'Project' });
-    for (const corners of ['cut', 'sharp', 'rounded', 'cut']) {
-      await page.evaluate((value: string) => { document.documentElement.dataset.corners = value; }, corners);
-      assert.deepEqual(await ledger.getByRole('combobox', { name: 'Category' }).evaluate(appearance), await chooser.evaluate(appearance));
+    for (const view of ['Dependencies', 'Checklist']) {
+      await ledger.getByRole('radio', { name: view, exact: true }).click();
+      await ledger.locator(view === 'Dependencies' ? '.ledger-dependencies [data-pick=todo]' : '.ledger-rows [data-mark=todo]').waitFor();
+      for (const corners of ['cut', 'sharp', 'rounded', 'cut']) {
+        await page.evaluate((value: string) => { document.documentElement.dataset.corners = value; }, corners);
+        assert.deepEqual(await ledger.getByRole('combobox', { name: 'Category' }).evaluate(appearance), await chooser.evaluate(appearance));
+      }
     }
     await ledger.getByRole('searchbox').fill('absent');
     await ledger.getByText(/No matches/).waitFor();

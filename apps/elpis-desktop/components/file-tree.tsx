@@ -352,27 +352,26 @@ export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path:
   return (
     <>
       <div className="tree-head">
-        <SearchField className="tree-filter">
-          <input
-            type="text"
-            aria-label="Filter files"
-            placeholder="Filter files… (? for contents)"
-            value={filter}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={event => setFilter(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === "Escape" && filter) {
-                event.preventDefault();
-                event.stopPropagation();
-                setFilter("");
-              } else if (event.key === "ArrowDown") {
-                event.preventDefault();
-                box.current?.querySelector<HTMLElement>('[role="treeitem"]')?.focus();
-              }
-            }}
-          />
-        </SearchField>
+        <SearchField
+          className="tree-filter"
+          type="text"
+          aria-label="Filter files"
+          placeholder="Filter files… (? for contents)"
+          value={filter}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={event => setFilter(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === "Escape" && filter) {
+              event.preventDefault();
+              event.stopPropagation();
+              setFilter("");
+            } else if (event.key === "ArrowDown") {
+              event.preventDefault();
+              box.current?.querySelector<HTMLElement>('[role="treeitem"]')?.focus();
+            }
+          }}
+        />
       </div>
       <div ref={box} role="tree" aria-label="Project files" className="tree-list" onKeyDown={keys}>
         {body}

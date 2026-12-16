@@ -110,7 +110,7 @@
 .archived-chats { container:archive / inline-size; }
 .archived-bulk { display:flex; flex-wrap:wrap; align-items:center; gap:var(--settings-field-gap); min-height:36px; margin:12px 0 8px; border-inline:1px solid transparent; padding-inline:16px; }
 .archived-check { display:flex; align-items:center; gap:16px; font-size:var(--text-sm); color:var(--muted-foreground); cursor:pointer; }
-.archived-check input, .archived-row-check { width:16px; height:16px; flex:0 0 auto; cursor:pointer; }
+.archived-check [data-slot="checkbox"], .archived-row-check { width:16px; height:16px; flex:0 0 auto; cursor:pointer; }
 .archived-chats .settings-row-control { margin-inline-start:auto; max-width:100%; justify-content:flex-end; }
 /* Keep the checkbox beside its chat when there is only room for actions on the next line. */
 .archived-row .settings-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px 16px; }

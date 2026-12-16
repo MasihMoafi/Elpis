@@ -322,7 +322,8 @@ export function PlanPill({ disabled, onOff }: { disabled?: boolean; onOff: () =>
     <span className="composer-pill plan-pill" data-composer-control="plan" title="Plan mode is on">
       <PlanIcon size={14} aria-hidden="true" />
       <span data-control-label="">Plan</span>
-      <button
+      <Button
+        variant="surface"
         data-slot="pill-remove"
         type="button"
         aria-label="Turn plan mode off"
@@ -331,7 +332,7 @@ export function PlanPill({ disabled, onOff }: { disabled?: boolean; onOff: () =>
         onClick={onOff}
       >
         <X size={12} />
-      </button>
+      </Button>
     </span>
   );
 }

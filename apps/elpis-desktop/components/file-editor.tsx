@@ -8,6 +8,7 @@ import { common, createLowlight } from "lowlight";
 import type { Element, ElementContent, Root } from "hast";
 import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
+import { Textarea } from "@/components/ui/textarea";
 import { languageOf } from "@/lib/file-language";
 import { WindowedFileEditor } from "@/components/windowed-file-editor";
 
@@ -237,18 +238,17 @@ function SmallFileEditor({ label, value, marks, softWrap = false, onChange, onSa
     >
       {find && (
         <div className="fe-find" role="search" aria-label="Find in file">
-          <SearchField ref={undefined} className="fe-find-field">
-            <input
-              ref={field}
-              type="text"
-              aria-label="Find in file"
-              placeholder="Find in file…"
-              value={find.query}
-              spellCheck={false}
-              autoComplete="off"
-              {...findFieldEvents(find, setFind, step)}
-            />
-          </SearchField>
+          <SearchField
+            className="fe-find-field"
+            ref={field}
+            type="text"
+            aria-label="Find in file"
+            placeholder="Find in file…"
+            value={find.query}
+            spellCheck={false}
+            autoComplete="off"
+            {...findFieldEvents(find, setFind, step)}
+          />
           <span role="status" className="fe-find-count">
             {!find.query ? "" : found.length ? `Finding ${current + 1} of ${found.length}` : "No matches"}
           </span>
@@ -314,7 +314,9 @@ function SmallFileEditor({ label, value, marks, softWrap = false, onChange, onSa
               })}
             </div>
           </div>
-          <textarea
+          <Textarea
+            variant="code"
+            rows={2}
             ref={area}
             className="fe-text"
             data-pane-content

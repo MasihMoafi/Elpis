@@ -1,14 +1,14 @@
 import type React from "react";
 import { useEffect } from "react";
-import { CheckCheck, ChevronRight, EyeOff } from "lucide-react";
+import { CheckCheck, EyeOff } from "lucide-react";
 import { MoreMenu, RightClickMenu } from "@/components/action-menu";
 import type { useBrowser } from "@/components/browser-panel";
 import { GroupAndSortMenu } from "@/components/chat-groups";
-import { AgentsIcon, BrowserIcon, PinIcon } from "@/components/elpis-icons";
+import { BrowserIcon, PinIcon } from "@/components/elpis-icons";
 import { LoadOnScroll } from "@/components/load-on-scroll";
 import { PendingImprovements } from "@/components/improvement-activity";
 import type { useReorder } from "@/components/reorder";
-import type { Foldable } from "@/components/sidebar-group";
+import { SectionToggle, type Foldable } from "@/components/sidebar-group";
 import { SidebarProjects } from "@/components/sidebar-projects";
 import { Button } from "@/components/ui/button";
 import type { Thread } from "@/lib/api";
@@ -177,6 +177,7 @@ export function SidebarChatList({
   } = model;
   const { nextCursor, moreLoading, loadMoreConversations } = conversations;
   const searchTerm = search.searchTerm;
+  const runCount = agentRuns.length + unlinked.length;
   const markRead = !searchTerm && ordinaryUnread.length > 0 && (
     <Button variant="ghost" size="icon-xs" aria-label="Mark all as read" title="Mark all as read" onClick={() => unread.forEach(readChat)}>
       <CheckCheck size={16} />
@@ -337,24 +338,16 @@ export function SidebarChatList({
               onLoad={() => void loadMoreConversations()}
             />
           )}
-      {!searchTerm && preferences.showAgentRuns && agentRuns.length + unlinked.length > 0 && (
-        <section className="mt-4" aria-label="Background runs">
-          <RightClickMenu actions={runActions} area={<div className="flex items-center" />}>
-            <Button
-              data-sidebar-stop
-              variant="ghost"
-              size="sm"
-              className="min-w-0 flex-1 justify-start text-muted-foreground"
-              aria-label={`Agent runs (${agentRuns.length + unlinked.length})`}
-              title={preferences.sidebarSectionIcons ? "Agent runs" : undefined}
-              aria-expanded={agentRunsOpen}
-              aria-controls="agent-runs"
-              onClick={() => setAgentRunsOpen(open => !open)}
-            >
-              <ChevronRight size={13} className={agentRunsOpen ? "rotate-90" : undefined} />
-              <AgentsIcon size={14} />
-              {!preferences.sidebarSectionIcons && "Agent runs "}({agentRuns.length + unlinked.length})
-            </Button>
+      {!searchTerm && preferences.showAgentRuns && runCount > 0 && (
+        <section aria-label="Background runs">
+          <RightClickMenu actions={runActions} area={<div className="section-label-row" />}>
+            <SectionToggle
+              section="agentRuns"
+              icons={preferences.sidebarSectionIcons}
+              count={runCount}
+              open={agentRunsOpen}
+              onToggle={() => setAgentRunsOpen(open => !open)}
+            />
             <MoreMenu actions={runActions} label="Agent runs actions" title="Hide Agent runs or delete their history" />
           </RightClickMenu>
           {agentRunsOpen && (

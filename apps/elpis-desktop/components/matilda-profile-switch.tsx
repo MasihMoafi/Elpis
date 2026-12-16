@@ -3,7 +3,8 @@
 import { useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 
-export type MatildaProfile = "bb" | "outreach";
+import type { MatildaProfile } from "./matilda-mini-voice";
+export type { MatildaProfile };
 
 // A window can keep its own conversation open without redirecting another window's draft.
 const key = "elpis-matilda-profile";

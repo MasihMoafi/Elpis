@@ -121,7 +121,8 @@ export function TurnChanges({ items, onViewChanges }: { items: Item[]; onViewCha
   return (
     <section className="turn-changes" aria-label="Changes in this turn">
       <div className="turn-changes-head">
-        <button
+        <Button
+          variant="surface"
           data-slot="changes-toggle"
           type="button"
           className="turn-changes-toggle"
@@ -131,7 +132,7 @@ export function TurnChanges({ items, onViewChanges }: { items: Item[]; onViewCha
           <span className="turn-changes-name">Changes</span>
           <span>{turn.files.length === 1 ? "1 file" : `${turn.files.length} files`}</span>
           <Counts added={turn.added} removed={turn.removed} />
-        </button>
+        </Button>
         {onViewChanges && (
           <Button
             type="button"

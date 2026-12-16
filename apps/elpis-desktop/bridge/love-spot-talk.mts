@@ -92,7 +92,7 @@ function createSession({
     loaded = false,
     sending: Promise<void> | null = null,
     closed = false,
-    stale: string | null | undefined;
+    stale: string | undefined;
   let noticeLookup: Awaited<ReturnType<Store["noticeLookup"]>> = () => undefined;
   let work = Promise.resolve(),
     loading: Promise<void> | null | undefined,
@@ -222,7 +222,7 @@ function createSession({
         threadId &&
         (await client.readThread(threadId, { limit: 100 }).catch(cause => {
           if (!MISSING.test(cause?.message ?? "")) throw cause;
-          stale = threadId;
+          stale = threadId ?? undefined;
           threadId = null;
           return null;
         }));
@@ -603,7 +603,7 @@ function createSession({
               created = made.thread;
               return made.thread.id;
             },
-            stale as string | undefined,
+            stale,
           );
           if (!linkedId) throw new BridgeError("Love Spot could not link the conversation.", 409);
           const linked = created ?? (await client.readThread(linkedId)).thread;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
+import { Button } from "@/components/ui/button";
 import { MODEL_LOGOS } from "@/lib/model-logos";
 import { api, unreadable } from "@/lib/api";
 import { errorText } from "@/lib/error-text.mts";
@@ -295,7 +296,8 @@ export function UsagePanel({ refreshKey, onOpen }: { refreshKey: number; onOpen:
           || (row.name === "Antigravity" && data.gemini?.state === "available"))
     : [];
   return (
-    <button
+    <Button
+      variant="surface"
       data-slot="usage-summary"
       type="button"
       className="usage-summary"
@@ -329,6 +331,6 @@ export function UsagePanel({ refreshKey, onOpen }: { refreshKey: number; onOpen:
       {!data && !error && <span className="usage-row-note">Loading usage…</span>}
       {error && <span className="usage-row-note">Usage unavailable</span>}
       {data && !rows.length && <span className="usage-row-note">Usage not reported</span>}
-    </button>
+    </Button>
   );
 }
