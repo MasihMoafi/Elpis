@@ -132,6 +132,7 @@ export async function fixture(
   });
   t.after(async () => {
     talk.close();
+    await talk.idle();
     await store.close();
     removeTestTempDir(directory);
   });
