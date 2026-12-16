@@ -61,7 +61,8 @@ for (const stage of ['first', 'next']) test(`saved Board opens the ${stage} agen
     const board = page.getByRole('application', { name: 'Workflow board' });
     const node = (name: string) => board.locator(`.react-flow__node:has(.agent-node-title[title="${name}"])`);
     await board.locator('.agent-node-title').filter({ hasText: /^Revision$/ }).waitFor();
-    assert.equal(await board.locator('.agent-node').count(), 4);
+    assert.equal(await board.locator('[data-kind="mother"]').count(), 1);
+    assert.equal(await board.locator('.agent-node[data-kind="agent"]').count(), 4);
     for (const [title, status] of [['Draft', 'succeeded'], ['Revision', 'blocked']] as const) {
       const writer = node(title);
       assert.equal(await writer.locator('.agent-node').getAttribute('data-status'), status);
@@ -69,9 +70,9 @@ for (const stage of ['first', 'next']) test(`saved Board opens the ${stage} agen
       await board.locator(`.react-flow__edge[data-id="${from}->${to}"]`).waitFor({ state: 'attached' });
     }
     const selected = stage === 'first' ? 'Draft' : 'Revision';
-    await node(selected).locator('.agent-node-title').click({ clickCount: 2 });
-    const info = page.getByRole('dialog', { name: selected + ' info', exact: true });
-    await info.getByRole('button', { name: 'Open its chat' }).click();
+    await node(selected).locator('.agent-node-title').click();
+    const inspector = page.getByRole('complementary', { name: 'Selected agent', exact: true });
+    await inspector.getByRole('button', { name: 'Open its chat', exact: true }).click();
     await board.waitFor({ state: 'hidden' });
     await page.getByText(stage === 'first' ? 'Original draft report' : 'Revised draft report', { exact: true }).first().waitFor();
     assert.equal(f.posts.some(post => /^\/api\/workflows\/(?:run|[^/]+\/resume)$/.test(post.path)), false);
