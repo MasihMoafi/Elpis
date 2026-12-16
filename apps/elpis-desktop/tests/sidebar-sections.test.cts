@@ -130,7 +130,15 @@ test('section icons keep headings accessible, fold with the keyboard and survive
     assert.equal(await pinned.getAttribute('title'), 'Pinned');
     const wheel = sidebar.locator('[data-thread-id="chat-c"] .elpis-working-mark');
     await wheel.waitFor();
+    // A rotated square's bounding box grows at intermediate angles. Measure it aligned with its slot.
+    await wheel.evaluate((icon: Element) => {
+      for (const animation of icon.getAnimations()) {
+        animation.pause();
+        animation.currentTime = 0;
+      }
+    });
     const mark = await wheel.boundingBox();
+    assert.deepEqual(mark, await sidebar.locator('[data-thread-id="chat-c"] .thread-dot[data-state="working"]').boundingBox());
     const title = await sidebar.locator('[data-thread-id="chat-c"] .thread-title').boundingBox();
     const labelGap = title.x - mark.x - mark.width;
     const search = await sidebar.getByRole('textbox', { name: 'Search conversations' }).boundingBox();
