@@ -160,18 +160,18 @@ export function MotherSettingsPanel({
       />
       <div className="canvas-inspector-actions">
         {run && (
-          <Button variant="outline" size="sm" onClick={() => onOpenChat(run.rootThreadId)}>
+          <Button variant="outline" onClick={() => onOpenChat(run.rootThreadId)}>
             <ExternalLink size={14} />
             Open her chat
           </Button>
         )}
         {run?.father?.threadId && (
-          <Button variant="outline" size="sm" onClick={() => onOpenChat(run.father!.threadId!)}>
+          <Button variant="outline" onClick={() => onOpenChat(run.father!.threadId!)}>
             <ExternalLink size={14} />
             Open the Father agent&rsquo;s chat
           </Button>
         )}
-        <Button variant="outline" size="sm" className="ml-auto" onClick={() => setSelection([])}>
+        <Button variant="outline" className="ml-auto" onClick={() => setSelection([])}>
           Done
         </Button>
       </div>

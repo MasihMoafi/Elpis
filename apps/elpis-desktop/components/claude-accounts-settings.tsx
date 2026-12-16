@@ -121,7 +121,7 @@ export function ClaudeAccountsSettings({
                 />
               </label>
               <div>
-                <Button type="submit" size="sm" disabled={busy || !code.trim()}>
+                <Button type="submit" disabled={busy || !code.trim()}>
                   Complete sign-in
                 </Button>
               </div>
