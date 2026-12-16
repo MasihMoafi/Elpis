@@ -42,6 +42,24 @@ const pending = new Map<string, Delivery>();
 const completed = new Map<string, string>();
 const stopping = new Map<string, string>();
 const beforeCompaction = new Map<string, string>();
+const compacting = new Map<string, symbol>();
+
+// /compact only acknowledges the request. Its turn can start after that response.
+export function beginCompaction(threadId: string) {
+  const request = Symbol();
+  compacting.set(threadId, request);
+  completed.delete(threadId);
+  notify();
+  return () => {
+    if (compacting.get(threadId) === request && compacting.delete(threadId)) notify();
+  };
+}
+
+export const awaitingCompaction = (threadId: string) => compacting.has(threadId);
+
+export function useAwaitingCompaction(threadId: string) {
+  return useSyncExternalStore(subscribe, () => awaitingCompaction(threadId), () => false);
+}
 
 /** When /compact and a message both wait for this turn, compact first. */
 export function compactBeforeFollowUps(threadId: string, turnId: string) {
@@ -61,6 +79,8 @@ export function releaseQueuedStop(threadId: string, turnId: string) {
 
 export function pauseQueuedDeliveries() {
   completed.clear();
+  compacting.clear();
+  notify();
   for (const sending of pending.values()) sending.halted = true;
 }
 
@@ -137,7 +157,7 @@ function markUnconfirmed(threadId: string, id: string, unconfirmed: boolean) {
  * Keep the original queue persisted until each acknowledgement. New arrivals stay outside the batch. */
 async function deliver(threadId: string, batch: FollowUp[], activeTurnId?: string) {
   const first = batch[0];
-  if (!first || pending.has(threadId) || (activeTurnId && stopping.get(threadId) === activeTurnId)) return;
+  if (!first || pending.has(threadId) || awaitingCompaction(threadId) || (activeTurnId && stopping.get(threadId) === activeTurnId)) return;
   const sending = { id: first.id, halted: false };
   pending.set(threadId, sending);
   completed.delete(threadId);
@@ -200,6 +220,7 @@ export async function sendQueuedFollowUp(method: string, params: {
     return;
   }
   if (method !== "turn/completed") return;
+  if (compacting.delete(threadId)) notify();
   const id = turn.id ?? "";
   const stopped = stopping.get(threadId) === id;
   const compactNext = beforeCompaction.get(threadId) === id;

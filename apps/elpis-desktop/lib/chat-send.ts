@@ -6,7 +6,7 @@ import { api, title, unconfirmedDelivery, type ProviderChoice, type Thread } fro
 import { BROWSER_COMMENTS, DRAWING_NOTE } from "@/lib/browser-notes";
 import type { ChatTabs } from "@/lib/chat-tabs";
 import { errorText } from "@/lib/error-text.mts";
-import { deliverAfterCompletion, queueFollowUp, sendAllFollowUps, type FollowUpOptions } from "@/lib/follow-ups";
+import { awaitingCompaction, deliverAfterCompletion, queueFollowUp, sendAllFollowUps, type FollowUpOptions } from "@/lib/follow-ups";
 import { imageFailure, restoreImageDraft, type ImageRetry } from "@/lib/image-submission";
 import { usedMentions } from "@/lib/mentions";
 import { newChatFolder, type Preferences } from "@/lib/preferences";
@@ -231,9 +231,9 @@ export function createChatSend({
       };
       // Compaction or file preparation can finish before the message reaches the queue.
       // Once queued, failures belong to the tray, never a second copy in the composer.
-      const queuedWhileBusy = (threadId: string, turnId: string) => {
-        setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
-        void deliverAfterCompletion(threadId, turnId).catch(error =>
+      const queuedWhileBusy = (threadId: string, turnId?: string) => {
+        if (!queued || withImages) setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+        if (turnId) void deliverAfterCompletion(threadId, turnId).catch(error =>
           setRuntimeNotices(previous => ({ ...previous, [threadId]: errorText(error) })),
         );
       };
@@ -272,15 +272,16 @@ export function createChatSend({
         ...(requestedEffort ? { effort: requestedEffort } : {}),
         ...(used?.plan !== undefined ? { mode: used.plan ? "plan" : "default" } : {}),
       };
+      const compacting = awaitingCompaction(thread.id);
       if (
-        activeTurn &&
+        (activeTurn || compacting) &&
         !continues &&
         queueFollowUp(
           thread.id,
           sentText,
           sentAttachments,
           { ...turnOptions, ...(sentMentions.length ? { mentions: sentMentions } : {}) },
-          followUp,
+          compacting ? "queue" : followUp,
         )
       ) {
         queuedWhileBusy(thread.id, activeTurn);

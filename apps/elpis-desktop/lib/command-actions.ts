@@ -13,6 +13,7 @@ import {
   type ProviderSettings,
   type Thread,
 } from "@/lib/api";
+import { beginCompaction } from "@/lib/follow-ups";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
 import { errorText } from "@/lib/error-text.mts";
 import type { modelSelection } from "@/lib/model-selection";
@@ -120,16 +121,11 @@ export function createCommandActions({
     focusComposer();
   }
   function compactChat(thread: Thread, guidance?: string) {
-    // The terminal reads a lone number as its pressure setting; this app has no such setting to save.
-    if (guidance && /^\d+(\.\d+)?%?$/.test(guidance)) {
-      setSlashNotice(
-        "A number sets the terminal's pressure compaction, which this app does not save. Compact now, or add words to guide the summary.",
-      );
-      return;
-    }
-    api(`/threads/${encodeURIComponent(thread.id)}/compact`, guidance ? { instructions: guidance } : {}).catch(e =>
-      setError(errorText(e)),
-    );
+    const cancel = beginCompaction(thread.id);
+    api(`/threads/${encodeURIComponent(thread.id)}/compact`, guidance ? { instructions: guidance } : {}).catch(e => {
+      cancel();
+      setError(errorText(e));
+    });
   }
   async function exportChat(thread: Thread) {
     try {

@@ -10,6 +10,7 @@ import {
   sendAllFollowUps,
   sendFollowUpNow,
   takeFollowUp,
+  useAwaitingCompaction,
   useFollowUps,
   useSendingFollowUp,
   type FollowUp,
@@ -68,11 +69,12 @@ function Tray({
 }: Props & { threadId: string; items: FollowUp[] }) {
   const [open, setOpen] = useState(true);
   const sending = useSendingFollowUp(threadId);
+  const compacting = useAwaitingCompaction(threadId);
   const busy = !!sending;
   const multiple = items.length > 1;
   const count = `${items.length} message${multiple ? "s" : ""} queued`;
   const status = busy ? "Sending…" : items.some(item => item.unconfirmed)
-    ? "Delivery unconfirmed. Check the chat before sending again." : "";
+    ? "Delivery unconfirmed. Check the chat before sending again." : compacting ? "Waiting for compaction…" : "";
   const send = (origin: Element, item?: FollowUp) => {
     const request = item
       ? sendFollowUpNow(threadId, item.id, activeTurnId)
@@ -102,7 +104,7 @@ function Tray({
               <Trash2 />
             </Action>
           )}
-          <Action label="Send all" sendQueue disabled={busy || !!sendDisabled} run={origin => send(origin)}>
+          <Action label="Send all" sendQueue disabled={busy || compacting || !!sendDisabled} run={origin => send(origin)}>
             {busy ? <LoaderCircle className="motion-safe:animate-spin" /> : <SendHorizontal />}
           </Action>
         </div>
@@ -125,7 +127,7 @@ function Tray({
                   </span>
                 </div>
               </div>
-              <Action label="Send now" sendQueue={!multiple} disabled={busy || !!sendDisabled} run={origin => send(origin, item)}>
+              <Action label="Send now" sendQueue={!multiple} disabled={busy || compacting || !!sendDisabled} run={origin => send(origin, item)}>
                 {sending === item.id ? <LoaderCircle className="motion-safe:animate-spin" /> : <CornerDownLeft />}
               </Action>
               {onEdit && (

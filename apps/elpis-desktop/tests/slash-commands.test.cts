@@ -408,3 +408,53 @@ test('a requested compaction takes precedence over a follow-up queued for the sa
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
+
+for (const status of ['completed', 'interrupted']) test(`Enter during a slow /compact waits for its turn to finish (${status})`, async () => {
+  const { page, context, errors, composer, openChat, run } = await open();
+  try {
+    await openChat();
+    let acknowledged = false;
+    await page.route('**/api/threads/chat/compact', async route => {
+      await route.fulfill({ json: {} });
+      acknowledged = true;
+    });
+    await run('/compact');
+    await untilTrue(async () => acknowledged, 'the request is acknowledged before the turn starts');
+    await composer.fill('read this once');
+    await composer.press('Enter');
+    await page.getByText('Waiting for compaction…', { exact: true }).waitFor();
+    assert.equal(turns().length, 0);
+    emit('turn/started', { threadId: 'chat', turn: { id: 'slow-compact' } });
+    await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+    emit('turn/completed', { threadId: 'chat', turn: { id: 'slow-compact', status } });
+    await page.getByText('Waiting for compaction…', { exact: true }).waitFor({ state: 'detached' });
+    if (status === 'interrupted') {
+      await page.getByRole('list', { name: 'Queued follow-ups' }).waitFor();
+      assert.equal(turns().length, 0);
+      emit('turn/started', { threadId: 'chat', turn: { id: 'next' } });
+      emit('turn/completed', { threadId: 'chat', turn: { id: 'next', status: 'completed' } });
+    }
+    assert.deepEqual(await posted('/api/threads/chat/turns', 1), { text: 'read this once' });
+    await page.getByRole('list', { name: 'Queued follow-ups' }).waitFor({ state: 'detached' });
+    assert.equal(turns().length, 1);
+    assert.equal(sentTo('/api/threads/chat/steer').length, 0);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test('a refused numeric /compact cannot hold a queued message', async () => {
+  const { page, context, composer, openChat, run } = await open();
+  try {
+    await openChat();
+    emit('turn/started', { threadId: 'chat', turn: { id: 'working' } });
+    await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+    await composer.fill('after the run');
+    await composer.press('Control+Enter');
+    await page.getByRole('list', { name: 'Queued follow-ups' }).waitFor();
+    await run('/compact 75%');
+    await page.getByText('A number sets the terminal', { exact: false }).waitFor();
+    emit('turn/completed', { threadId: 'chat', turn: { id: 'working', status: 'completed' } });
+    assert.deepEqual(await posted('/api/threads/chat/turns', 1), { text: 'after the run' });
+    assert.equal(sentTo('/api/threads/chat/compact').length, 0);
+  } finally { await context.close(); }
+});

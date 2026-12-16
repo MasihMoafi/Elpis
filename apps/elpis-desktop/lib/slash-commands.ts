@@ -232,6 +232,13 @@ export function createSlashCommands({
       args: true,
       run: text => {
         if (!selected) return;
+        // The terminal reads a lone number as its pressure setting; this app has no such setting to save.
+        if (text && /^\d+(\.\d+)?%?$/.test(text)) {
+          setSlashNotice(
+            "A number sets the terminal's pressure compaction, which this app does not save. Compact now, or add words to guide the summary.",
+          );
+          return;
+        }
         if (idle) compactChat(selected, text);
         else {
           if (activeTurn) compactBeforeFollowUps(selected.id, activeTurn);

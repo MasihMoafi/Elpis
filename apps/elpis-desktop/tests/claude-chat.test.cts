@@ -383,7 +383,8 @@ test('command chevrons align their visible stroke to the reply and nested step e
 for (const colorScheme of ['light', 'dark']) test(`read-only task marks stay visible in a ${colorScheme} reply`, () => using({
   colorScheme, chat: [['tasks', 'Show progress.', '- [ ] Review the draft\n- [x] Save the draft']],
 }, async f => {
-  await f.open('chat-a');
+  // The checklist renders as controls, so its original Markdown is absent from the screen.
+  await f.page.locator('.thread-row[data-thread-id="chat-a"] .thread-link').first().click();
   const tasks = f.page.getByRole('checkbox', { name: 'Task', exact: true });
   await tasks.nth(1).waitFor();
   assert.equal(await tasks.count(), 2);
