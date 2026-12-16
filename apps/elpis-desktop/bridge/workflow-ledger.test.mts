@@ -138,6 +138,10 @@ test("Ledger recovery checks both approved tasks after reopening the journal", a
   assert.equal(recovered.status, "succeeded", recovered.error ?? undefined);
   assert.equal(next.log("writer").length, 0);
   assert.ok(next.log("check").length > 0);
+  const originalWindow = (await f.client.workflowRun(failed.id)).run;
+  assert.equal(originalWindow.status, "succeeded");
+  assert.equal(originalWindow.resumedAt, recovered.resumedAt);
+  assert.equal(originalWindow.tasks.find(step => step.id === "check")?.status, "succeeded");
 });
 
 test("a legacy Ledger journal cannot authorize a new launch", async t => {

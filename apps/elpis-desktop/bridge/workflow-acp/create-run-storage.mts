@@ -32,6 +32,8 @@ export function createRunStorage({
 }) {
   let directory: Promise<string | undefined> | undefined;
 
+  // Two clients can share a process. Only this store's own active records are authoritative in memory.
+  const localRuns = new WeakSet<WorkflowRecord>();
   const runFile = /^[0-9a-f-]{36}\.json$/;
   const readRun = async (name: string) =>
     JSON.parse(await fs.readFile(path.join(stateDir, name), "utf8")) as WorkflowRecord;
@@ -80,9 +82,13 @@ export function createRunStorage({
       if (!runFile.test(name)) continue;
       const id = name.slice(0, -5);
       const cached = records.get(id);
-      if (cached && (cached.status !== "running" || cached.ownerPid === process.pid || !cached.ledgerScopes)) continue;
+      if (cached && (!cached.ledgerScopes || cached.status === "succeeded" ||
+          (cached.status === "running" && localRuns.has(cached)))) continue;
       const latest = await readRun(name);
-      if (latest.id === id && records.get(id) === cached) recover(latest);
+      if (latest.id !== id || records.get(id) !== cached) continue;
+      // A retry can start and finish in another window between two reads of a failed run.
+      if (cached && cached.status !== "running" && (latest.resumedAt ?? 0) <= (cached.resumedAt ?? 0)) continue;
+      recover(latest);
     }
   };
 
@@ -150,6 +156,7 @@ export function createRunStorage({
           throw new BridgeError(`Ledger run ${other.id} already holds this task or folder. Open its history.`, 409);
       }
       await save(record);
+      localRuns.add(record);
     } finally {
       await release();
     }
