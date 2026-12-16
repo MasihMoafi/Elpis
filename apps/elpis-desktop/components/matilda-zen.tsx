@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { ChevronRight, Maximize, MessageSquare, Minimize } from "lucide-react";
 import { agentState } from "@/lib/agents";
 import { title, type Thread } from "@/lib/api";
@@ -8,6 +8,8 @@ import { workflowBlockers, type WorkflowBlocker } from "@/lib/workflow-blockers"
 import { savePreferences } from "@/lib/preferences";
 import { ZenLeaf } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { DropdownMenuGroup, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { WorkspaceController } from "@/components/use-workspace-controller";
 
@@ -73,23 +75,34 @@ export function MatildaZen({ workspace, children }: { workspace: WorkspaceContro
   return <Zen.Provider value={digest}>{children}</Zen.Provider>;
 }
 
-export function NoticeSource({ source, close }: { source: string; close: () => void }) {
+export function NoticeSource({ source, close, children }: {
+  source: string | undefined;
+  close: (() => void) | undefined;
+  children: ReactElement;
+}) {
   const zen = useContext(Zen);
-  const thread = zen?.listed.get(source);
-  if (!zen || !thread) return null;
+  const thread = source && zen?.listed.get(source);
+  if (!zen || !thread || !close) return children;
   const name = title({ ...thread, preview: "" });
   return (
-    <Button
-      variant="ghost"
-      size="xs"
-      className="max-w-full"
-      title={`Open source chat · ${name}`}
-      onClick={() => { zen.open({ thread }); close(); }}
-    >
-      <MessageSquare aria-hidden="true" />
-      Open source chat
-      <bdi className="truncate">{name}</bdi>
-    </Button>
+    <ContextMenu>
+      <ContextMenuTrigger
+        render={children}
+        role="group"
+        aria-label="Notice actions"
+        aria-haspopup="menu"
+        aria-keyshortcuts="Shift+F10"
+        tabIndex={0}
+      />
+      <ContextMenuContent data-matilda-notice-menu="" aria-label="Notice actions">
+        <DropdownMenuGroup>
+          <DropdownMenuItem onClick={() => { zen.open({ thread }); close(); }}>
+            <span className="shrink-0">Open source chat</span>
+            <bdi className="truncate">{name}</bdi>
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -156,7 +169,6 @@ export function ZenDigest({ close }: { close: () => void }) {
         variant="ghost"
         size="content"
         className="flex w-full min-w-0 shrink-0 flex-col items-stretch gap-1 px-2 py-1 text-start"
-        title={`Open source chat · ${name}`}
         onClick={() => { zen.open(entry); close(); }}
       >
         <span className="sr-only">Open source chat</span>

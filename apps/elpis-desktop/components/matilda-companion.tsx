@@ -13,7 +13,7 @@ import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu
 import { PinIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
 
 import { ContextMenu, ContextMenuContent } from "@/components/ui/context-menu";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { DropdownMenuGroup, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useZen } from "@/components/matilda-zen";
 import { MatildaMiniChat } from "@/components/matilda-mini-chat";
 import { MatildaHeartBurst } from "@/components/matilda-heart-burst";
@@ -48,6 +48,8 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
     act,
     side,
     chatPlace,
+    panelGrip,
+    panelHeight,
     mini,
     profile,
     track,
@@ -90,11 +92,11 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
           : {}),
       }}
     >
-      {/* Right-click: Hide, the same as Unpin (5 Nov). Her face is images, so the trigger keeps Electron's image menu out. */}
+      {/* The portrait trigger keeps Electron's image menu out. */}
       <ContextMenu>
         <ContextMenuPrimitive.Trigger className="contents">
           {/* A glass label rather than the system's dark tooltip (5 Nov, Masih: "this should be liquid blur glass"). */}
-          <Tooltip content={important ? "Read important notices from BB" : chatLabel} detail="Drag to move" suppressed={chatOpen} glass>
+          <Tooltip content={important ? "Read important notices from Matilda" : chatLabel} detail="Drag to move" suppressed={chatOpen} glass>
             <Button
               variant="surface"
               ref={faceRef}
@@ -102,7 +104,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
               className="matilda-face"
               data-speaking={voice.speaking || undefined}
               aria-label={chatLabel}
-              aria-description={important ? "Opens important notices in BB" : undefined}
+              aria-description={important ? "Opens important notices in Matilda" : undefined}
               aria-haspopup="dialog"
               aria-expanded={chatOpen}
               style={{ touchAction: "none" }}
@@ -189,12 +191,26 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
             </Button>
           </Tooltip>
         </ContextMenuPrimitive.Trigger>
-        <ContextMenuContent>
-          <DropdownMenuItem onClick={() => void act("unpin")}>Hide</DropdownMenuItem>
+        <ContextMenuContent data-matilda-portrait-menu>
+          <DropdownMenuGroup>
+            <DropdownMenuItem
+              disabled={mini.dictating}
+              onClick={() => {
+                selectMatildaProfile(outreach ? "bb" : "outreach");
+                setChatOpen(true);
+              }}
+            >
+              {outreach ? "Open Matilda" : "Open Outreach"}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void act("unpin")}>Hide</DropdownMenuItem>
+          </DropdownMenuGroup>
         </ContextMenuContent>
       </ContextMenu>
       {chatOpen ? (
-        <div className="hud-popover matilda-mini-popup accent-scope" data-side={side} style={chatPlace()}>
+        <div className="hud-popover matilda-mini-popup accent-scope" data-side={side} style={{ ...chatPlace(), height: panelHeight }}>
+          <Tooltip content="Resize chat" detail="Drag or use arrow keys. Double-click to reset.">
+            <Button type="button" variant="ghost" className="matilda-chat-grip" aria-label="Resize chat" {...panelGrip} />
+          </Tooltip>
           {alert}
           <MatildaMiniChat key={profile} chat={mini} onNavigate={() => setChatOpen(false)} />
         </div>

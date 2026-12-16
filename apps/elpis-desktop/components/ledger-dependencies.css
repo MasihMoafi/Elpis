@@ -50,7 +50,7 @@
 .ledger-dependency-node[aria-pressed="true"] .ledger-dependency-dot { width: 14px; height: 14px; }
 .ledger-dependency-copy { grid-column: 2; display: grid; min-width: 0; padding-inline-end: 16px; gap: 2px; }
 .ledger-dependency-copy > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ledger-dependency-title { font-size: var(--text-base); font-weight: 500; }
+.ledger-dependency-title { font-size: var(--text-sm); font-weight: 500; }
 .ledger-dependency-node[data-active] .ledger-dependency-title { font-weight: 600; }
 .ledger-dependency-meta, .ledger-dependency-node[data-context] .ledger-dependency-title { color: var(--muted-foreground); }
 .ledger-dependency-meta { font-size: var(--text-xs); font-weight: 400; }

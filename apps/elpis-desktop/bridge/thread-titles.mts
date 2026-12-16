@@ -20,7 +20,7 @@ const TITLE_MAX_CHARS = 36,
 const PROMPT_REQUEST_BEGIN = "## My request for Codex:";
 export const TITLE_INSTRUCTIONS =
   `Name this chat with one distinctive topic word of at most ${TITLE_MAX_CHARS} characters. ` +
-  "Prefer the project name or a specific noun, such as geometry, invoices or Python. Use the user's language. " +
+  "Prefer the specific feature or issue, such as scrolling or invoices. Avoid the project name alone. Use the user's language. " +
   "Preserve proper names and identifiers. Otherwise use lowercase. No spaces, quotes, markdown or trailing punctuation. Do not answer the request.";
 const TITLE_SCHEMA = {
   type: "object",

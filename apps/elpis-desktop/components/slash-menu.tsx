@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import type { MentionItem } from "@/lib/mentions";
 import { commandMatches, splitCommand } from "@/lib/slash";
 
 /** A terminal slash command the app performs (codex-rs/tui/src/slash_command.rs); unavailable ones are left out of the menu.
@@ -15,7 +16,9 @@ export type SlashCommand = {
 const MENU_ID = "slash-menu";
 
 /** The command menu a leading "/" opens, as in the ChatGPT app's Codex composer: the name typed in full, then names that start with the typed text, then names that contain it. */
-export function useSlashMenu(text: string, commands: SlashCommand[], clear: () => void) {
+export function useSlashMenu(text: string, commands: SlashCommand[], clear: () => void,
+  picker: { slashSkills: (reserved: SlashCommand[]) => MentionItem[]; chooseSlashSkill: (skill: MentionItem) => void },
+) {
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [cursor, setCursor] = useState({ query: "", index: 0 });
   // Escape or leaving the composer closes the menu until the text changes.
@@ -24,12 +27,14 @@ export function useSlashMenu(text: string, commands: SlashCommand[], clear: () =
   const usable =
     query === undefined || dismissed === text ? [] : commands.filter(command => command.available !== false);
   // The name typed in full comes first, so Enter on "/prune" runs /prune and not /pruner-model.
-  const matches = query === undefined ? [] : commandMatches(usable, query);
+  const completions = query === undefined || dismissed === text ? [] : picker.slashSkills(commands)
+    .map(skill => ({ name: skill.name, description: skill.detail, run: () => picker.chooseSlashSkill(skill) }));
+  const matches = query === undefined ? [] : commandMatches([...usable, ...completions], query);
   const open = matches.length > 0;
   const active = cursor.query === query ? Math.min(cursor.index, matches.length - 1) : 0;
   const select = (index: number) => setCursor({ query: query ?? "", index });
   const run = (command: SlashCommand, args?: string) => {
-    clear();
+    if (commands.includes(command)) clear();
     setDismissed(null);
     command.run(args);
   };

@@ -39,14 +39,17 @@ export function useCompanionState() {
   // popover). Escape closes it and gives her the focus back; a press anywhere else closes it.
   useEffect(() => {
     if (!chatOpen) return;
+    const menus = "[data-matilda-character-menu], [data-matilda-portrait-menu], [data-matilda-notice-menu]";
+    const inMenu = (event: Event) => event.composedPath().some(node => node instanceof Element && node.matches(menus));
     const key = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
+        if (inMenu(event) || document.querySelector(`:is(${menus})[data-open]`)) return;
         setChatOpen(false);
         faceRef.current?.focus();
       }
     };
     const press = (event: globalThis.PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest("[data-matilda-character-menu]")) return;
+      if (inMenu(event)) return;
       if (!floatRef.current?.contains(event.target as Node)) setChatOpen(false);
     };
     document.addEventListener("keydown", key);

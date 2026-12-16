@@ -16,7 +16,11 @@ for (const colorScheme of ['light']) for (const width of [900]) test(`Customize 
       await page.getByRole('radiogroup', { name: 'Customize', exact: true }).getByRole('radio', { name: section, exact: true }).click();
       const text = page.locator('.customize-description');
       await text.waitFor(); await text.hover();
-      assert.equal(await text.getAttribute('title'), description, 'an ellipsis must expose the full description on hover');
+      const tooltip = page.getByRole('tooltip').filter({ hasText: description.trim() });
+      await tooltip.waitFor();
+      assert.equal(await tooltip.textContent(), description, 'an ellipsis must expose the full description on hover');
+      await page.mouse.move(0, 0);
+      await tooltip.waitFor({ state: 'hidden' });
       await assertUiFit(page.locator('.customize'), `${section} descriptions fit at ${width}px`);
     }
     assert.deepEqual(f.errors, []);

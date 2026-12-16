@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findPaths, parseCodeRef, parseHref, resolveRef } from '../lib/file-refs.ts';
+import { braceFileRefs, findPaths, parseCodeRef, parseHref, resolveRef } from '../lib/file-refs.ts';
 import { rankFiles } from '../lib/mentions.ts';
 
 // The path forms Claude's desktop app links (its transcript's file refs): an inline code span that is a path with a
@@ -71,4 +71,18 @@ test('fuzzy find ranks by where the query sits, then by letters in order, and ke
   assert.deepEqual(rankFiles(files, 'LIB/').slice(0, 2), ['src/lib/app.ts', 'src/lib/parser.ts'], 'case is ignored');
   assert.deepEqual(rankFiles(files, 'lpar'), ['src/lib/parser.ts'], 'letters in order across the path');
   assert.deepEqual(rankFiles(files, 'zzz'), []);
+});
+
+test('command brace paths keep nested alternatives in order and reject dynamic or excessive expansion', () => {
+  assert.deepEqual(braceFileRefs('/tmp/{p/{one,two},.local}/skills/a.md').map(ref => ref.path), [
+    '/tmp/p/one/skills/a.md', '/tmp/p/two/skills/a.md', '/tmp/.local/skills/a.md',
+  ]);
+  assert.deepEqual(braceFileRefs('/tmp/{a,b}/{x,y}.ts:2').map(ref => ref.path), [
+    '/tmp/a/x.ts', '/tmp/a/y.ts', '/tmp/b/x.ts', '/tmp/b/y.ts',
+  ]);
+  for (const word of ['/tmp/{x,$HOME}/a.md', '/tmp/{x,$(pwd)}/a.md', '/tmp/{x,*}/a.md',
+    '/tmp/{a..z}/a.md', '/tmp/{a,}/a.md', '/tmp/{x,y/a.md', '/tmp/{a,b}'.repeat(8) + '/a.md']) {
+    assert.deepEqual(braceFileRefs(word), [], word);
+  }
+  assert.deepEqual(findPaths('ls /tmp/{one,two}/skills/a.md'), ['ls /tmp/{one,two}/skills/a.md']);
 });

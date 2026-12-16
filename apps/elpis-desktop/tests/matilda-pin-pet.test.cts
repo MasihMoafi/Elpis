@@ -237,9 +237,14 @@ for (const width of [320, 1000]) test(`pinned dictation leaves room to write and
   const dismiss = mini.getByRole('button', { name: 'Dismiss dictation error' });
   const failure = mini.getByRole('status').getByText('Couldn’t transcribe. Try again.', { exact: true });
   const send = mini.getByRole('button', { name: 'Send to Matilda' });
-  const { outreach } = profileControls(page);
-  const canSwitch = outreach.and(page.locator(':enabled'));
-  const locked = outreach.and(page.locator(':disabled'));
+  const checkSwitch = async (disabled: boolean) => {
+    await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click({ button: 'right' });
+    const item = page.getByRole('menuitem', { name: 'Open Outreach', exact: true, disabled });
+    await item.waitFor();
+    await page.keyboard.press('Escape');
+    await item.waitFor({ state: 'hidden' });
+    assert.ok(await mini.isVisible());
+  };
   const timer = mini.getByRole('status').filter({ hasText: /^Recording \d+:\d{2}$/ });
   await mini.locator('button[title^="Dictate with test"]').waitFor();
   await page.evaluate(async () => { await document.fonts.ready; });
@@ -268,11 +273,11 @@ for (const width of [320, 1000]) test(`pinned dictation leaves room to write and
   };
   await start.click();
   await checkLayout(timer);
-  await locked.waitFor();
+  await checkSwitch(true);
   if (process.env.ELPIS_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/matilda-recording-empty-${width}.png` });
   assert.ok(await send.isDisabled());
   await cancel.click();
-  await canSwitch.waitFor();
+  await checkSwitch(false);
   const draft = 'Keep the original message and its attached picture. '.repeat(8).trim();
   await field.fill(draft);
   await mini.getByLabel('Choose images').setInputFiles({ name: 'drawing.png', mimeType: 'image/png', buffer: PNG });
@@ -289,11 +294,11 @@ for (const width of [320, 1000]) test(`pinned dictation leaves room to write and
   assert.ok(await send.isDisabled());
   assert.equal(await mini.getByText('Transcribing…', { exact: true }).isVisible(), false);
   if (process.env.ELPIS_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/matilda-transcribing-${width}.png` });
-  await locked.waitFor();
+  await checkSwitch(true);
   fail.resolve();
   await checkLayout(failure);
   assert.equal(await mini.getByText(error, { exact: true }).isVisible(), false);
-  await canSwitch.waitFor();
+  await checkSwitch(false);
   assert.ok(await send.isEnabled());
   if (process.env.ELPIS_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/matilda-dictation-error-${width}.png` });
   assert.equal(await field.inputValue(), draft);
@@ -309,7 +314,7 @@ for (const width of [320, 1000]) test(`pinned dictation leaves room to write and
   await stop.click();
   await page.waitForFunction(value => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Matilda"]')?.value === value, draft + ' New words.');
   assert.ok(await image.isVisible());
-  await canSwitch.waitFor();
+  await checkSwitch(false);
   assert.equal(attempts, 2);
   assert.equal(f.posts.some((post: { path: string }) => post.path === '/api/love-spot/talk'), false);
   assert.deepEqual(f.errors, []);
@@ -354,10 +359,12 @@ test('pinned chat accepts text and images during a reply', async (t: import('nod
 });
 
 function profileControls(page: import('playwright-core').Page) {
-  const assistant = page.getByRole('group', { name: 'Assistant', exact: true });
+  const open = async (name: 'Matilda' | 'Outreach') => {
+    await page.getByRole('button', { name: /^Chat with (Matilda|Outreach)$/ }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Open ' + name, exact: true }).click();
+  };
   return {
-    bb: assistant.getByRole('button', { name: 'BB', exact: true }),
-    outreach: assistant.getByRole('button', { name: 'Outreach', exact: true }),
+    open,
     home: page.getByRole('dialog', { name: 'Small chat with Matilda' }),
     away: page.getByRole('dialog', { name: 'Small chat with Outreach' }),
   };
@@ -378,12 +385,13 @@ test('a legacy pin opens BB and keeps separate histories, pictures and drafts wh
   } });
   t.after(() => f.close());
   const page: import('playwright-core').Page = f.page;
-  const { bb, outreach, home, away } = profileControls(page);
+  const { open, home, away } = profileControls(page);
   await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
   await home.getByText('Latest reflection.', { exact: true }).waitFor();
   assert.equal(await home.getByRole('img', { name: 'Matilda wearing sunglasses' }).count(), 0);
-  assert.equal(await bb.getAttribute('aria-pressed'), 'true');
-  assert.equal(await outreach.getAttribute('aria-pressed'), 'false');
+  assert.equal(await home.getByRole('group', { name: 'Assistant' }).count(), 0);
+  assert.equal(await home.getByRole('button', { name: /^(BB|Outreach)$/ }).count(), 0);
+  assert.equal(await home.getByRole('tab').count(), 0);
   await home.getByRole('button', { name: 'Show earlier messages' }).click();
   await home.getByText('Board reminder.').waitFor();
   await home.getByText('Earlier reflection.').waitFor();
@@ -393,30 +401,35 @@ test('a legacy pin opens BB and keeps separate histories, pictures and drafts wh
   await home.getByLabel('Choose images').setInputFiles({ name: 'personal.png', mimeType: 'image/png', buffer: PNG });
   const picture = home.getByRole('img', { name: 'personal.png' });
   await picture.waitFor();
-  await outreach.click();
+  await open('Outreach');
   await away.getByText('Latest outreach.').waitFor();
-  assert.match(await outreach.innerText(), /😎/);
+  assert.equal(await away.getByRole('button', { name: /^(BB|Outreach)$/ }).count(), 0);
+  assert.equal(await away.getByRole('tab').count(), 0);
   await away.getByRole('img', { name: 'Matilda wearing sunglasses' }).first().waitFor();
-  assert.equal(await outreach.getAttribute('aria-pressed'), 'true');
+  assert.equal(await home.count(), 0);
   assert.equal(await work.inputValue(), '');
   assert.equal(await away.getByRole('img', { name: 'personal.png' }).count(), 0);
   await away.getByRole('button', { name: 'Show earlier messages' }).click();
   await away.getByText('Earlier outreach.').waitFor();
   assert.doesNotMatch(await away.innerText(), /reflection|Board reminder/);
   await work.fill('An unfinished introduction');
-  await bb.click();
+  await open('Matilda');
   await picture.waitFor();
   assert.equal(await personal.inputValue(), 'My unfinished reflection');
   assert.doesNotMatch(await home.innerText(), /Earlier outreach|Latest outreach/);
-  await outreach.click();
+  await open('Outreach');
   assert.equal(await work.inputValue(), 'An unfinished introduction');
+  await page.evaluate(() => sessionStorage.setItem('elpis-matilda-profile', 'outreach'));
   await page.reload();
   await page.locator('.startup-splash').waitFor({ state: 'detached' });
-  await page.getByRole('button', { name: 'Chat with Outreach', exact: true }).click();
+  await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+  assert.equal(await personal.inputValue(), 'My unfinished reflection');
+  await open('Outreach');
   await away.getByText('Latest outreach.').waitFor();
   assert.equal(await work.inputValue(), 'An unfinished introduction');
-  assert.equal(await outreach.getAttribute('aria-pressed'), 'true');
-  await bb.click();
+  await page.keyboard.press('Escape');
+  await away.waitFor({ state: 'hidden' });
+  await open('Matilda');
   assert.equal(await personal.inputValue(), 'My unfinished reflection');
   assert.equal(f.posts.some((post: { path: string }) => post.path === '/api/love-spot/talk'), false);
   assert.deepEqual(f.errors, []);
@@ -450,14 +463,14 @@ test('a late BB send cannot replace or read over an Outreach conversation', { ti
   t.after(async () => { release.resolve(); await f.close(); });
   const page: import('playwright-core').Page = f.page;
   await page.evaluate(installPlayback);
-  const { bb, outreach, home, away } = profileControls(page);
+  const { open, home, away } = profileControls(page);
   await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
   await home.getByRole('textbox').fill('Review the reflection');
   const sentBB = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/love-spot/talk'));
   await home.getByRole('button', { name: 'Send to Matilda' }).click();
   await sentBB;
   const stream = page.waitForRequest(request => request.url().endsWith('/api/love-spot/talk/events?profile=outreach'));
-  await outreach.click();
+  await open('Outreach');
   await stream;
   await away.getByRole('textbox').fill('Review the introduction');
   await away.getByRole('button', { name: 'Send to Outreach' }).click();
@@ -473,7 +486,7 @@ test('a late BB send cannot replace or read over an Outreach conversation', { ti
   assert.equal(sent[0]?.persona, 'Private reflection instructions.');
   assert.equal(sent[1]?.persona, undefined);
   assert.equal(sent[1]?.portrait, undefined);
-  await bb.click();
+  await open('Matilda');
   await home.getByText('Reflection ready.').waitFor();
   assert.doesNotMatch(await home.innerText(), /introduction/i);
   assert.deepEqual(spoken.map(({ text, speaker }) => [text, speaker]), [['Introduction ready.', 'matilda']]);
@@ -489,7 +502,7 @@ test('both pinned assistants keep the chat controls reachable with and without a
   t.after(() => f.close());
   await f.open('chat-a');
   const page: import('playwright-core').Page = f.page;
-  const { bb, outreach, home, away } = profileControls(page);
+  const { open, home, away } = profileControls(page);
   const pin = page.getByRole('region', { name: 'Pinned Matilda' });
   const picker = pin.getByRole('button', { name: 'Character', exact: true });
   const send = page.getByRole('button', { name: 'Send message', exact: true });
@@ -529,10 +542,10 @@ test('both pinned assistants keep the chat controls reachable with and without a
   for (const viewport of [{ width: 1000, height: 800 }, { width: 800, height: 720 },
     { width: 545, height: 436 }, { width: 360, height: 700 }]) {
     await page.setViewportSize(viewport);
-    for (const [name, dialog, selected] of [['Matilda', home, bb], ['Outreach', away, outreach]] as const) {
+    for (const [name, dialog] of [['Matilda', home], ['Outreach', away]] as const) {
       const portrait = pin.getByRole('button', { name: 'Chat with ' + name, exact: true });
       if (name === 'Outreach') {
-        await outreach.click();
+        await open('Outreach');
         await away.waitFor();
         await portrait.click();
         await away.waitFor({ state: 'hidden' });
@@ -541,7 +554,7 @@ test('both pinned assistants keep the chat controls reachable with and without a
       await checkClear(false);
       await portrait.click();
       await dialog.waitFor();
-      assert.equal(await selected.getAttribute('aria-pressed'), 'true');
+      assert.equal(await portrait.getAttribute('aria-expanded'), 'true');
       assert.equal(await picker.count(), name === 'Matilda' ? 1 : 0);
       const draft = name + ' draft at ' + viewport.width;
       const field = dialog.getByRole('textbox', { name: 'Message ' + name });
@@ -552,10 +565,10 @@ test('both pinned assistants keep the chat controls reachable with and without a
       if (name === 'Outreach') {
         await page.setViewportSize({ width: 1200, height: 800 });
         await portrait.click({ trial: true });
-        assert.equal(await selected.getAttribute('aria-pressed'), 'true');
+        assert.equal(await portrait.getAttribute('aria-expanded'), 'true');
         assert.deepEqual(await pin.boundingBox(), restingPlace, 'return to the saved corner when the gutter fits again');
         assert.equal(await field.inputValue(), draft);
-        await bb.click();
+        await open('Matilda');
         assert.equal(await home.getByRole('textbox').inputValue(), 'Matilda draft at ' + viewport.width);
         await page.keyboard.press('Escape');
         await home.waitFor({ state: 'hidden' });
@@ -565,4 +578,35 @@ test('both pinned assistants keep the chat controls reachable with and without a
   assert.equal(await f.composer.inputValue(), 'Unsent main chat draft');
   assert.equal(f.posts.some((post: { path: string }) => ['/api/love-spot/talk', '/api/threads/chat-a/turns'].includes(post.path)), false);
   assert.deepEqual(f.errors, []);
+});
+
+test('pinned chat holds its size while typing, remembers resizing and fits a smaller window', async (t: import('node:test').TestContext) => {
+  const f = await fixture({ width: 1440, height: 1000, routes: {
+    '/api/love-spot/companion': legacyPin,
+    '/api/love-spot/talk': () => ({ busy: false, entries: [] }),
+  } });
+  t.after(() => f.close());
+  const page: import('playwright-core').Page = f.page;
+  await f.open('chat-a');
+  const face = page.getByRole('button', { name: 'Chat with Matilda', exact: true });
+  await face.click();
+  const panel = page.locator('.matilda-mini-popup');
+  const size = () => panel.evaluate(node => [node.clientWidth, node.clientHeight]);
+  const start = await size();
+  await panel.locator('textarea').fill('A draft\nwith three\nlines');
+  assert.deepEqual(await size(), start);
+  const grip = panel.getByRole('button', { name: 'Resize chat', exact: true });
+  await grip.press('ArrowRight');
+  await grip.press('ArrowDown');
+  const enlarged = start.map(n => n + 16);
+  assert.deepEqual(await size(), enlarged);
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  await face.click();
+  assert.deepEqual(await size(), enlarged);
+  await page.setViewportSize({ width: 360, height: 600 });
+  await page.waitForFunction(() => document.querySelector('.matilda-mini-popup')!.getBoundingClientRect().right <= innerWidth);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.waitForFunction(w => document.querySelector('.matilda-mini-popup')!.clientWidth === w, enlarged[0]);
+  assert.deepEqual(await size(), enlarged);
 });

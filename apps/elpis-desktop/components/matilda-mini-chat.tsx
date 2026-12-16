@@ -22,7 +22,7 @@ import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry } from "@/lib/api";
 import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
 import { pinnedTalk } from "@/lib/love-spot-talk-events";
-import { MatildaProfileSwitch, type MatildaProfile } from "./matilda-profile-switch";
+import type { MatildaProfile } from "./matilda-profile-switch";
 import { OutreachFace } from "./matilda-outreach-face";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
 import { attachedFile } from "@/lib/prompt-history";
@@ -66,6 +66,7 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
   const bb = profile === "bb";
   const draftKey = `elpis-matilda-mini-draft-${profile}`;
   const pictures = useMatildaImages();
+  const [dictating, setDictating] = useState(false);
   const voice = useRef(miniVoice());
   const [draft, setDraft] = useState(() => {
     try { return window.sessionStorage.getItem(draftKey) ?? ""; }
@@ -273,6 +274,8 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
   }
   return {
     profile,
+    dictating,
+    setDictating,
     voice,
     draft,
     pictures,
@@ -328,7 +331,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     fromBottom = useRef<number | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [statusHost, setStatusHost] = useState<HTMLDivElement | null>(null);
-  const [dictating, setDictating] = useState(false);
+  const { dictating, setDictating } = chat;
   useEffect(() => {
     if (!bb || !chat.earlier) return;
     const ids = chat.conversation.entries.filter(notice).map(entry => entry.item.id);
@@ -365,7 +368,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
       setDictating(busy);
       if (busy) stopSpeech();
     },
-    [stopSpeech],
+    [setDictating, stopSpeech],
   );
   // Switching profiles stops the player. Keep its spoken word counts so a
   // still-growing reply resumes without replaying the beginning.
@@ -447,7 +450,6 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
   return (
     <div className="matilda-mini-chat" data-profile={chat.profile} role="dialog" aria-label={`Small chat with ${name}`}>
       <div className="matilda-mini-bar">
-        <MatildaProfileSwitch disabled={dictating} />
         {bb && onNavigate && <ZenToggle />}
         <Button
           type="button"
@@ -500,19 +502,21 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
                   size={32}
                 />
               ) : <OutreachFace size={32} />)}
-              <div className={entry.item.type === "agentMessage" ? "matilda-mini-reply" : "min-w-0"}>
-                <span className="sr-only">{entry.item.type === "userMessage" ? "You" : name}: </span>
-                {messageImages(entry).map((src, index) => (
-                  <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />
-                ))}
-                <MarkdownText
-                  text={entry.item.type === "agentMessage" ? shownReply(message(entry)) : message(entry)}
-                  allowImages={false}
-                />
-                {bb && onNavigate && notice(entry) && typeof entry.item.noticeSource === "string" && (
-                  <NoticeSource source={entry.item.noticeSource} close={onNavigate} />
-                )}
-              </div>
+              <NoticeSource
+                source={bb && notice(entry) && typeof entry.item.noticeSource === "string" ? entry.item.noticeSource : undefined}
+                close={onNavigate}
+              >
+                <div className={entry.item.type === "agentMessage" ? "matilda-mini-reply" : "min-w-0"}>
+                  <span className="sr-only">{entry.item.type === "userMessage" ? "You" : name}: </span>
+                  {messageImages(entry).map((src, index) => (
+                    <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />
+                  ))}
+                  <MarkdownText
+                    text={entry.item.type === "agentMessage" ? shownReply(message(entry)) : message(entry)}
+                    allowImages={false}
+                  />
+                </div>
+              </NoticeSource>
             </div>
           ))}
         </div>

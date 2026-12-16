@@ -48,3 +48,39 @@ test('expanded tools put findings and failures first and keep the original resul
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('a command opens the first existing brace alternative and never its suffix', async () => {
+  const pattern = '/tmp/{p/{one,two},.local}/skills/sharpen/SKILL.md';
+  const command = 'ls ' + pattern + ' 2>/dev/null';
+  const folder = '/tmp/p/two/skills/sharpen';
+  const reads: string[] = [];
+  const f = await fixture({ chat: [['t1', 'Find skill', 'Done', [
+    { id: 'c1', type: 'commandExecution', command, status: 'completed', exitCode: 0,
+      commandActions: [{ type: 'unknown', command }], aggregatedOutput: '/tmp/{a,b}/missing/file.md /tmp/simple/file.md:2' },
+  ]]], routes: {
+    '/api/files/dir': (_, url) => ({ data: url.searchParams.get('cwd') === folder ? [{ name: 'SKILL.md', dir: false }] : [] }),
+    '/api/file': (_, url) => {
+      reads.push(url.searchParams.get('cwd') + '/' + url.searchParams.get('path'));
+      return { content: 'first\nsecond', size: 12, mtimeMs: 1 };
+    },
+  } });
+  const page = f.page as unknown as Page;
+  try {
+    await f.open('chat-a');
+    await page.locator('.worked-for > summary').click();
+    await page.locator('.activity-group > summary').click();
+    const script = page.locator('.step-script');
+    assert.equal(await script.textContent(), command);
+    assert.equal(await script.getByRole('button', { name: '/sharpen/SKILL.md', exact: true }).count(), 0);
+    const output = page.locator('.step-output');
+    await output.getByRole('button', { name: '/tmp/{a,b}/missing/file.md' }).click();
+    await output.getByRole('alert').waitFor();
+    assert.deepEqual(reads, []);
+    await script.getByRole('button', { name: pattern, exact: true }).press('Enter');
+    await page.getByRole('textbox', { name: 'Contents of ' + folder + '/SKILL.md' }).waitFor();
+    assert.deepEqual(reads, [folder + '/SKILL.md']);
+    await output.getByRole('button', { name: '/tmp/simple/file.md:2' }).click();
+    await page.getByRole('textbox', { name: 'Contents of /tmp/simple/file.md' }).waitFor();
+    assert.equal(await page.locator('.fe-line.hit').innerText(), 'second');
+  } finally { await f.close(); }
+});

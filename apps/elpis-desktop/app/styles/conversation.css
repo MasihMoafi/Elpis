@@ -2,7 +2,7 @@
 .app-shell.settings-mode .workspace-header:not(:has(.pending-input-anchor)) { display:none; }
 .settings-mode .page-scroll:has(> .settings-layout) { padding:0; overflow:hidden; }
 .settings-mode .settings-layout { height:100%; max-width:none; gap:0; grid-template-columns:256px minmax(0,1fr); }
-.settings-mode .settings-nav { position:static; height:100%; overflow:auto; align-content:start; background:var(--sidebar); border-right:1px solid var(--hairline); padding:10px 8px 16px; gap:6px; }
+.settings-mode .settings-nav { position:static; height:100%; overflow:auto; align-content:start; background:var(--sidebar); border-right:1px solid var(--hairline); padding:12px 8px 16px; gap:8px; }
 .settings-mode .settings-page {
   --page-head-gap:16px;
   max-width:none; height:100%; overflow:auto; padding:24px var(--page-inset) 48px; scroll-padding-block:16px;
@@ -24,7 +24,7 @@
 .settings-mode .settings-nav > .search-field { min-width:0; background:var(--card); box-shadow:inset 0 0 0 1px var(--border); }
 /* Measured in the ChatGPT app (10 Nov): 18px/600 title; a heading is 14px/500 grey with room above. Here it is exactly one
    row with its text at the foot, so the list stays on the whole-row grid (useSteadyRowList) and the room falls above. */
-.settings-nav .settings-section-link { width:100%; height:var(--row-h); margin:0; padding:0 8px 6px; align-items:flex-end; justify-content:flex-start; text-align:left; font:500 var(--text-base)/1 var(--ui-font);
+.settings-nav .settings-section-link { width:100%; height:var(--row-h); margin:0; padding:0 8px 4px; align-items:flex-end; justify-content:flex-start; text-align:left; font:500 var(--text-base)/1 var(--ui-font);
   letter-spacing:normal; text-transform:none; color:var(--muted-foreground); }
 /* Wide windows: Back, the title and Search stay put and only the list scrolls (narrow windows lay the list out sideways,
    components/settings/settings.css). */
@@ -357,7 +357,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
   --frame-inset:6px;
   --editor-radius:calc(2 * var(--corner-radius-lg));
   --frame-radius:calc(var(--editor-radius) + var(--frame-inset));
-  --composer-rim:color-mix(in srgb, var(--ink) 12%, var(--canvas));
+  --composer-rim:color-mix(in srgb, var(--scroll-thumb) 38%, var(--canvas));
 }
 :root[data-corners="rounded"] .composer-frame:has(> .composer) {
   display:block; max-width:var(--transcript-width, 740px); margin-inline:auto;
@@ -462,7 +462,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .context-ring-icon .context-ring-track { stroke:var(--muted-foreground); }
 .context-ring-icon .context-ring-fill { stroke:var(--primary); stroke-linecap:round; transition:stroke-dashoffset .3s; }
 /* Claude's tooltip on its icon buttons: the text, and a quieter line under it. */
-.hud-tooltip { display:grid; gap:2px; max-width:260px; padding:6px 10px; border:1px solid var(--hud-edge); background:var(--card); color:var(--foreground); font-size:var(--text-small); line-height:1.35; box-shadow:var(--shadow); pointer-events:none; }
+.hud-tooltip { border-radius:var(--radius-lg); corner-shape:round; overflow-wrap:anywhere; white-space:pre-line; display:grid; gap:2px; max-width:260px; padding:6px 10px; border:1px solid var(--hud-edge); background:var(--card); color:var(--foreground); font-size:var(--text-small); line-height:1.35; box-shadow:var(--shadow); pointer-events:none; }
 .hud-tooltip small { color:var(--muted-foreground); font-size:var(--text-small); }
 /* Liquid glass: the page shows through, blurred and brightened, under a light rim (Matilda's face label, 5 Nov). */
 .hud-tooltip.hud-tooltip-glass { border:1px solid color-mix(in oklab, white 45%, transparent); background:color-mix(in oklab, var(--card) 38%, transparent); -webkit-backdrop-filter:blur(18px) saturate(1.8); backdrop-filter:blur(18px) saturate(1.8); box-shadow:inset 0 1px 0 color-mix(in oklab, white 55%, transparent), 0 8px 24px rgb(0 0 0 / 0.18); border-radius:12px; corner-shape:round; }
@@ -603,6 +603,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
   box-shadow:var(--chat-box-glow);
 }
 :is(.task-tab.chat-tab.active, .composer, .message.user, .composer-tray, .follow-up-tray)::before { inset:-1px; }
+:is(.composer-frame .composer, .composer-tray)::before { box-shadow:var(--composer-shadow); }
 /* Leave the full row clickable and keep the bevel inside the scrollport at either end. */
 .thread-list .thread-row.active::before { inset-block:3px; }
 [data-conversation-colour] { --chat-box-glow:0 0 4px var(--workflow-colour, var(--primary)); }

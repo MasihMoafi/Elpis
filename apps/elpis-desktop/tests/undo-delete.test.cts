@@ -105,6 +105,9 @@ test('the Deleted notice never covers the transcript or the message box, sidebar
         hasText: `Deleted “${NAMES[id]}”`,
       });
       await status.waitFor();
+      await page.evaluate(() => { document.documentElement.dataset.corners = 'rounded'; });
+      assert.ok(await status.evaluate((node: HTMLElement) => parseFloat(getComputedStyle(node).borderTopLeftRadius) > 0),
+        'the floating delete and undo notice follows Rounded mode');
       for (const open of [true, false]) {
         if (!open) {
           await page.getByRole('button', { name: 'Close sidebar', exact: true }).click();

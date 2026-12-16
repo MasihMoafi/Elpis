@@ -1,5 +1,8 @@
 /* Actions stay in flow so a taller button, version picker or model label moves the next row with it. */
 .user-turn, .message.agent:has(> .message-actions) { margin-bottom:var(--chat-message-gap); }
+/* The final action row clears the composer without reserving space for another speaker. */
+.chat-content > .turn:not([data-working]):nth-last-child(1 of :not(.workspace-notices:empty))
+  > [data-reply-end]:last-child .message.agent:has(> .message-actions) { margin-bottom:16px; }
 .message-actions { --ink-gap:16px; margin-top:var(--chat-action-gap); }
 .message.agent > .message-actions { min-height:var(--control-h); clear:both; }
 

@@ -21,13 +21,18 @@ function Heading({ title, children }: { title: string; children?: ReactNode; }) 
   </header>;
 }
 
+type Column = { name: string; kind?: "number" | "path" };
+const numberColumn = (name: string): Column => ({ name, kind: "number" });
+const pathColumn = (name: string): Column => ({ name, kind: "path" });
+
 function ReportTable({ headers, rows, label }: {
-  headers: string[]; rows: ReactNode[][]; label: string;
+  headers: (string | Column)[]; rows: ReactNode[][]; label: string;
 }) {
+  const columns: Column[] = headers.map(header => typeof header === "string" ? { name: header } : header);
   return <table aria-label={label} className="report-table">
-    <thead><tr>{headers.map(name => <th scope="col" key={name}>{name}</th>)}</tr></thead>
-    <tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) =>
-      <td data-field={headers[j]} key={headers[j]}><div className="report-value">{cell}</div></td>)}</tr>)}</tbody>
+    <thead><tr>{columns.map(({ name, kind }) => <th scope="col" data-kind={kind} key={name}>{name}</th>)}</tr></thead>
+    <tbody>{rows.map((row, i) => <tr key={i}>{columns.map(({ name, kind }, j) =>
+      <td data-field={name} data-kind={kind} key={name}><div className="report-value">{row[j]}</div></td>)}</tr>)}</tbody>
   </table>;
 }
 
@@ -47,7 +52,7 @@ export function Code({ report }: ProjectReport) {
       Tracked files in the working copy. Markdown, lock files, media and build output are excluded.
     </Heading>
     {top && <ChangeTimeline report={report} />}
-    {top ? <ReportTable label="Code by folder" headers={["Folder", "Files", "Lines"]}
+    {top ? <ReportTable label="Code by folder" headers={[pathColumn("Folder"), numberColumn("Files"), numberColumn("Lines")]}
       rows={report.code.map(item => [item.k, item.d.replace(/^1 files$/, "1 file"), <Bar key={item.k} value={item.v} max={top.v} />])} />
       : <SettingsEmpty title="No tracked code">Track a source file to see its size here.</SettingsEmpty>}
   </>;
@@ -59,7 +64,7 @@ export function Docs({ report }: ProjectReport) {
   const largest = Math.max(0, ...report.docs.map(row => row[2]));
   return <>
     <Heading title={`${count(lines, "line")} of Markdown in ${count(files, "file")}`}>Tracked documents by folder.</Heading>
-    {files ? <ReportTable label="Documents by folder" headers={["Folder", "Files", "Lines"]}
+    {files ? <ReportTable label="Documents by folder" headers={[pathColumn("Folder"), numberColumn("Files"), numberColumn("Lines")]}
       rows={report.docs.map(([folder, n, size]) => [folder, fmt(n), <Bar key={folder} value={size} max={largest} />])} />
       : <SettingsEmpty title="No Markdown files">Track a Markdown file to include it here.</SettingsEmpty>}
   </>;
@@ -137,7 +142,8 @@ export function Churn({ report }: ProjectReport) {
     {invalidDate ? <p role="alert">Use YYYY-MM-DD for both dates, up to today.</p> :
       invalid ? <p role="alert">Choose both dates with the start on or before the end.</p> :
       !rows.length ? <p role="status">No changes in these dates.</p> :
-      <ReportTable label="Size today against churn" headers={["File", "Size", "Churn", "Changes", "Times over"]}
+      <ReportTable label="Size today against churn"
+        headers={[pathColumn("File"), numberColumn("Size"), numberColumn("Churn"), numberColumn("Changes"), numberColumn("Times over")]}
         rows={rows.map(([file, row]) => [file, <Bar key="size" value={row.size} max={maximum} />,
           <Bar key="churn" value={row.lines} max={maximum} />, fmt(row.changes), (row.lines / row.size).toFixed(1) + "×"])} />}
   </>;
@@ -153,7 +159,8 @@ export function Worktrees({ report: { worktrees, git, name } }: ProjectReport) {
       {git.base ? "Outside counts commits absent from " + git.base + "." : "No saved default branch for comparison."}
     </Heading>
     {!!git.unavailable && <p role="status">{git.unavailable} unavailable checkouts excluded.</p>}
-    <ReportTable label="All copies" headers={["Folder", "Branch", "Last commit", "Unsaved", "Ignored", "Outside", "Size"]}
+    <ReportTable label="All copies"
+      headers={[pathColumn("Folder"), pathColumn("Branch"), "Last commit", numberColumn("Unsaved"), numberColumn("Ignored"), numberColumn("Outside"), numberColumn("Size")]}
       rows={worktrees.map(([folder, mb, branch, date, unsaved]) => {
         const info = git.checkouts.find(item => item.folder === folder);
         return [folder, branch, date, unsaved, info?.ignored ?? "Unknown", info?.outside ?? "Unknown",
@@ -190,7 +197,8 @@ export function Review({ report }: ProjectReport) {
     </Heading>
     <DesktopChecks report={report} />
     {review && <SettingsGroup title={count(items.length, "review suggestion")} description="Working files, most edited first. Repeated blocks and function sizes are estimates.">
-      {items.length > 0 ? <ReportTable label="Review suggestions" headers={["Location", "Indicator", "Count", "Function or match", "Commits in 30 days"]}
+      {items.length > 0 ? <ReportTable label="Review suggestions"
+        headers={[pathColumn("Location"), "Indicator", numberColumn("Count"), pathColumn("Function or match"), numberColumn("Commits in 30 days")]}
         rows={items.slice(0, 100).map(row => [row.file + ":" + row.line, row.kind, row.value, row.subject, changes(row.file)])} />
         : <p className="p-4">No suggestions from the scanned files.</p>}
     </SettingsGroup>}
@@ -224,10 +232,10 @@ export function Readiness({ report }: ProjectReport) {
       {!!report.changed.length && <ReportTable label="Changes since the last report" headers={["Check", "Was", "Is now"]}
         rows={report.changed.map(c => [setupLabels.get(c.check) ?? c.check, mark(c.from), mark(c.to)])} />}
     </SettingsGroup>}
-    <ReportTable label="Checks met per pillar" headers={["Area", "Checks met"]} rows={groups.map(g => [
+    <ReportTable label="Checks met per pillar" headers={["Area", numberColumn("Checks met")]} rows={groups.map(g => [
       g.title, <Bar key={g.title} value={g.met} max={g.checks.length} label={g.met + " of " + g.checks.length} />])} />
     {groups.map(g => <SettingsGroup key={g.title} title={g.title + " · " + g.met + " of " + g.checks.length}>
-      <ReportTable label={g.title} headers={["Check", "Result", "Evidence"]} rows={g.checks.map(([t, v, e]) => [setupLabels.get(t) ?? t, mark(v), e])} />
+      <ReportTable label={g.title} headers={["Check", "Result", pathColumn("Evidence")]} rows={g.checks.map(([t, v, e]) => [setupLabels.get(t) ?? t, mark(v), e])} />
     </SettingsGroup>)}
   </>;
 }
@@ -238,7 +246,7 @@ export function Duplicates({ report: { name, dups } }: ProjectReport) {
     <Heading title={dups.length ? `${bytes(extra)} in ${count(dups.length, "set")} of exact copies` : name + " has no exact copies"}>
       Tracked files in the Git index. Unstaged edits are excluded. {dups.length === 200 && "Showing the largest 200 sets."}
     </Heading>
-    {!!dups.length && <ReportTable label="Identical files" headers={["Files", "Kind", "Copies", "Each"]}
+    {!!dups.length && <ReportTable label="Identical files" headers={[pathColumn("Files"), "Kind", numberColumn("Copies"), numberColumn("Each")]}
       rows={dups.map(d => [d.files.map(file => <div key={file}>{file}</div>), d.kind, d.files.length, bytes(d.bytes)])} />}
   </>;
 }

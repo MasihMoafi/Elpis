@@ -336,9 +336,14 @@ test('with no Git project in any chat, the page keeps the plain sentence and the
 test('each report opens in sight with reachable navigation', async () => {
   const file = 'src/' + 'long-folder-name/'.repeat(5) + 'ویرایش.ts';
   const copies = Array.from({ length: 10 }, (_, index) => `copy-${index}/${file}`);
+  const demo = report('demo');
+  demo.review.items = [
+    { file, line: 1, subject: '', kind: 'File lines', value: 4181 },
+    { file, line: 42, subject: copies[0]!, kind: 'Repeated lines', value: 8 },
+  ];
   const f = await fixture({ width: 1100, height: 760, routes: {
     ...routes(PROJECTS, '/work/demo'),
-    '/api/codebase/report': () => ({ ...report('demo'), churnFiles: [[file, 300]],
+    '/api/codebase/report': () => ({ ...demo, churnFiles: [[file, 300]],
       dups: [{ files: copies, bytes: 2048, kind: 'media' }] }),
   } });
   try {
@@ -356,6 +361,24 @@ test('each report opens in sight with reachable navigation', async () => {
       assert.ok(visible, name + ' heading should be visible before scrolling');
       const edge = (await section('Code').boundingBox()).x;
       const table = frame.getByRole('table').first();
+      if (name === 'Churn' || name === 'Code review') {
+        const labels = name === 'Churn' ? ['Changes', 'Times over'] : ['Count', 'Commits in 30 days'];
+        if (name === 'Code review') await table.getByText('4181', { exact: true }).waitFor();
+        for (const label of labels) {
+          const column = table.getByRole('columnheader', { name: label, exact: true });
+          assert.ok(await column.evaluate((header: HTMLTableCellElement) => {
+            const rows = header.closest('table')!.rows;
+            const range = document.createRange();
+            const edges = Array.from(rows, row => {
+              const cell = row.cells[header.cellIndex]!;
+              range.selectNodeContents(cell.querySelector('div') ?? cell);
+              const rects = range.getClientRects();
+              return rects.length === 1 ? rects[0]!.right : NaN;
+            });
+            return Math.max(...edges) - Math.min(...edges) <= 1;
+          }), label + ' heading and numbers each occupy one line and share a right edge');
+        }
+      }
       for (const item of [title, table]) {
         const { x } = await item.boundingBox();
         assert.ok(Math.abs(edge - x) <= 1.5, name + ' should align with navigation at ' + edge + ', got ' + x);

@@ -121,7 +121,8 @@ export function createSidebarThreadRow({
   function threadRow(thread: Thread, depth = 0, inOrigin = false, recordedRun?: WorkflowRun) {
     const run = recordedRun ?? workflowRoots.get(thread.id),
       identity = run ? workflowCatalog.identities[run.id] : undefined,
-      name = identity?.name ?? sidebarTitle(thread);
+      savedName = identity?.name ?? sidebarTitle(thread),
+      name = identity?.name ?? model.displayTitle(thread, savedName);
     const active = selected?.id === thread.id && view === "chat" && (!run || model.selectedWorkflow?.id === run.id);
     const expandId = run ? `workflow:${run.id}` : thread.id,
       open = run ? workflowOpen(run) : branchOpen(thread.id);
@@ -190,7 +191,7 @@ export function createSidebarThreadRow({
     return (
       <ThreadActions
         key={thread.id}
-        thread={{ ...thread, name }}
+        thread={{ ...thread, name: savedName }}
         onRequestDelete={() => deleteChats(marked.includes(thread.id) ? marked : [thread.id])}
         onRename={(thread, name) => renameDisplayedThread(thread, name, identity?.id)}
         onArchive={archiveChats}

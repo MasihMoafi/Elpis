@@ -355,6 +355,15 @@
 .load-on-scroll[data-loading] { padding:8px 0; }
 /* components/matilda-switch.tsx: the one Matilda on/off. */
 .matilda-switch { display:flex; align-items:center; gap:8px; font-size:var(--text-xs); white-space:nowrap; }
+/* Shared page scale. Keep a 24px target inside the segmented control's 2px inset. */
+:root { --page-title-size:1rem; --page-control-h:max(28px, 1.75rem); }
+:is(.project-ledger, .observability[data-view="ledger"], .automations, .automation-form, .settings-page) {
+  --control-h:var(--page-control-h);
+  --project-control-h:var(--page-control-h);
+}
+:where(.project-ledger, .automations, .automation-form, .settings-page) [data-slot="button"][data-size="default"] {
+  height:var(--page-control-h);
+}
 /* Observability: the Trajectory page fills the view (5 Nov). */
 :root { --project-control-h:32px; }
 .observability { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
@@ -362,7 +371,8 @@
 .observability > iframe { flex:1; width:100%; min-height:0; border:0; }
 /* Its empty-state line starts on the title's edge, as the bar's controls do (11 Nov: it sat 14 px left of them). */
 .observability > .settings-notice { margin-inline:16px; }
-.observability[data-view="ledger"] > .observability-bar { flex-wrap:nowrap; align-items:center; font-size:var(--text-base); }
+.observability[data-view="ledger"] > .observability-bar { flex-wrap:nowrap; align-items:center; font-size:var(--text-sm); }
+.observability[data-view="ledger"] .observability-chat { font-size:inherit; }
 /* Keep the active chat or project beside the switch wherever the remaining width permits. */
 .observability-chat { flex:0 1 auto; min-width:0; display:inline-flex; align-items:center; gap:6px; max-width:min(520px, 100%); height:var(--project-control-h); padding:0 12px; font-size:var(--text-base); }
 .observability-chat > svg { flex-shrink:0; }

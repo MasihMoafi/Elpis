@@ -123,7 +123,7 @@ export function useWorkspaceChatTabs({
   function chatTab(tab: ChatTab) {
     const shown = tab.id === tabs.activeId,
       thread = tab.threadId ? (shown && selected?.id === tab.threadId ? selected : find(tab.threadId)) : undefined;
-    const label = thread ? sidebarTitle(thread) : tab.threadId ? tab.title || "Chat" : "New chat";
+    const label = thread ? model.displayTitle(thread) : tab.threadId ? tab.title || "Chat" : "New chat";
     const targets = selection.includes(tab.id) ? selection : [tab.id];
     const others = ids.filter(id => !targets.includes(id));
     const right = ids.slice(Math.max(...targets.map(id => ids.indexOf(id))) + 1);

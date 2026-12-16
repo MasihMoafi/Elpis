@@ -16,7 +16,9 @@ for (const colorScheme of ['light']) test(`long input hints show an ellipsis and
       await page.getByRole('group', { name: `${group} choices`, exact: true }).locator('summary').click();
       const input = page.getByRole('textbox', { name, exact: true }); await input.waitFor(); await input.hover();
       const hint = await input.getAttribute('placeholder');
-      assert.equal(await input.getAttribute('title'), hint, 'the complete example remains available on hover');
+      assert.ok(hint);
+      await page.getByRole('tooltip').filter({ hasText: hint }).waitFor();
+      assert.ok(!await input.getAttribute('title'), 'no browser tooltip over the example');
       assert.equal(await input.evaluate((el: Element) => getComputedStyle(el).textOverflow), 'ellipsis', 'a cropped hint is visibly abbreviated');
       await input.click(); await page.keyboard.type('example/model');
       assert.equal(await input.inputValue(), 'example/model', 'typing keeps the complete value');

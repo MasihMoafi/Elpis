@@ -4,7 +4,13 @@ import { appStorage } from "../lib/projects.ts";
  * her corner to resize her, like Dot. Where and how big are saved as distances from the window's bottom right. */
 export const FLOAT_KEY = "elpis-matilda-float-v1";
 
-export type Place = { right: number; bottom: number; size: number };
+export const initialPanel = { width: 376, height: 416 };
+export const minPanelWidth = 280;
+export const panelSize = (width: number, height: number) => ({
+  width: Math.max(minPanelWidth, Math.min(1200, Math.round(width))),
+  height: Math.max(220, Math.min(1200, Math.round(height))),
+});
+export type Place = { right: number; bottom: number; size: number; panel: typeof initialPanel };
 
 export const SIZE = { min: 40, max: 256, step: 8 };
 
@@ -15,13 +21,15 @@ function storedPlace(): Place | null {
   try {
     const p = JSON.parse(appStorage().getItem(FLOAT_KEY) || "null");
     if (p && [p.right, p.bottom, p.size].every(Number.isFinite))
-      return { right: p.right, bottom: p.bottom, size: sized(p.size) };
+      return { right: p.right, bottom: p.bottom, size: sized(p.size),
+        panel: Number.isFinite(p.panel?.width) && Number.isFinite(p.panel?.height)
+          ? panelSize(p.panel.width, p.panel.height) : initialPanel };
   } catch {}
   return null;
 }
 
 // In the corner, clear of the side panel's Done button and the composer's send button.
-export const savedPlace = (): Place => storedPlace() ?? { right: 16, bottom: 16, size: 64 };
+export const savedPlace = (): Place => storedPlace() ?? { right: 16, bottom: 16, size: 64, panel: initialPanel };
 
 /** Calls back with her place whenever another window (or this one) saves a new one. Every window shows her as she was
  * last put: a window opened earlier kept the size she had when it opened, and a notification that brought it forward

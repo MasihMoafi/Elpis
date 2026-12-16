@@ -92,21 +92,24 @@ test('short and narrow Settings keep controls clear of their labels, including e
               problems.push(`${name} ${target.getAttribute('role') ?? target.localName} is clipped: ${JSON.stringify({ box, frame })}`);
           }
         }
-        const beside = (selector: string) => {
+        const position = (selector: string) => {
           const field = root.querySelector(selector)!.closest('.settings-row-control')!;
-          return field.getBoundingClientRect().left >= field.parentElement!.querySelector('.settings-row-text')!.getBoundingClientRect().right;
+          const control = field.getBoundingClientRect();
+          const label = field.parentElement!.querySelector('.settings-row-text')!.getBoundingClientRect();
+          return { beside: control.left >= label.right, gapBelow: control.top - label.bottom };
         };
         return {
           problems, overflow: pane.scrollWidth - pane.clientWidth,
           top: parseFloat(getComputedStyle(pane).paddingTop),
-          choiceBeside: beside('[aria-label="Send shortcut"]'),
-          switchBeside: beside('[aria-label="Confirm before deleting chats"]'),
+          choice: position('[aria-label="Send shortcut"]'),
+          toggle: position('[aria-label="Confirm before deleting chats"]'),
         };
       });
       assert.deepEqual(result.problems, [], String(width));
       assert.ok(result.overflow <= 1 && result.top <= 16, JSON.stringify(result));
-      assert.equal(result.switchBeside, true);
-      assert.equal(result.choiceBeside, width === 1024);
+      assert.equal(result.toggle.beside, true);
+      assert.equal(result.choice.beside, width === 1024);
+      if (!result.choice.beside) assert.ok(Math.abs(result.choice.gapBelow - 8) <= 1, JSON.stringify(result));
     }
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }

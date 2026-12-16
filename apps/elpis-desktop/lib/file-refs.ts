@@ -15,7 +15,7 @@ const CODE = new RegExp(
 );
 /** An absolute path in plain text: at least a folder and a file name with an extension, not the tail of a web address or a longer word. */
 const ABSOLUTE = new RegExp(
-  String.raw`(?<![${LETTERS}~/.:])(?:/[${LETTERS}.@+,()[\]-]+)+/[${LETTERS}@+,()[\]-]*\.\w[\w.-]*(?::\d+){0,2}(?![${LETTERS}/])`,
+  String.raw`(?<![${LETTERS}~/.:{}])(?:/[${LETTERS}.@+,()[\]-]+)+/[${LETTERS}@+,()[\]-]*\.\w[\w.-]*(?::\d+){0,2}(?![${LETTERS}/])`,
   "gu",
 );
 const SCHEME = /^[a-z][a-z0-9+-]+:(?!\d+(?:[-:]\d+)?$)/i;
@@ -35,6 +35,37 @@ function lines(first?: string, last?: string): Pick<FileRef, "line" | "endLine">
 export function parseCodeRef(text: string): FileRef | null {
   const match = CODE.exec(text);
   return match?.[1] ? { path: match[1], ...lines(match[2], match[3]) } : null;
+}
+
+/** Expand only literal comma lists. Bound the work before making any file requests. */
+export function braceFileRefs(word: string): FileRef[] {
+  const limit = 16;
+  if (word.length > 4096 || !word.includes("{") || !/^[\p{L}\p{N}\p{M}_./{},:-]+$/u.test(word)) return [];
+  const paths = [word];
+  for (let index = 0; index < paths.length; ) {
+    const path = paths[index]!;
+    const start = path.indexOf("{");
+    if (start < 0) {
+      index++;
+      continue;
+    }
+    const choices: string[] = [];
+    let depth = 0, from = start + 1, end = from;
+    for (; end < path.length; end++) {
+      const char = path[end];
+      if (!depth && (char === "," || char === "}")) {
+        if (from === end || paths.length + choices.length > limit) return [];
+        choices.push(path.slice(from, end));
+        if (char === "}") break;
+        from = end + 1;
+      } else if (char === "{") depth++;
+      else if (char === "}") depth--;
+    }
+    if (end === path.length || choices.length < 2) return [];
+    paths.splice(index, 1, ...choices.map(choice => path.slice(0, start) + choice + path.slice(end + 1)));
+  }
+  const refs = paths.map(parseCodeRef);
+  return refs.every(ref => ref !== null) ? refs : [];
 }
 
 /** The file a Markdown link's target names, or null for a web address, a mail address, an anchor or anything else. */

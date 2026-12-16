@@ -180,11 +180,12 @@ test('a reminder opens its authenticated source, preserving both drafts without 
     await page.evaluate((id: string) => {
       (window.elpisDesktop?.storage ?? sessionStorage).setItem('elpis-draft-v1:' + id, 'Source draft');
     }, source);
-    const link = mini.getByRole('log').getByRole('button', { name: /Open source chat.*Release/ });
-    await link.waitFor();
-    assert.doesNotMatch(await mini.innerText(), /Hidden preview/);
+    const notice = mini.getByRole('log').getByText(/Check the release/);
+    await notice.waitFor();
+    assert.doesNotMatch(await mini.innerText(), /Hidden preview|Open source chat/);
     if (process.env.ELPIS_REVIEW_SHOTS) await page.screenshot({ path: require('node:path').join(process.env.ELPIS_REVIEW_SHOTS, 'matilda-reminder-source.png') });
-    await link.click();
+    await notice.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /Open source chat.*Release/ }).click();
     await mini.waitFor({ state: 'hidden' });
     await page.waitForFunction((id: string) => localStorage.getItem('elpis-last-chat') === id, source);
     await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Elpis"]')?.value === 'Source draft');
@@ -216,7 +217,7 @@ test('a scheduled pin reminder appears on Matilda without creating a conversatio
     await page.getByRole('button', { name: 'Pin Matilda', exact: true }).click();
     const mini = page.getByRole('dialog', { name: 'Small chat with Matilda' });
     await mini.getByText('Choose a stem for tonight.').waitFor();
-    assert.equal(await mini.getByRole('button', { name: /Open source chat/ }).count(), 0);
+    assert.equal(await mini.getByRole('group', { name: 'Notice actions' }).count(), 0);
     const notices = await page.evaluate(async () => (await fetch('/api/love-spot/talk')).json());
     assert.equal(notices.entries.at(-1).item.noticeSource, undefined);
     assert.equal(f.chats.length, 0);
@@ -598,6 +599,18 @@ test('Scheduled offers Retry when the list cannot load and shows saved tasks aft
     await view.getByRole('radio', { name: 'Ended', exact: true }).click();
     const row = view.locator('.automation').filter({ hasText: task.title });
     await row.locator('.automation-state').filter({ hasText: 'Ended' }).waitFor();
+    const ended = view.getByRole('radio', { name: 'Ended', exact: true });
+    const red = await view.evaluate((element: HTMLElement) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--destructive)';
+      element.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+    for (const label of [ended, ended.locator('svg'), row.locator('.automation-state')]) {
+      assert.equal(await label.evaluate((element: Element) => getComputedStyle(element).color), red);
+    }
     assert.equal(await row.locator('.automation-next').count(), 0);
     assert.equal(await retry.count(), 0);
     assert.equal(await view.getByRole('alert').count(), 0);

@@ -161,6 +161,13 @@ test('Call Matilda beside her face starts her Love Spot call from any page; Hang
     // From another page (a new chat), the phone beside her face calls her.
     await page.getByRole('button', { name: 'New chat' }).first().click();
     await callButton.waitFor({ timeout: 20000 });
+    await callButton.hover();
+    const hint = page.getByRole('tooltip').filter({ hasText: 'Call Matilda' });
+    await hint.waitFor();
+    assert.ok(!await callButton.getAttribute('title'), 'the phone must not also show a browser tooltip');
+    assert.equal(await callButton.getAttribute('aria-describedby'), await hint.getAttribute('id'));
+    await page.keyboard.press('Escape');
+    await hint.waitFor({ state: 'hidden' });
     await callButton.click();
     await face.getByRole('button', { name: 'End voice chat with Matilda' }).waitFor({ timeout: 20000 });
     { const end = Date.now() + 10000; while (!starts.length && Date.now() < end) await page.waitForTimeout(100); }

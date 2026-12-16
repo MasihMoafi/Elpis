@@ -1,14 +1,14 @@
-/* Her chat is part of the pinned Matilda (matilda-companion.tsx places it): one column that hugs its messages and box.
-   Only the messages scroll, so it never leaves the window (29 Oct: the whole panel scrolled and left the box floating
-   over empty panel). */
+/* The saved chat size stays fixed. Only the conversation scrolls. */
 :root { --matilda-panel:var(--recessed); }
 .dark { --matilda-panel:var(--card); }
 .hud-popover.matilda-mini-popup { --mini-gap:var(--chat-control-gap); --mini-section:12px; position:absolute; z-index:1; display:flex; flex-direction:column; padding:var(--mini-section) 16px var(--mini-gap); overflow:hidden; background:var(--matilda-panel); }
-.matilda-mini-chat { display:flex; flex-direction:column; min-width:0; min-height:0; font-size:var(--text-small); }
+.matilda-mini-popup .matilda-chat-grip { position:absolute; inset:4px auto auto 4px; width:24px; height:24px; padding:0; cursor:nwse-resize; touch-action:none; color:var(--muted-foreground); }
+.matilda-chat-grip::after { content:""; width:11px; height:11px; border:2px solid currentColor; border-width:2px 0 0 2px; border-start-start-radius:var(--radius-sm); }
+.matilda-mini-popup[data-side="bottom"] .matilda-chat-grip { cursor:nesw-resize; }
+.matilda-mini-popup[data-side="bottom"] .matilda-chat-grip::after { transform:scaleY(-1); }
+.matilda-mini-chat:not(:has(.matilda-mini-messages)) .matilda-mini-bar { margin-bottom:auto; }
+.matilda-mini-chat { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; font-size:var(--text-small); }
 .matilda-mini-bar { display:flex; flex:none; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; }
-.matilda-mini-bar > .matilda-profile-switch { flex:none; flex-wrap:nowrap; margin-inline-end:auto; }
-.matilda-mini-bar > .matilda-profile-switch > button { padding-inline:6px; font-size:var(--text-small); }
-.matilda-mini-bar > .matilda-profile-switch > button:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
 .matilda-mini-message > .matilda-outreach-face { flex:none; }
 .matilda-mini-inbox { display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:9rem; margin-top:var(--mini-section); padding-bottom:var(--mini-section); border-bottom:1px solid var(--hairline); overflow:auto; overscroll-behavior:contain; }
 .matilda-mini-inbox > button { min-height:var(--row-h); }
@@ -18,7 +18,7 @@
   background:var(--composer); border:1px solid var(--hud-edge); box-shadow:var(--elevation-composer);
   border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel);
 }
-.matilda-mini-composer:has(textarea:focus-visible) { border-color:var(--primary); box-shadow:var(--chat-box-glow); }
+.matilda-mini-composer:has(textarea:focus-visible) { border-color:var(--primary); box-shadow:var(--composer-shadow); }
 .matilda-mini-composer .dictation-control { margin-top:0; }
 .matilda-mini-composer .dictation-buttons > button { width:var(--control-h); height:var(--control-h); }
 .matilda-mini-composer > .composer-audio-status { grid-column:1 / -1; }
@@ -38,20 +38,21 @@
 .matilda-mini-composer textarea, .matilda-mini-messages { font-size:var(--transcript-size, 14px); }
 /* Positioned, so the screen-reader labels inside stay inside it instead of stretching the panel. Messages fade at its top
    and bottom edges, inside the padding, rather than being cut mid-line. */
-.matilda-mini-messages { --fade:var(--mini-section); position:relative; display:flex; flex-direction:column; gap:calc(3 * var(--spacing)); min-height:0; max-height:min(220px, 35vh); overflow:auto; overscroll-behavior:contain; padding-block:var(--fade) var(--mini-gap); padding-inline:4px; margin-inline:-4px; overflow-wrap:anywhere;
+.matilda-mini-messages { --fade:var(--mini-section); position:relative; display:flex; flex-direction:column; gap:calc(4 * var(--spacing)); min-height:0; flex:1 1 0; overflow:auto; overscroll-behavior:contain; padding-block:var(--fade) var(--mini-gap); padding-inline:4px; margin-inline:-4px; overflow-wrap:anywhere;
   mask-image:linear-gradient(to bottom, transparent, black var(--fade), black calc(100% - var(--mini-gap)), transparent); }
+.matilda-mini-messages > :first-child { margin-block-start:auto; }
+.matilda-mini-message > .min-w-0:has(> img) { display:flex; flex-direction:column; gap:var(--mini-section); }
 .matilda-mini-message, .matilda-mini-status, .matilda-mini-error { flex:none; }
 .matilda-mini-chat .matilda-mini-message { margin-bottom:0; }
-.matilda-mini-message[data-speaker="matilda"] { display:flex; align-items:flex-start; gap:var(--mini-gap); }
+.matilda-mini-message[data-speaker="matilda"] { display:flex; align-items:flex-start; gap:var(--mini-section); }
 .matilda-mini-message[data-speaker="you"], .matilda-mini-reply {
-  max-width:90%; padding:6px var(--mini-section); line-height:var(--reply-line-height);
+  max-width:90%; padding:var(--chat-content-block, 8px) var(--chat-content-inset, 12px); line-height:var(--reply-line-height);
 }
 .matilda-mini-reply {
   display:flex; flex-direction:column; gap:var(--mini-gap); min-width:0;
   background:var(--composer); border:1px solid var(--hairline);
   border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel);
 }
-.matilda-mini-reply > button { align-self:flex-start; min-width:0; }
 .matilda-mini-message .markdown > :first-child { margin-block-start:0; }
 .matilda-mini-message .markdown > :last-child { margin-block-end:0; }
 .matilda-mini-message[data-speaker="you"] .markdown > :is(p,ul,ol,pre) { margin-block:0; }

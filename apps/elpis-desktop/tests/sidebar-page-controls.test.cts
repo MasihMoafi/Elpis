@@ -163,7 +163,7 @@ test('keyboard display choices survive reload, retain page access and reset to l
     const icon = button(name);
     await icon.hover();
     assert.equal((await icon.innerText()).trim(), '');
-    assert.ok((await icon.getAttribute('title'))?.startsWith(name));
+    await page.getByRole('tooltip').filter({ hasText: new RegExp('^' + name) }).waitFor();
     assert.ok(await icon.locator('svg').first().isVisible());
   }
   assert.equal(await button('Customize').count(), 0);

@@ -129,7 +129,7 @@ for (const colorScheme of ['light'] as const) test(`her chat hugs its messages, 
   assert.deepEqual(f.errors, []);
 });
 
-test('source actions sit below the reply text and keep long chat names inside the pin', async t => {
+test('notice sources stay out of the conversation and open by mouse or keyboard', async t => {
   const { fixture, THREADS }: { fixture(options: FixtureOptions & { threads: object[] }): Promise<ParityFixture>; THREADS: { id: string }[] } = require('./parity-fixture.cts');
   const name = 'بازبینی Release ' + 'LongSourceName'.repeat(8);
   const entries = ['chat-b', 'chat-c'].map((source, i) => ({
@@ -147,30 +147,30 @@ test('source actions sit below the reply text and keep long chat names inside th
   const { page } = f;
   await page.getByRole('region', { name: 'Pinned Matilda' }).getByRole('button', { name: 'Chat with Matilda' }).click();
   const log = page.getByRole('log', { name: 'Matilda conversation' });
-  const board = log.getByRole('button', { name: /Open source chat.*Love Spot/ });
-  const review = log.getByRole('button', { name: /Open source chat.*Release/ });
+  const board = log.getByText('The board is ready.');
+  const review = log.getByRole('group', { name: 'Notice actions' }).filter({ hasText: 'The review is ready.' });
   await board.waitFor();
   await review.waitFor();
-  for (const action of [board, review]) {
-    if (action === review) {
-      await page.setViewportSize({ width: 320, height: 800 });
-      await page.waitForFunction(() => (document.querySelector('.matilda-mini-popup')?.getBoundingClientRect().width ?? Infinity) < innerWidth);
-    }
-    const layout = await action.evaluate(button => {
-      const row = button.closest('[data-speaker="matilda"]');
-      const text = row?.querySelector('.markdown')?.getBoundingClientRect();
-      if (!row || !text) throw Error('Missing notice text');
-      const link = button.getBoundingClientRect();
-      return {
-        aligned: Math.abs(link.left - text.left) < 1,
-        separated: link.top - text.bottom >= parseFloat(getComputedStyle(row).columnGap) - 0.5,
-        fits: link.right <= row.getBoundingClientRect().right + 1 && button.scrollWidth <= button.clientWidth + 1,
-      };
-    });
-    assert.deepEqual(layout, { aligned: true, separated: true, fits: true });
-    if (process.env.ELPIS_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/matilda-source-${action === board ? 'board' : 'narrow'}.png` });
-  }
-  await review.press('Enter');
+  assert.doesNotMatch(await log.innerText(), /Open source chat|Love Spot|LongSourceName/);
+  assert.equal(await log.locator('[title*="Open source chat"]').count(), 0);
+  if (process.env.ELPIS_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/matilda-source-board.png` });
+  await board.click({ button: 'right' });
+  const action = page.getByRole('menuitem', { name: /Open source chat.*Love Spot/ });
+  await action.waitFor();
+  await page.keyboard.press('Escape');
+  await action.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.waitForFunction(() => (document.querySelector('.matilda-mini-popup')?.getBoundingClientRect().width ?? Infinity) < innerWidth);
+  await review.press('Shift+F10');
+  const source = page.getByRole('menuitem', { name: /Open source chat.*Release/ });
+  await source.waitFor();
+  assert.ok(await source.evaluate(item => {
+    const box = item.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth && item.scrollWidth <= item.clientWidth + 1;
+  }));
+  if (process.env.ELPIS_SHOTS) await page.screenshot({ path: `${process.env.ELPIS_SHOTS}/matilda-source-narrow.png` });
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Enter');
   await log.waitFor({ state: 'hidden' });
   await page.waitForFunction(() => localStorage.getItem('elpis-last-chat') === 'chat-c');
   assert.deepEqual(f.errors, []);

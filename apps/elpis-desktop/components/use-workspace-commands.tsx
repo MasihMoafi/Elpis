@@ -181,11 +181,6 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
     exportChat,
     chatFolder,
   });
-  const slash = useSlashMenu(ready && connected ? text : "", slashCommands, () => {
-    editDraft("");
-    setPanel(null);
-    setSlashNotice("");
-  });
   const mention = useMentionMenu({
     text,
     caret,
@@ -203,6 +198,11 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
       composerRef.current?.setSelectionRange(result.caret, result.caret);
     },
   });
+  const slash = useSlashMenu(ready && connected ? text : "", slashCommands, () => {
+    editDraft("");
+    setPanel(null);
+    setSlashNotice("");
+  }, mention);
   useComposerPanelScope(panels, composer, selected?.id, view);
   return { ...previous, chatFolder, personal, conversationCommands, startReview, sessionRows, slash, mention };
 }

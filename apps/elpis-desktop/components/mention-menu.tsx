@@ -3,7 +3,8 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { OptionList } from "@/components/slash-menu";
 import { api, title, type Thread } from "@/lib/api";
-import { insertMention, integrationMentions, mentionAt, rankMentions, type Mention, type MentionItem } from "@/lib/mentions";
+import { commandMatches } from "@/lib/slash";
+import { insertMention, integrationMentions, mentionAt, rankMentions, skillChoices, type Mention, type MentionItem } from "@/lib/mentions";
 
 const MENU_ID = "mention-menu";
 
@@ -36,8 +37,11 @@ export function useMentionMenu({
   const [status, setStatus] = useState("");
   const [apps, setApps] = useState<{ thread: string; items: MentionItem[]; error?: string } | null>(null);
   if (dismissed !== null && dismissed !== text) setDismissed(null);
-  const at = mentionAt(text, Math.min(caret, text.length));
-  const asking = at !== null;
+  const token = mentionAt(text, Math.min(caret, text.length));
+  const dollar = token !== null && text[token.start] === "$";
+  const at = dollar && !integrationsEnabled ? null : token;
+  const asking = at !== null && !dollar;
+  const askingIntegrations = at !== null || /^\/\S*$/.test(text);
   useEffect(() => {
     if (!asking || !integrationsEnabled || !appsEnabled || !currentId || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(currentId)) return;
     let active = true;
@@ -52,7 +56,7 @@ export function useMentionMenu({
     return () => { active = false; };
   }, [asking, currentId, integrationsEnabled, appsEnabled]);
   useEffect(() => {
-    if (!asking || !integrationsEnabled) return;
+    if (!askingIntegrations || !integrationsEnabled) return;
     let current = true;
     setStatus("Loading integrations…");
     setIntegrations({ cwd, items: [] });
@@ -70,7 +74,7 @@ export function useMentionMenu({
       error => current && setStatus(`Integrations could not be loaded: ${error instanceof Error ? error.message : "Unknown error"}`),
     );
     return () => { current = false; };
-  }, [asking, cwd, integrationsEnabled]);
+  }, [askingIntegrations, cwd, integrationsEnabled]);
   useEffect(() => {
     if (!asking || !cwd || listing?.cwd === cwd) return;
     let current = true;
@@ -90,21 +94,24 @@ export function useMentionMenu({
   const chats: MentionItem[] = threads
     .filter(thread => thread.id !== currentId && !thread.parentThreadId)
     .map(thread => ({ kind: "chat", name: title(thread), detail: "Chat", path: `thread://${thread.id}` }));
-  const matches = at && dismissed !== text ? rankMentions([
+  const items = integrationsEnabled && integrations.cwd === cwd ? integrations.items : [];
+  const matches = !at || dismissed === text ? [] : dollar ? commandMatches(skillChoices(items), at.query.toLowerCase()) : rankMentions([
     ...files, ...chats,
-    ...(integrationsEnabled && integrations.cwd === cwd ? integrations.items : []),
+    ...items,
     ...(integrationsEnabled && appsEnabled && apps && apps.thread === currentId ? apps.items : []),
-  ], at.query) : [];
+  ], at.query);
   const open = !!at && dismissed !== text;
   const active = cursor.query === at?.query ? Math.min(cursor.index, matches.length - 1) : 0;
   const select = (index: number) => setCursor({ query: at?.query ?? "", index });
-  function choose(item: MentionItem) {
-    if (!at) return;
+  function pick(item: MentionItem, start: number, end: number) {
     setDismissed(null);
     onPick({
-      ...insertMention(text, at.start, Math.min(caret, text.length), item.name),
+      ...insertMention(text, start, end, item.name),
       mention: { name: item.name, path: item.path, ...(item.kind === "skill" ? { kind: "skill" as const } : {}) },
     });
+  }
+  function choose(item: MentionItem) {
+    if (at) pick(item, at.start, Math.min(caret, text.length));
   }
   /** Handles the key while the list is open; true when the message box should not handle it too. */
   function onKeyDown(event: KeyboardEvent) {
@@ -122,7 +129,9 @@ export function useMentionMenu({
   }
   return {
     open,
-    status: [listing && listing.cwd === cwd && listing.error ? "Project files could not be loaded." : "",
+    slashSkills: (reserved: { name: string }[]) => skillChoices(items, reserved),
+    chooseSlashSkill: (item: MentionItem) => pick(item, 0, text.length),
+    status: dollar ? status || (!matches.length ? "No matching skills." : "") : [listing && listing.cwd === cwd && listing.error ? "Project files could not be loaded." : "",
       integrationsEnabled ? status : "Skill, plugin, and connector mentions are available in regular chats.",
       integrationsEnabled && appsEnabled && apps && apps.thread === currentId ? apps.error : "",
       !matches.length && (!integrationsEnabled || !status) ? "No matching mentions." : ""].filter(Boolean).join(" "),

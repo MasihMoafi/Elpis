@@ -5,10 +5,9 @@
 .automations .settings-page-heading { flex:1 1 19rem; overflow-wrap:anywhere; }
 .automation-filter { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:16px; }
 .automation-count { font-size:var(--text-xs); color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
-.automation-filter > .segmented > button { height:var(--control-h); }
 .automation-filter > .segmented > button:has([data-status="active"]) { color:var(--success); }
 .automation-filter > .segmented > button:has([data-status="paused"]), .automation[data-status="paused"] .automation-state { color:var(--warning); }
-.automation-filter > .segmented > button:has([data-status="ended"]), .automation[data-status="ended"] .automation-state { color:var(--muted-foreground); }
+.automation-filter > .segmented > button:has([data-status="ended"]), .automation[data-status="ended"] .automation-state { color:var(--destructive); }
 .automation-filter svg[data-status] { fill:currentColor; }
 .automation-filter > .segmented > button[aria-checked="true"] { font-weight:600; }
 .automation-list { container:schedule-list / inline-size; }
@@ -17,7 +16,7 @@
 /* The column headings and each row reserve the same final track for the icon-sm action. */
 .automation-columns, .automation-heading {
   --delete-size:calc(7 * var(--spacing,4px));
-  --row-line:calc(1.45 * var(--text-base));
+  --row-line:calc(1.45 * var(--text-sm));
   display:grid;
   grid-template-columns:var(--icon-size,16px) minmax(0,1.65fr) minmax(0,1.1fr) minmax(0,1fr) var(--delete-size);
   column-gap:12px; align-items:start; padding-inline:16px;
@@ -26,7 +25,7 @@
 .automation-summary {
   display:grid; grid-template-columns:subgrid; grid-column:1 / -2; grid-row:1; align-items:start;
   width:100%; min-width:0; padding-block:16px; text-align:start; white-space:normal;
-  overflow-wrap:anywhere; color:var(--foreground); font-size:var(--text-base); line-height:var(--row-line);
+  overflow-wrap:anywhere; color:var(--foreground); font-size:var(--text-sm); line-height:var(--row-line);
 }
 .automation-heading:hover { background:var(--hover); }
 .automation-summary:focus-visible { outline-offset:-2px; }
@@ -42,7 +41,7 @@
 .automation-when { grid-column:4; font-variant-numeric:tabular-nums; }
 .automation-identity, .automation-summary > .automation-when { display:flex; flex-direction:column; gap:4px; min-width:0; }
 .automation-identity .automation-title, .automation-next { font-weight:600; }
-.automation-badges, .automation-zone { color:var(--muted-foreground); font-size:var(--text-sm); }
+.automation-badges, .automation-zone { color:var(--muted-foreground); font-size:var(--text-xs); }
 .automation-badges { display:flex; flex-wrap:wrap; gap:2px 8px; }
 .automation-badges:empty, .automation-next-label { display:none; }
 .automation-cadence > .automation-zone { display:block; margin-top:4px; }
@@ -80,9 +79,10 @@
 .automation-form { display:flex; flex-direction:column; min-height:0; flex:1; }
 .automation-form > .page-scroll { padding-block:var(--page-head-gap); scrollbar-gutter:stable; }
 .automation-fields { display:grid; gap:16px; container:automation / inline-size; }
-.automation-fields > h2 { margin:0; font-size:var(--text-heading); font-weight:600; overflow-wrap:anywhere; }
+.automation-fields > h2 { margin:0; font-size:var(--page-title-size); font-weight:600; overflow-wrap:anywhere; }
 .automation-field { display:grid; gap:4px; font-size:var(--text-sm); min-width:0; }
-.automation-field textarea { max-height:30vh; }
+.automation-field textarea { max-height:30vh; font-size:var(--text-sm); }
+.automation-field > input, .automation-form :is([data-slot="select-trigger"], .model-picker-trigger) { height:var(--page-control-h); font-size:var(--text-sm); }
 .automation-options { display:grid; gap:16px; align-items:start; min-width:0; }
 @container automation (width >= 704px) {
   .automation-options { grid-template-columns:repeat(2, minmax(0, 1fr)); }

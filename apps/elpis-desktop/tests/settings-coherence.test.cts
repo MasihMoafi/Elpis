@@ -20,7 +20,13 @@ function measure(control: HTMLElement) {
     if (!first) throw Error('Missing rendered text');
     return first.left;
   };
+  const heading = row!.querySelector('.settings-row-heading')!.getBoundingClientRect();
+  const description = row!.querySelector('.settings-row-description')!.getBoundingClientRect();
+  const text = row!.querySelector('.settings-row-text')!.getBoundingClientRect();
+  const field = row!.querySelector('.settings-row-control')!.getBoundingClientRect();
   return {
+    descriptionGap: description.top - heading.bottom,
+    controlGap: field.left - text.right,
     title: textStart(row?.querySelector('.settings-row-title')),
     description: textStart(row?.querySelector('.settings-row-description')),
     right: control.getBoundingClientRect().right,
@@ -44,6 +50,8 @@ test('Settings keeps labels, descriptions and actual controls aligned across sec
         for (const [role, name] of [['switch', toggle], ['combobox', choice], ['radiogroup', group]] as const) {
           const edges: ReturnType<typeof measure> = await panel.getByRole(role, { name, exact: true }).evaluate(measure);
           reference ??= edges;
+          aligned(edges.descriptionGap, 4, `${section} / ${name} description gap`);
+          aligned(edges.controlGap, 16, `${section} / ${name} control gap`);
           aligned(edges.title, reference.title, `${section} / ${name} title`);
           aligned(edges.description, reference.title, `${section} / ${name} description`);
           aligned(edges.right, reference.right, `${section} / ${name} control`);

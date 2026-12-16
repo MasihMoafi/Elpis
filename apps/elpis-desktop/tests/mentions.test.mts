@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { insertMention, mentionAt, rankMentions, usedMentions, integrationMentions } from '../lib/mentions.ts';
+import { insertMention, mentionAt, rankMentions, usedMentions, integrationMentions, skillChoices } from '../lib/mentions.ts';
 import type { MentionItem } from '../lib/mentions.ts';
 
 const file = (name: string): MentionItem => ({ kind: 'file', name, detail: 'File', path: `/work/${name}` });
@@ -69,4 +69,34 @@ test('edited mention names do not accidentally select a prefix or an email addre
   assert.deepEqual(usedMentions('@writerly', [skill]), []);
   assert.deepEqual(usedMentions('mail@writer', [skill]), []);
   assert.deepEqual(usedMentions('@writer, please', [skill]), [skill]);
+});
+
+test('a dollar skill starts at a word boundary and skips amounts and embedded dollar signs', () => {
+  assert.deepEqual(mentionAt('$', 1), { start: 0, query: '' });
+  assert.deepEqual(mentionAt('use $kit:plan-it', 16), { start: 4, query: 'kit:plan-it' });
+  assert.equal(mentionAt('cost $20', 8), null);
+  assert.equal(mentionAt('word$plan', 9), null);
+});
+
+test('both skill pickers use enabled paths, with built-in names reserved only for slash', () => {
+  const items = integrationMentions({
+    skills: { data: [
+      { id: 'plan', name: 'Plan', path: '/skills/plan/SKILL.md', enabled: true },
+      { id: 'plan', name: 'Plan', path: '/other/plan/SKILL.md', enabled: true },
+      { id: 'kit:writer', name: 'Writer', path: '/kit/writer/SKILL.md', enabled: true },
+      { id: 'off', name: 'Off', path: '/off/SKILL.md', enabled: false },
+    ] },
+    plugins: { data: [{ id: 'kit@catalog', name: 'Kit', enabled: true }] },
+  });
+  assert.deepEqual(skillChoices(items).map(item => item.path), ['/skills/plan/SKILL.md', '/kit/writer/SKILL.md']);
+  assert.deepEqual(skillChoices(items, [{ name: 'plan' }]).map(item => item.name), ['kit:writer']);
+});
+
+test('slash and dollar selections keep their native skill binding until the token is edited', () => {
+  const skill = { kind: 'skill' as const, name: 'writer', path: '/skills/writer/SKILL.md' };
+  assert.deepEqual(insertMention('/wri', 0, 4, skill.name), { text: '$writer ', caret: 8 });
+  const result = insertMention('use $wr now', 4, 7, skill.name);
+  assert.deepEqual(result, { text: 'use $writer  now', caret: 12 });
+  assert.deepEqual(usedMentions(result.text, [skill, { name: 'writer', path: '/writer' }]), [skill]);
+  assert.deepEqual(usedMentions('$writerly', [skill]), []);
 });

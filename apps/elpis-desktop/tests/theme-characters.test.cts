@@ -341,7 +341,8 @@ test('opening Violet leaves BB and Outreach with their own faces, messages and i
     assert.equal(sent[0]?.profile, 'bb');
     assert.match(sent[0]?.persona ?? '', /White Book/);
     assert.equal(sent[0]?.portrait, undefined);
-    await bb.getByRole('button', { name: 'Outreach', exact: true }).click();
+    await pin.getByRole('button', { name: 'Chat with Matilda', exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Open Outreach', exact: true }).click();
     const outreach = pin.getByRole('dialog', { name: 'Small chat with Outreach' });
     await outreach.getByText('Earlier follow-up.').waitFor();
     await outreach.getByRole('img', { name: 'Matilda wearing sunglasses' }).first().waitFor();
@@ -351,7 +352,8 @@ test('opening Violet leaves BB and Outreach with their own faces, messages and i
     assert.equal(sent[1]?.profile, 'outreach');
     assert.equal(sent[1]?.persona, undefined);
     assert.equal(sent[1]?.portrait, undefined);
-    await outreach.getByRole('button', { name: 'BB', exact: true }).click();
+    await pin.getByRole('button', { name: 'Chat with Outreach', exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Open Matilda', exact: true }).click();
     await bb.getByText('Reflection ready.').waitFor();
     assert.equal(await bb.getByText('Follow-up ready.').count(), 0);
     assert.equal(await pin.locator('.matilda-outreach-face, img[data-character="Violet"]').count(), 0);

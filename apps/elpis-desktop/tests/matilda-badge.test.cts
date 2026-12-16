@@ -182,7 +182,7 @@ test('Matilda shows a queued local notice on first opening, then keeps it in his
   await pin.click();
   const first = mini.getByText('Your meeting moved to Friday.');
   await first.waitFor();
-  assert.equal(await mini.getByRole('log').getByRole('button', { name: /Open source chat/ }).count(), 0, 'a text-only notice has no source');
+  assert.equal(await mini.getByRole('log').getByRole('group', { name: 'Notice actions' }).count(), 0, 'a text-only notice has no source');
   await badge.waitFor({ state: 'detached' });
   await send('b', 'Please confirm the new time.');
   await mini.getByText('Please confirm the new time.').waitFor();

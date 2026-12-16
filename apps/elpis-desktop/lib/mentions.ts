@@ -28,11 +28,12 @@ const SHOWN = 8,
   CHATS = 3;
 const space = /\s/;
 
-/** The mention being typed: an "@" at the start of the text or after whitespace, up to the caret. */
+/** @ searches all mentions. $ searches skills at the same word boundaries. */
 export function mentionAt(text: string, caret: number): { start: number; query: string } | null {
   let start = caret;
   while (start > 0 && !space.test(text.charAt(start - 1))) start--;
-  if (text[start] !== "@") return null;
+  if (start >= caret || (text[start] !== "@" && text[start] !== "$")) return null;
+  if (text[start] === "$" && !/^[\p{L}_][\p{L}\p{N}_:-]*$|^$/u.test(text.slice(start + 1, caret))) return null;
   return { start, query: text.slice(start + 1, caret) };
 }
 
@@ -93,29 +94,44 @@ export function rankMentions(items: MentionItem[], typed: string): MentionItem[]
     .map(entry => entry.item);
 }
 
-/** Replaces the "@query" (from `start` to the caret) with "@name " and reports where the caret goes. */
+/** Keep the first path in catalog order for each command. Built-ins reserve their slash name only. */
+export function skillChoices(items: MentionItem[], reserved: { name: string }[] = []): MentionItem[] {
+  const seen = new Set(reserved.map(item => item.name));
+  return items.filter(item => {
+    if (item.kind !== "skill" || seen.has(item.name)) return false;
+    seen.add(item.name);
+    return true;
+  });
+}
+
+/** A slash skill completes to the same explicit $name as a dollar selection. */
 export function insertMention(
   text: string,
   start: number,
   caret: number,
   name: string,
 ): { text: string; caret: number } {
-  const token = `@${name} `;
+  const token = `${text[start] === "@" ? "@" : "$"}${name} `;
   return { text: text.slice(0, start) + token + text.slice(caret), caret: start + token.length };
 }
 
-/** The picked mentions whose "@name" is still in the text, each once. */
+/** Keep a picked path only while the matching token remains in the draft. */
 export function usedMentions(text: string, picked: Mention[]): Mention[] {
   const seen = new Set<string>();
   return picked.filter(mention => {
-    const token = `@${mention.name}`;
-    let start = text.indexOf(token);
-    while (start !== -1) {
-      const before = start === 0 || /\s/.test(text[start - 1]!);
-      const after = start + token.length === text.length || /[\s,!?;\)\]}]/.test(text[start + token.length]!);
-      if (before && after && !seen.has(mention.path)) { seen.add(mention.path); return true; }
-      start = text.indexOf(token, start + 1);
-    }
-    return false;
+    const present = (prefix: string) => {
+      const token = `${prefix}${mention.name}`;
+      let start = text.indexOf(token);
+      while (start !== -1) {
+        const before = start === 0 || /\s/.test(text[start - 1]!);
+        const after = start + token.length === text.length || /[\s,!?;\)\]}]/.test(text[start + token.length]!);
+        if (before && after) return true;
+        start = text.indexOf(token, start + 1);
+      }
+      return false;
+    };
+    if (seen.has(mention.path) || !(present("@") || (mention.kind === "skill" && present("$")))) return false;
+    seen.add(mention.path);
+    return true;
   });
 }

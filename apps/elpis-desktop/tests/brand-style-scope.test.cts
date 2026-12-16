@@ -21,6 +21,33 @@ test('in the light theme the flat Workflows board is drawn while the wordmark is
   } finally { await f.close(); }
 });
 
+test('switching themes keeps the sidebar name visible without restarting its reveal or sweep', async () => {
+  const f = await openCanvas(); const { page } = f;
+  try {
+    const mark = page.locator('.brand .size-wordmark');
+    const sweep = await mark.evaluateHandle(async (svg: Element) => {
+      const reveal = [...svg.querySelectorAll('.ribbon, .letter')].flatMap(part => part.getAnimations());
+      if (!reveal.length) throw Error('Missing startup reveal');
+      await Promise.all(reveal.map(animation => animation.finished));
+      return svg.querySelector('.light')!.getAnimations()[0];
+    });
+    const dark = await page.locator('html').evaluate((root: Element) => root.classList.contains('dark'));
+    for (const theme of dark ? ['light', 'dark', 'light'] : ['dark', 'light', 'dark']) {
+      await page.getByRole('button', { name: `Use ${theme} theme`, exact: true }).click();
+      await mark.locator(`[id$="-word-${theme}-title"]`).waitFor({ state: 'attached' });
+      const result = await mark.evaluate((svg: Element, original: Animation) => {
+        const parts = [...svg.querySelectorAll('.ribbon, .letter')];
+        return {
+          visible: parts.filter(part => getComputedStyle(part).opacity === '1').length,
+          replaying: parts.some(part => part.getAnimations().some(animation => animation.playState !== 'finished')),
+          continuous: svg.querySelector('.light')!.getAnimations().includes(original),
+        };
+      }, sweep);
+      assert.deepEqual(result, { visible: 7, replaying: false, continuous: true }, theme);
+    }
+  } finally { await f.close(); }
+});
+
 test('the light on the new-chat and sidebar wordmarks keeps moving after its first sweep', async () => {
   const f = await openCanvas(); const { page } = f;
   try {

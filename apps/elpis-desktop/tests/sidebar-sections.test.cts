@@ -139,7 +139,8 @@ test('section icons keep headings accessible, fold with the keyboard and survive
     for (const name of ['Pinned', 'Love Spot', 'Projects', 'Recents']) {
       const button = heading(name);
       await button.hover();
-      assert.equal(await button.getAttribute('title'), name);
+      await page.getByRole('tooltip').filter({ hasText: name }).waitFor();
+      assert.ok(!await button.getAttribute('title'), 'no second native tooltip');
       assert.ok(!new RegExp(name, 'i').test(await button.innerText()));
       const icon = await button.locator('svg:not(.section-chevron)').boundingBox();
       const count = await button.locator('.section-count').boundingBox();

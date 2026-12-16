@@ -29,12 +29,17 @@ async function eventually<T>(check: () => Promise<T>, _message?: string) {
   for (;;) { try { return await check(); } catch (error) { if (Date.now() >= deadline) throw error; await new Promise(resolve => setTimeout(resolve, 40)); } }
 }
 
-async function fixture(run: (args: FixtureArgs) => Promise<void>, { width = 1320, height = 860 } = {}) {
+async function fixture(run: (args: FixtureArgs) => Promise<void>, { width = 1320, height = 860, duplicateTitles = false } = {}) {
   const threads = [
     { id: 'chat-one', name: 'Fix the parser', preview: 'Fix the parser', cwd: '/work/parser', model: 'gpt-6-luna', modelProvider: 'openai', status: { type: 'idle' } },
     { id: 'chat-two', name: 'Write the docs', preview: 'Write the docs', cwd: '/work/docs', model: 'gpt-6-luna', modelProvider: 'openai', status: { type: 'idle' } },
     { id: 'chat-three', name: 'Plan the release', preview: 'Plan the release', cwd: '/work/release', model: 'gpt-6-luna', modelProvider: 'openai', status: { type: 'idle' } },
   ];
+  if (duplicateTitles) {
+    Object.assign(threads[0]!, { name: 'Elpis', preview: 'Please fix the Elpis sidebar scrolling' });
+    Object.assign(threads[1]!, { name: 'elpis', preview: '## Open tabs: file.ts\n## My request for Codex:\nPlease fix the Elpis صفحه‌کلید فارسی' });
+    Object.assign(threads[2]!, { name: 'Release notes', preview: 'Different text' });
+  }
   const posts: string[] = [], reads: string[] = [];
   const server = http.createServer((req, res) => { void (async () => {
     assert.ok(req.url); const url = new URL(req.url, 'http://localhost'); let raw = ''; for await (const chunk of req) raw += chunk;
@@ -74,6 +79,22 @@ async function fixture(run: (args: FixtureArgs) => Promise<void>, { width = 1320
     assert.deepEqual(errors, []);
   } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
 }
+
+test('matching chat names show the topic in both places while rename edits only the saved name', () => fixture(async ({ page, link, names, shoot }) => {
+  const labels = ['Elpis · sidebar scrolling', 'elpis · صفحه‌کلید فارسی', 'Release notes'];
+  for (const [index, id] of ['chat-one', 'chat-two', 'chat-three'].entries()) {
+    const row = link(id);
+    assert.deepEqual(await row.evaluateAll(links => links.map(item => item.querySelector('.thread-title')?.textContent)), [labels[index]]);
+    await row.click(index ? { button: 'middle' } : {});
+  }
+  await eventually(async () => assert.deepEqual(await names(), labels));
+  await shoot('distinct-chat-topics');
+  await link('chat-one').press('F2');
+  const input = page.getByRole('textbox', { name: 'Conversation name' });
+  await input.waitFor();
+  assert.deepEqual(await input.evaluateAll(inputs => inputs.map(item => (item as HTMLInputElement).value)), ['Elpis']);
+  await input.press('Escape');
+}, { duplicateTitles: true }));
 
 test('model and effort stay in their own draft tab', () => fixture(async ({ page, strip }) => {
   const model = page.getByRole('combobox', { name: 'Model', exact: true });

@@ -34,7 +34,13 @@ for (const [name, width, atBottom] of cases) test(`working status keeps the layo
         composer: composer.getBoundingClientRect().top,
       };
     });
+    const replyToComposer = () => page.locator('.chat-content [data-reply-end] .message-actions').last().evaluate(row => {
+      const frame = document.querySelector('.composer-frame')!;
+      const box = frame.getClientRects()[0] ?? frame.querySelector('form.composer')!.getBoundingClientRect();
+      return box.top - row.getBoundingClientRect().bottom;
+    });
     const before = await geometry();
+    if (atBottom) assert.equal(Math.round(await replyToComposer()), 34, 'the last reply keeps its original clearance above the composer');
     f.emit('message', { method: 'turn/started', params: { threadId: 'chat-a', turn: { id: 't19' } } });
     await page.locator('.composer-working .turn-working').waitFor();
     await page.waitForTimeout(300);
@@ -47,6 +53,7 @@ for (const [name, width, atBottom] of cases) test(`working status keeps the layo
     await page.locator('.composer-working .turn-working').waitFor({ state: 'detached' });
     await page.waitForTimeout(300);
     const ended = await geometry();
+    if (atBottom) assert.equal(Math.round(await replyToComposer()), 34, 'the same clearance returns when work ends');
     assert.equal(ended.height, before.height, 'ending work does not resize the transcript');
     assert.equal(ended.composer, before.composer, 'ending work does not move the composer');
     if (!atBottom) assert.equal(ended.top, before.top, 'ending work preserves the reading place');

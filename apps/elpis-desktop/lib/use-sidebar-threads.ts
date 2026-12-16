@@ -5,6 +5,7 @@ import { agentParentId } from "@/lib/agent-runs.mts";
 import { agentState, mergeListedThreads } from "@/lib/agents";
 import { isAgent, isAgentRun, title, type Thread } from "@/lib/api";
 import { groupSections, prioritizeChats, sidebarParents, sortChats, type ChatGroups } from "@/lib/chat-groups";
+import { chatTopics } from "@/lib/chat-topics";
 import { errorText } from "@/lib/error-text.mts";
 import { chatOrigin } from "@/lib/love-activity";
 import type { useLoveChatCharacters } from "@/lib/use-love-chat-characters";
@@ -391,11 +392,22 @@ export function useSidebarThreads({
       )
         void loadChildren(thread.id, undefined, false);
   });
+  const topics = useMemo(
+    () => chatTopics(sidebarThreads.filter(thread =>
+      !isAgent(thread) && !isAgentRun(thread) && !originOf(thread) && speakerFor(thread).kind === "agent",
+    )),
+    [sidebarThreads, workflowRoots, workflowSteps, loveActivity.threads, speakerFor],
+  );
   const sidebarTitle = (thread: Thread) => {
     const speaker = speakerFor(thread);
     return speaker.kind === "agent" ? workflowTitle(thread) : speaker.name;
   };
+  const displayTitle = (thread: Thread, name = sidebarTitle(thread)) => {
+    const topic = topics.get(thread.id);
+    return topic ? `${name} · ${topic}` : name;
+  };
   return {
+    displayTitle,
     workflowCatalog,
     workflowRuns,
     workflowRoots,

@@ -8,6 +8,45 @@ const { scrollToLoadEarlier } = require('./controls.cts');
 type WorkItem = { id: string; type: string; command?: string; status?: string };
 type ChatTurn = [string, string, string, WorkItem[]?];
 
+test('a sidebar switch holds a short reply in place while the start of its turn loads', async () => {
+  const earlier = Promise.withResolvers<void>();
+  const thread = { id: 'chat-a', name: 'History', cwd: '/history' };
+  const time = 1700000000000;
+  const chat: ChatTurn[] = [['last', 'Last prompt', 'Final reply']];
+  const f = await fixture({ chat, height: 900, routes: {
+    '/api/threads/chat-a': async (_: unknown, url: URL) => {
+      if (!url.searchParams.has('cursor')) return { thread, data: [
+        { turnId: 'last', startedAtMs: time + 900000, item: { id: 'answer', type: 'agentMessage', text: 'Final reply' } },
+        { turnId: 'last', startedAtMs: time + 420000, item: { id: 'work', type: 'commandExecution', command: 'pwd', status: 'completed' } },
+      ], nextCursor: 'earlier' };
+      await earlier.promise;
+      return { thread, data: [
+        { turnId: 'last', startedAtMs: time, item: { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: 'Last prompt' }] } },
+        ...Array.from({ length: 9 }, (_, i) => ({ turnId: 'old-' + i, item: { id: 'user-' + i, type: 'userMessage',
+          content: [{ type: 'text', text: 'Older question ' + i }] } })),
+      ], nextCursor: null };
+    },
+  } });
+  try {
+    await f.open('chat-b');
+    await f.open('chat-a');
+    await f.page.locator('.load-earlier-messages[data-loading]').waitFor();
+    const reply = f.page.getByText('Final reply', { exact: true });
+    const position = () => reply.evaluate((node: HTMLElement) => node.getBoundingClientRect().bottom);
+    const before = await position();
+    assert.doesNotMatch(await f.page.locator('.worked-for > summary').innerText(), /Worked for/);
+    await f.composer.fill('Unsent draft');
+    await reply.evaluate((node: HTMLElement) => window.getSelection()?.selectAllChildren(node));
+    earlier.resolve();
+    await f.page.getByText('Worked for 15m 0s', { exact: true }).waitFor();
+    const after = await position();
+    assert.ok(Math.abs(after - before) <= 1, `Reply moved from ${before} to ${after}`);
+    assert.equal(await f.composer.inputValue(), 'Unsent draft');
+    assert.equal(await f.page.evaluate(() => window.getSelection()?.toString().trim()), 'Final reply');
+    assert.deepEqual(f.errors, []);
+  } finally { earlier.resolve(); await f.close(); }
+});
+
 for (const colorScheme of ['light']) {
   test(`earlier messages remain reachable across compaction and a refused page · ${colorScheme}`, async () => {
     const chat: ChatTurn[] = Array.from({ length: 26 }, (_, index) => [`t${index}`, `History prompt ${index}`, `History reply ${index}`]);

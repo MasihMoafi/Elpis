@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { preload } from "react-dom";
 import { AppearanceTokens } from "@/components/appearance-tokens";
 import { ArrowKeys } from "@/components/arrow-keys";
+import { TitleTooltips } from "@/components/ui/tooltip";
 import "./globals.css";
 import "@/components/decision-card.css";
 // The Elpis mark is the favicon of the Elpis website (website/index.html in this repository).
@@ -17,6 +18,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <AppearanceTokens />
         <ArrowKeys />
+        <TitleTooltips />
         {children}
       </body>
     </html>

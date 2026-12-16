@@ -133,8 +133,10 @@ html { font-size:var(--interface-size, 16px); }
 *::-webkit-scrollbar { width:var(--scrollbar-size); height:var(--scrollbar-size); }
 *::-webkit-scrollbar-track { background:transparent; }
 /* Resolve the fill against the theme once so the panel underneath cannot tint the thumb. */
+:root { --scroll-thumb:rgb(206 209 218); }
+.dark { --scroll-thumb:color-mix(in srgb, var(--foreground) 25%, var(--background)); }
 :root, .dark {
-  --scroll-thumb:color-mix(in oklab, var(--foreground) 26%, var(--background));
+  --composer-shadow:0 0 4px var(--scroll-thumb);
   --scroll-thumb-hover:color-mix(in oklab, var(--foreground) 38%, var(--background));
   --scroll-thumb-active:color-mix(in oklab, var(--foreground) 50%, var(--background));
 }
@@ -206,7 +208,7 @@ button:disabled { cursor:not-allowed; }
 /* A single inset surface below the title bar. The pane touching each outside edge owns its corners. */
 .app-shell {
   --shell-inset:5px; --shell-radius:var(--radius-lg); --shell-ground:var(--muted);
-  --workspace-left:0px;
+  --workspace-left:var(--corner-radius-lg, 0px);
   display:grid; grid-template-columns:var(--sidebar-width, 256px) minmax(0,1fr);
   height:100dvh; padding:0 var(--shell-inset) var(--shell-inset); overflow:hidden;
   background:var(--shell-ground); color:var(--foreground);
@@ -219,7 +221,7 @@ button:disabled { cursor:not-allowed; }
   --sidebar-action-center:calc(var(--sidebar-inset) + var(--icon-size) / 2);
   --sidebar-action-size:calc(6 * var(--spacing));
   --sidebar-action-inset:calc(var(--sidebar-action-center) - var(--sidebar-action-size) / 2);
-  position:relative; background:var(--sidebar); border-radius:var(--shell-radius) 0 0 var(--shell-radius); border-right:1px solid var(--border); display:flex; flex-direction:column; min-height:0; padding:10px var(--sidebar-inset) 8px; gap:6px;
+  position:relative; background:var(--sidebar); border-radius:var(--shell-radius) var(--workspace-left) var(--workspace-left) var(--shell-radius); border-right:1px solid var(--border); display:flex; flex-direction:column; min-height:0; padding:10px var(--sidebar-inset) 8px; gap:6px;
 }
 .brand { font-size:var(--text-base); font-weight:600; letter-spacing:-.01em; padding:4px var(--sidebar-inset) 8px; padding-inline-end:calc(var(--sidebar-action-center) - 3.5 * var(--spacing)); display:flex; align-items:center; gap:8px; }
 /* Never a sideways scrollbar (10 Nov screenshot: at a 200px sidebar the shortcut labels were 4px too wide). */
@@ -351,7 +353,7 @@ button:disabled { cursor:not-allowed; }
 /* The chat-action notices (Deleted with its Undo, Undone, a kept worktree) as a small stack at the sidebar's foot, the window's
    bottom left corner or the title bar; components/workspace-notices.tsx ActionNotices places it, never over the chat. */
 .action-notices { position:fixed; z-index:40; display:flex; flex-direction:column; gap:4px; app-region:no-drag; -webkit-app-region:no-drag; }
-.action-notices > .error-banner { padding:4px 4px 4px 10px; gap:6px; border:1px solid var(--border); background:var(--card); box-shadow:var(--shadow); font-size:var(--text-xs); animation:quiet-notice-in .2s ease-out; }
+.action-notices > .error-banner { border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel); padding:4px 4px 4px 10px; gap:6px; border:1px solid var(--border); background:var(--card); box-shadow:var(--shadow); font-size:var(--text-xs); animation:quiet-notice-in .2s ease-out; }
 .action-notices[data-place="title"] > .error-banner { padding-block:1px; box-shadow:none; }
 .action-notices[data-place="title"] > :not(:first-child) { display:none; }
 /* An error is a quiet line under the chat, not a red band across the window (6 Nov): muted text with a small accent dot,
@@ -370,6 +372,9 @@ button:disabled { cursor:not-allowed; }
 /* Settings → Appearance sets the transcript text size and the columns' width (lib/reading.ts); these are the defaults. */
 .chat-content { max-width:var(--transcript-width, 740px); min-width:0; margin:auto; line-height:1.625;
   font-size:var(--transcript-size, 14px); overflow-wrap:anywhere; }
+/* A page of collapsed work can be shorter than the viewport. Fill the space above
+   it so loading its prefix leaves the latest reply at the same bottom inset. */
+.chat-content[data-paged] { display:flow-root; min-height:100%; align-content:end; }
 /* A quick read shows nothing; the notice fades in only when reading a chat takes longer. */
 .chat-loading { animation:appear .2s ease .6s both; }
 .chat-team-loading { display:none; position:absolute; top:var(--thread-inset); left:32px; right:32px; max-width:var(--transcript-width,740px); margin:0 auto; }

@@ -12,7 +12,7 @@ import { PersonalTip, type usePersonal } from "@/components/personal-tip";
 import { PlanCard } from "@/components/plan-card";
 import { ProjectMenu } from "@/components/project-picker";
 import { PromptRail } from "@/components/prompt-rail";
-import { WorkingPlacement } from "@/components/transcript";
+import { HasEarlierHistory, WorkingPlacement } from "@/components/transcript";
 import { Button } from "@/components/ui/button";
 import { WorkflowChat } from "@/components/workflow-chat";
 import type { Entry, Model } from "@/lib/api";
@@ -122,6 +122,9 @@ export function WorkspaceTranscript({
   const { selectedChoice } = selectedModel;
   const { replaceable, replacementOptions } = replacement;
   const { earlierHeld, older } = earlier;
+  const hasEarlier = !!itemCursor || (heldCount >= 0 && earlierHeld(selected?.id));
+  // The last page may still fit. Keep the same alignment when its loader disappears.
+  const paged = hasEarlier || (!!displayedThreadId && history.heldEarlier.current.has(displayedThreadId));
   const workflowIdentity = selectedWorkflow ? workflowCatalog.identities[selectedWorkflow.id] : undefined;
   const failedTurn = selected ? failedTurns[selected.id] : undefined;
   const replacementPending =
@@ -187,8 +190,8 @@ export function WorkspaceTranscript({
           stickToBottom.current = followingBottom.current || stillAtEnd(element, stickToBottom.current);
         }}
       >
-        <div className="chat-content">
-          {itemCursor || (heldCount >= 0 && earlierHeld(selected?.id)) ? selected?.motherAgent ? (
+        <div className="chat-content" data-paged={paged || undefined}>
+          {hasEarlier ? selected?.motherAgent ? (
             <Button
               variant="ghost"
               className="load-earlier-messages"
@@ -266,7 +269,9 @@ export function WorkspaceTranscript({
             )
           )}
           <FollowReply.Provider value={followReply}>
-            <WorkingPlacement.Provider value={placement}>{chatConversation}</WorkingPlacement.Provider>
+            <WorkingPlacement.Provider value={placement}>
+              <HasEarlierHistory.Provider value={hasEarlier}>{chatConversation}</HasEarlierHistory.Provider>
+            </WorkingPlacement.Provider>
           </FollowReply.Provider>
           {replacementPending && !activeTurn && (
             <p className="turn-stopped" role="status">

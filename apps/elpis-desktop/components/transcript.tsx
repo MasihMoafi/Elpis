@@ -29,6 +29,7 @@ export type Draw = {
   wrapItem?: ((entry: Entry, node: ReactNode) => ReactNode) | undefined;
 };
 type ObserveTurn = (element: HTMLElement, show: (visible: boolean) => boolean) => () => void;
+export const HasEarlierHistory = createContext(false);
 export const WorkingPlacement = createContext<{ host: HTMLElement | null; stopping: boolean }>({ host: null, stopping: false });
 function WorkingStatus({ threadId, since }: { threadId?: string | undefined; since?: number | undefined }) {
   const { host, stopping } = useContext(WorkingPlacement);
@@ -47,6 +48,7 @@ export function Transcript({
   onViewChanges,
   ...draw
 }: { entries: Entry[]; activeTurnId: string | null; threadId?: string | undefined; onViewChanges?: () => void } & Draw) {
+  const hasEarlier = useContext(HasEarlierHistory);
   const viewport = useRef<HTMLElement | null>(null);
   const targets = useRef(new Map<Element, (visible: boolean) => boolean>());
   const shown = useRef(new Set<Element>());
@@ -146,6 +148,7 @@ export function Transcript({
             )}
             <Turn
               turn={turn}
+              mayStartEarlier={index === 0 && hasEarlier}
               threadId={threadId}
               active={turn.id === activeTurnId}
               defer={turns.length > 40 && index < turns.length - 1}
@@ -199,6 +202,7 @@ function createdFiles(entries: Entry[]): string[] {
 
 function Turn({
   turn,
+  mayStartEarlier,
   threadId,
   active,
   defer,
@@ -207,7 +211,7 @@ function Turn({
   renderItem,
   mediaOf,
   wrapItem,
-}: { turn: TurnEntries; threadId?: string | undefined; active: boolean; defer: boolean; observe: ObserveTurn; onViewChanges?: () => void } & Draw) {
+}: { turn: TurnEntries; mayStartEarlier: boolean; threadId?: string | undefined; active: boolean; defer: boolean; observe: ObserveTurn; onViewChanges?: () => void } & Draw) {
   const [workOpen, setWorkOpen] = useState(false);
   const [shown, setShown] = useState(!defer || active);
   const height = useRef(320);
@@ -331,7 +335,9 @@ function Turn({
           {/* Without recorded times, the fold says what it holds, counted by kind: "2 messages, browsed the web, ran a command". */}
           <DisclosureSummary>
             <span>
-              {turn.entries.some(entry => typeof entry.startedAtMs === "number")
+              {/* A page can begin halfway through the work. Its first timestamp is not the turn start. */}
+              {(!mayStartEarlier || users.some(entry => entry.item.type === "userMessage")) &&
+              turn.entries.some(entry => typeof entry.startedAtMs === "number")
                 ? workedFor(turn.entries)
                 : foldSummary(folded.map(entry => entry.item))}
             </span>
