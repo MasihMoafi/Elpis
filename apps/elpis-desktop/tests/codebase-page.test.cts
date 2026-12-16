@@ -595,6 +595,7 @@ test('Ledger prepares independent work on a separate Board and keeps blocked wor
 
 test('Ledger shows only the selected task’s own runs and opens the exact saved attempt', async () => {
   const project = '/work/demo';
+  const draft = { name: 'Unfinished work', request: 'Keep my draft', nodes: [], edges: [] };
   const writer = { id: 'writer', ledgerTaskId: 'Drafts', title: 'Restore drafts', kind: 'implement',
     dependsOn: [], acceptanceCriteria: ['Restore unsaved text'], writeScopes: ['src'], status: 'succeeded',
     assignedThreadId: 'worker', result: { candidateCommit: 'abc1234' } };
@@ -605,17 +606,26 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
   const interrupted = { ...saved, id: 'retry', name: 'Interrupted retry', status: 'blocked',
     tasks: [{ ...writer, status: 'blocked', result: null, ledgerOutcomeUnknown: true, failureReason: 'Interrupted' }] };
   const runs = [interrupted, { ...saved, id: 'nested', projectCwd: project + '/nested', name: 'Nested delivery' },
+    { ...saved, id: 'sibling', rootThreadId: 'other-root', projectCwd: '/work/other', name: 'Sibling delivery' },
     { ...saved, id: 'other', name: 'Another task', status: 'running',
-      tasks: [{ ...writer, ledgerTaskId: 'Search', status: 'running', assignedThreadId: null, threads: ['old'], result: null }] },
+      tasks: [
+        { ...writer, ledgerTaskId: 'Search', status: 'running', assignedThreadId: null, threads: ['old'], result: null },
+        { id: 'index', title: 'Build index', assignedThreadId: 'indexer', status: 'running', instruction: 'Private worker prompt' },
+        { id: 'scan', title: 'Scan folders', assignedThreadId: 'scanner', status: 'running', progress: [{ title: 'Scanning files' }] },
+      ] },
     saved];
-  const f = await fixture({ width: 1440, height: 900, routes: {
+  const f = await fixture({ width: 1440, height: 900, storage: {
+    'elpis-workflow-draft-v1': JSON.stringify(draft),
+  }, routes: {
     ...routes(PROJECTS.map(item => ({ ...item, hasLedger: true })), project),
     '/api/codebase/ledger': () => ({ tasks: ['Drafts', 'Search', 'History'].map((id, index) => ({
       id, title: id, priority: 1, area: 'Editor', note: '', status: 'Open', scope: ['src/' + id],
       needs: index ? ['Drafts'] : [],
     })) }),
     '/api/workflows/history': () => ({ data: runs }),
-    '/api/workflows': (_: unknown, url: URL) => ({ data: runs.filter(run => run.rootThreadId === url.searchParams.get('threadId')) }),
+    // History still lists the retry after it disappears from the thread.
+    '/api/workflows': (_: unknown, url: URL) => ({ data: runs.filter(run =>
+      run.id !== interrupted.id && run.rootThreadId === url.searchParams.get('threadId')) }),
   } });
   try {
     const { page } = f;
@@ -627,8 +637,13 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
     await original.waitFor();
     await flow.getByText(/previous run has an unknown outcome/).waitFor();
     assert.equal(await flow.getByRole('button', { name: /Prepare on Board/ }).count(), 0);
-    await receipts.getByRole('button', { name: /Interrupted retry.*Outcome unknown/ }).waitFor();
+    const retry = receipts.getByRole('button', { name: /Interrupted retry.*Outcome unknown/ });
+    await retry.waitFor();
     assert.equal(await receipts.getByRole('button').count(), 2);
+    const milestones = page.getByRole('region', { name: 'Milestones' });
+    await milestones.getByText('Scanning files', { exact: true }).waitFor();
+    await milestones.getByText('Build index', { exact: true }).first().waitFor();
+    assert.equal(await milestones.getByText('Private worker prompt').count(), 0);
     await captureReview(page, 'ledger-run-receipts');
     await flow.getByRole('button', { name: /History/ }).click();
     assert.equal(await receipts.count(), 0);
@@ -640,7 +655,14 @@ test('Ledger shows only the selected task’s own runs and opens the exact saved
     const board = page.getByRole('region', { name: 'Workflows', exact: true });
     await board.getByText('Saved workflow', { exact: true }).waitFor();
     assert.equal(await board.getByRole('textbox', { name: 'Graph name' }).inputValue(), saved.name);
-    assert.equal(f.posts.some(({ path }: { path: string }) => /\/workflows\/(run|.+\/resume)$/.test(path)), false);
+    await page.getByRole('radio', { name: 'Roadmap', exact: true }).click();
+    await retry.click();
+    await board.getByRole('alert').filter({ hasText: /saved workflow could not be loaded/i }).waitFor();
+    assert.equal(await board.getByText('Saved workflow', { exact: true }).count(), 0);
+    await board.getByRole('button', { name: 'New workflow', exact: true }).click();
+    assert.equal(await board.getByRole('textbox', { name: 'Workflow request', exact: true }).inputValue(), draft.request);
+    assert.deepEqual(f.posts.filter(({ path }: { path: string }) =>
+      /^\/api\/(threads|canvas\/plan|workflows\/(run|.+\/resume))$/.test(path)), []);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

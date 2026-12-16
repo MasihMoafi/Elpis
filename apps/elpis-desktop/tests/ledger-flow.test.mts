@@ -157,3 +157,49 @@ test("success holds an unchanged or ambiguous assignment and releases a demonstr
       ["edit", "other"]);
   }
 });
+
+test("a failed check holds its writer and successors while an independent assignment can start", () => {
+  const flow = ledgerFlow({ tasks: [task("edit"), task("next", "Open", ["edit"]), task("peer"), task("other")] });
+  const held = ledgerWithRuns(flow, "/demo", [{ projectCwd: "/demo", status: "failed", tasks: [
+    { id: "check", kind: "verify", dependsOn: ["writer"], status: "failed" },
+    { id: "writer", ledgerTaskId: "edit", status: "succeeded" },
+    { id: "second", ledgerTaskId: "peer", status: "succeeded" },
+    { id: "second-check", kind: "verify", dependsOn: ["second"], status: "succeeded" },
+  ] }]);
+  assert.match(held.tasks[0]?.holdReason ?? "", /verification failed/i);
+  assert.equal(held.tasks[0]?.status, "Open");
+  assert.deepEqual(held.tasks[1]?.blockers, ["edit"]);
+  assert.match(held.tasks[2]?.holdReason ?? "", /already succeeded/);
+  assert.deepEqual(implementationBatch(held).map(item => item.id), ["other"]);
+  assert.equal(firstImplementation(flow)?.id, "edit");
+});
+
+test("a failed check stays with the saved assignment and run even when writer ids repeat", () => {
+  const flow = ledgerFlow({ tasks: [task("edit")] });
+  const writer = { id: "writer", ledgerTaskId: "edit", status: "succeeded" };
+  const stale = { projectCwd: "/demo", status: "failed", tasks: [
+    { ...writer, instruction: '{"id":"edit","title":"edit","note":"","needs":[],"scope":["old"]}' },
+    { kind: "verify", dependsOn: ["writer"], status: "failed" },
+  ] };
+  assert.equal(firstImplementation(ledgerWithRuns(flow, "/demo", [stale]))?.id, "edit");
+  const current = { projectCwd: "/demo", status: "succeeded", tasks: [writer] };
+  assert.match(ledgerWithRuns(flow, "/demo", [stale, current]).tasks[0]?.holdReason ?? "", /already succeeded/);
+});
+
+test("unknown outcomes and running reservations take precedence over past checks in either order", () => {
+  const flow = ledgerFlow({ tasks: [task("edit")] });
+  const failed = { projectCwd: "/demo", status: "failed", tasks: [
+    { id: "writer", ledgerTaskId: "edit", status: "completed" },
+    { kind: "verify", dependsOn: ["writer"], status: "failed" },
+  ] };
+  const active = { projectCwd: "/demo", status: "running", tasks: [{ ledgerTaskId: "edit" }] };
+  const unknown = { projectCwd: "/demo", status: "blocked", tasks: [
+    { ledgerTaskId: "other", ledgerOutcomeUnknown: true, writeScopes: ["edit/file"] },
+  ] };
+  for (const runs of [[failed, active], [active, failed]]) {
+    assert.match(ledgerWithRuns(flow, "/demo", runs).tasks[0]?.holdReason ?? "", /running team/);
+    for (const records of [[...runs, unknown], [unknown, ...runs]]) {
+      assert.match(ledgerWithRuns(flow, "/demo", records).tasks[0]?.holdReason ?? "", /unknown outcome/);
+    }
+  }
+});

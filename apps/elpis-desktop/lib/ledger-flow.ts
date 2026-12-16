@@ -102,6 +102,9 @@ export type LedgerRun = {
   projectCwd?: string;
   status: string;
   tasks?: {
+    id?: string;
+    kind?: string;
+    dependsOn?: string[];
     ledgerTaskId?: string;
     ledgerOutcomeUnknown?: boolean;
     status?: string;
@@ -126,10 +129,13 @@ function changedAssignment(task: LedgerFlowTask, instruction = "") {
 export function ledgerWithRuns(flow: LedgerFlow, project: string, runs: readonly LedgerRun[]): LedgerFlow {
   const byId = new Map(flow.tasks.map(task => [task.id, task]));
   const holds = new Map<string, string>();
-  const claims: { paths: string[]; reason: string }[] = [];
+  const claims: { id: string; paths: string[]; unknown: boolean }[] = [];
   for (const run of runs) {
     if (run.projectCwd !== project) continue;
-    const writers = (run.tasks ?? []).filter(task => task.ledgerTaskId);
+    const steps = run.tasks ?? [];
+    const writers = steps.filter(task => task.ledgerTaskId);
+    const failedChecks = new Set(steps.flatMap(step =>
+      step.kind === "verify" && step.status === "failed" ? step.dependsOn ?? [] : []));
     const unknown = writers.some(task => task.ledgerOutcomeUnknown ||
       (task.status === "running" && run.status !== "running"));
     // The journal reserves the entire team's folders until every writer's outcome is known.
@@ -138,20 +144,23 @@ export function ledgerWithRuns(flow: LedgerFlow, project: string, runs: readonly
       const id = writer.ledgerTaskId!;
       const task = byId.get(id);
       if (unknown || active) {
-        const reason = unknown ? "A previous run has an unknown outcome. Check the project before retrying." :
-          "A running team has reserved this work.";
-        if (unknown || !holds.has(id)) holds.set(id, reason);
-        claims.push({ paths: writer.writeScopes ?? task?.scope ?? [], reason });
-      } else if (task && !holds.has(id) && (writer.status === "succeeded" || writer.status === "completed") &&
+        claims.push({ id, paths: writer.writeScopes ?? task?.scope ?? [], unknown });
+      } else if (task && (writer.status === "succeeded" || writer.status === "completed") &&
         !changedAssignment(task, writer.instruction)) {
-        holds.set(id, "A writer already succeeded. Review the saved run before repeating this assignment.");
+        if (writer.id && failedChecks.has(writer.id))
+          holds.set(id, "Verification failed. Review the saved run before repeating this assignment.");
+        else if (!holds.has(id))
+          holds.set(id, "A writer already succeeded. Review the saved run before repeating this assignment.");
       }
     }
   }
   if (!holds.size && !claims.length) return flow;
+  claims.sort((a, b) => Number(b.unknown) - Number(a.unknown));
   return groupTasks(flow.tasks.map(task => {
     if (task.group !== "ready") return task;
-    const holdReason = holds.get(task.id) ?? claims.find(claim => overlapsScope(task.scope, claim.paths))?.reason;
+    const claim = claims.find(item => item.id === task.id || overlapsScope(task.scope, item.paths));
+    const holdReason = claim?.unknown ? "A previous run has an unknown outcome. Check the project before retrying." :
+      claim ? "A running team has reserved this work." : holds.get(task.id);
     return holdReason ? { ...task, group: "blocked", holdReason } : task;
   }));
 }

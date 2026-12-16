@@ -153,21 +153,52 @@ test("a legacy Ledger journal cannot authorize a new launch", async t => {
   assert.equal(fs.existsSync(path.join(f.dir, "src")), false);
 });
 
+function ledgerPair(id: string, needs = assignment.needs) {
+  const row = { ...assignment, id, needs, scope: [id] };
+  const writer = {
+    ...task(id, [], JSON.stringify(row)), kind: "implement", ledgerTaskId: id, writeScopes: [id, "agents/" + id],
+  };
+  const check = { ...task(id + "-check", [id]), kind: "verify", writeScopes: ["agents/" + id + "/check"] };
+  return { row: { ...entry, ...row }, tasks: [writer, check] };
+}
+
+test("a passing check loses its result when a prerequisite receipt changes during verification", async t => {
+  const f = ledgerFixture(t, { env: { workflowFake: {} } });
+  await f.client.initialize();
+  const release = path.join(f.dir, "release");
+  f.fakeEnv!.workflowFake!.check = {
+    FAKE_ACP_HOLD_TURN: "1",
+    FAKE_ACP_RELEASE: release,
+    FAKE_ACP_ANSWER: JSON.stringify({ passed: true, summary: "Verified build-1" }),
+  };
+  const other = ledgerPair("independent", []);
+  writeLedger(f.dir, prerequisite, entry, other.row);
+  const { graphId } = await f.run([ledgerWriter, ledgerCheck, ...other.tasks], { maxConcurrency: 1 });
+  const began = () => f.log("check").some(row => row.method === "session/prompt");
+  try {
+    for (let n = 0; n < 300 && !began(); n++) await pause(20);
+    assert.ok(began());
+    writeLedger(f.dir, { ...prerequisite, receipt: "build-2" }, entry, other.row);
+  } finally {
+    fs.writeFileSync(release, "");
+  }
+  const done = await f.finished(graphId);
+  assert.equal(done.status, "failed");
+  const check = done.tasks.find(item => item.id === "check");
+  assert.ok(check);
+  assert.equal(check.status, "failed");
+  assert.match(check.failureReason ?? "", /changed or is no longer ready/);
+  assert.equal(check.result, null);
+  assert.equal(done.tasks.find(item => item.id === "independent-check")?.status, "succeeded");
+});
+
 test("a changed queued task never starts and its independent neighbor can finish", async t => {
   const f = ledgerFixture(t, { env: { workflowFake: {} } });
   await f.client.initialize();
   const release = path.join(f.dir, "release");
   f.fakeEnv!.workflowFake!.writer = { FAKE_ACP_HOLD_TOOL: "1", FAKE_ACP_TOOL_RELEASE: release };
-  const make = (id: string) => {
-    const row = { ...assignment, id, scope: [id] };
-    const writer = {
-      ...task(id, [], JSON.stringify(row)), kind: "implement", ledgerTaskId: id, writeScopes: [id, "agents/" + id],
-    };
-    const check = { ...task(id + "-check", [id]), kind: "verify", writeScopes: ["agents/" + id + "/check"] };
-    return { row: { ...entry, ...row }, tasks: [writer, check] };
-  };
-  const queued = make("queued");
-  const other = make("independent");
+  const queued = ledgerPair("queued");
+  const other = ledgerPair("independent");
   writeLedger(f.dir, prerequisite, entry, queued.row, other.row);
   const team = [ledgerWriter, ledgerCheck, ...queued.tasks, ...other.tasks];
   const { graphId } = await f.run(team, { maxConcurrency: 1 });

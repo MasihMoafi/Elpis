@@ -188,6 +188,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
                 const agent = state === "Starting" ? undefined : owner(task);
                 const Icon = state === "Verified" ? CheckCircle2 : state === "Blocked" ? CircleAlert : state === "In progress" ? CircleDot : Circle;
                 const current = task.progress?.at(-1);
+                const progress = current?.title || current?.text;
                 const result = typeof task.result === "object" ? task.result : null;
                 return <li key={task.id} data-stage={state}>
                   <Icon size={17} aria-hidden />
@@ -197,7 +198,7 @@ export function WorkflowRoadmap({ catalog, threads, projects, membership, projec
                     </div>
                     {agent ? <Button variant="link" size="sm" className="h-auto p-0" onClick={() => open(agent)}>{name(agent)}</Button> : "Unassigned"}
                     {!!task.dependsOn?.length && <p>After {task.dependsOn.map(id => run.tasks?.find(t => t.id === id)?.title || id).join(", ")}</p>}
-                    {state === "In progress" && <p>{current?.title || current?.text || task.instruction}</p>}
+                    {state === "In progress" && progress && <p>{progress}</p>}
                     {state !== "Verified" && <p className="roadmap-action">{action}</p>}
                     <Disclosure>
                       <DisclosureSummary>Acceptance criteria and evidence</DisclosureSummary>
