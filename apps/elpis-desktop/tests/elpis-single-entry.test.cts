@@ -180,9 +180,8 @@ test('the router shows one animated working mark while its send is still in flig
     const mark = f.page.locator('.composer-working .turn-working .elpis-working-mark');
     await mark.waitFor();
     assert.equal(await mark.count(), 1);
-    const rotor = mark.locator('.elpis-working-rotor');
-    assert.equal(await rotor.evaluate((el: Element) => getComputedStyle(el).animationPlayState), 'running');
-    assert.notEqual(await rotor.evaluate((el: Element) => getComputedStyle(el).animationName), 'none');
+    assert.equal(await mark.evaluate((el: Element) => getComputedStyle(el).animationPlayState), 'running');
+    assert.notEqual(await mark.evaluate((el: Element) => getComputedStyle(el).animationName), 'none');
     held.resolve({ __http: 409, error: 'Router unavailable' });
     await mark.waitFor({ state: 'hidden' });
   } finally { held.resolve({ __http: 409, error: 'Closing fixture' }); await f.close(); }

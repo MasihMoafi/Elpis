@@ -42,11 +42,6 @@ export const BrandWordmark = memo(function BrandWordmark({ dark, className, widt
           {dark && <stop offset=".65" stopColor="var(--wordmark-glint)" />}
           <stop offset="1" stopColor={end} />
         </linearGradient>
-        <linearGradient id={`${id}-shine`}>
-          <stop stopColor="white" stopOpacity="0" />
-          <stop offset=".5" stopColor="white" stopOpacity=".4" />
-          <stop offset="1" stopColor="white" stopOpacity="0" />
-        </linearGradient>
         <clipPath id={`${id}-clip`}>
           {[0, 1, 2, 3, 4, 5, 6].map(index => (
             <use key={index} href={`#${id}-path-${index}`} transform={index < 3 ? ribbons : letters} />
@@ -74,7 +69,9 @@ export const BrandWordmark = memo(function BrandWordmark({ dark, className, widt
         </g>
       </g>
       <g clipPath={`url(#${id}-clip)`}>
-        <rect className="light" x="-60" y="0" width="60" height="128" fill={`url(#${id}-shine)`} />
+        <foreignObject x="0" y="0" width="224" height="128">
+          <div className="light" />
+        </foreignObject>
       </g>
     </svg>
   );

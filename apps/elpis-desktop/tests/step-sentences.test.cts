@@ -86,7 +86,7 @@ test('a running step has its sentence, ticking timer and filled rotor, in both t
   assert.equal(await page.locator('.turn-working .elpis-working-mark').evaluate(node => node.getAttribute('data-shape')),
     await page.locator('[data-thread-id="chat-a"] .elpis-working-mark').evaluate(node => node.getAttribute('data-shape')),
     'the chat and sidebar show the same working shape');
-  const rotor = page.locator('.turn-working .elpis-working-rotor');
+  const rotor = page.locator('.turn-working .elpis-working-mark');
   const rotation = () => rotor.evaluate(node => getComputedStyle(node).transform);
   assert.notEqual(await rotor.evaluate(node => getComputedStyle(node).animationName), 'none');
   const firstRotation = await rotation();
