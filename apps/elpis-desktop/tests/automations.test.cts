@@ -472,14 +472,14 @@ test('Scheduled keeps one-off times distinct from recurring dates and keyboard d
     assert.equal(await recurring.locator('.automation-cadence').innerText(), 'Every day');
     assert.equal(await recurring.locator('.automation-next').innerText(), 'Jan 1, 2099 at 08:00');
     assert.equal(await recurring.locator('.automation-zone').innerText(), 'UTC');
-    for (const [row, time, zone] of [[once, '00:45', 'Asia/Kathmandu'], [recurring, '08:00', 'UTC']] as const) {
+    for (const [row, time, zone] of [[once, '00:45', 'Asia/Kathmandu'], [recurring, '08:00', 'UTC'], [paused, '08:00', 'UTC']] as const) {
       const text = await row.locator('.automation-summary').innerText();
       assert.equal(text.split(time).length, 2, 'show the run time once');
       assert.equal(text.split(zone).length, 2, 'show the time zone once');
     }
     const identity = await paused.locator('.automation-identity').innerText();
     assert.ok(identity.includes(model) && identity.includes('release-notes'), 'show the model and project under the task');
-    assert.equal(await paused.locator('.automation-cadence').innerText(), 'Every day at 08:00');
+    assert.match(await paused.locator('.automation-cadence').innerText(), /^Every day at 08:00\s+UTC$/);
     assert.equal(await paused.locator('.automation-zone').innerText(), 'UTC');
     assert.equal(await paused.locator('.automation-state').innerText(), 'Paused');
     assert.equal(await paused.locator('.automation-next').count(), 0);

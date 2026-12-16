@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { FailedTurn } from "@/components/failed-turn-card";
 import type { TaskPlan } from "@/components/task-list";
 import type { Approval } from "@/lib/api";
+import { without } from "@/lib/utils";
 import type { WorkflowReplay } from "@/lib/workspace-types";
 
 export function useRuntimeState() {
@@ -13,28 +14,38 @@ export function useRuntimeState() {
   // reconnects and start acknowledgments, must see the latest turn identity.
   const [activeTurns, renderActiveTurns] = useState<Record<string, string>>({});
   const activeTurnsRef = useRef(activeTurns);
-  const setActiveTurns = (update: (previous: Record<string, string>) => Record<string, string>) => {
-    activeTurnsRef.current = update(activeTurnsRef.current);
-    renderActiveTurns(activeTurnsRef.current);
+  // The pending request belongs to one turn. Replayed starts and resume
+  // snapshots for that same turn must leave both its progress and any refusal intact.
+  type StopRequest = { turnId: string; error?: string };
+  const [stopRequests, renderStops] = useState<Record<string, StopRequest>>({});
+  const stops = useRef(stopRequests);
+  const writeStops = (next: Record<string, StopRequest>) => {
+    stops.current = next;
+    renderStops(next);
   };
-  const [stoppingTurns, setStoppingTurns] = useState<Record<string, string>>({});
-  const stoppingTurnsRef = useRef<Record<string, string>>({});
+  const setActiveTurns = (update: (previous: Record<string, string>) => Record<string, string>) => {
+    const next = update(activeTurnsRef.current);
+    activeTurnsRef.current = next;
+    for (const [id, stop] of Object.entries(stops.current))
+      if (next[id] !== stop.turnId) writeStops(without(stops.current, id));
+    renderActiveTurns(next);
+  };
   const markTurnStopping = (threadId: string, turnId: string) => {
-    if (stoppingTurnsRef.current[threadId]) return false;
-    stoppingTurnsRef.current[threadId] = turnId;
-    setStoppingTurns(previous => ({ ...previous, [threadId]: turnId }));
+    const previous = stops.current[threadId];
+    if (activeTurnsRef.current[threadId] !== turnId || (previous && !previous.error)) return null;
+    const pending = { turnId };
+    writeStops({ ...stops.current, [threadId]: pending });
+    return pending;
+  };
+  const rejectStop = (id: string, pending: StopRequest, error: string) => {
+    if (stops.current[id] !== pending) return false;
+    writeStops({ ...stops.current, [id]: { ...pending, error } });
     return true;
   };
-  const clearTurnStopping = (threadId: string, turnId?: string) => {
-    if (turnId && stoppingTurnsRef.current[threadId] !== turnId) return;
-    delete stoppingTurnsRef.current[threadId];
-    setStoppingTurns(previous => {
-      if (!(threadId in previous)) return previous;
-      const next = { ...previous };
-      delete next[threadId];
-      return next;
-    });
+  const dismissStopError = (id: string) => {
+    if (stops.current[id]?.error) writeStops(without(stops.current, id));
   };
+  const stopping = (id: string) => !!stopRequests[id] && !stopRequests[id].error;
   const [plans, setPlans] = useState<Record<string, TaskPlan>>({});
   // A fast turn can finish over SSE before its HTTP start response arrives.
   const completedTurns = useRef(new Set<string>());
@@ -64,10 +75,11 @@ export function useRuntimeState() {
     activeTurns,
     activeTurnsRef,
     setActiveTurns,
-    stoppingTurns,
-    stoppingTurnsRef,
+    stopping,
+    stopRequests,
     markTurnStopping,
-    clearTurnStopping,
+    rejectStop,
+    dismissStopError,
     plans,
     setPlans,
     completedTurns,

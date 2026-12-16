@@ -389,3 +389,22 @@ test('the Fast lightning control changes a running turn without sending or losin
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
+
+test('a requested compaction takes precedence over a follow-up queued for the same turn', async () => {
+  const { page, context, errors, composer, openChat, run } = await open();
+  try {
+    await openChat();
+    emit('turn/started', { threadId: 'chat', turn: { id: 'working' } });
+    await page.getByRole('button', { name: 'Stop response', exact: true }).waitFor();
+    await composer.fill('read the compacted history');
+    await composer.press('Control+Enter');
+    await page.getByRole('list', { name: 'Queued follow-ups' }).waitFor();
+    await run('/compact keep the decisions');
+    emit('turn/completed', { threadId: 'chat', turn: { id: 'working', status: 'completed' } });
+    assert.deepEqual(await posted('/api/threads/chat/turns', 1), { text: 'read the compacted history' });
+    const requested = posts.filter(post => /\/(compact|turns|steer)$/.test(post.path));
+    assert.deepEqual(requested.map(post => post.path), ['/api/threads/chat/compact', '/api/threads/chat/turns']);
+    assert.deepEqual(requested[0]?.body, { instructions: 'keep the decisions' });
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});

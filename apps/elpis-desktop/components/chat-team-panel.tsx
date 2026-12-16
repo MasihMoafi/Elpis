@@ -86,9 +86,8 @@ export function ChatTeamPanel({
     const expanded = !collapsed.has(thread.id);
     const parent = byId.get(owner(thread));
     const metadata = [stateLabels[state], runtime, task, parent && `Under ${title(parent)}`].filter(Boolean).join(" · ");
-    const count = reports.length > 0 && (
-      <span className="text-xs tabular-nums text-muted-foreground">{reports.length} direct</span>
-    );
+    const countLabel = `${reports.length} ${reports.length === 1 ? "agent" : "agents"} reporting directly to ${name}`;
+    const count = reports.length > 0 && <span className="text-xs tabular-nums text-muted-foreground">{reports.length}</span>;
     return (
       <li key={thread.id} className="team-branch" data-agent-id={thread.id}>
         <div className="flex min-w-0 items-center">
@@ -114,19 +113,21 @@ export function ChatTeamPanel({
             </Button>
           </Tooltip>
           {shown.length ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="gap-1 px-1"
-              aria-expanded={expanded}
-              aria-label={`${expanded ? "Collapse" : "Expand"} ${name}`}
-              aria-description={`${reports.length} direct, ${shown.length} match the filter or lead matching agents`}
-              onClick={() => fold([thread.id], expanded)}
-            >
-              {count}
-              <ChevronRight className={expanded ? "rotate-90" : ""} aria-hidden="true" />
-            </Button>
-          ) : count}
+            <Tooltip content={countLabel} detail={shown.length < reports.length ? `${shown.length} shown with this filter` : undefined}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="gap-1 px-1"
+                aria-expanded={expanded}
+                aria-label={`${expanded ? "Collapse" : "Expand"} ${name}`}
+                aria-description={countLabel}
+                onClick={() => fold([thread.id], expanded)}
+              >
+                {count}
+                <ChevronRight className={expanded ? "rotate-90" : ""} aria-hidden="true" />
+              </Button>
+            </Tooltip>
+          ) : count && <span title={countLabel} className="px-2">{count}</span>}
         </div>
         {expanded && shown.length > 0 && (
           <ul className="team-children" aria-label={`Agents under ${name}`}>{shown.map(branch)}</ul>

@@ -8,6 +8,7 @@ import { configDestination } from "@/lib/config-sections";
 import { errorText } from "@/lib/error-text.mts";
 import { INIT_PROMPT } from "@/lib/init-prompt";
 import { lastReply } from "@/lib/slash";
+import { compactBeforeFollowUps } from "@/lib/follow-ups";
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 type CommandInputs = {
@@ -233,6 +234,7 @@ export function createSlashCommands({
         if (!selected) return;
         if (idle) compactChat(selected, text);
         else {
+          if (activeTurn) compactBeforeFollowUps(selected.id, activeTurn);
           setQueuedCompact(previous => [
             ...previous.filter(item => item.threadId !== selected.id),
             { threadId: selected.id, ...(text === undefined ? {} : { guidance: text }) },

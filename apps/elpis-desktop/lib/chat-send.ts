@@ -6,7 +6,7 @@ import { api, title, unconfirmedDelivery, type ProviderChoice, type Thread } fro
 import { BROWSER_COMMENTS, DRAWING_NOTE } from "@/lib/browser-notes";
 import type { ChatTabs } from "@/lib/chat-tabs";
 import { errorText } from "@/lib/error-text.mts";
-import { queueFollowUp, sendAllFollowUps, type FollowUpOptions } from "@/lib/follow-ups";
+import { deliverAfterCompletion, queueFollowUp, sendAllFollowUps, type FollowUpOptions } from "@/lib/follow-ups";
 import { imageFailure, restoreImageDraft, type ImageRetry } from "@/lib/image-submission";
 import { usedMentions } from "@/lib/mentions";
 import { newChatFolder, type Preferences } from "@/lib/preferences";
@@ -229,6 +229,14 @@ export function createChatSend({
         ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
         ...(sentMentions.length ? { mentions: sentMentions } : {}),
       };
+      // Compaction or file preparation can finish before the message reaches the queue.
+      // Once queued, failures belong to the tray, never a second copy in the composer.
+      const queuedWhileBusy = (threadId: string, turnId: string) => {
+        setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+        void deliverAfterCompletion(threadId, turnId).catch(error =>
+          setRuntimeNotices(previous => ({ ...previous, [threadId]: errorText(error) })),
+        );
+      };
       let thread = selected;
       if (!thread) {
         // Enter paints above, but only a verified folder can receive the actual request.
@@ -275,7 +283,7 @@ export function createChatSend({
           followUp,
         )
       ) {
-        if (withImages) setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+        queuedWhileBusy(thread.id, activeTurn);
       } else if (activeTurn && !continues) {
         const steered = await api<{ turn?: { id: string }; turnId?: string; compacting?: boolean }>(
           `/threads/${encodeURIComponent(thread.id)}/steer`,
@@ -290,7 +298,7 @@ export function createChatSend({
             { ...turnOptions, ...(sentMentions.length ? { mentions: sentMentions } : {}) },
             "queue",
           );
-          setSubmissions(previous => previous.filter(sent => sent.key !== submissionKey));
+          queuedWhileBusy(thread.id, activeTurn);
           // The turn shown as running had ended, so the message started a new one.
         } else if (steered.turn?.id) {
           updateSubmission({ turnId: steered.turn.id, newTurn: true });

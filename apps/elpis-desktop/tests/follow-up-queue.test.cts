@@ -258,3 +258,78 @@ test('switching chats during Send all keeps the batch with its owner and preserv
     assert.equal(await f.composer.inputValue(), 'other chat draft');
   });
 });
+
+const finishTurn = (f: Fixture, id: string, status = 'completed') =>
+  f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a', turn: { id, status, items: [] } } });
+const starts = (f: Fixture) => f.posts.filter(post => post.path === '/api/threads/chat-a/turns').map(post => post.body.text);
+
+test('a late compacting reply catches up once, without consuming the next draft', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await using({ routes: { '/api/threads/chat-a/steer': async () => { await gate; return { compacting: true }; } } }, async f => {
+    const posted = f.page.waitForRequest('**/api/threads/chat-a/steer');
+    await type(f, 'after compact', 'Enter');
+    await posted;
+    const sent = f.page.waitForResponse('**/api/threads/chat-a/turns');
+    try {
+      finishTurn(f, 't4');
+      await f.page.getByRole('button', { name: 'Stop response', exact: true }).waitFor({ state: 'detached' });
+      await f.composer.fill('my next draft');
+      assert.deepEqual(starts(f), []);
+    } finally { release(); }
+    await sent;
+    await queueList(f.page).waitFor({ state: 'detached' });
+    assert.deepEqual(steered(f), ['after compact']);
+    assert.deepEqual(starts(f), ['after compact']);
+    assert.equal(await f.composer.inputValue(), 'my next draft');
+  });
+});
+
+test('a repeat completion cannot drain the next item while a queued turn is waiting for acknowledgement', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await using({ routes: { '/api/threads/chat-a/turns': async ({ text }: { text: string }) => {
+    if (text === 'one') await gate;
+    return { turn: { id: text } };
+  } } }, async f => {
+    await queueMany(f, 'one', 'two');
+    finishTurn(f, 't4');
+    const tray = f.page.locator('.follow-up-tray');
+    try {
+      await tray.getByText('Sending…', { exact: true }).waitFor();
+      finishTurn(f, 't4');
+      await tray.getByText('one', { exact: true }).waitFor();
+      await tray.getByText('two', { exact: true }).waitFor();
+      assert.equal(await tray.getByRole('button', { name: 'Send all' }).isDisabled(), true);
+    } finally { release(); }
+    await tray.getByText('1 message queued', { exact: true }).waitFor();
+    assert.deepEqual(starts(f), ['one']);
+    f.emit('message', { method: 'turn/started', params: { threadId: 'chat-a', turn: { id: 'one' } } });
+    finishTurn(f, 'one');
+    await tray.waitFor({ state: 'detached' });
+    assert.deepEqual(starts(f), ['one', 'two']);
+  });
+});
+
+test('Stop during a slow Send all keeps the untouched items queued until the next normal completion', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await using({ routes: { '/api/threads/chat-a/steer': async () => { await gate; return { turnId: 't4' }; } } }, async f => {
+    await queueMany(f, 'first', 'later');
+    const posted = f.page.waitForRequest('**/api/threads/chat-a/steer');
+    await f.page.getByRole('button', { name: 'Send all', exact: true }).click();
+    try {
+      await posted;
+      await f.page.getByRole('button', { name: 'Stop response', exact: true }).click();
+      finishTurn(f, 't4', 'interrupted');
+    } finally { release(); }
+    await f.page.getByText('1 message queued', { exact: true }).waitFor();
+    await queueList(f.page).getByText('later', { exact: true }).waitFor();
+    assert.deepEqual(steered(f), ['first']);
+    assert.deepEqual(starts(f), []);
+    f.emit('message', { method: 'turn/started', params: { threadId: 'chat-a', turn: { id: 'later-turn' } } });
+    finishTurn(f, 'later-turn');
+    await queueList(f.page).waitFor({ state: 'detached' });
+    assert.deepEqual(starts(f), ['later']);
+  });
+});

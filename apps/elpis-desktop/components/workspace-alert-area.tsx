@@ -45,7 +45,8 @@ export function WorkspaceAlertArea({
   const { rewindActions, rewindBusy } = rewind;
   const connection = !ready || !connected ? connectionStatus : undefined;
   const visibleError = error && !(refusedOffline(error) && !connected) ? error : undefined;
-  const conversationError = selected ? runtimeNotices[selected.id] : undefined;
+  const stopError = selected ? runtime.stopRequests[selected.id]?.error : undefined;
+  const conversationError = stopError ?? (selected ? runtimeNotices[selected.id] : undefined);
   return (
     <WorkspaceNotices
       {...(connection !== undefined ? { connection } : {})}
@@ -71,7 +72,11 @@ export function WorkspaceAlertArea({
       onDismissError={() => setError("")}
       loadingModels={loadingModels}
       {...(conversationError !== undefined ? { conversationError } : {})}
-      onDismissConversationError={() => selected && setRuntimeNotices(prev => without(prev, selected.id))}
+      onDismissConversationError={() => {
+        if (!selected) return;
+        if (stopError) runtime.dismissStopError(selected.id);
+        else setRuntimeNotices(prev => without(prev, selected.id));
+      }}
       recovery={
         <WorkspaceRecovery
           session={session}

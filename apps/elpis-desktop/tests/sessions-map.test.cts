@@ -81,12 +81,18 @@ test('Map follows a paged native team through the leads to the last worker', asy
     for (const lead of leads) {
       const branch = panel.locator(`.team-branch[data-agent-id="${lead.id}"]`);
       const direct = branch.locator(':scope > .team-children > li');
-      await branch.getByText('9 direct', { exact: true }).waitFor();
+      const collapse = branch.getByRole('button', { name: `Collapse ${lead.name}`, exact: true, expanded: true });
+      await collapse.getByText('9', { exact: true }).waitFor();
+      assert.equal(await collapse.getAttribute('aria-description'), `9 agents reporting directly to ${lead.name}`);
+      if (lead === leads[0]) {
+        await collapse.hover();
+        await page.getByRole('tooltip').filter({ hasText: `9 agents reporting directly to ${lead.name}` }).waitFor();
+      }
       assert.equal(await direct.count(), 9);
       const listed = await direct.locator('.team-row[data-thread-id]').evaluateAll(
         (rows: HTMLElement[]) => rows.map(row => row.dataset.threadId).sort());
       assert.deepEqual(listed, workers.filter(w => w.source.subAgent.thread_spawn.parent_thread_id === lead.id).map(w => w.id).sort());
-      await branch.getByRole('button', { name: `Collapse ${lead.name}`, exact: true, expanded: true }).click();
+      await collapse.click();
       await branch.getByRole('button', { name: `Expand ${lead.name}`, exact: true, expanded: false }).waitFor();
     }
     assert.deepEqual(await visibleAgents(), leads.map(lead => lead.id).sort());

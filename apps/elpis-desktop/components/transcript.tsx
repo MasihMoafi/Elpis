@@ -29,12 +29,12 @@ export type Draw = {
   wrapItem?: ((entry: Entry, node: ReactNode) => ReactNode) | undefined;
 };
 type ObserveTurn = (element: HTMLElement, show: (visible: boolean) => boolean) => () => void;
-export const WorkingPlacement = createContext<HTMLElement | null>(null);
-function WorkingStatus({ children }: { children: ReactNode }) {
-  const host = useContext(WorkingPlacement);
+export const WorkingPlacement = createContext<{ host: HTMLElement | null; stopping: boolean }>({ host: null, stopping: false });
+function WorkingStatus({ threadId, since }: { threadId?: string | undefined; since?: number | undefined }) {
+  const { host, stopping } = useContext(WorkingPlacement);
   const status = (
     <div className="turn-working" role="status">
-      {children}
+      <LiveStep label={stopping ? "Stopping…" : "Working"} since={since} threadId={threadId} />
     </div>
   );
   return host ? createPortal(status, host) : status;
@@ -157,9 +157,7 @@ export function Transcript({
         );
       })}
       {activeTurnId && !turns.some(turn => turn.id === activeTurnId) && (
-        <WorkingStatus>
-          <LiveStep key={activeTurnId} label="Working" threadId={threadId} />
-        </WorkingStatus>
+        <WorkingStatus key={activeTurnId} threadId={threadId} />
       )}
     </>
   );
@@ -358,9 +356,7 @@ function Turn({
       {/* The working mark has one place, the turn's foot, for the whole turn; a running step's row keeps its sentence and
         timer without a mark (29 Oct, Masih: "you can see the working animation changes its place!"). */}
       {active && (
-        <WorkingStatus>
-          <LiveStep label="Working" since={earliest(turn.entries)} threadId={threadId} />
-        </WorkingStatus>
+        <WorkingStatus since={earliest(turn.entries)} threadId={threadId} />
       )}
     </section>
   );

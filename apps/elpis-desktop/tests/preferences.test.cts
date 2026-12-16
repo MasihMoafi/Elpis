@@ -411,6 +411,7 @@ test('queued follow-ups survive a reload or restart and still wait for a complet
   const { queuedFollowUps, sendQueuedFollowUp } = after('lib/follow-ups.ts');
   assert.deepEqual(queuedFollowUps('T').map(item => item.text), ['keep me through a restart'], 'the restarted app still holds the queue');
   assert.deepEqual([...env.posts], [], 'restoring the queue sends nothing by itself');
+  env.respond(() => ({ ok: true, json: async () => ({ turn: { id: 'after-restart' } }) }));
   await sendQueuedFollowUp('turn/completed', { threadId: 'T', turn: { status: 'completed' } });
   assert.deepEqual(env.posts.map(post => post.body?.text), ['keep me through a restart']);
   assert.deepEqual(loader()('lib/follow-ups.ts').queuedFollowUps('T'), [], 'a sent message is not restored again');
@@ -433,4 +434,38 @@ test('saved character identity controls portraits and automatic voice even when 
   assert.deepEqual(conversationSpeaker({ id: 'worker', agentNickname: 'Matilda' }, saved, []), { kind: 'agent', name: 'Matilda' });
   assert.equal(speaker('legacy', 'Love Spot · Writer').name, 'Writer');
   assert.equal(speaker('legacy', 'Love Spot · Matilda').kind, 'matilda');
+});
+
+test('a missing acknowledgement survives a restart and no later completion retries it automatically', async () => {
+  const env = browser(), use = loader();
+  use('lib/preferences.ts').savePreferences({ followUp: 'queue' });
+  const queue = use('lib/follow-ups.ts');
+  queue.queueFollowUp('T', 'check before repeating');
+  queue.queueFollowUp('T', 'next');
+  const completion = (id: string) => ({ threadId: 'T', turn: { id, status: 'completed' } });
+  await assert.rejects(queue.sendQueuedFollowUp('turn/completed', completion('original')), /did not acknowledge/);
+  const reopened = loader()('lib/follow-ups.ts');
+  await reopened.sendQueuedFollowUp('turn/completed', completion('late'));
+  assert.deepEqual(env.posts.map(post => post.body?.text), ['check before repeating']);
+  const [unconfirmed] = reopened.queuedFollowUps('T');
+  assert.ok(unconfirmed?.unconfirmed);
+  env.respond(() => ({ ok: true, json: async () => ({ turn: { id: 'retry' } }) }));
+  await reopened.sendFollowUpNow('T', unconfirmed.id);
+  assert.deepEqual(reopened.queuedFollowUps('T').map(item => item.text), ['next']);
+  assert.deepEqual(env.posts.map(post => post.body?.text), ['check before repeating', 'check before repeating']);
+});
+
+test('a queued turn that finishes before its acknowledgement releases exactly one more message', async () => {
+  const env = browser(), use = loader();
+  use('lib/preferences.ts').savePreferences({ followUp: 'queue' });
+  const queue = use('lib/follow-ups.ts');
+  for (const text of ['one', 'two', 'three']) queue.queueFollowUp('T', text);
+  const finish = (id: string) => queue.sendQueuedFollowUp('turn/completed', { threadId: 'T', turn: { id, status: 'completed' } });
+  env.respond(count => ({ ok: true, json: async () => {
+    if (count === 1) await finish('one');
+    return { turn: { id: count === 1 ? 'one' : 'two' } };
+  } }));
+  await finish('previous');
+  assert.deepEqual(env.posts.map(post => post.body?.text), ['one', 'two']);
+  assert.deepEqual(queue.queuedFollowUps('T').map(item => item.text), ['three']);
 });

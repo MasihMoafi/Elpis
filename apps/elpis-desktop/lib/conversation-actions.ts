@@ -1,8 +1,9 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { api, title, unreadable, type Thread } from "@/lib/api";
+import { api, title, unconfirmedDelivery, unreadable, type Thread } from "@/lib/api";
 import { recordChatStep } from "@/lib/chat-undo";
 import { keptNotice, type WorktreeOutcome } from "@/lib/chat-worktree";
 import { errorText } from "@/lib/error-text.mts";
+import { releaseQueuedStop, stopQueuedDelivery } from "@/lib/follow-ups";
 import { scanDeletionThreads } from "@/lib/thread-deletion";
 import type { useConversationList } from "@/lib/use-conversation-list";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
@@ -38,7 +39,7 @@ export function createConversationActions({
   noteKept,
 }: Inputs) {
   const { upsertThread, patchThread, hidden, refreshThreads, threadsRef } = conversations;
-  const { ready, connected, activeTurns, completedTurns, markTurnStopping, clearTurnStopping } = runtime;
+  const { ready, connected, activeTurns, completedTurns, markTurnStopping, rejectStop } = runtime;
   /** ChatGPT's "Fork chat from here": a new chat with the history through that turn, opened at once. */
   async function forkFrom(thread: Thread, lastTurnId: string, lastItemId?: string) {
     const originalFocus = document.activeElement,
@@ -75,17 +76,18 @@ export function createConversationActions({
   async function stop(thread: Thread) {
     if (!ready || !connected) return;
     const turnId = activeTurns[thread.id];
-    if (!turnId || completedTurns.current.has(turnId) || !markTurnStopping(thread.id, turnId)) return;
-    const originalFocus = document.activeElement,
-      originalRequest = request.current;
+    if (!turnId || completedTurns.current.has(turnId)) return;
+    const pending = markTurnStopping(thread.id, turnId);
+    if (!pending) return;
+    stopQueuedDelivery(thread.id, turnId);
+    if (selectedRef.current?.id === thread.id) restoreComposerFocus(document.activeElement);
     try {
+      // Acknowledgment only means the request reached the engine. Its turn event
+      // or a subsequent live snapshot owns the transition to idle.
       await api(`/threads/${encodeURIComponent(thread.id)}/interrupt`, { turnId });
     } catch (e) {
-      clearTurnStopping(thread.id, turnId);
-      setError(String(errorText(e)));
-    } finally {
-      if (request.current === originalRequest && selectedRef.current?.id === thread.id)
-        restoreComposerFocus(originalFocus);
+      const current = rejectStop(thread.id, pending, errorText(e) || "Could not stop the response.");
+      if (current && !unconfirmedDelivery(e)) releaseQueuedStop(thread.id, turnId);
     }
   }
   async function deleteThread(thread: Thread) {

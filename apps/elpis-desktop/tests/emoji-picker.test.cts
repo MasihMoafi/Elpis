@@ -20,11 +20,12 @@ async function selection(list: Locator) {
 }
 for (const [width, height, cornerStyle, interfaceSize] of [[390, 580, 'rounded', 'l'], [1440, 960, 'sharp', 's']] as const) {
   test(`emoji starter grid leaves space around both edges at ${width}px with ${cornerStyle} corners`, async t => {
-    const f = await fixture({ width, height, showScrollbars: true,
+    const f = await fixture({ width: Math.max(1024, width), height, showScrollbars: true,
       storage: { 'elpis-preferences-v1': JSON.stringify({ cornerStyle, interfaceSize }) } });
     t.after(() => f.close());
     await f.open('chat-a');
     const page = f.page as unknown as Page;
+    await page.setViewportSize({ width, height });
     const composer = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
     const list = page.getByRole('listbox', { name: 'Emoji' });
     await page.locator(`html[data-corners="${cornerStyle}"]`).waitFor();
@@ -68,7 +69,7 @@ for (const [width, height, cornerStyle, interfaceSize] of [[390, 580, 'rounded',
 
 test('a long personal emoji list scrolls to the keyboard choice without moving the draft', async t => {
   const keys = Array.from({ length: 42 }, (_, index) => 'art_' + String.fromCharCode(97 + Math.floor(index / 26), 97 + index % 26));
-  const f = await fixture({ width: 420, height: 560, showScrollbars: true, routes: {
+  const f = await fixture({ width: 1024, height: 560, showScrollbars: true, routes: {
     '/api/health': () => ({ connected: true, emoji: keys }),
     ...Object.fromEntries(keys.map((key, index) => [`/api/emoji/${key}`, () => ({ __asset: {
       mimeType: 'image/svg+xml', bytes: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><text y="15">${index}</text></svg>`),
@@ -77,6 +78,7 @@ test('a long personal emoji list scrolls to the keyboard choice without moving t
   t.after(() => f.close());
   await f.open('chat-a');
   const page = f.page as unknown as Page;
+  await page.setViewportSize({ width: 420, height: 560 });
   const composer = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
   const list = page.getByRole('listbox', { name: 'Emoji' });
   await composer.fill(draft);

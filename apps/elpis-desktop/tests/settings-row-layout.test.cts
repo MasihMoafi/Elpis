@@ -82,11 +82,14 @@ test('short and narrow Settings keep controls clear of their labels, including e
           const label = text.getBoundingClientRect(), field = control.getBoundingClientRect(), frame = row.getBoundingClientRect();
           if (field.top < label.bottom - 0.5 && field.left < label.right - 0.5) problems.push(name + ' overlaps');
           if (text.scrollWidth > text.clientWidth + 1) problems.push(name + ' label overflows');
-          for (const button of control.querySelectorAll('button, input:not([type="hidden"])')) {
-            if (!button.checkVisibility()) continue;
-            const box = button.getBoundingClientRect();
-            if (box.left < frame.left - 1 || box.right > frame.right + 1 || box.bottom > frame.bottom + 1)
-              problems.push(name + ' control is clipped');
+          // Base UI's switch and select also emit a clipped, aria-hidden form input at the viewport origin.
+          // checkVisibility() still reports that 1px input. Measure each visible trigger and editable field.
+          const fields = 'button, [role="switch"], [role="combobox"], input:not([type="hidden"], [aria-hidden="true"]), textarea';
+          for (const target of control.querySelectorAll(fields)) {
+            if (!target.checkVisibility()) continue;
+            const box = target.getBoundingClientRect();
+            if (box.left < frame.left - 1 || box.right > frame.right + 1 || box.top < frame.top - 1 || box.bottom > frame.bottom + 1)
+              problems.push(`${name} ${target.getAttribute('role') ?? target.localName} is clipped: ${JSON.stringify({ box, frame })}`);
           }
         }
         const beside = (selector: string) => {

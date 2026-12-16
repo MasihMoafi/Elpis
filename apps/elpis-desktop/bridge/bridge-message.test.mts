@@ -5,6 +5,96 @@ import { startDesktopServer } from "./server.mts";
 import { required, ROOT, CHILD, CREATED, MODEL, fixture } from "./bridge.fixtures.mts";
 import type { ApprovalEvent } from "./bridge.fixtures.mts";
 
+async function session(t: import("node:test").TestContext, client: ReturnType<typeof fixture>["client"]) {
+  const app = await startDesktopServer({ client });
+  t.after(() => app.close());
+  const url = new URL(app.url),
+    origin = url.origin;
+  const token = new URLSearchParams(url.hash.slice(1)).get("token");
+  const auth = await fetch(origin + "/api/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: origin },
+    body: JSON.stringify({ token }),
+  });
+  assert.equal(auth.status, 200);
+  const cookie = required(required(auth.headers.get("set-cookie")).split(";")[0]);
+  return { origin, cookie };
+}
+
+test("Stop reaches the named turn during a pending rename in this chat or another chat", async t => {
+  const { client, socket, threads } = fixture();
+  await client.initialize();
+  required(threads.get(ROOT)).status = { type: "active" };
+  const { origin, cookie } = await session(t, client);
+  const post = (id: string, operation: string, body: object) => fetch(origin + `/api/threads/${id}/${operation}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: origin, Cookie: cookie },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(5000),
+  });
+  const send = socket.send;
+  const rename = Promise.withResolvers<string>();
+  socket.send = raw => {
+    const request = JSON.parse(raw);
+    if (request.method === "thread/name/set") return rename.resolve(raw);
+    if (request.method === "turn/interrupt" && request.params.turnId === "finished-turn") {
+      socket.sent.push(request);
+      queueMicrotask(() => socket.emit("message", JSON.stringify({
+        id: request.id, error: { code: -32600, message: "expected active turn id original-turn" },
+      })));
+      return;
+    }
+    send(raw);
+  };
+  const saving = post(ROOT, "rename", { name: "Revised title" });
+  const held = await Promise.race([rename.promise, saving.then(() => assert.fail("Rename never reached the engine"))]);
+  const beforeStop = socket.sent.length;
+  try {
+    assert.equal((await post(ROOT, "interrupt", { turnId: " " })).status, 400);
+    assert.equal((await post(ROOT, "interrupt", { turnId: "finished-turn" })).ok, false);
+    assert.equal(required(threads.get(ROOT)).status.type, "active", "a refused stale Stop leaves the successor running");
+    assert.equal((await post(CHILD, "interrupt", { turnId: "child-turn" })).status, 200);
+    assert.equal((await post(ROOT, "interrupt", { turnId: "original-turn" })).status, 200);
+    assert.deepEqual(socket.sent.filter(row => row.method === "turn/interrupt").map(row => row.params), [
+      { threadId: ROOT, turnId: "finished-turn" },
+      { threadId: CHILD, turnId: "child-turn" },
+      { threadId: ROOT, turnId: "original-turn" },
+    ]);
+    assert.ok(!socket.sent.slice(beforeStop).some(row => row.method === "thread/turns/list"), "a named Stop never looks for a replacement");
+  } finally {
+    send(held);
+    await saving;
+  }
+  assert.equal((await saving).status, 200);
+  assert.equal(required(threads.get(ROOT)).name, "Revised title");
+});
+
+test("Stop without a turn ID discovers the turn only after this chat's pending start", async t => {
+  const { client, socket, threads } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  const send = socket.send;
+  const start = Promise.withResolvers<string>();
+  socket.send = raw => {
+    if (JSON.parse(raw).method === "turn/start") start.resolve(raw);
+    else send(raw);
+  };
+  const sending = client.send(ROOT, { text: "Begin" });
+  const held = await Promise.race([start.promise, sending.then(() => assert.fail("Start never reached the engine"))]);
+  const beforeStop = socket.sent.length;
+  const stopping = client.interrupt(ROOT, {});
+  await Promise.race([stopping.then(() => assert.fail("Stop finished before the pending start")), new Promise<void>(resolve => setImmediate(resolve))]);
+  assert.ok(!socket.sent.slice(beforeStop).some(row => row.method === "thread/turns/list" || row.method === "turn/interrupt"));
+  required(threads.get(ROOT)).status = { type: "active" };
+  socket.emit("message", JSON.stringify({
+    id: JSON.parse(held).id, result: { turn: { id: "running-turn", status: "inProgress", items: [] } },
+  }));
+  await Promise.all([sending, stopping]);
+  assert.deepEqual(socket.sent.filter(row => row.method === "turn/interrupt").map(row => row.params), [
+    { threadId: ROOT, turnId: "running-turn" },
+  ]);
+});
+
 test("a message to a chat the app wrongly thinks busy is delivered, not refused as unavailable (A58)", async () => {
   const { client, socket } = fixture();
   await client.initialize();
@@ -252,18 +342,7 @@ test("prompt index route pages the full thread and returns ordered, bounded prom
   };
   const { client, socket } = fixture({ promptPages });
   await client.initialize();
-  const app = await startDesktopServer({ client });
-  t.after(() => app.close());
-  const url = new URL(app.url),
-    origin = url.origin;
-  const token = new URLSearchParams(url.hash.slice(1)).get("token");
-  const auth = await fetch(origin + "/api/session", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: origin },
-    body: JSON.stringify({ token }),
-  });
-  assert.equal(auth.status, 200);
-  const cookie = required(required(auth.headers.get("set-cookie")).split(";")[0]);
+  const { origin, cookie } = await session(t, client);
   const route = `/api/threads/${ROOT}/prompts`;
   const response = await fetch(origin + route, { headers: { Cookie: cookie } });
   assert.equal(response.status, 200);
@@ -348,17 +427,8 @@ test("provider history cursors fit the HTTP query and stay bound to their chat (
     },
   });
   await client.initialize();
-  const app = await startDesktopServer({ client });
-  t.after(() => app.close());
-  const url = new URL(app.url),
-    origin = url.origin;
-  const token = new URLSearchParams(url.hash.slice(1)).get("token");
-  const auth = await fetch(origin + "/api/session", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: origin },
-    body: JSON.stringify({ token }),
-  });
-  const headers = { Cookie: required(required(auth.headers.get("set-cookie")).split(";")[0]) };
+  const { origin, cookie } = await session(t, client);
+  const headers = { Cookie: cookie };
   const read = (id: string, after?: string) =>
     fetch(`${origin}/api/threads/${id}?limit=100${after ? "&cursor=" + encodeURIComponent(after) : ""}`, { headers });
   const first = await (await read(ROOT)).json();

@@ -20,7 +20,7 @@ import { activeTab, type ChatTabs } from "@/lib/chat-tabs";
 import { historyPath, type HistoryPage } from "@/lib/chat-history";
 import { discoverConversations } from "@/lib/conversation-page";
 import { errorText } from "@/lib/error-text.mts";
-import { sendQueuedFollowUp } from "@/lib/follow-ups";
+import { pauseQueuedDeliveries, sendQueuedFollowUp } from "@/lib/follow-ups";
 import { HEART_REACTION, nativeHeartReaction } from "@/lib/heart-reactions";
 import { CONTEXT_CHANGED, liveEventItemKey, mergeLiveItem, RETRYING, retryRecovered, runtimeErrorNotice } from "@/lib/live-events";
 import { notifyApproval, notifyRuntimeEvent } from "@/lib/notifications";
@@ -105,7 +105,6 @@ export function useRuntimeEvents({
     activeTurnsRef,
     setPlans,
     setActiveTurns,
-    clearTurnStopping,
     setRuntimeNotices,
     setFailedTurns,
     setStoppedTurns,
@@ -157,6 +156,7 @@ export function useRuntimeEvents({
     let retryTimer: ReturnType<typeof setTimeout> | undefined,
       retryDelay = 500;
     function disconnected() {
+      pauseQueuedDeliveries();
       readingInitialModels = false;
       accounts.cancel();
       discovery.cancel();
@@ -337,7 +337,6 @@ export function useRuntimeEvents({
           const maintenance = method === "turn/completed" && compactions.finish(params.turn.id, params.turn.items ?? []);
           if (!maintenance || params.turn.status === "failed")
             notifyRuntimeEvent(method, params, threadsRef.current, id => void openThread({ id } as Thread));
-          void sendQueuedFollowUp(method, params).catch(e => setError(String(e)));
           const threadId: string | undefined = params.threadId ?? params.thread?.id;
           if (threadId && (method === "thread/tokenUsage/updated" ||
             (method === "item/completed" && params.item?.type === "contextCompaction")))
@@ -349,6 +348,11 @@ export function useRuntimeEvents({
           const currentTurn = threadId && activeTurnsRef.current[threadId];
           const finishing = method === "turn/completed";
           const endsCurrent = finishing && (!currentTurn || currentTurn === params.turn.id);
+          // Late or repeated completions must not release messages belonging to a newer turn.
+          if (threadId && (endsCurrent || method === "turn/started") && !completedTurns.current.has(params.turn.id))
+            void sendQueuedFollowUp(method, params).catch(error =>
+              setRuntimeNotices(previous => ({ ...previous, [threadId]: errorText(error) })),
+            );
           if (threadId && method === "turn/started" && !completedTurns.current.has(params.turn.id)) {
             turnRevisions.current[threadId] = (turnRevisions.current[threadId] ?? 0) + 1;
             planTurns.current.delete(threadId);
@@ -390,10 +394,7 @@ export function useRuntimeEvents({
             setRuntimeNotices(prev => without(prev, params.threadId));
             setFailedTurns(prev => without(prev, params.threadId));
             patchThread(params.threadId, { status: { type: "active" } });
-          }
-          if (method === "turn/started") {
             setStoppedTurns(prev => without(prev, params.threadId));
-            clearTurnStopping(params.threadId);
           }
           if (finishing) completedTurns.current.add(params.turn.id);
           // A recovered turn may report success after an earlier failure with the same id.
@@ -410,7 +411,6 @@ export function useRuntimeEvents({
                 : without(prev, params.threadId),
             );
             setActiveTurns(prev => (prev[params.threadId] !== params.turn.id ? prev : without(prev, params.threadId)));
-            clearTurnStopping(params.threadId, params.turn.id);
             if (params.turn?.error) {
               setFailedTurns(prev => ({
                 ...prev,
@@ -445,7 +445,6 @@ export function useRuntimeEvents({
           if (method === "thread/status/changed" && params.status && params.status.type !== "active") {
             turnRevisions.current[params.threadId] = (turnRevisions.current[params.threadId] ?? 0) + 1;
             setActiveTurns(prev => without(prev, params.threadId));
-            clearTurnStopping(params.threadId);
           }
           // The engine's applied permission mode, from this or any other client.
           if (method === "thread/settings/updated" && params.permissions) {

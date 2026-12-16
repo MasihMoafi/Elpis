@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { api } from "@/lib/api";
+import { api, unconfirmedDelivery } from "@/lib/api";
 import type { Attachment } from "@/lib/attachments";
 import type { Mention } from "@/lib/mentions";
 import { readPreferences } from "@/lib/preferences";
@@ -11,7 +11,7 @@ import { errorText } from "./error-text.mts";
 /** Settings → General → Follow-up behavior: Queue holds messages sent during a running turn
  * and sends them, one turn each, after it completes. Steer (the default) adds them to the running turn. */
 export type FollowUpOptions = { model?: string; effort?: string; mode?: "plan" | "default"; mentions?: Mention[] };
-export type FollowUp = { id: string; text: string; attachments: Attachment[] } & FollowUpOptions;
+export type FollowUp = { id: string; text: string; attachments: Attachment[]; unconfirmed?: boolean } & FollowUpOptions;
 const EMPTY: FollowUp[] = [];
 /** Queued messages are saved, so a reload or restart never loses them (R4); they still wait for a completed turn or Send now. */
 const KEY = "elpis-follow-ups-v1";
@@ -36,7 +36,34 @@ function saved(): Record<string, FollowUp[]> {
 }
 let queues: Record<string, FollowUp[]> = saved();
 const listeners = new Set<() => void>();
-const pending = new Map<string, { id: string; completed: boolean }>();
+type Delivery = { id: string; halted: boolean };
+const pending = new Map<string, Delivery>();
+// A normal completion releases one message. It can arrive before a steer says it was compacting.
+const completed = new Map<string, string>();
+const stopping = new Map<string, string>();
+const beforeCompaction = new Map<string, string>();
+
+/** When /compact and a message both wait for this turn, compact first. */
+export function compactBeforeFollowUps(threadId: string, turnId: string) {
+  beforeCompaction.set(threadId, turnId);
+}
+
+export function stopQueuedDelivery(threadId: string, turnId: string) {
+  stopping.set(threadId, turnId);
+  completed.delete(threadId);
+  const sending = pending.get(threadId);
+  if (sending) sending.halted = true;
+}
+
+export function releaseQueuedStop(threadId: string, turnId: string) {
+  if (stopping.get(threadId) === turnId) stopping.delete(threadId);
+}
+
+export function pauseQueuedDeliveries() {
+  completed.clear();
+  for (const sending of pending.values()) sending.halted = true;
+}
+
 const notify = () => {
   for (const listener of listeners) listener();
 };
@@ -50,7 +77,7 @@ const set = (threadId: string, items: FollowUp[]) => {
 };
 export const queuedFollowUps = (threadId?: string) => (threadId ? (queues[threadId] ?? EMPTY) : EMPTY);
 type Receipt = { turn?: { id: string }; turnId?: string; compacting?: boolean; sendError?: string };
-const sendTurn = async (threadId: string, item: FollowUp) => {
+const sendTurn = async (threadId: string, item: FollowUp, sending: Delivery) => {
   const body = {
     text: item.text,
     ...(item.attachments.length ? { attachments: item.attachments } : {}),
@@ -61,11 +88,13 @@ const sendTurn = async (threadId: string, item: FollowUp) => {
   };
   // The runtime can report the thread busy for a moment after the completion event.
   for (let attempt = 0; ; attempt++) {
+    if (sending.halted) return;
     try {
       return await api<Receipt>(`/threads/${encodeURIComponent(threadId)}/turns`, body);
     } catch (error) {
-      if (attempt >= 3 || !/is running/i.test(errorText(error, ""))) throw error;
-      await new Promise(resolve => setTimeout(resolve, 400));
+      if (attempt >= 4 || (error as { status?: number })?.status !== 409 ||
+        !/^This conversation is running\./i.test(errorText(error, ""))) throw error;
+      await new Promise(resolve => setTimeout(resolve, 80 * 2 ** attempt));
     }
   }
 };
@@ -99,31 +128,49 @@ export function clearFollowUps(threadId: string) {
   set(threadId, []);
 }
 
+// Save the in-flight marker before posting. After a reload the server may already have the message.
+function markUnconfirmed(threadId: string, id: string, unconfirmed: boolean) {
+  set(threadId, queuedFollowUps(threadId).map(item => item.id === id ? { ...item, unconfirmed } : item));
+}
+
 /** Manual and automatic sends share one owner per chat, including across tray remounts.
  * Keep the original queue persisted until each acknowledgement. New arrivals stay outside the batch. */
 async function deliver(threadId: string, batch: FollowUp[], activeTurnId?: string) {
   const first = batch[0];
-  if (!first || pending.has(threadId)) return;
-  const sending = { id: first.id, completed: false };
+  if (!first || pending.has(threadId) || (activeTurnId && stopping.get(threadId) === activeTurnId)) return;
+  const sending = { id: first.id, halted: false };
   pending.set(threadId, sending);
+  completed.delete(threadId);
   try {
     for (const item of batch) {
+      if (sending.halted) break;
       if (!queuedFollowUps(threadId).some(entry => entry.id === item.id)) continue;
       sending.id = item.id;
-      notify();
-      const reply: Receipt = activeTurnId
-        ? await api<Receipt>(`/threads/${encodeURIComponent(threadId)}/steer`, {
-            text: item.text,
-            expectedTurnId: activeTurnId,
-            ...(item.attachments.length ? { attachments: item.attachments } : {}),
-            ...(item.mentions?.length ? { mentions: item.mentions } : {}),
-          })
-        : await sendTurn(threadId, item);
-      if (reply.sendError) throw new Error(reply.sendError);
-      if (reply.compacting) break;
-      // A steer can start a replacement turn. Completion of its predecessor
-      // must not advance any extra messages added during this batch.
-      if (activeTurnId && reply.turn?.id && activeTurnId !== reply.turn.id) sending.completed = false;
+      markUnconfirmed(threadId, item.id, true);
+      let reply: Receipt | undefined;
+      try {
+        reply = activeTurnId
+          ? await api<Receipt>(`/threads/${encodeURIComponent(threadId)}/steer`, {
+              text: item.text,
+              expectedTurnId: activeTurnId,
+              ...(item.attachments.length ? { attachments: item.attachments } : {}),
+              ...(item.mentions?.length ? { mentions: item.mentions } : {}),
+            })
+          : await sendTurn(threadId, item, sending);
+      } catch (error) {
+        const status = (error as { status?: number })?.status;
+        if (!unconfirmedDelivery(error) && status && status < 500 && status !== 408)
+          markUnconfirmed(threadId, item.id, false);
+        throw error;
+      }
+      if (!reply || reply.compacting || reply.sendError) {
+        markUnconfirmed(threadId, item.id, false);
+        if (reply?.sendError) throw new Error(reply.sendError);
+        break;
+      }
+      // A steer can return an empty acknowledgement. A new turn must have an identity.
+      if (!activeTurnId && !reply.turn?.id)
+        throw new Error("Elpis did not acknowledge the new turn. Check the conversation before retrying.");
       activeTurnId = reply.turn?.id ?? reply.turnId ?? activeTurnId;
       removeFollowUp(threadId, item.id);
     }
@@ -131,21 +178,42 @@ async function deliver(threadId: string, batch: FollowUp[], activeTurnId?: strin
     pending.delete(threadId);
     notify();
   }
-  // A fast turn can finish before the bridge replies. Never replay a refused send.
-  if (sending.completed) await deliver(threadId, queuedFollowUps(threadId).slice(0, 1));
+  // Match a fast completion to the acknowledged turn, never to the turn it replaced.
+  if (!sending.halted && activeTurnId) await deliverAfterCompletion(threadId, activeTurnId);
+}
+
+export async function deliverAfterCompletion(threadId: string, turnId: string) {
+  if (completed.get(threadId) !== turnId || pending.has(threadId)) return;
+  const first = queuedFollowUps(threadId)[0];
+  if (first && !first.unconfirmed) await deliver(threadId, [first]);
 }
 
 /** Only a normally completed turn advances the queue. */
-export async function sendQueuedFollowUp(method: string, params: { threadId?: string; turn?: { status?: string } }) {
-  if (method !== "turn/completed" || params?.turn?.status !== "completed" || typeof params.threadId !== "string")
-    return;
-  const { threadId } = params;
-  const sending = pending.get(threadId);
-  if (sending) {
-    sending.completed = true;
+export async function sendQueuedFollowUp(method: string, params: {
+  threadId?: string; turn?: { id?: string; status?: string; error?: unknown };
+}) {
+  const { threadId, turn } = params;
+  if (!threadId || !turn) return;
+  if (method === "turn/started") {
+    completed.delete(threadId);
+    if (stopping.get(threadId) !== turn.id) stopping.delete(threadId);
     return;
   }
-  await deliver(threadId, queuedFollowUps(threadId).slice(0, 1));
+  if (method !== "turn/completed") return;
+  const id = turn.id ?? "";
+  const stopped = stopping.get(threadId) === id;
+  const compactNext = beforeCompaction.get(threadId) === id;
+  beforeCompaction.delete(threadId);
+  releaseQueuedStop(threadId, id);
+  if (stopped || turn.status !== "completed" || turn.error) {
+    completed.delete(threadId);
+    const sending = pending.get(threadId);
+    if (sending) sending.halted = true;
+    return;
+  }
+  if (compactNext) return;
+  completed.set(threadId, id);
+  await deliverAfterCompletion(threadId, id);
 }
 
 export function sendFollowUpNow(threadId: string, id: string, activeTurnId?: string) {

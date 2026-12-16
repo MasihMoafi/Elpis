@@ -361,6 +361,12 @@ export async function handleThreadRoutes(
         json(response, 200, await state.mother.interrupt());
         return true;
       }
+      // A targeted Stop can pass slow sidebar operations. Without a turn ID,
+      // preserve the order of pending starts before finding the running turn.
+      if (operation === "interrupt" && input?.turnId !== undefined) {
+        json(response, 200, await client.interrupt(id, input));
+        return true;
+      }
       if (operation === "setEffort" && state.mother.owns(id)) {
         await state.mother.chooseRouter(input as { effort?: unknown });
         json(response, 200, {});

@@ -57,7 +57,13 @@ export function useConversationView({
   const { ready, liveError } = runtime,
     { loadTeam, includeTeamParent } = children,
     { prefetchThread, transcripts } = history;
-  const selectedTeamId = useMemo(() => selected && agentFamilyRootId(selected, threads), [selected, threads]);
+  const selectedTeamId = useMemo(() => {
+    if (!selected) return null;
+    // A restored tab starts as just an ID and title. Let history or the listing
+    // identify its parent before treating a nested worker as a main chat.
+    if (loading && !selected.cwd && !teamParentId(selected) && !threads.some(row => row.id === selected.id)) return null;
+    return agentFamilyRootId(selected, threads);
+  }, [loading, selected, threads]);
   useEffect(() => {
     if (ready && selectedTeamId) void loadTeam(selectedTeamId);
   }, [ready, selectedTeamId, loadTeam]);

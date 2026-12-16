@@ -71,6 +71,8 @@ function Tray({
   const busy = !!sending;
   const multiple = items.length > 1;
   const count = `${items.length} message${multiple ? "s" : ""} queued`;
+  const status = busy ? "Sending…" : items.some(item => item.unconfirmed)
+    ? "Delivery unconfirmed. Check the chat before sending again." : "";
   const send = (origin: Element, item?: FollowUp) => {
     const request = item
       ? sendFollowUpNow(threadId, item.id, activeTurnId)
@@ -82,6 +84,7 @@ function Tray({
       className="follow-up-tray @container mb-2 border bg-card text-sm"
       aria-busy={busy}
     >
+      {status && <p role="status" className="px-(--chat-content-inset) py-1 text-xs">{status}</p>}
       {multiple && (
         <div className={row}>
           <Action label={open ? "Collapse queued messages" : "Expand queued messages"} expanded={open} run={() => setOpen(!open)}>

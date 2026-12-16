@@ -115,7 +115,7 @@ function ControlsRow({
   const { setPlan, permissionsLocked, choosePermissions, setOverride, saveEffort } = settings;
   const { chooseFast } = commands;
   const { ready, connected, setFailedTurns } = runtime;
-  const stopping = !!selected && !!activeTurn && runtime.stoppingTurns[selected.id] === activeTurn;
+  const stopping = !!selected && runtime.stopping(selected.id);
   const { text, textRef, shellMode, setShellMode, composerRef, dictating, setDictating, voiceBusy, setVoiceBusy } =
     composer;
   const { attachments, attaching } = attachmentsState;
@@ -292,6 +292,7 @@ function ControlsRow({
               className="stop-button shrink-0 gap-1.5"
               data-composer-control="stop"
               aria-label="Stop response"
+              aria-busy={stopping}
               data-stopping={stopping ? "" : undefined}
               title={
                 stopping
@@ -303,7 +304,7 @@ function ControlsRow({
                 if (selected) void stop(selected);
               }}
             >
-              {stopping ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin" /> : <StopIcon size={16} aria-hidden="true" />}
+              {stopping ? <LoaderCircle size={16} aria-hidden="true" className="motion-safe:animate-spin" /> : <StopIcon size={16} aria-hidden="true" />}
               {stopLabel !== false && (
                 <span data-control-label="" className="composer-action-label" aria-live="polite">{stopping ? "Stopping…" : "Stop response"}</span>
               )}

@@ -60,8 +60,6 @@ export function useOpenConversation({
     turnRevisions,
     modeRevisions,
     setActiveTurns,
-    stoppingTurnsRef,
-    clearTurnStopping,
     completedTurns,
     setLiveError,
   } = runtime;
@@ -88,7 +86,6 @@ export function useOpenConversation({
       if (selectedRef.current?.id === id) select({ ...selectedRef.current, ...thread });
       if (live.thread.status) statusRevisions.current[id] = { ...live.thread.status };
       turnRevisions.current[id] = (turnRevisions.current[id] ?? 0) + 1;
-      if (stoppingTurnsRef.current[id] !== live.activeTurnId) clearTurnStopping(id);
       setActiveTurns(previous =>
         live.activeTurnId && !completedTurns.current.has(live.activeTurnId)
           ? { ...previous, [id]: live.activeTurnId }

@@ -1,6 +1,6 @@
 import { FollowReply } from "@/components/streaming-reply";
 import { announceScrollIntent, followEnd, stillAtEnd } from "@/lib/scroll-intent";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import type React from "react";
 import { useChatPageKeys } from "@/lib/use-chat-page-keys";
 import { ApprovalCard } from "@/components/approval-card";
@@ -113,6 +113,8 @@ export function WorkspaceTranscript({
     followingBottom,
   } = session;
   const { ready, connected, stoppedTurns, failedTurns, approvals } = runtime;
+  const stopping = !!selected && runtime.stopping(selected.id);
+  const placement = useMemo(() => ({ host: workingHost, stopping }), [workingHost, stopping]);
   const { itemCursor, heldCount, historyGaps } = history;
   const { project, projects } = projectState;
   const { setRecordedWorkflow, setWorkflowTab } = pages;
@@ -264,7 +266,7 @@ export function WorkspaceTranscript({
             )
           )}
           <FollowReply.Provider value={followReply}>
-            <WorkingPlacement.Provider value={workingHost}>{chatConversation}</WorkingPlacement.Provider>
+            <WorkingPlacement.Provider value={placement}>{chatConversation}</WorkingPlacement.Provider>
           </FollowReply.Provider>
           {replacementPending && !activeTurn && (
             <p className="turn-stopped" role="status">

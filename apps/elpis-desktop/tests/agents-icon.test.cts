@@ -270,7 +270,7 @@ test('switching nested siblings during a team scan keeps the final page and read
     await panel.getByText('4 working · 5 total', { exact: true }).waitFor();
     await panel.getByText('Main chat · 1 direct', { exact: true }).waitFor();
     const branch = panel.locator('.team-branch[data-agent-id="lead"]');
-    await branch.getByText('4 direct', { exact: true }).waitFor();
+    await branch.getByRole('button', { name: 'Collapse lead', exact: true }).getByText('4', { exact: true }).waitFor();
     await branch.locator(':scope > .team-children > li[data-agent-id="last"]').waitFor();
     assert.equal(await branch.locator(':scope > .team-children > li').count(), 4);
     await branch.locator('.team-row.active[data-thread-id="second"]').waitFor();
@@ -330,8 +330,8 @@ test('Agents keeps uneven branches, keyboard disclosure and nested navigation sc
     await toggle('Expand').press('Space');
     await row(worker.id).waitFor();
     await filter.click();
-    await branch(lead.id).getByText('2 direct', { exact: true }).waitFor();
-    await branch(review.id).getByText('1 direct', { exact: true }).waitFor();
+    await toggle('Collapse').getByText('2', { exact: true }).waitFor();
+    await branch(review.id).getByRole('button', { name: 'Collapse Check parser', exact: true }).getByText('1', { exact: true }).waitFor();
     assert.equal(await branch(lead.id).locator(':scope > .team-children > li').count(), 2);
     await row(idle.id).waitFor();
     await filter.click();

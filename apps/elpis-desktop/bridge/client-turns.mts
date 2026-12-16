@@ -395,16 +395,20 @@ export async function impl_interrupt(this: DesktopClient, clientState: ClientSta
   const body = object(raw, ["turnId"]) as { turnId?: unknown };
   threadId(id);
   if (clientState.workflowRuns.cancel(id as string)) return { interrupted: true };
-  return internal_mutate(clientState, id, async () => {
+  const target = body.turnId === undefined ? undefined : text(body.turnId, "turn ID", 200);
+  const stop = async () => {
     // A Claude subagent's thread is read-only (the bridge refuses to resume it), yet Stop reaches it.
     await internal_attach.call(this, clientState, id).catch((error: unknown) => {
       if (!/read-only/.test((error as Error).message)) throw error;
     });
-    let turnId: string | null | undefined = body.turnId === undefined ? null : text(body.turnId, "turn ID", 200);
-    turnId ??= await runningTurnId(this, clientState, id);
+    const turnId = target ?? await runningTurnId(this, clientState, id);
     if (!turnId) throw new BridgeError("This agent is not running", 409);
     return internal_rpc(this, clientState, "turn/interrupt", { threadId: id, turnId });
-  });
+  };
+  // A known turn can be interrupted during a pending mutation without retargeting
+  // its successor. Discovery must wait for an in-flight start on this chat only.
+  if (target && clientState.mutating.has(id)) return stop();
+  return internal_mutate(clientState, id, stop, true);
 }
 
 /** The chat, once it may take a command that runs its model: idle, and writable here (agents answer only to their parent). */
