@@ -27,31 +27,44 @@ jobs:
         run: |
           uptime
           nproc
+          version=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/latest-patch-versions-per-build.json | jq -r '.builds["152.0.7977"].version')
+          if [[ "$version" == 152.* ]]; then
+            curl -fsSL "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/chrome-linux64.zip" -o "$RUNNER_TEMP/chrome.zip"
+            unzip -q "$RUNNER_TEMP/chrome.zip" -d "$RUNNER_TEMP"
+            export ELPIS_CHROMIUM="$RUNNER_TEMP/chrome-linux64/chrome"
+          fi
           node <<'JS'
           const {fixture} = require('./tests/parity-fixture.cts')
           const assert = require('node:assert/strict')
           ;(async()=>{
-            const f = await fixture({running:true})
+            const threads = Array.from({length:60},(_,i)=>({id:i?'row-'+i:'chat-a',name:'Example chat '+i,status:{type:i===1?'active':'idle'}}))
+            const f = await fixture({running:true,threads,width:1500,height:950})
             const page = f.page
             try {
               await f.open('chat-a')
               await page.waitForSelector('.elpis-working-mark')
               const session = await page.context().newCDPSession(page)
+              console.log('BROWSER',await page.evaluate(()=>navigator.userAgent))
               await session.send('Performance.enable')
               const metrics = async()=>Object.fromEntries((await session.send('Performance.getMetrics')).metrics.map(m=>[m.name,m.value]))
               for(let i=0;i<10;i++){
                 const old = i%2===0
-                const style = await page.addStyleTag({content:old?'.elpis-working-mark{animation:none!important}.elpis-working-rotor{animation:spin 4s linear infinite!important;transform-origin:32px 32px}':''})
+                const style = await page.addStyleTag({content:old?'.elpis-working-mark{animation:none!important}.elpis-working-rotor{animation:spin 4s linear infinite!important;transform-origin:32px 32px}':'/* built styles */'})
                 await page.waitForTimeout(300)
                 const selector = old?'.elpis-working-rotor':'.elpis-working-mark'
                 const state = ()=>page.locator(selector).evaluateAll(els=>els.map(e=>getComputedStyle(e).transform))
                 const before = await state()
+                const start = await page.evaluate(()=>new Promise(r=>requestAnimationFrame(r)))
                 const a = await metrics()
-                await page.waitForTimeout(1000)
+                const frames = await page.evaluate(start=>new Promise(resolve=>{
+                  let count=0
+                  function tick(t){ count++; if(t-start>=1000) resolve(count); else requestAnimationFrame(tick) }
+                  requestAnimationFrame(tick)
+                }),start)
                 const b = await metrics()
                 const after = await state()
                 assert.ok(before.length && before.length===after.length && before.every((v,j)=>v!==after[j]))
-                console.log('SAMPLE',old?'old':'new',before.length,b.LayoutCount-a.LayoutCount,b.TaskDuration-a.TaskDuration,b.Timestamp-a.Timestamp)
+                console.log('SAMPLE',old?'old':'new',before.length,frames,b.LayoutCount-a.LayoutCount,b.TaskDuration-a.TaskDuration,b.Timestamp-a.Timestamp)
                 if(i<2) console.log('FRAME'+i,(await page.locator('aside .thread-row').first().screenshot()).toString('base64'))
                 await style.evaluate(e=>e.remove())
               }
