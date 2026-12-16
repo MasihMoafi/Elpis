@@ -59,6 +59,7 @@ html { font-size:var(--interface-size, 16px); }
 :root { --text-xs:0.75rem; --text-sm:0.8125rem; --text-base:0.875rem; --text-heading:1.125rem; --text-title:1.75rem; --icon-size:16px; --control-h:28px; --scrollbar-size:8px; --row-h:34px; --header-h:52px; --heading-row-gap:15px;
   --disclosure-size:14px; --disclosure-gap:2px; --icon-label-gap:10px; --disclosure-inset:8px;
   --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:20px; --page-section-gap:24px;
+  --chat-content-inset:12px; --chat-control-gap:8px;
   --reply-line-height:1.45; --reply-paragraph-gap:.725em;
   --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
 .dark { --elevation-composer:0 2px 8px #0000004d, 0 4px 40px 8px #00000033; }
@@ -197,6 +198,7 @@ button:disabled { cursor:not-allowed; }
 .search-field:focus-within { outline:1.5px solid color-mix(in oklch, var(--primary), transparent 40%); }
 .search-field.bare { height:40px; padding:0 10px 0 8px; border-radius:0; background:none; border-bottom:1px solid var(--border); }
 .search-field.bare:focus-within { outline:none; }
+.sidebar > .search-field, .settings-nav > .search-field { gap:var(--icon-label-gap); }
 .sidebar > .search-field { margin:4px 0 2px; padding-inline:var(--sidebar-inset); }
 /* Keys: a keycap in shortcut lists, a quiet hint beside a field or menu item. */
 .kbd { display:inline-flex; align-items:center; height:22px; padding:0 7px; border:1px solid var(--border); border-bottom-width:2px; background:var(--background); font:500 var(--text-small)/1 var(--ui-font, Inter, system-ui, sans-serif); color:var(--foreground); white-space:nowrap; }
@@ -353,7 +355,7 @@ button:disabled { cursor:not-allowed; }
 .composer textarea:placeholder-shown { block-size:66px!important; min-block-size:66px!important; }
 .dark .composer textarea { background:transparent; }
 .composer textarea:focus-visible { outline:none; box-shadow:none; }
-.composer-controls { --composer-control-gap:8px; display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:8px; margin-top:4px; }
+.composer-controls { --composer-control-gap:var(--chat-control-gap); display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:var(--composer-control-gap); margin-top:4px; }
 .model-select { display:inline-flex; align-items:center; justify-content:space-between; gap:6px; background:transparent; color:var(--muted-foreground); border:1px solid transparent; min-width:0; height:32px; padding:0 8px; max-width:260px; font-size:var(--text-sm); font-weight:500; white-space:nowrap; }
 .model-select:hover { background:var(--hover); color:var(--foreground); }
 .model-select > svg { flex-shrink:0; color:var(--muted-foreground); }
@@ -509,7 +511,7 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .activity-title { flex-shrink:0; font-weight:500; color:var(--foreground); }
 .activity-preview { flex:1; color:var(--muted-foreground); white-space:nowrap; font:var(--text-xs) var(--mono); }
 
-.model-controls { display:flex; align-items:center; flex-wrap:wrap; gap:var(--composer-control-gap, 8px); min-width:0; }
+.model-controls { display:flex; align-items:center; flex-wrap:wrap; gap:var(--composer-control-gap); min-width:0; }
 .model-select:hover:not(:disabled) { background-color:var(--hover); color:var(--foreground); }
 /* Shared primary action. White sRGB tints preserve its hue; hud-cut owns the parallel chamfers. */
 

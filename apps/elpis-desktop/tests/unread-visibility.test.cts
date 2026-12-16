@@ -135,6 +135,42 @@ test('background replies remain unread until their own visible chat regains focu
   } finally { await f.close(); }
 });
 
+test('opening a Love Spot chat reads the displayed board answer without clearing a newer reply from another window', async () => {
+  const thread = { ...THREADS[0], id: 'love-chat', name: 'Love Spot' };
+  const key = 'elpis-chat-attention-v1';
+  const complete = (turn: string) => ({ kind: 'complete', id: thread.id, turn, read: false, plan: false });
+  const first = apply(null, complete('board'));
+  const later = apply(first, complete('chat'));
+  const f = await fixture({
+    threads: [...THREADS, thread], storage: { [key]: first },
+    loveScene: { elements: [{ id: 'love-face-board', type: 'image', customData: { boardAnswerThread: thread.id } }],
+      files: {}, appState: {}, page: { name: 'Current page', session: 'fixture-page' } },
+    routes: { '/api/threads/love-chat': () => ({ thread, nextCursor: null,
+      data: [{ turnId: 'board', item: { id: 'answer', type: 'agentMessage', text: 'On the board' } }] }) },
+  }), { page } = f;
+  try {
+    const board = page.locator('.nav-list .love-unread');
+    const chat = page.locator('aside [data-thread-id="love-chat"] .thread-dot[data-state="unread"]');
+    await board.waitFor();
+    // The other window has committed its completion, but its storage event has not arrived here yet.
+    await page.evaluate((value: string) => localStorage.setItem('elpis-chat-attention-v1', value), later);
+    await f.open(thread.id);
+    await page.getByText('On the board', { exact: true }).waitFor();
+    await board.waitFor({ state: 'detached' });
+    await chat.waitFor();
+    await page.reload();
+    await chat.waitFor();
+    await f.open(thread.id);
+    await page.getByText('On the board', { exact: true }).waitFor();
+    assert.equal(await board.count(), 0);
+    f.emit('message', { method: 'item/completed', params: { threadId: thread.id, turnId: 'chat',
+      item: { id: 'new-answer', type: 'agentMessage', text: 'Just arrived' } } });
+    await page.getByText('Just arrived', { exact: true }).waitFor();
+    await chat.waitFor({ state: 'detached' });
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('a hidden Love Spot board retains its reply until the board is visible again', async () => {
   const matilda = { ...THREADS[0], id: 'matilda-chat', name: 'Love Spot', preview: 'Love Spot' };
   const loveScene = {

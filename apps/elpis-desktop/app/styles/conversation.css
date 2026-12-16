@@ -81,7 +81,7 @@
 .message.user .message-body[data-more-below] { mask-image:linear-gradient(to bottom, #000 calc(100% - 32px), transparent); }
 .message.user .message-body[data-clamped]:focus-visible { outline:1px solid var(--ring); outline-offset:2px; }
 .message.user .message-fold { display:flex; margin:2px -3px 0 auto; }
-.message.user.editing { width:min(100%, 680px); max-width:100%; padding:10px 16px; display:flex; flex-direction:column; gap:8px; white-space:normal; }
+.message.user.editing { width:min(100%, 680px); max-width:100%; display:flex; flex-direction:column; gap:var(--chat-control-gap); white-space:normal; }
 .code-block { position:relative; margin:0 0 14px; min-width:0; max-width:100%; }
 .code-block > pre { margin:0; }
 .code-block-bar { display:flex; align-items:center; justify-content:flex-end; gap:4px; min-height:28px; margin-bottom:4px; color:var(--muted-foreground); }
@@ -286,7 +286,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 @media(prefers-reduced-motion:reduce) { .elpis-working-edge { animation:none; opacity:1; } }
 .turn-stopped, .context-event { margin:6px 0 18px; font-size:var(--text-sm); color:var(--muted-foreground); }
 .turn-working { display:flex; align-items:center; gap:8px; width:fit-content; max-width:100%; margin-top:7px; padding:3px 0; font-size:var(--text-base); color:var(--muted-foreground); }
-.composer-background-dock, .composer-working { width:100%; max-width:var(--transcript-width,740px); margin-inline:auto; }
+.follow-up-tray, .composer-background-dock, .composer-working { width:100%; max-width:var(--transcript-width,740px); margin-inline:auto; }
 /* Keep the transcript viewport the same height when working status or background processes appear/finish. */
 .composer-working, .composer-working:empty, .composer-background-dock { display:block; position:relative; height:0; overflow:visible; }
 .composer-wrap > :not(.composer-working):not(.composer-tray):not(.composer-background-dock) ~ .composer-working:not(:empty) { height:44px; }
@@ -323,17 +323,18 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .worked-for > summary:hover { color:var(--foreground); }
 .worked-for-body { padding:6px 0 0; }
 
-/* Keep the draft and sent text equally inset while the toolbar stays close to the edge. */
-.composer, .message.user { --prompt-block:5px; --prompt-inline:12px; }
-.message.user { padding:var(--prompt-block) var(--prompt-inline); }
-.composer { --toolbar-inset:8px; padding:var(--prompt-block) var(--toolbar-inset) var(--toolbar-inset) var(--prompt-inline); }
-.composer textarea { padding-right:calc(var(--prompt-inline) - var(--toolbar-inset)); }
-.composer textarea, .message.user > .message-body { font-size:var(--transcript-size, 14px); line-height:22px; }
+/* The toolbar sits closer to the edge than the text. */
+.composer, .message.user { --prompt-block:5px; }
+.message.user { padding:var(--prompt-block) var(--chat-content-inset); }
+.composer { --toolbar-inset:var(--chat-control-gap); padding:var(--prompt-block) var(--toolbar-inset) var(--toolbar-inset) var(--chat-content-inset); }
+.composer textarea { padding-right:calc(var(--chat-content-inset) - var(--toolbar-inset)); }
+.message.user.editing > textarea { border:0; padding:0; background:transparent; }
+.composer textarea, .message.user > :is(.message-body, textarea) { font-size:var(--transcript-size, 14px); line-height:22px; }
 .empty-state h2 { font-family:var(--ui-font); font-weight:300; letter-spacing:.01em; }
 .dark .empty-state .empty-mark { filter:drop-shadow(0 0 18px color-mix(in srgb, var(--primary) 35%, transparent)); }
 .composer-controls { margin-top:12px; }
-.composer-right { display:flex; align-items:center; gap:var(--composer-control-gap, 8px); min-width:0; }
-.composer-actions { display:flex; align-items:center; gap:var(--composer-control-gap, 8px); flex-shrink:0; }
+.composer-right { display:flex; align-items:center; gap:var(--composer-control-gap); min-width:0; }
+.composer-actions { display:flex; align-items:center; gap:var(--composer-control-gap); flex-shrink:0; }
 /* Every control on the composer's row is one --control-h box with one --icon-size glyph, as in ChatGPT (28px send, 9px
  * from the edges). Send is the one filled box, so it also keeps the glyph inset the plain buttons have on each side. */
 .composer-controls { --action-box:var(--control-h); --action-glyph:var(--icon-size); }

@@ -104,7 +104,7 @@ test('section icons keep headings accessible, fold with the keyboard and survive
   const chats = [
     { ...chat('chat-a', 'drills'), forkedFromId: 'original' },
     chat('chat-b', 'Love Spot · Draft'),
-    chat('chat-c', 'A recent chat'),
+    { ...chat('chat-c', 'A recent chat'), status: { type: 'active' } },
   ];
   const f = await fixture({ threads: chats, height: 960, storage: {
     'elpis-sidebar-width': '200',
@@ -126,12 +126,23 @@ test('section icons keep headings accessible, fold with the keyboard and survive
     assert.equal((await sidebar.boundingBox())?.width, 200);
     assert.equal(await link.innerText(), 'drills');
     assert.equal(await pinned.getAttribute('title'), 'Pinned');
+    const wheel = sidebar.locator('[data-thread-id="chat-c"] .elpis-working-mark');
+    await wheel.waitFor();
+    const mark = await wheel.boundingBox();
+    const title = await sidebar.locator('[data-thread-id="chat-c"] .thread-title').boundingBox();
+    const labelGap = title.x - mark.x - mark.width;
+    const search = await sidebar.getByRole('textbox', { name: 'Search conversations' }).boundingBox();
+    const magnifier = await sidebar.locator('.search-field > svg').boundingBox();
+    assert.equal(search.x - magnifier.x - magnifier.width, labelGap, 'Search and chat titles leave the same room after the icon');
     for (const name of ['Pinned', 'Love Spot', 'Projects', 'Recents']) {
       const button = heading(name);
       await button.hover();
       assert.equal(await button.getAttribute('title'), name);
       assert.ok(!new RegExp(name, 'i').test(await button.innerText()));
-      assert.ok(await button.locator('svg:not(.section-chevron)').boundingBox(), name);
+      const icon = await button.locator('svg:not(.section-chevron)').boundingBox();
+      const count = await button.locator('.section-count').boundingBox();
+      assert.deepEqual([icon.x, icon.width, icon.height], [mark.x, mark.width, mark.height], name);
+      assert.equal(count.x - icon.x - icon.width, labelGap, name);
     }
     if (process.env.ELPIS_REVIEW_SHOTS) {
       await sidebar.screenshot({ path: path.join(process.env.ELPIS_REVIEW_SHOTS, 'sidebar-section-icons.png'), animations: 'disabled' });
@@ -395,6 +406,13 @@ test('command and chat arrows share spacing and the read button leaves the whole
     assert.ok(commandSpacing[4] > 0 && commandSpacing[2] === commandSpacing[3], JSON.stringify(commandSpacing));
     const check = async () => {
       assert.deepEqual(await spacing(row, 'button[aria-expanded] svg', '.conversation-state-slot'), commandSpacing);
+      const targets = await row.evaluate((element: HTMLElement) => {
+        const slot = element.querySelector('.conversation-state-slot')!.getBoundingClientRect();
+        const link = element.querySelector('.thread-link')!.getBoundingClientRect();
+        const hit = (x: number) => document.elementFromPoint(x, slot.top + slot.height / 2)?.closest('button');
+        return [hit(slot.left + 1), hit(slot.right - 1), hit(link.left + 1)].map(button => button?.dataset.slot);
+      });
+      assert.deepEqual(targets, ['thread-dot', 'thread-dot', 'chat-row'], 'the read button fills its column and leaves the title clickable');
       const leaf = page.locator('.thread-row[data-thread-id="chat-b"]');
       for (const selector of ['.thread-dot', '.thread-title']) {
         assert.equal((await row.locator(selector).boundingBox()).x, (await leaf.locator(selector).boundingBox()).x);

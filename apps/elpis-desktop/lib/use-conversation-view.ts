@@ -1,4 +1,5 @@
 import { useEffect, type RefObject } from "react";
+import type { Op } from "./attention-state.cts";
 import { trackCompactions } from "@/lib/attention";
 import { useHistoryFallback } from "@/lib/use-history-fallback";
 import { useRelatedConversations } from "@/lib/use-related-conversations";
@@ -20,8 +21,7 @@ type Inputs = {
   showAgentRuns: boolean;
   agentRunsOpen: boolean;
   newDraftKey: RefObject<string>;
-  autoRead: (id: string, turn?: string) => void;
-  markRead: (id: string) => void;
+  attentionOp: (op: Op) => void;
   pending: Record<string, string[]>;
 };
 
@@ -35,8 +35,7 @@ export function useConversationView({
   showAgentRuns,
   agentRunsOpen,
   newDraftKey,
-  autoRead,
-  markRead,
+  attentionOp,
   pending,
 }: Inputs) {
   const {
@@ -119,13 +118,16 @@ export function useConversationView({
           if (outstanding.has(turnId)) history.observe(turnId, item.type);
         for (const id of outstanding) if (history.finish(id)) turns.add(id);
       }
+      // Another window can commit a newer reply before its storage event arrives here.
+      // Scope even a deliberate reopen to the turns on screen.
+      const displayed = [...outstanding].filter(turn => turns.has(turn));
       if (readIntent?.id === selected.id && readIntent.request === request.current && turns.size &&
-          [...outstanding].every(turn => turns.has(turn))) {
+          displayed.length === outstanding.size) {
         setReadIntent(null);
-        markRead(selected.id);
-        return;
+        const turn = displayed.pop() ?? turns.values().next().value;
+        if (turn) attentionOp({ kind: "read", id: selected.id, turn, manual: true });
       }
-      for (const turn of turns) if (outstanding.has(turn)) autoRead(selected.id, turn);
+      for (const turn of displayed) attentionOp({ kind: "read", id: selected.id, turn, manual: false });
     };
     readDisplayed();
     window.addEventListener("focus", readDisplayed);
@@ -134,6 +136,6 @@ export function useConversationView({
       window.removeEventListener("focus", readDisplayed);
       document.removeEventListener("visibilitychange", readDisplayed);
     };
-  }, [view, selected?.id, displayedThreadId, loading, shownEntries, pending, autoRead, readIntent, markRead]);
+  }, [view, selected?.id, displayedThreadId, loading, shownEntries, pending, attentionOp, readIntent]);
   return { selectedLiveError, related, shownEntries, newestPrompt };
 }

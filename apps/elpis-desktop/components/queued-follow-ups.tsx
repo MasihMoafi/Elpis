@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronUp, CornerDownLeft, LoaderCircle, Pencil, SendHorizontal, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, CornerDownLeft, LoaderCircle, Paperclip, Pencil, SendHorizontal, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
@@ -37,7 +37,7 @@ function Action({ label, children, disabled, run, expanded, sendQueue }: {
     <Tooltip content={sendQueue ? `${label} (Ctrl+Enter in the empty composer)` : label}>
       <Button
         type="button"
-        variant="ghost"
+        variant={sendQueue ? "secondary" : "ghost"}
         size="icon-sm"
         aria-label={label}
         aria-keyshortcuts={sendQueue ? "Control+Enter" : undefined}
@@ -52,7 +52,9 @@ function Action({ label, children, disabled, run, expanded, sendQueue }: {
 }
 
 const preview = (item: FollowUp) =>
-  item.text || `${item.attachments.length} attached file${item.attachments.length === 1 ? "" : "s"}`;
+  item.text.trim() ? item.text : item.attachments.map(file => file.name).join(", ");
+
+const row = "flex items-center gap-(--chat-control-gap) px-(--chat-content-inset) py-1";
 
 export function QueuedFollowUps(props: Props) {
   const { threadId } = props;
@@ -77,34 +79,49 @@ function Tray({
   };
   return (
     <div
-      className="follow-up-tray mx-auto mb-2 w-full max-w-[var(--transcript-width,740px)] border bg-card text-sm"
+      className="follow-up-tray @container mb-2 border bg-card text-sm"
       aria-busy={busy}
     >
       {multiple && (
-        <div className="flex min-h-10 items-center gap-1 ps-3 pe-2">
-          <span className="shrink-0 font-medium">{count}</span>
+        <div className={row}>
+          <Action label={open ? "Collapse queued messages" : "Expand queued messages"} expanded={open} run={() => setOpen(!open)}>
+            {open ? <ChevronUp /> : <ChevronDown />}
+          </Action>
+          <span className="text-xs font-medium">{count}</span>
           <span className="min-w-0 flex-1 truncate text-muted-foreground" dir="auto">
             {!open && items[0] && preview(items[0])}
           </span>
+          {open && (
+            <Action label="Clear all" disabled={busy} run={origin => {
+              clearFollowUps(threadId);
+              onComplete?.(origin);
+            }}>
+              <Trash2 />
+            </Action>
+          )}
           <Action label="Send all" sendQueue disabled={busy || !!sendDisabled} run={origin => send(origin)}>
             {busy ? <LoaderCircle className="motion-safe:animate-spin" /> : <SendHorizontal />}
-          </Action>
-          <Action label={open ? "Collapse queued messages" : "Expand queued messages"} expanded={open} run={() => setOpen(!open)}>
-            {open ? <ChevronUp /> : <ChevronDown />}
           </Action>
         </div>
       )}
       {(!multiple || open) && (
         <ul
           aria-label="Queued follow-ups"
-          className={multiple ? "max-h-[min(40vh,22rem)] divide-y overflow-y-auto overscroll-contain border-t" : ""}
+          className={multiple ? "max-h-[clamp(3rem,25dvh,15rem)] divide-y overflow-y-auto overscroll-contain border-t" : ""}
         >
           {items.map(item => (
-            <li key={item.id} className="flex min-h-10 items-center gap-1 py-1 ps-3 pe-2">
-              {!multiple && <span className="shrink-0 font-medium">{count}</span>}
-              <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-words" dir="auto" title={preview(item)}>
-                {preview(item)}
-              </span>
+            <li key={item.id} className={row}>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5 @md:flex-row @md:items-center @md:gap-3">
+                {!multiple && <span className="shrink-0 text-xs font-medium text-muted-foreground">{count}</span>}
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  {!!item.attachments.length && (
+                    <Paperclip className="size-(--icon-size) shrink-0 text-muted-foreground" aria-label="Attachments" />
+                  )}
+                  <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere" dir="auto" title={preview(item)}>
+                    {preview(item)}
+                  </span>
+                </div>
+              </div>
               <Action label="Send now" sendQueue={!multiple} disabled={busy || !!sendDisabled} run={origin => send(origin, item)}>
                 {sending === item.id ? <LoaderCircle className="motion-safe:animate-spin" /> : <CornerDownLeft />}
               </Action>
@@ -125,16 +142,6 @@ function Tray({
             </li>
           ))}
         </ul>
-      )}
-      {multiple && open && (
-        <div className="flex justify-end border-t px-2 py-1">
-          <Action label="Clear all" disabled={busy} run={origin => {
-            clearFollowUps(threadId);
-            onComplete?.(origin);
-          }}>
-            <Trash2 />
-          </Action>
-        </div>
       )}
     </div>
   );

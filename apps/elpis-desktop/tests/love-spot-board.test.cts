@@ -222,6 +222,42 @@ test('a reply reaches the board after navigating away', async () => {
   } finally { await f.close(); }
 });
 
+test('reading a board answer in the dock clears it in the workspace across reload and leaves later chat replies separate', { timeout: 60000 }, async () => {
+  let client: import('./love-spot-test-types.mts').LoveSpotClient | undefined;
+  const f = await loveSpotFixture({ replyDelay: 700, configureClient: value => { client = value; } });
+  try {
+    await f.open(f.page);
+    await Promise.all([
+      f.page.waitForResponse(response => response.url().endsWith('/api/love-spot/talk') && response.request().method() === 'POST', { timeout: 20000 }),
+      note(f, 'A question for the board'),
+    ]);
+    await f.page.getByRole('button', { name: 'Workflows', exact: true }).click();
+    const board = f.page.locator('.nav-list .love-unread');
+    const chat = f.page.locator('aside [data-thread-id="love-chat"]');
+    await board.waitFor();
+    const dock = await f.newPage();
+    await board.waitFor();
+    await dock.goto(f.url.replace('/#', '/love-spot.html#'));
+    await dock.bringToFront();
+    await dock.locator('.excalidraw canvas').first().waitFor();
+    await board.waitFor({ state: 'detached' });
+    await chat.locator('.thread-dot[data-state="idle"]').waitFor();
+    await dock.close();
+    await f.page.bringToFront();
+    await f.page.reload();
+    await chat.locator('.thread-dot[data-state="idle"]').waitFor();
+    assert.equal(await board.count(), 0);
+    assert.ok(client);
+    const complete = (id: string) => client!.emit('event', { type: 'message', data: { method: 'turn/completed',
+      params: { threadId: 'love-chat', turn: { id, status: 'completed', items: [] } } } });
+    complete('turn-1');
+    complete('later-chat-reply');
+    await chat.locator('.thread-dot[data-state="unread"]').waitFor();
+    assert.equal(await board.count(), 0, 'a repeated board completion stays read and a new chat reply only lights its chat');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Matilda recovers from a failed busy poll and answers later board notes', async () => {
   const f = await loveSpotFixture({ replyDelay: 2500 });
   let sawBusy = false, refused = false;

@@ -34,7 +34,6 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     session,
     newDraftKey,
     attention,
-    markRead,
     setView,
     setSidebar,
     setError,
@@ -49,7 +48,6 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     restoredTabs,
     planTurns,
     attentionOp,
-    autoRead,
     setRewindActions,
     setThreadModes,
     rewindSwitch,
@@ -168,8 +166,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     showAgentRuns: preferences.showAgentRuns,
     agentRunsOpen,
     newDraftKey,
-    autoRead,
-    markRead,
+    attentionOp,
     pending: attention.pending,
   });
   const { activeTurn, permissionMode, planMode, proposedPlan, outsideChatApprovals, readOnlyRun, continues } =

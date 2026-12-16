@@ -8,8 +8,8 @@ import { MATILDA_CHAT_SHOWN, readNoticeIds, watchNoticeReads } from "./matilda";
 export function useLoveActivity(
   active: boolean,
   ready: boolean,
-  pending: Record<string, string[]> = {},
-  autoRead?: (id: string, turn: string) => void,
+  pending: Record<string, string[]>,
+  autoRead: (id: string, turn: string) => void,
 ) {
   const [answers, setAnswers] = useState<LoveReply[]>([]);
   const [mini, setMini] = useState<LoveReply[]>([]);
@@ -25,7 +25,7 @@ export function useLoveActivity(
     return () => window.removeEventListener(MATILDA_CHAT_SHOWN, shown);
   }, []);
   useEffect(() => {
-    if (!autoRead || (!active && !mini.length)) return;
+    if (!active && !mini.length) return;
     const readVisible = () => {
       if (document.visibilityState !== "visible" || !document.hasFocus()) return;
       const visible = active ? [...answers, ...mini] : mini;

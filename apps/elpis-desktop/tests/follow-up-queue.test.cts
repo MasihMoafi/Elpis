@@ -7,8 +7,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
 const { leaveSettings, openSettings } = require('./controls.cts');
-type Locator = { nth(n: number): Locator; boundingBox(): Promise<{ y: number; height: number } | null>; waitFor(options?: object): Promise<void>; click(): Promise<void>; fill(text: string): Promise<void>; inputValue(): Promise<string>; getAttribute(name: string): Promise<string | null>; count(): Promise<number>; getByText(text: string, options?: object): Locator; getByRole(role: string, options?: object): Locator };
-type Page = { locator(css: string): Locator; getByRole(role: string, options?: object): Locator; getByText(text: string | RegExp, options?: object): Locator; keyboard: { press(key: string): Promise<void> }; waitForFunction(fn: () => boolean): Promise<void>; evaluate<T>(fn: () => T): Promise<T> };
+import type { Locator, Page } from 'playwright-core';
 type Fixture = { page: Page; composer: Locator; posts: { path: string; body: { text: string } }[]; errors: unknown[]; open(id: string): Promise<void>; close(): Promise<void>; emit(name: string, data: object): void };
 
 async function using(options: object, run: (f: Fixture) => Promise<void>) {
@@ -126,6 +125,56 @@ test('one queued message: Send now, Edit in composer and Remove from queue', () 
   await tray.getByRole('button', { name: 'Remove from queue', exact: true }).click();
   await tray.waitFor({ state: 'detached' });
   assert.deepEqual(steered(f), ['send me now'], 'removing sends nothing');
+}));
+
+test('a narrow queue keeps the preview readable and its actions reachable by keyboard', () => using({}, async f => {
+  const { page } = f;
+  await page.setViewportSize({ width: 390, height: 480 });
+  const message = 'بررسی فایل ' + 'long_filename_'.repeat(30) + '.txt';
+  await queueMany(f, message);
+  const list = queueList(page);
+  const preview = list.getByText(message, { exact: true });
+  await preview.waitFor();
+  const bounds = await preview.evaluate(node => ({
+    direction: getComputedStyle(node).direction,
+    width: node.getBoundingClientRect().width,
+    row: node.closest('li')!.getBoundingClientRect().width,
+  }));
+  assert.equal(bounds.direction, 'rtl');
+  assert.ok(bounds.width > bounds.row / 2, 'the count and controls leave most of the row for the message');
+  await queueMany(f, 'second', 'third', 'fourth', 'fifth', 'sixth');
+  await page.getByText('6 messages queued').waitFor();
+  assert.ok(await list.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight > node.clientHeight));
+  const clear = page.getByRole('button', { name: 'Clear all', exact: true });
+  const header = await clear.boundingBox(), rows = await list.boundingBox();
+  assert.ok(header && rows && header.y + header.height <= rows.y, 'bulk actions share the header');
+  const toggle = page.getByRole('button', { name: 'Collapse queued messages' });
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await list.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Expand queued messages');
+  await page.keyboard.press('Space');
+  await list.waitFor();
+  await list.getByRole('button', { name: 'Edit in composer' }).first().press('Enter');
+  assert.equal(await f.composer.inputValue(), message);
+  await clear.click();
+  await list.waitFor({ state: 'detached' });
+  assert.deepEqual(steered(f), []);
+}));
+
+test('a file-only follow-up shows its name and returns the file to the composer for editing', () => using({}, async f => {
+  const name = 'گزارش-release.md';
+  await f.page.getByLabel('Choose files', { exact: true }).setInputFiles({
+    name, mimeType: 'text/markdown', buffer: Buffer.from('release notes'),
+  });
+  const attachments = f.page.getByRole('list', { name: 'Message attachments', exact: true });
+  await attachments.getByText(name, { exact: true }).waitFor();
+  await f.composer.press('Control+Enter');
+  const list = queueList(f.page);
+  await list.getByText(name, { exact: true }).waitFor();
+  await list.getByRole('button', { name: 'Edit in composer' }).click();
+  await attachments.getByText(name, { exact: true }).waitFor();
+  assert.deepEqual(steered(f), []);
 }));
 
 test('a message sent while the chat compacts its history waits in the queue and goes when compaction ends', () => using({ routes: { '/api/threads/chat-a/steer': () => ({ compacting: true }) } }, async f => {

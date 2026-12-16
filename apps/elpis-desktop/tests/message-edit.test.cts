@@ -9,7 +9,7 @@ const { fixture, CWD } = require('./parity-fixture.cts');
 const PROMPT = 'Private pencil verdict 714\n\nمتن فارسی';
 const user = (turnId: string, id: string, text: string) => ({ turnId, item: { id, type: 'userMessage', content: [{ type: 'text', text }] } });
 const reply = (turnId: string, text: string) => ({ turnId, item: { id: `reply-${turnId}`, type: 'agentMessage', text } });
-type Locator = { locator(selector: string): Locator; filter(options: object): Locator; getByRole(role: string, options?: object): Locator; click(): Promise<void>; dblclick(): Promise<void>; fill(value: string): Promise<void>; press(value: string): Promise<void>; inputValue(): Promise<string>; innerText(): Promise<string>; count(): Promise<number>; waitFor(): Promise<void> };
+type Locator = { evaluate<T>(fn: (element: Element) => T): Promise<T>; locator(selector: string): Locator; filter(options: object): Locator; getByRole(role: string, options?: object): Locator; click(): Promise<void>; dblclick(): Promise<void>; fill(value: string): Promise<void>; press(value: string): Promise<void>; inputValue(): Promise<string>; innerText(): Promise<string>; count(): Promise<number>; waitFor(): Promise<void> };
 type Page = { locator(selector: string): Locator; getByRole(role: string, options: object): Locator; getByText(text: string, options: object): Locator };
 type Fixture = {
   emit(event: string, data: object): void;
@@ -45,6 +45,30 @@ async function using(t: TestContext, extra: Record<string, unknown>, run: (f: Fi
   await run(f, { history, allow: () => { fail = false; } });
   assert.deepEqual(f.errors, []);
 }
+
+test('draft, sent message and inline edit keep the same text insets', t => using(t, {}, async ({ page, composer }) => {
+  const geometry = (field: Locator) => field.evaluate(element => {
+    const frame = element.closest('.composer, .message.user')!.getBoundingClientRect();
+    const box = element.getBoundingClientRect(), style = getComputedStyle(element);
+    return {
+      left: box.left - frame.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+      right: frame.right - box.right + parseFloat(style.borderRightWidth) + parseFloat(style.paddingRight),
+      top: box.top - frame.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop),
+      lineHeight: style.lineHeight, fontSize: style.fontSize,
+    };
+  });
+  await composer.fill(PROMPT);
+  const draft = await geometry(composer);
+  assert.deepEqual(draft, { left: 13, right: 13, top: 6, lineHeight: '22px', fontSize: '14px' });
+  const sent = page.locator('.user-turn').filter({ hasText: PROMPT }).locator('.message-body');
+  assert.deepEqual(await geometry(sent), draft);
+  await sent.dblclick();
+  const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
+  assert.equal(await edit.inputValue(), PROMPT);
+  assert.deepEqual(await geometry(edit), draft);
+  await edit.press('Escape');
+  assert.deepEqual(await geometry(sent), draft);
+}));
 
 test('a complete recent Claude turn edits with an older cursor; Cancel/Escape and failed Send preserve input', t => using(t, {}, async (f, control) => {
   const { page, composer } = f;
