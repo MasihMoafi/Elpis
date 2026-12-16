@@ -100,6 +100,133 @@ test('Dictate with changes the open composer without recording, sending or switc
   } finally { await f.close(); }
 });
 
+test('Voice shows the selected dictation provider while loading, explains a missing key and recovers', async () => {
+  const catalog = Promise.withResolvers<void>();
+  const saving = Promise.withResolvers<void>();
+  const requestId = 'ea8e53c0-691e-4386-8094-5c31d44e6516';
+  let connected = false;
+  const f = await fixture({ colorScheme: 'dark', routes: {
+    '/api/voice': () => ({ available: true, voices: ['ember', 'maple'], voice: 'ember' }),
+    '/api/tools/transcription': () => ({ available: true, backend: 'codex', label: 'ChatGPT sign-in (cloud)' }),
+    '/api/mcp': async body => {
+      if (body) {
+        await saving.promise;
+        return { __http: 409, error: 'Backend refused the write' };
+      }
+      return { version: 'v1', write: { available: true }, servers: [
+        { name: 'whispertype', whispertype: { backend: 'codex', everyChat: true, model: null } },
+      ] };
+    },
+    '/api/models': async (_body, url, response) => {
+      if (url.searchParams.get('inputModality') !== 'audio') return { data: [] };
+      await catalog.promise;
+      if (connected) return { data: [{ id: 'mic', model: 'mic', displayName: 'Audio model' }] };
+      response.writeHead(502, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({
+        error: 'Add an API key for this connection (or set OPENROUTER_API_KEY for Elpis), then refresh its models.',
+        code: 'ELPIS_REQUEST_FAILED', requestId,
+      }));
+    },
+  } });
+  try {
+    const { page } = f;
+    await openSettings(page, 'Voice');
+    const panel = page.getByRole('tabpanel', { name: 'Voice', exact: true });
+    const form = panel.getByRole('form', { name: 'Transcription settings' });
+    const router = form.getByRole('radio', { name: 'OpenRouter' });
+    const gpt = form.getByRole('radio', { name: 'ChatGPT' });
+    const save = form.getByRole('button', { name: 'Save transcription settings' });
+    const model = form.getByRole('combobox', { name: 'OpenRouter transcription model', exact: true });
+    await form.getByText('Configured', { exact: true }).waitFor();
+    await router.click();
+    assert.equal(await router.getAttribute('aria-checked'), 'true');
+    await form.getByText('Checking…', { exact: true }).waitFor();
+    assert.doesNotMatch(await form.innerText(), /Configured|ChatGPT sign-in/);
+    catalog.resolve();
+    await form.getByText('API key needed', { exact: true }).waitFor();
+    assert.match(await form.innerText(), /Add your OpenRouter API key in Models & accounts/);
+    assert.doesNotMatch(await form.innerText(), /Configured|ChatGPT sign-in|OPENROUTER_API_KEY|ELPIS_|ea8e53c0/);
+    assert.ok(await save.isDisabled() && await model.isDisabled());
+    for (const width of [1240, 545]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'no clipped dictation fields');
+      const field = await model.boundingBox(), action = await save.boundingBox();
+      assert.ok(field && action && field.x >= 0 && field.x + field.width <= width + 1);
+      if (width === 1240) assert.ok(Math.abs(field.x + field.width - action.x - action.width) <= 1, 'aligned right edges');
+      if (process.env.ELPIS_VOICE_SHOTS) {
+        await fs.mkdir(process.env.ELPIS_VOICE_SHOTS, { recursive: true });
+        await page.screenshot({ path: path.join(process.env.ELPIS_VOICE_SHOTS, `voice-missing-key-${width}.png`) });
+      }
+    }
+    await form.getByText('Technical details', { exact: true }).press('Enter');
+    await form.getByText(requestId, { exact: false }).waitFor();
+    assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'long diagnostics wrap');
+    await gpt.click();
+    await form.getByText('Configured', { exact: true }).waitFor();
+    assert.doesNotMatch(await form.innerText(), /API key needed|OPENROUTER_API_KEY/);
+    connected = true;
+    await router.click();
+    await form.getByText('Model needed', { exact: true }).waitFor();
+    await chooseOption(model, 'mic');
+    await form.getByText('Not saved', { exact: true }).waitFor();
+    await save.click();
+    await form.getByRole('status').filter({ hasText: 'Saving…' }).waitFor();
+    assert.equal(await router.getAttribute('aria-checked'), 'true');
+    assert.equal(await save.isDisabled(), true);
+    saving.resolve();
+    await form.getByRole('alert').filter({ hasText: 'Couldn’t save dictation' }).waitFor();
+    await form.getByText('Configured', { exact: true }).waitFor();
+    assert.equal(await gpt.getAttribute('aria-checked'), 'true');
+    assert.doesNotMatch(await form.innerText(), /Backend refused/);
+    assert.equal(f.posts.filter(post => post.path === '/api/mcp').length, 1);
+    assert.equal(f.posts.some(post => post.path === '/api/tools/transcription'), false);
+    assert.deepEqual(f.errors, []);
+  } finally { catalog.resolve(); saving.resolve(); await f.close(); }
+});
+
+test('the voice picker shows Maple while saving and restores the previous voice after a refused change', async () => {
+  const saving = Promise.withResolvers<void>();
+  const failing = Promise.withResolvers<void>();
+  let voice = 'ember';
+  const voices = ['ember', 'maple'];
+  const f = await fixture({ routes: {
+    '/api/voice': () => ({ available: true, voices, voice }),
+    '/api/voice/choice': async body => {
+      if (body.voice === 'ember') {
+        await failing.promise;
+        return { __http: 503, error: 'Unexpected backend response' };
+      }
+      await saving.promise;
+      voice = body.voice;
+      return { available: true, voices, voice };
+    },
+    '/api/mcp': () => ({ version: 'v1', servers: [], write: { available: false } }),
+    '/api/tools/transcription': () => ({ available: false }),
+  } });
+  try {
+    const { page } = f;
+    await openSettings(page, 'Voice');
+    const panel = page.getByRole('tabpanel', { name: 'Voice', exact: true });
+    const choice = panel.getByRole('combobox', { name: 'Voice chat voice', exact: true });
+    await choice.filter({ hasText: 'Ember' }).waitFor();
+    await chooseOption(choice, 'maple');
+    assert.equal(await controlValue(choice), 'maple');
+    assert.equal(await choice.innerText(), 'Maple');
+    assert.equal(await choice.getAttribute('aria-busy'), 'true');
+    assert.equal(voice, 'ember');
+    saving.resolve();
+    await panel.getByText('Voice saved.', { exact: true }).waitFor();
+    await chooseOption(choice, 'ember');
+    assert.equal(await controlValue(choice), 'ember');
+    failing.resolve();
+    await panel.getByRole('alert').filter({ hasText: 'Couldn’t update the voice' }).waitFor();
+    assert.equal(await controlValue(choice), 'maple');
+    assert.equal(await choice.isEnabled(), true);
+    assert.doesNotMatch(await panel.innerText(), /Unexpected backend response|Voice saved/);
+    assert.deepEqual(f.errors, []);
+  } finally { saving.resolve(); failing.resolve(); await f.close(); }
+});
+
 test('Voice refreshes account and MCP setup while preserving unsaved transcription fields', async () => {
   let version = 1, enabled = false, signedIn = false, catalogFailed = true, selectedVoice = 'cove';
   let releaseVoice: (() => void) | undefined, releaseStatus: (() => void) | undefined; let voiceStarted: () => void = () => { throw Error('Voice start is unavailable'); };
@@ -131,7 +258,10 @@ test('Voice refreshes account and MCP setup while preserving unsaved transcripti
     await panel.getByText('WhisperType is disabled.', { exact: true }).waitFor();
     assert.equal(await voice.isDisabled(), true);
     await panel.getByText('Advanced: transcription', { exact: true }).click();
-    await panel.getByRole('status').filter({ hasText: 'OpenRouter models unavailable: Audio catalog temporarily unavailable' }).waitFor();
+    await panel.getByRole('status').filter({ hasText: 'Couldn’t load audio models.' }).waitFor();
+    assert.doesNotMatch(await panel.innerText(), /Audio catalog temporarily unavailable/);
+    await panel.getByText('Technical details', { exact: true }).click();
+    await panel.getByText('Audio catalog temporarily unavailable', { exact: true }).waitFor();
     await panel.getByText('Advanced: custom model', { exact: true }).click();
     const model = panel.getByRole('textbox', { name: 'Custom OpenRouter transcription model', exact: true });
     await model.fill('my/unsaved-audio-model');

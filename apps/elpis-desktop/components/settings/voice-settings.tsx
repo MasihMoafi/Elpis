@@ -14,7 +14,7 @@ import {
   SettingsHeader,
   SettingsNotice,
 } from "@/components/settings/rows";
-import { errorText } from "@/lib/error-text.mts";
+import { errorText, plainMessage } from "@/lib/error-text.mts";
 
 type Backend = "openrouter" | "codex" | "local";
 /** "auto" saves no explicit engine: the bridge then uses the ChatGPT sign-in while Elpis is signed in to ChatGPT, else Local. */
@@ -32,6 +32,27 @@ function readVoice(data: VoiceConfig): VoiceConfig {
   return data;
 }
 const message = (e: unknown) => errorText(e);
+const needsKey = (detail = "") => /add (?:an?|one) (?:OpenRouter )?API key|OPENROUTER_API_KEY/i.test(detail);
+const ENGINE = { auto: "Automatic", codex: "ChatGPT", local: "Local WhisperType", openrouter: "OpenRouter" };
+
+function Details({ detail }: { detail: string }) {
+  return (
+    <Disclosure className="min-w-0 text-xs text-muted-foreground">
+      <DisclosureSummary>Technical details</DisclosureSummary>
+      <p className="select-text [overflow-wrap:anywhere]" dir="auto">{detail}</p>
+    </Disclosure>
+  );
+}
+
+function VoiceProblem({ summary, detail }: { summary: string; detail: string }) {
+  return (
+    <div className="settings-field-stack">
+      <SettingsNotice tone="alert">{summary}</SettingsNotice>
+      <Details detail={detail} />
+    </div>
+  );
+}
+
 const FALLBACK_NOTE: Record<Fallback, string> = {
   auto: "Uses the ChatGPT sign-in while Elpis is signed in to ChatGPT, otherwise Local WhisperType.",
   local: "Audio stays on this computer. Uses your installed WhisperType model.",
@@ -42,12 +63,16 @@ const FALLBACK_NOTE: Record<Fallback, string> = {
 /** One engine for every chat, or let each chat choose and keep its existing fallback. */
 function WhisperTypeSettings({
   server,
+  route,
+  refreshing,
   save,
   active,
   refreshKey,
   disabled = false,
 }: {
   server: Pick<VoiceServer, "whispertype">;
+  route: Route | null;
+  refreshing: boolean;
   save: (body: Record<string, unknown>) => Promise<void>;
   active: boolean;
   refreshKey: number;
@@ -67,25 +92,26 @@ function WhisperTypeSettings({
   const selected = mode === "provider" ? backend : mode;
   const needsModel = selected === "openrouter" && !model.trim();
   const [models, setModels] = useState<Model[]>([]);
-  const [catalogStatus, setCatalogStatus] = useState("Loading OpenRouter audio models…");
+  const [catalogError, setCatalogError] = useState("");
+  const [readingModels, setReadingModels] = useState(true);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [saved, setSaved] = useState(false);
   useEffect(() => {
     if (!active || !showModels) return;
     let disposed = false;
-    setCatalogStatus("Loading OpenRouter audio models…");
+    setReadingModels(true);
+    setCatalogError("");
+    setModels([]);
     api<{ data: Model[] }>("/models?provider=openrouter&inputModality=audio")
       .then(result => {
         if (!Array.isArray(result?.data)) throw unreadable("OpenRouter audio models");
-        if (!disposed) {
-          setModels(result.data);
-          setCatalogStatus(result.data.length ? "" : "OpenRouter returned no models that accept audio input.");
-        }
+        if (!disposed) setModels(result.data);
       })
       .catch(e => {
-        if (!disposed) setCatalogStatus(`OpenRouter models unavailable: ${message(e)}`);
-      });
+        if (!disposed) setCatalogError(message(e));
+      })
+      .finally(() => { if (!disposed) setReadingModels(false); });
     return () => {
       disposed = true;
     };
@@ -93,10 +119,38 @@ function WhisperTypeSettings({
   const customModels = [...new Set([server.whispertype?.model, model])].filter(
     (value): value is string => !!value && !models.some(item => item.model === value),
   );
+  // The bridge describes the saved route. A different radio or fallback is
+  // only a draft, and the model catalog alone cannot confirm transcription.
+  const changed = mode !== savedMode || selected !== savedBackend || (selected === "openrouter" && model !== savedModel);
+  const mismatch = selected !== "auto" && route?.backend && route.backend !== selected;
+  const missingKey = selected === "openrouter" &&
+    ((showModels && needsKey(catalogError)) || (savedBackend === "openrouter" && needsKey(route?.reason)));
+  const checking = refreshing || (selected === "openrouter" && showModels && readingModels);
+  const configured = !changed && !mismatch && route?.available;
+  const status = busy ? "Saving…" : missingKey ? "API key needed" : checking ? "Checking…"
+    : needsModel ? "Model needed" : changed ? "Not saved" : configured ? "Configured" : "Unavailable";
+  const reason = !changed && !route?.available && route?.reason ? plainMessage(route.reason) : "";
+  const knownReason = [
+    "WhisperType is disabled.", "Sign in to ChatGPT ", "Set up WhisperType ",
+    "Choose a transcription engine ", "Set the OpenRouter transcription model ",
+  ].some(prefix => reason.startsWith(prefix));
+  const provider = mode === "provider" ? `Per chat · ${ENGINE[selected]} fallback` : ENGINE[selected];
+  const savedProvider = route?.label || ENGINE[selected];
+  const statusHelp = missingKey ? "Add your OpenRouter API key in Models & accounts."
+    : changed || checking || busy ? provider
+    : configured ? (mode === "provider" ? `Per chat · ${savedProvider} fallback` : savedProvider)
+    : knownReason ? reason : `Check ${ENGINE[selected]} dictation settings.`;
+  const catalogHelp = readingModels ? "Loading OpenRouter audio models…"
+    : needsKey(catalogError) ? (missingKey ? "Choose an audio model after connecting." : "Add an API key for this connection. Open Models & accounts.")
+    : catalogError ? "Couldn’t load audio models. Check the connection or enter a custom model."
+    : !models.length ? "No audio models found. Enter a custom model."
+    : mode === "openrouter" ? "Used for dictation in every chat." : "Choose a model that accepts audio.";
+  const blocked = disabled || busy || refreshing || needsModel || missingKey;
+  const warning = status === "Unavailable" || status === "API key needed" || status === "Model needed";
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     event.stopPropagation();
-    if (busy || disabled || needsModel) return;
+    if (blocked) return;
     setBusy(true);
     setError("");
     setSaved(false);
@@ -112,21 +166,24 @@ function WhisperTypeSettings({
       setModelDraft(null);
       setSaved(true);
     } catch (e) {
+      setModeDraft(null);
+      setBackendDraft(null);
       setError(message(e));
     } finally {
       setBusy(false);
     }
   }
   const modelRow = (
-    <SettingRow
-      title="OpenRouter transcription model"
-      description={
-        mode === "openrouter"
-          ? "Used for dictation in every chat."
-          : "OpenRouter needs a model that accepts audio input."
-      }
-    >
-      <div className="settings-field-stack text-sm">
+    <>
+      <SettingRow
+        title="OpenRouter transcription model"
+        description={
+          <>
+            <span id="openrouter-transcription-status" role="status">{catalogHelp}</span>
+            {catalogError && <Details detail={catalogError} />}
+          </>
+        }
+      >
         <OptionSelect
           aria-label="OpenRouter transcription model"
           aria-describedby="openrouter-transcription-status"
@@ -150,12 +207,12 @@ function WhisperTypeSettings({
             </option>
           ))}
         </OptionSelect>
-        <span id="openrouter-transcription-status" role="status" className="text-xs text-muted-foreground">
-          {catalogStatus}
-        </span>
-        <Disclosure>
-          <DisclosureSummary className="cursor-pointer">Advanced: custom model</DisclosureSummary>
+      </SettingRow>
+      <Disclosure>
+        <DisclosureSummary className="px-4 py-3 text-sm text-muted-foreground">Advanced: custom model</DisclosureSummary>
+        <SettingRow title="Model ID">
           <Input
+            className="settings-choice"
             aria-label="Custom OpenRouter transcription model"
             value={model}
             onChange={e => {
@@ -165,9 +222,9 @@ function WhisperTypeSettings({
             maxLength={200}
             disabled={disabled || busy}
           />
-        </Disclosure>
-      </div>
-    </SettingRow>
+        </SettingRow>
+      </Disclosure>
+    </>
   );
   return (
     <form
@@ -176,6 +233,16 @@ function WhisperTypeSettings({
       }}
       aria-label="Transcription settings"
     >
+      <SettingRow title="Status" description={
+        <>
+          {statusHelp}
+          {!knownReason && reason && !missingKey && <Details detail={route?.reason ?? reason} />}
+        </>
+      }>
+        <span role="status" className={`settings-badge${status === "Configured" ? " ok" : warning ? " warn" : ""}`}>
+          {status}
+        </span>
+      </SettingRow>
       <SettingRow
         title="Dictate with"
         description={mode === "provider" ? "Use each chat’s provider when available." : FALLBACK_NOTE[mode]}
@@ -192,6 +259,8 @@ function WhisperTypeSettings({
           ]}
           onChange={next => {
             setSaved(false);
+            setError("");
+            if (next !== mode) setExpanded(false);
             setModeDraft(next === savedMode ? null : next);
           }}
         />
@@ -225,7 +294,7 @@ function WhisperTypeSettings({
       <SettingsActions
         feedback={
           error ? (
-            <SettingsNotice tone="alert">{error}</SettingsNotice>
+            <VoiceProblem summary="Couldn’t save dictation. Check your settings and try again." detail={error} />
           ) : saved ? (
             <SettingsNotice>Transcription settings saved.</SettingsNotice>
           ) : null
@@ -235,7 +304,7 @@ function WhisperTypeSettings({
           type="submit"
           variant="outline"
           aria-label="Save transcription settings"
-          disabled={disabled || busy || needsModel}
+          disabled={blocked}
         >
           {busy ? "Saving…" : "Save"}
         </Button>
@@ -251,6 +320,7 @@ const named = (voice: string) => voice.charAt(0).toUpperCase() + voice.slice(1);
  * (Masih, 23 Oct: "make it configurable, the voice that is"). Without a ChatGPT sign-in there is nothing to choose, and the row says so. */
 function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: number }) {
   const [speaking, setSpeaking] = useState<Speaking | null>(null);
+  const [pendingVoice, setPendingVoice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [saved, setSaved] = useState(false);
@@ -262,6 +332,7 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
       const value = await api<Speaking>("/voice");
       if (read === request.current) {
         setSpeaking(value);
+        setPendingVoice(null);
         setError("");
       }
     } catch (e) {
@@ -278,6 +349,7 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
   }, [active, refreshKey, load]);
   async function choose(voice: string) {
     const write = ++request.current;
+    setPendingVoice(voice);
     setBusy(true);
     setError("");
     setSaved(false);
@@ -287,8 +359,9 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
       else if (showing.current) await load();
       setSaved(true);
     } catch (e) {
-      setError(message(e));
+      if (write === request.current) setError(message(e));
     } finally {
+      setPendingVoice(null);
       setBusy(false);
     }
   }
@@ -302,7 +375,8 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
         <OptionSelect
           aria-label="Voice chat voice"
           className="settings-choice"
-          value={voices.length ? (speaking?.voice ?? "") : ""}
+          value={voices.length ? (pendingVoice ?? speaking?.voice ?? "") : ""}
+          aria-busy={busy}
           disabled={busy || !voices.length}
           onChange={e => void choose(e.target.value)}
         >
@@ -317,11 +391,11 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
           )}
         </OptionSelect>
       </SettingRow>
-      {(error || saved) && (
+      {(busy || error || saved) && (
         <SettingsActions
           feedback={
-            error ? (
-              <SettingsNotice tone="alert">{error}</SettingsNotice>
+            busy ? <SettingsNotice>Saving voice…</SettingsNotice> : error ? (
+              <VoiceProblem summary="Couldn’t update the voice. Check ChatGPT and try again." detail={error} />
             ) : (
               <SettingsNotice>Voice saved.</SettingsNotice>
             )
@@ -385,42 +459,36 @@ export function VoiceSettings({
         return;
       }
       setConfig(next);
-      const status = await api<Route>("/tools/transcription");
-      if (write === request.current) {
-        setRoute(status);
-        setLoading(false);
+      setRoute(null);
+      // The write already succeeded. A failed follow-up read must not claim
+      // the choice was rolled back or display the previous provider's status.
+      try {
+        const status = await api<Route>("/tools/transcription");
+        if (write === request.current) setRoute(status);
+      } catch (e) {
+        if (write === request.current) setRoute({ available: false, reason: message(e) });
       }
     } catch (e) {
-      await load();
+      if (write === request.current && showing.current) void load();
       throw e;
     }
   }
   return (
     <div aria-label="Voice">
       <SettingsHeader title="Voice" description="Voice preferences for this device." />
-      {error && <SettingsNotice tone="alert">Could not read voice settings: {error}</SettingsNotice>}
+      {error && <VoiceProblem summary="Couldn’t load voice settings. Reopen Voice to retry." detail={error} />}
       {!config && !error && <SettingsNotice>Reading voice settings…</SettingsNotice>}
       <VoiceChoice active={active} refreshKey={refreshKey} />
       {config && (
         <SettingsGroup title="Dictation">
-          <SettingRow
-            title="Status"
-            description={
-              route?.available
-                ? route.label || "Dictation is configured."
-                : (route?.reason ?? "Status not reported.")
-            }
-          >
-            <span className={`settings-badge ${route?.available ? "ok" : "warn"}`}>
-              {route?.available ? "Configured" : "Unavailable"}
-            </span>
-          </SettingRow>
           {server ? (
             <WhisperTypeSettings
               server={server}
+              route={route}
+              refreshing={loading}
               active={active}
               refreshKey={refreshKey}
-              disabled={!config.write?.available || loading}
+              disabled={!config.write?.available}
               save={save}
             />
           ) : (
