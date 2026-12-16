@@ -14,15 +14,28 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SearchField } from "@/components/ui/search-field";
 import type { Thread } from "@/lib/api";
 import type { createChatNavigation } from "@/lib/chat-navigation";
 import { savePreferences, type useAppPreferences } from "@/lib/preferences";
-import { SIDEBAR_SECTIONS, setSidebarSection } from "@/lib/sidebar-sections";
+import {
+  orderedSidebarPages,
+  resetSidebarPages,
+  SCHEDULE_LABEL,
+  setSidebarPageVisible,
+  setSidebarSection,
+  sidebarPageVisible,
+  SIDEBAR_SECTIONS,
+  type SidebarPageKey,
+} from "@/lib/sidebar-sections";
 import { shortcutHint, shortcutTitle } from "@/lib/shortcuts";
 import { SIDEBAR, type useAppearance } from "@/lib/use-appearance";
 import type { useLoveActivity } from "@/lib/use-love-activity";
@@ -56,6 +69,26 @@ type Props = {
 
 function SidebarSections({ preferences }: Pick<Props, "preferences">) {
   const [error, setError] = useState("");
+  function update(action: string, save: () => void) {
+    try {
+      save();
+      setError("");
+    } catch {
+      setError(`Could not ${action}. Try again.`);
+    }
+  }
+  function pageItem(id: SidebarPageKey, name: string) {
+    return (
+      <DropdownMenuCheckboxItem
+        key={id}
+        checked={sidebarPageVisible(preferences, id)}
+        closeOnClick={false}
+        onCheckedChange={visible => update(`save ${name}`, () => setSidebarPageVisible(id, visible))}
+      >
+        {name}
+      </DropdownMenuCheckboxItem>
+    );
+  }
   return (
     <DropdownMenu onOpenChange={() => setError("")}>
       <DropdownMenuTrigger
@@ -71,31 +104,29 @@ function SidebarSections({ preferences }: Pick<Props, "preferences">) {
               key={key}
               checked={preferences[key]}
               closeOnClick={false}
-              onCheckedChange={visible => {
-                try {
-                  setSidebarSection(key, visible);
-                  setError("");
-                } catch {
-                  setError(`Could not save ${title}. Try again.`);
-                }
-              }}
+              onCheckedChange={visible => update(`save ${title}`, () => setSidebarSection(key, visible))}
             >
               {title}
             </DropdownMenuCheckboxItem>
           ))}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>Pages</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent aria-label="Pages" className="max-h-(--available-height) w-48 overflow-y-auto">
+            {orderedSidebarPages(preferences).map(({ id, name }) =>
+              id === "canvas" ? [pageItem(id, name), pageItem("schedule", SCHEDULE_LABEL)] : pageItem(id, name),
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem closeOnClick={false} onClick={() => update("reset pages", resetSidebarPages)}>
+              Reset pages
+            </DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
         <DropdownMenuCheckboxItem
           checked={preferences.sidebarSectionIcons}
           closeOnClick={false}
-          onCheckedChange={sidebarSectionIcons => {
-            try {
-              savePreferences({ sidebarSectionIcons });
-              setError("");
-            } catch {
-              setError("Could not save section icons. Try again.");
-            }
-          }}
+          onCheckedChange={sidebarSectionIcons => update("save section icons", () => savePreferences({ sidebarSectionIcons }))}
         >
           Use section icons
         </DropdownMenuCheckboxItem>
@@ -127,6 +158,7 @@ export function WorkspaceSidebar({
 }: Props) {
   const { dark, setTheme, sidebarWidth, resizeSidebar } = appearance;
   const { view } = pages;
+  const showSchedule = sidebarPageVisible(preferences, "schedule");
   const { accountRefresh, connected } = runtime;
   return (
     <aside className={`sidebar${sidebar ? " open" : ""}`} aria-label="Workspace navigation" onKeyDown={sidebarKeys}>
@@ -183,9 +215,9 @@ export function WorkspaceSidebar({
                 className={page.id === "loveSpot" ? "accent-scope" : undefined}
                 aria-label={page.name}
                 aria-description={page.id === "loveSpot" && loveActivity.unread ? "Unread board reply" : undefined}
-                data-shortcut={page.id === "canvas" && sidebarWidth < 304 ? undefined : shortcutHint(shortcut, preferences)}
+                data-shortcut={page.id === "canvas" && showSchedule && sidebarWidth < 304 ? undefined : shortcutHint(shortcut, preferences)}
                 aria-current={
-                  (view === page.id && !scheduleTab) || (page.id === "mother" && view === "chat" && selected?.motherAgent)
+                  (view === page.id && (!scheduleTab || !showSchedule)) || (page.id === "mother" && view === "chat" && selected?.motherAgent)
                     ? "page"
                     : undefined
                 }
@@ -203,13 +235,13 @@ export function WorkspaceSidebar({
               </Button>
             }
           />;
-          if (page.id !== "canvas") return row;
+          if (page.id !== "canvas" || !showSchedule) return row;
           return <div key={page.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-0.5">
             {row}
-            <Button data-nav-action="" variant="ghost" aria-label="Schedule" title="Schedule automations"
+            <Button data-nav-action="" variant="ghost" aria-label={SCHEDULE_LABEL} title="Schedule automations"
               aria-current={view === "canvas" && scheduleTab ? "page" : undefined}
               onClick={() => { pages.setWorkflowTab("scheduled"); show("canvas"); }}>
-              {sidebarWidth >= 240 && "Schedule"}
+              {sidebarWidth >= 240 && SCHEDULE_LABEL}
               <CalendarClock size={16} />
             </Button>
           </div>;

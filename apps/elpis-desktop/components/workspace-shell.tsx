@@ -348,6 +348,8 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                   />
                   <WorkspaceGuideAndLab view={workspace.view} show={workspace.show} />
                   <WorkflowPages
+                    teamRoot={workspace.teamRoot}
+                    waitingIds={workspace.waitingIds}
                     pages={workspace.pages}
                     sidebarModel={workspace.sidebarModel}
                     projectState={workspace.projectState}

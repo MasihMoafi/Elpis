@@ -1,7 +1,62 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
-const { fixture } = require('./parity-fixture.cts');
+const { fixture, THREADS } = require('./parity-fixture.cts');
+
+test('Map follows a paged native team through the leads to the last worker', async () => {
+  const root = { ...THREADS[0], status: { type: 'active' } };
+  const member = (id: string, parent: string) => ({
+    id, name: id, cwd: root.cwd, status: { type: 'active' },
+    source: { subAgent: { thread_spawn: { parent_thread_id: parent, agent_path: parent === root.id ? `/root/${id}` : `/root/${parent}/${id}` } } },
+  });
+  const leads = Array.from({ length: 5 }, (_, i) => member(`lead-${i + 1}`, root.id));
+  const workers = leads.flatMap(lead => Array.from({ length: 9 }, (_, i) => member(`${lead.id}-worker-${i + 1}`, lead.id)));
+  const team = [...leads, ...workers];
+  const last = workers.at(-1)!;
+  const f = await fixture({ width: 1440, height: 1280, running: true, threads: [root, ...THREADS.slice(1), ...team],
+    storage: { 'elpis-workflows-view-v1': 'map' }, routes: {
+      '/api/sessions-map': () => ({ nodes: [], edges: [] }),
+      '/api/workflows/workspace': () => ({ cwd: root.cwd }),
+      '/api/threads': (_: unknown, url: URL) => {
+        const ancestor = url.searchParams.get('ancestorThreadId');
+        if (url.searchParams.get('archived') === 'true') return { data: [], nextCursor: null };
+        if (!ancestor) return { data: [root, ...THREADS.slice(1)], nextCursor: null };
+        if (ancestor !== root.id) return { data: [], nextCursor: null };
+        return url.searchParams.get('cursor') === 'remaining'
+          ? { data: [leads.at(-1), ...workers.slice(20)], nextCursor: null }
+          : { data: [root, ...leads, ...workers.slice(0, 20)], nextCursor: 'remaining' };
+      },
+      [`/api/threads/${last.id}`]: () => ({ thread: last, nextCursor: null,
+        data: [{ turnId: 'work', item: { id: 'output', type: 'agentMessage', text: 'Final worker result' } }] }),
+    },
+  });
+  try {
+    await f.open(root.id);
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    const map = page.getByRole('region', { name: 'Sessions map' });
+    const nodes = map.locator('.react-flow__node');
+    const edges = map.locator('.react-flow__edge');
+    await edges.nth(49).waitFor({ state: 'attached' });
+    const cards: { id: string; y: number; clickable: boolean }[] = await nodes.evaluateAll((elements: HTMLElement[]) => elements.map(el => ({
+      id: el.dataset.id!, y: el.getBoundingClientRect().y, clickable: getComputedStyle(el).pointerEvents !== 'none',
+    })));
+    assert.deepEqual(cards.map(card => card.id).sort(), [root, ...team].map(t => `thread:${t.id}`).sort());
+    assert.ok(cards.every(card => card.clickable));
+    const wires = await edges.evaluateAll((elements: Element[]) => elements.map(el => el.getAttribute('data-id')).sort());
+    assert.deepEqual(wires, team.map(t => `thread:${t.source.subAgent.thread_spawn.parent_thread_id}:thread:${t.id}`).sort());
+    const positions = new Map(cards.map(({ id, y }) => [id, y]));
+    for (const lead of leads) {
+      const ys = workers.filter(w => w.source.subAgent.thread_spawn.parent_thread_id === lead.id)
+        .map(w => positions.get(`thread:${w.id}`)!).sort((a, b) => a - b);
+      assert.ok(Math.abs(positions.get(`thread:${lead.id}`)! - ys[4]!) < 4, `${lead.id} is centered on its workers`);
+    }
+    await map.getByRole('button', { name: /fit view/i }).click();
+    await map.locator(`.react-flow__node[data-id="thread:${last.id}"]`).click();
+    await page.locator(`.chat-scroll[data-thread="${last.id}"]`).getByText('Final worker result', { exact: true }).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 const graph = {
   nodes: [

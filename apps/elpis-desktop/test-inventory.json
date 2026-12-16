@@ -1,6 +1,7 @@
 {
   "fast": [
     "tests/codebase-metrics.test.mts",
+    "tests/session-team-map.test.mts",
     "tests/working-shapes.test.mts",
     "tests/love-spot-leave.test.cts",
     "tests/router-history.test.mts",
@@ -466,6 +467,8 @@
     "tests/workflow.test.cts",
     "tests/agent-runs.test.cts",
     "tests/agents-icon.test.cts",
+    "tests/session-team-navigation.test.cts",
+    "tests/sidebar-page-controls.test.cts",
     "tests/personal.test.cts",
     "tests/night-workflows.test.cts",
     "tests/message-edit.test.cts",

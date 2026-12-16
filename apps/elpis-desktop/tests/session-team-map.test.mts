@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { Thread } from "../lib/api.ts";
+import { sessionTeamMap } from "../lib/session-team-map.ts";
+import type { MapNode, SessionsGraph } from "../lib/sessions-map.ts";
+
+const root: Thread = { id: "current", name: "Review", cwd: "/project", status: { type: "idle" } };
+const empty: SessionsGraph = { nodes: [], edges: [] };
+const child = (id: string, parentThreadId = root.id, type = "idle"): Thread =>
+  ({ id, parentThreadId, status: { type } });
+const edge = (parent: string, child: string) => ({ source: "thread:" + parent, target: "thread:" + child });
+const node = (id: string, kind: MapNode["kind"] = "agent"): MapNode =>
+  ({ id: "thread:" + id, threadId: id, title: id, kind, state: "idle" });
+
+function assertTeam(graph: SessionsGraph, descendants: Thread[]) {
+  const expected = [root, ...descendants];
+  assert.equal(graph.nodes.length, expected.length, "one card per thread");
+  assert.equal(graph.edges.length, descendants.length, "one parent per agent");
+  const cards = new Map(graph.nodes.map(card => [card.threadId, card]));
+  for (const thread of expected) {
+    const card = cards.get(thread.id);
+    assert.equal(card?.id, "thread:" + thread.id);
+    assert.equal(card?.kind, thread.id === root.id ? "chat" : "agent");
+  }
+  assert.deepEqual(new Set(graph.edges), new Set(descendants.map(t => edge(t.parentThreadId!, t.id))));
+}
+
+test("a worker beyond the first hundred stays under its idle lead without pulling in other chats", () => {
+  const lead = child("lead");
+  const workers = Array.from({ length: 121 }, (_, i) => child("agent-" + i, lead.id, i === 120 ? "active" : "idle"));
+  const history = [
+    { ...root, id: "same-project" }, child("other-agent", "same-project", "active"),
+    { ...root, id: "older-project", cwd: "/older" }, child("historic", "older-project"),
+  ];
+  const graph = sessionTeamMap(root, [...history, ...workers, lead], [], new Set(), empty);
+  assertTeam(graph, [lead, ...workers]);
+  assert.deepEqual(graph.nodes.filter(node => node.state === "working").map(node => node.threadId), ["agent-120"]);
+  assert.equal(graph.nodes.find(node => node.threadId === lead.id)?.state, "idle");
+});
+
+test("five leads and forty-five workers retain their own parents across duplicate live and saved observations", () => {
+  const team = Array.from({ length: 5 }, (_, i) => {
+    const lead = child("lead-" + i);
+    return [lead, ...Array.from({ length: 9 }, (_, j) => child("worker-" + i + "-" + j, lead.id))];
+  }).flat();
+  const saved = {
+    nodes: [node(root.id, "chat"), ...team.map(t => node(t.id))],
+    edges: team.map(t => edge(t.parentThreadId!, t.id)),
+  };
+  const live = team.map(t => ({ ...t, status: { type: "active" } }));
+  const graph = sessionTeamMap(root, [root, ...team], [...live].reverse(), new Set(), saved);
+  assertTeam(graph, team);
+  assert.equal(graph.nodes.filter(card => card.state === "working").length, 50);
+});
+
+test("native waiting flags and pending approvals override activity without inventing completion", () => {
+  const team: Thread[] = [
+    child("working", root.id, "active"), child("failed", root.id, "systemError"), child("approved-later"),
+    child("unloaded", root.id, "notLoaded"), { id: "unknown", parentThreadId: root.id },
+    ...["waitingOnApproval", "waitingOnUserInput"].map(flag => ({
+      ...child(flag), status: { type: "active", activeFlags: [flag] },
+    })),
+  ];
+  const graph = sessionTeamMap(root, team, [], new Set(["approved-later", undefined]), empty);
+  assert.deepEqual(Object.fromEntries(graph.nodes.map(card => [card.threadId, card.state])), {
+    current: "idle", working: "working", failed: "failed", "approved-later": "needs you",
+    unloaded: "idle", unknown: "unknown", waitingOnApproval: "needs you", waitingOnUserInput: "needs you",
+  });
+});
+
+test("spawn sources connect nested workers and explicit parents take precedence over stale lineage", () => {
+  const team: Thread[] = [
+    { id: "lead", source: { subAgent: { thread_spawn: { parent_thread_id: root.id } } } },
+    { id: "worker", source: { subAgent: { threadSpawn: { parentThreadId: "lead" } } } },
+    { ...child("reviewer", "lead"), source: { subAgent: { threadSpawn: { parentThreadId: "other" } } } },
+  ];
+  const stale = { nodes: [node(root.id, "chat"), node("reviewer")], edges: [edge(root.id, "reviewer")] };
+  assertTeam(sessionTeamMap(root, team, [], new Set(), stale), [
+    child("lead"), child("worker", "lead"), child("reviewer", "lead"),
+  ]);
+});
+
+test("orphans, cycles, archived branches and background commands do not make a team", () => {
+  const unrelated = [
+    child("missing-parent", "missing"), child("left", "right"), child("right", "left"), child("self", "self"),
+    { ...child("archived"), archivedAt: 123 }, child("under-archive", "archived"), { ...child("command"), source: "exec" },
+  ];
+  assert.deepEqual(sessionTeamMap(root, unrelated, [], new Set(), empty), empty);
+});
+
+test("only unambiguous native agent edges can fill gaps left by the thread list", () => {
+  const graph: SessionsGraph = {
+    nodes: [
+      node(root.id, "chat"), node("lead"), node("worker"), node("other", "chat"), node("ambiguous"),
+      node("ticket", "worker"), node("router", "router"), node("workflow-child"), node("contact"),
+      { ...node(root.id, "workflow"), id: "workflow:run" },
+    ],
+    edges: [
+      edge(root.id, "lead"), edge("lead", "worker"), edge("other", "ambiguous"), edge(root.id, "ambiguous"),
+      edge(root.id, "ticket"), edge(root.id, "router"), { source: "workflow:run", target: "thread:workflow-child" },
+      { ...edge("lead", "contact"), type: "message" }, { ...edge("other", "worker"), type: "dependency" },
+    ],
+  };
+  assertTeam(sessionTeamMap(root, [], [], new Set(), graph), [child("lead"), child("worker", "lead")]);
+});

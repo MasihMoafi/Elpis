@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { followUpSummary, savePreferences, usePreferences, type Preferences } from "@/lib/preferences";
-import { SIDEBAR_SECTIONS, setSidebarSection } from "@/lib/sidebar-sections";
+import { SidebarSettings } from "@/components/settings/sidebar-settings";
 import { editable, reloadSettings, saveOptions } from "@/lib/settings-store";
 import {
   Choice,
@@ -13,7 +13,6 @@ import {
   Segmented,
   SettingRow,
   SettingsActions,
-  SettingsDisclosure,
   SettingsGroup,
   SettingsHeader,
   SettingsNotice,
@@ -271,22 +270,7 @@ export function GeneralSettings() {
           />
         </SettingRow>
       </SettingsGroup>
-      <SettingsDisclosure
-        title="Sidebar sections"
-        summary={`${SIDEBAR_SECTIONS.filter(([key]) => preferences[key]).length} of ${SIDEBAR_SECTIONS.length} shown`}
-      >
-        {SIDEBAR_SECTIONS.map(([key, title, label]) => (
-          <SettingRow key={key} title={<label htmlFor={key}>{title}</label>}>
-            <Switch
-              id={key}
-              aria-label={label ?? `Show ${title} in the sidebar`}
-              checked={preferences[key]}
-              onCheckedChange={value => attemptSave(() => setSidebarSection(key, value))}
-            />
-          </SettingRow>
-        ))}
-        <p className="settings-group-description px-4 py-2">You can still search hidden chats.</p>
-      </SettingsDisclosure>
+      <SidebarSettings />
       <SystemSettings preferences={preferences} save={save} />
     </div>
   );

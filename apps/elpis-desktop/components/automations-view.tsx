@@ -4,9 +4,11 @@
 // Run now, Pause or Resume, Edit, Delete and its past runs, each opening the chat it ran in. bridge/schedule.mjs runs them.
 // A task may hold its chat's model and effort, chosen with the message box's pickers (E26, 12 Nov).
 import "@/components/automations-view.css";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CalendarClock, Pause, Pencil, Play, Plus, Trash2, Zap } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ChevronRight, Pause, Pencil, Play, Plus, Trash2, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
+import { scheduleSummary } from "@/lib/schedule-summary";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDelete } from "@/components/confirm-delete";
@@ -85,6 +87,23 @@ const FILTERS = [
   { value: "ended", label: "Ended" },
 ] as const;
 type Filter = (typeof FILTERS)[number]["value"];
+
+// Up and Down stay in the same column. Left and Right use the shared button navigation.
+function moveScheduleFocus(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const { target, key } = event;
+  if (!(target instanceof HTMLButtonElement) || !target.closest(".automation-heading")) return;
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return;
+  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(
+    target.matches(".automation-delete") ? ".automation-delete:enabled" : ".automation-summary",
+  ));
+  const index = buttons.indexOf(target);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = key === "Home" ? 0 : key === "End" ? buttons.length - 1 : index + (key === "ArrowDown" ? 1 : -1);
+  buttons[next]?.focus();
+}
+
 const TARGETS = [
   { value: "reuse", label: "One chat, reused every run" },
   { value: "new", label: "A new chat every run" },
@@ -354,6 +373,12 @@ export function AutomationsView({
   const [fromBoard, setFromBoard] = useState<WorkflowPrefill | null>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
+  const deleteOpener = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  function confirmDelete(task: Automation, opener: HTMLButtonElement) {
+    deleteOpener.current = opener;
+    setDeleting(task);
+  }
   const previousEditor = useRef<typeof editing>(null);
   useLayoutEffect(() => {
     if (!editing && previousEditor.current) {
@@ -454,10 +479,10 @@ export function AutomationsView({
     <div className="automations page-scroll" aria-label="Scheduled">
       <SettingsHeader
         title="Scheduled"
-        description="Elpis runs tasks while open or in the tray. If it was closed, each missed task runs once at startup."
+        description="Tasks run while Elpis is open or in the tray. Each missed task runs once when Elpis reopens."
         action={
           <Button ref={newButton} onClick={() => setEditing("new")}>
-            <Plus />
+            <Plus aria-hidden="true" data-icon="inline-start" />
             New automation
           </Button>
         }
@@ -465,6 +490,9 @@ export function AutomationsView({
       {error && <SettingsNotice tone="alert">{error}</SettingsNotice>}
       <div className="automation-filter">
         <Segmented label="Show" value={filter} onChange={setFilter} options={[...FILTERS]} />
+        <span className="automation-count" role="status">
+          {tasks ? `${shown.length} of ${tasks.length}` : !error && "Loading schedules…"}
+        </span>
       </div>
       {tasks && !shown.length && (
         <SettingsEmpty
@@ -481,11 +509,13 @@ export function AutomationsView({
         </SettingsEmpty>
       )}
       {shown.length > 0 && (
-        <div className="settings-rows automation-list">
+        <div className="settings-rows automation-list" onKeyDown={moveScheduleFocus}>
           {shown.map(task => {
             const expanded = open === task.id,
               working = busy === task.id,
-              route = modelOf(task, models, threads);
+              route = modelOf(task, models, threads),
+              timing = scheduleSummary(task),
+              detailId = `${listId}-${task.id}`;
             return (
               <div key={task.id} className="automation" data-automation-id={task.id} data-status={task.status}>
                 <div className="automation-heading">
@@ -494,39 +524,43 @@ export function AutomationsView({
                     variant="ghost"
                     className="automation-summary"
                     aria-expanded={expanded}
+                    aria-controls={expanded ? detailId : undefined}
                     onClick={() => setOpen(expanded ? null : task.id)}
                   >
-                    <CalendarClock size={16} aria-hidden="true" />
-                    <span className="automation-title">{task.title}</span>
-                    {task.workflow && <span className="settings-badge">Workflow</span>}
-                    {!task.workflow && route.badge && (
-                      <span className="settings-badge" data-automation-model={task.model ?? ""}>
-                        {route.badge}
-                      </span>
-                    )}
-                    {task.status !== "active" && (
-                      <span className="settings-badge">{task.status === "paused" ? "Paused" : "Ended"}</span>
-                    )}
+                    <ChevronRight className="automation-chevron" aria-hidden="true" />
+                    <span className="automation-title" dir="auto">{task.title}</span>
+                    <span className="automation-badges">
+                      {task.workflow && <span className="settings-badge">Workflow</span>}
+                      {!task.workflow && route.badge && (
+                        <span className="settings-badge" data-automation-model={task.model ?? ""}>
+                          {route.badge}
+                        </span>
+                      )}
+                      {task.status !== "active" && (
+                        <span className="settings-badge">{task.status === "paused" ? "Paused" : "Ended"}</span>
+                      )}
+                    </span>
                     <span className="automation-when">
-                      {working ? "Updating…" : task.description}
-                      {!working && task.nextRunAt ? ` · next ${when(task.nextRunAt)}` : ""}
+                      <span className="automation-cadence">{working ? "Updating…" : timing.cadence}</span>
+                      {!working && timing.next && <span className="automation-next">{timing.next}</span>}
                     </span>
                   </Button>
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost"
-                    className="automation-delete"
-                    aria-label={`Delete ${task.title}`}
-                    title="Delete automation"
-                    disabled={working}
-                    onClick={() => setDeleting(task)}
-                  >
-                    <Trash2 aria-hidden="true" />
-                  </Button>
+                  <Tooltip content="Delete automation">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="automation-delete"
+                      aria-label={`Delete ${task.title}`}
+                      disabled={working}
+                      onClick={event => confirmDelete(task, event.currentTarget)}
+                    >
+                      <Trash2 aria-hidden="true" />
+                    </Button>
+                  </Tooltip>
                 </div>
                 {expanded && (
-                  <div className="automation-detail">
+                  <div id={detailId} className="automation-detail">
                     {!task.background && <p className="automation-prompt">{task.prompt}</p>}
                     <p className="automation-meta">
                       {task.background || task.target === "telegram" || task.target === "matilda" ? route.line : (
@@ -575,7 +609,7 @@ export function AutomationsView({
                       <Button ref={editButton} size="icon-sm" variant="ghost" aria-label="Edit" title="Edit automation" disabled={working} onClick={() => setEditing(task)}>
                         <Pencil aria-hidden="true" />
                       </Button>
-                      <Button size="sm" variant="ghost" disabled={working} onClick={() => setDeleting(task)}>
+                      <Button size="sm" variant="ghost" disabled={working} onClick={event => confirmDelete(task, event.currentTarget)}>
                         <Trash2 />
                         Delete
                       </Button>
@@ -607,6 +641,7 @@ export function AutomationsView({
         names={deleting ? [deleting.title] : []}
         noun="automation"
         alwaysConfirm
+        finalFocus={() => deleteOpener.current?.isConnected ? deleteOpener.current : newButton.current}
         description="Its schedule and run list go; the chats it ran in stay."
         onDelete={async task => {
           await api(`/automations/${task.id}`, { action: "delete" });

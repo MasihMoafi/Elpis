@@ -1,0 +1,132 @@
+"use client";
+
+import { Fragment, useState } from "react";
+import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
+import { ReorderItem, useReorder } from "@/components/reorder";
+import { SettingRow, SettingsDisclosure, SettingsNotice } from "@/components/settings/rows";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { errorText } from "@/lib/error-text.mts";
+import { move } from "@/lib/nav-order";
+import { savePreferences, usePreferences } from "@/lib/preferences";
+import {
+  SCHEDULE_LABEL,
+  SIDEBAR_SECTIONS,
+  orderedSidebarPages,
+  resetSidebarPages,
+  saveSidebarPageOrder,
+  setSidebarPageVisible,
+  setSidebarSection,
+  sidebarPageVisible,
+} from "@/lib/sidebar-sections";
+
+export function SidebarSettings() {
+  const preferences = usePreferences();
+  const [error, setError] = useState("");
+  const pages = orderedSidebarPages(preferences);
+  const ids = pages.map(page => page.id);
+  const schedule = sidebarPageVisible(preferences, "schedule");
+  const pageCount = ids.filter(id => sidebarPageVisible(preferences, id)).length + Number(schedule);
+  const sectionCount = SIDEBAR_SECTIONS.filter(([key]) => preferences[key]).length;
+  function save(write: () => void) {
+    try {
+      write();
+      setError("");
+    } catch (cause) {
+      setError(errorText(cause, "Could not save sidebar settings. Try again."));
+    }
+  }
+  function movePage(id: string, place: Parameters<typeof move>[2]) {
+    save(() => saveSidebarPageOrder(move(ids, id, place)));
+  }
+  const reorder = useReorder({
+    dragType: "text/x-elpis-page",
+    order: () => ids,
+    onMove: movePage,
+  });
+
+  return (
+    <SettingsDisclosure
+      title="Sidebar sections"
+      summary={`${pageCount} ${pageCount === 1 ? "page" : "pages"} · ${sectionCount} chat ${sectionCount === 1 ? "section" : "sections"}`}
+    >
+      <SettingRow
+        title={<h3>Pages</h3>}
+        description="Drag pages or press Alt + ↑ or ↓ to reorder them. New chat stays first."
+      >
+        <Button type="button" variant="outline" onClick={() => save(resetSidebarPages)}>
+          Reset pages
+        </Button>
+      </SettingRow>
+      {pages.map(({ id, name }, index) => (
+        <Fragment key={id}>
+          <ReorderItem reorder={reorder} itemId={id} render={<div />}>
+            <SettingRow
+              leading={<GripVertical aria-hidden="true" className="size-4 shrink-0 cursor-grab text-muted-foreground" />}
+              title={<label htmlFor={`sidebar-page-${id}`}>{name}</label>}
+            >
+              <div className="flex items-center gap-1 pe-1">
+                {([-1, 1] as const).map(by => {
+                  const label = `Move ${name} ${by < 0 ? "up" : "down"}`;
+                  return (
+                    <Button
+                      key={by}
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={label}
+                      title={label}
+                      disabled={!pages[index + by]}
+                      onClick={() => movePage(id, { by })}
+                    >
+                      {by < 0 ? <ArrowUp /> : <ArrowDown />}
+                    </Button>
+                  );
+                })}
+              </div>
+              <Switch
+                id={`sidebar-page-${id}`}
+                aria-label={`Show ${name} page in the sidebar`}
+                checked={sidebarPageVisible(preferences, id)}
+                onCheckedChange={value => save(() => setSidebarPageVisible(id, value))}
+              />
+            </SettingRow>
+          </ReorderItem>
+          {id === "canvas" && (
+            <SettingRow
+              title={<label htmlFor="sidebar-page-schedule">{SCHEDULE_LABEL}</label>}
+              description={`Appears beside ${name}. Showing it also shows ${name}.`}
+            >
+              <Switch
+                id="sidebar-page-schedule"
+                aria-label={`Show ${SCHEDULE_LABEL} in the sidebar`}
+                checked={schedule}
+                onCheckedChange={value => save(() => setSidebarPageVisible("schedule", value))}
+              />
+            </SettingRow>
+          )}
+        </Fragment>
+      ))}
+      <SettingRow title={<h3>Chat sections</h3>} description="You can still search hidden chats." />
+      {SIDEBAR_SECTIONS.map(([key, title, label]) => (
+        <SettingRow key={key} title={<label htmlFor={key}>{title}</label>}>
+          <Switch
+            id={key}
+            aria-label={label ?? `Show ${title} in the sidebar`}
+            checked={preferences[key]}
+            onCheckedChange={value => save(() => setSidebarSection(key, value))}
+          />
+        </SettingRow>
+      ))}
+      <SettingRow title={<label htmlFor="sidebarSectionIcons">Use section icons</label>}>
+        <Switch
+          id="sidebarSectionIcons"
+          aria-label="Use section icons"
+          checked={preferences.sidebarSectionIcons}
+          onCheckedChange={sidebarSectionIcons => save(() => savePreferences({ sidebarSectionIcons }))}
+        />
+      </SettingRow>
+      {error && <div className="px-4 pb-3"><SettingsNotice tone="alert">{error}</SettingsNotice></div>}
+    </SettingsDisclosure>
+  );
+}

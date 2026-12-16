@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import { layoutSessions, SESSION_ROW } from "../lib/sessions-map.ts";
 import { buildSessionsMap } from "./sessions-map.mts";
 
 const thread = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: id, ...extra });
@@ -33,6 +34,38 @@ test("includes nested agents and ignores missing or archived parents", () => {
   assert.deepEqual(graph.edges, [
     { source: "thread:chat", target: "thread:child" }, { source: "thread:child", target: "thread:grandchild" },
   ]);
+});
+
+test("native teams keep siblings apart and nested agents in their own team's rows", () => {
+  const graph = buildSessionsMap({ threads: [
+    thread("review"), thread("write"),
+    thread("check", { source: { subAgent: { thread_spawn: { parent_thread_id: "review" } } } }),
+    thread("draft", { parentThreadId: "write" }),
+    thread("proof", { parentThreadId: "check" }), thread("verify", { parentThreadId: "check" }),
+    thread("audit", { parentThreadId: "review" }),
+  ] });
+  const cards = layoutSessions({ nodes: graph.nodes, edges: [
+    { source: "thread:draft", target: "thread:check", type: "message" },
+    { source: "thread:proof", target: "thread:audit", type: "smoothstep" },
+    ...graph.edges,
+  ] });
+  assert.equal(cards.length, 7);
+  const position = (id: string) => {
+    const card = cards.find(node => node.id === "thread:" + id);
+    assert.ok(card, `missing ${id}`);
+    return card.position;
+  };
+  const review = position("review"), check = position("check"), audit = position("audit"), proof = position("proof");
+  const write = position("write"), draft = position("draft"), verify = position("verify");
+  assert.ok(review.x < check.x && check.x < proof.x && write.x < draft.x);
+  assert.equal(check.x, audit.x);
+  assert.equal(proof.x, verify.x);
+  assert.equal(Math.abs(proof.y - verify.y), SESSION_ROW);
+  assert.equal(check.y, (proof.y + verify.y) / 2);
+  assert.ok(Math.min(Math.abs(audit.y - proof.y), Math.abs(audit.y - verify.y)) >= SESSION_ROW);
+  const group = [review.y, check.y, audit.y, proof.y, verify.y];
+  assert.ok(Math.max(...group) + SESSION_ROW <= Math.min(write.y, draft.y) ||
+    Math.max(write.y, draft.y) + SESSION_ROW <= Math.min(...group), "the two teams occupy separate rows");
 });
 
 test("includes workflow runs with their agents and real states", () => {

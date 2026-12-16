@@ -37,7 +37,8 @@ import {
 } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
-import { SIDEBAR_SECTIONS } from "@/lib/sidebar-sections";
+import { SCHEDULE_LABEL, SIDEBAR_SECTIONS } from "@/lib/sidebar-sections";
+import { NAV_PAGES } from "@/lib/workspace-navigation-pages";
 import { useSettingsRowFilter } from "@/lib/use-settings-row-filter";
 import { ViewBoundary } from "@/components/view-boundary";
 import { SettingRow, SettingsGroup } from "@/components/settings/rows";
@@ -55,6 +56,9 @@ const TABS = [
     words: [
       "name profile default folder love spot theme sleep confirm delete chats close window speed send shortcut follow-up queue steer context system tray quick entry global hotkey",
       "sidebar sections composer confirmations chat preferences context window usage",
+      "pages order reorder hide restore reset section icons",
+      SCHEDULE_LABEL,
+      ...NAV_PAGES.map(page => page.name),
       ...SIDEBAR_SECTIONS.map(([, title]) => title),
     ].join(" "),
   },

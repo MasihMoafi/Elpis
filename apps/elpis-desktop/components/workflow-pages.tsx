@@ -21,6 +21,8 @@ import type { useWorkspacePagesState } from "@/lib/use-workspace-pages-state";
 import type { View, WorkflowReplay } from "@/lib/workspace-types";
 
 type Props = {
+  teamRoot: Thread | null | undefined;
+  waitingIds: ReadonlySet<string | undefined>;
   pages: ReturnType<typeof useWorkspacePagesState>;
   sidebarModel: ReturnType<typeof useSidebarThreads>;
   projectState: ReturnType<typeof useProjectState>;
@@ -40,6 +42,8 @@ type Props = {
 };
 
 export function WorkflowPages({
+  teamRoot,
+  waitingIds,
   pages,
   sidebarModel,
   projectState,
@@ -143,6 +147,9 @@ export function WorkflowPages({
           )}
           {workflowTab === "map" && (
             <SessionsMap
+              key={teamRoot?.id}
+              teamRoot={teamRoot}
+              waitingIds={waitingIds}
               threads={threads}
               dark={dark}
               viewport={mapViewport}

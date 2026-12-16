@@ -3,14 +3,21 @@
  * The control takes the focus as it opens. As it closes, Elpis's pickers put the focus back on their button, where typing opens
  * the picker again and Enter picks from it; so the focus goes to the composer instead.
  */
-export function openControl(trigger: HTMLElement, composer: () => HTMLElement | null) {
-  if (trigger.hasAttribute("disabled") || trigger.getAttribute("aria-disabled") === "true") return;
+export function openControl(trigger: HTMLElement, composer: () => HTMLElement | null, onClose?: () => void) {
+  if (trigger.hasAttribute("disabled") || trigger.getAttribute("aria-disabled") === "true") {
+    onClose?.();
+    return;
+  }
   let opened = false,
     timer: ReturnType<typeof setTimeout> | undefined;
-  const finish = () => {
+  const disconnect = () => {
     observer.disconnect();
     document.removeEventListener("focusin", onFocus, true);
     clearTimeout(timer);
+  };
+  const finish = () => {
+    disconnect();
+    onClose?.();
   };
   const handBack = () => {
     finish();
@@ -40,4 +47,5 @@ export function openControl(trigger: HTMLElement, composer: () => HTMLElement | 
   timer = setTimeout(() => {
     if (!opened) finish();
   }, 1500); // it never opened
+  return disconnect;
 }

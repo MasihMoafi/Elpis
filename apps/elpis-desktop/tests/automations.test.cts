@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { loveSpotFixture } = require('./love-spot-fixture.cts');
 
 const { openBoardTools } = require('./controls.cts');
-const { assertReachable } = require('./ui-fit.cts');
+const { assertReachable, assertUiFit } = require('./ui-fit.cts');
 
 test('scheduling puts timing and actions in sight, explains missing days and returns to the list on cancel', async () => {
   const f = await loveSpotFixture({ automations: true, colorScheme: 'dark' });
@@ -125,7 +125,7 @@ test('a paused reminder stays visible on return and Resume shows its next run', 
     await page.getByRole('radio', { name: 'Paused', exact: true }).click();
     await row.locator('.automation-summary').click();
     await row.getByRole('button', { name: 'Resume', exact: true }).click();
-    await row.locator('.automation-when').filter({ hasText: 'next ' }).waitFor();
+    await row.locator('.automation-next').filter({ hasText: /^next .+\d{2}:\d{2}/i }).waitFor();
     assert.equal(f.turns.length, 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
@@ -224,7 +224,8 @@ test('a new automation is listed with its schedule; Run now sends it and its run
     assert.equal(await page.getByRole('button', { name: 'Time', exact: true }).innerText(), '09:00');
     await page.getByRole('button', { name: 'Create', exact: true }).click();
     const row = page.locator('.automation').filter({ hasText: 'Morning check' });
-    await row.getByText(/Every day at 09:00 \(.+\) · next/).waitFor();
+    await row.locator('.automation-cadence').filter({ hasText: /^Every day at 09:00 \(.+\)$/ }).waitFor();
+    await row.locator('.automation-next').filter({ hasText: /^next .+\d/i }).waitFor();
     assert.equal(f.turns.length, 0, 'nothing is sent before its time');
 
     await row.getByRole('button', { name: 'Run now', exact: true }).click();
@@ -412,6 +413,79 @@ test('only the background reviewer keeps its run private beside a same-name norm
       assert.equal(await row.getByRole('button', { name: 'Open chat', exact: true }).count(), task.background ? 0 : 1);
       assert.equal((await row.innerText()).includes(task.prompt), !task.background);
     }
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Scheduled keeps one-off times distinct from recurring dates and keyboard deletion clear of wrapped labels', async () => {
+  const { fixture } = require('./parity-fixture.cts');
+  const model = 'review-' + 'longmodelname'.repeat(5);
+  const title = 'Check all release notes and remind the team to review the last changes before publishing';
+  const daily = {
+    id: 'daily', title: 'Review reports', prompt: 'Summarize reports', target: 'new', status: 'active',
+    rule: 'DTSTART:20990101T080000Z\nRRULE:FREQ=DAILY', description: 'Every day at 08:00 (UTC)',
+    nextRunAt: Date.UTC(2099, 0, 1, 8), lastRunAt: null, runs: [], cwd: null,
+  };
+  const data = [
+    { ...daily, id: 'once', title, target: 'matilda', nextRunAt: Date.UTC(2099, 0, 1, 19),
+      rule: 'DTSTART;TZID=Asia/Kathmandu:20990102T004500\nRRULE:FREQ=DAILY;COUNT=1',
+      description: 'Once, 2099-01-02 at 00:45 (Asia/Kathmandu)' },
+    { ...daily, id: 'paused', title: 'Review the complete project history', status: 'paused', model, nextRunAt: null },
+    daily,
+  ];
+  const f = await fixture({ width: 1400, height: 980, routes: { '/api/automations': () => ({ data }) } });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Schedule', exact: true }).click();
+    const list = page.locator('.automation-list');
+    const once = list.locator('[data-automation-id="once"]');
+    const paused = list.locator('[data-automation-id="paused"]');
+    const recurring = list.locator('[data-automation-id="daily"]');
+    await once.getByText(title, { exact: true }).waitFor();
+    assert.equal(await once.locator('.automation-cadence').innerText(), 'Once');
+    assert.match(await once.locator('.automation-next').innerText(), /^next Jan 2, 2099 at 00:45 \(Asia\/Kathmandu\)$/i);
+    assert.equal(await recurring.locator('.automation-cadence').innerText(), daily.description);
+    assert.match(await recurring.locator('.automation-next').innerText(), /^next Jan 1, 2099$/i);
+    assert.deepEqual(await paused.locator('.automation-badges .settings-badge').allTextContents(), [model, 'Paused']);
+    assert.equal(await paused.locator('.automation-next').count(), 0);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await assertUiFit(list, 'desktop schedule labels');
+    for (const selector of ['.automation-badges', '.automation-when']) {
+      const positions = await list.locator(selector).evaluateAll((items: HTMLElement[]) => items.map(item => {
+        const { x, top } = item.getBoundingClientRect();
+        return { x, top };
+      }));
+      assert.equal(positions.length, data.length);
+      for (let i = 1; i < positions.length; i++) {
+        assert.ok(positions[i].top > positions[i - 1].top && Math.abs(positions[i].x - positions[0].x) <= 1,
+          selector + ' aligns across rows with different titles and badges: ' + JSON.stringify(positions));
+      }
+    }
+    await page.setViewportSize({ width: 360, height: 980 });
+    await assertUiFit(list, 'narrow schedule labels');
+    assert.ok(await list.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1), 'no horizontal scrolling');
+
+    const first = once.locator('.automation-summary');
+    const second = paused.locator('.automation-summary');
+    const remove = paused.getByRole('button', { name: 'Delete Review the complete project history', exact: true });
+    const focused = (el: HTMLElement) => el === document.activeElement;
+    const before = await remove.boundingBox();
+    await first.press('ArrowDown');
+    assert.ok(await second.evaluate(focused));
+    await page.keyboard.press('Home');
+    assert.ok(await first.evaluate(focused));
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Tab');
+    assert.ok(await remove.evaluate(focused));
+    assert.deepEqual(await remove.boundingBox(), before, 'revealing Delete keeps its position');
+    await assertReachable(paused.locator('.automation-heading button'), 'summary and Delete remain separate');
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('alertdialog');
+    await dialog.getByRole('button', { name: 'Cancel' }).press('Enter');
+    await dialog.waitFor({ state: 'hidden' });
+    await paused.locator('.automation-delete:focus').waitFor();
+    assert.equal(await list.locator('.automation').count(), 3);
+    assert.equal(f.posts.some(({ path }: { path: string }) => path.startsWith('/api/automations')), false);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

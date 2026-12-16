@@ -52,6 +52,9 @@ export function createWorkspaceControls({
   const openComposerControl = (label: string) => {
     const trigger = composerRef.current?.form?.querySelector<HTMLElement>(`[aria-label="${label}"]`);
     if (trigger) openControl(trigger, () => composerRef.current);
+    else if (label === "Model") composer.setRequestedPicker("model");
+    else if (label === "Reasoning effort") composer.setRequestedPicker("effort");
+    else if (label === "Change permissions") composer.setRequestedPicker("permissions");
   };
   const closePanel = () => {
     setPanel(null);

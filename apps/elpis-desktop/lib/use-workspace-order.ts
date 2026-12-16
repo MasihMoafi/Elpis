@@ -1,10 +1,10 @@
 import { useRef, type Dispatch, type SetStateAction } from "react";
 import { useReorder } from "@/components/reorder";
 import { arrange, move } from "@/lib/nav-order";
-import { savePreferences, type useAppPreferences } from "@/lib/preferences";
+import type { useAppPreferences } from "@/lib/preferences";
 import { saveProjects } from "@/lib/projects";
 import { errorText } from "@/lib/error-text.mts";
-import { NAV_PAGES } from "@/lib/workspace-navigation-pages";
+import { orderedSidebarPages, saveSidebarPageOrder } from "@/lib/sidebar-sections";
 import type { useProjectState } from "@/lib/use-project-state";
 
 export function useWorkspaceOrder(
@@ -16,13 +16,10 @@ export function useWorkspaceOrder(
   const { projects, workflowProjectId, setProjects } = projectState;
   const orderSave = useRef<Promise<typeof projects> | null>(null);
   // The sidebar's pages in the person's order (drag and drop, or Alt+Up/Down), saved with the preferences.
-  const arrangedPages = arrange(
-    NAV_PAGES.filter(page => !hiddenPages.includes(page.id)),
-    preferences.navOrder.split(",").filter(Boolean),
-  );
+  const arrangedPages = orderedSidebarPages(preferences).filter(page => !hiddenPages.includes(page.id));
   const reorderPages = (ids: string[]) => {
     try {
-      savePreferences({ navOrder: ids.join(",") });
+      saveSidebarPageOrder(ids);
     } catch (cause) {
       setError(errorText(cause));
     }

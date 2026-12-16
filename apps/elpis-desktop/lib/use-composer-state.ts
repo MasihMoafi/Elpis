@@ -8,6 +8,8 @@ export function useComposerState() {
   const textRef = useRef("");
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState(0);
+  // A slash command may need a picker whose toolbar button is hidden.
+  const [requestedPicker, setRequestedPicker] = useState<"permissions" | "model" | "effort" | null>(null);
   // A message carries the picked mentions whose @name is still in its text.
   const pickedMentions = useRef(new Map<string, Mention>());
   const filePickerRef = useRef<HTMLInputElement>(null);
@@ -25,6 +27,8 @@ export function useComposerState() {
     shellCreated,
     textRef,
     composerRef,
+    requestedPicker,
+    setRequestedPicker,
     caret,
     setCaret,
     pickedMentions,

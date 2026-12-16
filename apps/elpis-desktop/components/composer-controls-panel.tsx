@@ -1,5 +1,5 @@
 import { ComposerRow, composerVisibility } from "@/components/composer-visibility";
-import { useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { LoaderCircle, Zap } from "lucide-react";
 import { PermissionsMenu, PlanPill, PlusMenu, type PermissionMode } from "@/components/composer-controls";
 import { ContextUsage } from "@/components/context-usage";
@@ -20,6 +20,7 @@ import type { useConversationOptions } from "@/lib/use-conversation-options";
 import type { modelSelection } from "@/lib/model-selection";
 import { followUpTooltip, type useAppPreferences } from "@/lib/preferences";
 import type { usePromptKeys } from "@/lib/prompt-history";
+import { openControl } from "@/lib/slash-focus";
 import { reloadSettings } from "@/lib/settings-store";
 import type { useComposerAttachments } from "@/lib/use-composer-attachments";
 import type { useComposerState } from "@/lib/use-composer-state";
@@ -120,6 +121,16 @@ function ControlsRow({
   const { attachments, attaching } = attachmentsState;
   const { projectChanging } = projectState;
   const visible = composerVisibility(preferences);
+  const { requestedPicker, setRequestedPicker } = composer;
+  useEffect(() => {
+    if (!requestedPicker) return;
+    const trigger = composerRef.current?.form?.querySelector<HTMLElement>(`[data-composer-control="${requestedPicker}"]`);
+    if (!trigger) {
+      setRequestedPicker(null);
+      return;
+    }
+    return openControl(trigger, () => composerRef.current, () => setRequestedPicker(null));
+  }, [composerRef, requestedPicker, setRequestedPicker]);
   const sendLabel = composerLabel(preferences, "send");
   const stopLabel = composerLabel(preferences, "stop");
   const followUp = !!activeTurn && !continues && !shellMode;
@@ -162,7 +173,7 @@ function ControlsRow({
           />
         )}
         {visible("plan") && planMode && <PlanPill disabled={!ready || busy} onOff={() => setPlan(false)} />}
-        {visible("permissions") && !selected?.motherAgent && (
+        {(visible("permissions") || requestedPicker === "permissions") && !selected?.motherAgent && (
           <PermissionsMenu
             mode={permissionMode}
             disabled={permissionsLocked}
@@ -173,7 +184,7 @@ function ControlsRow({
       </div>
       <div className="composer-right">
         {!selected?.motherAgent && <ContextUsage {...(selected ? { threadId: selected.id } : {})} />}
-        {visible("model") && (
+        {(visible("model") || requestedPicker === "model") && (
           <ModelPicker
             showInitialLoading
             catalogState={options.catalogState}
@@ -196,7 +207,7 @@ function ControlsRow({
             }}
           />
         )}
-        {visible("effort") && turnEfforts.length > 0 && (
+        {(visible("effort") || requestedPicker === "effort") && turnEfforts.length > 0 && (
           <EffortPicker
             efforts={turnEfforts}
             returnFocus={composerRef}

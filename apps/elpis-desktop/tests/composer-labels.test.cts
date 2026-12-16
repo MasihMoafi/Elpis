@@ -74,3 +74,33 @@ test('label choices survive hiding and restoring controls, while Reset restores 
   assert.equal(await f.composer.inputValue(), 'Preserve this draft');
   assert.deepEqual(f.errors, []);
 });
+
+test('slash commands temporarily open hidden controls and Escape returns typing to the composer', async t => {
+  const f = await fixture({ storage: {
+    'elpis-preferences-v1': JSON.stringify({ hiddenComposerControls: 'model,effort,permissions' }),
+  } });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const page: Page = f.page;
+  const composer: Locator = f.composer;
+  const controls = page.locator('.composer-controls :is([data-composer-control="model"], [data-composer-control="effort"], [data-composer-control="permissions"])');
+  assert.equal(await controls.count(), 0);
+  for (const [command, popup] of [
+    ['/model', page.getByRole('combobox', { name: 'Search models', exact: true })],
+    ['/effort', page.getByRole('option', { name: 'low', exact: true })],
+    ['/permissions', page.getByRole('menuitem', { name: /Ask for approval/ })],
+  ] as const) {
+    await composer.fill(command);
+    await composer.press('Enter');
+    await popup.waitFor();
+    await page.waitForFunction(() => document.activeElement?.closest('[role="listbox"],[role="menu"],[role="dialog"],input[role="combobox"]') != null);
+    await page.keyboard.press('Escape');
+    await popup.waitFor({ state: 'detached' });
+    await controls.first().waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.activeElement?.matches('.composer textarea'));
+    await page.keyboard.type('Still typing');
+    assert.equal(await composer.inputValue(), 'Still typing', command);
+  }
+  assert.equal(f.posts.some((post: { path: string }) => post.path.endsWith('/turns')), false);
+  assert.deepEqual(f.errors, []);
+});

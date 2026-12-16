@@ -12,6 +12,9 @@ import { Button } from "@/components/ui/button";
 import { ExchangeDialogue, useExchanges } from "@/components/roadmap-connections";
 import { connections } from "@/lib/roadmap";
 import type { WorkflowRun } from "@/lib/workflow-identity";
+import { sessionTeamMap } from "@/lib/session-team-map";
+import { useSessionTeam } from "@/lib/use-session-team";
+import { TeamNavigation } from "./team-navigation";
 import { SessionNode } from "./session-node";
 
 function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) {
@@ -55,7 +58,11 @@ const MIN_ZOOM = 0.15;
 /** A change in his chats refreshes the map at once; this beat catches what sends no event, such as a workflow run. */
 const REFRESH_MS = 5000;
 
-export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpenChat, runNames, runs }: {
+const empty: SessionsGraph = { nodes: [], edges: [] };
+
+export function SessionsMap({ teamRoot, waitingIds, threads, dark, viewport, showAll, onShowAll, onOpenChat, runNames, runs }: {
+  teamRoot: Thread | null | undefined;
+  waitingIds: ReadonlySet<string | undefined>;
   threads: Thread[];
   runs?: WorkflowRun[];
   dark: boolean;
@@ -66,6 +73,8 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
   /** The names he gave his workflow runs, by run id. A run's card shows that name, as History and the sidebar do. */
   runNames?: Record<string, { name: string }>;
 }) {
+  const listed = useSessionTeam(teamRoot?.id, !!teamRoot);
+  const [focused, setFocused] = useState<SessionsGraph | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<MapNode>>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
   const [error, setError] = useState("");
@@ -84,24 +93,33 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
     select(undefined);
     trigger.current?.focus({ preventScroll: true });
   }
-  const sources = useRef({ messages, runs, threads });
+  const sources = useRef({ messages, runs, threads, teamRoot, listed: listed.threads, waitingIds });
   useEffect(() => {
     const previous = sources.current;
-    sources.current = { messages, runs, threads };
+    sources.current = { messages, runs, threads, teamRoot, listed: listed.threads, waitingIds };
     // History and chat names can arrive after the cards. Draw them before the next request completes.
     redraw.current?.();
     if (previous.runs !== runs || previous.threads !== threads) refresh.current();
-  }, [messages, runs, threads]);
+  }, [messages, runs, threads, teamRoot, listed.threads, waitingIds]);
   // A run he renames shows its new name at once, without restarting a reading that is under way.
   useEffect(() => { named.current = runNames; refresh.current(); }, [runNames]);
   useEffect(() => {
     let disposed = false, pending = false, again = false, shown = "";
     const show = (read: SessionsGraph) => {
-      const value = { ...read, nodes: read.nodes.map(node => {
+      const { messages, runs, threads, teamRoot, listed, waitingIds } = sources.current;
+      const family = teamRoot ? sessionTeamMap(teamRoot, listed, threads, waitingIds, read) : empty;
+      const focus = !showAll && family.nodes.length > 0;
+      const value = focus ? family : { ...read, nodes: read.nodes.map(node => {
         const own = node.kind === "workflow" ? named.current?.[node.id.slice("workflow:".length)]?.name : undefined;
         return own ? { ...node, title: own } : node;
       }) };
-      const { messages, runs, threads } = sources.current;
+      // The global list may not have learned about a newly spawned family yet.
+      if (showAll && family.nodes.length) {
+        const ids = new Set(value.nodes.map(node => node.id));
+        const links = new Set(value.edges.map(edge => JSON.stringify([edge.source, edge.target])));
+        value.nodes.push(...family.nodes.filter(node => !ids.has(node.id)));
+        value.edges = [...value.edges, ...family.edges.filter(edge => !links.has(JSON.stringify([edge.source, edge.target])))];
+      }
       const people = new Map(threads.map(thread => [thread.id, thread]));
       const lookup = new Map(value.nodes.map(n => [n.threadId, n.id]));
       const endpoint = (id: string) => {
@@ -116,6 +134,7 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
       };
       const extra: Edge[] = [];
       for (const link of connections(runs ?? [], messages)) {
+        if (focus && (!lookup.has(link.from) || !lookup.has(link.to))) continue;
         const first = link.messages[0];
         if (!first && (link.kind !== "Depends on" || !lookup.has(link.from) || !lookup.has(link.to))) continue;
         const source = endpoint(link.from), target = endpoint(link.to);
@@ -133,9 +152,10 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
       }
       const layout = { nodes: value.nodes, edges: [...value.edges, ...extra] };
       // A reading that says the same as the one on screen changes nothing.
-      const reading = JSON.stringify(layout);
+      const reading = JSON.stringify([focus, layout]);
       if (reading === shown) return;
       shown = reading;
+      setFocused(focus ? family : null);
       setNodes(current => keepMeasured<Node<MapNode>>(layoutSessions(layout).map(node => extra.length
         ? { ...node, position: { ...node.position, x: node.position.x * 1.4 } } : node), current));
       setEdges([...value.edges.map(edge => ({ ...edge, id: `${edge.source}:${edge.target}` })), ...extra]);
@@ -157,6 +177,8 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
       });
     };
     refresh.current = read;
+    redraw.current = () => show(empty);
+    show(empty);
     read();
     const timer = setInterval(read, REFRESH_MS);
     return () => { disposed = true; redraw.current = null; clearInterval(timer); };
@@ -177,6 +199,15 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
         }
         if (event.key !== "Enter" && event.key !== " ") return;
         const line = event.target;
+        if (line instanceof HTMLElement && line.matches(".react-flow__node")) {
+          const threadId = line.dataset.id && endpoint(line.dataset.id)?.threadId;
+          if (threadId) {
+            event.preventDefault();
+            event.stopPropagation();
+            onOpenChat(threadId);
+          }
+          return;
+        }
         if (!(line instanceof SVGElement) || !line.matches(".react-flow__edge")) return;
         const id = line.dataset.id;
         if (id) {
@@ -188,21 +219,25 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <Switch aria-label="Show all chats" checked={showAll} onCheckedChange={onShowAll} />
         <span>Show all chats</span>
-        {messages.length > 0 && <span className="text-sm text-muted-foreground">Messages show count and time · Dashed arrows show dependencies</span>}
-        {earlier}
-        {historyError && <span role="alert">{historyError}</span>}
+        {focused && <span className="truncate text-sm" dir="auto">{focused.nodes[0]?.title}</span>}
+        {listed.error && !showAll && <span role="alert">{listed.error}</span>}
+        {messages.length > 0 && !focused && <span className="text-sm text-muted-foreground">Messages show count and time · Dashed arrows show dependencies</span>}
+        {!focused && earlier}
+        {!focused && historyError && <span role="alert">{historyError}</span>}
       </div>
-      {error ? <p role="alert" className="p-4">Could not load the map: {error}</p> :
-        loading ? <p className="p-4">Loading map…</p> : !nodes.length ? (
+      {error && !focused ? <p role="alert" className="p-4">Could not load the map: {error}</p> :
+        !focused && (loading || (!showAll && listed.loading)) ? <p className="p-4">Loading map…</p> : !nodes.length ? (
           <p className="p-4">No chats with agents yet. Start a workflow on the Board, or ask Elpis to run something.</p>
         ) : (
           <div className="canvas-board relative flex-1 min-h-0">
-            <ReactFlow nodes={nodes} edges={edge ? edges.map(e => e.id === selected ? { ...e, selected: true } : e) : edges} nodeTypes={NODE_TYPES} edgeTypes={MAP_EDGES}
+            <ReactFlow key={focused ? "team" : "sessions"} nodes={nodes} edges={edge ? edges.map(e => e.id === selected ? { ...e, selected: true } : e) : edges} nodeTypes={NODE_TYPES} edgeTypes={MAP_EDGES}
               // The map keeps what it measures of its cards, and nothing else: a card is not moved or selected.
               onNodesChange={changes => onNodesChange(changes.filter(change => change.type === "dimensions"))}
-              defaultViewport={viewport.current ?? { x: 48, y: 48, zoom: OPEN_ZOOM }}
-              onMoveEnd={(_, next) => { viewport.current = next; }}
-              minZoom={MIN_ZOOM} maxZoom={2} nodesDraggable={false} nodesConnectable={false}
+              defaultViewport={focused ? {
+                x: 48, y: 48 - (nodes[0]?.position.y ?? 0) * OPEN_ZOOM, zoom: OPEN_ZOOM,
+              } : viewport.current ?? { x: 48, y: 48, zoom: OPEN_ZOOM }}
+              onMoveEnd={(_, next) => { if (!focused) viewport.current = next; }}
+              minZoom={focused ? Math.min(MIN_ZOOM, 320 / (nodes.length * SESSION_ROW)) : MIN_ZOOM} maxZoom={2} nodesDraggable={false} nodesConnectable={false}
               onPaneClick={() => select(undefined)}
               onEdgeClick={(event, link) => {
                 const line = (event.target as Element).closest<SVGElement>(".react-flow__edge");
@@ -210,6 +245,7 @@ export function SessionsMap({ threads, dark, viewport, showAll, onShowAll, onOpe
               }}
               onNodeClick={(_, node) => { if (node.data.threadId) onOpenChat(node.data.threadId); }}
               colorMode={dark ? "dark" : "light"} proOptions={{ hideAttribution: true }}>
+              {focused && teamRoot && <TeamNavigation graph={focused} rootId={"thread:" + teamRoot.id} />}
               {edge && <KeepSpeakersVisible source={edge.source} target={edge.target} />}
               <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
               <Controls showInteractive={false} fitViewOptions={{ padding: 0.08, maxZoom: 1 }} />
