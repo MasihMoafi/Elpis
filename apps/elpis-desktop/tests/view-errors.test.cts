@@ -45,7 +45,7 @@ const PATHS = new Set(['/api/settings', '/api/customize', '/api/mcp', '/api/hook
   '/api/context/switches', '/api/workflows', '/api/folders', '/api/repository', '/api/files', '/api/threads/chat-a/context', '/api/threads/chat-a/git']);
 const LISTS = ['ancestorThreadId', 'searchTerm', 'archived'];
 const isBad = (url: URL) => PATHS.has(url.pathname) || (url.pathname === '/api/threads' && LISTS.some(key => url.searchParams.has(key)));
-const SETTINGS_PAGES = ['General', 'Notifications', 'Appearance', 'Keyboard shortcuts', 'Voice', 'Personalization', 'Usage & limits', 'Import chats', 'Archived chats', 'Models & accounts', 'MCP servers', 'Git', 'Worktrees', 'Hooks', 'Configuration'];
+const SETTINGS_PAGES = ['General', 'Notifications', 'Appearance', 'Keyboard shortcuts', 'Voice', 'Personalization', 'Usage & limits', 'Import chats', 'Archived chats', 'Models & accounts', 'MCP servers', 'Git & worktrees', 'Hooks', 'Configuration'];
 
 async function using(reply: { status: number; body: string }, run: (f: Fixture) => Promise<void>, { bad = isBad, size = {} }: { bad?: (url: URL) => boolean; size?: { width?: number; height?: number } } = {}) {
   const f = await fixture({ width: 1280, height: 800, ...size });

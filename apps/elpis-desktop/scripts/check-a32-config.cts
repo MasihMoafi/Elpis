@@ -36,7 +36,7 @@ const { openSettings, chooseOption, controlValue } = require('../tests/controls.
     await chooseOption(page.getByLabel('Web search', { exact: true }), savedWebSearch);
     await page.getByRole('status').filter({ hasText: 'Web search saved' }).waitFor();
     await page.screenshot({ path: path.join(output, 'defaults.png'), fullPage: true });
-    await page.getByRole('tab', { name: 'Worktrees', exact: true }).click();
+    await page.getByRole('tab', { name: 'Git & worktrees', exact: true }).click();
     await page.getByLabel('Worktree root', { exact: true }).fill('relative/path');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: 'absolute folder path' }).waitFor();

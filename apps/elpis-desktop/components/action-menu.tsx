@@ -50,10 +50,10 @@ function ActionItems({ actions }: { actions: NonNullable<MenuAction["items"]> })
   const entries = typeof actions === "function" ? actions() : actions;
   return (
     <>
-      {runs(entries).map(run => {
+      {runs(entries).map((run, index) => {
         const [first] = run;
         if (!first) return null;
-        const line = first.separated ? <DropdownMenuSeparator /> : null;
+        const line = index > 0 && first.separated ? <DropdownMenuSeparator /> : null;
         if (first.checked !== undefined)
           return (
             <DropdownMenuRadioGroup

@@ -25,6 +25,10 @@ test("Mother runtime modules and instruction assets ship together", async () => 
       file === "test-support.mts"
     )
       continue;
+    if (file.endsWith(".md")) {
+      const content = await fs.readFile(path.join(root, file), "utf8");
+      assert.doesNotMatch(content, /\bMasih\b|مسیح|Desktop\/p\//i, `Personal defaults in packaged router text: ${file}`);
+    }
     if (/\.(mts|md)$/.test(file) || file === "LICENSE-dsh-superagent")
       assert(production.includes(`bridge/router/${file}`), `Mother runtime asset missing: ${file}`);
   }

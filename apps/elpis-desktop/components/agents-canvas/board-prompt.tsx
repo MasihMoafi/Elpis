@@ -21,6 +21,7 @@ export function BoardPrompt({ view, starter, toggle }: {
   toggle: () => void;
 }) {
   const { mother, planning, starting, ready, cwd, requestText } = view;
+  const changed = !starter && view.graph.planningPattern === "auto" && requestText.trim() !== mother.brief.trim();
   const disabled = !ready || !cwd || !!planning || starting || !requestText.trim();
   return (
     <div className="board-prompt">
@@ -59,7 +60,8 @@ export function BoardPrompt({ view, starter, toggle }: {
           </OptionSelect>
           <div className="ml-auto flex items-center gap-2">
             {!starter && (
-              <Button type="button" variant="outline" size="sm" disabled={!ready || starting || !!planning}
+              <Button type="button" variant="outline" size="sm" disabled={!ready || starting || !!planning || changed}
+                title={changed ? "Design the changed request before running it" : "Run this plan"}
                 onClick={() => void view.start()}>
                 <Play />{starting ? "Starting…" : "Run graph"}
               </Button>

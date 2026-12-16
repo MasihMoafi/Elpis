@@ -181,7 +181,7 @@ test('what he writes reaches her with the board and its picture and the main mod
     assert.equal(f.chats.length, 1); const chat = f.chats[0]; assert.ok(chat); assert.equal(chat.name, 'Love Spot'); assert.equal(chat.cwd, f.directory);
     await f.page.locator('aside [data-thread-id="love-chat"] .thread-title').filter({ hasText: 'Matilda' }).waitFor();
     assert.deepEqual(await f.page.locator('aside [data-thread-id="love-chat"] .thread-link').allInnerTexts(), ['Matilda'], 'the Love Spot group names the origin and its chat names the character');
-    assert.equal(turn(f, 0).model, 'sol', 'she answers with the main model'); assert.match(attachmentText(turn(f, 0), 'text'), /Masih.*The secret is apricot/s);
+    assert.equal(turn(f, 0).model, 'sol', 'she answers with the main model'); assert.match(attachmentText(turn(f, 0), 'text'), /"author":"user".*The secret is apricot/s);
     assert.match(attachmentText(turn(f, 0), 'image'), /^data:image\/png;base64,/);
     for (const e of saved.elements.filter(e => !e.isDeleted && unit(e) !== unit(answer))) assert.ok(clear(answer, e), `her reply overlaps ${e.id}`);
     await f.page.reload(); await f.open(f.page); await note(f, 'Do you remember?');

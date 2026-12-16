@@ -43,6 +43,10 @@ test('a new Board plans directly from one request and waits for an explicit run'
     await canvas.getByRole('button', { name: 'Run graph', exact: true }).waitFor();
     assert.equal(f.posts.some(post => ['/api/threads', '/api/workflows/run'].includes(post.path)), false);
     await captureReview(page, 'workflow-first-plan');
+    await request.fill('Different work');
+    assert.equal(await canvas.getByRole('button', { name: 'Run graph', exact: true }).isDisabled(), true);
+    await request.fill(goal);
+    assert.equal(await canvas.getByRole('button', { name: 'Run graph', exact: true }).isEnabled(), true);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

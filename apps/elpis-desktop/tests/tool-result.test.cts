@@ -6,7 +6,7 @@ const { fixture }: { fixture: typeof Fixture } = require('./parity-fixture.cts')
 
 test('expanded tools put findings and failures first and keep the original result available', async () => {
   const raw = JSON.stringify({ message: 'Two matches', results: [{ title: 'Bridge' }, { title: 'Spans' }], detail: 'Stored separately' });
-  const log = ['Checking', ...Array.from({ length: 20 }, (_, i) => 'File ' + i), 'Last line'].join('\n');
+  const log = ['Checking', ...Array.from({ length: 80 }, (_, i) => 'File ' + i), 'Last line'].join('\n');
   const common = { type: 'mcpToolCall', server: 'library', tool: 'search', arguments: { query: 'Span' } };
   const f = await fixture({ chat: [['t1', 'Search', 'Done', [
     { ...common, id: 'm1', status: 'completed', result: { content: [{ type: 'text', text: raw }] } },
@@ -36,6 +36,14 @@ test('expanded tools put findings and failures first and keep the original resul
       const full = card.locator('.step-input[open] .step-output');
       await full.waitFor();
       assert.equal(await full.textContent(), expected);
+      if (expected === log) {
+        const metrics = await full.evaluate(el => ({
+          overflow: el.scrollHeight - el.clientHeight,
+          position: el.scrollTop,
+        }));
+        assert.ok(metrics.overflow > 0, 'long output needs its own scrollbar');
+        assert.ok(Math.abs(metrics.overflow - metrics.position) <= 2, 'opens on the final line');
+      }
     }
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }

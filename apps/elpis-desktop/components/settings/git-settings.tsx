@@ -4,7 +4,14 @@ import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { editable, reloadSettings, saveOptions, type ConfigOptions, type ElpisSettings } from "@/lib/settings-store";
-import { SaveFeedback, SettingRow, SettingsActions, SettingsGroup, SettingsHeader } from "@/components/settings/rows";
+import {
+  SaveFeedback,
+  SettingRow,
+  SettingsActions,
+  SettingsDisclosure,
+  SettingsGroup,
+  SettingsHeader,
+} from "@/components/settings/rows";
 import { useSaver } from "@/components/settings/use-saver";
 import { SettingsLoader } from "@/components/settings/config-choice";
 
@@ -92,59 +99,49 @@ function ConfigText({
 
 export function GitSettings() {
   return (
-    <div aria-label="Git">
-      <SettingsHeader title="Git" description="How Elpis finds the repository for new chats." />
+    <div aria-label="Git & worktrees">
+      <SettingsHeader title="Git & worktrees" />
       <SettingsLoader>
         {settings => (
-          <SettingsGroup>
-            <ConfigText
-              settings={settings}
-              title="Project root markers"
-              value={(settings.options?.projectRootMarkers ?? []).join(", ")}
-              placeholder=".git"
-              description={
-                <>
-                  Files or folders that mark the top of a project, separated by commas. Elpis reads project settings and
-                  folder trust from that root. Default: <code className="settings-code">.git</code>
-                </>
-              }
-              toOption={text => ({
-                projectRootMarkers: text.trim()
-                  ? text
-                      .split(",")
-                      .map(item => item.trim())
-                      .filter(Boolean)
-                  : null,
-              })}
-              success="Project root markers saved. Applies to new conversations."
-            />
-          </SettingsGroup>
-        )}
-      </SettingsLoader>
-    </div>
-  );
-}
-
-export function WorktreeSettings() {
-  return (
-    <div aria-label="Worktrees">
-      <SettingsHeader
-        title="Worktrees"
-        description="Where Elpis creates Git worktrees for new chats started with --worktree."
-      />
-      <SettingsLoader>
-        {settings => (
-          <SettingsGroup>
-            <ConfigText
-              settings={settings}
-              title="Worktree root"
-              value={settings.options?.worktreeRoot ?? ""}
-              placeholder="Default worktrees folder"
-              description="Folder where Elpis creates managed worktrees. Leave it empty to use the worktrees folder in your Elpis home."
-              toOption={text => ({ worktreeRoot: text.trim() || null })}
-              success="Worktree root saved. Applies to new worktrees."
-            />
-          </SettingsGroup>
+          <>
+            <SettingsGroup>
+              <ConfigText
+                settings={settings}
+                title="Worktree root"
+                value={settings.options?.worktreeRoot ?? ""}
+                placeholder="Default worktrees folder"
+                description="New worktrees go here. Leave blank to use the worktrees folder in your Elpis home."
+                toOption={text => ({ worktreeRoot: text.trim() || null })}
+                success="Worktree root saved. Applies to new worktrees."
+              />
+            </SettingsGroup>
+            <SettingsDisclosure
+              title="Project detection"
+              summary={settings.options?.projectRootMarkers?.length ? "Custom markers" : "Default (.git)"}
+            >
+              <ConfigText
+                settings={settings}
+                title="Project root markers"
+                value={(settings.options?.projectRootMarkers ?? []).join(", ")}
+                placeholder=".git"
+                description={
+                  <>
+                    Files or folders that mark the top of a project, separated by commas. Elpis reads project settings and
+                    folder trust from that root. Default: <code className="settings-code">.git</code>
+                  </>
+                }
+                toOption={text => ({
+                  projectRootMarkers: text.trim()
+                    ? text
+                        .split(",")
+                        .map(item => item.trim())
+                        .filter(Boolean)
+                    : null,
+                })}
+                success="Project root markers saved. Applies to new conversations."
+              />
+            </SettingsDisclosure>
+          </>
         )}
       </SettingsLoader>
     </div>

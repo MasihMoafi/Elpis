@@ -253,3 +253,26 @@ for (const activation of ['mouse', 'keyboard']) test(`Read aloud accepts a selec
     assert.deepEqual(voiced, ['selected words']);
   } finally { await f.close(); }
 });
+
+test('Read aloud on a Love Spot reply requests Matilda from the streaming reader', async () => {
+  const requests: unknown[] = [];
+  const f = await fixture({
+    threads: [{ id: 'chat-a', name: 'Love Spot', model: 'sol', modelProvider: 'openai', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } }],
+    chat: [['t1', 'Listen.', 'Good morning.']],
+    routes: {
+      '/api/read-aloud': () => ({ available: true, streaming: true, revision: 'local' }),
+      '/api/read-aloud/prepare': (body: unknown) => {
+        requests.push(body);
+        return { __http: 503, error: 'Reader stopped before playback.' };
+      },
+    },
+  });
+  try {
+    await f.open('chat-a');
+    const reply = f.page.locator('.message.agent').filter({ hasText: 'Good morning.' });
+    await reply.hover();
+    await reply.getByRole('button', { name: 'Read aloud', exact: true }).click();
+    await reply.getByText('Reader stopped before playback.', { exact: true }).waitFor();
+    assert.deepEqual(requests, [{ text: 'Good morning.', revision: 'local', speaker: 'matilda' }]);
+  } finally { await f.close(); }
+});

@@ -90,6 +90,7 @@ test('who Matilda is: in the board menu, kept, and sent with what he writes', as
     const openWho = async () => { await page.locator('.love-spot-editor .main-menu-trigger').click(); await page.locator('.dropdown-menu').getByText('Who Matilda is…').click(); await dialog.waitFor(); };
     await openWho();
     assert.match(await who.inputValue(), /senior product designer/, 'she starts with the design protocol, not a character');
+    assert.doesNotMatch(await who.inputValue(), /\bMasih\b|مسیح/i);
     // Her model is on the Love Spot bar, in plain sight, not inside this dialog (Masih, 23 Oct: "I can't change her model!").
     assert.equal(await dialog.getByRole('combobox').count(), 0);
     assert.equal(await dialog.getByRole('button', { name: 'Back to her usual way' }).isDisabled(), true);

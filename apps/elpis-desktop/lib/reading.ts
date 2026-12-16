@@ -1,11 +1,14 @@
 // AppearanceTokens applies these reading preferences to every renderer window.
 export type ReadingStep = "s" | "m" | "l";
-export type InterfaceFont = "sans" | "serif";
-export type ChatFont = "default" | "sans" | "serif" | "mono" | "system";
+type Choices = typeof import("./preference-choices.cts").PREFERENCE_CHOICES;
+export type InterfaceFont = Choices["interfaceFont"][number];
+export type ChatFont = Choices["chatFont"][number];
 export type Reading = {
   transcriptSize: ReadingStep;
   transcriptWidth: ReadingStep;
   interfaceFont: InterfaceFont;
+  interfaceFontName: string;
+  chatFontName: string;
   codeFont: string;
   chatFont: ChatFont;
   interfaceSize: ReadingStep;
@@ -16,7 +19,7 @@ const SYSTEM = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-s
 export const SANS = `Inter, ${SYSTEM}`;
 const SERIF = "var(--serif)";
 export const MONO = '"JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace';
-const CHAT_FONTS: Record<Exclude<ChatFont, "default">, string> = {
+const FONTS: Record<Exclude<InterfaceFont, "custom">, string> = {
   sans: SANS,
   serif: SERIF,
   mono: MONO,
@@ -28,28 +31,38 @@ const WIDTHS: Record<ReadingStep, string> = { s: "740px", m: "900px", l: "1100px
 const NAME_LIMIT = 80;
 const ONE_NAME = /^[\p{L}\p{N} ._-]*$/u;
 
-/** Why `name` cannot be the code font, or null: one family name, so it can be quoted safely into a font list. */
+/** Why `name` cannot be a font, or null: one family name, so it can be quoted safely into a font list. */
 export function codeFontProblem(name: string): string | null {
   const wanted = name.trim();
   if (wanted.length > NAME_LIMIT) return `Use ${NAME_LIMIT} characters or fewer.`;
   return ONE_NAME.test(wanted) ? null : "Use one font name: letters, digits, spaces, hyphens, underscores and dots.";
 }
 
+function family(name: unknown): string {
+  return typeof name === "string" && !codeFontProblem(name) ? name.trim() : "";
+}
+
+export function textFont(choice: unknown, name: unknown, fallback: string): string {
+  if (choice === "custom") {
+    const local = family(name);
+    return local ? `"${local}", ${SANS}` : fallback;
+  }
+  return typeof choice === "string" && Object.hasOwn(FONTS, choice) ? FONTS[choice as keyof typeof FONTS] : fallback;
+}
+
 const step = (value: unknown, fallback: ReadingStep): ReadingStep =>
   value === "s" || value === "m" || value === "l" ? value : fallback;
 /** The CSS variables for these choices; a value that is not one of the choices, or a refused font name, is the default. */
 export function readingStyle(choices: { [K in keyof Reading]?: unknown }) {
-  const ui = choices.interfaceFont === "serif" ? SERIF : SANS;
-  const chat = choices.chatFont;
-  const code =
-    typeof choices.codeFont === "string" && !codeFontProblem(choices.codeFont) ? choices.codeFont.trim() : "";
+  const ui = textFont(choices.interfaceFont, choices.interfaceFontName, SANS);
+  const code = family(choices.codeFont);
   return {
     "--interface-size": { s: "14px", m: "16px", l: "18px" }[step(choices.interfaceSize, "m")],
     "--code-size": { s: "12px", m: "13px", l: "16px" }[step(choices.codeSize, "m")],
     "--transcript-size": SIZES[step(choices.transcriptSize, "m")],
     "--transcript-width": WIDTHS[step(choices.transcriptWidth, "s")],
     "--ui-font": ui,
-    "--chat-font": typeof chat === "string" && Object.hasOwn(CHAT_FONTS, chat) ? CHAT_FONTS[chat as keyof typeof CHAT_FONTS] : ui,
+    "--chat-font": textFont(choices.chatFont, choices.chatFontName, ui),
     "--mono": code ? `"${code}", ${MONO}` : MONO,
   };
 }

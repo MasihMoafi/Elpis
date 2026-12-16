@@ -1,3 +1,5 @@
+import { ComposerRow, composerVisibility } from "@/components/composer-visibility";
+import { usePreferences } from "@/lib/preferences";
 import { AsyncQuestions } from "@/components/async-questions";
 import type React from "react";
 import { BackgroundProcesses } from "@/components/background-processes";
@@ -97,6 +99,7 @@ export function WorkspaceComposer({
   moveChatToFolder,
   children,
 }: Props) {
+  const visible = composerVisibility(usePreferences());
   const { selected, busy, loading } = session;
   const { ready, connected, plans, activeTurns, historyOnly } = runtime;
   const { projects, project } = projectState;
@@ -168,23 +171,27 @@ export function WorkspaceComposer({
       {selected && selectedPlan && (
         <TaskList plan={selectedPlan} running={activeTurns[selected.id] === selectedPlan.turnId} />
       )}
-      {!selected && (
-        <div className="composer-tray">
-          <EnvironmentMenu
-            folder={chatFolder || null}
-            disabled={!ready || busy}
-            worktree={newWorktree}
-            onWorktree={setNewWorktree}
-          />
-          <ProjectMenu
-            variant="chip"
-            projects={projects}
-            selected={project}
-            disabled={!ready || busy}
-            onSelect={selectProject}
-            onAdd={() => void addProject()}
-          />
-        </div>
+      {!selected && (visible("environment") || visible("project")) && (
+        <ComposerRow className="composer-tray">
+          {visible("environment") && (
+            <EnvironmentMenu
+              folder={chatFolder || null}
+              disabled={!ready || busy}
+              worktree={newWorktree}
+              onWorktree={setNewWorktree}
+            />
+          )}
+          {visible("project") && (
+            <ProjectMenu
+              variant="chip"
+              projects={projects}
+              selected={project}
+              disabled={!ready || busy}
+              onSelect={selectProject}
+              onAdd={() => void addProject()}
+            />
+          )}
+        </ComposerRow>
       )}
       <div className="composer-working" ref={setWorkingHost} />
       {selected && !selected.motherAgent && ready && !loading && (activeTurn || selected.status?.type !== "notLoaded") && (
@@ -231,8 +238,8 @@ export function WorkspaceComposer({
       ) : (
         children
       )}
-      <div className="composer-meta">
-        {selected && !selected.motherAgent && (
+      <ComposerRow className="composer-meta">
+        {visible("project") && selected && !selected.motherAgent && (
           <ProjectMenu
             variant="chip"
             label="Change folder"
@@ -248,7 +255,7 @@ export function WorkspaceComposer({
             onAdd={() => void moveChatToFolder()}
           />
         )}
-        {selected?.cwd && !selected.motherAgent && (
+        {visible("branch") && selected?.cwd && !selected.motherAgent && (
           <BranchChip key={selected.id} threadId={selected.id} running={!!activeTurn} onNotice={setSlashNotice} />
         )}
         <span className="composer-hint">
@@ -259,7 +266,7 @@ export function WorkspaceComposer({
               : ""}
         </span>
         <ElpisFeatures subagents={!selected?.motherAgent} />
-      </div>
+      </ComposerRow>
     </div>
   );
 }

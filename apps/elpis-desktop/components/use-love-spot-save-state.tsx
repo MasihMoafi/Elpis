@@ -8,7 +8,7 @@ import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excal
 import { api } from "@/lib/api";
 import { applyRemoteScene, mergeRemoteElements, restoreRemoteElements } from "@/lib/love-spot-history";
 import { createTextJournal } from "@/lib/love-spot-drafts";
-import { MASIH_PEN, latestMessage } from "@/lib/love-spot";
+import { USER_PEN, latestMessage } from "@/lib/love-spot";
 import { newer } from "@/bridge/love-spot-order.cts";
 import { upgradeAgentArt } from "@/lib/love-agents";
 import { errorText } from "@/lib/error-text.mts";
@@ -78,7 +78,7 @@ export function useLoveSpotSaveState({
           elements,
           files: boardFiles(data.scene.files, dark),
           scrollToContent: false,
-          appState: { ...data.scene.appState, currentItemStrokeColor: MASIH_PEN, collaborators: new Map() },
+          appState: { ...data.scene.appState, currentItemStrokeColor: USER_PEN, collaborators: new Map() },
         });
         recoveryPending.current = versions(recovered) !== versions(data.scene.elements);
         setError("");

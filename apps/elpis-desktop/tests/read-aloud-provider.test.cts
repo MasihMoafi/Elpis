@@ -17,7 +17,7 @@ function fixture(streamPlayer?: StreamPlayer, preferredSpeed?: number) {
   };
   const source = fs.readFileSync(path.join(__dirname, '../components/read-aloud.tsx'), 'utf8');
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const module = { exports: {} as { ReadAloud(options: { enabled: boolean; children: null }): { props: { value: AudioContext | null } } } };
+  const module = { exports: {} as { ReadAloud(options: { enabled: boolean; children: null; matilda: boolean }): { props: { value: AudioContext | null } } } };
   let ticket = 0;
   const imports = (id: string): unknown => id === './read-aloud-text.ts' ? helpers() : id === 'react' ? hooks : id === '@/lib/api' ? {
     sessionReady: async () => {}, api: async (url: string) => url.endsWith('/prepare')
@@ -40,7 +40,7 @@ function fixture(streamPlayer?: StreamPlayer, preferredSpeed?: number) {
   const previousWindow = global.window;
   Reflect.set(global, 'window', { addEventListener: (name: string, callback: () => void) => listeners.set(name, callback), removeEventListener: (name: string) => listeners.delete(name) });
   return {
-    render() { cursor = 0; return module.exports.ReadAloud({ enabled: true, children: null }); },
+    render(matilda = false) { cursor = 0; return module.exports.ReadAloud({ enabled: true, children: null, matilda }); },
     start() { for (const effect of effects.splice(0)) effect(); },
     setAvailable(value: boolean) { available = value; },
     notify() { listeners.get('elpis-read-aloud-settings')?.(); },
@@ -76,11 +76,18 @@ test('read aloud plays an MP3 response through the shared audio player', async (
   URL.createObjectURL = blob => { assert.ok(blob instanceof Blob); blobs.push(blob.type); return 'blob:fixture'; };
   URL.revokeObjectURL = () => {};
   Reflect.set(global, 'Audio', class { declare src: string; declare onended: (() => void) | undefined; pause() {} removeAttribute() {} play() { played.push(this.src); queueMicrotask(() => this.onended?.()); return Promise.resolve(); } });
-  global.fetch = async () => new Response(Buffer.from('ID3-test-mp3'), { headers: { 'content-type': 'audio/mpeg' } });
+  const requests: unknown[] = [];
+  global.fetch = async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return new Response(Buffer.from('ID3-test-mp3'), { headers: { 'content-type': 'audio/mpeg' } });
+  };
   try {
     view.render(); view.start(); await tick(); const value = view.render().props.value; assert.ok(value); void value.play('reply', 'Hello.'); await tick(); await tick();
     assert.deepEqual(blobs, ['audio/mpeg']);
     assert.deepEqual(played, ['blob:fixture']);
+    await view.render(true).props.value!.play('reply', 'Hello.');
+    await view.render(true).props.value!.play('reply', 'Hello.');
+    assert.deepEqual(requests, [{ text: 'Hello.' }, { text: 'Hello.', speaker: 'matilda' }], 'replay stays with its speaker');
     assert.equal(view.render().props.value?.error, null);
   } finally { view.dispose(); global.fetch = originalFetch; global.Audio = originalAudio; URL.createObjectURL = create; URL.revokeObjectURL = revoke; }
 });

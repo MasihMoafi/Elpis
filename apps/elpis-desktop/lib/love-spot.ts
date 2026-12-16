@@ -1,5 +1,5 @@
 /** Legacy blue notes and stable reply IDs identify Matilda; black user ink stays user-owned. */
-export const MASIH_PEN = "#2f9e44";
+export const USER_PEN = "#2f9e44";
 export const agentColor = (color: string, id?: string) =>
   id?.startsWith("love-reply-") ||
   ["#1971c2", "#1c7ed6", "#228be6", "#1864ab", "#4dabf7", "blue", "#0000ff"].includes(color.toLowerCase());

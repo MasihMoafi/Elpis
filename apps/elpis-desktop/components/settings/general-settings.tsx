@@ -13,6 +13,7 @@ import {
   Segmented,
   SettingRow,
   SettingsActions,
+  SettingsDisclosure,
   SettingsGroup,
   SettingsHeader,
   SettingsNotice,
@@ -234,25 +235,22 @@ export function GeneralSettings() {
         </SettingRow>
         <Speed />
       </SettingsGroup>
-      <SettingsGroup title="Sidebar">
-        <SettingRow
-          title="Sidebar sections"
-          description="Choose which sections appear. You can still search hidden chats."
-        >
-          <div className="grid gap-2 py-1">
-            {SIDEBAR_SECTIONS.map(([key, title, label]) => (
-              <label key={key} className="flex items-center justify-between gap-4 text-sm">
-                {title}
-                <Switch
-                  aria-label={label ?? `Show ${title} in the sidebar`}
-                  checked={preferences[key]}
-                  onCheckedChange={value => attemptSave(() => setSidebarSection(key, value))}
-                />
-              </label>
-            ))}
-          </div>
-        </SettingRow>
-      </SettingsGroup>
+      <SettingsDisclosure
+        title="Sidebar sections"
+        summary={`${SIDEBAR_SECTIONS.filter(([key]) => preferences[key]).length} of ${SIDEBAR_SECTIONS.length} shown`}
+      >
+        {SIDEBAR_SECTIONS.map(([key, title, label]) => (
+          <SettingRow key={key} title={<label htmlFor={key}>{title}</label>}>
+            <Switch
+              id={key}
+              aria-label={label ?? `Show ${title} in the sidebar`}
+              checked={preferences[key]}
+              onCheckedChange={value => attemptSave(() => setSidebarSection(key, value))}
+            />
+          </SettingRow>
+        ))}
+        <p className="settings-group-description px-4 py-2">You can still search hidden chats.</p>
+      </SettingsDisclosure>
       <SettingsGroup title="Composer">
         <SettingRow title="Send shortcut" description="Choose whether Enter sends a message or inserts a new line.">
           <Choice

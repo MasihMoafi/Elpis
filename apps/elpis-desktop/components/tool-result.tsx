@@ -1,13 +1,30 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { revealToolEnd } from "@/components/step";
 import { FilePathText } from "@/components/file-ref";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 
 export function TextOutput({ value }: { value: unknown }) {
+  const output = useRef<HTMLPreElement>(null);
+  const following = useRef(true);
+  useLayoutEffect(() => {
+    if (output.current?.closest(".step-input")) revealToolEnd(output.current);
+  }, []);
+  useLayoutEffect(() => {
+    const node = output.current;
+    if (node && following.current) node.scrollTop = node.scrollHeight;
+  }, [value]);
   if (value === null || value === undefined || value === "") return null;
   return (
-    <pre className="step-output">
+    <pre
+      className="step-output"
+      ref={output}
+      onScroll={event => {
+        const node = event.currentTarget;
+        following.current = node.scrollHeight - node.clientHeight - node.scrollTop <= 2;
+      }}
+    >
       <code>
         <FilePathText text={typeof value === "string" ? value : JSON.stringify(value, null, 2)} />
       </code>

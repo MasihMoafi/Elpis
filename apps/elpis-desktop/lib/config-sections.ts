@@ -14,8 +14,9 @@ export const SECTIONS = [
 ] as const;
 export type ConfigSectionId = (typeof SECTIONS)[number]["id"];
 /** Legacy category names open a working page; there are no category landing pages. */
-export function configDestination(input?: string): (typeof SECTIONS)[number]["tab"] {
+export function configDestination(input?: string): (typeof SECTIONS)[number]["tab"] | "git" {
   const name = input?.trim().toLowerCase().replace(/\s+/g, " ") ?? "";
+  if (name === "git" || name === "worktrees" || name === "git & worktrees") return "git";
   return (
     SECTIONS.find(
       section =>

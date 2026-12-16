@@ -28,6 +28,13 @@ test("Use for read aloud sends the selected OpenRouter model and saved key and r
     input: "A short reply.",
     response_format: "mp3",
   });
+  assert.equal((await request("/read-aloud", { text: "Hello.", speaker: "matilda" })).status, 200);
+  assert.equal(JSON.parse(required(f.fetches[1]).options.body).voice, undefined, "unknown models keep their own voice");
+  const openai = { source: "openrouter", model: "openai/gpt-4o-mini-tts", voice: "onyx" };
+  assert.equal((await request("/read-aloud/settings", openai)).status, 200);
+  assert.equal((await request("/read-aloud", { text: "Hello.", speaker: "matilda" })).status, 200);
+  assert.equal(JSON.parse(required(f.fetches[2]).options.body).voice, "nova");
+  assert.deepEqual(await (await request("/read-aloud/settings")).json(), openai);
 });
 
 test("Use for converts documented Gemini PCM into a playable WAV without changing models", async t => {
@@ -41,12 +48,12 @@ test("Use for converts documented Gemini PCM into a playable WAV without changin
       await request("/read-aloud/settings", {
         source: "openrouter",
         model: "google/gemini-3.8-flash-tts",
-        voice: "Kore",
+        voice: "Charon",
       })
     ).status,
     200,
   );
-  const response = await request("/read-aloud", { text: "Hello." });
+  const response = await request("/read-aloud", { text: "Hello.", speaker: "matilda" });
   assert.equal(response.status, 200);
   assert.match(required(response.headers.get("content-type")), /audio\/wav/);
   const wav = Buffer.from(await response.arrayBuffer());

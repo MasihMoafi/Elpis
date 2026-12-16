@@ -12,6 +12,7 @@ import { ReadingControls, WorkspaceTitleBar } from "@/components/workspace-title
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { RewindDialog } from "@/components/rewind-dialog";
+import { speaksAsMatilda } from "@/lib/use-love-chat-characters";
 import { ReadAloud } from "@/components/read-aloud";
 import { LiveVoiceProvider } from "@/components/live-voice";
 import { LOVE_SPOT_AUDIO } from "@/lib/love-spot-audio";
@@ -79,6 +80,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
       <LiveVoiceProvider>
         <ReadAloud
           threadId="love-spot"
+          matilda={speaksAsMatilda(workspace.preferences)}
           enabled
           available={LOVE_SPOT_AUDIO.readAloudAvailable}
           unavailableReason={LOVE_SPOT_AUDIO.available ? undefined : LOVE_SPOT_AUDIO.reason}
@@ -386,6 +388,9 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                   <ReadAloud
                     {...(readingChat ? { threadId: readingChat.id } : {})}
                     enabled={workspace.runtime.connected && !!readingChat}
+                    matilda={!!readingChat && (readingChat.name === "Love Spot"
+                      ? speaksAsMatilda(workspace.preferences, readingChat.id)
+                      : agentName(readingChat) === "Matilda")}
                     {...(readingChat && agentName(readingChat) === "Matilda" ? { available: LOVE_SPOT_AUDIO.readAloudAvailable } : {})}
                     unavailableReason={workspace.loveSpotAudioReason}
                   >

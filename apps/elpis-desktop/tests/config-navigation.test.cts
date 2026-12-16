@@ -15,6 +15,7 @@ test('/config aliases open working pages; category labels never open link-only o
       ['/config', 'Configuration'], ['/config models', 'Models & accounts'],
       ['/config PeRmIsSiOnS', 'Configuration'], ['/config context', 'Personalization'],
       ['/config connections', 'MCP servers'], ['/config app', 'General'],
+      ['/config git', 'Git & worktrees'], ['/config worktrees', 'Git & worktrees'],
       ['/config advanced', 'Configuration'], ['/config no-such-section', 'Configuration'],
     ] as [string, string][])) {
       await run(command);
@@ -40,6 +41,45 @@ test('/config aliases open working pages; category labels never open link-only o
     await page.getByRole('tabpanel', { name: 'Personalization', exact: true }).waitFor();
     await search.fill('no-such-setting');
     await nav.getByText('No setting matches.', { exact: true }).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('search reveals folded settings, preserves drafts and restores the previous disclosure state', async () => {
+  const f = await fixture({ routes: { '/api/settings': settings } });
+  const { page, composer } = f;
+  try {
+    await composer.fill('/config app'); await composer.press('Enter');
+    const search = page.getByLabel('Search settings', { exact: true });
+    const sidebar = page.locator('summary').filter({ hasText: 'Sidebar sections' });
+    const projects = page.getByRole('switch', { name: 'Show Projects in the sidebar' });
+    await sidebar.waitFor();
+    assert.equal(await projects.isVisible(), false);
+    await search.fill('sidebar projects');
+    await projects.waitFor();
+    assert.equal(await page.getByRole('switch', { name: 'Show Pinned in the sidebar' }).count(), 0);
+    await search.fill('');
+    await projects.waitFor({ state: 'hidden' });
+    await sidebar.press('Space');
+    await projects.waitFor();
+    await search.fill('pinned');
+    await projects.waitFor({ state: 'hidden' });
+    await search.fill('');
+    await projects.waitFor();
+    await page.getByRole('tab', { name: 'Git & worktrees', exact: true }).click();
+    const root = page.getByLabel('Worktree root', { exact: true });
+    const markers = page.getByLabel('Project root markers', { exact: true });
+    await root.fill('/tmp/worktrees');
+    assert.equal(await markers.isVisible(), false);
+    await search.fill('project root markers');
+    await markers.fill('.git, .project');
+    assert.equal(await root.isVisible(), false);
+    await search.fill('');
+    await markers.waitFor({ state: 'hidden' });
+    assert.equal(await root.inputValue(), '/tmp/worktrees');
+    await page.locator('summary').filter({ hasText: 'Project detection' }).press('Enter');
+    assert.equal(await markers.inputValue(), '.git, .project');
+    assert.deepEqual(f.posts.filter((post: { path: string }) => post.path === '/api/settings'), []);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

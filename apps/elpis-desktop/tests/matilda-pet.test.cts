@@ -21,7 +21,7 @@ for (const colorScheme of ['light'] as const) test(`her chat hugs its messages, 
   const { fixture }: { fixture(options: FixtureOptions): Promise<ParityFixture> } = require('./parity-fixture.cts');
   const question = (n: number) => `Question ${n}: I read the first chapter; can you explain certain parts, including those images and other tricky parts that I need to know here?`;
   const say = (turnId: string, type: 'agentMessage' | 'userMessage', text: string) => ({ turnId, item: type === 'agentMessage' ? { id: `${turnId}-a`, type, text } : { id: `${turnId}-u`, type, content: [{ type: 'text', text }] } });
-  let entries = [1, 2, 3].flatMap(n => [say(`t${n}`, 'userMessage', question(n)), say(`t${n}`, 'agentMessage', `Answer ${n}: the images show the transaction log.`)]), busy = false;
+  let entries = [1, 2, 3].flatMap(n => [say(`t${n}`, 'userMessage', question(n)), say(`t${n}`, 'agentMessage', `Answer ${n}: the images show the transaction log.\n\nRead the timestamps from top to bottom to see when each change happened.`)]), busy = false;
   const f = await fixture({ colorScheme, width: 1000, height: 800, routes: {
     '/api/love-spot/companion': () => ({ pinned: true, face: FACE_DATA_URL, threadId: 'chat-a', favorite: null, music: null, reason: '' }),
     '/api/love-spot/talk': body => {
@@ -42,6 +42,20 @@ for (const colorScheme of ['light'] as const) test(`her chat hugs its messages, 
   else assert.deepEqual(panelRgb, [17, 19, 23], 'her dark panel is unchanged');
   const log = mini.getByRole('log', { name: 'Matilda conversation', exact: true });
   await log.getByText('Answer 3: the images show the transaction log.', { exact: true }).waitFor();
+  const alignment = await log.locator('[data-speaker="matilda"]').last().evaluate(reply => {
+    const face = reply.querySelector('img[alt="Matilda"]');
+    const text = reply.querySelector('.markdown');
+    if (!face || !text) throw Error('Missing reply or portrait');
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const lines = [...range.getClientRects()].filter(rect => rect.width > 0);
+    const portrait = face.getBoundingClientRect();
+    return {
+      wraps: lines.some(line => line.top >= portrait.bottom),
+      clearsPortrait: lines.every(line => line.left > portrait.right),
+    };
+  });
+  assert.deepEqual(alignment, { wraps: true, clearsPortrait: true }, 'all reply lines stay beside the portrait');
   assert.equal(await log.getByText(question(2), { exact: true }).count(), 0);
   await mini.getByRole('button', { name: 'Show earlier messages', exact: true }).click();
   await log.getByText(question(1), { exact: true }).waitFor();

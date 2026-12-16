@@ -46,7 +46,7 @@ Provider edits, including clearing a stored key, apply to new conversations and 
 
 ## Settings
 
-Settings has fourteen pages, modelled on the ChatGPT app: General, Notifications, Appearance, Keyboard shortcuts, Voice, Personalization, Models & accounts, MCP servers, Usage & limits, Git, Worktrees, Hooks, Configuration and Archived chats. General and Notifications are saved on this device (`lib/preferences.ts`; the desktop reads Confirm before closing natively). Everything else goes through the native versioned config writer, which protects against stale writes.
+Settings includes General, Notifications, Appearance, Keyboard shortcuts, Voice, Personalization, Models & accounts, MCP servers, Usage & limits, Git & worktrees, Hooks, Configuration and Archived chats. General and Notifications are saved on this device (`lib/preferences.ts`; the desktop reads Confirm before closing natively). Everything else goes through the native versioned config writer, which protects against stale writes.
 
 - **Models & accounts** shows each provider's own sign-in (OpenAI/ChatGPT, Claude, Gemini). It edits OpenRouter, local and custom API endpoints that use the native Responses protocol. API keys can be replaced or cleared and never reach the renderer. Explicit API providers use their own credentials and model IDs. Managed or command-based authentication stays read-only.
 - **MCP servers** lists the configured servers, showing only whether each has credentials, and adds, removes or enables them. RAG appears there with its provider, model and key settings; `/rag` instructions use one canonical prompt across providers.
@@ -54,7 +54,7 @@ Settings has fourteen pages, modelled on the ChatGPT app: General, Notifications
 - **Usage & limits** shows each account's limits and the selected chat's context.
 - **Personalization** holds custom instructions (`developer_instructions`) and memories.
 - **Configuration** holds the defaults for approval, sandbox, web search, output and reasoning summary, the background model and Smart Prune.
-- **Git** edits `project_root_markers`, **Worktrees** edits `desktop.git-worktree-root`, and **Hooks** enables or trusts discovered hooks in `hooks.state`.
+- **Git & worktrees** groups project detection (`project_root_markers`) with `desktop.git-worktree-root`, and **Hooks** enables or trusts discovered hooks in `hooks.state`.
 
 ## Beside the chat
 

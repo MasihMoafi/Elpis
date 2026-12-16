@@ -3,30 +3,42 @@
    over empty panel). */
 :root { --matilda-panel:var(--recessed); }
 .dark { --matilda-panel:var(--card); }
-.hud-popover.matilda-mini-popup { --mini-gap:8px; --mini-section:12px; position:absolute; z-index:1; display:flex; flex-direction:column; padding:var(--mini-section) 16px var(--mini-gap); overflow:hidden; background:var(--matilda-panel); }
+.hud-popover.matilda-mini-popup { --mini-gap:var(--chat-control-gap); --mini-section:12px; position:absolute; z-index:1; display:flex; flex-direction:column; padding:var(--mini-section) 16px var(--mini-gap); overflow:hidden; background:var(--matilda-panel); }
 .matilda-mini-chat { display:flex; flex-direction:column; min-width:0; min-height:0; font-size:var(--text-small); }
-/* One box: the popup is the frame (Masih, 31 Oct: "Matilda should have one chat box; remove the inner one"). */
 .matilda-mini-bar { display:flex; flex:none; align-items:center; justify-content:flex-end; gap:var(--mini-gap); }
 .matilda-mini-inbox { display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:9rem; margin-top:var(--mini-section); padding-bottom:var(--mini-section); border-bottom:1px solid var(--hairline); overflow:auto; overscroll-behavior:contain; }
 .matilda-mini-inbox > button { min-height:var(--row-h); }
+/* Keep the slim field independent of the main .composer keyboard shortcuts and fixed empty height. */
+.matilda-mini-composer {
+  display:flex; flex:none; align-items:center; gap:4px; padding:4px; margin-top:var(--mini-gap);
+  background:var(--composer); border:1px solid var(--hud-edge); box-shadow:var(--elevation-composer);
+  border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel);
+}
+.matilda-mini-composer:has(textarea:focus-visible) { border-color:var(--primary); box-shadow:var(--chat-box-glow); }
 .matilda-mini-composer .dictation-control { margin-top:0; }
-.matilda-mini-composer { display:flex; flex:none; align-items:center; gap:var(--mini-gap); margin-top:var(--mini-gap); min-height:36px; }
-.matilda-mini-composer textarea { min-width:0; min-height:32px; max-height:96px; flex:1; padding:6px 4px; resize:none; border:0; box-shadow:none; background:transparent; }
+.matilda-mini-composer .dictation-buttons > button { width:var(--control-h); height:var(--control-h); }
+.matilda-mini-composer .dictation-status:empty { display:none; }
+.matilda-mini-composer textarea {
+  min-width:0; min-height:var(--control-h); max-height:96px; flex:1; padding:3px 4px; resize:none;
+  font-family:var(--chat-font, var(--ui-font)); line-height:22px; border:0; box-shadow:none; background:transparent;
+}
 .matilda-mini-composer textarea:focus-visible { outline:none; }
+.matilda-mini-composer textarea, .matilda-mini-messages { font-size:var(--transcript-size, 14px); }
 /* Positioned, so the screen-reader labels inside stay inside it instead of stretching the panel. Messages fade at its top
    and bottom edges, inside the padding, rather than being cut mid-line. */
-.matilda-mini-messages { --fade:var(--mini-section); position:relative; display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:min(220px, 35vh); overflow:auto; overscroll-behavior:contain; padding-block:var(--fade); border-bottom:1px solid var(--hairline); overflow-wrap:anywhere;
-  mask-image:linear-gradient(to bottom, transparent, black var(--fade), black calc(100% - var(--fade)), transparent); }
+.matilda-mini-messages { --fade:var(--mini-section); position:relative; display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:min(220px, 35vh); overflow:auto; overscroll-behavior:contain; padding-block:var(--fade) var(--mini-gap); padding-inline:4px; margin-inline:-4px; overflow-wrap:anywhere;
+  mask-image:linear-gradient(to bottom, transparent, black var(--fade), black calc(100% - var(--mini-gap)), transparent); }
 .matilda-mini-message, .matilda-mini-status, .matilda-mini-error { flex:none; }
-.matilda-mini-message { min-width:0; }
-.matilda-mini-message[data-speaker="you"] { align-self:flex-end; max-width:90%; padding:6px 8px; background:var(--selected); }
-/* The chat reading rhythm (30 Oct, Masih: "too much space between Love Spot's lines"): 1.45 lines, half a line between paragraphs. */
-.matilda-mini-chat .matilda-mini-message { line-height:var(--reply-line-height); }
-.matilda-mini-chat .matilda-mini-message :is(p,ul,ol,pre) { margin-block:0; }
-.matilda-mini-chat .matilda-mini-message :is(p,ul,ol,pre) + :is(p,ul,ol,pre) { margin-top:var(--reply-paragraph-gap); }
+.matilda-mini-chat .matilda-mini-message { margin-bottom:0; }
+.matilda-mini-message[data-speaker="matilda"] { display:flex; align-items:flex-start; gap:var(--mini-gap); }
+.matilda-mini-message[data-speaker="you"] { max-width:90%; padding:6px var(--mini-gap); line-height:var(--reply-line-height); }
+.matilda-mini-message[data-speaker="you"] .markdown > :is(p,ul,ol,pre) { margin-block:0; }
+.matilda-mini-message[data-speaker="you"] .markdown > :is(p,ul,ol,pre) + :is(p,ul,ol,pre) { margin-top:var(--reply-paragraph-gap); }
 .matilda-mini-message pre { max-width:100%; overflow:auto; }
-.matilda-mini-status { padding:6px 8px; color:var(--muted-foreground); }
-.matilda-mini-error { display:flex; align-items:center; gap:8px; padding:6px 8px; color:var(--destructive); overflow-wrap:anywhere; }
+.matilda-mini-status, .matilda-mini-error { margin:var(--mini-gap) 0 0; overflow-wrap:anywhere; }
+.matilda-mini-messages + :is(.matilda-mini-status, .matilda-mini-error, .matilda-mini-composer) { margin-top:0; }
+.matilda-mini-status { color:var(--muted-foreground); }
+.matilda-mini-error { display:flex; align-items:center; gap:var(--mini-gap); color:var(--destructive); }
 /* Pinned Matilda floats over the app (matilda-companion.tsx): her face moves her, the corner handle resizes her, and
    Mute and Unpin show while she is hovered or focused. */
 .matilda-float { position:fixed; z-index:40; }

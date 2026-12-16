@@ -98,6 +98,7 @@ test('Sidebar sections restores Projects from an empty sidebar and shares choice
     assert.equal(await f.shown(), 'chat-a');
     assert.equal(await composer.inputValue(), 'Keep this draft');
     await sidebar.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByText('Sidebar sections', { exact: true }).click();
     const setting = page.getByRole('switch', { name: 'Show Projects in the sidebar' });
     assert.equal(await setting.getAttribute('aria-checked'), 'true');
     await setting.click();

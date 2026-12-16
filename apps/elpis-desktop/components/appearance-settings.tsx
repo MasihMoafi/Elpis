@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDelete } from "@/components/confirm-delete";
 import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
 import { Switch } from "@/components/ui/switch";
 import {
   Choice,
@@ -24,7 +25,7 @@ import {
   type CustomTheme,
   type ThemeColor,
 } from "@/lib/theme-palettes";
-import { codeFontProblem, type ChatFont, type InterfaceFont, type ReadingStep } from "@/lib/reading";
+import { codeFontProblem, textFont, type ChatFont, type ReadingStep } from "@/lib/reading";
 import { errorText } from "@/lib/error-text.mts";
 
 export type ThemeChoice = "system" | "light" | "dark";
@@ -43,17 +44,32 @@ const WIDTHS: { value: ReadingStep; label: string }[] = [
   { value: "m", label: "Medium" },
   { value: "l", label: "Wide" },
 ];
-const INTERFACE_FONTS: { value: InterfaceFont; label: string }[] = [
-  { value: "sans", label: "Inter (default)" },
-  { value: "serif", label: "Serif" },
+// Probe only local faces. The app does not request access to the user's font inventory.
+const LOCAL_FONTS = [
+  "Arial", "Atkinson Hyperlegible", "Avenir Next", "B Nazanin", "Cantarell", "DejaVu Sans", "DejaVu Serif",
+  "Estedad", "Fira Sans", "Georgia", "IBM Plex Sans", "IRANSans", "Lato", "Liberation Sans", "Liberation Serif",
+  "Noto Naskh Arabic", "Noto Sans", "Noto Sans Arabic", "Noto Serif", "Open Sans", "Roboto", "Sahel",
+  "Segoe UI", "Source Sans 3", "Source Serif 4", "Tahoma", "Times New Roman", "Ubuntu", "Vazirmatn", "Verdana",
 ];
-const CHAT_FONTS: { value: ChatFont; label: string }[] = [
-  { value: "default", label: "Match interface" },
-  { value: "sans", label: "Inter" },
-  { value: "serif", label: "Serif" },
-  { value: "mono", label: "Monospace" },
-  { value: "system", label: "System" },
-];
+
+function useInstalledFonts() {
+  const [fonts, setFonts] = useState<string[]>([]);
+  useEffect(() => {
+    if (typeof FontFace === "undefined") return;
+    let active = true;
+    const checks = LOCAL_FONTS.map(async name => {
+      const face = new FontFace("ElpisPreview", `local("${name}"), local("${name} Regular")`);
+      await face.load();
+      return name;
+    });
+    void Promise.allSettled(checks).then(results => {
+      if (active) setFonts(results.flatMap(result => result.status === "fulfilled" ? [result.value] : []));
+    });
+    return () => { active = false; };
+  }, []);
+  return fonts;
+}
+
 const ACCENTS: { value: Accent; label: string }[] = [
   { value: "amber", label: "Amber (default)" },
   { value: "blue", label: "Blue" },
@@ -68,6 +84,7 @@ const ACCENTS: { value: Accent; label: string }[] = [
  * transcript width, text sizes and fonts (lib/reading.ts). All saved on this device. */
 export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onTheme: (theme: ThemeChoice) => void }) {
   const preferences = usePreferences();
+  const fonts = useInstalledFonts();
   const [notice, setNotice] = useState("");
   const [deleting, setDeleting] = useState<CustomTheme | null>(null);
   const save = (patch: Partial<Preferences>) => {
@@ -154,23 +171,13 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
           </SettingRow>
         )}
         <SettingRow title="Interface font" description="Menus, sidebars and panels.">
-          <Choice
-            label="Interface font"
-            value={preferences.interfaceFont}
-            options={INTERFACE_FONTS}
-            onChange={interfaceFont => save({ interfaceFont })}
-          />
+          <FontChoice scope="interface" preferences={preferences} fonts={fonts} save={save} />
         </SettingRow>
         <SettingRow
           title="Chat font"
           description={<span className="chat-font-preview">Messages and the text you type.</span>}
         >
-          <Choice
-            label="Chat font"
-            value={preferences.chatFont}
-            options={CHAT_FONTS}
-            onChange={chatFont => save({ chatFont })}
-          />
+          <FontChoice scope="chat" preferences={preferences} fonts={fonts} save={save} />
         </SettingRow>
         <SettingRow title="Transcript text size" description="Size of the conversation transcript text.">
           <Segmented
@@ -224,6 +231,97 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
       />
       {notice && <SettingsNotice tone="alert">{notice}</SettingsNotice>}
     </div>
+  );
+}
+
+function FontChoice({
+  scope, preferences, fonts, save,
+}: {
+  scope: "interface" | "chat";
+  preferences: Preferences;
+  fonts: string[];
+  save: (patch: Partial<Preferences>) => void;
+}) {
+  const chat = scope === "chat";
+  const label = chat ? "Chat font" : "Interface font";
+  const choice = chat ? preferences.chatFont : preferences.interfaceFont;
+  const name = chat ? preferences.chatFontName : preferences.interfaceFontName;
+  const [draft, setDraft] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const problem = draft === null ? null : codeFontProblem(draft);
+  const families = choice === "custom" && name && !codeFontProblem(name) && !fonts.includes(name)
+    ? [name, ...fonts] : fonts;
+  const options: { value: ChatFont; label: string; family?: string }[] = [
+    ...(chat ? [{ value: "default" as const, label: "Match interface" }] : []),
+    { value: "sans", label: chat ? "Inter" : "Inter (default)" },
+    { value: "system", label: "System" },
+    { value: "mono", label: "Monospace" },
+    ...families.map(family => ({ value: "custom" as const, label: family, family })),
+    { value: "custom", label: "Other installed font…" },
+    { value: "serif", label: "Serif" },
+  ];
+  const optionKey = (option: (typeof options)[number]) => option.family ? `local:${option.family}` : option.value;
+  function saveName(family: string) {
+    save(chat ? { chatFont: "custom", chatFontName: family } : { interfaceFont: "custom", interfaceFontName: family });
+    setDraft(null);
+  }
+  return (
+    <>
+      <OptionSelect
+        aria-label={label}
+        className="settings-choice"
+        finalFocus={input}
+        value={choice === "custom" && families.includes(name) ? `local:${name}` : choice}
+        onChange={event => {
+          const selected = options.find(option => optionKey(option) === event.target.value);
+          if (!selected) return;
+          if (selected.family) return saveName(selected.family);
+          if (selected.value === "custom") return setDraft(name);
+          setDraft(null);
+          if (chat) save({ chatFont: selected.value });
+          else if (selected.value !== "default") save({ interfaceFont: selected.value });
+        }}
+      >
+        {options.map(option => (
+          <option key={optionKey(option)} value={optionKey(option)}>
+            <span
+              className="truncate"
+              title={option.label}
+              style={{ fontFamily: textFont(option.value, option.family, "var(--ui-font)") }}
+            >
+              {option.label}
+            </span>
+          </option>
+        ))}
+      </OptionSelect>
+      {draft !== null && (
+        <form className="flex min-w-0 flex-wrap gap-2" onSubmit={event => {
+          event.preventDefault();
+          if (!problem && draft.trim()) saveName(draft.trim());
+        }}>
+          <Input
+            ref={input}
+            aria-label={`${label} name`}
+            className="w-56 max-w-full"
+            placeholder="Installed family name"
+            value={draft}
+            aria-invalid={!!problem}
+            onChange={event => setDraft(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                setDraft(null);
+              }
+            }}
+          />
+          <Button type="submit" variant="outline" aria-label={`Save ${label.toLowerCase()}`} disabled={!!problem || !draft.trim()}>
+            Save
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => setDraft(null)}>Cancel</Button>
+          {problem && <SettingsNotice tone="alert">{problem}</SettingsNotice>}
+        </form>
+      )}
+    </>
   );
 }
 

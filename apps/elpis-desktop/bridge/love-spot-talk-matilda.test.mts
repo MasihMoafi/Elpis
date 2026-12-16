@@ -154,12 +154,13 @@ test("Talk creates one persistent normal chat, attributes live notes by colour, 
   assert.equal(f.created[0]!.automatic, true, "board replies use the automatic-agent default");
   assert.equal(f.sent[0]!.automatic, true, "existing board conversations also use that default");
   const notes = f.sent[0]!.attachments.find(a => a.type === "text")!.text;
-  assert.match(notes, /Masih.*Apricot/s);
+  assert.doesNotMatch(f.created[0]!.instructions + notes, /\bMasih\b|مسیح/i);
+  assert.match(notes, /"author":"user".*Apricot/s);
   assert.match(notes, /agent.*Blue thought/s);
   assert.doesNotMatch(notes, /Do not include/);
   const attributed = JSON.parse(notes.split("\n")[1]!) as { text: string; author: string }[];
   assert.equal(attributed.find(n => n.text === "Black reply")!.author, "agent");
-  assert.equal(attributed.find(n => n.text === "Black user note")!.author, "Masih");
+  assert.equal(attributed.find(n => n.text === "Black user note")!.author, "user");
   assert.equal(f.sent[0]!.attachments.find(a => a.type === "image")!.dataUrl, `data:image/png;base64,${PNG}`);
   f.finish();
   await f.talk.idle();
@@ -435,7 +436,7 @@ test("pinned images start a conversation and follow-ups steer it while board sen
   Object.assign(f.client, { steer: async (...args: unknown[]) => { calls.push(args); return { turnId: "turn-1" }; } });
   await f.talk.send({ pinned: true, text: "", attachments: [image] });
   assert.ok(f.sent[0]!.attachments.some(part => part.dataUrl === image.dataUrl));
-  assert.match(f.sent[0]!.attachments[0]!.text ?? "", /messaging you in your pinned chat/);
+  assert.match(f.sent[0]!.attachments[0]!.text ?? "", /The user is messaging you in your pinned chat/);
   await assert.rejects(f.talk.send({ text: "board" }), /already replying/);
   await f.talk.send({ pinned: true, text: "Change direction", attachments: [image] });
   assert.deepEqual(calls, [["chat", { expectedTurnId: "turn-1", text: "Change direction", attachments: [image] }]]);

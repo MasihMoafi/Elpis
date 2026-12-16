@@ -1,10 +1,20 @@
 "use client";
 
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
-import { Children, useState, type ReactNode } from "react";
+import { Children, useRef, useState, type ReactNode } from "react";
 import { ChevronUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import "@/components/step.css";
+
+/** Reveal only the opened result. A history refresh must never move a reader to the end of the chat. */
+export function revealToolEnd(body: HTMLElement | null) {
+  if (!body) return;
+  const scroll = body.closest<HTMLElement>(".chat-scroll");
+  if (!scroll) return;
+  const end = body.getBoundingClientRect().bottom;
+  const viewportEnd = scroll.getBoundingClientRect().bottom - parseFloat(getComputedStyle(scroll).paddingBottom);
+  if (end > viewportEnd) scroll.scrollTop += end - viewportEnd;
+}
 
 /** Close the nearest disclosure and bring its header back into view, keeping keyboard focus usable. */
 export function CollapseDetails({ label }: { label: string }) {
@@ -50,6 +60,7 @@ export function Step({
   failed?: boolean;
 }) {
   const [shown, setShown] = useState(open);
+  const reveal = useRef(false);
   const head = (
     <>
       <span className="step-title">{title}</span>
@@ -64,10 +75,18 @@ export function Step({
       </div>
     );
   return (
-    <Disclosure className={className} open={open} onToggle={event => setShown(event.currentTarget.open)}>
+    <Disclosure className={className} open={open} onToggle={event => {
+      if (event.currentTarget !== event.target) return;
+      reveal.current = event.currentTarget.open && !shown;
+      setShown(event.currentTarget.open);
+    }}>
       <DisclosureSummary className="step-head">{head}</DisclosureSummary>
       {shown && (
-        <div className="step-card">
+        <div className="step-card" ref={node => {
+          if (!node || !reveal.current) return;
+          reveal.current = false;
+          revealToolEnd(node);
+        }}>
           {body}
           <CollapseDetails label="Collapse details" />
         </div>

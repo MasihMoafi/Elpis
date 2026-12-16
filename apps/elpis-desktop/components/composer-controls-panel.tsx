@@ -1,3 +1,4 @@
+import { ComposerRow, composerVisibility } from "@/components/composer-visibility";
 import type React from "react";
 import { LoaderCircle, Zap } from "lucide-react";
 import { PermissionsMenu, PlanPill, PlusMenu, type PermissionMode } from "@/components/composer-controls";
@@ -106,44 +107,47 @@ export function ComposerControls({
     composer;
   const { attachments, attaching } = attachmentsState;
   const { projectChanging } = projectState;
+  const visible = composerVisibility(preferences);
   const defaultModel = selected ? null : providerSettings?.main.model;
   return (
-    <div className="composer-controls">
+    <ComposerRow className="composer-controls">
       <div className="model-controls">
-        <PlusMenu
-          disabled={!ready || !connected || busy || projectChanging}
-          attachDisabled={shellMode || attaching || attachments.length >= ATTACHMENT_LIMITS.count}
-          slashDisabled={!!text}
-          plan={planMode}
-          // The Elpis chat takes files and mentions; commands, plan mode and the shell belong to an ordinary chat.
-          plain={!!selected?.motherAgent}
-          returnFocus={composerRef}
-          fast={{
-            ...(!fastAvailable ? { unavailable: "Not offered for this model" } : {}),
-            on: fastAvailable && fastOn,
-            disabled: !fastAvailable || !ready || !connected || busy || projectChanging || readOnlyRun,
-            onChange: () => void chooseFast(fastOn ? "off" : "on"),
-          }}
-          onAttach={pickFiles}
-          onMention={() => {
-            setShellMode(false);
-            startMention();
-          }}
-          onSlash={() => {
-            setShellMode(false);
-            startSlash();
-          }}
-          onPlan={setPlan}
-          onShell={() => {
-            setShellMode(true);
-            slash.close();
-            mention.close();
-            promptKeys.cancel();
-            focusComposer();
-          }}
-        />
-        {planMode && <PlanPill disabled={!ready || busy} onOff={() => setPlan(false)} />}
-        {!selected?.motherAgent && (
+        {visible("add") && (
+          <PlusMenu
+            disabled={!ready || !connected || busy || projectChanging}
+            attachDisabled={shellMode || attaching || attachments.length >= ATTACHMENT_LIMITS.count}
+            slashDisabled={!!text}
+            plan={planMode}
+            // The Elpis chat takes files and mentions; commands, plan mode and the shell belong to an ordinary chat.
+            plain={!!selected?.motherAgent}
+            returnFocus={composerRef}
+            fast={{
+              ...(!fastAvailable ? { unavailable: "Not offered for this model" } : {}),
+              on: fastAvailable && fastOn,
+              disabled: !fastAvailable || !ready || !connected || busy || projectChanging || readOnlyRun,
+              onChange: () => void chooseFast(fastOn ? "off" : "on"),
+            }}
+            onAttach={pickFiles}
+            onMention={() => {
+              setShellMode(false);
+              startMention();
+            }}
+            onSlash={() => {
+              setShellMode(false);
+              startSlash();
+            }}
+            onPlan={setPlan}
+            onShell={() => {
+              setShellMode(true);
+              slash.close();
+              mention.close();
+              promptKeys.cancel();
+              focusComposer();
+            }}
+          />
+        )}
+        {visible("plan") && planMode && <PlanPill disabled={!ready || busy} onOff={() => setPlan(false)} />}
+        {visible("permissions") && !selected?.motherAgent && (
           <PermissionsMenu
             mode={permissionMode}
             disabled={permissionsLocked}
@@ -154,28 +158,30 @@ export function ComposerControls({
       </div>
       <div className="composer-right">
         {!selected?.motherAgent && <ContextUsage {...(selected ? { threadId: selected.id } : {})} />}
-        <ModelPicker
-          showInitialLoading
-          catalogState={options.catalogState}
-          returnFocus={composerRef}
-          choices={modelChoices}
-          models={models}
-          model={selected ? turnModel : options.model}
-          choiceId={selected ? selectedChoice?.id || "" : options.choiceId}
-          {...(defaultModel !== undefined ? { defaultModel } : {})}
-          disabled={!ready || busy || projectChanging}
-          onConfigure={manageConnections}
-          onKeySaved={() => void reloadSettings().catch(() => {})}
-          onChange={choice => {
-            if (selected) {
-              setOverride(selected.id, { model: choice.model });
-              setFailedTurns(previous => without(previous, selected.id));
-            } else {
-              options.setChoice(choice);
-            }
-          }}
-        />
-        {turnEfforts.length > 0 && (
+        {visible("model") && (
+          <ModelPicker
+            showInitialLoading
+            catalogState={options.catalogState}
+            returnFocus={composerRef}
+            choices={modelChoices}
+            models={models}
+            model={selected ? turnModel : options.model}
+            choiceId={selected ? selectedChoice?.id || "" : options.choiceId}
+            {...(defaultModel !== undefined ? { defaultModel } : {})}
+            disabled={!ready || busy || projectChanging}
+            onConfigure={manageConnections}
+            onKeySaved={() => void reloadSettings().catch(() => {})}
+            onChange={choice => {
+              if (selected) {
+                setOverride(selected.id, { model: choice.model });
+                setFailedTurns(previous => without(previous, selected.id));
+              } else {
+                options.setChoice(choice);
+              }
+            }}
+          />
+        )}
+        {visible("effort") && turnEfforts.length > 0 && (
           <EffortPicker
             efforts={turnEfforts}
             returnFocus={composerRef}
@@ -184,7 +190,7 @@ export function ComposerControls({
             disabled={!ready || !connected || busy}
           />
         )}
-        {!selected?.motherAgent && (
+        {visible("fast") && !selected?.motherAgent && (
           <Button
             type="button"
             variant="ghost"
@@ -207,7 +213,7 @@ export function ComposerControls({
           </Button>
         )}
         <div className="composer-actions">
-          {ready && selected && (
+          {ready && selected && (visible("voice") || voiceBusy) && (
             <Voice
               key={`voice:${selected.id}`}
               threadId={selected.id}
@@ -217,7 +223,7 @@ export function ComposerControls({
               onBusy={setVoiceBusy}
             />
           )}
-          {ready && (
+          {ready && (visible("dictation") || dictating) && (
             <Dictation
               key={selected?.id || newDraftKey.current}
               provider={dictationProvider}
@@ -238,7 +244,7 @@ export function ComposerControls({
               }}
             />
           )}
-          {activeTurn && (
+          {visible("stop") && activeTurn && (
             <Button
               type="button"
               size="sm"
@@ -260,26 +266,28 @@ export function ComposerControls({
               <span className="composer-action-label" aria-live="polite">{stopping ? "Stopping…" : "Stop response"}</span>
             </Button>
           )}
-          <Button
-            type="submit"
-            variant="cutPrimary"
-            className="send-button"
-            size={activeTurn && !continues ? "sm" : "icon"}
-            aria-label={shellMode ? "Run shell command" : activeTurn && !continues ? "Send follow-up" : "Send message"}
-            title={activeTurn && !continues ? followUpTooltip(preferences) : undefined}
-            disabled={sendBlocked}
-          >
-            {activeTurn && !continues && !shellMode ? (
-              <>
-                <span className="composer-action-label">Send follow-up</span>
-                <SendIcon size={18} className="followup-send-icon" aria-hidden="true" />
-              </>
-            ) : (
-              <SendIcon size={18} />
-            )}
-          </Button>
+          {visible("send") && (
+            <Button
+              type="submit"
+              variant="cutPrimary"
+              className="send-button"
+              size={activeTurn && !continues ? "sm" : "icon"}
+              aria-label={shellMode ? "Run shell command" : activeTurn && !continues ? "Send follow-up" : "Send message"}
+              title={activeTurn && !continues ? followUpTooltip(preferences) : undefined}
+              disabled={sendBlocked}
+            >
+              {activeTurn && !continues && !shellMode ? (
+                <>
+                  <span className="composer-action-label">Send follow-up</span>
+                  <SendIcon size={18} className="followup-send-icon" aria-hidden="true" />
+                </>
+              ) : (
+                <SendIcon size={18} />
+              )}
+            </Button>
+          )}
         </div>
       </div>
-    </div>
+    </ComposerRow>
   );
 }

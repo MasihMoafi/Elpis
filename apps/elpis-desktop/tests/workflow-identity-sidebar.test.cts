@@ -166,6 +166,7 @@ test('the Workflows section hides from the sidebar, stays hidden, and comes back
     assert.equal(await workflows(page).count(), 0, 'still hidden after a reload');
     await page.getByRole('button', { name: 'Workflows', exact: true }).first().waitFor();
     await openSettings(page, 'General');
+    await page.getByText('Sidebar sections', { exact: true }).click();
     const show = page.getByRole('switch', { name: 'Show workflows in the sidebar', exact: true });
     assert.equal(await show.getAttribute('aria-checked'), 'false');
     await show.click();

@@ -381,6 +381,7 @@
     "tests/code-file-surfaces.test.cts",
     "tests/command-menu.test.cts",
     "tests/composer-modes.test.cts",
+    "tests/composer-visibility.test.cts",
     "tests/goal.test.cts",
     "tests/customize-description-fit.test.cts",
     "tests/customize.test.cts",

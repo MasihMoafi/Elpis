@@ -22,6 +22,16 @@ function savedCharacters(text: string): Record<string, string> {
   return {};
 }
 
+/** The pinned companion follows the current character. A saved chat keeps its own speaker. */
+export function speaksAsMatilda(
+  preferences: Pick<Preferences, "loveChatCharacters" | "selectedCharacter" | "selectedPalette">,
+  threadId?: string,
+) {
+  const saved = threadId && savedCharacters(preferences.loveChatCharacters)[threadId];
+  const character = saved || preferences.selectedCharacter || preferences.selectedPalette;
+  return !character.startsWith("custom-") && !THEME_CHARACTERS[character];
+}
+
 /** Each Love Spot chat keeps the character it started with: the newest unrecorded chat takes the current one, older ones were Matilda's. */
 export function assignCharacters(
   chats: readonly Pick<Thread, "id" | "createdAt">[],

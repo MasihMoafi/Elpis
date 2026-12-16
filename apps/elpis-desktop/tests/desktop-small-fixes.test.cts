@@ -258,6 +258,7 @@ for (const colorScheme of ['light']) test(`Agent runs hide persistently from men
   await page.getByRole('menuitem', { name: 'Hide Agent runs', exact: true }).click();
   assert.equal(await page.getByRole('button', { name: /Agent runs \(/ }).count(), 0);
   await page.reload(); await openSettings(page);
+  await page.getByText('Sidebar sections', { exact: true }).click();
   const setting = page.getByRole('switch', { name: 'Show Agent runs in sidebar', exact: true });
   assert.equal(await setting.getAttribute('aria-checked'), 'false'); await setting.click();
   await setting.click(); assert.equal(await setting.getAttribute('aria-checked'), 'false');

@@ -19,6 +19,7 @@ export type Preferences = {
   sendShortcut: "enter" | "modEnter";
   followUp: "steer" | "queue";
   showContextUsage: boolean;
+  hiddenComposerControls: string;
   showAgentRuns: boolean;
   colorfulChats: boolean;
   sidebarSectionIcons: boolean;
@@ -45,6 +46,8 @@ export type Preferences = {
   transcriptSize: ReadingStep;
   transcriptWidth: ReadingStep;
   interfaceFont: InterfaceFont;
+  interfaceFontName: string;
+  chatFontName: string;
   codeFont: string;
   interfaceSize: ReadingStep;
   codeSize: ReadingStep;
@@ -87,6 +90,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sendShortcut: "enter",
   followUp: "steer",
   showContextUsage: true,
+  hiddenComposerControls: "",
   showAgentRuns: false,
   colorfulChats: false,
   sidebarSectionIcons: true,
@@ -107,6 +111,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   transcriptSize: "m",
   transcriptWidth: "s",
   interfaceFont: "sans",
+  interfaceFontName: "",
+  chatFontName: "",
   codeFont: "",
   interfaceSize: "m",
   codeSize: "m",

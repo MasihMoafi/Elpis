@@ -9,14 +9,23 @@ export function useSettingsRowFilter(page: RefObject<HTMLElement | null>, terms:
     const root = page.current;
     if (!root) return;
     const words = key ? key.split(" ") : [];
+    const revealed = new Set<HTMLDetailsElement>();
     const apply = () => {
       for (const row of root.querySelectorAll<HTMLElement>("[data-search-miss]")) delete row.dataset.searchMiss;
       const panel = root.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])');
       if (!panel || !words.length) return;
       const rows = [...panel.querySelectorAll<HTMLElement>(".settings-row:not(.settings-actions)")];
-      const text = (row: HTMLElement) =>
-        (row.querySelector(".settings-row-text")?.textContent ?? row.textContent ?? "").toLowerCase();
-      const misses = rows.filter(row => !words.every(term => text(row).includes(term)));
+      const misses = rows.filter(row => {
+        const disclosure = row.closest<HTMLDetailsElement>("details.settings-disclosure");
+        const title = disclosure?.getAttribute("aria-label") ?? "";
+        const text = `${title} ${row.querySelector(".settings-row-text")?.textContent ?? row.textContent ?? ""}`.toLowerCase();
+        if (!words.every(term => text.includes(term))) return true;
+        if (disclosure && !disclosure.open && !revealed.has(disclosure)) {
+          disclosure.open = true;
+          revealed.add(disclosure);
+        }
+        return false;
+      });
       if (misses.length === rows.length) return;
       for (const row of misses) row.dataset.searchMiss = "";
       for (const group of panel.querySelectorAll<HTMLElement>(".settings-group")) {
@@ -30,6 +39,8 @@ export function useSettingsRowFilter(page: RefObject<HTMLElement | null>, terms:
     observer.observe(root, { childList: true, subtree: true, characterData: true, attributeFilter: ["hidden"] });
     return () => {
       observer.disconnect();
+      // Clearing search restores only the groups search itself opened.
+      for (const disclosure of revealed) disclosure.open = false;
       for (const row of root.querySelectorAll<HTMLElement>("[data-search-miss]")) delete row.dataset.searchMiss;
     };
   }, [page, key]);

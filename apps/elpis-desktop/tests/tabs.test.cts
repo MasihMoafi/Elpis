@@ -171,6 +171,10 @@ test('chat tabs toggle, extend and add ranges; close others keeps the group with
   await tab(third!).click({ modifiers: ['Shift'] });
   assert.equal(await strip.getByRole('tab', { selected: true }).count(), 2);
   await tab(fourth!).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Close tab', exact: true }).waitFor();
+  const firstItem = await page.getByRole('menu').evaluateAll(menus =>
+    menus.map(menu => menu.querySelector('[role="separator"], [role="menuitem"]')?.getAttribute('role')));
+  assert.deepEqual(firstItem, ['menuitem'], 'the first action has no divider above it');
   await page.getByRole('menuitem', { name: 'Close other tabs', exact: true }).click();
   assert.deepEqual(await names(), [fourth]);
   await page.reload();

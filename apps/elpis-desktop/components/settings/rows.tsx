@@ -4,6 +4,7 @@ import { Children, type ReactNode } from "react";
 import { plainMessage } from "@/lib/use-workspace-notices";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { OptionSelect } from "@/components/ui/option-select";
 
 /** The last save's result. A failure offers to reload the saved settings; unsaved edits are only discarded then. */
@@ -91,6 +92,29 @@ export function SettingsGroup({
       {description && <p className="settings-group-description">{description}</p>}
       <div className="settings-rows">{children}</div>
     </section>
+  );
+}
+
+/** Keep fields mounted when folded so drafts and saved preferences survive opening and closing. */
+export function SettingsDisclosure({
+  title,
+  summary,
+  children,
+}: {
+  title: string;
+  summary: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <SettingsGroup>
+      <Disclosure className="settings-disclosure" aria-label={title}>
+        <DisclosureSummary>
+          <span className="flex-1">{title}</span>
+          <span className="text-muted-foreground">{summary}</span>
+        </DisclosureSummary>
+        {children}
+      </Disclosure>
+    </SettingsGroup>
   );
 }
 

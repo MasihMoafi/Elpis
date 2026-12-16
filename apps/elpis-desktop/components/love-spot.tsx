@@ -16,6 +16,8 @@ import { Excalidraw, MainMenu } from "@excalidraw/excalidraw";
 import type { AppState, PointerDownState } from "@excalidraw/excalidraw/types";
 import { Button } from "@/components/ui/button";
 
+import { usePreferences } from "@/lib/preferences";
+import { speaksAsMatilda } from "@/lib/use-love-chat-characters";
 import { ReadAloud, useReadAloud } from "@/components/read-aloud";
 
 import {
@@ -40,10 +42,12 @@ import "./love-spot.css";
 export default function LoveSpot(props: LoveSpotProps) {
   // Inside Elpis the app provides her voice, so it outlives the board; the standalone Love Spot brings its own.
   const app = useReadAloud();
+  const preferences = usePreferences();
   if (app) return <LoveSpotBoard {...props} />;
   return (
     <ReadAloud
       threadId="love-spot"
+      matilda={speaksAsMatilda(preferences)}
       enabled
       available={LOVE_SPOT_AUDIO.readAloudAvailable}
       {...(LOVE_SPOT_AUDIO.available ? {} : { unavailableReason: LOVE_SPOT_AUDIO.reason })}

@@ -129,10 +129,15 @@ test('OBSRM: empty, partial, repeated and long legacy orders load through the re
 });
 
 test('each Love Spot chat keeps its character: the newest takes the current one, older ones were Matilda', () => {
-  browser(); const { assignCharacters } = loader()('lib/use-love-chat-characters.ts');
+  browser(); const { assignCharacters, speaksAsMatilda } = loader()('lib/use-love-chat-characters.ts');
   const chats = [{ id: 'first', createdAt: 1 }, { id: 'second', createdAt: 2 }];
   const assigned = assignCharacters(chats, {}, 'palette-gold');
   assert.deepEqual(assigned, { first: 'elpis', second: 'palette-gold' });
+  const preferences = { loveChatCharacters: JSON.stringify(assigned), selectedCharacter: 'custom-own', selectedPalette: 'elpis' };
+  assert.equal(speaksAsMatilda(preferences, 'first'), true);
+  assert.equal(speaksAsMatilda(preferences, 'second'), false);
+  assert.equal(speaksAsMatilda(preferences), false);
+  assert.equal(speaksAsMatilda({ ...preferences, selectedCharacter: 'elpis' }), true);
   assert.equal(assignCharacters(chats, assigned, 'palette-rose'), null);
   assert.equal(assignCharacters([...chats, { id: 'third', createdAt: 3 }], assigned, 'palette-rose')?.third, 'palette-rose');
 });

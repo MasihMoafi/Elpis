@@ -14,6 +14,11 @@
    (1 Nov: Delete theme and Save theme sat on the card's corner). */
 .settings-rows > :not([data-slot="settings-row"]):not(:has([data-slot="settings-row"])) { padding:12px 16px; }
 .settings-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 16px; min-height:66px; min-width:0; border-top:1px solid var(--hairline); margin-top:-1px; }
+.settings-disclosure > summary { min-height:var(--header-h); padding:12px 16px; font-size:var(--text-sm); font-weight:500; }
+.settings-disclosure > summary:hover { background:var(--muted); }
+.settings-disclosure > summary:focus-visible { outline-offset:-3px; }
+/* Closed details can retain child rectangles in Chromium. Keep folded controls out of arrow navigation. */
+.settings-disclosure:not([open]) > :not(summary) { display:none; }
 .settings-row-text { min-width:0; flex:1 1 auto; }
 .settings-row-title { font-size:var(--text-sm); font-weight:500; line-height:1.4; overflow-wrap:anywhere; }
 .settings-row-title h3 { font:inherit; }

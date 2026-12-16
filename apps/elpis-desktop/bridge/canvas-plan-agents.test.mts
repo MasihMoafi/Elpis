@@ -99,6 +99,84 @@ test("returns the validated plan as { name, mode, why, agents }", async () => {
   assert.deepEqual(result, PLAN);
 });
 
+function motherClient(fail = false) {
+  const client = fakeClient(fail ? { status: "failed", error: "Mother stopped" } : {});
+  Object.assign(client, {
+    settings: async () => ({
+      main: { provider: "openai" },
+      managed: { available: true, modelProvider: null },
+      providers: [{ id: "local" }],
+    }),
+    models: async ({ provider }: { provider?: string } = {}) => ({
+      data: provider === "local"
+        ? [{ model: "custom" }]
+        : provider === "openai"
+          ? [{ model: "native" }]
+          : [{ model: "claude/sonnet" }, { model: "agy/gemini" }],
+    }),
+    providers: async () => ({
+      openai: { auth: { state: "signedIn", method: "ChatGPT" } },
+      claude: { state: "connected" },
+      gemini: { state: "available" },
+    }),
+  });
+  return client;
+}
+
+test("plans on the selected Mother connection, using its own model list and wire format", async () => {
+  for (const motherModel of [
+    { model: "native", provider: "openai" },
+    { model: "custom", provider: "local" },
+    { model: "claude/sonnet", provider: undefined },
+    { model: "agy/gemini", provider: undefined },
+  ]) {
+    const client = motherClient();
+    assert.deepEqual(await planCanvas(client, { ...BODY, motherModel }), PLAN);
+    const start = client.sent.find(row => row.method === "thread/start")!.params;
+    const turn = client.sent.find(row => row.method === "turn/start")!.params;
+    assert.deepEqual([start.model, start.modelProvider], [motherModel.model, motherModel.provider]);
+    assert.equal(!!turn.outputSchema, !!motherModel.provider);
+    if (!motherModel.provider) assert.match(turn.input[0]!.text, /matching this JSON Schema/);
+  }
+});
+
+test("rejects unavailable or mismatched Mother choices before starting a conversation", async () => {
+  for (const motherModel of [
+    { model: "missing", provider: "openai" },
+    { model: "native", provider: "local" },
+    { model: "claude/sonnet", provider: "openai" },
+    { model: "custom", provider: "unknown" },
+    { model: "bad model" },
+  ]) {
+    const client = motherClient();
+    await assert.rejects(planCanvas(client, { ...BODY, motherModel }), /Mother model/);
+    assert.deepEqual(client.sent, []);
+  }
+});
+
+test("managed policy and exhausted subscriptions stop explicit Mother planning", async () => {
+  const restricted = motherClient();
+  Object.assign(restricted, { settings: async () => ({ managed: { available: true, modelProvider: "local" } }) });
+  await refused(planCanvas(restricted, { ...BODY, motherModel: { model: "native", provider: "openai" } }), 409, /Mother model/);
+  assert.deepEqual(restricted.sent, []);
+  const exhausted = motherClient();
+  Object.assign(exhausted, {
+    providers: async () => ({ claude: { state: "connected", usage: [{ primary: { usedPercent: 100 } }] } }),
+  });
+  await refused(planCanvas(exhausted, { ...BODY, motherModel: { model: "claude/sonnet" } }), 409, /Mother model/);
+  assert.deepEqual(exhausted.sent, []);
+});
+
+test("an explicit Mother turn failure never retries on a default model", async () => {
+  const client = motherClient(true);
+  await refused(
+    planCanvas(client, { ...BODY, motherModel: { model: "native", provider: "openai" } }),
+    502,
+    /Mother stopped/,
+  );
+  assert.deepEqual(client.sent.filter(row => row.method === "thread/start").map(row => row.params.model), ["native"]);
+});
+
 // 3 Nov, Masih: each agent's model and level weigh only its job's complexity, cost and his preferences.
 test("the planner chooses each agent a listed model and level, from his subscriptions and preferences", async () => {
   const efforts = (levels: string[]) => levels.map(reasoningEffort => ({ reasoningEffort }));

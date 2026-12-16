@@ -131,6 +131,9 @@ export function canvasPlanning({
           folders: project.folders ?? [],
           agents: boardForPlan(scope ?? base),
           maxAgents: limit,
+          ...(mother.model
+            ? { motherModel: { model: mother.model, ...(mother.provider ? { provider: mother.provider } : {}) } }
+            : {}),
         },
         stop.signal,
       );

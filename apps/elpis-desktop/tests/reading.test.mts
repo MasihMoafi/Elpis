@@ -49,3 +49,18 @@ test('chat follows the interface unless overridden and keeps the code font indep
   assert.equal(style('mono')['--mono'], `"Custom Mono", ${MONO}`);
   assert.equal(style('sans')['--ui-font'], serif);
 });
+
+test('local fonts are quoted, validated and independent of built-in and code choices', () => {
+  const local = { interfaceFont: 'custom', interfaceFontName: '  Vazirmatn  ' };
+  const expected = '"Vazirmatn", ' + SANS;
+  assert.equal(readingStyle(local)['--ui-font'], expected);
+  assert.equal(readingStyle(local)['--chat-font'], expected);
+  for (const chatFontName of ['"Quoted"', 'x'.repeat(81), '', null, 'url(x)']) {
+    assert.equal(readingStyle({ ...local, chatFont: 'custom', chatFontName })['--chat-font'], expected);
+  }
+  const separate = readingStyle({ ...local, chatFont: 'custom', chatFontName: 'فونت فارسی' });
+  assert.equal(separate['--chat-font'], '"فونت فارسی", ' + SANS);
+  assert.equal(separate['--mono'], MONO);
+  assert.equal(readingStyle({ ...local, interfaceFont: 'mono' })['--ui-font'], MONO);
+  assert.match(readingStyle({ ...local, interfaceFont: 'system' })['--ui-font'], /^system-ui/);
+});

@@ -185,7 +185,14 @@ for (const scheme of ['light']) for (const input of ['pointer', 'keyboard']) {
       const group = f.page.locator('.activity-group'), head = group.locator('> summary');
       await head.click();
       await group.locator('> summary[aria-expanded="true"]').waitFor();
-      await group.locator('.step').last().scrollIntoViewIfNeeded();
+      await f.page.waitForFunction(() => {
+        const tail = document.querySelector('.activity-group-body > .tool-collapse');
+        const scroll = document.querySelector('.chat-scroll');
+        return tail && scroll && tail.getBoundingClientRect().bottom <= scroll.getBoundingClientRect().bottom + 1;
+      });
+      const output = group.locator('.step-output').last();
+      const remaining = await output.evaluate((node: HTMLElement) => node.scrollHeight - node.clientHeight - node.scrollTop);
+      assert.ok(Math.abs(remaining) < 2, 'the last command opens at its final output line');
       const scroll = f.page.locator('.chat-scroll'), box = await scroll.boundingBox();
       // Scroll in the chat's right padding, rather than an individual output's inner scrollbar.
       await f.page.mouse.move(box.x + box.width - 20, box.y + box.height / 2);

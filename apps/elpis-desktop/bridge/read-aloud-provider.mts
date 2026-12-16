@@ -80,7 +80,7 @@ export function createReadAloudProvider({
     return createHash("sha256").update(JSON.stringify(effective)).digest("hex").slice(0, 24);
   }
   let writing: Promise<unknown> = Promise.resolve();
-  const prepared = new Map<string, { text: string; revision: string; at: number; speed: number }>();
+  const prepared = new Map<string, { text: string; revision: string; at: number; speed: number; voice: string | null }>();
   function validate(input: unknown) {
     const value = object(input, ["source", "model", "voice"]) as Record<string, unknown>;
     if (typeof value.source !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(value.source))
@@ -166,14 +166,30 @@ export function createReadAloudProvider({
       return { ...choice, revision: revision(choice), available: false, reason: (error as Error).message };
     }
   }
+  async function playbackVoice(choice: Awaited<ReturnType<typeof read>>, speaker: unknown) {
+    if (speaker === undefined) return choice.voice;
+    if (speaker !== "matilda") throw new BridgeError("Unknown speaker.");
+    if (choice.source !== "local") {
+      if (speechPcmRate(choice.model!)) return "Kore";
+      if (/^(?:openai\/)?(?:tts-1(?:-hd)?|gpt-4o-mini-tts)(?::.*)?$/.test(choice.model!)) return "nova";
+      return choice.voice;
+    }
+    const installed = await kokoro.voices?.() ?? [];
+    const qwen = ["qwen_serena", "qwen_vivian", "qwen_sohee", "qwen_ono_anna"];
+    const kokoroVoices = ["af_heart", ...installed.filter(name => /^[ab]f_/.test(name))];
+    const current = choice.voice ?? kokoro.defaultVoice;
+    const preferred = current?.startsWith("qwen_") ? [...qwen, ...kokoroVoices] : [...kokoroVoices, ...qwen];
+    return preferred.find(name => installed.includes(name) && (!kokoro.canStream?.(choice.voice) || kokoro.canStream(name))) ?? choice.voice;
+  }
   async function speak(raw: unknown, signal?: AbortSignal) {
-    const input = object(raw, ["text", "revision"]) as Record<string, unknown>;
+    const input = object(raw, ["text", "revision", "speaker"]) as Record<string, unknown>;
     const value = text(input.text, "read aloud text", 4000);
     if (!value.trim()) throw new BridgeError("Read aloud needs text.");
     const choice = await read();
     if (input.revision !== undefined && input.revision !== revision(choice))
       throw new BridgeError("Read aloud source changed. Try again with the selected source.", 409);
-    if (choice.source === "local") return { audio: await kokoro.speak(value, choice.voice, signal), type: kokoro.format?.(choice.voice) ?? "audio/wav" };
+    const voice = await playbackVoice(choice, input.speaker);
+    if (choice.source === "local") return { audio: await kokoro.speak(value, voice, signal), type: kokoro.format?.(voice) ?? "audio/wav" };
     const connection = await provider(choice.source);
     const rate = speechPcmRate(choice.model as string);
     let response;
@@ -184,7 +200,7 @@ export function createReadAloudProvider({
         body: JSON.stringify({
           model: choice.model,
           input: value,
-          ...(choice.voice ? { voice: choice.voice } : {}),
+          ...(voice ? { voice } : {}),
           response_format: rate ? "pcm" : "mp3",
         }),
         redirect: "error",
@@ -229,7 +245,7 @@ export function createReadAloudProvider({
     return rate ? { audio: pcmWav(audio, rate), type: "audio/wav" } : { audio, type: "audio/mpeg" };
   }
   async function prepare(raw: unknown) {
-    const input = object(raw, ["text", "revision", "speed"]) as Record<string, unknown>;
+    const input = object(raw, ["text", "revision", "speed", "speaker"]) as Record<string, unknown>;
     const speed = input.speed === undefined ? 1 : input.speed;
     if (typeof speed !== "number" || !Number.isFinite(speed) || speed < 0.5 || speed > 2)
       throw new BridgeError("Choose a reading speed between 0.5× and 2×.");
@@ -239,10 +255,11 @@ export function createReadAloudProvider({
       throw new BridgeError("Choose an installed streaming voice.");
     if (input.revision !== undefined && input.revision !== revision(choice))
       throw new BridgeError("Read aloud source changed. Try again.", 409);
+    const voice = await playbackVoice(choice, input.speaker);
     for (const [id, job] of prepared) if (Date.now() - job.at > 120_000) prepared.delete(id);
     if (prepared.size >= 24) throw new BridgeError("Stop the previous reading before starting another.", 429);
     const id = randomUUID();
-    prepared.set(id, { text: value, revision: revision(choice), at: Date.now(), speed });
+    prepared.set(id, { text: value, revision: revision(choice), at: Date.now(), speed, voice });
     return { url: `/api/read-aloud/audio/${id}` };
   }
   async function stream(id: string, signal: AbortSignal) {
@@ -252,7 +269,7 @@ export function createReadAloudProvider({
     const choice = await read();
     if (choice.source !== "local" || job.revision !== revision(choice) || !kokoro.stream)
       throw new BridgeError("The read aloud source changed. Read it again.", 409);
-    return kokoro.stream(job.text, choice.voice, signal, job.speed);
+    return kokoro.stream(job.text, job.voice, signal, job.speed);
   }
   const release = (id: string) => { prepared.delete(id); };
   return { read, save, status, speak, prepare, stream, release };

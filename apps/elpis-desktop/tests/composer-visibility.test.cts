@@ -1,0 +1,96 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { fixture } = require('./parity-fixture.cts');
+const { captureReview, untilTrue } = require('./controls.cts');
+
+test('customizing the composer keeps the draft and feature states, and survives a reload', async () => {
+  const f = await fixture();
+  try {
+    const { page, composer } = f;
+    await f.open('chat-a');
+    await composer.fill('Draft پیش‌نویس');
+    const features = page.getByRole('group', { name: 'Elpis features' });
+    const agents = features.getByRole('button', { name: 'Subagents' });
+    await agents.waitFor();
+    assert.equal(await agents.getAttribute('aria-pressed'), 'true');
+    await page.getByRole('button', { name: 'Change folder', exact: true }).click({ button: 'right' });
+    for (const name of ['RAG', 'Project name', 'Permissions', 'Model']) {
+      const row = page.getByRole('menuitemcheckbox', { name, exact: true });
+      await row.click();
+      assert.equal(await row.getAttribute('aria-checked'), 'false');
+    }
+    await captureReview(page, 'composer-visibility-choices');
+    await page.keyboard.press('Escape');
+    assert.equal(await composer.inputValue(), 'Draft پیش‌نویس');
+    await page.reload();
+    await f.open('chat-a');
+    await agents.waitFor();
+    assert.equal(await agents.getAttribute('aria-pressed'), 'true');
+    await features.getByRole('button', { name: 'Smart Prune' }).waitFor();
+    assert.equal(await features.getByRole('button', { name: 'RAG' }).count(), 0);
+    assert.equal(await page.locator('.composer-meta .project-chip, .composer-controls .model-picker-trigger, .composer-controls [aria-label="Change permissions"]').count(), 0);
+    await page.getByRole('combobox', { name: 'Reasoning effort' }).waitFor();
+    assert.equal(f.posts.some((post: { path: string }) => post.path.endsWith('/context/switches')), false);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('the empty toolbar can restore everything on a narrow screen and hidden Send still accepts Enter', async () => {
+  const f = await fixture({ colorScheme: 'dark' });
+  try {
+    const { page, composer } = f;
+    await f.open('chat-a');
+    await page.setViewportSize({ width: 720, height: 540 });
+    const bar = page.locator('.composer .composer-controls');
+    await bar.click({ button: 'right', position: { x: 2, y: 2 } });
+    const rows = page.getByRole('menuitemcheckbox');
+    await rows.first().waitFor();
+    for (const row of await rows.all()) await row.click();
+    await page.keyboard.press('Escape');
+    assert.equal(await bar.locator('button:visible').count(), 0);
+    assert.equal(await page.locator('.composer-meta button:visible').count(), 0);
+    await composer.fill('Send from keyboard');
+    await composer.press('Enter');
+    await untilTrue(async () => f.posts.some((post: { path: string; body: { text?: string } }) =>
+      post.path === '/api/threads/chat-a/turns' && post.body.text === 'Send from keyboard'), 'Enter still sends with Send hidden');
+    await captureReview(page, 'composer-visibility-empty');
+    await bar.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Show all controls', exact: true }).click();
+    await bar.getByRole('button', { name: 'Add files and more' }).waitFor();
+    await bar.getByRole('button', { name: 'Change permissions' }).waitFor();
+    await page.locator('.elpis-features .feature-chip').first().waitFor();
+    await captureReview(page, 'composer-visibility-restored');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('right-click in the text field keeps native editing and keyboard users can customize the toolbar', async () => {
+  const f = await fixture();
+  try {
+    const { page, composer } = f;
+    await f.open('chat-a');
+    await page.evaluate(() => {
+      // As in Electron, native editing and Change this live in the host's context menu.
+      const desktop = Reflect.get(window, 'elpisDesktop');
+      if (!desktop) throw Error('Desktop bridge missing');
+      Reflect.set(desktop, 'improve', { onPoint: () => () => {} });
+      window.addEventListener('contextmenu', event => queueMicrotask(() => {
+        Reflect.set(window, 'cancelledEditMenu', event.defaultPrevented);
+      }), { once: true });
+    });
+    await composer.fill('Keep this');
+    await composer.click({ button: 'right' });
+    assert.equal(await page.evaluate(() => Reflect.get(window, 'cancelledEditMenu')), false);
+    assert.equal(await page.getByRole('menuitemcheckbox').count(), 0);
+    await page.locator('.composer .composer-controls').press('Shift+F10');
+    const add = page.getByRole('menuitemcheckbox', { name: 'Add files and more' });
+    await add.waitFor();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Space');
+    assert.equal(await add.getAttribute('aria-checked'), 'false');
+    await page.keyboard.press('Escape');
+    assert.equal(await composer.inputValue(), 'Keep this');
+    assert.equal(await page.locator('.composer-plus').count(), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

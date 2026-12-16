@@ -119,3 +119,28 @@ test("a missing Qwen installation rejects before starting a subprocess", async (
   await assert.rejects(reader.stream("Hello.", null), /Install/);
   reader.close();
 });
+
+test("Matilda's streaming and file readings use an installed feminine voice without changing the shared reader", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-matilda-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const spoken: (string | null)[] = [];
+  let installed = ["qwen_aiden", "qwen_serena", "af_heart"];
+  const reader = createReadAloudProvider({ home, kokoro: {
+    available: () => true, voices: async () => installed, canStream: () => true,
+    stream: async (_text, voice) => { spoken.push(voice); return Readable.from([]); },
+    speak: async (_text, voice) => { spoken.push(voice); return Buffer.from("audio"); },
+  }, provider: async () => { throw Error("No provider expected"); } });
+  await reader.save({ source: "local", model: null, voice: "qwen_aiden" });
+  const reply = { text: "Hello.", speaker: "matilda", revision: (await reader.status()).revision };
+  const ticket = await reader.prepare(reply);
+  await reader.stream(ticket.url.split("/").at(-1)!, new AbortController().signal);
+  await reader.speak(reply);
+  await reader.speak({ text: reply.text });
+  installed = ["qwen_aiden", "af_heart"];
+  await reader.speak(reply);
+  installed = ["qwen_aiden"];
+  await reader.speak(reply);
+  assert.deepEqual(spoken, ["qwen_serena", "qwen_serena", "qwen_aiden", "af_heart", "qwen_aiden"]);
+  assert.equal((await reader.read()).voice, "qwen_aiden");
+  await assert.rejects(reader.prepare({ ...reply, speaker: "unknown" }), /speaker/);
+});

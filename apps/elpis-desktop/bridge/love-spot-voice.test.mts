@@ -42,7 +42,8 @@ test("live Matilda carries board/persona context and saves growing speech once; 
     ],
   });
   const call = await talk.conversation("Be brief and friendly.");
-  assert.match(call.context, /apricot lantern/);
+  assert.match(call.context, /"author":"user".*apricot lantern/s);
+  assert.doesNotMatch(call.context, /\bMasih\b|مسیح/i);
   assert.match(call.context, /Be brief and friendly/);
   const contexts: string[] = [],
     stop = await call.watch(context => contexts.push(context), assert.fail);

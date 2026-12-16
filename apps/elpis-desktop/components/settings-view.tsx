@@ -10,7 +10,7 @@ import { ProvidersSettings } from "@/components/providers-settings";
 import { ConfigurationSettings } from "@/components/settings/configuration-settings";
 import { GeneralSettings } from "@/components/settings/general-settings";
 import { AboutSettings } from "@/components/settings/about-settings";
-import { GitSettings, WorktreeSettings } from "@/components/settings/git-settings";
+import { GitSettings } from "@/components/settings/git-settings";
 import { HooksSettings } from "@/components/settings/hooks-settings";
 import { ImportSettings } from "@/components/settings/import-settings";
 import { NotificationSettings } from "@/components/settings/notification-settings";
@@ -27,7 +27,6 @@ import {
   ChatIcon,
   ContextIcon,
   FileEditIcon,
-  FolderIcon,
   KeyboardIcon,
   MicIcon,
   PersonIcon,
@@ -38,6 +37,7 @@ import {
 } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
+import { SIDEBAR_SECTIONS } from "@/lib/sidebar-sections";
 import { useSettingsRowFilter } from "@/lib/use-settings-row-filter";
 import { ViewBoundary } from "@/components/view-boundary";
 import { SettingRow, SettingsGroup } from "@/components/settings/rows";
@@ -52,8 +52,11 @@ const TABS = [
     label: "General",
     group: "personal",
     Icon: SettingsIcon,
-    words:
-      "default folder close window speed send shortcut follow-up queue steer context system tray quick entry global hotkey",
+    words: [
+      "name profile default folder love spot theme sleep confirm delete chats close window speed send shortcut follow-up queue steer context system tray quick entry global hotkey",
+      "sidebar sections",
+      ...SIDEBAR_SECTIONS.map(([, title]) => title),
+    ].join(" "),
   },
   {
     id: "notifications",
@@ -134,13 +137,12 @@ const TABS = [
     words: "tools servers rag",
   },
   { id: "hooks", label: "Hooks", group: "coding", Icon: WorkflowsIcon, words: "hook trust" },
-  { id: "git", label: "Git", group: "coding", Icon: BranchIcon, words: "project root markers" },
   {
-    id: "worktrees",
-    label: "Worktrees",
+    id: "git",
+    label: "Git & worktrees",
     group: "coding",
-    Icon: FolderIcon,
-    words: "worktree root",
+    Icon: BranchIcon,
+    words: "project detection root markers worktree folder repository",
   },
   {
     id: "archived",
@@ -151,11 +153,11 @@ const TABS = [
   },
 ] as const;
 export type Tab = (typeof TABS)[number]["id"];
-export type SettingsDestination = Tab | ConfigSectionId | "sections";
+export type SettingsDestination = Tab | ConfigSectionId | "sections" | "worktrees";
 const settingsTab = (destination: SettingsDestination): Tab =>
   TABS.find(page => page.id === destination)?.id ?? configDestination(destination);
 // Pages that edit the shared Elpis config snapshot refresh it when opened, so their saves use the current version.
-const CONFIG_PAGES: Tab[] = ["general", "personalization", "git", "worktrees", "configuration"];
+const CONFIG_PAGES: Tab[] = ["general", "personalization", "git", "configuration"];
 
 /** Settings sections side by side, as in ChatGPT: one nav, one page at a time. Visited pages stay mounted to keep unsaved edits. */
 type Props = {
@@ -333,8 +335,6 @@ export function SettingsView({
         return <UsageSettings refreshKey={accountRefresh} />;
       case "git":
         return <GitSettings />;
-      case "worktrees":
-        return <WorktreeSettings />;
       case "hooks":
         return <HooksSettings />;
       case "configuration":

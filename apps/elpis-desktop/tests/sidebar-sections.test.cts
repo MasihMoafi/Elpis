@@ -17,6 +17,7 @@ test('sidebar visibility survives reload and leaves project membership, pins and
     const toggle = (name: string) => page.getByRole('switch', { name: `Show ${name} in the sidebar`, exact: true }).click();
     await section('Projects').waitFor();
     await openSettings(page, 'General');
+    await page.locator('summary').filter({ hasText: 'Sidebar sections' }).press('Enter');
     await toggle('Projects');
     await toggle('Pinned');
     await leaveSettings(page);
@@ -30,6 +31,7 @@ test('sidebar visibility survives reload and leaves project membership, pins and
     await section('Results').locator('[data-thread-id="chat-a"]').waitFor();
     await search.fill('');
     await openSettings(page, 'General');
+    await page.locator('summary').filter({ hasText: 'Sidebar sections' }).press('Enter');
     await toggle('Projects');
     await toggle('Pinned');
     await leaveSettings(page);

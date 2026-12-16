@@ -81,13 +81,13 @@ export function messageAttachments(scene: Scene, unchanged: boolean, action: unk
   const notes = scene.elements
     .filter(e => e.type === "text" && !e.isDeleted)
     .map(e => ({
-      author: agentColor(e.strokeColor, e.id) ? "agent" : "Masih",
+      author: agentColor(e.strokeColor, e.id) ? "agent" : "user",
       text: e.originalText || e.text || "",
     }));
   const seen = unchanged ? "\nThe drawing is as it was in the last picture you saw." : "";
   const context = pinned
-    ? "Masih is messaging you in your pinned chat. Respond to his words directly. Board notes are background only. Discuss a drawing only when relevant."
-    : "Masih is writing or drawing on the shared Love Spot board.";
+    ? "The user is messaging you in your pinned chat. Respond to their words directly. Board notes are background only. Discuss a drawing only when relevant."
+    : "The user is writing or drawing on the shared Love Spot board.";
   const attachments = [
     textFile(
       "love-spot-notes",

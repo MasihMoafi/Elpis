@@ -1,4 +1,5 @@
 import path from "node:path";
+import { bridgedProviderOf } from "../lib/bridged-models.mts";
 import { PATTERN_GUIDES, WORKFLOW_GUIDES } from "../lib/canvas-patterns.ts";
 import { BridgeError, object, text } from "./validate.mts";
 import type { DesktopClient } from "./client.mts";
@@ -60,7 +61,15 @@ type BoardAgent = {
   doneWhen: string[];
   waitsFor: string[];
 };
-type Request = { goal: string; cwd?: string | undefined; folders: string[]; agents: BoardAgent[]; maxAgents: number };
+type MotherModel = { model: string; provider?: string; reasoningEffort?: string };
+type Request = {
+  goal: string;
+  cwd?: string | undefined;
+  folders: string[];
+  agents: BoardAgent[];
+  maxAgents: number;
+  motherModel?: MotherModel;
+};
 type ModelRoute = ReturnType<typeof workflowModelRoutes>[number];
 type PlannerClient = Pick<DesktopClient, "settings" | "sideRpc" | "on" | "off"> &
   Partial<Pick<DesktopClient, "models" | "providers">>;
@@ -115,8 +124,18 @@ function boardOf(value: unknown) {
   });
 }
 
+function parseMother(value: unknown): MotherModel {
+  const input = object(value, ["model", "provider"]) as Record<string, unknown>;
+  const model = text(input.model, "Mother model", 200);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/.test(model)) throw new BridgeError("Invalid Mother model");
+  if (input.provider === undefined) return { model };
+  const provider = text(input.provider, "Mother model provider", 64);
+  if (!/^[a-z][a-z0-9_-]*$/.test(provider)) throw new BridgeError("Invalid Mother model provider");
+  return { model, provider };
+}
+
 function parseRequest(value: unknown): Request {
-  const input = object(value, ["goal", "cwd", "folders", "agents", "maxAgents"]) as Record<string, unknown>;
+  const input = object(value, ["goal", "cwd", "folders", "agents", "maxAgents", "motherModel"]) as Record<string, unknown>;
   const goal = text(input.goal, "goal", 8000).trim();
   if (!Number.isSafeInteger(input.maxAgents) || (input.maxAgents as number) < 1 || (input.maxAgents as number) > LIMIT)
     throw new BridgeError(`Invalid maxAgents: give a whole number from 1 to ${LIMIT}`);
@@ -128,6 +147,7 @@ function parseRequest(value: unknown): Request {
     folders: folderList(input.folders),
     agents: boardOf(input.agents),
     maxAgents: input.maxAgents as number,
+    ...(input.motherModel !== undefined ? { motherModel: parseMother(input.motherModel) } : {}),
   };
 }
 
@@ -330,18 +350,56 @@ function route(
 }
 
 /** The subscription routes the planner may choose from, and the user's custom instructions as their preferences. */
-async function choices(client: Required<PlannerClient>) {
+async function choices(client: PlannerClient) {
   try {
+    if (!client.models || !client.providers) return { models: [], preferences: "" };
     const [catalog, providers, settings] = await Promise.all([client.models(), client.providers(), client.settings()]);
     // An unknown managed policy cannot authorize a connection (as the run's own routes, client.mjs modelRoutes).
     const managed = settings?.managed;
     const models = managed?.available
       ? workflowModelRoutes(catalog?.data ?? [], providers ?? {}, { modelProvider: managed.modelProvider as string })
       : [];
-    return { models, preferences: settings?.options?.developerInstructions ?? "" };
+    return { models, preferences: settings?.options?.developerInstructions ?? "", catalog, settings, providers };
   } catch {
     return { models: [], preferences: "" };
   }
+}
+
+async function selectedMother(
+  client: PlannerClient,
+  { model, provider }: MotherModel,
+  options: Awaited<ReturnType<typeof choices>>,
+): Promise<MotherModel> {
+  const { settings, catalog, providers } = options;
+  const unavailable = new BridgeError(`Mother model ${model} is unavailable. Choose another model or reconnect.`, 409);
+  if (!settings?.managed?.available || !client.models) throw unavailable;
+  const required = settings.managed.modelProvider;
+  const bridge = bridgedProviderOf(model);
+  if (bridge) {
+    const route = bridge.prefix.slice(0, -1);
+    if ((provider && provider !== route) || (required && required !== route)) throw unavailable;
+    if (bridge.id === "openai-credits") {
+      if (!catalog?.data.some(item => item.model === model)) throw unavailable;
+    } else if (!options.models.some(item => item.model === model && item.provider === route && !item.exhausted)) {
+      throw unavailable;
+    }
+    return { model };
+  }
+  // The engine's startup list may belong to a different connection than the one in the picker.
+  const connection = provider ?? settings.main?.provider ?? "openai";
+  const configured = settings.providers?.find(item => item.id === connection);
+  if (
+    (required && required !== connection) ||
+    configured?.needsKey ||
+    (connection !== "openai" && !configured && connection !== settings.main?.provider)
+  ) throw unavailable;
+  const listed = await client.models({ provider: connection }).catch(() => null);
+  if (!listed?.data.some(item => item.model === model)) throw unavailable;
+  if (connection === "openai" && providers?.openai?.auth?.method !== "API key") {
+    const route = workflowModelRoutes(listed.data, providers ?? {}).find(item => item.model === model);
+    if (!route || route.exhausted) throw unavailable;
+  }
+  return { model, provider: connection };
 }
 
 // ---- The route's operation -----------------------------------------------------------------------------------
@@ -353,23 +411,19 @@ export async function planCanvas(
   { timeoutMs = PLAN_TIMEOUT_MS, signal }: { timeoutMs?: number; signal?: AbortSignal } = {},
 ) {
   const request = parseRequest(input);
-  const options =
-    typeof client.models === "function"
-      ? await choices(client as Required<PlannerClient>)
-      : { models: [], preferences: "" };
-  // A Claude-subscription model runs through the elpis-claude bridge: no provider, its level in the thread's config,
-  // and no schema parameter, so the schema goes in the prompt (as tools/elpis-claude/workflow-agents.mts does).
-  const ask = (route: typeof MOTHER_ROUTE | null) =>
+  const options = await choices(client);
+  // Bridged models carry their provider in the model ID and receive the schema in the prompt.
+  const ask = (route: MotherModel | null) =>
     askBackground(client, {
       cwd: request.cwd,
       permissions: ":read-only",
       timeoutMs,
       ...(signal ? { signal } : {}),
-      ...(route?.provider === "claude"
+      ...(route && bridgedProviderOf(route.model)
         ? {
             prompt: `${promptFor(request, options)}\n\nAnswer with JSON only, matching this JSON Schema:\n${JSON.stringify(PLAN_SCHEMA)}`,
             model: { model: route.model },
-            config: { model_reasoning_effort: route.reasoningEffort },
+            ...(route.reasoningEffort ? { config: { model_reasoning_effort: route.reasoningEffort } } : {}),
           }
         : {
             prompt: promptFor(request, options),
@@ -381,8 +435,11 @@ export async function planCanvas(
       failed: "Elpis could not plan",
       late: `Elpis did not finish planning within ${timeoutMs / 1000} seconds. Try again, or add the agents yourself.`,
     });
-  // The Mother's model, then her fallback; a test client without a model list plans on the background model.
-  const routes = typeof client.models === "function" ? [MOTHER_ROUTE, MOTHER_FALLBACK] : [null];
+  const routes = request.motherModel
+    ? [await selectedMother(client, request.motherModel, options)]
+    : typeof client.models === "function"
+      ? [MOTHER_ROUTE, MOTHER_FALLBACK]
+      : [null];
   let answer, failure;
   for (const route of routes) {
     try {

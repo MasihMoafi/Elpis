@@ -17,12 +17,14 @@ export const useReadAloud = () => useContext(SpeechContext);
 /** One player with generated silence as input. Closing its request also retires its native session. */
 export function ReadAloud({
   threadId,
+  matilda = false,
   enabled,
   available = READ_ALOUD_AUDIO.available,
   unavailableReason,
   children,
 }: {
   threadId?: string;
+  matilda?: boolean;
   enabled: boolean;
   available?: boolean;
   unavailableReason?: string | undefined;
@@ -73,12 +75,13 @@ export function ReadAloud({
     type Clip = { key: string; url: string; speed: number; stream?: Promise<Response>; file?: Blob };
     const voice = async (piece: string): Promise<Clip> => {
       const generatedSpeed = source.streaming && source.nativeTempo ? speedRef.current : 1;
-      const key = JSON.stringify([threadId, source.revision, generatedSpeed, piece]);
+      const key = JSON.stringify([threadId, matilda, source.revision, generatedSpeed, piece]);
+      const request = { text: piece, ...(matilda ? { speaker: "matilda" } : {}), ...(source.revision ? { revision: source.revision } : {}) };
       const cached = replay.get(key);
       if (cached) return { key, url: URL.createObjectURL(cached), speed: generatedSpeed };
       if (source.streaming) {
         const result = await api<{ url: string }>("/read-aloud/prepare", {
-          text: piece, ...(source.revision ? { revision: source.revision } : {}), ...(source.nativeTempo ? { speed: generatedSpeed } : {}),
+          ...request, ...(source.nativeTempo ? { speed: generatedSpeed } : {}),
         });
         if (!/^\/api\/read-aloud\/audio\/[a-f0-9-]{36}$/.test(result.url)) throw new Error("The local reader returned an invalid audio address.");
         const stream = fetch(result.url, { signal: controller.signal });
@@ -88,7 +91,7 @@ export function ReadAloud({
       return fetch("/api/read-aloud", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: piece, ...(source.revision ? { revision: source.revision } : {}) }),
+        body: JSON.stringify(request),
         signal: controller.signal,
       }).then(async response => {
         if (!response.ok) {

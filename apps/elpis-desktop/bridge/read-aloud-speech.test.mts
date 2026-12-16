@@ -86,6 +86,7 @@ test("read aloud uses the saved subscription voice in a private native thread an
   assert.equal(started.version, "v3");
   assert.equal(started.clientManagedHandoffs, true);
   assert.equal(started.includeStartupContext, false);
+  assert.doesNotMatch(JSON.stringify(started), /\bMasih\b|مسیح/i);
   assert.equal(started.transport.type, "webrtc");
   assert.equal((await f.post("voice/read-aloud/ready", { id: session.id })).status, 200);
   assert.equal(
@@ -435,4 +436,20 @@ test("a missing ordinary chat does not start a different conversation or blame s
   assert.equal(f.methods("thread/start").length, 0);
   assert.equal(f.methods("thread/realtime/start").length, 0);
   live.controller.abort();
+});
+
+test("Matilda calls use Juniper when offered and leave the selected voice alone", async t => {
+  for (const provider of ["openai", "anthropic"]) {
+    const f = await fixture(t);
+    f.state.provider = provider;
+    f.state.voice = "cove";
+    const controller = new AbortController();
+    try {
+      const response = await f.post("voice", { threadId: CHAT, sdp: offer, speaker: "matilda" }, controller.signal);
+      assert.equal(response.status, 200);
+      await until(() => f.methods("thread/realtime/start").length);
+      assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, "juniper");
+      assert.equal(f.methods("config/batchWrite").length, 0);
+    } finally { controller.abort(); }
+  }
 });

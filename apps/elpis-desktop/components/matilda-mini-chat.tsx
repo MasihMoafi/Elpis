@@ -446,27 +446,28 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           {entries.map(entry => (
             <div
               key={`${entry.turnId}:${entry.item.id}`}
-              className="matilda-mini-message flow-root"
+              className={entry.item.type === "userMessage" ? "matilda-mini-message message user" : "matilda-mini-message message agent matilda-message"}
               data-speaker={entry.item.type === "userMessage" ? "you" : "matilda"}
             >
               {entry.item.type === "agentMessage" && (
                 <MatildaFace
                   expression={typeof entry.item.portrait === "string" ? entry.item.portrait : undefined}
                   size={32}
-                  className="float-left mr-2"
                 />
               )}
-              <span className="sr-only">{entry.item.type === "userMessage" ? "You" : "Matilda"}: </span>
-              {messageImages(entry).map((src, index) => (
-                <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />
-              ))}
-              <MarkdownText
-                text={entry.item.type === "agentMessage" ? shownReply(message(entry)) : message(entry)}
-                allowImages={false}
-              />
-              {onNavigate && notice(entry) && typeof entry.item.noticeSource === "string" && (
-                <NoticeSource source={entry.item.noticeSource} close={onNavigate} />
-              )}
+              <div className="min-w-0">
+                <span className="sr-only">{entry.item.type === "userMessage" ? "You" : "Matilda"}: </span>
+                {messageImages(entry).map((src, index) => (
+                  <img key={index} src={src} alt="Sent image" className="max-h-28 max-w-full object-contain" />
+                ))}
+                <MarkdownText
+                  text={entry.item.type === "agentMessage" ? shownReply(message(entry)) : message(entry)}
+                  allowImages={false}
+                />
+                {onNavigate && notice(entry) && typeof entry.item.noticeSource === "string" && (
+                  <NoticeSource source={entry.item.noticeSource} close={onNavigate} />
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -490,12 +491,14 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
         </p>
       )}
       {chat.pictures.notice && <p className="matilda-mini-error" role="alert">{chat.pictures.notice}</p>}
-      <div className="max-h-24 overflow-auto">
-        <AttachmentChips
-          attachments={chat.pictures.images}
-          onRemove={id => chat.pictures.setImages(current => current.filter(image => image.id !== id))}
-        />
-      </div>
+      {!!chat.pictures.images.length && (
+        <div className="max-h-24 overflow-auto">
+          <AttachmentChips
+            attachments={chat.pictures.images}
+            onRemove={id => chat.pictures.setImages(current => current.filter(image => image.id !== id))}
+          />
+        </div>
+      )}
       <form
         onDragOver={event => {
           if (event.dataTransfer.types.includes("Files")) event.preventDefault();
@@ -550,6 +553,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           }}
           ref={field}
           aria-label="Message Matilda"
+          dir="auto"
           placeholder="Message Matilda…"
           rows={1}
           autoFocus
@@ -585,8 +589,9 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
         />
         <Button
           type="submit"
-          variant="ghost"
+          variant="cutPrimary"
           size="icon-sm"
+          className="send-button"
           aria-label="Send to Matilda"
           title="Send to Matilda"
           disabled={!chat.draft.trim() && !chat.pictures.images.length && !chat.pictures.reading}

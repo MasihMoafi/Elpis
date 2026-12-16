@@ -125,7 +125,8 @@ export function createVoice(client: DesktopClient) {
     }: { readAloud?: boolean; source?: Source; conversation?: Conversation } = {},
   ) {
     readAloud ||= !!source;
-    object(input, source || conversation ? ["sdp"] : readAloud ? ["threadId", "sdp", "text"] : ["threadId", "sdp"]);
+    object(input, source || conversation ? ["sdp"] : readAloud ? ["threadId", "sdp", "text"] : ["threadId", "sdp", "speaker"]);
+    if (input.speaker !== undefined && input.speaker !== "matilda") throw new BridgeError("Unknown speaker.");
     const chatId = conversation ? undefined : threadId(source?.threadId ?? input.threadId);
     const sdp = text(input.sdp, "voice offer", 64000);
     if (readAloud && !source) text(input.text, "speech text", 2_000_000);
@@ -408,6 +409,7 @@ export function createVoice(client: DesktopClient) {
           })
         : client
             .startVoice(chatId, input.sdp, {
+              matilda: input.speaker === "matilda",
               onSpeech: speech => {
                 current.speech = speech;
               },

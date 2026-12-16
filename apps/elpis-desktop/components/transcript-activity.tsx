@@ -1,7 +1,7 @@
 "use client";
 
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
-import { CollapseDetails } from "@/components/step";
+import { CollapseDetails, revealToolEnd } from "@/components/step";
 import { WorkingMark } from "@/components/working-mark";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { Entry } from "@/lib/api";
@@ -134,7 +134,7 @@ export function ActivityGroup({
         })}
       </DisclosureSummary>
       {open && (
-        <div className="activity-group-body">
+        <div className="activity-group-body" ref={revealToolEnd}>
           {entries.map(entry => (
             <div key={entry.item.id}>{renderItem(entry)}</div>
           ))}
