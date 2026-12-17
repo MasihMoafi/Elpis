@@ -19,14 +19,14 @@ jobs:
         with:
           persist-credentials: false
           path: candidate
-          ref: 5373bba8d58a21ebc05d3ab3acac265f56b125ce
+          ref: 0037bf5efab9699c45aee224fa3a1c5d3b2908dd
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: 50109667216
+          run-id: 50139371953
           name: renderer-unverified
           path: candidate/apps/elpis-desktop/out
       - name: Trace the same release with test data
@@ -36,47 +36,33 @@ jobs:
           ELPIS_SPEED_LARGE: '1'
           ELPIS_SPEED_EVIDENCE: ${{ runner.temp }}/measure
         run: |
-          test "$(cat out/.commit)" = 5373bba8d58a21ebc05d3ab3acac265f56b125ce
+          test "$(cat out/.commit)" = 0037bf5efab9699c45aee224fa3a1c5d3b2908dd
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
           npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           mkdir -p "$ELPIS_SPEED_EVIDENCE"
           export ELPIS_HOME="$RUNNER_TEMP/fixture-home"
-          export ELPIS_PERF_TRACE="$ELPIS_SPEED_EVIDENCE/files.trace"
-          export ELPIS_PERF_REPORT="$ELPIS_SPEED_EVIDENCE/files.json"
           mkdir -p "$ELPIS_HOME"
-          python3 - <<'PY'
-          from pathlib import Path
-          source = Path('tests/file-opening-performance.test.cts').read_text()
-          def inject(anchor, extra):
-              global source
-              assert source.count(anchor)==1
-              source=source.replace(anchor,extra+'\n'+anchor)
-          inject("    await cdp.send('HeapProfiler.collectGarbage');\n    const initial", """
-              await cdp.send('Performance.enable');
-              const origin = (await cdp.send('Performance.getMetrics')).metrics.find(m=>m.name==='NavigationStart').value*1e6;
-              await cdp.send('Profiler.enable');
-              await cdp.send('Profiler.start');""")
-          inject("      rows: document.querySelectorAll", "      start: probe.start, tasks,")
-          inject("      await fs.writeFile(process.env.ELPIS_PERF_TRACE,", """
-                const {profile} = await cdp.send('Profiler.stop');
-                await fs.writeFile(process.env.ELPIS_PERF_TRACE+'.cpu',JSON.stringify({profile,origin}));""")
-          Path('tests/diagnose-file.cts').write_text(source)
-          PY
           failed=0
-          for n in 1 2 3 4 5 6; do
+          for n in 1 2 3; do
             export ELPIS_SPEED_LABEL="chat-$n"
             export ELPIS_SPEED_LARGE=$((n % 2))
-            if (( n < 3 )); then testfile=file-opening-performance.test.cts; else testfile=diagnose-file.cts; fi
-            rm -f "$ELPIS_PERF_REPORT" "$ELPIS_PERF_TRACE" "$ELPIS_PERF_TRACE.cpu"
-            if ! node --test "tests/$testfile" > "$RUNNER_TEMP/file.tap" 2>&1; then
-              grep -E '^not ok|^  error: |^  failureType:' "$RUNNER_TEMP/file.tap" | cut -c1-160 || true
-              failed=1
-            fi
-            if ! node --test tests/speed-chat.test.cts > "$RUNNER_TEMP/chat.tap" 2>&1; then
-              grep -E 'not ok|^  error: |^  failureType:' "$RUNNER_TEMP/chat.tap" | cut -c1-160 || true
-              failed=1
-            fi
-            python3 "$GITHUB_WORKSPACE/.github/trace-summary.py"
+            export ELPIS_PERF_REPORT="$ELPIS_SPEED_EVIDENCE/files-$n.json"
+            for suite in file-opening-performance speed-chat; do
+              if ! node --test "tests/$suite.test.cts" > "$RUNNER_TEMP/suite.tap" 2>&1; then
+                grep -E 'not ok|^  error: |^  failureType:|^  location:' "$RUNNER_TEMP/suite.tap" | cut -c1-160 || true
+                failed=1
+              fi
+            done
+            python3 - <<'PY'
+          import json,os,pathlib
+          src=pathlib.Path(os.environ['ELPIS_SPEED_EVIDENCE'])
+          chat=json.loads((src/(os.environ['ELPIS_SPEED_LABEL']+'.json')).read_bytes())
+          files=json.loads(pathlib.Path(os.environ['ELPIS_PERF_REPORT']).read_bytes())
+          for kind in ['typing','streaming']:
+              x=chat[kind]
+              print(kind,chat['large'],len(x['samples']),x['p95'],x['max'])
+          print('open',len(files['samples']),max(x['paintMs'] for x in files['samples']),max(x['longestTaskMs'] for x in files['samples']+files['interactions']))
+          PY
           done
           exit "$failed"
