@@ -59,6 +59,7 @@ mod thread_metadata;
 mod thread_section_order;
 mod thread_sections;
 mod threads;
+mod usage;
 mod work_graphs;
 
 pub use external_agent_config_imports::ExternalAgentConfigImportDetailsRecord;

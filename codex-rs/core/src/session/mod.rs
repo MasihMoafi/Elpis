@@ -4826,6 +4826,27 @@ impl Session {
             response_id.to_string(),
             usage,
         );
+        if !turn_context.config.ephemeral
+            && let Some(db) = self.state_db()
+        {
+            use sha2::Digest;
+            let mut receipt = sha2::Sha256::new();
+            receipt.update(record.thread_id.to_string());
+            receipt.update(record.turn_id.as_bytes());
+            receipt.update([0]);
+            if record.response_id.is_empty() {
+                receipt.update(record.thread_token_usage.total_tokens.to_le_bytes());
+            } else {
+                receipt.update(record.response_id.as_bytes());
+            }
+            let agent = turn_context.session_source.is_non_root_agent();
+            if let Err(err) = db
+                .record_response_usage(&receipt.finalize(), agent, usage)
+                .await
+            {
+                warn!(error = %err, "could not record response usage");
+            }
+        }
         self.persist_rollout_items(&[RolloutItem::TokenUsageRecord(record)])
             .await;
     }
