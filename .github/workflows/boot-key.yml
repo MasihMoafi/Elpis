@@ -17,11 +17,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Confirm production source and set up tools
         run: |
-          test "$(git rev-parse HEAD^)" = 4dc0d3e460351f588f24fde84187b74b87fb2513
-          git diff --exit-code HEAD^ HEAD -- . ':!.github/verify-boot.py' ':!.github/workflows/boot-key.yml'
+          test "$(git rev-parse HEAD^^)" = 4dc0d3e460351f588f24fde84187b74b87fb2513
+          git diff --exit-code HEAD^^ HEAD -- . ':!.github/verify-boot.py' ':!.github/workflows/boot-key.yml'
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config tmux
           rustup toolchain install 1.95.0 --profile minimal --no-self-update
@@ -49,4 +49,4 @@ jobs:
       - name: Check startup drafts
         if: ${{ !cancelled() }}
         working-directory: codex-rs
-        run: cargo test --profile dev-small --locked -p codex-tui --lib startup_draft::
+        run: cargo test --profile dev-small --locked -p codex-tui --lib 'startup_draft::'
