@@ -52,6 +52,8 @@ pub(crate) fn conversation(request: &Value) -> Conversation {
     Conversation::from_request(request).expect("the request translates")
 }
 
+pub(crate) const TEST_THREAD: &str = "gateway-test-thread";
+
 /// Runs vendor SSE events (`(event name, data)`) through a translation. `close` ends the
 /// vendor stream afterwards.
 pub(crate) fn translate(
@@ -62,10 +64,10 @@ pub(crate) fn translate(
 ) -> Vec<Value> {
     let mut translation = Translation::new(wire, conversation(request).tool_map);
     if wire == GatewayWire::AnthropicMessages
-        && let Ok(body) = crate::anthropic::request(&conversation(request))
+        && let Ok(body) = crate::anthropic::request(&conversation(request), Some(TEST_THREAD))
     {
         let sent = body["messages"].as_array().map_or(0, Vec::len);
-        translation.bind_thinking(crate::anthropic::thinking_binding(&body, sent));
+        translation.bind_thinking(crate::anthropic::thinking_binding(&body, sent, TEST_THREAD));
     }
     let mut out = translation.start();
     for (event, data) in events {

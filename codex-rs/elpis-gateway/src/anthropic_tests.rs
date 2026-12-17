@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::TEST_THREAD;
 use crate::test_support::completed;
 use crate::test_support::conversation;
 use crate::test_support::core_tools;
@@ -10,6 +11,10 @@ use crate::test_support::translate;
 use codex_model_provider_info::GatewayWire;
 use codex_protocol::models::ResponseItem;
 use pretty_assertions::assert_eq;
+
+fn request(conversation: &Conversation) -> Result<Value, GatewayError> {
+    super::request(conversation, Some(TEST_THREAD))
+}
 
 #[test]
 fn the_request_hoists_system_text_and_pairs_tool_use_with_results() {
@@ -497,6 +502,27 @@ fn thinking_blocks_are_kept_and_replayed_before_the_tool_call() {
             {"type": "tool_use", "id": "c1", "name": "exec_command", "input": {}},
         ])
     );
+}
+
+#[test]
+fn identical_history_cannot_transfer_signed_thinking_between_threads() {
+    let state = thinking_state_for(&opus_request(hello()));
+    let history = conversation(&opus_request(json!([
+        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Hi"}]},
+        {"type": "reasoning", "summary": [], "encrypted_content": state},
+        {"type": "function_call", "call_id": "c1", "name": "exec_command", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c1", "output": "ok"},
+    ])));
+    for thread in [Some("another-thread"), None] {
+        let body = super::request(&history, thread).expect("the request translates");
+        assert_eq!(
+            body["messages"][1]["content"],
+            json!([{"type": "tool_use", "id": "c1", "name": "exec_command", "input": {}}])
+        );
+    }
+    let same = request(&history).expect("the request translates");
+    assert_eq!(same["messages"][1]["content"][0]["signature"], "SIG");
+    assert!(!same.to_string().contains(TEST_THREAD));
 }
 
 /// 1 Nov, a Workflows run on Haiku 5.5 via the Anthropic credits: "Invalid `signature` in

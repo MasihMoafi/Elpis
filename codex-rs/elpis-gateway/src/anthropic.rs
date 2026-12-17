@@ -104,7 +104,10 @@ fn thinking_for(model: &str, effort: Option<&str>) -> Option<Thinking> {
     })
 }
 
-pub(crate) fn request(conversation: &Conversation) -> Result<Value, GatewayError> {
+pub(crate) fn request(
+    conversation: &Conversation,
+    thread_id: Option<&str>,
+) -> Result<Value, GatewayError> {
     let thinking = thinking_for(
         &conversation.model,
         conversation.reasoning_effort.as_deref(),
@@ -246,7 +249,7 @@ pub(crate) fn request(conversation: &Conversation) -> Result<Value, GatewayError
                 .collect(),
         );
     }
-    keep_only_bound_thinking(&mut body);
+    keep_only_bound_thinking(&mut body, thread_id);
     Ok(body)
 }
 
@@ -255,14 +258,15 @@ pub(crate) fn request(conversation: &Conversation) -> Result<Value, GatewayError
 const BINDING_FIELD: &str = "elpis_binding";
 
 /// What a signed thinking block in the assistant turn after `messages_before` messages is bound
-/// to: the model, system, tools and those messages exactly as sent. Anthropic rejects a block
+/// to: the thread, model, system, tools and those messages exactly as sent. Anthropic rejects a block
 /// replayed under any other prefix ("bound to a different conversation", 1 Nov).
-pub(crate) fn thinking_binding(body: &Value, messages_before: usize) -> String {
+pub(crate) fn thinking_binding(body: &Value, messages_before: usize, thread_id: &str) -> String {
     let messages = body["messages"]
         .as_array()
         .map(|messages| &messages[..messages_before.min(messages.len())])
         .unwrap_or_default();
     let prefix = json!({
+        "thread_id": thread_id,
         "model": body["model"],
         "system": body["system"],
         "tools": body["tools"],
@@ -274,13 +278,13 @@ pub(crate) fn thinking_binding(body: &Value, messages_before: usize) -> String {
 /// Replays a thinking block only into the conversation it was produced in: a fork, a child
 /// agent's history shown to another agent, or a changed system or tool list drops it. An
 /// assistant message left empty is removed, and same-role neighbours are joined.
-fn keep_only_bound_thinking(body: &mut Value) {
+fn keep_only_bound_thinking(body: &mut Value, thread_id: Option<&str>) {
     let count = body["messages"].as_array().map_or(0, Vec::len);
     for index in 0..count {
         if body["messages"][index]["role"] != "assistant" {
             continue;
         }
-        let binding = thinking_binding(body, index);
+        let binding = thread_id.map(|id| thinking_binding(body, index, id));
         if let Some(content) = body["messages"][index]["content"].as_array_mut() {
             content.retain_mut(|block| {
                 if !matches!(
@@ -292,7 +296,7 @@ fn keep_only_bound_thinking(body: &mut Value) {
                 let bound = block
                     .as_object_mut()
                     .and_then(|block| block.remove(BINDING_FIELD));
-                bound.as_ref().and_then(Value::as_str) == Some(binding.as_str())
+                binding.is_some() && bound.as_ref().and_then(Value::as_str) == binding.as_deref()
             });
         }
     }

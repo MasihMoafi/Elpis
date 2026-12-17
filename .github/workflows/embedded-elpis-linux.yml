@@ -9,6 +9,10 @@ on:
         default: full
         type: choice
         options: [check, follow-check, compaction, ui, full, build]
+      compiler_cache:
+        description: 'Cache individual release compilations during manual build verification'
+        type: boolean
+        default: true
       ui_filter:
         description: 'Optional Rust test-name filter for UI-only diagnostics; full verification always runs every test'
         required: false
@@ -193,6 +197,7 @@ jobs:
       run:
         shell: bash
     env:
+      COMPILER_CACHE: ${{ github.event_name == 'workflow_dispatch' && inputs.verification == 'build' && inputs.compiler_cache }}
       CODEX_SKIP_BWRAP_BUILD: '1'
       CARGO_BUILD_JOBS: ${{ inputs.verification == 'build' && '4' || '2' }}
       CARGO_INCREMENTAL: '0'
@@ -212,9 +217,9 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            codex-rs/target
-          # Build-only runs keep a small release-only cache of their own, so the next one compiles only what changed.
-          key: elpis-040-${{ inputs.verification == 'build' && 'build-' || '' }}${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
+            ${{ env.COMPILER_CACHE != 'true' && 'codex-rs/target' || '' }}
+          # With compiler caching, archive only dependency sources and let the compiler reuse individual crates.
+          key: elpis-040-${{ inputs.verification == 'build' && 'build-' || '' }}${{ runner.os }}-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ env.COMPILER_CACHE == 'true' && 'sources' || github.sha }}
           # A Cargo.lock change (a new crate) must not mean a cold build: fall back to the newest cache of any lock
           # (5 Nov: a cold build took ~100 min against ~20 min warm).
           restore-keys: |
@@ -282,6 +287,15 @@ jobs:
           node scripts/bridge-launcher.test.cts
           node scripts/agy-steering.test.cts
           node scripts/build-elpis-local.test.cts
+      - name: Reuse Rust compilations in the repository cache
+        if: env.COMPILER_CACHE == 'true'
+        id: compiler_cache
+        uses: lockyer-labs/setup-build-caching@3a847ce6490f96158e387405f5a0ef551369aadf # v0.1.1
+        with:
+          backend: gha
+          gha-version: elpis-release-v1
+          version: '0.21.0'
+          token: ''
       - name: System proxy routing and direct IPv4 HTTP and WebSocket regressions
         working-directory: codex-rs
         run: |
@@ -519,7 +533,7 @@ jobs:
       - name: Trim the Rust cache before saving
         # Saved caches must stay well under GitHub's repository limit, or each save evicts the
         # last one and every run recompiles everything (8 Nov: 21 GB per run, 29-minute builds).
-        if: always()
+        if: always() && env.COMPILER_CACHE != 'true'
         working-directory: codex-rs/target
         run: |
           rm -rf dev-small/incremental release/incremental debug
@@ -528,13 +542,13 @@ jobs:
           du -sh . || true
       - name: Retain compiled outputs after checks
         # UI-only runs do not rebuild release outputs, so must not label that cache with their source SHA.
-        if: always() && inputs.verification != 'ui' && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
+        if: success() && inputs.verification != 'ui' && steps.cargo_cache.outputs.cache-hit != 'true' && steps.cargo_cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            codex-rs/target
+            ${{ env.COMPILER_CACHE != 'true' && 'codex-rs/target' || '' }}
           key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
 
   # The Rust test builds (dev-small) need no release binary, so they run beside the build on their own runner
@@ -632,6 +646,10 @@ jobs:
             printf 'Rendering changes require review: %s snapshots\n' "${#snapshots[@]}"
             exit 1
           fi
+      - name: Isolate signed responses by conversation in targeted UI runs
+        if: inputs.verification == 'ui'
+        working-directory: codex-rs
+        run: cargo test --profile dev-small --locked -p codex-elpis-gateway --lib
       - name: Preserve UI failures and rendering snapshots immediately
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -184,16 +184,12 @@ impl ChatWidget {
         };
         let mut flex = FlexRenderable::new();
         flex.push(/*flex*/ 1, active_cell_renderable);
-        for cell in self
-            .realtime_conversation
-            .pending_history_cells
-            .iter()
-            .chain(self.realtime_conversation.live_transcript_cells())
+        for cell in self.auxiliary_live_cells()
         {
             flex.push(
                 /*flex*/ 1,
                 RenderableItem::Owned(Box::new(TranscriptAreaRenderable {
-                    child: cell.as_ref(),
+                    child: cell,
                     top: 1,
                     right: active_cell_right_reserve,
                     persistent_layout: None,
@@ -280,6 +276,20 @@ impl ChatWidget {
     }
 
     /// Combines the same live cells for compact and detailed transcript rendering.
+    pub(super) fn auxiliary_live_cells(&self) -> impl Iterator<Item = &dyn HistoryCell> {
+        self.transcript
+            .user_shells
+            .iter()
+            .map(|cell| cell as &dyn HistoryCell)
+            .chain(
+                self.realtime_conversation
+                    .pending_history_cells
+                    .iter()
+                    .chain(self.realtime_conversation.live_transcript_cells())
+                    .map(AsRef::as_ref),
+            )
+    }
+
     pub(super) fn active_cell_hyperlink_lines_with(
         &self,
         width: u16,
@@ -290,13 +300,7 @@ impl ChatWidget {
             .active_cell
             .as_deref()
             .into_iter()
-            .chain(
-                self.realtime_conversation
-                    .pending_history_cells
-                    .iter()
-                    .chain(self.realtime_conversation.live_transcript_cells())
-                    .map(AsRef::as_ref),
-            )
+            .chain(self.auxiliary_live_cells())
             .chain(
                 self.pending_rate_limit_reset_hint()
                     .map(|cell| cell as &dyn HistoryCell),

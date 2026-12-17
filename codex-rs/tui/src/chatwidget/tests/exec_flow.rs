@@ -1199,6 +1199,60 @@ async fn exec_history_extends_previous_when_consecutive() {
 }
 
 #[tokio::test]
+async fn overlapping_user_shell_commands_commit_only_finished_rows() {
+    for reverse in [false, true] {
+        let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+        handle_turn_started(&mut chat, "turn-1");
+        let first = begin_exec_with_source(
+            &mut chat,
+            "first",
+            "sleep 35",
+            ExecCommandSource::UserShell,
+        );
+        let second = begin_exec_with_source(
+            &mut chat,
+            "second",
+            "sleep 68",
+            ExecCommandSource::UserShell,
+        );
+        let live = |chat: &ChatWidget, width| {
+            chat.active_cell_display_hyperlink_lines(width)
+                .unwrap_or_default()
+                .iter()
+                .map(|line| line.line.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let (done, pending, done_cmd, pending_cmd) = if reverse {
+            (second, first, "sleep 68", "sleep 35")
+        } else {
+            (first, second, "sleep 35", "sleep 68")
+        };
+        for width in [75, 160] {
+            let rows = live(&chat, width);
+            assert!(rows.contains("Running sleep 35"));
+            assert!(rows.contains("Running sleep 68"));
+        }
+        end_exec(&mut chat, done, "", "", /*exit_code*/ 0);
+        handle_turn_completed(&mut chat, "turn-1", Some(35_000));
+        for width in [75, 160] {
+            let rows = live(&chat, width);
+            assert!(!rows.contains(done_cmd));
+            assert!(rows.contains(&format!("Running {pending_cmd}")));
+        }
+        end_exec(&mut chat, pending, "", "", /*exit_code*/ 0);
+        assert!(live(&chat, 75).is_empty());
+        let history = drain_insert_history(&mut rx)
+            .iter()
+            .map(|lines| lines_to_single_string(lines))
+            .collect::<String>();
+        assert!(!history.contains("Running"), "{history}");
+        assert_eq!(history.matches("You ran sleep 35").count(), 1);
+        assert_eq!(history.matches("You ran sleep 68").count(), 1);
+    }
+}
+
+#[tokio::test]
 async fn user_shell_command_renders_output_not_exploring() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 

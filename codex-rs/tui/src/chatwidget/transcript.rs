@@ -1,5 +1,6 @@
 //! Transcript and active-cell bookkeeping for `ChatWidget`.
 
+use super::ExecCell;
 use super::HistoryCell;
 use super::HistoryRenderMode;
 use std::cell::Cell;
@@ -34,6 +35,8 @@ pub(super) struct StatusCopySource {
 #[derive(Default)]
 pub(super) struct TranscriptState {
     pub(super) active_cell: Option<Box<dyn HistoryCell>>,
+    /// User shell commands can outlive a turn separator and finish in any order.
+    pub(super) user_shells: Vec<ExecCell>,
     /// Shared retained rows for concurrently running dynamic tools, removed on completion.
     pub(super) dynamic_calls:
         std::collections::HashMap<String, crate::history_cell::DynamicToolCallCell>,

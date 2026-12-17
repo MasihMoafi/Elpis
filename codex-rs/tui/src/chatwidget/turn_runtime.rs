@@ -332,6 +332,11 @@ impl ChatWidget {
         self.clear_active_stream_tail();
         // Ensure any spinner is replaced by a red ✗ and flushed into history.
         self.finalize_active_cell_as_failed();
+        for mut shell in self.transcript.user_shells.drain(..) {
+            shell.mark_failed();
+            self.app_event_tx
+                .send(AppEvent::InsertHistoryCell(Box::new(shell)));
+        }
         // Turn-scoped hook rows are transient live state; once the turn is over,
         // do not leave an orphaned running row behind if no matching completion
         // event arrived before cancellation.

@@ -1849,6 +1849,9 @@ impl ChatWidget {
         self.blocks_direct_input = true;
         self.external_writer_view = true;
         self.pause_unavailable_thread();
+        for shell in &mut self.transcript.user_shells {
+            shell.freeze_snapshot();
+        }
         if let Some(cell) = self.transcript.active_cell.as_mut() {
             if let Some(exec) = cell.as_any_mut().downcast_mut::<ExecCell>() {
                 exec.freeze_snapshot();
@@ -2010,7 +2013,7 @@ impl ChatWidget {
     /// Returns a cache key describing the current in-flight cells for the transcript overlay.
     ///
     /// `Ctrl+T` renders committed transcript cells plus a render-only live tail derived from the
-    /// current active, realtime, and rate-limit cells, and the overlay caches that tail; this
+    /// current active, shell, realtime, and rate-limit cells, and the overlay caches that tail; this
     /// key is what it uses to decide whether it must recompute. When there are no live cells, this
     /// returns `None` so the overlay can drop the tail entirely.
     ///
@@ -2018,15 +2021,10 @@ impl ChatWidget {
     /// tick are unchanged. Stable sources still require a revision bump when their content changes.
     pub(crate) fn active_cell_transcript_key(&self) -> Option<ActiveCellTranscriptKey> {
         let cell = self.transcript.active_cell.as_ref();
-        let mut realtime_cells = self.realtime_conversation.live_transcript_cells();
+        let mut auxiliary = self.auxiliary_live_cells();
         let rate_limit_reset_hint = self.pending_rate_limit_reset_hint();
         if cell.is_none()
-            && self
-                .realtime_conversation
-                .live_transcript_cells()
-                .next()
-                .is_none()
-            && self.realtime_conversation.pending_history_cells.is_empty()
+            && self.auxiliary_live_cells().next().is_none()
             && rate_limit_reset_hint.is_none()
         {
             return None;
@@ -2039,13 +2037,7 @@ impl ChatWidget {
             cacheable: live_sources
                 .into_iter()
                 .flatten()
-                .chain(
-                    self.realtime_conversation
-                        .pending_history_cells
-                        .iter()
-                        .chain(self.realtime_conversation.live_transcript_cells())
-                        .map(AsRef::as_ref),
-                )
+                .chain(self.auxiliary_live_cells())
                 .all(HistoryCell::has_stable_transcript_height),
             revision: self.transcript.active_cell_revision,
             is_stream_continuation: cell
@@ -2053,7 +2045,7 @@ impl ChatWidget {
                 .unwrap_or(/*default*/ false),
             animation_tick: cell
                 .and_then(|cell| cell.transcript_animation_tick())
-                .or_else(|| realtime_cells.find_map(|cell| cell.transcript_animation_tick())),
+                .or_else(|| auxiliary.find_map(HistoryCell::transcript_animation_tick)),
         })
     }
 
