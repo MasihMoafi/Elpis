@@ -1,0 +1,43 @@
+name: Verify Linux notices
+on:
+  push:
+    branches: [verify/terminal-notices-1217]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  clean-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50072796691
+          name: elpis-linux-x86_64
+          path: release
+      - name: Check previous installer and reuse verified binaries
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum --check ./*.sha256)
+          if bash tests/install/clean_linux.sh release/*.deb > previous.log 2>&1; then exit 1; fi
+          grep '/usr/share/doc/elpis: No such file or directory' previous.log
+          runtime=codex-rs/target/release
+          mkdir -p "$runtime"
+          install -m755 release/elpis-linux-x86_64 "$runtime/elpis"
+          install -m755 release/elpis-bwrap-linux-x86_64 "$runtime/bwrap"
+          install -m755 release/elpis-code-mode-host-linux-x86_64 "$runtime/codex-code-mode-host"
+          bash tests/install/clean_linux.sh "$runtime"
+          echo "ELPIS_VERSION=$(dpkg-deb -f release/*.deb Version)" >> "$GITHUB_ENV"
+      - name: Run the release packaging step unchanged
+        run: |
+          set -euo pipefail
+          sed -n '/^      - name: Package Linux binaries and Debian installer$/,/^      - name: Clean Debian installation$/p' .github/workflows/embedded-elpis-linux.yml |
+            sed -n 's/^          //p' | bash -e
+          cmp LICENSE dist/LICENSE
+          cmp NOTICE dist/NOTICE
+          cmp codex-rs/vendor/bubblewrap/COPYING dist/bubblewrap.COPYING
+          bash tests/install/clean_linux.sh dist/*.deb
