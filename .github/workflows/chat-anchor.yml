@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 1d9a9bb68f3fe14fe7238514f06190ebf16d6199
+          ref: 3230169de2920ab75acafead04b6350c3cb22765
       - uses: actions/setup-node@v4
         with:
           node-version: '26.1.0'
@@ -53,6 +53,8 @@ jobs:
               append('Start with the horizontal axis.');
               await page.getByText('Start with the horizontal axis.',{exact:true}).waitFor();
               await frame('short');
+              const short = await page.locator('.chat-scroll').evaluate(el => el.querySelector('.turn:last-of-type').offsetHeight);
+              console.log('short turn height',short);
               append('\n\n' + Array.from({length:30},(_,i)=>'Example '+(i+1)+' shows how the chart changes over time.').join('\n\n')+'\n\nEnd of the chart.');
               await page.getByText('End of the chart.',{exact:true}).waitFor();
               await frame('long');
