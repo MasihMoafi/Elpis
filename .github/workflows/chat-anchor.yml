@@ -1,0 +1,35 @@
+name: Chat anchor review
+on:
+  push:
+    branches: [verify/chat-anchor-1217]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  chat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    env:
+      ELPIS_PLAYWRIGHT_PACKAGE: playwright-core
+      ELPIS_CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.1.0'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: renderer
+          run-id: 50050259276
+          github-token: ${{ github.token }}
+          path: apps/elpis-desktop
+      - run: |
+          cat out/.commit
+          node --test --test-name-pattern='sending leaves room' tests/chat-scroll-follow.test.cts
