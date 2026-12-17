@@ -145,7 +145,14 @@ function parseRequest(value: unknown): Request {
 
 // An explicit request for reports only must never confer a project write scope.
 function reportsOnly(goal: string) {
-  return /\b(?:reports?-only|(?:write|save) only (?:in|to|inside) (?:the |their |your )?(?:assigned |own )?reports? folders?)\b/i.test(goal);
+  if (/\b(?:write|save) only (?:in|to|inside) (?:the |their |your )?(?:assigned |own )?reports? folders?\b/i.test(goal))
+    return true;
+  // Keep the restriction unless a named file edit asks to document the term itself.
+  const editsFile = /\b(?:edit|update|rewrite|write|create)\s+\S+\.[\w-]+\b/i.test(goal);
+  const instructions = editsFile
+    ? goal.replace(/\b(?:explain|describe|document|mention)\b[^.!?;:\n]{0,90}?\breports?[ -]only(?=\s+\w)/gi, "")
+    : goal;
+  return /\breports?[ -]only\b/i.test(instructions);
 }
 
 export function promptFor(

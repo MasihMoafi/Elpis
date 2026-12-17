@@ -623,3 +623,15 @@ test("report-only planning keeps existing reports out of new assignments", async
   answer.agents[0]!.prompt = "Write only " + prior + "/evidence.md";
   await refused(plan({ answer }, {}, request), 502, /extra report destinations/);
 });
+
+test("explaining report-only cards in a file is distinct from requesting a report-only review", async () => {
+  const request = { ...BODY, goal: "Update web/guide.md and the API example. Explain what happens with report-only cards." };
+  const { result } = await plan({ answer: PLAN }, {}, request);
+  assert.deepEqual(result.agents.map(agent => agent.folders), PLAN.agents.map(agent => agent.folders));
+  for (const goal of [
+    "Report-only review of the API.", "Review both folders. Write reports only.", "Run a report-only audit.",
+    "Review api/index.ts with two report-only agents.", request.goal + " Reports only.",
+  ]) {
+    await refused(plan({ answer: PLAN }, {}, { ...BODY, goal }), 502, /own folders/);
+  }
+});
