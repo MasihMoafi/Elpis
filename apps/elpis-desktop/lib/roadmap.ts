@@ -1,3 +1,4 @@
+import { wantsLedgerBoard } from "./workflow-request.mts";
 import type { RecordedTask, RecordedWorkflow } from "../components/workflow-chat";
 import type { Exchange } from "../bridge/roadmap-messages.mts";
 
@@ -99,6 +100,13 @@ export function workflowStages(run: RecordedWorkflow) {
   }] : [first];
 }
 
+export function reportInsteadOfBoard(run: RecordedWorkflow) {
+  const request = run.goal?.trim();
+  const work = run.tasks?.filter(task => task.kind === "implement");
+  return !!request && wantsLedgerBoard(request) && work?.length === 1 &&
+    work[0]?.instruction?.split("\n").some(line => line.trim() === request);
+}
+
 export function workflowCompletion(run: RecordedWorkflow) {
   const stages = workflowStages(run);
   const remaining = stages.flatMap((stage, index) =>
@@ -111,7 +119,7 @@ export function workflowCompletion(run: RecordedWorkflow) {
     run.error || run.review?.error ? "Review the recorded error" :
     run.review && !["merged", "empty"].includes(run.review.status) ? "Review pending" :
     stages.some(stage => !stage.tasks?.length) ? "Checklist unavailable" :
-    remaining.length ? "" : "Run verified";
+    remaining.length ? "" : reportInsteadOfBoard(run) ? "Report checked · Ledger steps were not drawn" : "Run verified";
   return { status, remaining };
 }
 

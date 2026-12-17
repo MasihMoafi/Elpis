@@ -6,11 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { api, unreadable } from "@/lib/api";
 import { WorkflowMark } from "@/components/workflow-identity";
-import type { WorkflowCatalog, WorkflowRun as CatalogRun } from "@/lib/workflow-identity";
+import { motherChatId, type WorkflowCatalog, type WorkflowRun as CatalogRun } from "@/lib/workflow-identity";
 import { errorText } from "@/lib/error-text.mts";
 import { runFailure, type FailedRun } from "@/lib/workflow-failure";
 
-type WorkflowRun = FailedRun & {
+type WorkflowRun = FailedRun & Pick<CatalogRun, "mother"> & {
   id: string;
   name?: string;
   removable?: boolean;
@@ -143,6 +143,14 @@ export function WorkflowHistory({
                       </>
                     )}
                   </div>
+                  {onOpenCanvas && (
+                    <Button variant="ghost" size="xs" onClick={() => {
+                      setOpen(false);
+                      onOpenChat(motherChatId(run));
+                    }}>
+                      Mother chat
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="xs"

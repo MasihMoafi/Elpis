@@ -56,9 +56,24 @@ export function BoardPrompt({ view, starter, toggle }: {
     status = requestText.trim()
       ? "The request changed. Press Enter to create a new plan before running."
       : "Enter a request to create a new plan before running.";
+  const reviews = view.graph.nodes.filter(node => node.type === "agent" && node.data.ledgerReview);
+  const held = reviews.filter(node => node.type === "agent" && node.data.muted).length;
   const disabled = !ready || !cwd || !!planning || starting || !requestText.trim();
   return (
     <div className="board-prompt">
+      {starter && !requestText.trim() && (
+        <div className="mb-2 flex justify-center">
+          <Button size="sm" variant="outline" disabled={!ready || !cwd || !!planning || starting}
+            onClick={() => void view.letElpis("Draw a workflow from the Ledger for all unfinished items.", undefined, true, false, true)}>
+            Draw from Ledger
+          </Button>
+        </div>
+      )}
+      {!changed && !!reviews.length && (
+        <p role="status" className="mb-2 text-center text-sm text-muted-foreground">
+          {reviews.length} Ledger items · {held} on hold · Select a card to edit its task and folders before running.
+        </p>
+      )}
       <form className="composer w-full" aria-label="New workflow" onSubmit={event => {
         event.preventDefault();
         if (!disabled) void view.letElpis(requestText, undefined, true, false, true);

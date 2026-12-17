@@ -117,6 +117,7 @@ export type Props = {
   projectMenu?: React.ReactNode;
   recordedRun?: WorkflowRunRef;
   onLeaveRecordedRun?: () => void;
+  onEditLedgerPlan?: (root: string, graph: CanvasGraph) => void;
   onOpenRecordedRun?: (run: WorkflowRunRef) => void;
   /** Makes `folder` the workflows' project (an existing project with it, or a new one named after it). */
   onUseFolder?: (folder: string) => Promise<void>;

@@ -12,6 +12,7 @@ export type WorkflowRun = {
   rootThreadId: string;
   projectCwd?: string;
   chatHosted?: boolean;
+  goal?: string;
   name?: string;
   status: string;
   startedAt?: number;
@@ -30,6 +31,10 @@ export type WorkflowRun = {
   }[];
   mother?: { threads?: string[]; assignedThreadId?: string; sessionId?: string };
 };
+export function motherChatId(run: Pick<WorkflowRun, "mother" | "rootThreadId">) {
+  return run.mother?.assignedThreadId || run.mother?.sessionId || run.rootThreadId;
+}
+
 export type WorkflowTask = NonNullable<WorkflowRun["tasks"]>[number];
 export { workflowOwner } from "./agent-runs.mts";
 type Identities = Record<string, WorkflowIdentity>;

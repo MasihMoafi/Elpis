@@ -22,7 +22,7 @@ test('a saved report stays sortable during a failed refresh and retries in the s
         await wait.promise;
         return { __http: 503, error: 'Could not refresh the repository.' };
       }
-      return { ...saved, churnLog: [[day, [[5, 120]]]] };
+      return { ...saved, churnLog: [['2020-01-03', [[5, 120]]]] };
     },
   } });
   try {
@@ -51,10 +51,16 @@ test('a saved report stays sortable during a failed refresh and retries in the s
     const retry = frame.getByRole('button', { name: 'Retry' });
     await retry.waitFor();
     assert.equal(await first.innerText(), 'src/file-26.ts');
+    await frame.getByText('All time', { exact: true }).click();
+    assert.equal(await frame.getByLabel('From', { exact: true }).inputValue(), day);
     await retry.click();
     await table.getByText('src/file-5.ts', { exact: true }).waitFor();
     await table.getByText('src/file-26.ts', { exact: true }).waitFor({ state: 'detached' });
     assert.equal(await first.innerText(), 'src/file-5.ts');
+    const from = frame.getByLabel('From', { exact: true });
+    assert.equal(await from.inputValue(), '2020-01-03');
+    await frame.getByLabel('To', { exact: true }).fill('2020-01-04');
+    assert.equal(await from.inputValue(), '2020-01-03');
     assert.equal(attempts, 2);
     assert.deepEqual(f.errors, []);
   } finally { wait.resolve(); await f.close(); }

@@ -28,6 +28,7 @@ export function MotherSettingsPanel({
   states,
   split,
   runState,
+  liveTeam,
   onOpenChat,
   setSelection,
 }: Pick<
@@ -49,6 +50,7 @@ export function MotherSettingsPanel({
   | "states"
   | "split"
   | "runState"
+  | "liveTeam"
   | "onOpenChat"
   | "setSelection"
 >) {
@@ -147,14 +149,14 @@ export function MotherSettingsPanel({
         </p>
       )}
       <LiveFeed
-        chat={run?.rootThreadId ?? null}
+        chat={liveTeam.motherId ?? run?.rootThreadId ?? null}
         working={runState === "running"}
         ready={ready}
         idle="Not started. Every agent's report arrives here once the graph runs."
       />
       <div className="canvas-inspector-actions">
         {run && (
-          <Button variant="outline" size="sm" onClick={() => onOpenChat(run.rootThreadId)}>
+          <Button variant="outline" size="sm" onClick={() => onOpenChat(liveTeam.motherId ?? run.rootThreadId)}>
             <ExternalLink size={14} />
             Open her chat
           </Button>

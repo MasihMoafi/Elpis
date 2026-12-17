@@ -5,7 +5,7 @@ const { fixture } = require('./parity-fixture.cts');
 const { files, contextRoutes } = require('./context-files-fixture.cts');
 const { assertUiFit } = require('./ui-fit.cts');
 
-for (const colorScheme of ['light', 'dark']) test(`goal slash and right Context tab: set, read, edit, clear, errors, file editing and missing intent (${colorScheme})`, async () => {
+for (const colorScheme of ['light', 'dark']) test(`Context goals: set, edit, clear, errors, files and missing intent (${colorScheme})`, async () => {
   let goal: { objective: string; status: string } | null = null;
   let reject = false, content = '# Session intent\n\nKeep this project focused.', mtimeMs = 1;
   const rows = files();

@@ -5,6 +5,23 @@
 @container workflow-progress (max-width: 440px) { .workflow-progress-row { grid-template-columns: minmax(0, 1fr) 5rem 8rem; gap: 4px; } }
 .workflow-progress-report { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
 .workflow-progress-agent { min-width: 0; }
+.canvas-team-summary { width:100%; min-width:0; }
+.workflow-progress[data-compact] {
+  display:flex;
+  align-items:center;
+  gap:var(--space-2) var(--space-4);
+  flex-wrap:wrap;
+  overflow-wrap:anywhere;
+}
+.workflow-progress[data-compact] > * { min-width:0; max-width:100%; margin:0; }
+.workflow-progress[data-compact] > .workflow-progress-row { order:-1; display:flex; flex-wrap:wrap; }
+.workflow-progress[data-compact] > .workflow-progress-row > button { width:auto; }
+.workflow-progress[data-compact] > .workflow-progress-report { flex-basis:100%; max-width:72ch; }
+.workflow-progress[data-compact] > details[open] { flex-basis:100%; }
+@container workflow-progress (max-width: 340px) {
+  .workflow-progress-row { grid-template-columns:minmax(0,1fr) auto; }
+  .workflow-progress-row > button { grid-column:1 / -1; }
+}
 .workflow-progress[data-compact] .workflow-progress-report { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-height: 3em; }
 .workflow-progress[data-compact] details > ol { max-height: 130px; overflow: auto; }
 .agents-canvas[data-recorded] { grid-template-rows: auto minmax(440px, 1fr); overflow: auto; }

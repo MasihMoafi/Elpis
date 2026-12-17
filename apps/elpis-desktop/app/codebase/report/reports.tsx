@@ -126,8 +126,9 @@ function churn(report: CodebaseReport, from: string, to: string) {
 }
 
 export function Churn({ report }: ProjectReport) {
-  const [from, setFrom] = useState(day(29)), [to, setTo] = useState(day(0));
+  const [customFrom, setFrom] = useState(day(29)), [to, setTo] = useState(day(0));
   const [preset, setPreset] = useState<number | null>(30);
+  const from = preset === 0 ? report.churnLog.reduce((first, [date]) => date < first ? date : first, day(0)) : customFrom;
   const invalidDate = !validDay(from) || !validDay(to);
   const invalid = invalidDate || from > to;
   const [sort, setSort] = useState<Sort>({ index: 2, direction: "descending" });
@@ -155,7 +156,7 @@ export function Churn({ report }: ProjectReport) {
   }
   function pick(days: number) {
     setShown(25);
-    setFrom(days ? day(days - 1) : report.churnLog.reduce((first, [date]) => date < first ? date : first, day(0)));
+    if (days) setFrom(day(days - 1));
     setTo(day(0));
     setPreset(days);
   }
@@ -166,7 +167,7 @@ export function Churn({ report }: ProjectReport) {
     </Heading>
     <div className="range">
       <DateField label="From" value={from} onChange={date => { setPreset(null); setShown(25); setFrom(date); }} />
-      <DateField label="To" value={to} onChange={date => { setPreset(null); setShown(25); setTo(date); }} />
+      <DateField label="To" value={to} onChange={date => { setFrom(from); setPreset(null); setShown(25); setTo(date); }} />
       <Segmented label="Dates" value={preset === null ? "" : String(preset)}
         options={ranges.map(([label, days]) => ({ label, value: String(days) }))} onChange={value => pick(Number(value))} />
     </div>

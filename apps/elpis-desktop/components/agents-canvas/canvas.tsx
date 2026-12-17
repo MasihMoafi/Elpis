@@ -44,6 +44,7 @@ function Canvas(props: Props) {
     runReasonId,
     setNotice,
   } = view;
+  const planNotice = /^(One agent does it|A team of \d+):/.test(notice);
   return (
     <section
       className="agents-canvas"
@@ -67,8 +68,9 @@ function Canvas(props: Props) {
         <Architectures {...view} />
       )}
       {notice && !historicalNotice && (
-        <div id={runReasonId} className="canvas-notice canvas-error-notice" role="alert">
-          <div className="canvas-error-details" role="region" aria-label="Workflow error details" tabIndex={0}>
+        <div id={runReasonId} className="canvas-notice canvas-error-notice"
+          data-tone={planNotice ? "info" : undefined} role={planNotice ? "status" : "alert"}>
+          <div className="canvas-error-details" role="region" aria-label={planNotice ? "Plan details" : "Workflow error details"} tabIndex={0}>
             {notice}
           </div>
           <Button variant="ghost" size="icon-xs" aria-label="Dismiss" onClick={() => setNotice("")}>

@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { reportInsteadOfBoard } from "@/lib/roadmap";
+import { ledgerPlan } from "./ledger-plan";
 import { BoardRequest, BoardTools } from "./board-prompt";
 import type { CanvasController } from "./use-canvas-controller";
 import { CalendarClock, Copy, ExternalLink, FileText, ListOrdered, Pencil, Play } from "lucide-react";
@@ -18,6 +21,22 @@ import { LanguageField } from "./fields";
 
 export function CanvasHeader({ view, toggleTools }: { view: CanvasController; toggleTools: (() => void) | undefined }) {
   const { run, chosenWorkflow, onSchedule, savedRecord } = view;
+  const [drawing, setDrawing] = useState(false);
+  async function recoverPlan() {
+    const root = savedRecord?.projectCwd;
+    if (!root || !savedRecord.goal || drawing) return;
+    const current = view.runtimeAttempt();
+    setDrawing(true);
+    try {
+      const ledger = await api<unknown>(`/codebase/ledger?root=${encodeURIComponent(root)}`);
+      if (!current()) return;
+      const request = savedRecord.goal;
+      const graph = ledgerPlan({ name: "Ledger", request, plannedRequest: request, nodes: [], edges: [] }, ledger, root);
+      view.onEditLedgerPlan?.(root, graph);
+    } catch (error) {
+      if (current()) view.setNotice(errorText(error));
+    } finally { setDrawing(false); }
+  }
   const designDisabled =
     !view.ready || !view.cwd || (!view.requestText.trim() && !chosenWorkflow) || Boolean(view.planning || view.starting);
   const changes = savedRecord?.id === run?.graphId && savedRecord?.review?.status === "ready";
@@ -26,6 +45,11 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
       {view.recordedRun ? (
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="text-sm text-muted-foreground">Saved workflow{!run && " · Loading…"}</span>
+          {view.onEditLedgerPlan && savedRecord?.projectCwd && reportInsteadOfBoard(savedRecord) && (
+            <Button size="sm" variant="outline" onClick={() => void recoverPlan()} disabled={drawing}>
+              {drawing ? "Drawing…" : "Draw current Ledger"}
+            </Button>
+          )}
           <Button size="sm" onClick={view.onLeaveRecordedRun} disabled={!view.onLeaveRecordedRun}>
             New workflow
           </Button>
@@ -207,7 +231,7 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
         </form>
       )}
       {view.recordedRun && view.savedRecord && (
-        <div className="w-full">
+        <div className="canvas-team-summary">
           <WorkflowProgress compact run={view.savedRecord} team={view.liveTeam} onOpenChat={view.onOpenChat} />
         </div>
       )}
@@ -268,6 +292,11 @@ export function CanvasHeader({ view, toggleTools }: { view: CanvasController; to
       )}
       <div className="canvas-view-tools" role="group" aria-label="Board controls">
         <ViewToggle iso={view.iso} onChange={view.setIso} />
+        {run && !view.recordedRun && (
+          <Button variant="outline" size="sm" onClick={() => view.onOpenChat(view.liveTeam.motherId ?? run.rootThreadId)}>
+            Mother chat
+          </Button>
+        )}
         {run && (
           <Button
             variant="ghost"

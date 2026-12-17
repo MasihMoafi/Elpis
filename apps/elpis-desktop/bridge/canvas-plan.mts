@@ -1,4 +1,5 @@
 import path from "node:path";
+import { boardRequest } from "../lib/workflow-request.mts";
 import { bridgedProviderOf } from "../lib/bridged-models.mts";
 import { PATTERN_GUIDES, WORKFLOW_GUIDES } from "../lib/canvas-patterns.ts";
 import { BridgeError, object, text } from "./validate.mts";
@@ -148,6 +149,11 @@ export function promptFor(
 ) {
   const rules = [
     `mode: first decide. "direct" when one agent can finish the goal in one sitting (one file, one small change, one answer): then agents holds exactly one agent, whose prompt is the goal, word for word. "team" when the goal has independent parts, or the board already has agents. why: one line that says which and why.`,
+    ...(boardRequest(goal) ? [
+      "The requested workflow is this editable canvas. Draw it now using agents and waitsFor dependencies.",
+      "Each card must perform an actual step toward the underlying goal. Never assign an agent to draw or describe this workflow.",
+      "Use concrete completion checks. For independent tasks use parallel branches and connect each handoff to its prerequisites.",
+    ] : []),
     `Use at most ${maxAgents} agents.`,
     // State the requested agent count explicitly to prevent the planner from collapsing a team into one agent.
     "The team the goal names wins. When the goal says how many agents to use, or what each one does, build exactly " +

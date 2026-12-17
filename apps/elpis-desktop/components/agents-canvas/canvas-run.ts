@@ -17,6 +17,7 @@ import { type LogLine } from "@/lib/run-log";
 import type * as React from "react";
 import { Run, Props } from "./types";
 import { over, OFFLINE_WORKFLOW, runFailure } from "./run-state";
+import { validateReview } from "./ledger-plan";
 import { checkLedgerAssignments } from "./ledger-board";
 import { DRAWN, RUN_MINUTES } from "./constants";
 import { useProjectFolders } from "./folders";
@@ -208,10 +209,15 @@ export function canvasRun({
         if (!current()) return;
         checkLedgerAssignments(scope, ledger);
       }
+      if (scope.nodes.some(node => node.type === "agent" && node.data.ledgerReview)) {
+        const ledger = await api<unknown>(`/codebase/ledger?root=${encodeURIComponent(cwd)}`);
+        if (!current()) return;
+        validateReview(scope, ledger, cwd);
+      }
       const empty = scope.nodes.some(
         node =>
           node.type === "agent" &&
-          (!node.data.instruction.trim() || (!node.data.writeScopes.length && Boolean(project.folders?.length))),
+          (!node.data.instruction.trim() || (!node.data.ledgerReview && !node.data.writeScopes.length && Boolean(project.folders?.length))),
       );
       const planned = empty
         ? await letElpis(

@@ -16,6 +16,8 @@ import { MOTHER_FALLBACK, MOTHER_ROUTE, quotaFailure } from "../../bridge/workfl
 import type * as React from "react";
 import { Run, BoardMenu, Props } from "./types";
 import { editKey } from "./graph-key";
+import { boardRequest, wantsLedgerBoard } from "@/lib/workflow-request.mts";
+import { ledgerPlan } from "./ledger-plan";
 import { FIT } from "./constants";
 import { useProjectFolders } from "./folders";
 
@@ -153,7 +155,11 @@ export function canvasPlanning({
     planStop.current = stop;
     let receivedPlan = false;
     try {
-      const plan = await api<Plan>(
+      const local = newWorkflow && !chosenPattern && wantsLedgerBoard(goal);
+      const review = local
+        ? ledgerPlan(base, await api<unknown>(`/codebase/ledger?root=${encodeURIComponent(cwd)}`, undefined, stop.signal), cwd)
+        : undefined;
+      const plan = review ? undefined : await api<Plan>(
         "/canvas/plan",
         {
           goal: planningGoal,
@@ -174,7 +180,11 @@ export function canvasPlanning({
         throw Error("Mother agent’s model is no longer available. Choose an available model before designing.");
       if (editKey(latest.current) !== editKey(graph))
         throw Error("The current workflow changed while Elpis was designing. Your changes are kept; try again.");
-      if (chosenPattern) {
+      if (newWorkflow && !chosenPattern && boardRequest(goal) && plan?.agents.length === 1 &&
+          boardRequest(plan.agents[0]!.prompt)) {
+        throw Error("The planner returned a request to draw a graph. No steps were created. Try again or add the tasks yourself.");
+      }
+      if (chosenPattern && plan) {
         const selected = boardForPlan(base);
         if (
           plan.agents.length !== selected.length ||
@@ -188,12 +198,12 @@ export function canvasPlanning({
           throw Error("Elpis changed the selected pattern. Your current workflow is kept; try again.");
       }
       // A scoped run may fill its missing instructions, but cannot redesign the board behind its scope preview.
-      const next = scope
+      const next = review ?? (scope
         ? {
             ...graph,
             nodes: graph.nodes.map(node => {
               const item =
-                scope.nodes.some(item => item.id === node.id) && plan.agents.find(item => item.key === node.id);
+                scope.nodes.some(item => item.id === node.id) && plan?.agents.find(item => item.key === node.id);
               return node.type === "agent" && item
                 ? {
                     ...node,
@@ -209,7 +219,7 @@ export function canvasPlanning({
                 : node;
             }),
           }
-        : applyPlan(base, plan);
+        : applyPlan(base, plan!));
       if (newWorkflow) {
         checkpoint();
         void workflowCatalog.refresh();
@@ -225,7 +235,7 @@ export function canvasPlanning({
       setGraph(planned);
       setSelection([]);
       // The planner says why it chose one agent or a team (28 Oct: Mother as a parent who does a simple task herself).
-      if (newWorkflow && plan.why?.trim())
+      if (newWorkflow && plan?.why?.trim())
         setNotice(
           `${plan.mode === "direct" ? "One agent does it" : `A team of ${plan.agents.length}`}: ${plan.why.trim()}`,
         );

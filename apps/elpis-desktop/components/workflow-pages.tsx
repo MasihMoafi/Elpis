@@ -95,6 +95,19 @@ export function WorkflowPages({
     key: string;
     draft: { initial: CanvasGraph; save: (graph: CanvasGraph) => void };
   }>();
+  const openDraft = (root: string, signature: string, graph: CanvasGraph) => {
+    const drafts = deliveryDrafts.current;
+    setDelivery({
+      root,
+      key: crypto.randomUUID(),
+      draft: {
+        get initial() { return drafts.get(signature) ?? graph; },
+        save: next => { drafts.set(signature, next); },
+      },
+    });
+    setRecordedWorkflow(undefined);
+    setWorkflowTab("board");
+  };
   const activeDelivery = recordedWorkflow ? undefined : delivery;
   const boardFolder = activeDelivery?.root ?? workflowFolder;
   const { workflowCatalog } = sidebarModel;
@@ -153,18 +166,7 @@ export function WorkflowPages({
                 if (!activityRoot || !tasks.length) return;
                 setActivityOpen(false);
                 const signature = JSON.stringify([activityRoot, tasks]);
-                const drafts = deliveryDrafts.current;
-                const initial = drafts.get(signature) ?? ledgerBoard(tasks);
-                setDelivery({
-                  root: activityRoot,
-                  key: crypto.randomUUID(),
-                  draft: {
-                    get initial() { return drafts.get(signature) ?? initial; },
-                    save: graph => { drafts.set(signature, graph); },
-                  },
-                });
-                setRecordedWorkflow(undefined);
-                setWorkflowTab("board");
+                openDraft(activityRoot, signature, ledgerBoard(tasks));
               }}
               board={run => {
                 setActivityOpen(false);
@@ -200,6 +202,7 @@ export function WorkflowPages({
                 {...(activeDelivery ? { draft: activeDelivery.draft } : {})}
                 {...(recordedWorkflow ? { recordedRun: recordedWorkflow } : {})}
                 onLeaveRecordedRun={() => setRecordedWorkflow(undefined)}
+                onEditLedgerPlan={(root, graph) => openDraft(root, JSON.stringify([root, graph.nodes.map(node => node.data)]), graph)}
                 onOpenRecordedRun={run => setRecordedWorkflow(run)}
                 ready={ready && connected && !workflowChanging}
                 workflowCatalog={workflowCatalog}

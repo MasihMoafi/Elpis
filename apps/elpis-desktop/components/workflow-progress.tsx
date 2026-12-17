@@ -1,5 +1,6 @@
 "use client";
 
+import { motherChatId } from "@/lib/workflow-identity";
 import { owner, workflowCompletion } from "@/lib/roadmap";
 import { runCard } from "@/lib/run-card";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -51,6 +52,17 @@ function members(run: RecordedWorkflow, threads: readonly Thread[]): Thread[] {
   });
 }
 
+function supervisionText(text: string) {
+  if (!text.startsWith("{")) return text;
+  try {
+    const { decision, why } = JSON.parse(text);
+    if (typeof decision === "string" && typeof why === "string" && why.trim()) return why.trim();
+  } catch {
+    // A regular message may start with a brace.
+  }
+  return text;
+}
+
 function report(entries: Entry[]): { text: string; at: number } | undefined {
   const messages = entries.filter(
     entry => entry.item.type === "agentMessage" && typeof entry.item.text === "string" && entry.item.text.trim(),
@@ -83,7 +95,7 @@ export function useWorkflowTeam(
   supplied.current = threads;
   const currentRun = useRef(run);
   currentRun.current = run;
-  const motherId = run ? (run.mother?.assignedThreadId ?? run.mother?.sessionId ?? run.rootThreadId) : undefined;
+  const motherId = run ? motherChatId(run) : undefined;
   const seedKey = JSON.stringify(run ? [...workflowAssignments(run).keys()] : []);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   // Only a live run is re-read every 5s; a finished one is read once (29 Oct, Masih: "Check the load of the app when in
@@ -182,7 +194,7 @@ export function useWorkflowTeam(
             const { text: said } = observedReport,
               at = observedReport.at || (result.thread.updatedAt ?? 0) * 1000;
             const card = runCard(said),
-              text = card ? [card.heading, card.summary].filter(Boolean).join(": ") : said;
+              text = card ? [card.heading, card.summary].filter(Boolean).join(": ") : id === motherId ? supervisionText(said) : said;
             const labelled = `${id === motherId ? "Mother agent" : result.thread.name || result.thread.workflowTaskTitle || "Agent"}: ${text.length > 650 ? `${text.slice(0, 650)}…` : text}`;
             if (id === motherId) motherReport = labelled;
             else if (at >= latestAt) {
@@ -228,7 +240,7 @@ function status(thread?: Thread) {
     ? "Working"
     : thread?.status?.type === "idle"
       ? "Idle"
-      : thread?.status?.type || "Status unavailable";
+      : thread?.status?.type === "notLoaded" ? "Not loaded" : thread?.status?.type || "Status unavailable";
 }
 
 export function WorkflowProgress({
@@ -284,7 +296,7 @@ export function WorkflowProgress({
       data-compact={compact || undefined}
       aria-label="Live workflow progress"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="workflow-progress-live flex flex-wrap items-center gap-2">
         <p role="status">Live: {teamCount}</p>
         <Button
           variant="ghost"
@@ -341,10 +353,10 @@ export function WorkflowProgress({
           </ol>
         </Disclosure>
       )}
-      {supervision && (
+      {supervision && (!compact || !team.lastUpdate) && (
         <div className="workflow-progress-report space-y-1" role="status" aria-label="Mother agent supervision">
           <p className="text-muted-foreground">Mother agent · {supervisionStatus}</p>
-          {supervision.summary && <p>{supervision.summary}</p>}
+          {supervision.summary && <p>{supervisionText(supervision.summary)}</p>}
           {supervision.reasons && (
             <p className="text-xs text-muted-foreground">
               {Array.isArray(supervision.reasons) ? supervision.reasons.join("; ") : supervision.reasons}

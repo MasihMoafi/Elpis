@@ -787,3 +787,60 @@ test('a started workflow opens its Mother agent chat in a background tab and lea
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('drawing Ledger work keeps the cards editable and refuses changed records at launch', async () => {
+  const f = await openCanvas({ tools: false, width: 1100, height: 800 });
+  const task = { area: 'Project', status: 'Open', note: 'Inspect the UI', needs: [] as string[], priority: 1 };
+  const first = { ...task, id: 'BOX', title: 'Measure the draft' };
+  const next = { ...task, id: 'FIT', title: 'Check the fit', needs: ['BOX'] };
+  const items = [first, next, { ...task, id: 'OLD', title: 'Done', status: 'Live' }];
+  try {
+    await f.page.route('**/api/codebase/ledger?**', route => route.fulfill({ json: { tasks: items } }));
+    const request = f.canvas.getByRole('textbox', { name: 'Workflow request' });
+    await request.fill('Create a graph for finishing the items in ledger.');
+    await request.press('Enter');
+    await f.agentCount(2, 'one card per pending item');
+    await f.wires.first().waitFor();
+    assert.deepEqual(await f.titles(), ['BOX · Measure the draft', 'FIT · Check the fit']);
+    const drawn = await f.saved();
+    const [a, b] = drawn.nodes.filter(node => node.type === 'agent');
+    assert.deepEqual(drawn.edges.map(edge => [edge.source, edge.target]), [[a?.id, b?.id]]);
+    assert.equal(f.plans.length + f.runs.length, 0);
+    await f.node('FIT · Check the fit').click();
+    const panel = f.canvas.getByRole('complementary', { name: 'Selected agent' });
+    await panel.getByRole('textbox', { name: 'Name', exact: true }).fill('Verify narrow widths');
+    await f.node('Verify narrow widths').waitFor();
+    assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await f.saved();
+    await f.page.reload();
+    await f.page.locator('.nav-list').getByRole('button', { name: 'Workflows', exact: true }).click();
+    await f.node('Verify narrow widths').waitFor();
+    next.note = 'Changed by another session';
+    await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
+    await f.canvas.getByRole('alert').filter({ hasText: 'Ledger item FIT changed' }).waitFor();
+    assert.equal(f.posts.filter(post => ['/api/workflows/run', '/api/threads'].includes(post.path)).length, 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('the Ledger shortcut handles missing and cyclic work before drawing held decisions', async () => {
+  const f = await openCanvas({ tools: false });
+  const task = { id: 'A', title: 'Pick a direction', area: 'Project', note: '', status: 'Decision', priority: 1, needs: [] as string[] };
+  try {
+    let source: unknown = { tasks: [] };
+    await f.page.route('**/api/codebase/ledger?**', route => route.fulfill({ json: source }));
+    const draw = f.canvas.getByRole('button', { name: 'Draw from Ledger' });
+    await draw.click();
+    await f.canvas.getByRole('alert').filter({ hasText: 'No unfinished items' }).waitFor();
+    source = { tasks: [{ ...task, needs: ['A'] }] };
+    await draw.click();
+    await f.canvas.getByRole('alert').filter({ hasText: /Circular prerequisites/ }).waitFor();
+    source = { tasks: [task, { ...task, id: 'B', title: 'Needs approval', status: 'Open', needs: ['A'] }] };
+    await draw.click();
+    await f.agentCount(2, 'decisions stay visible');
+    await f.canvas.getByText(/2 on hold/).waitFor();
+    assert.equal(await f.canvas.locator('.agent-node[data-muted]').count(), 2);
+    assert.equal(f.plans.length + f.runs.length, 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

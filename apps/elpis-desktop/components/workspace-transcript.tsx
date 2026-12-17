@@ -14,6 +14,7 @@ import { ProjectMenu } from "@/components/project-picker";
 import { PromptRail } from "@/components/prompt-rail";
 import { HasEarlierHistory, WorkingPlacement } from "@/components/transcript";
 import { Button } from "@/components/ui/button";
+import { motherChatId } from "@/lib/workflow-identity";
 import { WorkflowChat } from "@/components/workflow-chat";
 import type { Entry, Model } from "@/lib/api";
 import type { createApprovalActions } from "@/lib/approval-actions";
@@ -119,6 +120,8 @@ export function WorkspaceTranscript({
   const { project, projects } = projectState;
   const { setRecordedWorkflow, setWorkflowTab } = pages;
   const { workflowCatalog, selectedWorkflow } = sidebarModel;
+  const motherRun = selected && !selectedWorkflow && workflowCatalog.runs.find(run =>
+    !run.chatHosted && (motherChatId(run) === selected.id || run.mother?.threads?.includes(selected.id)));
   const { selectedChoice } = selectedModel;
   const { replaceable, replacementOptions } = replacement;
   const { earlierHeld, older } = earlier;
@@ -152,6 +155,15 @@ export function WorkspaceTranscript({
   );
   return (
     <div className="chat-scroll-wrap" data-empty={empty ? "" : undefined}>
+      {motherRun && (
+        <Button className="self-center" variant="outline" size="sm" onClick={() => {
+          setRecordedWorkflow({ id: motherRun.id, rootThreadId: motherRun.rootThreadId });
+          setWorkflowTab("board");
+          show("canvas");
+        }}>
+          Back to workflow
+        </Button>
+      )}
       <div
         className="chat-scroll"
         data-thread={displayedThreadId ?? ""}

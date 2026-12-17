@@ -340,8 +340,8 @@
 .workflow-history { position:relative; margin-left:auto; }
 .workflow-history-list { width:min(440px, calc(100vw - 36px)); max-height:60vh; overflow:auto; padding:14px; background:var(--card); color:var(--foreground); }
 .workflow-history-list ul { display:grid; gap:8px; margin:10px 0 0; padding:0; list-style:none; }
-.workflow-history-list li { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-top:10px; border-top:1px solid var(--border); }
-.workflow-history-list li > div { display:grid; min-width:0; gap:4px; }
+.workflow-history-list li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding-top:10px; border-top:1px solid var(--border); }
+.workflow-history-list li > div { display:grid; flex:1 1 10rem; min-width:0; gap:4px; }
 .workflow-history-list strong { overflow-wrap:anywhere; }
 .workflow-history-list small, .workflow-history-list p { color:var(--muted-foreground); }
 .workflow-history-list .workflow-history-reason { margin:0; color:var(--foreground); font-size:var(--text-xs); overflow-wrap:anywhere; }

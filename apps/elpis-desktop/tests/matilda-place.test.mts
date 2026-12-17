@@ -65,13 +65,12 @@ test("a saved chat size follows the pin across windows without replacing the por
   const place = { right: 24, bottom: 16, size: 48, corner: "left" };
   const other = desktopWindow({ [FLOAT_KEY]: JSON.stringify({ ...place, panel: { width: "376", height: 416 } }) });
   Reflect.set(globalThis, "window", other.window);
-  t.after(() => Reflect.deleteProperty(globalThis, "window"));
   assert.deepEqual(savedPlace(), place);
   other.savedElsewhere(FLOAT_KEY, JSON.stringify({ ...place, panel: { width: 376, height: -1 } }));
   assert.deepEqual(savedPlace(), place);
   const seen: unknown[] = [];
   const stop = watchSavedPlace(next => seen.push(next));
-  t.after(stop);
+  t.after(() => { stop(); Reflect.deleteProperty(globalThis, "window"); });
   const custom = { ...place, panel: { width: 376, height: 416 } };
   other.savedElsewhere(FLOAT_KEY, JSON.stringify(custom));
   assert.deepEqual(savedPlace(), custom);
