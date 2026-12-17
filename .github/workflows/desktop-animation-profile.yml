@@ -1,4 +1,4 @@
-name: Check file opening on the packaged renderer without tracing
+name: Measure file click layout on the current renderer
 on:
   workflow_dispatch:
 permissions:
@@ -29,7 +29,7 @@ jobs:
           run-id: 50109667216
           name: renderer-unverified
           path: candidate/apps/elpis-desktop/out
-      - name: Repeat file opening with tracing disabled
+      - name: Record layout reads during the file click
         env:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
@@ -43,18 +43,51 @@ jobs:
           mkdir -p "$ELPIS_SPEED_EVIDENCE"
           export ELPIS_HOME="$RUNNER_TEMP/fixture-home"
           mkdir -p "$ELPIS_HOME"
+          python3 - <<'PY'
+          from pathlib import Path
+          path=Path('tests/file-opening-performance.test.cts')
+          s=path.read_text()
+          anchor='    const cdp = '
+          assert s.count(anchor)==1
+          s=s.replace(anchor,"""
+              await f.page.evaluate(()=>{
+                const record=(el,key,at)=>{
+                  const time=performance.now()-at, probe=window.fileProbe;
+                  if(!probe?.start || time<1.5 || at<probe.start) return;
+                  const owner=el.closest('.files-pane,.sidebar,.chat-scroll,.composer,.app-shell');
+                  (probe.cost ??= []).push([key,el.localName,String(el.className).slice(0,49),String(owner?.className).slice(0,25),Math.round(time*10)/10,Math.round(at-probe.start)]);
+                };
+                for(const proto of [HTMLElement.prototype,Element.prototype]){
+                  for(const key of ['getBoundingClientRect','getClientRects','scrollIntoView','focus','offsetWidth','offsetHeight','clientWidth','clientHeight','scrollTop','scrollHeight','scrollWidth','offsetLeft','offsetTop']){
+                    const def=Object.getOwnPropertyDescriptor(proto,key);
+                    if(!def?.configurable) continue;
+                    const entry=def.get ? 'get':'value', base=def[entry];
+                    if(typeof base!=='function') continue;
+                    Object.defineProperty(proto,key,{...def,[entry]:function(...args){
+                      const at=performance.now();
+                      const result=Reflect.apply(base,this,args);
+                      record(this,key,at);return result;
+                    }});
+                  }
+                }
+                document.addEventListener('click',()=>{const probe=window.fileProbe;if(probe?.start)probe.bubble=performance.now()-probe.start});
+              });
+          """+anchor)
+          s=s.replace('      rows: document.querySelectorAll','      cost: probe.cost, bubble: probe.bubble, tasks: tasks.map(x=>[Math.round(x.start-probe.start),x.duration]), rows: document.querySelectorAll')
+          Path('tests/diagnose-file.cts').write_text(s)
+          PY
           failed=0
-          for n in 1 2 3 4 5 6; do
+          for n in 1 2 3 4 5; do
             export ELPIS_PERF_REPORT="$ELPIS_SPEED_EVIDENCE/files-$n.json"
-            if ! node --test tests/file-opening-performance.test.cts > "$RUNNER_TEMP/file.tap" 2>&1; then
-              tail -32 "$RUNNER_TEMP/file.tap" | cut -c1-180
+            if ! node --test tests/diagnose-file.cts > "$RUNNER_TEMP/file.tap" 2>&1; then
+              tail -19 "$RUNNER_TEMP/file.tap" | cut -c1-180
               failed=1
             fi
             python3 - <<'PYTHON'
           import json,os
           d=json.load(open(os.environ["ELPIS_PERF_REPORT"]))
-          print('open',[(s['name'],round(s['paintMs'],1),s['longestTaskMs']) for s in d['samples']])
-          print('actions',[(s['name'],s['longestTaskMs']) for s in d['interactions']])
+          for s in d['samples']:
+              print('probe',s['name'],round(s['paintMs'],1),round(s.get('bubble',-1),1),s['tasks'],s.get('cost',[]))
           PYTHON
           done
           exit "$failed"
