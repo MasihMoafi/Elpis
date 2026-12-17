@@ -506,6 +506,8 @@ export type Row =
       link: boolean;
       expanded: boolean;
       parent: string;
+      position: number;
+      siblings: number;
     }
   | { kind: "note"; key: string; depth: number; text: string };
 export function treeRows(cwd: string, pane: Pane, dirs: Record<string, Listing>): Row[] {
@@ -524,7 +526,7 @@ export function treeRows(cwd: string, pane: Pane, dirs: Record<string, Listing>)
       rows.push({ kind: "note", key: `${dir}/empty`, depth, text: "Folder is empty" });
       return;
     }
-    for (const entry of listing.entries) {
+    for (const [index, entry] of listing.entries.entries()) {
       const path = dir ? `${dir}/${entry.name}` : entry.name,
         expanded = entry.dir && pane.expanded.includes(path);
       rows.push({
@@ -536,6 +538,8 @@ export function treeRows(cwd: string, pane: Pane, dirs: Record<string, Listing>)
         link: !!entry.link,
         expanded,
         parent: dir,
+        position: index + 1,
+        siblings: listing.entries.length,
       });
       if (expanded) walk(path, depth + 1);
     }

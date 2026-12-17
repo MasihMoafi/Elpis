@@ -27,6 +27,9 @@
 .tree-head { display:flex; align-items:center; gap:2px; flex-shrink:0; padding:8px 6px 6px 8px; }
 .tree-filter { flex:1; min-width:0; height:32px; }
 .tree-list { flex:1; min-height:0; overflow:auto; padding:2px 0 8px; outline:none; }
+.tree-list[data-windowed] { --tree-height:max(28px, calc(var(--text-sm) * 1.5)); overflow-anchor:none; }
+.tree-list[data-windowed] :is(.tree-row, .tree-note) { height:var(--tree-height); }
+.tree-list[data-windowed] .tree-note { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tree-row { display:flex; align-items:center; gap:var(--disclosure-gap); min-height:28px; padding-inline-end:10px; font-size:var(--text-sm); color:var(--foreground); cursor:pointer; white-space:nowrap; outline:none; }
 .tree-row:hover { background:var(--hover); }
 .tree-row[aria-selected="true"] { background:var(--selected); }

@@ -116,7 +116,20 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
     await widenSidePanel(f.page, 700);
     const tree = side.getByRole('tree', { name: 'Project files' });
     await tree.getByRole('treeitem', { name: 'src', exact: true }).click();
-    await tree.getByRole('treeitem', { name: 'z-sibling-499.ts', exact: true }).waitFor();
+    const item = (name: string) => tree.getByRole('treeitem', { name, exact: true });
+    await item('generated.rs').waitFor();
+    await item('src').press('End');
+    const last = item('z-sibling-499.ts');
+    await last.waitFor();
+    assert.ok(await last.evaluate((el: HTMLElement) => el === document.activeElement && el.getBoundingClientRect().bottom <= el.parentElement!.getBoundingClientRect().bottom + 1));
+    assert.equal(await last.getAttribute('aria-setsize'), String(500 + names.length));
+    await last.press('ArrowUp');
+    assert.ok(await item('z-sibling-498.ts').evaluate((el: HTMLElement) => el === document.activeElement));
+    await f.page.keyboard.press('ArrowLeft');
+    assert.ok(await item('src').evaluate((el: HTMLElement) => el === document.activeElement));
+    await item('generated.rs').waitFor();
+    assert.ok(await tree.getByRole('treeitem').count() < 100, 'the side panel only needs nearby files');
+
     const cdp = await f.page.context().newCDPSession(f.page);
     const trace: unknown[] = [];
     if (process.env.ELPIS_PERF_TRACE) {

@@ -1,6 +1,8 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
+import { useTreeWindow } from "@/components/file-tree-window";
 import { ChevronRight } from "lucide-react";
 import { FolderIcon } from "@/components/elpis-icons";
 import { RightClickMenu } from "@/components/action-menu";
@@ -38,6 +40,8 @@ const TreeRow = memo(function TreeRow({
   path,
   name,
   depth,
+  position,
+  siblings,
   dir,
   expanded,
   selected,
@@ -52,6 +56,8 @@ const TreeRow = memo(function TreeRow({
   path: string;
   name: string;
   depth: number;
+  position?: number;
+  siblings?: number;
   dir: boolean;
   expanded?: boolean;
   selected: boolean;
@@ -69,6 +75,8 @@ const TreeRow = memo(function TreeRow({
     <div
       role="treeitem"
       aria-level={depth + 1}
+      aria-posinset={position}
+      aria-setsize={siblings}
       aria-expanded={dir ? !!expanded : undefined}
       aria-selected={selected}
       aria-current={current || undefined}
@@ -198,20 +206,27 @@ export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path:
         ? pane.selected
         : entries[0]?.path
       : focus;
+  const windowed = mode === "tree" && rows.length > 100;
+  const visible = useTreeWindow(box, rows, windowed, stop, focus);
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    const items = [...(box.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])],
-      at = items.indexOf(document.activeElement as HTMLElement);
-    if (at < 0 || event.ctrlKey || event.metaKey || event.altKey) return;
-    const here = items[at];
-    if (!here) return;
+    const here = document.activeElement;
+    if (!(here instanceof HTMLElement) || !here.matches('[role="treeitem"]') ||
+        !box.current?.contains(here) || event.ctrlKey || event.metaKey || event.altKey) return;
     const path = here.dataset.path ?? "",
       dir = !!here.dataset.dir,
       expanded = here.getAttribute("aria-expanded") === "true";
-    const go = (item?: HTMLElement) => {
-      if (item) {
-        event.preventDefault();
-        item.focus();
-      }
+    // Tree navigation follows the complete listing. Search can contain several
+    // different lines from one file, so keep its individual elements as targets.
+    const items = mode === "tree" ? entries.map(row => row.path) : [...box.current.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+    const at = items.findIndex(item => typeof item === "string" ? item === path : item === here);
+    if (at < 0) return;
+    const go = (item?: HTMLElement | string) => {
+      if (!item) return;
+      event.preventDefault();
+      if (typeof item !== "string") return item.focus();
+      const target = () => box.current?.querySelector<HTMLElement>('[data-path="' + CSS.escape(item) + '"]');
+      if (!target()) flushSync(() => setFocus(item));
+      target()?.focus();
     };
     if (event.key === "ArrowDown") go(items[at + 1]);
     else if (event.key === "ArrowUp") go(items[at - 1]);
@@ -224,7 +239,7 @@ export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path:
     } else if (event.key === "ArrowLeft" && mode === "tree") {
       event.preventDefault();
       if (dir && expanded) toggleDir(cwd, path);
-      else go(items.find(item => item.dataset.path === folderOf(path)));
+      else go(items.find(item => item === folderOf(path)));
     } else if ((event.key === "Enter" || event.key === " ") && here.dataset.line === undefined) {
       event.preventDefault();
       open(path, dir, true);
@@ -325,8 +340,10 @@ export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path:
       files.dirs[`${cwd}\0\0${hidden ? 1 : 0}`]?.status === "error" ? "Couldn’t read this folder." : "Loading…",
     );
   else
-    body = rows.map(row =>
-      row.kind === "note" ? (
+    body = visible.map(row =>
+      row.kind === "gap" ? (
+        <div key={"\0gap-" + row.start} aria-hidden="true" style={{ height: "calc(var(--tree-height) * " + row.count + ")" }} />
+      ) : row.kind === "note" ? (
         <p key={row.key} className="files-note tree-note" style={{ paddingInlineStart: pad(row.depth) }}>
           {row.text}
         </p>
@@ -337,6 +354,8 @@ export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path:
           path={row.path}
           name={row.name}
           depth={row.depth}
+          position={row.position}
+          siblings={row.siblings}
           dir={row.dir}
           expanded={row.expanded}
           selected={pane.selected === row.path}
@@ -373,7 +392,17 @@ export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path:
           }}
         />
       </div>
-      <div ref={box} role="tree" aria-label="Project files" className="tree-list" onKeyDown={keys}>
+      <div
+        ref={box}
+        role="tree"
+        aria-label="Project files"
+        className="tree-list"
+        data-windowed={windowed || undefined}
+        onFocusCapture={event => {
+          if (mode === "tree" && event.target.dataset.path) setFocus(event.target.dataset.path);
+        }}
+        onKeyDown={keys}
+      >
         {body}
       </div>
       {problem && (

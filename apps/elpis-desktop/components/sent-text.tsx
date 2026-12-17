@@ -95,22 +95,22 @@ function draftParts(text: string, previous: ReadonlyMap<string, ReturnType<typeo
   return count ? spans : [];
 }
 
-export const DraftMath = memo(function DraftMath({ draft: { text, caret } }: { draft: PreviewDraft }) {
+export const DraftMath = memo(function DraftMath({ draft: { text, caret }, literal }: { draft: PreviewDraft; literal: boolean }) {
   const [parse] = useState(createDraftParser);
   const spans = useMemo(() => parse(text), [parse, text]);
   const ink = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const host = ink.current;
     const mark = host?.querySelector<HTMLElement>(".draft-caret");
-    if (!host || !mark || host.scrollHeight <= host.clientHeight) return;
+    if (literal || !host || !mark || host.scrollHeight <= host.clientHeight) return;
     if (mark.offsetTop < host.scrollTop) host.scrollTop = mark.offsetTop;
     else if (mark.offsetTop + mark.offsetHeight > host.scrollTop + host.clientHeight)
       host.scrollTop = mark.offsetTop + mark.offsetHeight - host.clientHeight;
-  }, [text, caret]);
+  }, [text, caret, literal]);
   if (!spans.some(({ at, raw, rendered }) => rendered && (caret <= at || caret >= at + raw.length))) return null;
   const cursor = <span className="draft-caret" />;
   return (
-    <div className="draft-ink" aria-hidden="true" ref={ink}>
+    <div className={literal ? undefined : "draft-ink"} hidden={literal} aria-hidden="true" ref={ink}>
       {spans.map(({ at, raw, rendered }, index) => {
         const offset = caret - at;
         const editing = offset > 0 && offset < raw.length;

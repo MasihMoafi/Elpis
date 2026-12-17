@@ -196,7 +196,7 @@ export function ComposerForm({
       )}
       {!shellMode && promptKeys.status && <PromptStatusLine status={promptKeys.status} />}
       <div className="draft-editor">
-        {!shellMode && !literal && draft.text.length > 0 && <DraftMath draft={draft} />}
+        {!shellMode && draft.text.length > 0 && <DraftMath key={"ink-" + draftOwner} draft={draft} literal={literal} />}
         <MessageInput
           emoji={!shellMode && !slash.open && !mention.open}
           key={draftOwner}
