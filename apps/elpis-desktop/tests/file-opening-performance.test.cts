@@ -74,6 +74,9 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
   await fs.writeFile(path.join(root, 'src/generated.rs'), generated); names.push('generated.rs');
   const paged = Array.from({ length: 40_000 }, (_, line) => `// Paged Rust line ${line + 1}`).join('\n');
   await fs.writeFile(path.join(root, 'src/paged.rs'), paged); names.push('paged.rs');
+  // A file selection used to rebuild every sibling's actions. Keep the existing
+  // response budgets while opening the same files among hundreds of other entries.
+  for (let i = 0; i < 500; i++) await fs.writeFile(path.join(root, 'src', 'z-sibling-' + i + '.ts'), '');
   const reads: number[] = [];
   const f: { page: Page; errors: string[]; open(id: string): Promise<void>; close(): Promise<void> } = await fixture({
     cwd: root, width: 1440, height: 900,
@@ -113,6 +116,20 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
     await widenSidePanel(f.page, 700);
     const tree = side.getByRole('tree', { name: 'Project files' });
     await tree.getByRole('treeitem', { name: 'src', exact: true }).click();
+    const item = (name: string) => tree.getByRole('treeitem', { name, exact: true });
+    await item('generated.rs').waitFor();
+    await item('src').press('End');
+    const last = item('z-sibling-499.ts');
+    await last.waitFor();
+    assert.ok(await last.evaluate((el: HTMLElement) => el === document.activeElement && el.getBoundingClientRect().bottom <= el.parentElement!.getBoundingClientRect().bottom + 1));
+    assert.equal(await last.getAttribute('aria-setsize'), String(500 + names.length));
+    await last.press('ArrowUp');
+    assert.ok(await item('z-sibling-498.ts').evaluate((el: HTMLElement) => el === document.activeElement));
+    await f.page.keyboard.press('ArrowLeft');
+    assert.ok(await item('src').evaluate((el: HTMLElement) => el === document.activeElement));
+    await item('generated.rs').waitFor();
+    assert.ok(await tree.getByRole('treeitem').count() < 100, 'the side panel only needs nearby files');
+
     const cdp = await f.page.context().newCDPSession(f.page);
     const trace: unknown[] = [];
     if (process.env.ELPIS_PERF_TRACE) {

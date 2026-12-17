@@ -124,6 +124,35 @@ test('a power previews while typing, edits natively and sends the original expre
   assert.equal(await preview.count(), 0);
 }));
 
+test('typing around math keeps unchanged formulas painted and still edits a power', () => using({}, async ({ page, composer }) => {
+  const initial = 'Try n**2 and sqrt2 with a**2 / b**2. Then ';
+  await composer.fill(initial);
+  const selector = '.draft-ink .katex';
+  await eventually(async () => assert.equal(await page.locator(selector).count(), 3));
+  type InkWindow = Window & { painted?: Element[] };
+  await page.evaluate(() => { (window as InkWindow).painted = Array.from(document.querySelectorAll('.draft-ink .katex')); });
+  const retained = () => page.evaluate(() => Array.from(document.querySelectorAll('.draft-ink .katex'),
+    (node, i) => node === (window as InkWindow).painted?.[i]));
+  await page.keyboard.type('x');
+  assert.deepEqual(await retained(), [true, true, true]);
+  await composer.evaluate(box => box.setSelectionRange(0, 0));
+  await page.keyboard.type('A ');
+  assert.deepEqual(await retained(), [true, true, true]);
+  await page.keyboard.press('Home');
+  assert.equal(await composer.evaluate(box => box.selectionStart), 0);
+  for (let i = 0; i < 'A Try n**2'.length; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowLeft');
+  assert.equal(await composer.evaluate(box => box.value.slice(box.selectionStart, box.selectionEnd)), '2');
+  await eventually(async () => assert.equal(await composer.evaluate(box => getComputedStyle(box).opacity), '1', 'selection exposes editable source'));
+  assert.equal(await page.locator(selector).count(), 0);
+  await page.keyboard.type('3');
+  await eventually(async () => assert.deepEqual(await retained(), [false, true, true]));
+  assert.equal(await page.locator('.draft-ink math annotation').first().evaluate(node => node.textContent), 'n^{3}');
+  assert.equal(await composer.inputValue(), 'A ' + initial.replace('n**2', 'n**3') + 'x');
+  await page.keyboard.press('Control+z');
+  await eventually(async () => assert.equal(await composer.inputValue(), 'A ' + initial + 'x'));
+}));
+
 test('plain roots, powers and fractions stay together in the draft and the sent bubble', () => using({}, async f => {
   const { page, composer } = f;
   const draft = page.locator('.composer .draft-ink');
