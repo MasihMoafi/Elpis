@@ -218,6 +218,7 @@ export function SelectedAgent({
       )}
       <FolderPicker
         cwd={cwd}
+        reportOnly={!!selected.data.ledgerReview}
         {...project}
         value={selected.data.writeScopes}
         own={own.get(selected.id)}

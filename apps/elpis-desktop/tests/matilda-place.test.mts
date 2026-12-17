@@ -68,6 +68,11 @@ test("a saved chat size follows the pin across windows without replacing the por
   assert.deepEqual(savedPlace(), place);
   other.savedElsewhere(FLOAT_KEY, JSON.stringify({ ...place, panel: { width: 376, height: -1 } }));
   assert.deepEqual(savedPlace(), place);
+  other.savedElsewhere(FLOAT_KEY, JSON.stringify({ ...place, panel: { width: 1201, height: 416 } }));
+  assert.deepEqual(savedPlace(), place);
+  const largest = { ...place, panel: { width: 1200, height: 416 } };
+  other.savedElsewhere(FLOAT_KEY, JSON.stringify(largest));
+  assert.deepEqual(savedPlace(), largest);
   const seen: unknown[] = [];
   const stop = watchSavedPlace(next => seen.push(next));
   t.after(() => { stop(); Reflect.deleteProperty(globalThis, "window"); });

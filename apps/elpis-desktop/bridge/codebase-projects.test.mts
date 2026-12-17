@@ -89,6 +89,32 @@ test("overlapping project reads share discovery and only the selected listed led
   assert.equal(scans, 2, "a later request rechecks available repositories");
 });
 
+test("the Board can read a saved project's Ledger before its first chat without authorizing a scan", async t => {
+  const { handleThreadRoutes } = await import("./server-threads.mts");
+  const f = folders();
+  t.after(f.done);
+  const projects = [{ id: "p1", name: "demo", cwd: f.elpis }];
+  const values = { "elpis-projects-v1": JSON.stringify({ projects, selectedId: "p1" }) };
+  const state = {
+    options: { workspaceStore: { snapshot: () => ({ values }) } },
+    client: {
+      listThreads: async () => ({ data: [] }),
+      projectLedger: async (root: string) => ({ root, tasks: [{ id: "BOX" }] }),
+    },
+  } as unknown as ServerState;
+  async function get(kind: string, root: string) {
+    let payload = "";
+    const response = { writeHead() {}, end(bytes: Buffer) { payload = bytes.toString(); } };
+    const url = new URL("http://localhost/api/codebase/" + kind);
+    url.searchParams.set("root", root);
+    await handleThreadRoutes(state, {} as IncomingMessage, response as unknown as ServerResponse, url, "GET");
+    return JSON.parse(payload);
+  }
+  assert.deepEqual(await get("ledger", f.elpis), { root: f.elpis, tasks: [{ id: "BOX" }] });
+  await assert.rejects(get("ledger", f.rustidian), { status: 404 });
+  await assert.rejects(get("report", f.elpis), { status: 404 });
+});
+
 test("each kind of chat folder: which have Git of their own and which repository they read", async t => {
   const f = folders();
   t.after(f.done);

@@ -252,7 +252,7 @@ export function WorkflowChat({
         setReadError("");
         retryAfter = 1500;
         const active =
-          ACTIVE.has(next.status) ||
+          pending || ACTIVE.has(next.status) ||
           next.review?.status === "reviewing" ||
           (next.next && !next.next.reported && ACTIVE.has(next.next.status));
         if (active || !["succeeded", "completed"].includes(next.status))
@@ -271,7 +271,7 @@ export function WorkflowChat({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [run.id, run.rootThreadId, run.status, ready, revision]);
+  }, [run.id, run.rootThreadId, run.status, ready, pending, revision]);
   const disabled = !ready || pending || working || team.loading || !!team.error || record.id !== run.id;
   const reviewReady = record.review?.status === "ready";
   const issue = error || readError || (reviewReady && !pending && !record.error && record.review?.error);

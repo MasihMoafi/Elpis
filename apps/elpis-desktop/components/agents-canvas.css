@@ -215,6 +215,7 @@
 .canvas-side :is(input, textarea) { width:100%; min-width:0; max-width:100%; text-overflow:ellipsis; }
 .canvas-side :is(label, div, p, fieldset, section, small, .canvas-folders-chosen) { min-width:0; max-width:100%; overflow-wrap:anywhere; }
 .canvas-side :is(label, .canvas-folders, .agent-run-output, .agent-output-files, .agent-output-files article) { grid-template-columns:minmax(0,1fr); }
+.canvas-side textarea { field-sizing:fixed; min-height:3lh; max-height:8lh; resize:vertical; }
 .canvas-side .canvas-inspector-actions > button { white-space:normal; height:auto; min-height:32px; }
 .canvas-side [data-slot="select-trigger"] { width:100%; min-width:0; }
 .canvas-side [data-slot="select-trigger"] > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }

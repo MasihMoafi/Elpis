@@ -4,6 +4,7 @@ import { elpisHome } from "./client-paths.mts";
 import { elpisChatRefusal } from "./router/mother-agent.mts";
 import { createHash } from "node:crypto";
 import { readProjectLedger } from "./project-ledger.mts";
+import { readProjects } from "../lib/projects.ts";
 import { preferredLedgerRoot } from "../lib/project-checklist.ts";
 export { readProjectLedger };
 import { lstat, stat } from "node:fs/promises";
@@ -85,6 +86,16 @@ const THREAD_POST_OPS: Record<
 };
 
 type Client = import("./server-http.mts").ServerState["client"];
+function savedProject(state: import("./server-http.mts").ServerState, root: string) {
+  try {
+    const values = state.options?.workspaceStore?.snapshot().values;
+    if (!values) return false;
+    return readProjects({ getItem: key => values[key] ?? null }).projects.some(project => project.cwd === root);
+  } catch {
+    return false;
+  }
+}
+
 /** The last project list each bridge client gave, so a report for one of them needs no second listing. */
 const codebaseProjectsSeen = new WeakMap<Client, CodebaseProject[]>();
 const scanning = new WeakMap<Client, Promise<CodebaseProject[]>>();
@@ -256,11 +267,12 @@ export async function handleThreadRoutes(
     json(response, 200, { projects: entries, current, initialLedger });
     return true;
   }
-  // The Codebase page for a project from that list; any other folder is refused, so the page reads only his projects.
+  // The Board may read a saved project's Ledger before its first chat. Full scans still require discovery.
   if ((url.pathname === "/api/codebase/report" || url.pathname === "/api/codebase/ledger") && method === "GET") {
     const root = url.searchParams.get("root") ?? "";
     const listed = (projects: { root: string }[]) => projects.some(project => project.root === root);
-    if (!listed(codebaseProjectsSeen.get(client) ?? []) && !listed(await knownCodebaseProjects(client)))
+    const savedLedger = url.pathname === "/api/codebase/ledger" && savedProject(state, root);
+    if (!savedLedger && !listed(codebaseProjectsSeen.get(client) ?? []) && !listed(await knownCodebaseProjects(client)))
       throw new BridgeError("None of your chats works in this project.", 404);
     if (url.pathname === "/api/codebase/ledger") {
       json(response, 200, await client.projectLedger(root));

@@ -53,9 +53,10 @@ function members(run: RecordedWorkflow, threads: readonly Thread[]): Thread[] {
 }
 
 function supervisionText(text: string) {
-  if (!text.startsWith("{")) return text;
+  if (!text.trimStart().startsWith("{")) return text;
   try {
-    const { decision, why } = JSON.parse(text);
+    const { decision, why, passed, summary } = JSON.parse(text);
+    if (typeof passed === "boolean" && typeof summary === "string" && summary.trim()) return summary.trim();
     if (typeof decision === "string" && typeof why === "string" && why.trim()) return why.trim();
   } catch {
     // A regular message may start with a brace.
@@ -353,7 +354,7 @@ export function WorkflowProgress({
           </ol>
         </Disclosure>
       )}
-      {supervision && (!compact || !team.lastUpdate) && (
+      {supervision && (
         <div className="workflow-progress-report space-y-1" role="status" aria-label="Mother agent supervision">
           <p className="text-muted-foreground">Mother agent · {supervisionStatus}</p>
           {supervision.summary && <p>{supervisionText(supervision.summary)}</p>}
@@ -364,7 +365,7 @@ export function WorkflowProgress({
           )}
         </div>
       )}
-      {team.lastUpdate && (
+      {team.lastUpdate && (!compact || !supervision?.summary) && (
         <p className="workflow-progress-report">
           <span className="text-muted-foreground">Latest observed report · </span>
           {team.lastUpdate}

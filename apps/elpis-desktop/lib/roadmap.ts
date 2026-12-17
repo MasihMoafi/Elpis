@@ -115,11 +115,15 @@ export function workflowCompletion(run: RecordedWorkflow) {
       .map(item => ({ ...item, stage: index })),
   );
   const incomplete = stages.findIndex(stage => !passed(stage));
-  const status = incomplete >= 0 ? (incomplete ? "Next stage " : "Run ") + stages[incomplete]?.status :
+  const reports = run.tasks?.filter(task => task.kind === "implement");
+  const ledgerReview = reports?.length && reports.every(task => task.instruction?.includes("Check Ledger item "));
+  const status = incomplete === 0 && run.status === "running" ? "Running" :
+    incomplete >= 0 ? (incomplete ? "Next stage " : "Run ") + stages[incomplete]?.status :
     run.error || run.review?.error ? "Review the recorded error" :
     run.review && !["merged", "empty"].includes(run.review.status) ? "Review pending" :
     stages.some(stage => !stage.tasks?.length) ? "Checklist unavailable" :
-    remaining.length ? "" : reportInsteadOfBoard(run) ? "Report checked · Ledger steps were not drawn" : "Run verified";
+    remaining.length ? "" : reportInsteadOfBoard(run) ? "Report checked · Ledger steps were not drawn" :
+    ledgerReview ? "Review verified · Check the Ledger before closing items" : "Run verified";
   return { status, remaining };
 }
 

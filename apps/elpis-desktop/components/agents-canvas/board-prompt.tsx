@@ -71,7 +71,9 @@ export function BoardPrompt({ view, starter, toggle }: {
       )}
       {!changed && !!reviews.length && (
         <p role="status" className="mb-2 text-center text-sm text-muted-foreground">
-          {reviews.length} Ledger items · {held} on hold · Select a card to edit its task and folders before running.
+          {reviews.length} Ledger items · {held} on hold · {reviews.every(node =>
+            node.type === "agent" && !node.data.writeScopes.length) ? "Reports only. " : ""}
+          Select a card to edit its task and folders.
         </p>
       )}
       <form className="composer w-full" aria-label="New workflow" onSubmit={event => {

@@ -37,6 +37,7 @@ export function FolderPicker({
   error,
   value,
   own,
+  reportOnly,
   onChange,
 }: {
   cwd?: string | undefined;
@@ -44,6 +45,7 @@ export function FolderPicker({
   error: string;
   value: string[];
   own?: string | undefined;
+  reportOnly?: boolean;
   onChange: (folders: string[]) => void;
 }) {
   const left = (folders ? [WHOLE_PROJECT, ...folders] : []).filter(folder => !value.includes(folder));
@@ -88,11 +90,13 @@ export function FolderPicker({
           <option value="" disabled>
             {folders === null
               ? "Loading the project's folders…"
-              : !value.length && folders.length
-                ? "Auto or choose a project folder…"
-                : left.length
-                  ? "Add a folder it may write…"
-                  : "No more folders"}
+              : !value.length && reportOnly
+                ? "Report folder only"
+                : !value.length && folders.length
+                  ? "Auto or choose a project folder…"
+                  : left.length
+                    ? "Add a folder it may write…"
+                    : "No more folders"}
           </option>
           {left.map(folder => (
             <option key={folder} value={folder}>

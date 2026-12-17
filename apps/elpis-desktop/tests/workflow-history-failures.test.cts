@@ -23,7 +23,7 @@ const RUNS = [
   { id: 'run-limit', rootThreadId: 'chat-c', name: 'Long survey', status: 'cancelled', error: 'Stopped at its 60-minute time limit.',
     tasks: [task('Reader', 'cancelled')] },
   { id: 'run-stopped', rootThreadId: 'chat-a', name: 'Stopped by him', status: 'cancelled', tasks: [task('Reader', 'cancelled')] },
-  { id: 'run-ok', rootThreadId: 'chat-a', name: 'Voting 12', status: 'succeeded', tasks: [task('Veyra · Answer 2', 'succeeded')] },
+  { id: 'run-ok', rootThreadId: 'chat-a', mother: { assignedThreadId: 'chat-c' }, name: 'Voting 12', status: 'succeeded', tasks: [task('Veyra · Answer 2', 'succeeded')] },
 ];
 
 test('History says why each failed run ended and offers the next step that fits; a finished run shows neither', async () => {
@@ -64,7 +64,8 @@ test('History says why each failed run ended and offers the next step that fits;
     for (const name of ['Voting 12', 'Stopped by him']) {
       const quiet = await read(name);
       assert.deepEqual(quiet.reason, [], `${name} has no reason line`);
-      assert.equal(quiet.steps.length, 2, `${name} keeps only its open and remove buttons`);
+      assert.deepEqual(quiet.steps.slice(0, 2), ['Mother chat', 'Open workflow']);
+      assert.equal(quiet.steps.length, 3);
     }
     // Each step does what it says: the kept work opens in the file manager; the agent's chat opens.
     await scope.row.getByRole('button', { name: 'Open kept work', exact: true }).click();
@@ -72,6 +73,12 @@ test('History says why each failed run ended and offers the next step that fits;
     await provider.row.getByRole('button', { name: "Open the agent's chat", exact: true }).click();
     await canvas.waitFor({ state: 'hidden' });
     await page.locator('.workspace-header').filter({ hasText: 'Write the docs' }).waitFor();
+    await page.getByRole('button', { name: 'Workflows', exact: true }).click();
+    await canvas.getByRole('button', { name: 'Board tools', exact: true }).click();
+    await canvas.getByRole('button', { name: 'History', exact: true }).click();
+    await (await read('Voting 12')).row.getByRole('button', { name: 'Mother chat', exact: true }).click();
+    await canvas.waitFor({ state: 'hidden' });
+    await page.locator('.workspace-header').filter({ hasText: 'Plan the release' }).waitFor();
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

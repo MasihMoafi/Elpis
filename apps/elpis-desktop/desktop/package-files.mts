@@ -206,6 +206,7 @@ export const productionFiles = [
   "lib/ledger-flow.ts",
   "lib/project-checklist.ts",
   "lib/workflow-limits.mts",
+  "lib/workflow-request.mts",
   "lib/router-envelope.mts",
   "lib/projects.ts",
   "lib/chat-groups.ts",

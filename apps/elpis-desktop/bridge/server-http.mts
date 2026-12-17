@@ -20,7 +20,7 @@ export type PageQuery = {
 };
 export type ServerState = {
   client: import("./client.mts").DesktopClient;
-  options: { elpisHome?: string; [key: string]: unknown };
+  options: { elpisHome?: string; workspaceStore?: import("./router/chats.mts").ChatWorkspace; [key: string]: unknown };
   trash: Awaited<ReturnType<typeof import("./trash.mts").createTrash>>;
   loveSpot: ReturnType<typeof import("./love-spot-store.cts").createLoveSpot>;
   companion: ReturnType<typeof import("./matilda-companion.mts").createMatildaCompanion>;
