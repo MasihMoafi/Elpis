@@ -368,7 +368,6 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 }
 .composer-frame { display:contents; }
 :root[data-corners="rounded"] .composer-wrap:has(> .composer-frame > .composer) {
-  --frame-inset:6px;
   --frame-radius:calc(var(--editor-radius) + var(--frame-inset));
   --composer-rim:color-mix(in srgb, var(--scroll-thumb) 38%, var(--canvas));
 }

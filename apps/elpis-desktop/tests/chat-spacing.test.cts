@@ -30,7 +30,7 @@ test('multiline chat keeps action rows closer to their own message at normal and
   t.after(f.close);
   const page: Page = f.page;
   await f.open('chat-a');
-  assert.deepEqual((await messageLayout(page)).gaps, [gapsPx.actions, gapsPx.speaker, gapsPx.actions, gapsPx.speaker, gapsPx.actions, gapsPx.speaker, gapsPx.actions]);
+  assert.deepEqual((await messageLayout(page)).gaps, [gapsPx.actions, gapsPx.speaker, gapsPx.actions, gapsPx.nextPrompt, gapsPx.actions, gapsPx.speaker, gapsPx.actions]);
   await openSettings(page, 'Appearance');
   await page.getByRole('radiogroup', { name: 'Interface size', exact: true })
     .getByRole('radio', { name: 'Large', exact: true }).click();
@@ -39,13 +39,37 @@ test('multiline chat keeps action rows closer to their own message at normal and
   const reply = page.getByRole('button', { name: 'Copy reply', exact: true }).first();
   await reply.waitFor();
   const narrow = await messageLayout(page);
-  assert.deepEqual(narrow.gaps, [13.5, 31.5, 13.5, 31.5, 13.5, 31.5, 13.5]);
+  assert.deepEqual(narrow.gaps, [13.5, 31.5, 13.5, 42, 13.5, 31.5, 13.5]);
   await reply.hover();
   assert.deepEqual(await messageLayout(page), narrow);
   await page.mouse.move(2, 2);
   await page.getByRole('button', { name: 'Copy message', exact: true }).last().focus();
   assert.deepEqual(await messageLayout(page), narrow);
   assert.deepEqual(f.errors, []);
+});
+
+test('a sent prompt clears the previous reply actions by the same distance as the composer', async t => {
+  const f = await fixture({ width: 1100, height: 640, chat: [
+    ['first', 'Start here.', 'A short answer.', [], null],
+    ['second', 'Continue.', 'A longer reply fills the conversation. '.repeat(100), [], null],
+  ] });
+  t.after(f.close);
+  const page: Page = f.page;
+  await f.open('chat-a');
+  await page.locator('.message.agent > .message-actions').nth(1).waitFor();
+  await page.evaluate(() => { document.documentElement.dataset.corners = 'rounded'; });
+  const distances = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const scroller = document.querySelector('.chat-scroll')!;
+    scroller.scrollTop = scroller.scrollHeight;
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const actions = document.querySelectorAll('.message.agent > .message-actions');
+    const sent = document.querySelectorAll('.turn .message.user')[1]!.getBoundingClientRect();
+    const draft = document.querySelector('.composer')!.getBoundingClientRect();
+    return [sent.top - actions[0]!.getBoundingClientRect().bottom, draft.top - actions[1]!.getBoundingClientRect().bottom];
+  });
+  assert.equal(distances[0], 40);
+  assert.ok(Math.abs(distances[0]! - distances[1]!) <= 1, JSON.stringify(distances));
 });
 
 function gaps(root: Locator, selector: string) {

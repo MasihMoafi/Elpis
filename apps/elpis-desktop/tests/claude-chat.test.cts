@@ -283,7 +283,7 @@ test('message actions keep clear of the next prompt, reply and folded work on ho
     actionsToWork: gapsPx.speaker,
     actionsToReply: gapsPx.speaker,
     replyToActions: gapsPx.actions,
-    actionsToPrompt: gapsPx.speaker,
+    actionsToPrompt: gapsPx.nextPrompt,
   });
   await more.hover();
   assert.deepEqual(await gaps(), rest);

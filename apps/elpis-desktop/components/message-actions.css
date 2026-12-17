@@ -2,7 +2,7 @@
 .user-turn, .message.agent:has(> .message-actions) { margin-bottom:var(--chat-message-gap); }
 /* The final action row clears the composer without reserving space for another speaker. */
 .chat-content > .turn:not([data-working]):nth-last-child(1 of :not(.workspace-notices:empty))
-  > [data-reply-end]:last-child .message.agent:has(> .message-actions) { margin-bottom:16px; }
+  > [data-reply-end]:last-child .message.agent:has(> .message-actions) { margin-bottom:var(--reply-tail); }
 .message-actions { --ink-gap:16px; margin-top:var(--chat-action-gap); }
 .message.agent > .message-actions { min-height:var(--control-h); clear:both; }
 
@@ -18,6 +18,9 @@
 
 /* Shared block margins collapse once. A virtualized turn still reserves the gap before the next prompt. */
 .turn + .turn[data-prompt], .turn > div > .user-turn { margin-top:var(--chat-message-gap); }
+.chat-content > .turn:has(> [data-reply-end]:last-child) + .turn[data-prompt] {
+  margin-top:calc(var(--reply-tail) + var(--chat-foot) + var(--composer-top) + var(--frame-inset, 0px));
+}
 .chat-view:has(.composer-working > .turn-working, .background-processes):not(:has(.composer-wrap > :not(.composer-working):not(.composer-tray):not(.composer-background-dock) ~ .composer-working:not(:empty))) .chat-scroll { padding-bottom:48px; }
 /* The composer can show Working before the live turn is linked to its history. */
 .chat-view:has(.composer-working > .turn-working) .turn:last-of-type {

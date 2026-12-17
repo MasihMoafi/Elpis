@@ -177,8 +177,9 @@
 .side-panel.full .side-resize { display:none; }
 .full-view > .workspace-content { position:absolute; z-index:6; right:var(--float-gap); bottom:var(--float-gap); display:flex; flex:none; width:var(--float-w); max-width:calc(100% - 2 * var(--float-gap)); height:var(--float-h); max-height:calc(100% - 120px); border:1px solid var(--hud-edge); background:var(--background); box-shadow:var(--shadow); overflow:hidden; }
 .chat-collapsed > .workspace-content { visibility:hidden; }
-.full-view > .workspace-content .chat-scroll { --chat-top-inset:14px; padding:var(--chat-top-inset) 16px 8px; }
-.full-view > .workspace-content .composer-wrap { padding:6px 12px 12px; }
+.full-view > .workspace-content .chat-view { --chat-foot:8px; }
+.full-view > .workspace-content .chat-scroll { --chat-top-inset:14px; padding:var(--chat-top-inset) 16px var(--chat-foot); }
+.full-view > .workspace-content .composer-wrap { padding:var(--composer-top) 12px 12px; }
 /* Keep controls on the bottom row using the width of their own chat box. */
 .composer { container:composer / inline-size; }
 .followup-send-icon { display:none; }
