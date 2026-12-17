@@ -213,7 +213,7 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
     }
     await f.page.locator('.message.agent').getByRole('button', { name: 'src/z-sibling-499.ts', exact: true }).click();
     await last.waitFor();
-    const visible = () => last.evaluate(el => {
+    const lastRowVisible = () => last.evaluate(el => {
       const area = el.closest('[role="tree"]')!.getBoundingClientRect();
       const bounds = el.getBoundingClientRect();
       return el.getAttribute('aria-selected') === 'true' && bounds.top >= area.top - 1 && bounds.bottom <= area.bottom + 1;
@@ -222,12 +222,12 @@ test('large Rust files paint within 200 ms and keep visible rows and main-thread
       const tree = document.querySelector('[role="tree"][aria-label="Project files"]')!;
       return tree.scrollTop > 0 && tree.scrollHeight - tree.scrollTop - tree.clientHeight < 12;
     }, null, { timeout: 3500 });
-    assert.ok(await visible(), 'the chat link reveals the last file');
+    assert.ok(await lastRowVisible(), 'the chat link reveals the last file');
     const before = await tree.evaluate(el => el.clientHeight);
     await f.page.setViewportSize({ width: 1440, height: 740 });
     await f.page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     assert.ok(await tree.evaluate(el => el.clientHeight) < before);
-    assert.ok(await visible(), 'a shorter pane keeps the revealed file in view');
+    assert.ok(await lastRowVisible(), 'a shorter pane keeps the revealed file in view');
     await tree.evaluate(el => { el.scrollTop = 0; });
     await f.page.setViewportSize({ width: 1440, height: 680 });
     await f.page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
