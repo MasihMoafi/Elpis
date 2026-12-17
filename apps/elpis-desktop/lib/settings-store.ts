@@ -82,8 +82,11 @@ function previewSettings(data: ElpisSettings | null): SettingsPreview | null {
   const next: SettingsPreview = { ...data, catalogProvider: data.main.provider };
   for (const [path, patch] of pending.values()) {
     if (path === "/pruner") {
-      const { version, ...override } = patch;
-      next.smartPrune = { ...next.smartPrune, explicitOverride: { ...next.smartPrune.explicitOverride, ...override } };
+      const { model, provider, reasoningEffort } = patch;
+      next.smartPrune = {
+        ...next.smartPrune,
+        explicitOverride: { ...next.smartPrune.explicitOverride, model, provider, reasoningEffort },
+      };
       continue;
     }
     if (patch.main) next.main = { ...next.main, ...patch.main };

@@ -129,7 +129,10 @@ for (const connected of [true, false]) test(`transcription menu ${connected ? 'r
     '/api/models': (_body: unknown, url: URL) => {
       if (!url.searchParams.has('provider')) return { data: [] };
       assert.equal(url.search, '?provider=openrouter&outputModality=transcription');
-      return connected ? { data: [{ id: 'fixture/audio-model', model: 'fixture/audio-model', displayName: 'Audio chat' }, { id: 'fixture/whisper', model: 'fixture/whisper', displayName: 'Whisper' }] }
+      return connected ? { data: [
+        { id: 'fixture/audio-model', model: 'fixture/audio-model', displayName: 'Audio chat' },
+        { id: 'fixture/whisper', model: 'fixture/whisper', displayName: 'Whisper' },
+      ] }
         : { __http: 502, error: 'Add an API key for this connection.' };
     },
   } });

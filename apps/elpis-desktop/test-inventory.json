@@ -332,6 +332,7 @@
     "tests/sessions-map.test.cts",
     "tests/page-frame.test.cts",
     "tests/codebase-page.test.cts",
+    "tests/codebase-snapshot.test.cts",
     "tests/project-checklist.test.cts",
     "tests/chat-scroll-follow.test.cts",
     "tests/chat-working-layout.test.cts",

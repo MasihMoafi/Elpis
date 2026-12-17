@@ -129,7 +129,7 @@ test('Pages submenu restores individual pages and resets page order without rese
 });
 
 test('keyboard display choices survive reload, retain page access and reset to labeled buttons', async t => {
-  const { page, nav, settings, display, choose, check, quickMenu } = await sidebarPages(t);
+  const { page, nav, settings, display, check, quickMenu } = await sidebarPages(t);
   await settings();
   const keyboardChoice = async (name: string, keys: string[], label: string) => {
     const trigger = display(name);
