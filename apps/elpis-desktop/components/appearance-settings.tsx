@@ -189,7 +189,7 @@ export function AppearanceSettings({ theme, onTheme }: { theme: ThemeChoice; onT
                 { value: "elpis", label: "Elpis" },
                 ...themes.map(item => ({ value: item.id, label: item.name })),
               ]}
-              onChange={selectedPalette => save({ selectedPalette })}
+              onChange={selectedPalette => save({ selectedPalette, selectedCharacter: "" })}
             />
             <Button type="button" variant="outline" onClick={createTheme}>
               Create theme

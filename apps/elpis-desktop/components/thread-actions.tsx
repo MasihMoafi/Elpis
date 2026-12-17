@@ -54,7 +54,7 @@ type Props = {
   attention?: { unread: boolean; planReady: boolean; onToggleRead: () => void; onComplete: () => void };
 };
 
-/** A chat's menu: Rename, Pin, Archive and Delete, each through Elpis. One list drawn by the "…" button and by right-click.
+/** A chat's menu: Archive, Rename, Pin and Delete, each through Elpis. One list drawn by the "…" button and by right-click.
  * Failures are shown as Elpis reported them. */
 export function ThreadActions({
   thread,
@@ -221,8 +221,9 @@ export function ThreadActions({
   const openItems = openIn.filter((action): action is MenuAction => !!action);
   const chatActions = (
     many
-      ? [organize, archive, remove]
+      ? [archive, organize, remove]
       : [
+          archive,
           onRename ? { id: "rename", label: "Rename", icon: <Pencil size={14} />, hint: "F2", run: rename } : undefined,
           onPin
             ? {
@@ -292,7 +293,6 @@ export function ThreadActions({
                 items: openItems,
               }
             : undefined,
-          archive,
           remove,
         ]
   ).filter((action): action is MenuAction => !!action);

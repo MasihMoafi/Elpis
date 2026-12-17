@@ -282,17 +282,31 @@ function registerStateImpl({
     const result = await dialog.showOpenDialog(host, { title: "Choose project folder", properties: ["openDirectory"] });
     return result.canceled ? null : fs.realpathSync(result.filePaths[0]!);
   });
-  ipcMain.handle("elpis:folder:resolve", async (event, folder) => {
+  ipcMain.handle("elpis:folder:resolve", async (event, folder, action) => {
     authorize(event);
-    if (typeof folder !== "string" || folder.length > 4096 || !path.isAbsolute(folder))
+    if (typeof folder !== "string" || folder.length > 4096 || folder.includes("\0") || !path.isAbsolute(folder))
       throw Error("Choose an absolute folder path");
+    const canCreate = !folder.split(path.sep).includes("..") && path.basename(folder) !== ".";
+    if (action === "create" && !canCreate) throw Error("Enter the full path of the new folder.");
     try {
+      if (action === "create") {
+        // Create missing parents, but never silently adopt a file or link that appeared after confirmation.
+        await fs.promises.mkdir(path.dirname(folder), { recursive: true, mode: 0o700 });
+        await fs.promises.mkdir(folder, { mode: 0o700 });
+      }
       const resolved = await fs.promises.realpath(folder);
-      if (!(await fs.promises.stat(resolved)).isDirectory()) throw Error();
-      return resolved;
-    } catch {
+      if ((await fs.promises.stat(resolved)).isDirectory()) return resolved;
+    } catch (error) {
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      if (code === "ENOENT" && action === "check" && canCreate) return null;
+      if (code === "EACCES" || code === "EPERM" || code === "EROFS")
+        throw Error("Elpis can’t access this location. Choose a folder where you can write.");
+      if (code === "EEXIST") throw Error("A file or folder already exists here. Check the path and save again.");
+      if (code === "ENOTDIR") throw Error("Part of this path is a file. Choose a different folder.");
+      if (action === "create") throw Error("Couldn’t create the folder. Check the path and try again.");
       throw Error("This folder is unavailable. Choose an existing local folder.");
     }
+    throw Error("This path points to a file. Choose a folder instead.");
   });
   return () => {
     unsubscribe();

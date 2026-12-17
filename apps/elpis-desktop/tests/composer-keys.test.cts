@@ -121,6 +121,39 @@ test('a power previews while typing, edits natively and sends the original expre
   assert.equal(await preview.count(), 0);
 }));
 
+test('plain roots, powers and fractions stay together in the draft and the sent bubble', () => using({}, async f => {
+  const { page, composer } = f;
+  const draft = page.locator('.composer [aria-label="Math preview"]');
+  const read = (part: Locator) => part.evaluate(el =>
+    Array.from(el.querySelectorAll('math annotation'), node => node.textContent));
+  for (const raw of ['sqrt', 'sqrt(', 'sqrt()', 'sqrtLength', 'src/sqrt2.js', 'https://example.org/sqrt2', '~~~\nsqrt 2']) {
+    await composer.fill(raw);
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.equal(await draft.count(), 0, raw);
+  }
+  await composer.fill('Try to take sqrt2');
+  await eventually(async () => assert.deepEqual(await read(draft), ['\\sqrt{2}']));
+  const sentence = 'Try to take sqrt2 ** sqrt2 = m -> m is either rational or not. sqrt 2 ** swqrt 2 and sqrt(x+1) is a**2/ b**2';
+  const expected = ['\\sqrt{2}^{\\sqrt{2}} = m \\to m', '\\sqrt{2}^{\\sqrt{2}}', '\\sqrt{x+1}', '\\frac{a^{2}}{b^{2}}'];
+  await composer.fill(sentence);
+  await eventually(async () => assert.deepEqual(await read(draft), expected));
+  assert.equal(await composer.inputValue(), sentence);
+  await page.keyboard.press('Enter');
+  await eventually(() => assert.deepEqual(turnsSent(f).map(post => (post.body as { text: string }).text), [sentence]));
+  await eventually(async () => assert.deepEqual(await read(page.locator('.message.user .message-body').first()), expected));
+}));
+
+test('immediate Send includes the last keystroke before a deferred math preview', () => using({}, async f => {
+  const { page, composer } = f;
+  const draft = 'ریاضی sqrt2 ** sqrt';
+  await composer.fill(draft);
+  await page.keyboard.press('2');
+  await page.keyboard.press('Enter');
+  await eventually(() => assert.deepEqual(turnsSent(f).map(post => (post.body as { text: string }).text), [draft + '2']));
+  await eventually(async () => assert.equal(await composer.inputValue(), ''));
+  assert.equal(await page.locator('.composer [aria-label="Math preview"]').count(), 0);
+}));
+
 test('emoji suggestions respect the caret and preserve literal punctuation', () => using({
   chat: [['t1', 'Thanks <3', 'Welcome.']],
 }, async f => {

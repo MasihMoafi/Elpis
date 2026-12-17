@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { agentParentId, recordedAgentName } from "../lib/agent-runs.mts";
 import { BridgeError, object, text } from "./validate.mts";
 import { elpisHome } from "./client-paths.mts";
@@ -90,9 +92,9 @@ export function followChats(client: import("./server-http.mts").ServerState["cli
   return list;
 }
 
-async function chatList(client: import("./server-http.mts").ServerState["client"]): Promise<MapThread[]> {
+async function chatList({ client, options }: import("./server-http.mts").ServerState): Promise<MapThread[]> {
   const list = followChats(client);
-  const threads = await listedChats(client, list);
+  const threads = await listedChats(client, list, options && (options.elpisHome ?? elpisHome()));
   for (const thread of threads) {
     list.live.delete(thread.id);
     list.agents.delete(thread.id);
@@ -102,9 +104,9 @@ async function chatList(client: import("./server-http.mts").ServerState["client"
   return [...threads, ...live, ...list.agents.values()];
 }
 
-function listedChats(client: import("./server-http.mts").ServerState["client"], list: ChatList): Promise<MapThread[]> {
+function listedChats(client: import("./server-http.mts").ServerState["client"], list: ChatList, home?: string): Promise<MapThread[]> {
   if (list.threads && !list.changed && Date.now() - list.at < CHATS_KEPT_MS) return list.threads;
-  const threads = pageChats(client);
+  const threads = mapChats(client, home);
   Object.assign(list, { at: Date.now(), changed: false, threads });
   // A reading that failed is not kept: the next refresh pages again.
   threads.catch(() => {
@@ -113,12 +115,55 @@ function listedChats(client: import("./server-http.mts").ServerState["client"], 
   return threads;
 }
 
-async function pageChats(client: import("./server-http.mts").ServerState["client"]) {
+// An ordinary thread/list omits rows without a preview. The spawn index tells us which
+// visible families need an ancestor query. Only the engine supplies cards, permissions and status.
+function incompleteFamilies(home: string, threads: MapThread[]) {
+  const listed = new Set(threads.map(thread => thread.id));
+  const roots = new Set<string>();
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(path.join(home, "state_5.sqlite"), { readOnly: true });
+    const parents = new Map<string, string>();
+    for (const edge of db.prepare(`
+      SELECT e.parent_thread_id, e.child_thread_id FROM thread_spawn_edges e
+      JOIN threads p ON p.id = e.parent_thread_id AND p.archived = 0
+      JOIN threads c ON c.id = e.child_thread_id AND c.archived = 0
+    `).iterate()) parents.set(String(edge.child_thread_id), String(edge.parent_thread_id));
+    for (const [child, parent] of parents) {
+      if (listed.has(child) || !listed.has(parent)) continue;
+      let root = parent;
+      const seen = new Set<string>();
+      while (parents.has(root) && !seen.has(root)) {
+        seen.add(root);
+        root = parents.get(root)!;
+      }
+      if (!seen.has(root) && listed.has(root)) roots.add(root);
+    }
+  } catch {
+    // Older and remote engines may have no local index. Their live and listed cards still work.
+  } finally { db?.close(); }
+  return roots;
+}
+
+async function mapChats(client: import("./server-http.mts").ServerState["client"], home?: string) {
+  const threads = await pageChats(client);
+  if (!home) return threads;
+  for (const root of incompleteFamilies(home, threads)) {
+    const family = await pageChats(client, root).catch(() => []);
+    threads.push(...family.filter(thread => agentParentId(thread)));
+  }
+  return threads;
+}
+
+async function pageChats(client: import("./server-http.mts").ServerState["client"], ancestorThreadId?: string) {
   const threads: MapThread[] = [];
   const seen = new Set<string>();
   let cursor: string | null | undefined;
   do {
-    const page = await client.listThreads({ limit: 100, includeAgentRuns: true, ...(cursor ? { cursor } : {}) });
+    const page = await client.listThreads({
+      limit: 100, includeAgentRuns: true,
+      ...(ancestorThreadId ? { ancestorThreadId } : {}), ...(cursor ? { cursor } : {}),
+    });
     threads.push(...page.data);
     cursor = page.nextCursor;
     if (cursor && seen.has(cursor)) break;
@@ -142,7 +187,7 @@ function sessionsMap(state: import("./server-http.mts").ServerState, all: boolea
 
 async function readSessionsMap(state: import("./server-http.mts").ServerState, all: boolean) {
   const { client, mother } = state;
-  const threads = await chatList(client);
+  const threads = await chatList(state);
   const background = await state.automations?.backgroundThreadIds(threads);
   const visible = threads.filter(thread => !background?.has(thread.id));
   const listed = await mother.list(visible as Parameters<typeof mother.list>[0], { includeAgentRuns: true });

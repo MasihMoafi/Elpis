@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ChevronLeft, ChevronRight, MessageSquare, X } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChatIcon } from "@/components/elpis-icons";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -105,7 +106,7 @@ export function ExchangeDialogue({ messages, from, to, name, open, close, pendin
       event.preventDefault();
     }}>
     <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-1">
-      <MessageSquare className="text-primary" size={16} />
+      <ChatIcon className="text-primary" size={16} />
       <strong className="mr-auto text-sm">{current ? "Messages" : "Connection"}</strong>
       {earlier}
       {items.length > 1 && <>
@@ -140,7 +141,7 @@ export function RoadmapConnections({ links, name, open }: People & { links: Conn
           onClick={() => choose(expanded ? "" : key(link))}>
           <span>{name(link.from)}</span>
           <span className="roadmap-arrow">
-            {message && <MessageSquare size={14} />}{message ? link.messages.length + (link.messages.length === 1 ? " message" : " messages") : link.kind}
+            {message && <ChatIcon size={14} />}{message ? link.messages.length + (link.messages.length === 1 ? " message" : " messages") : link.kind}
             <ArrowRight size={16} />
           </span>
           <span>{name(link.to)}</span>

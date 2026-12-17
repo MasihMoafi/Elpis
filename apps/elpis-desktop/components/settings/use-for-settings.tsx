@@ -2,12 +2,14 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { OptionSelect } from "@/components/ui/option-select";
 import { SettingsNotice } from "@/components/settings/rows";
 import { api } from "@/lib/api";
 import { errorText } from "@/lib/error-text.mts";
 import { editable, saveSettings, useElpisSettings } from "@/lib/settings-store";
+import { isWhisperModel, transcriptionCatalog } from "@/lib/dictation-model.mts";
 import { speechModelUnavailable } from "@/lib/speech-model.mts";
 
 export type KeyProvider = { id: string; name: string; baseUrl: string | null; auth: { keySet: boolean } };
@@ -27,7 +29,7 @@ type Draft = Pick & { provider: string; feature: Feature };
 
 /** Masih, 6 Nov: "optionally one key for everything; remember? we get to check and uncheck." */
 /** What a ticked feature lists from its key: chat models, speech (text to speech) or speech-to-text (transcription) models. */
-const KINDS: Partial<Record<Feature, string>> = { chat: "chat", speech: "speech", dictation: "speech-to-text" };
+const KINDS: Partial<Record<Feature, string>> = { chat: "chat", speech: "speech", dictation: "Whisper" };
 const FEATURES: [Feature, string][] = [
   ["chat", "Chat"],
   ["speech", "Read aloud"],
@@ -109,7 +111,9 @@ function onThisComputer(provider: KeyProvider) {
 }
 
 const catalogRoute = (feature: Feature, id: string) =>
-  `/models?provider=${encodeURIComponent(id)}${feature === "chat" ? "" : `&outputModality=${feature === "speech" ? "speech" : "transcription"}`}`;
+  feature === "dictation"
+    ? transcriptionCatalog(id)
+    : `/models?provider=${encodeURIComponent(id)}${feature === "speech" ? "&outputModality=speech" : ""}`;
 
 /** The checkboxes under each API key: a ticked feature uses that key. Every choice saves into its existing owner
  * (Configuration's main model, the read aloud preference, WhisperType), so one feature is on at most one key, and an
@@ -125,7 +129,7 @@ export function useKeyUses({
   providerGeneration?: number;
   active?: boolean;
 }): (provider: KeyProvider) => ReactNode {
-  const { data: settings, error: settingsError } = useElpisSettings();
+  const { preview: settings, error: settingsError } = useElpisSettings();
   const [speech, setSpeech] = useState<Choice | null>(null);
   const [mcp, setMcp] = useState<Mcp | null>(null);
   const [failed, setFailed] = useState<{ speech?: boolean; dictation?: boolean }>({});
@@ -218,7 +222,7 @@ export function useKeyUses({
       void api<{ data: Model[] }>(catalogRoute(feature, id))
         .then(readModels)
         .then(models => {
-          setCatalogs(old => ({ ...old, [key]: models }));
+          setCatalogs(old => ({ ...old, [key]: feature === "dictation" ? models.filter(isWhisperModel) : models }));
         })
         .catch(() => {
           setCatalogs(old => ({ ...old, [key]: "failed" }));
@@ -260,8 +264,8 @@ export function useKeyUses({
               name: "whispertype",
               action: "whispertype",
               backend: "openrouter",
-              model: pick.model,
-              everyChat: true,
+              model: pick.model.trim(),
+              ...(saved(provider, feature) ? {} : { everyChat: true }),
             }),
           ),
         );
@@ -333,7 +337,7 @@ export function useKeyUses({
           const voices = feature === "speech" ? (chosen?.voices ?? []) : [];
           const ready =
             !!pending &&
-            !!pending.model &&
+            !!pending.model.trim() &&
             !(
               feature === "speech" &&
               (!chosen || speechModelUnavailable(pending.model) || (voices.length > 0 && !pending.voice))
@@ -362,7 +366,7 @@ export function useKeyUses({
                 <>
                   <OptionSelect
                     aria-label={`${label} model for ${provider.name}`}
-                    className="settings-choice"
+                    className={feature === "dictation" ? "settings-choice max-w-full" : "settings-choice"}
                     value={pick.model}
                     disabled={busy || catalog === "failed" || none}
                     onChange={event => edit({ model: event.target.value, voice: null })}
@@ -387,6 +391,17 @@ export function useKeyUses({
                       );
                     })}
                   </OptionSelect>
+                  {feature === "dictation" && (
+                    <Input
+                      aria-label="Custom OpenRouter transcription model"
+                      className="settings-choice max-w-full flex-1 basis-44"
+                      placeholder="Paste a model ID"
+                      value={pick.model}
+                      onChange={event => edit({ model: event.target.value })}
+                      maxLength={200}
+                      disabled={busy}
+                    />
+                  )}
                   {voices.length > 0 && (
                     <OptionSelect
                       aria-label={`${label} voice for ${provider.name}`}
@@ -417,7 +432,11 @@ export function useKeyUses({
                   )}
                   {holder && <span className="key-use-note">{`Moves ${label} from ${holder.name}.`}</span>}
                   {catalog === "failed" && (
-                    <span className="key-use-note">{`${label} model choices unavailable.`}</span>
+                    <span className="key-use-note">
+                      {feature === "dictation"
+                        ? "Couldn’t load Whisper models. Paste a custom model ID."
+                        : `${label} model choices unavailable.`}
+                    </span>
                   )}
                   {none && <span className="key-use-note">{`This key lists no ${KINDS[feature]} models.`}</span>}
                 </>

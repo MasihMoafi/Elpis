@@ -2,9 +2,11 @@
 
 import { Background, BackgroundVariant, Controls, MarkerType, ReactFlow, useNodesState, type Edge, type Node, type Viewport } from "@xyflow/react";
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from "@xyflow/react";
-import { ArrowLeft, ArrowRight, MessageSquare } from "lucide-react";
+import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ChatIcon } from "@/components/elpis-icons";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { TeamFilter } from "./team-filter";
+import { OptionSelect } from "@/components/ui/option-select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { EDGE_TYPES, KeepSpeakersVisible } from "@/components/agents-canvas/edges";
@@ -45,7 +47,7 @@ function MessageEdge({ id, label, style, markerEnd, data, ...ends }: EdgeProps) 
       <Button variant="outline" size="sm" className="nodrag nopan pointer-events-auto absolute"
         style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
         aria-label={String(data?.description)} onClick={e => { if (typeof inspect === "function") inspect(e.currentTarget); }}>
-        <MessageSquare size={16} />{label}<Direction size={16} />
+        <ChatIcon size={16} />{label}<Direction size={16} />
       </Button>
     </EdgeLabelRenderer>
   </>;
@@ -81,6 +83,7 @@ export function SessionsMap({
 }) {
   const [keyboardCard, setKeyboardCard] = useState<string>();
   const [filter, setFilter] = useState({ root: "", value: "all", leads: [] as string[] });
+  const [roots, setRoots] = useState<{ id: string; name: string }[]>([]);
   const [scopes, setScopes] = useState<ReturnType<typeof teamScopes>>([]);
   const [selectedScope, setSelectedScope] = useState("all");
   const [focused, setFocused] = useState<SessionsGraph | null>(null);
@@ -116,12 +119,21 @@ export function SessionsMap({
     let disposed = false, pending = false, again = false, shown = "";
     const show = (read: SessionsGraph) => {
       const { messages, runs, threads, teamRoot, waitingIds, filter } = sources.current;
-      const full = teamRoot ? sessionTeamMap(teamRoot, threads, waitingIds, read) : empty;
+      const currentTeam = teamRoot ? sessionTeamMap(teamRoot, threads, waitingIds, read) : empty;
+      const parents = new Set(read.edges.filter(edge => !edge.type).map(edge => edge.source));
+      const choices = read.nodes.flatMap(node => node.kind === "chat" && node.threadId && parents.has(node.id)
+        ? [{ id: node.threadId, name: node.title }] : []);
+      if (teamRoot && currentTeam.nodes[0] && !choices.some(root => root.id === teamRoot.id))
+        choices.unshift({ id: teamRoot.id, name: currentTeam.nodes[0].title });
+      const picked = choices.find(root => root.id === filter.root);
+      const full = picked && picked.id !== teamRoot?.id && !showAll
+        ? sessionTeamMap(threads.find(thread => thread.id === picked.id) ?? picked, threads, waitingIds, read)
+        : currentTeam;
       const options = showAll ? [] : teamScopes(full, (runs ?? []).map(run => ({
         id: run.id, name: named.current?.[run.id]?.name || run.name || "Workflow",
         members: workflowMembers(run).map(member => member.threadId),
       })));
-      const current = filter.root === teamRoot?.id ? filter : undefined;
+      const current = filter.root === full.nodes[0]?.threadId ? filter : undefined;
       const scope = current?.leads.length ? selectedTeams(options, current.leads)
         : options.find(item => current?.value === item.value);
       if (scope && !options.includes(scope)) options.splice(1, 0, scope);
@@ -163,9 +175,10 @@ export function SessionsMap({
       }
       const layout = { nodes: value.nodes, edges: [...value.edges, ...extra] };
       // A reading that says the same as the one on screen changes nothing.
-      const reading = JSON.stringify([focus, scope?.value, layout, options.map(({ value, label }) => [value, label])]);
+      const reading = JSON.stringify([focus, scope?.value, layout, choices, options.map(({ value, label }) => [value, label])]);
       if (reading === shown) return;
       shown = reading;
+      setRoots(choices);
       setScopes(options);
       setSelectedScope(scope?.value ?? "all");
       setFocused(focus ? family : null);
@@ -200,7 +213,7 @@ export function SessionsMap({
   const teamId = focused?.nodes[0]?.id;
   const viewId = teamId && selectedScope !== "all" ? teamId + "/" + selectedScope : teamId;
   const recipients = new Set(focused?.nodes.map(node => node.threadId));
-  const notes = focused ? messages.filter(m => m.from === teamRoot?.id && recipients.has(m.to)) : [];
+  const notes = focused ? messages.filter(m => m.from === focused.nodes[0]?.threadId && recipients.has(m.to)) : [];
   const initialViewport = viewId
     ? teamViews.current.get(viewId) ?? { x: 48, y: 48 - (nodes[0]?.position.y ?? 0) * OPEN_ZOOM, zoom: OPEN_ZOOM }
     : viewport.current ?? { x: 48, y: 48, zoom: OPEN_ZOOM };
@@ -244,18 +257,27 @@ export function SessionsMap({
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <Switch aria-label="Show all chats" checked={showAll} onCheckedChange={onShowAll} />
         <span>Show all chats</span>
-        {focused && <span className="max-w-44 truncate text-sm" dir="auto">{focused.nodes[0]?.title}</span>}
+        {!showAll && roots.length > (focused ? 1 : 0) ? (
+          <OptionSelect aria-label="Main chat" size="sm" className="max-w-48" value={focused?.nodes[0]?.threadId ?? ""}
+            onChange={event => {
+              select(undefined);
+              setFilter({ root: event.target.value, value: "all", leads: [] });
+            }}>
+            {!focused && <option value="" disabled>Choose a chat</option>}
+            {roots.map(root => <option key={root.id} value={root.id}>{root.name}</option>)}
+          </OptionSelect>
+        ) : focused && <span className="max-w-44 truncate text-sm" dir="auto">{focused.nodes[0]?.title}</span>}
         {focused && scopes.length > 1 && (
           <TeamFilter scopes={scopes} value={selectedScope}
             onChange={(value, leads) => {
               select(undefined);
-              setFilter({ root: teamRoot?.id ?? "", value, leads });
+              setFilter({ root: focused.nodes[0]?.threadId ?? "", value, leads });
             }} />
         )}
         {focused && (
           <Popover>
             <PopoverTrigger render={<Button type="button" size="sm" variant="ghost" />}>
-              <MessageSquare aria-hidden="true" />Main agent messages · {notes.length}
+              <ChatIcon aria-hidden="true" />Main agent messages · {notes.length}
             </PopoverTrigger>
             <PopoverContent aria-label="Main agent messages" className="max-h-(--available-height) w-96 overflow-auto p-3">
               {historyError ? <p role="alert">{historyError}</p> : !loaded ? <p>Loading messages…</p> :

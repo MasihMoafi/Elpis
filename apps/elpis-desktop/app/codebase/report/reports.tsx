@@ -1,5 +1,5 @@
 import { CalendarDays } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import type { CodebaseReport } from "@/bridge/codebase.mts";
 import { DatePicker } from "@/components/schedule-pickers";
 import { Segmented, SettingsEmpty, SettingsGroup } from "@/components/settings/rows";
@@ -25,12 +25,21 @@ type Column = { name: string; kind?: "number" | "path" };
 const numberColumn = (name: string): Column => ({ name, kind: "number" });
 const pathColumn = (name: string): Column => ({ name, kind: "path" });
 
-function ReportTable({ headers, rows, label }: {
+type Sort = { index: number; direction: "ascending" | "descending" };
+function ReportTable({ headers, rows, label, sort, onSort }: {
+  sort?: Sort; onSort?: (index: number) => void;
   headers: (string | Column)[]; rows: ReactNode[][]; label: string;
 }) {
   const columns: Column[] = headers.map(header => typeof header === "string" ? { name: header } : header);
   return <table aria-label={label} className="report-table">
-    <thead><tr>{columns.map(({ name, kind }) => <th scope="col" data-kind={kind} key={name}>{name}</th>)}</tr></thead>
+    <thead><tr>{columns.map(({ name, kind }, index) => {
+      const current = sort?.index === index ? sort.direction : undefined;
+      return <th scope="col" data-kind={kind} key={name} aria-label={onSort ? name : undefined} aria-sort={current}>
+        {onSort ? <Button type="button" size="xs" variant="ghost" className="report-sort" aria-label={`Sort by ${name}`} onClick={() => onSort(index)}>
+          {name}
+        </Button> : name}
+      </th>;
+    })}</tr></thead>
     <tbody>{rows.map((row, i) => <tr key={i}>{columns.map(({ name, kind }, j) =>
       <td data-field={name} data-kind={kind} key={name}><div className="report-value">{row[j]}</div></td>)}</tr>)}</tbody>
   </table>;
@@ -121,31 +130,55 @@ export function Churn({ report }: ProjectReport) {
   const [preset, setPreset] = useState<number | null>(30);
   const invalidDate = !validDay(from) || !validDay(to);
   const invalid = invalidDate || from > to;
-  const rows = invalid ? [] : [...churn(report, from, to)].sort((a, b) => b[1].lines - a[1].lines).slice(0, 12);
-  const over = rows.filter(([, row]) => row.lines >= 1.5 * row.size).length;
+  const [sort, setSort] = useState<Sort>({ index: 2, direction: "descending" });
+  const [shown, setShown] = useState(25);
+  const totals = useMemo(() => invalid ? [] : [...churn(report, from, to)], [invalid, report, from, to]);
+  const rows = useMemo(() => {
+    const value = (row: (typeof totals)[number][1]) => {
+      if (sort.index === 1) return row.size;
+      if (sort.index === 3) return row.changes;
+      if (sort.index === 4) return row.lines / row.size;
+      return row.lines;
+    };
+    return [...totals].sort(([fileA, a], [fileB, b]) => {
+      const byName = fileA.localeCompare(fileB);
+      const delta = sort.index === 0 ? byName : value(a) - value(b);
+      return (sort.direction === "ascending" ? delta : -delta) || byName;
+    });
+  }, [totals, sort]);
+  const over = totals.filter(([, row]) => row.lines >= 1.5 * row.size).length;
+  function changeSort(index: number) {
+    setSort(previous => ({
+      index,
+      direction: (previous.index === index ? previous.direction === "descending" : index === 0) ? "ascending" : "descending",
+    }));
+  }
   function pick(days: number) {
+    setShown(25);
     setFrom(days ? day(days - 1) : report.churnLog.reduce((first, [date]) => date < first ? date : first, day(0)));
     setTo(day(0));
     setPreset(days);
   }
-  const maximum = Math.max(0, ...rows.flatMap(([, row]) => [row.size, row.lines]));
+  const maximum = totals.reduce((max, [, row]) => Math.max(max, row.size, row.lines), 0);
   return <>
     <Heading title={!invalid && rows.length ? `Churn reached 1.5× file size in ${over} of ${count(rows.length, "file")}` : "Churn"}>
-      Churn counts lines added and removed. Compare it with each file’s size today.
+      Churn counts lines added and removed. Times over divides churn by the current line count. Changes counts commits.
     </Heading>
     <div className="range">
-      <DateField label="From" value={from} onChange={date => { setPreset(null); setFrom(date); }} />
-      <DateField label="To" value={to} onChange={date => { setPreset(null); setTo(date); }} />
+      <DateField label="From" value={from} onChange={date => { setPreset(null); setShown(25); setFrom(date); }} />
+      <DateField label="To" value={to} onChange={date => { setPreset(null); setShown(25); setTo(date); }} />
       <Segmented label="Dates" value={preset === null ? "" : String(preset)}
         options={ranges.map(([label, days]) => ({ label, value: String(days) }))} onChange={value => pick(Number(value))} />
     </div>
     {invalidDate ? <p role="alert">Use YYYY-MM-DD for both dates, up to today.</p> :
       invalid ? <p role="alert">Choose both dates with the start on or before the end.</p> :
       !rows.length ? <p role="status">No changes in these dates.</p> :
-      <ReportTable label="Size today against churn"
+      <ReportTable label="Size today against churn" sort={sort} onSort={changeSort}
         headers={[pathColumn("File"), numberColumn("Size"), numberColumn("Churn"), numberColumn("Changes"), numberColumn("Times over")]}
-        rows={rows.map(([file, row]) => [file, <Bar key="size" value={row.size} max={maximum} />,
+        rows={rows.slice(0, shown).map(([file, row]) => [file, <Bar key="size" value={row.size} max={maximum} />,
           <Bar key="churn" value={row.lines} max={maximum} />, fmt(row.changes), (row.lines / row.size).toFixed(1) + "×"])} />}
+    {shown < rows.length && <Button variant="outline" type="button" className="justify-self-center"
+      onClick={() => setShown(n => n + 25)}>Show {Math.min(25, rows.length - shown)} more · {fmt(rows.length - shown)} left</Button>}
   </>;
 }
 

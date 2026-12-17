@@ -14,6 +14,7 @@ import {
   SettingsHeader,
   SettingsNotice,
 } from "@/components/settings/rows";
+import { isWhisperModel, transcriptionCatalog } from "@/lib/dictation-model.mts";
 import { requiresProviderKey } from "@/lib/model-catalog";
 import { errorText, plainMessage } from "@/lib/error-text.mts";
 
@@ -103,10 +104,10 @@ function WhisperTypeSettings({
     setReadingModels(true);
     setCatalogError("");
     setModels([]);
-    api<{ data: Model[] }>("/models?provider=openrouter&inputModality=audio")
+    api<{ data: Model[] }>(transcriptionCatalog("openrouter"))
       .then(result => {
-        if (!Array.isArray(result?.data)) throw unreadable("OpenRouter audio models");
-        if (!disposed) setModels(result.data);
+        if (!Array.isArray(result?.data)) throw unreadable("OpenRouter transcription models");
+        if (!disposed) setModels(result.data.filter(isWhisperModel));
       })
       .catch(e => {
         if (!disposed) setCatalogError(message(e));
@@ -138,11 +139,11 @@ function WhisperTypeSettings({
     : changed || refreshing || busy ? provider
     : configured ? (mode === "provider" ? `Per chat · ${savedProvider} fallback` : savedProvider)
     : knownReason ? reason : `Check ${ENGINE[selected]} dictation settings.`;
-  const catalogHelp = readingModels ? "Loading OpenRouter audio models…"
+  const catalogHelp = readingModels ? "Loading Whisper models…"
     : requiresProviderKey(catalogError) ? "Add an API key for this connection. Go to Models & accounts."
-    : catalogError ? "Couldn’t load audio models. Check the connection or enter a custom model."
-    : !models.length ? "No audio models found. Enter a custom model."
-    : mode === "openrouter" ? "Used for dictation in every chat." : "Choose a model that accepts audio.";
+    : catalogError ? "Couldn’t load Whisper models. Paste a custom model ID below."
+    : !models.length ? "No Whisper models found. Paste a custom model ID below."
+    : mode === "openrouter" ? "Used for dictation in every chat." : "Choose Whisper or paste a custom model ID below.";
   const blocked = disabled || busy || refreshing || needsModel;
   const warning = status === "Unavailable" || status === "API key needed" || status === "Model needed";
   async function submit(event: React.FormEvent) {
@@ -212,6 +213,7 @@ function WhisperTypeSettings({
           <Input
             className="settings-choice"
             aria-label="Custom OpenRouter transcription model"
+            placeholder="Paste a model ID"
             value={model}
             onChange={e => {
               setSaved(false);

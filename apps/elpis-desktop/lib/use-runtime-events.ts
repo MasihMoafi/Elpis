@@ -502,7 +502,7 @@ export function useRuntimeEvents({
             return method === "item/completed" && params.item?.type === "agentMessage"
               ? merged.map(entry =>
                   entry.turnId === params.turnId && entry.item.id === params.item.id
-                    ? { ...entry, completedAtMs: Date.now() }
+                    ? { ...entry, completedAtMs: typeof params.completedAtMs === "number" ? params.completedAtMs : entry.completedAtMs ?? Date.now() }
                     : entry,
                 )
               : merged;

@@ -5,7 +5,8 @@
 // A task may hold its chat's model and effort, chosen with the message box's pickers (E26, 12 Nov).
 import "@/components/automations-view.css";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronRight, Pause, Pencil, Play, Plus, Square, Trash2, Zap } from "lucide-react";
+import { ChevronRight, Pause, Pencil, Play, Square, Trash2, Zap } from "lucide-react";
+import { PlusIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { scheduleSummary } from "@/lib/schedule-summary";
@@ -521,7 +522,7 @@ export function AutomationsView({
         description="Tasks run while Elpis is open or in the tray. Missed tasks run once when Elpis reopens."
         action={
           <Button ref={newButton} onClick={() => setEditing("new")}>
-            <Plus aria-hidden="true" data-icon="inline-start" />
+            <PlusIcon aria-hidden="true" data-icon="inline-start" />
             New automation
           </Button>
         }

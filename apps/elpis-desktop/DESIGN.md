@@ -3,7 +3,16 @@
 Desktop tokens, components and layout. Requirements are in [SPEC.md](SPEC.md), project rules in [MASIH-RULES.md](../../docs/MASIH-RULES.md), general UI rules in `~/Desktop/p/skills/web-dev/UI-RULES.md`.
 
 ## 1. Stack
-Next 16 static export (`app/page.tsx` is the one page shell), React 19, Tailwind 4 in `app/globals.css`, shadcn/ui "base-nova" on Base UI (`components/ui`, `components.json`), lucide icons, Electron 44. The look is "HUD": bevelled corners, accent ticks, 12 px mono labels. No daisyUI; do not add it.
+Next 16 static export (`app/page.tsx` is the one page shell), React 19, Tailwind 4 in `app/globals.css`, shadcn/ui "base-nova" on Base UI (`components/ui`, `components.json`), original Elpis icons, Electron 44. The look is "HUD": bevelled corners, accent ticks, 12 px mono labels. No daisyUI; do not add it.
+
+### Icon sources
+
+Use the named exports in [elpis-icons.tsx](components/elpis-icons.tsx) on every surface, including registry components.
+Missing artwork goes through the project’s `/logo` process. Keep the approved source drawing and trace together.
+The registry icon setting is an installation default. Replace supplied glyphs before shipping.
+[scripts/check-icon-imports.mts](scripts/check-icon-imports.mts) checks the remaining imports against
+[the migration list](scripts/legacy-lucide.txt) after a build. Remove each listed use when its artwork is ready.
+Do not add new entries.
 
 ## 2. Tokens
 In `app/globals.css` (`:root` and `.dark`). Never use a literal where a token exists.

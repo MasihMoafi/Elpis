@@ -175,7 +175,7 @@ export function SideChat({
       </header>
       <div className="side-chat-content" ref={content} aria-live="polite">
         {entries.map(entry => (
-          <ChatMessage key={entry.item.id} item={entry.item} />
+          <ChatMessage key={entry.item.id} item={entry.item} completedAtMs={entry.completedAtMs} />
         ))}
         {busy && (
           <p role="status" className="text-sm text-muted-foreground">

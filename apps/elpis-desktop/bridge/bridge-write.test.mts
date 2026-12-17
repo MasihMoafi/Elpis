@@ -439,6 +439,7 @@ test("the configured subagent count excludes the coordinator and preserves the e
   const shared = await client.settings();
   assert.equal(shared.options.subagentLimit, 8);
   assert.equal(shared.agents.atOnce, 8);
+  assert.equal(shared.agents.chatDefault, 6);
   const save = (subagentLimit: number | null) =>
     client.saveSettings({ version: "user-version", options: { subagentLimit } });
   const writes = () => socket.sent.filter(row => row.method === "config/batchWrite").map(row => row.params);
@@ -460,7 +461,9 @@ test("the configured subagent count excludes the coordinator and preserves the e
   await save(null);
   assert.deepEqual(writes().at(-1), expected("agents.max_threads", null));
   Object.assign(configRead.config.features, { multi_agent_v2: { max_concurrent_threads_per_session: 5 } });
-  assert.equal((await client.settings()).options.subagentLimit, 4);
+  const specific = await client.settings();
+  assert.equal(specific.options.subagentLimit, 4);
+  assert.equal(specific.agents.chatDefault, 8);
   await save(9);
   assert.deepEqual(writes().at(-1), expected("features.multi_agent_v2.max_concurrent_threads_per_session", 10));
 });

@@ -160,7 +160,6 @@ export function WorkspaceSidebar({
   const { dark, setTheme, sidebarWidth, resizeSidebar } = appearance;
   const { view } = pages;
   const showSchedule = sidebarPageVisible(preferences, "schedule");
-  const labelSchedule = sidebarWidth >= 240 && sidebarPageDisplay(preferences, "schedule") !== "icon";
   const { accountRefresh, connected } = runtime;
   return (
     <aside className={`sidebar${sidebar ? " open" : ""}`} aria-label="Workspace navigation" onKeyDown={sidebarKeys}>
@@ -245,7 +244,6 @@ export function WorkspaceSidebar({
             <Button data-nav-action="" variant="ghost" aria-label={SCHEDULE_LABEL} title="Schedule automations"
               aria-current={view === "canvas" && scheduleTab ? "page" : undefined}
               onClick={() => { pages.setWorkflowTab("scheduled"); show("canvas"); }}>
-              {labelSchedule && SCHEDULE_LABEL}
               <CalendarClock size={16} />
             </Button>
           </div>;

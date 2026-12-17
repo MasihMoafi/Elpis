@@ -125,6 +125,7 @@ export function WorkspaceComposerInput({
   }
   /** The "+" menu's Slash commands: a "/" in an empty box, which opens the command list. */
   function startSlash() {
+    if (textRef.current) return;
     editDraft("/");
     setCaret(1);
     focusComposer();

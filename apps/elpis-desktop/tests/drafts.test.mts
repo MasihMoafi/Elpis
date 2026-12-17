@@ -122,3 +122,19 @@ test('a stale mirrored record does not resurrect a cleared draft', () => {
   assert.equal(readDraft('a', store), '');
   assert.deepEqual(readDraftMentions('a', store), []);
 });
+
+test('plain typing saves once and retiring a reference cannot reattach it on the next launch', () => {
+  const base = storage();
+  const writes: string[] = [];
+  const store = { ...base, setItem(key: string, value: string) { writes.push(key); base.setItem(key, value); } };
+  assert.equal(writeDraft('a', 'یک', store, []), true);
+  assert.deepEqual(writes, ['elpis-draft-v1:a']);
+  const skill = { name: 'design', path: 'plugin://design@old' };
+  const draft = 'use @design';
+  assert.equal(writeDraft('a', draft, store, [skill]), true);
+  assert.deepEqual(readDraftMentions('a', store), [skill]);
+  assert.equal(writeDraft('a', draft, store, []), true);
+  assert.equal(readDraft('a', store), draft);
+  assert.deepEqual(readDraftMentions('a', store), []);
+  assert.equal(store.getItem('elpis-draft-v2:a'), null);
+});

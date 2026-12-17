@@ -1,5 +1,6 @@
 import type React from "react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useComposerHeight } from "@/lib/use-composer-height";
 import { X } from "lucide-react";
 import { AttachmentChips } from "@/components/attachment-chips";
 import { MentionMenu, type useMentionMenu } from "@/components/mention-menu";
@@ -100,6 +101,8 @@ export function ComposerForm({
     attachmentsState;
   const { saveAttachments } = drafts;
   const draftOwner = selectedRef.current?.id || newDraftKey.current;
+  const { editor } = composer;
+  const draft = useSyncExternalStore(editor.subscribe, editor.read, editor.read);
   useChatTyping(composerRef);
   // Tabbing through a restored draft must never submit it.
   const editedBox = useRef<HTMLTextAreaElement | null>(null);
@@ -118,6 +121,7 @@ export function ComposerForm({
     const box = composerRef.current;
     if (box && box.value !== textRef.current) box.value = textRef.current;
   }); // A command can restore the same state value while changing the DOM, such as stripping the initial "!".
+  useComposerHeight(composerRef, draftOwner, draft.text);
   // The page's HTML shows this box before its script runs, and starting replaces the text with the chat's saved draft:
   // what was typed before then was lost (a split pane typed in at once). The box takes typing only once the window has
   // started; this effect's update renders after every start-up effect of the same commit.
@@ -189,7 +193,7 @@ export function ComposerForm({
         </p>
       )}
       {!shellMode && promptKeys.status && <PromptStatusLine status={promptKeys.status} />}
-      {!shellMode && <DraftMath text={composer.text} caret={composer.caret} />}
+      {!shellMode && draft.text && <DraftMath key={draftOwner} draft={draft} />}
       <MessageInput
         emoji={!shellMode && !slash.open && !mention.open}
         key={draftOwner}

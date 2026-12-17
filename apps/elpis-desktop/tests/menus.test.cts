@@ -128,8 +128,8 @@ for (const connected of [true, false]) test(`transcription menu ${connected ? 'r
     '/api/voice': () => ({ available: true, voice: 'juniper', voices: ['juniper'] }),
     '/api/models': (_body: unknown, url: URL) => {
       if (!url.searchParams.has('provider')) return { data: [] };
-      assert.equal(url.search, '?provider=openrouter&inputModality=audio');
-      return connected ? { data: [{ id: 'fixture/audio-model', model: 'fixture/audio-model', displayName: 'Catalog audio' }] }
+      assert.equal(url.search, '?provider=openrouter&outputModality=transcription');
+      return connected ? { data: [{ id: 'fixture/audio-model', model: 'fixture/audio-model', displayName: 'Audio chat' }, { id: 'fixture/whisper', model: 'fixture/whisper', displayName: 'Whisper' }] }
         : { __http: 502, error: 'Add an API key for this connection.' };
     },
   } });
@@ -142,9 +142,9 @@ for (const connected of [true, false]) test(`transcription menu ${connected ? 'r
     assert.equal(await controlValue(control), model ?? '');
     if (connected) {
       await control.click();
-      await f.page.getByRole('option', { name: 'Catalog audio', exact: true }).waitFor();
-      assert.deepEqual(await f.page.getByRole('listbox').getByRole('option').allInnerTexts(), ['Not set', model, 'Catalog audio']);
-      await f.page.getByRole('option', { name: 'Catalog audio', exact: true }).click();
+      await f.page.getByRole('option', { name: 'Whisper', exact: true }).waitFor();
+      assert.deepEqual(await f.page.getByRole('listbox').getByRole('option').allInnerTexts(), ['Not set', model, 'Whisper']);
+      await f.page.getByRole('option', { name: 'Whisper', exact: true }).click();
       await f.page.getByRole('listbox').waitFor({ state: 'detached' });
       await chooseOption(control, model);
       assert.equal(await controlValue(control), model, 'the saved custom choice remains available after selecting another model');

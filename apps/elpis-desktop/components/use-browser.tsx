@@ -2,8 +2,8 @@
 import { tabCloseActions } from "@/components/tab-strip";
 
 import { lazy, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ExternalLink, RefreshCw, Copy, Link, Pencil, Volume2, VolumeX } from "lucide-react";
-import { PinIcon, PlusIcon } from "@/components/elpis-icons";
+import { ExternalLink, RefreshCw, Copy, Link, Pencil } from "lucide-react";
+import { PinIcon, PlusIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
 import type { MenuAction } from "@/components/action-menu";
 import type { BrowserCommand, BrowserState, BrowserTab, DesktopBrowser } from "@/lib/desktop";
 import { errorText } from "@/lib/error-text.mts";
@@ -167,7 +167,7 @@ export function browserTabActions(
     {
       id: "mute",
       label: many ? `${muted ? "Unmute" : "Mute"} ${selected.length} tabs` : muted ? "Unmute tab" : "Mute tab",
-      icon: muted ? <Volume2 size={16} /> : <VolumeX size={16} />,
+      icon: muted ? <SoundIcon size={16} /> : <SoundOffIcon size={16} />,
       run: () => void batch("mute", !muted),
     },
     ...tabCloseActions(selected.length, close, closeOthers, closeRight),

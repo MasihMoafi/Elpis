@@ -18,12 +18,14 @@ export type FailedRun = {
 };
 export type FailureStep = { label: string; chat: string } | { label: string; folder: string };
 
-// Older run records point to the former Roadmap tab. Keep the saved record intact.
+// Older run records point to navigation that has moved. Keep the saved record intact.
 function staleAssignment(error?: string | null) {
   const match = error?.trim().match(/^(?:Ledger task (.+) changed or is no longer ready|The Ledger assignment changed)\. (.+)$/);
   if (!match) return null;
   const current = changedLedgerAssignment(match[1]);
-  return error?.trim() === current || match[2] === "Refresh Roadmap and prepare the team again." ? current : null;
+  if (match[2] === "Open Activity on the Board and prepare the team again." ||
+      match[2] === "Refresh Roadmap and prepare the team again.") return current;
+  return error?.trim() === current ? current : null;
 }
 
 const sentence = (text: string) => {

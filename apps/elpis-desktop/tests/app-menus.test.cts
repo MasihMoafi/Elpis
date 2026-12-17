@@ -68,6 +68,9 @@ test('the text menu fits near the bottom edge and gives Paste and Escape the ori
         }));
       });
       await menu.waitFor();
+      await f.page.keyboard.press('ArrowDown');
+      assert.equal(await menu.evaluate((el: HTMLElement) => getComputedStyle(el).outlineStyle), 'none');
+      await menu.locator('[role="menuitem"][data-highlighted]').first().waitFor();
       const bounds = await menu.boundingBox();
       assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 &&
         bounds.x + bounds.width <= 421 && bounds.y + bounds.height <= 611);

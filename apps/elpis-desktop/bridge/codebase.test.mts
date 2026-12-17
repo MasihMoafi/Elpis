@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codebaseReport } from "./codebase.mts";
+import { cachedCodebaseReport, savedCodebaseReport, codebaseReport } from "./codebase.mts";
 
 function project() {
   const root = mkdtempSync(join(tmpdir(), "codebase-")),
@@ -190,4 +190,26 @@ test("long Python and very long functions stay visible and missing files cannot 
   const partial = await codebaseReport(p.root, p.home);
   assert.equal(partial.review.skipped, 1);
   assert.equal(partial.review.resolved, null);
+});
+
+test("opening a project coalesces scans and stores only that project's report in its profile", async t => {
+  const p = project();
+  t.after(p.done);
+  assert.equal(await savedCodebaseReport(p.root, p.home), undefined);
+  const first = cachedCodebaseReport(p.root, p.home);
+  assert.equal(cachedCodebaseReport(p.root, p.home), first);
+  const report = await first;
+  assert.equal(await cachedCodebaseReport(p.root, p.home), report);
+  const other = join(p.home, "other");
+  assert.equal(await savedCodebaseReport(p.root, other), undefined);
+  const { cp, readdir, stat, writeFile } = await import("node:fs/promises");
+  const snapshots = join(other, "codebase-reports");
+  await cp(join(p.home, "codebase-reports"), snapshots, { recursive: true });
+  const file = join(snapshots, (await readdir(snapshots))[0]!);
+  assert.equal((await stat(file)).mode & 0o077, 0);
+  assert.deepEqual((await savedCodebaseReport(p.root, other))?.report, JSON.parse(JSON.stringify(report)));
+  await writeFile(file, JSON.stringify({ savedAt: Date.now(), report: { ...report, root: "/unrelated" } }));
+  assert.equal(await savedCodebaseReport(p.root, other), undefined);
+  await writeFile(file, "{");
+  assert.equal(await savedCodebaseReport(p.root, other), undefined);
 });

@@ -7,9 +7,9 @@ export type { TerminalTab, SidePanelState } from "./use-side-panel";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { SmartPruneDetail } from "@/components/smart-prune";
 
-import { Maximize2, Minimize2, Scissors, X, ListTree, VolumeX } from "lucide-react";
+import { Maximize2, Minimize2, Scissors, X, ListTree } from "lucide-react";
 import { ContextPanel } from "@/components/context-usage";
-import { BrowserIcon, FileEditIcon, FolderIcon, PlusIcon, TerminalIcon } from "@/components/elpis-icons";
+import { BrowserIcon, FileEditIcon, FolderIcon, PlusIcon, SoundOffIcon, TerminalIcon } from "@/components/elpis-icons";
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -331,7 +331,7 @@ export function SidePanel({
             return (
               <Tab
                 key={item.key}
-                icon={page.muted ? <VolumeX size={16} /> : <BrowserIcon size={16} />}
+                icon={page.muted ? <SoundOffIcon size={16} /> : <BrowserIcon size={16} />}
                 label={page.title}
                 title={page.url === "about:blank" ? page.title : `${page.title}\n${page.url}`}
                 active={active}

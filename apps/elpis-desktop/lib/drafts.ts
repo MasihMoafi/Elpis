@@ -40,6 +40,16 @@ export const readDraftMentions = (id: string, storage?: DraftStorage) => readRec
 export function writeDraft(id: string, text: string, storage?: DraftStorage, mentions?: Mention[]): boolean {
   try {
     const target = storage ?? window.elpisDesktop?.storage ?? window.sessionStorage;
+    if (text && mentions?.length === 0) {
+      // Ordinary keystrokes need one durable write. A previous binding must never
+      // reappear when an unbound draft later has the same spelling.
+      const hasBindings = target.getItem(recordPrefix + id) !== null;
+      const sameText = hasBindings && target.getItem(prefix + id) === text;
+      if (sameText) target.removeItem(recordPrefix + id);
+      target.setItem(prefix + id, text);
+      if (hasBindings && !sameText) target.removeItem(recordPrefix + id);
+      return true;
+    }
     if (text) {
       const existing = readDraftMentions(id, target);
       const selected = usedMentions(text, mentions ?? existing);

@@ -295,7 +295,7 @@ for (const [saved, name, next] of [
   } finally { await f.close(); }
 });
 
-test('opening Violet leaves BB and Outreach with their own faces, messages and identities', async () => {
+test('the floating portrait follows Violet without redirecting BB or Outreach messages', async () => {
   const { fixture, CWD } = require('./parity-fixture.cts');
   const sent: { profile: string; text: string; persona?: string; portrait?: string }[] = [];
   const f = await fixture({
@@ -329,12 +329,20 @@ test('opening Violet leaves BB and Outreach with their own faces, messages and i
     const page: import('playwright-core').Page = f.page;
     const violet = page.locator('.message.agent:visible').filter({ hasText: 'Violet’s saved answer.' });
     await violet.locator('img[data-character="Violet"]').waitFor();
+    const alignment = await violet.evaluate(row => {
+      const portrait = row.querySelector('[data-slot="message-avatar"]')!.getBoundingClientRect();
+      const bubble = row.querySelector('[data-slot="bubble"]')!.getBoundingClientRect();
+      return [Math.round(bubble.left - portrait.right), Math.round(Math.abs(portrait.bottom - bubble.bottom))];
+    });
+    assert.deepEqual(alignment, [12, 0], 'only Violet has a portrait, outside the lower left of her bubble');
+    assert.equal(await page.locator('.message.user [data-slot="message-avatar"]').count(), 0);
     const pin = page.getByRole('region', { name: 'Pinned Matilda' });
     await pin.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
     const bb = pin.getByRole('dialog', { name: 'Small chat with Matilda' });
     await bb.getByText('Earlier reflection.').waitFor();
-    await pin.locator('.matilda-face .matilda-avatar-light, .matilda-face .matilda-avatar-dark').first().waitFor({ state: 'attached' });
-    assert.equal(await pin.locator('img[data-character="Violet"]').count(), 0);
+    const portrait = pin.locator('.matilda-face img[data-character="Violet"]');
+    await portrait.waitFor();
+    assert.equal(await pin.locator('.matilda-face .matilda-avatar-light, .matilda-face .matilda-avatar-dark').count(), 0);
     await bb.getByRole('textbox').fill('Review my reflection');
     await bb.getByRole('button', { name: 'Send to Matilda' }).click();
     await bb.getByText('Reflection ready.').waitFor();
@@ -357,7 +365,8 @@ test('opening Violet leaves BB and Outreach with their own faces, messages and i
     await page.getByRole('menuitem', { name: 'Open Matilda', exact: true }).click();
     await bb.getByText('Reflection ready.').waitFor();
     assert.equal(await bb.getByText('Follow-up ready.').count(), 0);
-    assert.equal(await pin.locator('.matilda-outreach-face, img[data-character="Violet"]').count(), 0);
+    await portrait.waitFor();
+    assert.equal(await pin.locator('.matilda-outreach-face').count(), 0);
     assert.equal(await violet.locator('.speaker').innerText(), 'Violet');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }

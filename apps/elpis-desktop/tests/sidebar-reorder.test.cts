@@ -18,7 +18,7 @@ type Page = {
 };
 
 const KEY = 'elpis-chat-groups-v1';
-const LISTED = ['a', 'b', 'd', 'e', 'f'].map((letter, index) => ({ id: `chat-${letter}`, name: `Chat ${letter.toUpperCase()}`, preview: `Chat ${letter.toUpperCase()}`, cwd: CWD, model: 'sol', modelProvider: 'openai', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' }, createdAt: 100 + index }));
+const LISTED = ['a', 'b', 'd', 'e', 'f'].map((letter, index) => ({ id: `chat-${letter}`, name: `Chat ${letter.toUpperCase()}`, preview: `First prompt for ${letter.toUpperCase()}`, cwd: CWD, model: 'sol', modelProvider: 'openai', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' }, createdAt: 100 + index }));
 const routes = { '/api/threads': (_body: unknown, url: URL) => ({ data: url.searchParams.has('ancestorThreadId') || url.searchParams.get('archived') === 'true' ? [] : LISTED, nextCursor: null }) };
 // Pinned: a, b. Recents: d, e, f. Last activity (the bridge's order).
 const storage = (extra = {}) => ({
@@ -181,7 +181,10 @@ test('Alt+Up/Down reorders the focused chat inside its section and keeps focus; 
   try {
     const link = (id: string) => row(page, id).locator('.thread-link');
     await row(page, 'chat-e').waitFor();
-    await link('chat-e').focus();
+    await page.locator('aside.sidebar [data-thread-id="chat-e"] .thread-title').first().hover();
+    await page.getByRole('tooltip').filter({ hasText: 'First prompt for E' }).waitFor();
+    await link('chat-e').click();
+    await eventually(async () => assert.ok(await page.evaluate(() => document.activeElement?.matches('.composer textarea'))));
     await page.keyboard.press('Alt+ArrowUp');
     await eventually(async () => assert.deepEqual(await idsIn(section(page, 'Recents')), ['chat-e', 'chat-d', 'chat-f']));
     // Moving the row drops its focus; components/reorder.tsx puts it back a frame after the move is saved.
@@ -207,6 +210,7 @@ test('Alt+Up/Down reorders the focused chat inside its section and keeps focus; 
     await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' });
     await row(page, 'chat-d').click({ button: 'right' });
     await page.getByRole('menu').first().waitFor();
+    assert.match(await page.getByRole('menu').first().getByRole('menuitem').first().innerText(), /^Archive/);
     assert.equal(await page.getByRole('menuitem', { name: 'Rename' }).count(), 1);
     await page.keyboard.press('Escape');
     assert.deepEqual(f.errors, []);

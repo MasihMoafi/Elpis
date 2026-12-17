@@ -79,19 +79,25 @@ export function useSidebarKeys() {
     // Once typing or another pointer gesture begins, the editor owns every key.
     let clicked: HTMLElement | null = null;
     const pointer = (event: PointerEvent) => {
-      clicked = event.target instanceof Element ? event.target.closest("aside.sidebar .thread-link") : null;
+      clicked = event.button === 0 && event.isPrimary && event.target instanceof Element
+        ? event.target.closest("aside.sidebar .thread-link") : null;
     };
+    const clearClick = () => { clicked = null; };
     const firstKey = (event: KeyboardEvent) => {
+      // Alt goes down before the arrow. A pointer-opened chat has already focused its editor.
+      if (event.key === "Alt") return;
       const link = clicked;
       clicked = null;
       if (!link?.isConnected || !link.closest(".thread-row.active") || event.isComposing ||
-          event.altKey || event.shiftKey || event.ctrlKey || event.metaKey ||
+          event.shiftKey || event.ctrlKey || event.metaKey ||
           (event.key !== "ArrowDown" && event.key !== "ArrowUp") ||
-          !(event.target instanceof HTMLTextAreaElement) || event.target.value || !event.target.closest(".composer")) return;
+          !(event.target instanceof HTMLTextAreaElement) || event.target.hasAttribute("aria-activedescendant") ||
+          (!event.altKey && event.target.value) || !event.target.closest(".composer")) return;
+      if (event.altKey && !link.closest('[aria-keyshortcuts~="Alt+ArrowUp"]')) return;
       event.preventDefault();
       event.stopPropagation();
       link.focus({ preventScroll: true });
-      link.dispatchEvent(new KeyboardEvent("keydown", { key: event.key, bubbles: true, cancelable: true }));
+      link.dispatchEvent(new KeyboardEvent("keydown", { key: event.key, altKey: event.altKey, bubbles: true, cancelable: true }));
     };
     const cancel = () => {
       clearTimeout(arrowSelect.current);
@@ -99,9 +105,13 @@ export function useSidebarKeys() {
     };
     document.addEventListener("focusout", cancel);
     document.addEventListener("pointerdown", pointer, true);
+    document.addEventListener("dragstart", clearClick, true);
+    document.addEventListener("pointercancel", clearClick, true);
     document.addEventListener("keydown", firstKey, true);
     return () => {
       document.removeEventListener("pointerdown", pointer, true);
+      document.removeEventListener("dragstart", clearClick, true);
+      document.removeEventListener("pointercancel", clearClick, true);
       document.removeEventListener("keydown", firstKey, true);
       document.removeEventListener("focusout", cancel);
       cancel();

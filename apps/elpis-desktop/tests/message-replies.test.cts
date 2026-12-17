@@ -19,12 +19,17 @@ for (const colorScheme of ['light']) test(`reply hover shows only its recorded m
     { turnId: 'new', item: { id: 'reply-new', type: 'agentMessage', text: 'No model was recorded here.' } },
     { turnId: 'blank', model: 'recorded-model', item: { id: 'reply-blank', type: 'agentMessage', text: '' } },
     { turnId: 'blank', startedAtMs: 1000, completedAtMs: 3000, item: { id: 'work', type: 'agentMessage', text: 'Checking files.' } },
-    { turnId: 'saved', model: 'gpt-6.1-sol', item: { id: 'reply-saved', type: 'agentMessage', text: 'This reply has its model.' } },
+    { turnId: 'saved', completedAtMs: 1800000000000, model: 'gpt-6.1-sol', item: { id: 'reply-saved', type: 'agentMessage', text: 'This reply has its model.' } },
   ] }),
 } }, async f => {
   const { page } = f, saved = page.locator('.message.agent', { hasText: 'This reply has its model.' }), missing = page.locator('.message.agent', { hasText: 'No model was recorded here.' });
   await saved.hover();
   await saved.locator('.message-model').getByText('gpt-6.1-sol', { exact: true }).waitFor();
+  const finish = saved.locator('.message-model + time');
+  assert.equal(await finish.getAttribute('datetime'), new Date(1800000000000).toISOString());
+  assert.equal(await finish.innerText(), await page.evaluate(() =>
+    new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(1800000000000)));
+  assert.equal(await missing.locator('time').count(), 0, 'old replies never borrow the current time');
   const more = { name: 'More message actions', exact: true };
   await saved.getByRole('button', more).waitFor();
   const blank = page.locator('.message.agent', { hasText: 'recorded-model' });

@@ -36,7 +36,8 @@ import { useRef } from "react";
 import { BranchIcon, PlanIcon, StopIcon } from "@/components/elpis-icons";
 import { BrowserComments } from "@/components/browser-comments";
 import { BROWSER_COMMENTS, DRAWING_NOTE } from "@/lib/browser-notes";
-import { CircleCheck, CircleX, Signpost, RefreshCw, Volume2, Pause, Play } from "lucide-react";
+import { CircleCheck, CircleX, Signpost, RefreshCw, Pause, Play } from "lucide-react";
+import { SoundIcon } from "@/components/elpis-icons";
 import { RightClickMenu } from "@/components/action-menu";
 
 import { StreamingReply } from "@/components/streaming-reply";
@@ -64,10 +65,26 @@ import { reasoningOf, stepLabel, summarize } from "@/lib/steps";
 import { isPortraitInstruction, replyPortrait } from "@/bridge/matilda-face.cts";
 import { loveSpotContextIndices } from "@/lib/love-spot-context.mts";
 import type { ConversationSpeaker } from "@/lib/use-love-chat-characters";
+import { Bubble } from "@/components/ui/bubble";
+import { Message, MessageAvatar, MessageContent, MessageFooter } from "@/components/ui/message";
 import { ReplyFace } from "@/components/matilda-face";
 import { runCard } from "@/lib/run-card";
+const replyClock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+
+function ReplyTime({ at }: { at?: number | undefined }) {
+  if (!at || at < 0 || !Number.isFinite(at) || at > 8.64e15) return null;
+  const time = new Date(at);
+  return (
+    <time className="message-finished" dateTime={time.toISOString()} title={time.toLocaleString()}
+      aria-label={`Finished at ${replyClock.format(time)}`}>
+      {replyClock.format(time)}
+    </time>
+  );
+}
+
 export function ChatMessage({
   item,
+  completedAtMs,
   model,
   speaker = { kind: "agent", name: "" },
   threads = [],
@@ -100,6 +117,7 @@ export function ChatMessage({
   onReply?: () => void;
   reference?: string;
   item: Item;
+  completedAtMs?: number | undefined;
   model?: string;
   speaker?: ConversationSpeaker;
   threads?: Thread[];
@@ -276,7 +294,7 @@ export function ChatMessage({
               id: "read-aloud",
               label: speaking ? (speech.canPause ? (speech.paused ? "Resume" : "Pause") : "Stop") : "Read aloud",
               title: speaking ? (speech.canPause ? (speech.paused ? "Resume reading aloud" : "Pause reading aloud") : "Stop reading aloud") : "Read aloud · selected voice",
-              icon: speaking ? (speech.canPause ? (speech.paused ? <Play size={14} /> : <Pause size={14} />) : <StopIcon size={14} />) : <Volume2 size={14} />,
+              icon: speaking ? (speech.canPause ? (speech.paused ? <Play size={14} /> : <Pause size={14} />) : <StopIcon size={14} />) : <SoundIcon size={14} />,
               run: () => {
                 const selected = selectedSpeech.current;
                 selectedSpeech.current = "";
@@ -293,10 +311,8 @@ export function ChatMessage({
     if (speaking && speech?.canPause) speechAction.push({
       id: "stop-read-aloud", label: "Stop reading aloud", icon: <StopIcon size={14} />, run: speech.stop,
     });
-    const modelAction: MessageAction[] = model ? [{ id: "model", label: model, icon: null, run: () => {} }] : [];
     const actions: MessageAction[] = item.text
       ? [
-          ...modelAction,
           ...replyAction(onReply),
           copyTextAction(() => item.text || ""),
           copyAction("Copy reply", () => item.text || ""),
@@ -318,7 +334,55 @@ export function ChatMessage({
             ? [{ id: "fork", label: "Fork chat from here", icon: <BranchIcon size={14} />, run: onFork }]
             : []),
         ]
-      : modelAction;
+      : [];
+    const body = (
+      <>
+        {speaker.name && speaker.name !== "Elpis" && <div className="speaker">{speaker.name}</div>}
+        <div className="message-body">
+          {verdict ? (
+            <section
+              className={verdict.failed ? "plan-card check-failed accent-scope" : "plan-card"}
+              aria-label={verdict.label}
+            >
+              <p className="plan-card-heading">
+                {verdict.mother ? (
+                  <Signpost size={14} aria-hidden="true" />
+                ) : verdict.failed ? (
+                  <CircleX size={14} aria-hidden="true" />
+                ) : (
+                  <CircleCheck size={14} aria-hidden="true" />
+                )}
+                {verdict.heading}
+              </p>
+              <MarkdownText text={verdict.text} reply />
+            </section>
+          ) : (
+            <StreamingReply text={item.text || ""} live={streaming} />
+          )}
+        </div>
+      </>
+    );
+    const footer = (
+      <>
+        {speech?.error?.id === speechId && (
+          <p role="alert" className="text-sm text-destructive">
+            {speech.error.message}
+          </p>
+        )}
+        {(actions.length > 0 || model) && (
+          <InkRow className="message-actions">
+            {model && <span className="message-model" title={`Model: ${model}`}>{model}</span>}
+            {!streaming && <ReplyTime at={completedAtMs} />}
+            <MessageButtons actions={actions} />
+            {speaking && speech && (
+              <OptionSelect size="sm" aria-label="Read aloud speed" value={String(speech.speed)} onChange={event => speech.setSpeed(Number(event.target.value))}>
+                {[0.5, 0.75, 1, 1.25, 1.3, 1.4, 1.5, 1.75, 2].map(value => <option key={value} value={String(value)}>{value}×</option>)}
+              </OptionSelect>
+            )}
+          </InkRow>
+        )}
+      </>
+    );
     return (
       <RightClickMenu
         actions={menuActions(actions)}
@@ -347,51 +411,20 @@ export function ChatMessage({
           />
         }
       >
-        {speaker.kind !== "agent" && (
-          <ReplyFace
-            character={speaker.kind === "character" ? speaker : null}
-            {...(portrait?.expression === undefined ? {} : { expression: portrait.expression })}
-            size={64}
-            className="float-left mb-2 mr-4"
-          />
-        )}
-        {speaker.name && speaker.name !== "Elpis" && <div className="speaker">{speaker.name}</div>}
-        <div className="message-body">
-          {verdict ? (
-            <section
-              className={verdict.failed ? "plan-card check-failed accent-scope" : "plan-card"}
-              aria-label={verdict.label}
-            >
-              <p className="plan-card-heading">
-                {verdict.mother ? (
-                  <Signpost size={14} aria-hidden="true" />
-                ) : verdict.failed ? (
-                  <CircleX size={14} aria-hidden="true" />
-                ) : (
-                  <CircleCheck size={14} aria-hidden="true" />
-                )}
-                {verdict.heading}
-              </p>
-              <MarkdownText text={verdict.text} reply />
-            </section>
-          ) : (
-            <StreamingReply text={item.text || ""} live={streaming} />
-          )}
-        </div>
-        {speech?.error?.id === speechId && (
-          <p role="alert" className="text-sm text-destructive">
-            {speech.error.message}
-          </p>
-        )}
-        {actions.length > 0 && (
-          <InkRow className="message-actions">
-            <MessageButtons actions={actions} />
-            {speaking && speech && (
-              <OptionSelect size="sm" aria-label="Read aloud speed" value={String(speech.speed)} onChange={event => speech.setSpeed(Number(event.target.value))}>
-                {[0.5, 0.75, 1, 1.25, 1.3, 1.4, 1.5, 1.75, 2].map(value => <option key={value} value={String(value)}>{value}×</option>)}
-              </OptionSelect>
-            )}
-          </InkRow>
+        {speaker.kind === "agent" ? <>{body}{footer}</> : (
+          <Message className="companion-reply">
+            <MessageAvatar>
+              <ReplyFace
+                character={speaker.kind === "character" ? speaker : null}
+                expression={portrait?.expression}
+                size={40}
+              />
+            </MessageAvatar>
+            <MessageContent>
+              <Bubble>{body}</Bubble>
+            </MessageContent>
+            <MessageFooter>{footer}</MessageFooter>
+          </Message>
         )}
       </RightClickMenu>
     );

@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { EventEmitter } from "node:events";
 import os from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { mock, test } from "node:test";
 import { followChats, handleWorkflowRoutes } from "./server-workflows.mts";
@@ -12,11 +13,11 @@ const mother = {
   sessionLinks: () => ({ enabled: true, threadId: "router", tickets: [{ title: "Ticket", threadId: "worker" }] }),
   list: async (threads: unknown[]) => threads,
 };
-const mapOf = async (client: object, query = "") => {
+const mapOf = async (client: object, query = "", home?: string) => {
   let output = "";
   const response = { writeHead() {}, end(value: string) { output = value; } };
   const handled = await handleWorkflowRoutes(
-    { client, mother } as never, {} as never, response as never, new URL(`http://localhost/api/sessions-map${query}`), "GET",
+    { client, mother, options: home ? { elpisHome: home } : undefined } as never, {} as never, response as never, new URL(`http://localhost/api/sessions-map${query}`), "GET",
   );
   assert.equal(handled, true);
   return JSON.parse(output);
@@ -302,4 +303,37 @@ test("message history survives restart and ignores delegation, failed sends and 
   assert.deepEqual(after.messages[0], { from, to, at: 7, text: "Ready?", item: "call", turn: "other-turn", source: "steer",
     receipt: { turn: "turn2", item: "item7" } });
   assert.deepEqual(await messagePage(home), after);
+});
+
+test("a cold Map restores previewless families through the engine, including grandchildren and later pages", async t => {
+  const home = createTestTempDir(path.join(os.tmpdir(), "map-history-"));
+  t.after(() => removeTestTempDir(home));
+  const db = new DatabaseSync(path.join(home, "state_5.sqlite"));
+  try {
+    db.exec(`
+      CREATE TABLE threads(id TEXT PRIMARY KEY, archived INTEGER);
+      CREATE TABLE thread_spawn_edges(parent_thread_id TEXT, child_thread_id TEXT);
+      INSERT INTO threads VALUES ('root',0),('lead',0),('child',0),('other',0),('saved',0),('gone',1),
+        ('hidden',0),('private',0),('blocked',0),('unavailable',0);
+      INSERT INTO thread_spawn_edges VALUES ('root','lead'),('lead','child'),('other','saved'),
+        ('other','gone'),('hidden','private'),('blocked','unavailable');
+    `);
+  } finally { db.close(); }
+  const calls: string[] = [];
+  const client = Object.assign(new EventEmitter(), {
+    listThreads: async ({ ancestorThreadId: id, cursor }: { ancestorThreadId?: string; cursor?: string }) => {
+      if (!id) return { data: [{ id: "root" }, { id: "other" }, { id: "saved", parentThreadId: "other" }, { id: "blocked" }] };
+      calls.push(id + (cursor ?? ""));
+      if (id === "blocked") throw new Error("unavailable");
+      if (!cursor) return { data: [{ id: "lead", parentThreadId: "root" }], nextCursor: "next" };
+      return { data: [{ id: "child", parentThreadId: "lead" }], nextCursor: "next" };
+    },
+    workflowHistory: async () => ({ data: [] }),
+  });
+  const result: SessionsGraph = await mapOf(client, "", home);
+  assert.deepEqual(calls.sort(), ["blocked", "root", "rootnext"]);
+  assert.deepEqual(result.edges.map(edge => edge.source + "/" + edge.target).sort(),
+    ["thread:lead/thread:child", "thread:other/thread:saved", "thread:root/thread:lead"]);
+  await mapOf(client, "?all=1", home);
+  assert.equal(calls.length, 3, "the two views share the same reading");
 });

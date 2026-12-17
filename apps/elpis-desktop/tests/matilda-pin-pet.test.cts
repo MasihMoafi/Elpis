@@ -350,6 +350,14 @@ test('pinned chat accepts text and images during a reply', async (t: import('nod
     element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
   });
   await mini.getByRole('img', { name: 'paste.png' }).waitFor();
+  const insets = await mini.locator('.matilda-mini-composer').evaluate((form: HTMLElement) => {
+    const box = form.getBoundingClientRect();
+    const text = form.querySelector('textarea')!.getBoundingClientRect();
+    const chip = form.querySelector('[data-slot="attachment-chip"]')!.getBoundingClientRect();
+    return [chip.left - box.left - form.clientLeft, chip.top - box.top - form.clientTop,
+      Math.abs(chip.left - text.left), text.top - chip.bottom].map(Math.round);
+  });
+  assert.deepEqual(insets, [17, 15, 0, 12], 'the pinned composer shares the editor inset and image gap');
   const second = post();
   await send.click();
   const body = (await second).postDataJSON();
@@ -638,7 +646,17 @@ test('Matilda fits short replies, wraps long messages and leaves an empty draft 
   const rounded = () => strip.evaluate(el => [el, ...el.querySelectorAll('button')]
     .every(node => parseFloat(getComputedStyle(node).borderTopLeftRadius) > 0));
   assert.ok(await rounded(), 'hover shows a rounded toolbar with rounded controls');
-  await strip.getByRole('button', { name: 'Unpin Matilda' }).focus();
+  const unpin = strip.getByRole('button', { name: 'Unpin Matilda' });
+  await field.focus();
+  const face = (await page.locator('.matilda-face').boundingBox())!;
+  const end = (await unpin.boundingBox())!;
+  const x = end.x + end.width / 2, y = end.y + end.height / 2;
+  const cornerX = x < face.x + face.width / 2 ? face.x + 2 : face.x + face.width - 2;
+  const cornerY = y < face.y + face.height / 2 ? face.y + 2 : face.y + face.height - 2;
+  await page.mouse.move(cornerX, cornerY, { steps: 10 });
+  await page.mouse.move(x, y, { steps: 12 });
+  assert.equal(await unpin.evaluate(el => el.matches(':hover')), true, 'the end button remains reachable over the corner');
+  await unpin.focus();
   assert.ok(await rounded(), 'keyboard focus preserves the toolbar corners');
   await field.focus();
   const mainSize = await page.locator('.composer textarea').first().evaluate(e => parseFloat(getComputedStyle(e).fontSize));

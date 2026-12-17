@@ -1,0 +1,61 @@
+import type { Page } from 'playwright-core';
+import type { CodebaseFixture } from './codebase-report-fixture.cts';
+const { test }: typeof import('node:test') = require('node:test');
+const assert: typeof import('node:assert/strict') = require('node:assert/strict');
+const { fixture }: { fixture(options: object): Promise<{ page: Page; errors: string[]; close(): Promise<void> }> } =
+  require('./parity-fixture.cts');
+const { report, PROJECTS, routes }: CodebaseFixture = require('./codebase-report-fixture.cts');
+
+test('a saved report stays sortable during a failed refresh and retries in the same section', async () => {
+  const snapshot = report('demo');
+  const files = Array.from({ length: 28 }, (_, i) => ['src/file-' + i + '.ts', i === 27 ? 1 : i === 26 ? 750 : 1000]);
+  const day = new Date().toISOString().slice(0, 10);
+  const changes = files.map((_, i) => [i, 50 - i]);
+  const saved = { ...snapshot, churnFiles: files, churnLog: [[day, changes], [day, [[26, 1]]]] };
+  const wait = Promise.withResolvers<void>();
+  let attempts = 0;
+  const f = await fixture({ width: 1320, height: 780, routes: {
+    ...routes(PROJECTS, '/work/demo'),
+    '/api/codebase/report': async (_: unknown, url: URL) => {
+      if (url.searchParams.get('preferSaved') === '1') return { savedAt: Date.now() - 150000, report: saved };
+      if (++attempts === 1) {
+        await wait.promise;
+        return { __http: 503, error: 'Could not refresh the repository.' };
+      }
+      return { ...saved, churnLog: [[day, [[5, 120]]]] };
+    },
+  } });
+  try {
+    const { page } = f;
+    await page.locator('aside.sidebar .thread-row').first().click();
+    await page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true }).click();
+    await page.getByRole('radio', { name: 'Codebase', exact: true }).click();
+    const frame = page.frameLocator('iframe[title="Codebase"]');
+    await frame.getByRole('status').filter({ hasText: 'Refreshing…' }).waitFor();
+    await frame.getByRole('button', { name: 'Churn', exact: true }).click();
+    const table = frame.getByRole('table', { name: 'Size today against churn' });
+    const first = table.locator('tbody tr:first-child td:first-child');
+    await first.waitFor();
+    assert.equal(await first.innerText(), 'src/file-0.ts');
+    assert.equal(await table.locator('tbody tr').count(), 25);
+    const sort = (name: string) => table.getByRole('button', { name: 'Sort by ' + name, exact: true }).click();
+    await sort('Times over');
+    assert.equal(await first.innerText(), 'src/file-27.ts', 'sort the full result, even rows behind Show more');
+    await sort('Times over');
+    assert.equal(await first.innerText(), 'src/file-25.ts');
+    await sort('Changes');
+    assert.equal(await first.innerText(), 'src/file-26.ts');
+    await frame.getByRole('button', { name: /Show 3 more/ }).click();
+    assert.equal(await table.locator('tbody tr').count(), 28);
+    wait.resolve();
+    const retry = frame.getByRole('button', { name: 'Retry' });
+    await retry.waitFor();
+    assert.equal(await first.innerText(), 'src/file-26.ts');
+    await retry.click();
+    await table.getByText('src/file-5.ts', { exact: true }).waitFor();
+    await table.getByText('src/file-26.ts', { exact: true }).waitFor({ state: 'detached' });
+    assert.equal(await first.innerText(), 'src/file-5.ts');
+    assert.equal(attempts, 2);
+    assert.deepEqual(f.errors, []);
+  } finally { wait.resolve(); await f.close(); }
+});

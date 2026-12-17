@@ -70,6 +70,13 @@ test('a restored worker recovers its missing lead once and shows the same main c
     }
     assert.equal(await map.locator('.react-flow__node').count(), 5);
     assert.deepEqual(limits, ['1'], 'only the missing parent needs a small lookup');
+    const { chooseOption } = require('./controls.cts');
+    const mainChat = map.getByLabel('Main chat', { exact: true });
+    await chooseOption(mainChat, other.id);
+    await map.locator('[data-id="thread:outside"]').waitFor();
+    assert.equal(await map.locator('[data-id="thread:nested"]').count(), 0);
+    await chooseOption(mainChat, root.id);
+    await map.locator('[data-id="thread:nested"]').waitFor();
     assert.ok(ancestors.includes(root.id));
     assert.deepEqual(ancestors.filter(id => id !== root.id && id !== lead.id), []);
     assert.deepEqual(f.requests.filter(({ path }) => /^\/api\/threads\/(worker|review)(\/|$)/.test(path)), []);

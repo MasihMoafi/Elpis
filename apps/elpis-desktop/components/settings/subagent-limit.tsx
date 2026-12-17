@@ -9,6 +9,7 @@ import { useSaver } from "./use-saver";
 
 export function SubagentLimit({ settings }: { settings: ElpisSettings }) {
   const saved = settings.options?.subagentLimit ?? null;
+  const fallback = settings.agents?.chatDefault;
   const [draft, setDraft] = useState<string | null>(null);
   const saver = useSaver();
   const value = draft ?? String(saved ?? "");
@@ -30,14 +31,15 @@ export function SubagentLimit({ settings }: { settings: ElpisSettings }) {
     <SettingsGroup title="Subagents">
       <SettingRow
         title="Parallel subagents"
-        description="How many helpers can work at once. The main chat is counted separately."
+        description={fallback === undefined ? "Helpers at once, excluding the main chat."
+          : `The engine allows ${fallback} helpers by default. The main chat is separate.`}
       >
         <Input
           type="number"
           className="w-32 max-w-full"
           min={1}
           step={1}
-          placeholder="Default"
+          placeholder={String(fallback ?? "Engine default")}
           aria-label="Parallel subagents"
           aria-invalid={draft !== null && !valid}
           value={value}
@@ -65,7 +67,9 @@ export function SubagentLimit({ settings }: { settings: ElpisSettings }) {
           )
         }>
           {saved !== null && (
-            <Button variant="ghost" disabled={busy} onClick={() => save(null)}>Use default</Button>
+            <Button variant="ghost" disabled={busy} onClick={() => save(null)}>
+              {fallback === undefined ? "Use engine default" : `Use default (${fallback})`}
+            </Button>
           )}
           <Button
             aria-label="Save subagent limit"

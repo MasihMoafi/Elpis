@@ -1,7 +1,7 @@
 /* The saved chat size stays fixed. Only the conversation scrolls. */
 :root { --matilda-panel:var(--recessed); }
 .dark { --matilda-panel:var(--card); }
-.hud-popover.matilda-mini-popup { --mini-gap:var(--chat-control-gap); --mini-section:12px; position:absolute; z-index:1; display:flex; flex-direction:column; padding:var(--mini-section) 16px var(--mini-gap); overflow:hidden; background:var(--matilda-panel); }
+.hud-popover.matilda-mini-popup { container:mini-panel / size; --mini-gap:var(--chat-control-gap); --mini-section:var(--chat-action-gap); position:absolute; z-index:1; display:flex; flex-direction:column; padding:var(--mini-section) 16px var(--mini-gap); overflow:hidden; background:var(--matilda-panel); }
 .matilda-mini-popup .matilda-chat-grip { position:absolute; inset:4px auto auto 4px; width:24px; height:24px; padding:0; cursor:nwse-resize; touch-action:none; color:var(--muted-foreground); }
 .matilda-chat-grip::after { content:""; width:11px; height:11px; border:2px solid currentColor; border-width:2px 0 0 2px; border-start-start-radius:var(--radius-sm); }
 .matilda-mini-popup[data-side="bottom"] .matilda-chat-grip { cursor:nesw-resize; }
@@ -11,13 +11,17 @@
 .matilda-mini-bar { display:flex; flex:none; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; }
 .matilda-mini-inbox { display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:9rem; margin-top:var(--mini-section); padding-bottom:var(--mini-section); border-bottom:1px solid var(--hairline); overflow:auto; overscroll-behavior:contain; }
 .matilda-mini-inbox > button { min-height:var(--row-h); }
-/* Keep the slim field independent of the main .composer keyboard shortcuts and fixed empty height. */
+/* Short panels keep the inline controls so the history still has room to scroll. */
 .matilda-mini-composer {
   display:grid; grid-template-columns:auto minmax(0, 1fr) auto auto; flex:none; align-items:center; column-gap:4px; padding:4px; margin-top:var(--mini-gap);
   background:var(--composer); border:1px solid var(--hud-edge); box-shadow:var(--elevation-composer);
   border-radius:var(--corner-radius-lg, var(--cut-lg) 0); corner-shape:var(--corner-shape, bevel);
 }
 .matilda-mini-composer:has(textarea:focus-visible) { border-color:var(--primary); box-shadow:var(--composer-shadow); }
+.matilda-mini-composer > [data-slot="attachment-chips"] {
+  grid-column:1 / -1; min-width:0; max-height:min(20cqh, 6rem); overflow:auto;
+  padding:0; margin-bottom:var(--chat-action-gap);
+}
 .matilda-mini-composer .dictation-control { margin-top:0; }
 .matilda-mini-composer .dictation-buttons > button { width:var(--control-h); height:var(--control-h); }
 .matilda-mini-composer > .composer-audio-status { grid-column:1 / -1; }
@@ -25,6 +29,7 @@
 .matilda-mini-composer:has(.dictation-buttons > button + button) {
   row-gap:4px;
   & > textarea { grid-column:2 / 4; }
+  &:has(> [data-slot="attachment-chips"]) > .dictation-control { grid-row:3; }
   & > .dictation-control { grid-row:2; grid-column:3 / -1; justify-self:end; }
   & > .composer-audio-status { grid-column:1 / 3; padding-inline-start:4px; }
   & .dictation-status:not(:empty) { padding-top:0; }
@@ -36,6 +41,26 @@
 .matilda-mini-composer textarea:focus-visible { outline:none; }
 .matilda-mini-composer textarea { font-size:inherit; }
 .matilda-mini-composer textarea::placeholder { white-space:nowrap; text-overflow:ellipsis; }
+@container mini-panel (min-height: 280px) {
+  .matilda-mini-composer {
+    --toolbar-inset:var(--chat-control-gap);
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    column-gap:var(--toolbar-inset);
+    padding:var(--chat-content-block) var(--toolbar-inset) var(--toolbar-inset) var(--chat-content-inset);
+    & > [data-slot="attachment-chips"] { margin-right:calc(var(--chat-content-inset) - var(--toolbar-inset)); }
+    & > textarea {
+      grid-column:1 / -1; grid-row:1; padding:0;
+      margin:0 calc(var(--chat-content-inset) - var(--toolbar-inset)) var(--chat-control-gap) 0;
+      max-height:min(24cqh, 96px);
+    }
+    & > button:first-of-type { justify-self:start; }
+    &:has(> [data-slot="attachment-chips"]) > textarea { grid-row:2; }
+    &:has(.dictation-buttons > button + button) {
+      & > textarea, & > .composer-audio-status { grid-column:1 / -1; }
+      & > .dictation-control, &:has(> [data-slot="attachment-chips"]) > .dictation-control { grid-row:auto; grid-column:2; }
+    }
+  }
+}
 /* Positioned, so the screen-reader labels inside stay inside it instead of stretching the panel. Messages fade at its top
    and bottom edges, inside the padding, rather than being cut mid-line. */
 .matilda-mini-messages { --fade:var(--mini-section); position:relative; display:flex; flex-direction:column; gap:calc(4 * var(--spacing)); min-height:0; flex:1 1 0; overflow:auto; overscroll-behavior:contain; padding-block:var(--fade) var(--mini-gap); padding-inline:4px; margin-inline:-4px; overflow-wrap:anywhere;
@@ -88,7 +113,10 @@ html.matilda-dragging { user-select:none; -webkit-user-select:none; }
 .matilda-float[data-controls="below"] .matilda-float-controls { top:calc(100% + 4px); bottom:auto; }
 .matilda-float :is(.matilda-resize, .matilda-float-controls) { opacity:0; pointer-events:none; transition:opacity 120ms; }
 /* A focused draft must not prevent hovering the portrait. Hidden controls leave the chat underneath clickable. */
-.matilda-float:has(:is(.matilda-face, .matilda-resize, .matilda-float-controls):is(:hover, :focus-within))
+/* The pointer crosses the transparent corners of the portrait on its way to the end buttons.
+   Keep the full square as the hover target, excluding the separate chat and alert panels. */
+.matilda-float:is(:hover:not(:has(.matilda-mini-popup:hover, .matilda-alert-popup:hover)),
+  :has(:is(.matilda-face, .matilda-resize, .matilda-float-controls):focus-within))
   :is(.matilda-resize, .matilda-float-controls) { opacity:1; pointer-events:auto; }
 @media (prefers-reduced-motion: reduce) { .matilda-float :is(.matilda-resize, .matilda-float-controls) { transition:none; } }
 /* Keeps the hover across the 4px between her and her controls. */

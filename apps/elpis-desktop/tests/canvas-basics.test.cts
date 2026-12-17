@@ -295,12 +295,12 @@ test('Project activity keeps folder checkpoints and reads delivery only for a di
       if (url.pathname === '/api/codebase/ledger') reads.push(url.searchParams.get('root'));
     });
     await page.getByRole('button', { name: 'Workflows', exact: true }).click();
-    await page.getByRole('button', { name: 'Project activity', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Workflow request', exact: true }).waitFor();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('elpis:project-activity', { detail: '/work' })));
     const activity = page.getByRole('dialog', { name: 'Project activity', exact: true });
     const picker = activity.getByRole('combobox', { name: 'Project', exact: true });
     const delivery = activity.getByRole('region', { name: 'Project delivery' });
-    await picker.click();
-    await page.locator('[data-project-root="/work"]').click();
+    await activity.waitFor();
     await activity.getByRole('article', { name: 'Chat checkpoints' }).getByText('Fix the parser').waitFor();
     const open = delivery.getByRole('button', { name: 'Open demo' });
     await open.waitFor();
@@ -329,7 +329,7 @@ test('Project activity keeps folder checkpoints and reads delivery only for a di
   } finally { await f.close(); }
 });
 
-test('a legacy Roadmap preference opens the Board and Project activity shares its project without losing the draft', async () => {
+test('a legacy Roadmap preference opens the Board without Activity and project changes keep its draft', async () => {
   const projects = [
     { id: 'one', name: 'Desktop', cwd: '/tmp/desktop' },
     { id: 'two', name: 'Study', cwd: '/tmp/study' },
@@ -348,20 +348,16 @@ test('a legacy Roadmap preference opens the Board and Project activity shares it
     const canvas = page.getByRole('region', { name: 'Workflows', exact: true });
     const request = canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
     const project = canvas.getByRole('button', { name: 'Choose project', exact: true });
-    const trigger = page.getByRole('button', { name: 'Project activity', exact: true });
-    const activity = page.getByRole('dialog', { name: 'Project activity', exact: true });
-    const picker = activity.getByRole('combobox', { name: 'Project', exact: true });
     await request.waitFor();
     assert.equal(await page.getByRole('radio', { name: 'Roadmap', exact: true }).count(), 0);
-    assert.equal(await activity.count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Project activity', exact: true }).count(), 0);
+    assert.equal(await canvas.getByText('Activity', { exact: true }).count(), 0);
     assert.equal(await project.getAttribute('title'), '/tmp/desktop');
     const goal = 'Review the notes.\nKeep the examples.';
     await request.fill(goal);
-    await trigger.click();
-    await picker.click();
-    await page.locator('[data-project-root="/tmp/study"]').click();
-    await page.keyboard.press('Escape');
-    await activity.waitFor({ state: 'hidden' });
+    await project.click();
+    await page.getByRole('menuitem', { name: /Study/ }).click();
+    await project.filter({ hasText: 'Study' }).waitFor();
     assert.equal(await project.getAttribute('title'), '/tmp/study');
     assert.equal(await request.inputValue(), goal);
     assert.deepEqual(f.posts.filter(post => ['/api/canvas/plan', '/api/threads', '/api/workflows/run'].includes(post.path)), []);
@@ -374,10 +370,7 @@ test('a legacy Roadmap preference opens the Board and Project activity shares it
     await project.click();
     await page.getByRole('menuitem', { name: /Desktop/ }).click();
     await project.filter({ hasText: 'Desktop' }).waitFor();
-    await trigger.click();
-    assert.equal(await picker.getAttribute('title'), '/tmp/desktop');
-    await activity.getByRole('button', { name: 'Close project activity', exact: true }).click();
-    await activity.waitFor({ state: 'hidden' });
+    assert.equal(await project.getAttribute('title'), '/tmp/desktop');
     assert.equal(await request.inputValue(), goal);
     assert.equal(f.posts.filter(post => post.path === '/api/canvas/plan').length, 1);
     assert.deepEqual(f.errors, []);

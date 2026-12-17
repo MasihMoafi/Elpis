@@ -199,6 +199,7 @@ export function ProjectDialog({
   const [busy, setBusy] = useState(false),
     [name, setName] = useState(""),
     [cwd, setCwd] = useState(""),
+    [missing, setMissing] = useState(false),
     [error, setError] = useState("");
   const knownFolders = [
     ...new Set(
@@ -207,34 +208,46 @@ export function ProjectDialog({
       ),
     ),
   ];
+  function changeFolder(folder: string) {
+    setCwd(folder);
+    setMissing(false);
+    setError("");
+  }
   useEffect(() => {
     if (editing !== undefined) {
       setName(editing?.name ?? "");
-      setCwd(editing?.cwd ?? "");
-      setError("");
+      changeFolder(editing?.cwd ?? "");
     }
   }, [editing]);
   async function browse() {
     try {
       const folder = await window.elpisDesktop?.chooseFolder?.();
       if (folder) {
-        setError("");
-        setCwd(folder);
+        changeFolder(folder);
         if (!name.trim()) setName(folder.split("/").filter(Boolean).at(-1) || folder);
       }
     } catch (e) {
       setError(message(e));
     }
   }
-  async function save(event: React.FormEvent) {
-    event.preventDefault();
+  async function save(action: "check" | "create") {
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
-      const folder = window.elpisDesktop?.resolveFolder
-        ? await window.elpisDesktop.resolveFolder(cwd.trim())
-        : cwd.trim().replace(/\/+$/, "") || "/";
-      if (!cwd.trim().startsWith("/")) throw Error("Choose an absolute folder path.");
+      const path = cwd.trim();
+      if (!path.startsWith("/")) throw Error("Choose an absolute folder path.");
+      const desktop = window.elpisDesktop;
+      const folder = desktop?.projectFolder
+        ? await desktop.projectFolder(path, action)
+        : desktop?.resolveFolder
+          ? await desktop.resolveFolder(path)
+          : path.replace(/\/+$/, "") || "/";
+      if (folder === null) {
+        setMissing(true);
+        return;
+      }
+      setMissing(false);
       const existing = projects.find(project => project.cwd === folder);
       if (existing && existing.id !== editing?.id)
         throw Error(`This folder already belongs to “${existing.name}”. Choose it from the project menu.`);
@@ -245,6 +258,7 @@ export function ProjectDialog({
       });
       onClose();
     } catch (e) {
+      setMissing(false);
       setError(message(e));
     } finally {
       setBusy(false);
@@ -266,7 +280,8 @@ export function ProjectDialog({
         </AlertDialogHeader>
         <form
           onSubmit={event => {
-            void save(event);
+            event.preventDefault();
+            if (!missing) void save("check");
           }}
           className="grid gap-4"
         >
@@ -287,10 +302,7 @@ export function ProjectDialog({
             <OptionSelect
               aria-label="Working folder"
               value={cwd}
-              onChange={e => {
-                setCwd(e.target.value);
-                setError("");
-              }}
+              onChange={e => changeFolder(e.target.value)}
               required
               disabled={busy}
             >
@@ -317,16 +329,18 @@ export function ProjectDialog({
               <Input
                 aria-label="Workspace directory"
                 value={cwd}
-                onChange={e => {
-                  setCwd(e.target.value);
-                  setError("");
-                }}
+                onChange={e => changeFolder(e.target.value)}
                 placeholder="Absolute folder path"
                 maxLength={4096}
                 disabled={busy}
               />
             </label>
           </Disclosure>
+          {missing && (
+            <p role="status" className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+              Create <bdi>{cwd.trim()}</bdi> and any missing parent folders?
+            </p>
+          )}
           {error && (
             <p role="alert" className="text-sm text-destructive">
               {error}
@@ -336,13 +350,19 @@ export function ProjectDialog({
             <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              disabled={busy || !cwd.trim()}
-              disabledReason={busy ? "Saving the project…" : "Choose a project folder."}
-            >
-              {busy ? "Saving…" : "Save project"}
-            </Button>
+            {missing ? (
+              <Button type="button" disabled={busy} onClick={() => void save("create")}>
+                {busy ? "Creating…" : "Create folder and save"}
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                disabled={busy || !cwd.trim()}
+                disabledReason={busy ? "Saving the project…" : "Choose a project folder."}
+              >
+                {busy ? "Saving…" : "Save project"}
+              </Button>
+            )}
           </AlertDialogFooter>
         </form>
       </AlertDialogContent>

@@ -16,7 +16,7 @@ type Props = {
 
 export function WorkspaceRecovery({ session, composer, attachmentsState, drafts, editDraft }: Props) {
   const { selected } = session,
-    { text, pickedMentions } = composer,
+    { hasText, pickedMentions } = composer,
     { attachments, setAttachments } = attachmentsState;
   const { savedDraft, savedMentions, saveDraft, saveAttachments } = drafts;
   const recoveredEdit = selected ? savedDraft(`recovery-${selected.id}`) : "";
@@ -36,9 +36,9 @@ export function WorkspaceRecovery({ session, composer, attachmentsState, drafts,
             <Button
               variant="outline"
               size="sm"
-              disabled={!!text.trim() || attachments.length > 0}
+              disabled={hasText || attachments.length > 0}
               title={
-                text.trim() || attachments.length
+                hasText || attachments.length
                   ? "Keep or clear your current draft before restoring this message."
                   : undefined
               }
@@ -53,7 +53,7 @@ export function WorkspaceRecovery({ session, composer, attachmentsState, drafts,
             >
               Use in composer
             </Button>
-            {(!!text.trim() || attachments.length > 0) && (
+            {(hasText || attachments.length > 0) && (
               <span>Your current draft is kept. Save it, or clear it to restore the unsent message.</span>
             )}
           </div>

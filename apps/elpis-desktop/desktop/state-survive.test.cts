@@ -239,6 +239,28 @@ test("only the app main frame can read state or choose a folder; cancel has no s
   assert.equal(await handlers.get("elpis:folder:resolve")!(own, dir), fs.realpathSync(dir));
   await assert.rejects(() => handlers.get("elpis:folder:resolve")!(own, file), /folder/);
   await assert.rejects(() => handlers.get("elpis:folder:resolve")!(own, "relative"), /absolute/);
+  const resolve = handlers.get("elpis:folder:resolve")!;
+  const target = path.join(dir, "Projects", "پروژه 1");
+  await assert.rejects(() => resolve(foreign, target, "create"), /application/);
+  await assert.rejects(() => resolve(own, target), /unavailable/);
+  assert.equal(await resolve(own, target, "check"), null);
+  assert.equal(fs.existsSync(path.dirname(target)), false, "checking a path creates nothing");
+  assert.equal(await resolve(own, target, "create"), fs.realpathSync(target));
+  assert.equal(await resolve(own, target, "check"), fs.realpathSync(target));
+  await assert.rejects(() => resolve(own, target, "create"), /already exists/);
+  fs.writeFileSync(file, "keep me");
+  for (const action of ["check", "create"]) {
+    await assert.rejects(() => resolve(own, file, action), /file|already exists/);
+    await assert.rejects(() => resolve(own, path.join(file, "child"), action), /folder/);
+    await assert.rejects(() => resolve(own, "relative", action), /absolute/);
+  }
+  assert.equal(fs.readFileSync(file, "utf8"), "keep me");
+  if (process.getuid && process.getuid() !== 0) {
+    const locked = path.join(dir, "locked");
+    fs.mkdirSync(locked, { mode: 0o500 });
+    await assert.rejects(() => resolve(own, path.join(locked, "new"), "create"), /where you can write/);
+    assert.deepEqual(fs.readdirSync(locked), []);
+  }
   dispose();
   assert.equal(handlers.size, 0);
 });

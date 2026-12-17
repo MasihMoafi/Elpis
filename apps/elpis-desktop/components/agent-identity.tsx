@@ -1,4 +1,4 @@
-import { GitBranch } from "lucide-react";
+import { BranchIcon } from "@/components/elpis-icons";
 import { providerLabel, subscriptionOf } from "@/lib/api";
 
 const palette = [
@@ -116,7 +116,7 @@ export function AgentIdentity({
         aria-label={subagent ? "Subagent" : `Agent mark ${mark}`}
         title={subagent ? "Subagent" : undefined}
       >
-        {subagent ? <GitBranch aria-hidden="true" /> : (
+        {subagent ? <BranchIcon aria-hidden="true" /> : (
           <svg aria-hidden="true" viewBox="0 0 9 9" className="size-5" fill="currentColor">
             {Array.from({ length: 28 }, (_, bit) => {
               if (!((hash >>> bit) & 1)) return null;

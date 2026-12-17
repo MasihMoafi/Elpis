@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronUp, CornerDownLeft, LoaderCircle, Paperclip, Pencil, SendHorizontal, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, CornerDownLeft, LoaderCircle, Pencil, Trash2, X } from "lucide-react";
+import { AttachIcon, SendIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
@@ -105,7 +106,7 @@ function Tray({
             </Action>
           )}
           <Action label="Send all" sendQueue disabled={busy || compacting || !!sendDisabled} run={origin => send(origin)}>
-            {busy ? <LoaderCircle className="motion-safe:animate-spin" /> : <SendHorizontal />}
+            {busy ? <LoaderCircle className="motion-safe:animate-spin" /> : <SendIcon size={18} />}
           </Action>
         </div>
       )}
@@ -120,7 +121,7 @@ function Tray({
                 {!multiple && <span className="shrink-0 text-xs font-medium text-muted-foreground">{count}</span>}
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                   {!!item.attachments.length && (
-                    <Paperclip className="size-(--icon-size) shrink-0 text-muted-foreground" aria-label="Attachments" />
+                    <AttachIcon aria-hidden="false" className="size-(--icon-size) shrink-0 text-muted-foreground" aria-label="Attachments" />
                   )}
                   <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere" dir="auto" title={preview(item)}>
                     {preview(item)}

@@ -3,10 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import type { Attachment } from "@/lib/attachments";
 import type { Thread } from "@/lib/api";
+import type { useComposerState } from "@/lib/use-composer-state";
 
 type Session = { thread: Thread | null; text: string; attachments: Attachment[] };
 /** Each pane runs the existing chat surface, with its own composer and subscription to the same bridge. */
-export function useSessionSplit(session: Session, focus: () => void, promote: (session: Session) => void) {
+export function useSessionSplit(
+  { thread: selected, editor, attachments }: Omit<Session, "text"> & Pick<ReturnType<typeof useComposerState>, "editor">,
+  focus: () => void,
+  promote: (session: Session) => void,
+) {
   const [pane, setPane] = useState(false);
   const [thread, setThread] = useState<Thread | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -57,8 +62,18 @@ export function useSessionSplit(session: Session, focus: () => void, promote: (s
     };
   }, []);
   useEffect(() => {
-    if (pane) window.parent.postMessage({ type: "elpis:pane-state", session }, location.origin);
-  }, [pane, session.thread, session.text, session.attachments]);
+    if (!pane) return;
+    let last: string | undefined;
+    function publish() {
+      const { text } = editor.read();
+      if (text === last) return;
+      last = text;
+      const session = { thread: selected, text, attachments };
+      window.parent.postMessage({ type: "elpis:pane-state", session }, location.origin);
+    }
+    publish();
+    return editor.subscribe(publish);
+  }, [pane, selected, editor, attachments]);
   const close = () => {
     if (pane) window.parent.postMessage({ type: "elpis:close-pane" }, location.origin);
     else if (other.current) {

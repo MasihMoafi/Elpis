@@ -196,7 +196,12 @@ function agentLimits(config: Config, userConfig?: Config) {
   const { limit, source, v2 } = configuredSubagents(config);
   // The merged read normalizes max_threads. Writing the new spelling beside it makes the file invalid.
   const key = source !== V2_LIMIT && userConfig?.agents?.max_threads != null ? LEGACY_LIMIT : source;
-  return { graph: 256, atOnce: Math.min(32, limit ?? (v2 ? 3 : 6)), source: key };
+  const fallback = v2 ? 3 : 6;
+  // Removing a v2-specific override exposes any shared value underneath it.
+  const inherited = source === V2_LIMIT
+    ? configuredSubagents({ ...config, features: { ...config.features, multi_agent_v2: true } }).limit
+    : null;
+  return { graph: 256, atOnce: Math.min(32, limit ?? fallback), source: key, chatDefault: inherited ?? fallback };
 }
 
 /** The version of the user's config layer: the one a write must quote. */

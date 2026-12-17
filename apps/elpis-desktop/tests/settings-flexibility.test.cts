@@ -10,10 +10,12 @@ const { controlValue } = require('./controls.cts');
 // Masih, 23 Oct: the section titles "wouldn't make sense if I could just change the order"; "Don't make users change them".
 test('SETTINGS: Configuration owns model edits and preserves custom model drafts across pages', async () => {
   let reject = false;
+  const saving = Promise.withResolvers<void>();
   let settings = { version: 'v1', main: { model: 'sol', provider: 'openai' }, background: { model: null, provider: null },
     providers: [{ id: 'openai', displayName: 'OpenAI' }], smartPrune: { enabled: false, explicitOverride: {} },
     memory: { generate: null, use: null, extractionModel: null, consolidationModel: null }, write: { available: true } };
-  const f = await fixture({ height: 1080, routes: { '/api/settings': (body?: { main: { model?: string; provider?: string } }) => {
+  const f = await fixture({ height: 1080, routes: { '/api/settings': async (body?: { main: { model?: string; provider?: string } }) => {
+    if (body) await saving.promise;
     if (body && reject) return { __http: 409, error: 'Settings changed elsewhere. Reload before saving.' };
     if (body) settings = { ...settings, version: 'v2', main: { ...settings.main, ...body.main } };
     return settings;
@@ -37,6 +39,9 @@ test('SETTINGS: Configuration owns model edits and preserves custom model drafts
     await custom.locator('summary').click();
     assert.equal(await model.inputValue(), 'my-local-model', 'clearing search folds the editor without losing the draft');
     await f.page.getByRole('button', { name: 'Save main model', exact: true }).click();
+    await f.page.getByRole('button', { name: 'Save main model', exact: true }).filter({ hasText: 'Saving' }).waitFor();
+    assert.equal((await control.innerText()).trim(), 'my-local-model');
+    saving.resolve();
     await f.page.getByRole('status').filter({ hasText: 'Main model saved' }).waitFor();
     assert.deepEqual(f.posts.find((post: { path: string }) => post.path === '/api/settings').body, { version: 'v1', main: { model: 'my-local-model' } });
     await f.page.reload(); await openSettings(f.page);
@@ -54,7 +59,32 @@ test('SETTINGS: Configuration owns model edits and preserves custom model drafts
     await f.page.getByRole('alert').filter({ hasText: 'Settings changed elsewhere' }).waitFor();
     assert.equal(await draft.inputValue(), 'keep-this-draft', 'a rejected save preserves the custom model draft');
     assert.deepEqual(f.errors, []);
-  } finally { await f.close(); }
+  } finally { saving.resolve(); await f.close(); }
+});
+
+test('Configuration shows the chosen effort during a slow save and restores the confirmed choice on refusal', async () => {
+  const { settingsBody } = require('./settings-fixture.cts');
+  const { chooseOption } = require('./controls.cts');
+  const saving = Promise.withResolvers<void>();
+  const f = await fixture({ routes: {
+    '/api/settings': async (body: unknown) => {
+      if (!body) return settingsBody({ options: { reasoningEffort: 'medium' } });
+      await saving.promise;
+      return { __http: 409, error: 'Settings changed elsewhere' };
+    },
+  } });
+  try {
+    await openSettings(f.page, 'Configuration');
+    const effort = f.page.getByRole('combobox', { name: 'Default reasoning effort', exact: true });
+    await chooseOption(effort, 'high');
+    assert.equal(await controlValue(effort), 'high');
+    assert.equal(await effort.isDisabled(), true);
+    saving.resolve();
+    await f.page.getByRole('alert').filter({ hasText: 'Settings changed elsewhere' }).waitFor();
+    assert.equal(await controlValue(effort), 'medium');
+    assert.equal(await effort.isEnabled(), true);
+    assert.deepEqual(f.errors, []);
+  } finally { saving.resolve(); await f.close(); }
 });
 
 test('Configuration saves the Codex system proxy choice and respects managed settings', async () => {
@@ -102,7 +132,7 @@ test('Parallel subagents preserves a rejected draft, saves a helper count and re
     '/api/settings': (body?: { options: { subagentLimit: number | null } }) => {
       if (body && reject) return { __http: 409, error: 'Concurrent settings edit' };
       if (body) saved = body.options.subagentLimit;
-      return settingsBody({ options: { subagentLimit: saved } });
+      return settingsBody({ options: { subagentLimit: saved }, agents: { chatDefault: 6 } });
     },
   } });
   try {
@@ -115,6 +145,7 @@ test('Parallel subagents preserves a rejected draft, saves a helper count and re
     };
     await open();
     assert.equal(await field.inputValue(), '');
+    assert.equal(await field.getAttribute('placeholder'), '6');
     await field.fill('0');
     assert.equal(await save.isDisabled(), true);
     await field.fill('9');
@@ -129,7 +160,7 @@ test('Parallel subagents preserves a rejected draft, saves a helper count and re
     await open();
     assert.equal(await field.inputValue(), '9');
     const group = f.page.locator('.settings-group').filter({ has: field });
-    await group.getByRole('button', { name: 'Use default', exact: true }).click();
+    await group.getByRole('button', { name: 'Use default (6)', exact: true }).click();
     await f.page.getByText('Saved. Running helpers can finish.', { exact: false }).first().waitFor();
     assert.equal(saved, null);
     assert.equal(await field.inputValue(), '');

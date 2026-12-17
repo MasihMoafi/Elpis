@@ -9,7 +9,7 @@ import { AttachmentChips } from "@/components/attachment-chips";
 import { useMatildaImages } from "@/components/use-matilda-images";
 import { transferFiles, inlineMediaUrl } from "@/lib/attachments";
 import { entryKey, rememberSubmittedMessages, submittedContent, withSubmittedMessages, type SubmittedMessage } from "@/lib/submitted-messages";
-import { History, Paperclip, Volume2, VolumeX } from "lucide-react";
+import { History } from "lucide-react";
 import { Dictation } from "@/components/dictation";
 import { insertTranscript } from "@/lib/dictation";
 import { pinnedCharacterId } from "@/lib/use-love-chat-characters";
@@ -18,7 +18,7 @@ import { setMatildaMuted, useMatildaSpeech } from "@/lib/matilda-speech";
 import { useReadAloud, useReadAloudPending } from "@/components/read-aloud";
 import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
 import { herReplies, miniVoice, shownReply, speakReplies } from "@/components/matilda-mini-voice";
-import { SendIcon } from "@/components/elpis-icons";
+import { AttachIcon, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
 import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry } from "@/lib/api";
 import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
@@ -479,7 +479,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
             void setMatildaMuted(!sharedVoice.muted);
           }}
         >
-          {!sharedVoice.muted ? <Volume2 size={14} /> : <VolumeX size={14} />}
+          {!sharedVoice.muted ? <SoundIcon size={14} /> : <SoundOffIcon size={14} />}
         </Button>
         {before.length > restored.length && (
           <Button
@@ -556,14 +556,6 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
         </p>
       )}
       {chat.pictures.notice && <p className="matilda-mini-error" role="alert">{chat.pictures.notice}</p>}
-      {!!chat.pictures.images.length && (
-        <div className="max-h-24 overflow-auto">
-          <AttachmentChips
-            attachments={chat.pictures.images}
-            onRemove={id => chat.pictures.setImages(current => current.filter(image => image.id !== id))}
-          />
-        </div>
-      )}
       <form
         onDragOver={event => {
           if (event.dataTransfer.types.includes("Files")) event.preventDefault();
@@ -585,6 +577,10 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           void chat.send();
         }}
       >
+        <AttachmentChips
+          attachments={chat.pictures.images}
+          onRemove={id => chat.pictures.setImages(current => current.filter(image => image.id !== id))}
+        />
         <Input
           className="hidden"
           aria-label="Choose images"
@@ -607,7 +603,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           disabled={chat.pictures.reading}
           onClick={() => picker.current?.click()}
         >
-          <Paperclip size={16} />
+          <AttachIcon size={16} />
         </Button>
         <Textarea
           onPaste={event => {

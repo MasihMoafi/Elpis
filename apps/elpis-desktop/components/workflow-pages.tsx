@@ -236,12 +236,6 @@ export function WorkflowPages({
                         onAdd={() => { setAllProjects(false); void addProject(); }}
                       />
                     )}
-                    {workflowCatalog && (
-                      <Button size="sm" variant="ghost" type="button" aria-label="Project activity"
-                        aria-haspopup="dialog" onClick={() => setActivityOpen(true)}>
-                        Activity
-                      </Button>
-                    )}
                   </>
                 }
                 {...(!activeDelivery ? { onUseFolder: workIn } : {})}

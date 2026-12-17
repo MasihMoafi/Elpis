@@ -81,3 +81,29 @@ test("checker sync follows the owner commit through a link and rejects damaged o
   appendFileSync(copy, "unexpected");
   assert.equal(run("--check"), 1);
 });
+
+test("the icon check catches the old queue Send icon and lets the shared one replace it", t => {
+  const root = mkdtempSync(join(tmpdir(), "elpis-icons-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  for (const dir of ["app", "components", "scripts", "lib"]) mkdirSync(join(root, dir));
+  const baseline = join(root, "scripts/legacy-lucide.txt");
+  writeFileSync(baseline, "components/queued-follow-ups.tsx LoaderCircle\n");
+  const queue = join(root, "components/queued-follow-ups.tsx");
+  const check = () => spawnSync(process.execPath, [
+    fileURLToPath(new URL("../scripts/check-icon-imports.mts", import.meta.url)),
+  ], { cwd: root, encoding: "utf8" });
+  writeFileSync(queue, 'import { LoaderCircle, SendHorizontal as Send } from "lucide-react";');
+  const old = check();
+  assert.equal(old.status, 1);
+  assert.match(old.stderr, /queued-follow-ups.*SendHorizontal.*elpis-icons/);
+  writeFileSync(queue, 'import { LoaderCircle } from "lucide-react"; import { SendIcon } from "@/components/elpis-icons";');
+  const valid = check();
+  assert.equal(valid.status, 0, valid.stderr);
+  writeFileSync(join(root, "lib", "escape.ts"), 'export * from "lucide-react"; const other = import("lucide-react");');
+  const bypass = check();
+  assert.equal(bypass.status, 1);
+  assert.equal(bypass.stderr.match(/escape\.ts/g)?.length, 2);
+  writeFileSync(queue, 'import { SendIcon } from "@/components/elpis-icons";');
+  writeFileSync(join(root, "lib", "escape.ts"), "");
+  assert.match(check().stderr, /retired import.*LoaderCircle/);
+});

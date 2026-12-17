@@ -1,7 +1,8 @@
 "use client";
 
 import { Panel, useReactFlow, useStore } from "@xyflow/react";
-import { Bell, ChevronDown, ChevronRight, ChevronUp, GitBranch, MessageSquare } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
+import { BellIcon, BranchIcon, ChatIcon } from "@/components/elpis-icons";
 import { useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { AgentTaskTooltip } from "@/components/agent-task";
 import { Button } from "@/components/ui/button";
@@ -124,7 +125,7 @@ export function TeamNavigation({ graph, rootId, preference }: {
         {showRoot && (
           <Button type="button" role={role} variant="ghost" className="w-full justify-start" onClick={() => jump(root.id)}
             title={root.title} aria-label={root.title}>
-            <MessageSquare aria-hidden="true" />
+            <ChatIcon aria-hidden="true" />
             <span dir="auto" className="truncate">{root.title}</span>
           </Button>
         )}
@@ -141,7 +142,7 @@ export function TeamNavigation({ graph, rootId, preference }: {
                     <span dir="auto" className="w-full truncate text-start">{node.title}</span>
                     <span className="flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
                       {working}/{total} working
-                      {waiting > 0 && <><Bell aria-hidden="true" />{waiting}</>}
+                      {waiting > 0 && <><BellIcon aria-hidden="true" />{waiting}</>}
                     </span>
                   </Button>
                 </AgentTaskTooltip>
@@ -174,7 +175,7 @@ export function TeamNavigation({ graph, rootId, preference }: {
     type: "button", variant: "outline", "aria-label": label, "aria-description": count, title: label,
   } as const;
   const summary = <>
-    <GitBranch aria-hidden="true" />
+    <BranchIcon aria-hidden="true" />
     {count}
     {(room ? expanded : open) ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
   </>;

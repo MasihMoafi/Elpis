@@ -66,6 +66,7 @@ export function AgentInline({ id, threads }: { id: string; threads: Thread[] }) 
               renderItem={entry => (
                 <ChatMessage
                   item={entry.item}
+                  completedAtMs={entry.completedAtMs}
                   {...(entry.model === undefined ? {} : { model: entry.model })}
                   threads={threads}
                 />

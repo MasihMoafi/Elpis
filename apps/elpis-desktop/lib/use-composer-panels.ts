@@ -40,7 +40,7 @@ export function useComposerPanelScope(
   view: View,
 ) {
   const { setPanel, setSideChat, setSlashNotice } = panels,
-    { shellCreated, setShellMode, text } = composer;
+    { shellCreated, setShellMode, hasText } = composer;
   useEffect(() => {
     setPanel(null);
   }, [selectedId, view]);
@@ -50,6 +50,6 @@ export function useComposerPanelScope(
     setSideChat(null);
   }, [selectedId, view]);
   useEffect(() => {
-    if (text) setSlashNotice("");
-  }, [text]);
+    if (hasText) setSlashNotice("");
+  }, [hasText]);
 }

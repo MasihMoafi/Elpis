@@ -44,7 +44,6 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
     keys,
     mood,
     character,
-    pinnedIdentity,
     act,
     side,
     chatPlace,
@@ -241,7 +240,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
         onKeyDown={keys(true)}
       />
       <div className="matilda-float-controls">
-        {!outreach && <MatildaCharacterPicker compact pinned={pinnedIdentity} />}
+        {!outreach && <MatildaCharacterPicker compact />}
         {/* Only while music plays (or she muted it), as an icon (29 Oct, Masih: "no music is playing!", "I don't want texts; I want visuals"). */}
         {/* Not during her call: no music plays then (5 Nov, Masih: "while call happens no music is playing"). */}
         {!voice.call && track?.canMute && (track.status === "Playing" || track.muted) && (
@@ -261,6 +260,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
           variant="ghost"
           size="icon-xs"
           aria-label="Unpin Matilda"
+          title="Unpin Matilda"
           aria-pressed="true"
           onClick={() => void act("unpin")}
         >

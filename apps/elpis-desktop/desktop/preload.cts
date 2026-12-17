@@ -165,6 +165,7 @@ contextBridge.exposeInMainWorld("elpisDesktop", {
   setTheme: (dark, details) =>
     ipcRenderer.send("elpis:theme", dark === true, { source: details?.source, background: details?.background }),
   resolveFolder: folder => ipcRenderer.invoke("elpis:folder:resolve", folder),
+  projectFolder: (folder, action) => ipcRenderer.invoke("elpis:folder:resolve", folder, action),
   openFile: target =>
     ipcRenderer.invoke("elpis:file:open", target).then(result => {
       if (typeof result?.error === "string") throw Error(result.error);

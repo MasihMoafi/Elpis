@@ -60,7 +60,7 @@ export function SidebarSettings() {
           if (choice) save(() => setSidebarPageDisplay(id, choice[0]));
         }}
       >
-        {displayOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        {displayOptions.filter(([value]) => id !== "schedule" || value !== "labeled").map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </OptionSelect>
     );
   }

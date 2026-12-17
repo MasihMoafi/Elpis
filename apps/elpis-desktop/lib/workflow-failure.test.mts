@@ -67,19 +67,21 @@ test("an interrupted tool takes precedence over quota recovery or a silent cance
   assert.equal(runFailure({ status: "cancelled", rootThreadId: "run" }, false), null);
 });
 
-test("stale assignments in current and older runs point to Activity on the Board", () => {
-  const error = "Ledger task edit changed or is no longer ready. Open Activity on the Board and prepare the team again.";
+test("stale assignments in current and older runs point to Project activity in Codebase", () => {
+  const error = "Ledger task edit changed or is no longer ready. Open Project activity in Codebase and prepare the team again.";
   assert.deepEqual(runFailure(run(error), false), {
     reason: error,
     step: { label: "Open the run's chat", chat: "chat-a" },
   });
+  const previous = "Ledger task edit changed or is no longer ready. Open Activity on the Board and prepare the team again.";
+  assert.equal(runFailure(run(previous), false)?.reason, error);
   const legacy = "Ledger task edit changed or is no longer ready. Refresh Roadmap and prepare the team again.";
   const active = { status: "running", rootThreadId: "run", tasks: [{ status: "failed", failureReason: legacy }] };
   assert.equal(ledgerFailure(active)?.reason, error);
   assert.equal(runFailure(run(legacy), false)?.reason, error);
   assert.equal(
     runFailure(run("The Ledger assignment changed. Refresh Roadmap and prepare the team again."), false)?.reason,
-    "The Ledger assignment changed. Open Activity on the Board and prepare the team again.",
+    "The Ledger assignment changed. Open Project activity in Codebase and prepare the team again.",
   );
   assert.equal(runFailure(active, false), null, "History still treats independent work as active");
 });

@@ -92,7 +92,7 @@ export function notifyRuntimeEvent(
   const thread = threads.find(item => item.id === id);
   if (turnId && started.has(turnId) && !personal.has(turnId)) return;
   if (
-    (zenMode && status !== "failed") ||
+    ((zenMode || (typeof document !== "undefined" && document.querySelector(".app-shell[data-zen]"))) && status !== "failed") ||
     choice === "never" ||
     status === "interrupted" ||
     !thread ||

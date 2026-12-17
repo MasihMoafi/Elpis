@@ -152,14 +152,14 @@ test('actual exported renderer: chat, steering, interrupt, existing writable his
     assert.equal(await page.getByRole('button',{name:'Continue here',exact:true}).count(),0);assert.deepEqual(calls.find(c=>c.path==='/api/threads/existing/resume')?.data,{});
     await page.getByLabel('Search conversations').fill('Inspect cache');assert.equal(await page.getByRole('button',{name:'Investigate pruning quality',exact:true}).count(),0);
     await page.getByLabel('Search conversations').fill('');
-    await page.locator('.thread-link[title="New chat"]').first().click();await page.getByRole('heading',{name:'New chat',exact:true}).waitFor();await page.getByLabel('Message Elpis').waitFor();assert.equal(await controlValue(page.getByLabel('Message Elpis')),'Keep my draft');
+    await page.locator('.thread-link').filter({hasText:'New chat'}).first().click();await page.getByRole('heading',{name:'New chat',exact:true}).waitFor();await page.getByLabel('Message Elpis').waitFor();assert.equal(await controlValue(page.getByLabel('Message Elpis')),'Keep my draft');
     assert.equal(await page.getByText('1 background process running',{exact:true}).count(),0, 'another chat does not inherit the process');
     const refreshed = page.waitForResponse((response: { url(): string })=>response.url().includes('/existing/background-processes'));
     await page.getByRole('button',{name:'Investigate pruning quality',exact:true}).first().click();
     await refreshed;
     await page.getByText('The cache prefix remains unchanged.',{exact:true}).waitFor();
     await page.waitForFunction(()=>!document.body.textContent?.includes('1 background process running'));
-    await page.locator('.thread-link[title="New chat"]').first().click();
+    await page.locator('.thread-link').filter({hasText:'New chat'}).first().click();
     await page.getByRole('heading',{name:'New chat',exact:true}).waitFor();
     const output=process.env.ELPIS_APP_SCREENSHOTS||'/tmp';
     // The wordmark is drawn inline in the theme's colours since 30 Oct (2529d1fc4, "theme the logo"): the light or dark drawing, not a file.

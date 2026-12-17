@@ -72,7 +72,6 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     slashNotice,
     setSlashNotice,
     attachments,
-    text,
     busy,
     shellMode,
     dictating,
@@ -206,7 +205,7 @@ export function useWorkspaceConversation(previous: WorkspaceState) {
     !!projectState.draftCheck?.error ||
     (shellMode && projectState.projectChanging) ||
     readOnlyRun ||
-    (!text.trim() && !attachments.length && !pendingImages) ||
+    (!composer.hasText && !attachments.length && !pendingImages) ||
     (mutationBusy && (!canSendFollowUp || shellMode)) ||
     dictating ||
     (attaching && !pendingImages) ||

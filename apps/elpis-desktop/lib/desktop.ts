@@ -164,6 +164,7 @@ declare global {
       chooseFolder?: () => Promise<string | null>;
       setTheme?: (dark: boolean, details?: { source: "system" | "light" | "dark"; background: string }) => void;
       resolveFolder?: (folder: string) => Promise<string>;
+      projectFolder?: (folder: string, action: "check" | "create") => Promise<string | null>;
       openFile?: (target: string) => Promise<void>;
       openExternalFile?: (target: string) => Promise<void>;
       onOpenFile?: (callback: (target: { path: string; line?: number }) => void) => () => void;

@@ -195,6 +195,8 @@ button:disabled { cursor:not-allowed; }
     border-color:transparent;
   }
 }
+/* The popup can receive initial focus. Only a selected row should show a focus indicator. */
+.hud-menu[role="menu"]:focus-visible { outline:none; }
 /* Keep the outline inside the scrollport as the menu moves to a keyboard selection.
  * Use the registered highlight, so a stationary pointer cannot light a second row. */
 :root[data-corners="rounded"] .hud-menu[role="menu"] {
@@ -217,7 +219,8 @@ button:disabled { cursor:not-allowed; }
   background:var(--shell-ground); color:var(--foreground);
 }
 /* The two sidebars share the primary reading size. Keep shortcuts and status lines secondary. */
-.sidebar, .team-panel { --text-sm:var(--text-base); }
+.sidebar, .team-panel { --navigation-label-size:1rem; --text-sm:var(--navigation-label-size); }
+.sidebar .thread-link .thread-title, .team-panel .team-title { font-size:var(--navigation-label-size); line-height:1.35; }
 /* Align the last icon with the edge of the shortcut hints. The two ghost button sizes
    scale with the interface while the navigation glyphs keep their fixed size. */
 .sidebar {
@@ -263,7 +266,7 @@ button:disabled { cursor:not-allowed; }
 .sidebar > :is(.nav-list, .thread-list) { margin-inline-end:calc(-1 * var(--scrollbar-size)); }
 .nav-list > * { max-inline-size:100cqi; }
 .thread-list > * { max-inline-size:calc(100cqi - var(--sidebar-action-inset)); }
-.thread-list { --row-h:calc(8 * var(--spacing) + 6px); overflow-x:hidden; overflow-y:auto; flex:1; min-height:0; margin-inline-start:calc(-1 * var(--sidebar-inset)); padding-inline-start:var(--sidebar-inset); scroll-snap-type:y mandatory; }
+.thread-list { --row-h:calc(8 * var(--spacing) + 10px); overflow-x:hidden; overflow-y:auto; flex:1; min-height:0; margin-inline-start:calc(-1 * var(--sidebar-inset)); padding-inline-start:var(--sidebar-inset); scroll-snap-type:y mandatory; }
 /* Rows, the "More …" buttons and every section heading (Agent runs too) are snap points, so scrolling to the end can
    always reach the last of them, even when its section is folded. */
 .thread-list :is(.thread-row, .sidebar-group-row, .sidebar-group-empty, .thread-more, .section-label-row, section > :first-child) { scroll-snap-align:start; scroll-snap-stop:always; }
@@ -418,7 +421,7 @@ button:disabled { cursor:not-allowed; }
 .dictation-buttons { display:flex; flex-shrink:0; align-items:center; }
 .dictation-status { font-size:var(--text-small); color:var(--muted-foreground); overflow-wrap:anywhere; line-height:1.4; }
 .dictation-error { color:var(--destructive); }
-.composer textarea { field-sizing:content; height:66px; border:0; box-shadow:none; background:transparent; min-height:66px; max-height:240px; resize:none; padding:0; }
+.composer textarea { field-sizing:content; height:auto; overflow-y:hidden; border:0; box-shadow:none; background:transparent; min-height:66px; max-height:240px; resize:none; padding:0; }
 .composer textarea:placeholder-shown { block-size:66px!important; min-block-size:66px!important; }
 .dark .composer textarea { background:transparent; }
 .composer textarea:focus-visible { outline:none; box-shadow:none; }
@@ -574,6 +577,7 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .activity-heading > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .message-actions { display:flex; align-items:center;
   max-width:100%; color:var(--subtle-foreground); }
+.message-finished { flex:none; font-size:var(--text-xs); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .message-model { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; padding-inline:4px;
   font-size:var(--text-xs); line-height:var(--control-h); white-space:nowrap; }
 
@@ -620,7 +624,6 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 .thread-row.child.active .thread-link, .thread-row.child:hover .thread-link { color:var(--foreground); }
 .thread-row .thread-actions { opacity:0; flex-shrink:0; transition:opacity .15s; }
 .thread-row:hover .thread-actions, .thread-row[data-popup-open] .thread-actions, .thread-row.active .thread-actions, .thread-row .thread-actions[aria-expanded="true"], .thread-row .thread-actions:focus-visible { opacity:1; }
-.thread-row.child .thread-title { font-size:var(--text-sm); }
 .thread-title { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .thread-nickname { display:none; }
 .thread-meta { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

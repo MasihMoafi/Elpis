@@ -46,7 +46,7 @@ export type ElpisSettings = {
   memory: Memory;
   options?: ConfigOptions;
   /** How many agents a work graph may use: in all, and at once (bridge/elpis-features.mjs `agentLimits`). */
-  agents?: { graph: number; atOnce: number; source: string };
+  agents?: { graph: number; atOnce: number; source: string; chatDefault?: number };
   features?: {
     available: boolean;
     reason?: string;
@@ -55,13 +55,59 @@ export type ElpisSettings = {
   managed?: PermissionRequirements & { modelProvider?: string | null; allowedWebSearchModes?: string[] | null };
   write: { available?: boolean; reason: string };
 };
-type State = { data: ElpisSettings | null; error: string; loading: boolean };
+type SettingsPatch = {
+  version: ElpisSettings["version"];
+  main?: Partial<Background>;
+  background?: Partial<Background>;
+  memory?: Partial<Memory>;
+  options?: Partial<ConfigOptions> & { automaticPruning?: boolean };
+  features?: Record<string, boolean>;
+};
+type PrunerPatch = Pick<ElpisSettings["smartPrune"]["explicitOverride"], "model" | "provider" | "reasoningEffort"> & {
+  version: string | undefined;
+};
+type Save = ["/settings", SettingsPatch] | ["/pruner", PrunerPatch];
+export type SettingsPreview = ElpisSettings & { catalogProvider?: string | null };
+type State = { data: ElpisSettings | null; preview: SettingsPreview | null; error: string; loading: boolean };
 
-let state: State = { data: null, error: "", loading: false };
+let state: State = { data: null, preview: null, error: "", loading: false };
 let request = 0;
+let write = 0;
+const pending = new Map<number, Save>();
 const listeners = new Set<() => void>();
-const update = (next: Partial<State>) => {
-  state = { ...state, ...next };
+
+// Preview only in Settings. Routing, permissions and new chats still read the acknowledged snapshot.
+function previewSettings(data: ElpisSettings | null): SettingsPreview | null {
+  if (!data || !pending.size) return data;
+  const next: SettingsPreview = { ...data, catalogProvider: data.main.provider };
+  for (const [path, patch] of pending.values()) {
+    if (path === "/pruner") {
+      const { version, ...override } = patch;
+      next.smartPrune = { ...next.smartPrune, explicitOverride: { ...next.smartPrune.explicitOverride, ...override } };
+      continue;
+    }
+    if (patch.main) next.main = { ...next.main, ...patch.main };
+    if (patch.background) next.background = { ...next.background, ...patch.background };
+    if (patch.memory) next.memory = { ...next.memory, ...patch.memory };
+    if (patch.options) {
+      const { automaticPruning, ...options } = patch.options;
+      if (next.options) next.options = { ...next.options, ...options };
+      if (automaticPruning !== undefined) next.smartPrune = { ...next.smartPrune, enabled: automaticPruning };
+    }
+    const flags = patch.features;
+    if (flags && next.features) {
+      next.features = {
+        ...next.features,
+        data: next.features.data.map(item => ({ ...item, enabled: flags[item.key] ?? item.enabled })),
+      };
+    }
+  }
+  return next;
+}
+
+const update = (next: Partial<Omit<State, "preview">>) => {
+  const snapshot = { ...state, ...next };
+  state = { ...snapshot, preview: previewSettings(snapshot.data) };
   for (const listener of listeners) listener();
 };
 const message = (error: unknown) => errorText(error);
@@ -88,12 +134,34 @@ export async function reloadSettings() {
     throw error;
   }
 }
-/** Posts a change and adopts the snapshot the bridge returns. Errors are thrown to the caller's form. */
-export async function saveSettings(path: "/settings" | "/pruner", body: unknown) {
-  const data = readSettings(await api<ElpisSettings>(path, body));
-  ++request;
-  update({ data, error: "", loading: false });
-  return data;
+/** The bridge returns a full snapshot. Reapply later edits and let the initiating form report errors. */
+export async function saveSettings(...change: Save) {
+  const id = ++write;
+  const before = state.data;
+  pending.set(id, change);
+  update({});
+  try {
+    const data = readSettings(await api<ElpisSettings>(change[0], change[1]));
+    if (pending.has(id)) {
+      for (const [key, [path]] of pending) if (key <= id && path === change[0]) pending.delete(key);
+      // Pruning overrides have a separate version. An overlapping save can return an older copy of the other file.
+      const current = state.data;
+      let confirmed = data;
+      if (current && current !== before) {
+        const [config, pruner] = change[0] === "/settings" ? [data, current] : [current, data];
+        confirmed = {
+          ...config,
+          smartPrune: { ...config.smartPrune, explicitOverride: pruner.smartPrune.explicitOverride },
+        };
+      }
+      ++request;
+      update({ data: confirmed, error: "", loading: false });
+    }
+    return data;
+  } catch (error) {
+    if (pending.delete(id)) update({});
+    throw error;
+  }
 }
 /** Whether a page has loaded the snapshot yet (a reload is then worth doing). */
 export const settingsLoaded = () => state.data !== null;

@@ -48,13 +48,15 @@ function harness({ providers = [ROUTER, OTHER], speech = { source: 'local', mode
   const passthrough = (name: string) => (props: { children?: unknown }) => React.createElement(name, props, props.children);
   const mocks: Record<string, unknown> = {
     '@/components/ui/option-select': { OptionSelect: passthrough('select') },
+    '@/components/ui/input': { Input: passthrough('input') },
     '@/components/ui/checkbox': { Checkbox: passthrough('input') },
     '@/components/ui/button': { Button: passthrough('button') },
     '@/components/settings/rows': { SettingsNotice: passthrough('p') },
     '@/lib/api': { api },
     '@/lib/error-text.mts': { errorText: (error: unknown) => String(error && typeof error === 'object' && 'message' in error ? error.message ?? error : error) },
+    '@/lib/dictation-model.mts': require('../lib/dictation-model.mts'),
     '@/lib/speech-model.mts': require('../lib/speech-model.mts'),
-    '@/lib/settings-store': { useElpisSettings: () => ({ data: settings }), editable: () => true, saveSettings: async (route: string, body: RequestBody) => { posts.push({ route, body }); Object.assign(settings.main, body.main); return settings; } },
+    '@/lib/settings-store': { useElpisSettings: () => ({ preview: settings }), editable: () => true, saveSettings: async (route: string, body: RequestBody) => { posts.push({ route, body }); Object.assign(settings.main, body.main); return settings; } },
   };
   const file = path.join(root, 'components/settings/use-for-settings.tsx');
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -205,30 +207,41 @@ for (const response of ['rejected', 'empty', 'malformed']) test(`a key explains 
   assert.match(app.text(ROUTER), /Dictation settings unavailable/);
 });
 
-// Masih, 6 Nov: Dictation gets its own model picker, as read aloud does: the key's speech-to-text models.
-test('ticking Dictation lists the key\'s speech-to-text models and saves the chosen one', async () => {
-  const app = harness({ api: route => route.includes('outputModality=transcription') ? { data: [{ model: 'elevenlabs/scribe-v2', displayName: 'Scribe v2' }, { model: 'mistralai/voxtral-mini-transcribe-3-0', displayName: 'Voxtral Mini Transcribe' }] } : undefined });
+test('Dictation suggests only Whisper models from the key’s transcription catalog', async () => {
+  const app = harness({ api: route => route.includes('outputModality=transcription') ? { data: [
+    { model: 'elevenlabs/scribe-v2' }, { model: 'openai/whisper-large-v3-turbo' },
+    { model: 'google/chat-audio' }, { model: 'whisper/chat' }, { model: 'vendor/whisperer' },
+    { model: 'vendor/Whisper-1' },
+  ] } : undefined });
   await app.settle();
-  assert.equal(app.find('Dictation model for OpenRouter'), undefined, 'no picker before the box is ticked');
+  assert.equal(app.find('Dictation model for OpenRouter'), undefined);
   await app.tick(ROUTER, 'Dictation', true);
-  assert.ok(app.reads.includes('/models?provider=openrouter&outputModality=transcription'), 'the picker asks the key for transcription models');
-  assert.deepEqual(app.options('Dictation model for OpenRouter'), ['elevenlabs/scribe-v2', 'mistralai/voxtral-mini-transcribe-3-0']);
-  await app.choose('Dictation model for OpenRouter', 'mistralai/voxtral-mini-transcribe-3-0');
-  await app.click(app.save(ROUTER, 'Dictation'));
-  const post = app.posts.at(-1); assert.ok(post); assert.equal(post.body.model, 'mistralai/voxtral-mini-transcribe-3-0');
-  assert.equal(app.state.whisper.model, 'mistralai/voxtral-mini-transcribe-3-0', 'WhisperType is set to the chosen model');
-  const picker = app.find('Dictation model for OpenRouter'); assert.ok(picker); assert.equal(picker.props.value, 'mistralai/voxtral-mini-transcribe-3-0');
+  assert.ok(app.reads.includes('/models?provider=openrouter&outputModality=transcription'));
+  assert.deepEqual(app.options('Dictation model for OpenRouter'), ['openai/whisper-large-v3-turbo', 'vendor/Whisper-1']);
+  assert.deepEqual(app.posts, []);
 });
 
-test('a key that lists no speech-to-text models greys the Dictation picker out with the reason', async () => {
-  const app = harness({ api: route => route.includes('outputModality=transcription') ? { data: [] } : undefined });
+for (const unavailable of ['empty', 'failed']) test(`Dictation accepts a pasted model when the Whisper catalog is ${unavailable}`, async () => {
+  const app = harness({ api: route => {
+    if (!route.includes('outputModality=transcription')) return undefined;
+    if (unavailable === 'failed') throw Error('Offline');
+    return { data: [{ model: 'vendor/audio-chat' }] };
+  } });
   await app.settle();
   await app.tick(ROUTER, 'Dictation', true);
-  const picker = app.find('Dictation model for OpenRouter'); assert.ok(picker); assert.equal(picker.props.disabled, true);
-  assert.match(app.text(ROUTER), /This key lists no speech-to-text models\./);
-  assert.equal(app.save(ROUTER, 'Dictation').props.disabled, true);
+  assert.equal(app.find('Dictation model for OpenRouter')?.props.disabled, true);
+  assert.match(app.text(ROUTER), /Whisper/);
   assert.match(app.text(OTHER), /This provider has no speech-to-text models\./);
+  const input = 'Custom OpenRouter transcription model';
+  await app.choose(input, '   ');
+  assert.equal(app.save(ROUTER, 'Dictation').props.disabled, true);
+  await app.choose(input, '  vendor/custom-model  ');
   assert.deepEqual(app.posts, []);
+  assert.equal(app.save(ROUTER, 'Dictation').props.disabled, false);
+  await app.click(app.save(ROUTER, 'Dictation'));
+  assert.deepEqual(app.posts, [{ route: '/mcp', body: { version: 'v1', name: 'whispertype', action: 'whispertype', backend: 'openrouter', model: 'vendor/custom-model', everyChat: true } }]);
+  assert.equal(app.find(input)?.props.value, 'vendor/custom-model');
+  assert.deepEqual(app.settings.main, { provider: 'openai', model: 'sol' });
 });
 
 test('saved routes stay visibly checked when their key is unavailable', async () => {

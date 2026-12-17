@@ -71,9 +71,7 @@ export const deleteAction = (remove?: DeleteControl): MessageAction[] =>
     : [{ id: "delete", label: remove.label, icon: <Trash2 size={14} />, menuOnly: true, run: remove.run }];
 
 export const menuActions = (actions: MessageAction[]): MenuAction[] =>
-  actions
-    .filter(action => action.id !== "model")
-    .map(action => ({ ...action, label: action.menuLabel ?? action.label }));
+  actions.map(action => ({ ...action, label: action.menuLabel ?? action.label }));
 
 export function MessageButtons({ actions }: { actions: MessageAction[] }) {
   return (
@@ -81,11 +79,7 @@ export function MessageButtons({ actions }: { actions: MessageAction[] }) {
       {actions
         .filter(action => !action.menuOnly)
         .map(action =>
-          action.id === "model" ? (
-            <span key={action.id} className="message-model" title={`Model: ${action.label}`}>
-              {action.label}
-            </span>
-          ) : action.copy ? (
+          action.copy ? (
             <CopyButton key={action.id} label={action.label} text={action.copy} />
           ) : (
             <Button

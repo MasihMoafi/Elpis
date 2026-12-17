@@ -5,8 +5,8 @@
  */
 import { receiptName } from "../scripts/renderer-evidence-validation.mts";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -79,7 +79,7 @@ async function lineCounts(root: string, files: string[]): Promise<Map<string, nu
         if (!info.isFile() || info.size > MAX_BYTES) continue;
         const data = await readFile(path.join(root, file));
         if (data.subarray(0, 8192).includes(0)) continue;
-        let count = 0;
+        let count = data.length && data[data.length - 1] !== 10 ? 1 : 0;
         for (const byte of data) if (byte === 10) count++;
         lines.set(file, count);
       } catch {
@@ -125,8 +125,7 @@ function docsByFolder(lines: Map<string, number>): CodebaseReport["docs"] {
   }
   return [...sum]
     .map(([folder, [files, total]]): [string, number, number] => [folder, files, total])
-    .sort((a, b) => b[2] - a[2])
-    .slice(0, 12);
+    .sort((a, b) => b[2] - a[2]);
 }
 
 /** True when a workflow file itself enables the push trigger, not merely when some workflow does. */
@@ -581,23 +580,69 @@ async function remember(home: string, root: string, commit: string, pillars: Cod
   return { changed, previous: before?.at ?? null, review };
 }
 
-/** A report read less than a minute ago is shown again: reading a large project takes seconds. */
-const recent = new Map<string, { at: number; report: Promise<CodebaseReport> }>();
+// Keep only the last successful snapshot for each project, outside the working copy and readiness history.
+export type SavedReport = { savedAt: number; report: CodebaseReport };
+const snapshots = (home: string, root: string) =>
+  path.join(home, "codebase-reports", createHash("sha256").update(root).digest("hex") + ".json");
+const recent = new Map<string, SavedReport>();
+const pending = new Map<string, Promise<CodebaseReport>>();
+const FRESH_MS = 60_000;
+
+async function persistReport(file: string, value: SavedReport) {
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const temp = file + "." + randomUUID();
+  try {
+    await writeFile(temp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
+    await rename(temp, file);
+  } finally {
+    await unlink(temp).catch(() => {});
+  }
+}
+
+export async function savedCodebaseReport(root: string, home: string): Promise<SavedReport | undefined> {
+  const file = snapshots(home, root);
+  const loaded = recent.get(file);
+  if (loaded) return Date.now() - loaded.savedAt < FRESH_MS ? undefined : loaded;
+  try {
+    const saved: SavedReport = JSON.parse(await readFile(file, "utf8"));
+    const report = saved?.report;
+    if (report?.root !== root || !Number.isSafeInteger(saved.savedAt) || saved.savedAt <= 0 || saved.savedAt > Date.now() || !report.review || !report.git ||
+        ![report.code, report.docs, report.churnFiles, report.churnLog, report.dups,
+          report.worktrees, report.pillars, report.changed].every(Array.isArray)) return;
+    return saved;
+  } catch {
+    // A missing or unreadable local copy is an ordinary cold open.
+    return undefined;
+  }
+}
+
 export function cachedCodebaseReport(cwd: string, home: string, now = Date.now()): Promise<CodebaseReport> {
-  const kept = recent.get(cwd);
-  if (kept && now - kept.at < 60_000) return kept.report;
-  const report = codebaseReport(cwd, home);
-  recent.set(cwd, { at: now, report });
-  // A reading that failed is not kept: the next look reads again.
-  report.catch(() => recent.delete(cwd));
-  return report;
+  const key = snapshots(home, cwd);
+  const running = pending.get(key);
+  if (running) return running;
+  const kept = recent.get(key);
+  if (kept && now - kept.savedAt < FRESH_MS) return Promise.resolve(kept.report);
+  const result = codebaseReport(cwd, home).then(async report => {
+    const saved = { report, savedAt: Date.now() };
+    recent.delete(key);
+    recent.set(key, saved);
+    const oldest = recent.keys().next().value;
+    if (oldest && recent.size > 4) recent.delete(oldest);
+    await persistReport(snapshots(home, report.root), saved).catch(() => {});
+    return report;
+  }).finally(() => pending.delete(key));
+  pending.set(key, result);
+  return result;
 }
 
 /** The report for the Git project that holds `cwd`. `home` is the Elpis home, where earlier reports are kept. */
 export async function codebaseReport(cwd: string, home: string): Promise<CodebaseReport> {
   const root = (await git(cwd, "rev-parse", "--show-toplevel")).trim();
-  const files = (await git(root, "ls-files", "-z")).split("\0").filter(Boolean);
-  const [commit = "", date = ""] = (await git(root, "log", "-1", "--format=%h %cs").catch(() => "")).trim().split(" ");
+  const [tracked, head] = await Promise.all([
+    git(root, "ls-files", "-z"), git(root, "log", "-1", "--format=%h %cs").catch(() => ""),
+  ]);
+  const files = tracked.split("\0").filter(Boolean);
+  const [commit = "", date = ""] = head.trim().split(" ");
   const lines = await lineCounts(root, files);
   const dups = await duplicates(root);
   const pillars = await readiness(root, files);

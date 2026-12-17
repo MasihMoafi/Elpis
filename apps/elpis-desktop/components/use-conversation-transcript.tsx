@@ -217,6 +217,7 @@ export function useConversationTranscript({
               <ChatMessage
                 key={e.clientKey ?? editKey}
                 item={e.item}
+                completedAtMs={e.completedAtMs}
                 {...(e.pendingImages ? { pendingImages: e.pendingImages } : {})}
                 {...(model !== undefined ? { model } : {})}
                 streaming={e.turnId === activeTurn && isReplyDelta(e.item)}

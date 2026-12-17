@@ -112,6 +112,34 @@ for (const response of ['rejected', 'empty']) test(`provider cards and key check
  } finally { await app.close(); }
 });
 
+test('editing a custom dictation model keeps OpenRouter as the per-chat fallback', async () => {
+ const routes = keyRoutes({ whisper: { backend: 'openrouter', model: 'vendor/saved-model' } });
+ const app = await fixture({ routes: {
+  ...routes,
+  '/api/models': (body: unknown, url: URL) => url.searchParams.get('outputModality') === 'transcription'
+   ? { data: [{ model: 'google/chat-audio' }, { model: 'openai/whisper', displayName: 'Whisper' }] }
+   : routes['/api/models'](body, url),
+ } });
+ try {
+  await openAccounts(app.page);
+  const router = app.page.getByRole('group', { name: 'Use OpenRouter for', exact: true });
+  const input = router.getByRole('textbox', { name: 'Custom OpenRouter transcription model', exact: true });
+  assert.equal(await input.inputValue(), 'vendor/saved-model');
+  await router.getByRole('combobox', { name: 'Dictation model for OpenRouter', exact: true }).click();
+  await app.page.getByRole('option', { name: 'Whisper', exact: true }).waitFor();
+  assert.equal(await app.page.getByRole('option', { name: 'google/chat-audio', exact: true }).count(), 0);
+  await app.page.keyboard.press('Escape');
+  await input.fill('  vendor/new-model  ');
+  assert.equal(app.posts.filter((item: {path: string}) => item.path === '/api/mcp').length, 0);
+  await router.getByRole('button', { name: 'Save Dictation for OpenRouter', exact: true }).click();
+  await router.getByText('Dictation now uses OpenRouter. Paid per use.', { exact: true }).waitFor();
+  assert.deepEqual(app.posts.filter((item: {path: string}) => ['/api/mcp', '/api/settings'].includes(item.path)).map((item: {body: unknown}) => item.body),
+   [{ version: 'v1', name: 'whispertype', action: 'whispertype', backend: 'openrouter', model: 'vendor/new-model' }]);
+  assert.equal(await input.inputValue(), 'vendor/new-model');
+  assert.deepEqual(app.errors, []);
+ } finally { await app.close(); }
+});
+
 // Masih, 6 Nov: "optionally one key for everything; remember? we get to check and uncheck."
 for (const colorScheme of ['light', 'dark']) test(`ticking Read aloud on the OpenRouter key routes read aloud there and unticking returns it to the local voice (${colorScheme})`, async () => {
  const app = await fixture({ colorScheme, height: 900, routes: keyRoutes() });

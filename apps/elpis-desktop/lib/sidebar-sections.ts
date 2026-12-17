@@ -44,7 +44,7 @@ export function sidebarPageVisible({ hiddenPages }: Pick<PagePreferences, "hidde
 }
 
 function visibleDisplay(prefs: PagePreferences, key: SidebarPageKey) {
-  return prefs.sidebarIconPages.split(",").includes(key) ? "icon" : "labeled";
+  return key === "schedule" || prefs.sidebarIconPages.split(",").includes(key) ? "icon" : "labeled";
 }
 
 export function sidebarPageDisplay(prefs: PagePreferences, key: SidebarPageKey): SidebarPageDisplay {

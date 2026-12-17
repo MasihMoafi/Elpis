@@ -1,0 +1,116 @@
+app/codebase/report/page.tsx ArrowLeft
+app/codebase/report/reports.tsx CalendarDays
+components/action-menu.tsx Check MoreHorizontal
+components/agents-canvas/architectures.tsx X
+components/agents-canvas/board-prompt.tsx Play SlidersHorizontal
+components/agents-canvas/canvas-board.tsx X
+components/agents-canvas/canvas-header.tsx CalendarClock Copy ExternalLink FileText ListOrdered Pencil Play
+components/agents-canvas/canvas.tsx X
+components/agents-canvas/command-bar.tsx ChevronRight
+components/agents-canvas/dashboard.tsx ExternalLink X
+components/agents-canvas/folders.tsx X
+components/agents-canvas/mother-settings-panel.tsx ExternalLink
+components/agents-canvas/nodes.tsx Check X
+components/agents-canvas/selected-agent.tsx ExternalLink Trash2
+components/agents-canvas/selected-agents.tsx Trash2
+components/agents-guide.tsx ArrowLeft BookOpen
+components/agents-iso-wires.tsx Maximize2 Minus
+components/appearance-settings.tsx Monitor Moon Sun
+components/archived-view.tsx ArchiveRestore Trash2
+components/attachment-chips.tsx X
+components/automations-view.tsx ChevronRight Pause Pencil Play Square Trash2 Zap
+components/background-processes.tsx TriangleAlert
+components/branch-chip.tsx Copy
+components/browser-annotations.tsx Eye EyeOff SquareDashedMousePointer Trash2 X
+components/browser-panel-chrome.tsx ChevronDown ChevronUp Ellipsis X
+components/browser-panel.tsx ArrowLeft ArrowRight CircleAlert ExternalLink PenLine RefreshCw SquareDashedMousePointer
+components/changes-panel.tsx FileDiff RefreshCw Undo2
+components/chat-groups.tsx ListFilter
+components/chat-message.tsx CircleCheck CircleX Pause Play RefreshCw Signpost
+components/chat-team-panel.tsx ChevronRight ListFilter
+components/codebase-project-picker.tsx ChevronDown
+components/command-menu.tsx ArrowRight X
+components/composer-controls-panel.tsx LoaderCircle Zap
+components/composer-controls.tsx AtSign Check ChevronDown SquareSlash X Zap
+components/composer-form.tsx X
+components/context-ledger.tsx ChevronRight
+components/customize-plugins.tsx RefreshCw
+components/customize-view.tsx RefreshCw Trash2
+components/decision-card.tsx Check
+components/dictation.tsx LoaderCircle X
+components/drawing-style.tsx Palette
+components/elpis-features.tsx BookOpen Scissors UsersRound
+components/elpis-icons.tsx Diamond Leaf
+components/file-cards.tsx ChevronDown ChevronUp File FileCode FileImage FileSpreadsheet FileText Presentation Workflow
+components/file-editor.tsx ChevronDown ChevronUp X
+components/file-tree.tsx ChevronRight
+components/files-pane.tsx Code2 Eye PanelLeft PanelLeftClose Pencil RefreshCw Undo2
+components/float-chat.tsx ChevronDown
+components/image-reply.tsx Box Reply
+components/improvement-activity.tsx Hammer RotateCw X
+components/ledger-details.tsx ArrowUp ArrowUpRight Check
+components/ledger-flow.tsx ArrowRight CheckCheck CircleAlert CircleHelp CirclePlay ClipboardCheck Copy GitFork List RefreshCw Rocket
+components/ledger-navigation.tsx Download RefreshCw
+components/load-on-scroll.tsx LoaderCircle
+components/love-spot-controls.tsx Check ChevronDown Trash2
+components/love-spot.tsx ImagePlus X
+components/markdown-text.tsx Check Copy
+components/matilda-character-picker.tsx ChevronDown UsersRound
+components/matilda-mini-chat.tsx History
+components/matilda-voice.tsx Pause Phone PhoneOff Play
+components/matilda-zen.tsx ChevronRight
+components/mcp-settings.tsx Trash2
+components/message-reply.tsx Reply X
+components/model-picker.tsx Brain ChevronDown Cpu LoaderCircle
+components/mother/controls.tsx AlertTriangle ArrowLeft ArrowRight BellOff Check ChevronDown ChevronUp CircleCheck CircleHelp CircleStop ClipboardCheck Clock Copy ExternalLink EyeOff FileText Filter GitPullRequest Hash History Inbox List LoaderCircle MessageCircleQuestion Pause Play RefreshCw Shield Trash Users X
+components/nav-buttons.tsx ArrowLeft ArrowRight
+components/observability-view.tsx ChevronDown
+components/pending-input.tsx X
+components/personal-tip.tsx X
+components/project-picker.tsx Check Laptop X
+components/prompt-rail.tsx ArrowDown Bookmark
+components/providers-cards.tsx Pencil
+components/queued-follow-ups.tsx ChevronDown ChevronUp CornerDownLeft LoaderCircle Pencil Trash2 X
+components/roadmap-connections.tsx ArrowRight ChevronLeft ChevronRight X
+components/schedule-editor.tsx CalendarDays ChevronDown Clock
+components/schedule-pickers.tsx ChevronDown ChevronLeft ChevronRight ChevronUp
+components/sessions-map/session-node.tsx Check X
+components/sessions-map/sessions-map.tsx ArrowLeft ArrowRight
+components/sessions-map/team-navigation.tsx ChevronDown ChevronRight ChevronUp
+components/settings-view.tsx ArrowLeft ChevronLeft ChevronRight Info
+components/settings/file-settings.tsx Eye Pencil
+components/settings/reading-width.tsx MoveHorizontal RotateCcw
+components/settings/rows.tsx RefreshCw
+components/settings/sidebar-settings.tsx ArrowDown ArrowUp GripVertical
+components/settings/system-settings.tsx X
+components/shortcuts-dialog.tsx X
+components/side-chat.tsx X
+components/side-panel.tsx ListTree Maximize2 Minimize2 Scissors X
+components/sidebar-chat-list.tsx CheckCheck EyeOff
+components/sidebar-group.tsx ChevronRight Folders History
+components/sidebar-thread-row.tsx Bookmark ChevronRight
+components/slash-panels.tsx ArrowLeft X
+components/smart-prune-log.tsx ChevronRight RefreshCw
+components/step.tsx ChevronUp
+components/tab-strip.tsx X
+components/task-list.tsx ChevronDown
+components/terminal-view.tsx RotateCcw
+components/thread-actions.tsx Bookmark BookmarkMinus CircleCheck Columns2 Eye EyeOff FolderInput FolderPlus Palette Pencil SquareArrowOutUpRight Trash2
+components/ui/checkbox.tsx CheckIcon
+components/ui/combobox.tsx Check
+components/ui/disclosure-summary.tsx ChevronRight
+components/ui/dropdown-menu.tsx Check ChevronRight
+components/ui/select.tsx CheckIcon ChevronDownIcon ChevronUpIcon
+components/use-browser.tsx Copy ExternalLink Link Pencil RefreshCw
+components/use-side-panel.tsx ListTree
+components/user-message.tsx ChevronDown ChevronLeft ChevronRight ChevronUp Copy EyeOff FileText Pencil Reply Trash2 Undo2
+components/voice.tsx AudioLines MicOff PhoneOff
+components/window-controls.tsx Copy Minus Square X
+components/windowed-file-editor.tsx ChevronDown ChevronUp X
+components/workflow-history.tsx History RefreshCw
+components/workflow-roadmap.tsx CheckCircle2 Circle CircleAlert CircleDot RefreshCw X
+components/workspace-header.tsx PanelLeft PanelRightClose PanelRightOpen X
+components/workspace-notices.tsx Hammer X
+components/workspace-sidebar.tsx CalendarClock PanelLeft SlidersHorizontal
+components/workspace-title-bar.tsx PanelLeft Pause Play
+lib/workspace-navigation-pages.ts Activity Blocks ListChecks

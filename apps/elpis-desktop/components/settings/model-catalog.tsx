@@ -13,7 +13,7 @@ import {
 } from "@/lib/api";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Input } from "@/components/ui/input";
-import { type ElpisSettings } from "@/lib/settings-store";
+import { type ElpisSettings, type SettingsPreview } from "@/lib/settings-store";
 import { modelCatalogSnapshot, loadModelsOnOpen, subscribeModelCatalog } from "@/lib/model-catalog";
 import { errorText } from "@/lib/error-text.mts";
 
@@ -36,7 +36,8 @@ export function useModelCatalog() {
 }
 
 /** Model lists by configured connection; another connection's catalog is read from its own endpoint. */
-export function useProviderCatalogs(value: ElpisSettings, models: Model[], selected: (string | null)[]) {
+export function useProviderCatalogs(value: SettingsPreview, models: Model[], selected: (string | null)[]) {
+  const catalogProvider = value.catalogProvider === undefined ? value.main.provider : value.catalogProvider;
   const mainModels = models.filter(model => !subscriptionOf(model.model));
   const [catalogs, setCatalogs] = useState<
     Record<string, { version: string | null | undefined; models: Model[]; loading?: boolean; error?: string }>
@@ -56,7 +57,7 @@ export function useProviderCatalogs(value: ElpisSettings, models: Model[], selec
     for (const provider of new Set(wanted.split("\n"))) {
       if (
         !provider ||
-        provider === value.main.provider ||
+        provider === catalogProvider ||
         catalogFor(provider) ||
         !value.providers?.some(item => item.id === provider)
       )
@@ -79,11 +80,11 @@ export function useProviderCatalogs(value: ElpisSettings, models: Model[], selec
             );
         });
     }
-  }, [wanted, value.main.provider, value.providers, value.version, catalogs]);
+  }, [wanted, catalogProvider, value.providers, value.version, catalogs]);
   return {
     mainModels,
     forProvider: (provider: string | null) =>
-      !provider || provider === value.main.provider ? mainModels : (catalogFor(provider)?.models ?? []),
+      !provider || provider === catalogProvider ? mainModels : (catalogFor(provider)?.models ?? []),
     connectionLabel: (provider: string | null) =>
       providerLabel(null, provider ?? value.main.provider, value.providers) || "the conversation provider",
     catalogStatus: (provider: string | null) => {
@@ -139,7 +140,7 @@ export function ModelChoice({
             )
           )}
           {value && !models.some(model => model.model === value) && (
-            <option value={value}>Current configured model</option>
+            <option value={value}>{value}</option>
           )}
           {models.map(model => (
             <option key={model.model} value={model.model}>
@@ -149,7 +150,7 @@ export function ModelChoice({
         </OptionSelect>
       ) : (
         <span className="text-muted-foreground">
-          {value ? "Current configured model" : (inheritLabel ?? "No model chosen")}
+          {value || (inheritLabel ?? "No model chosen")}
         </span>
       )}
       {catalogStatus && (

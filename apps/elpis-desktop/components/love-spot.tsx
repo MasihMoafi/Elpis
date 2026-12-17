@@ -9,8 +9,8 @@ import "@/lib/love-spot-assets";
 
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { Heart, ImagePlus, X } from "lucide-react";
-import { ModelsIcon } from "@/components/elpis-icons";
+import { ImagePlus, X } from "lucide-react";
+import { LoveSpotIcon, ModelsIcon } from "@/components/elpis-icons";
 import { ProvidersSettings } from "@/components/providers-settings";
 import { Excalidraw, MainMenu } from "@excalidraw/excalidraw";
 
@@ -373,7 +373,7 @@ function LoveSpotBoard(props: Parameters<typeof useLoveBoardPages>[0]) {
                 <MainMenu.DefaultItems.Help />
                 <MainMenu.DefaultItems.ClearCanvas />
                 <MainMenu.Separator />
-                <MainMenu.Item icon={<Heart size={16} aria-hidden="true" />} onSelect={() => setWhoOpen(true)}>
+                <MainMenu.Item icon={<LoveSpotIcon size={16} aria-hidden="true" />} onSelect={() => setWhoOpen(true)}>
                   {matilda.personaEditor.title}…
                 </MainMenu.Item>
                 <MainMenu.Item

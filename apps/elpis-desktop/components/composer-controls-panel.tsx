@@ -116,7 +116,7 @@ function ControlsRow({
   const { chooseFast } = commands;
   const { ready, connected, setFailedTurns } = runtime;
   const stopping = !!selected && runtime.stopping(selected.id);
-  const { text, textRef, shellMode, setShellMode, composerRef, dictating, setDictating, voiceBusy, setVoiceBusy } =
+  const { occupied, textRef, shellMode, setShellMode, composerRef, dictating, setDictating, voiceBusy, setVoiceBusy } =
     composer;
   const { attachments, attaching } = attachmentsState;
   const { projectChanging } = projectState;
@@ -147,7 +147,7 @@ function ControlsRow({
           <PlusMenu
             disabled={!ready || !connected || busy || projectChanging}
             attachDisabled={shellMode || attaching || attachments.length >= ATTACHMENT_LIMITS.count}
-            slashDisabled={!!text}
+            slashDisabled={occupied}
             plan={planMode}
             // The Elpis chat takes files and mentions; commands, plan mode and the shell belong to an ordinary chat.
             plain={!!selected?.motherAgent}

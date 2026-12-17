@@ -70,7 +70,7 @@ export function useWorkspaceCommands(previous: WorkspaceChatActions) {
     panelShown,
     openAgentsPanel,
     entries,
-    text,
+    menuText: text,
     caret,
     threads,
     pickedMentions,

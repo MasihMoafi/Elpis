@@ -6,7 +6,7 @@ import { useElpisSettings, type ConfigOptions, type ElpisSettings } from "@/lib/
 
 /** Renders its page once the shared Elpis settings snapshot has loaded. */
 export function SettingsLoader({ children }: { children: (settings: ElpisSettings) => ReactNode }) {
-  const { data, error } = useElpisSettings();
+  const { preview: data, error } = useElpisSettings();
   if (!data)
     return error ? (
       <SettingsNotice tone="alert">Could not load settings: {error}</SettingsNotice>

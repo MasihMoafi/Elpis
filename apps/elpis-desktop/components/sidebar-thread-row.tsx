@@ -8,7 +8,7 @@ import { WorkingMark } from "@/components/working-mark";
 import { ImprovementMark } from "@/components/improvement-activity";
 import { agentState, attentionLine, stateLabels } from "@/lib/agents";
 import { modelLogo } from "@/lib/model-logos";
-import { isAgent, isAgentRun, title, type Thread } from "@/lib/api";
+import { isAgent, isAgentRun, taskOf, title, type Thread } from "@/lib/api";
 import { chatOrigin, originLabel } from "@/lib/love-activity";
 import type { useLoveActivity } from "@/lib/use-love-activity";
 import type { useRuntimeState } from "@/lib/use-runtime-state";
@@ -62,6 +62,16 @@ type Inputs = {
   openInNewTab: (thread: Thread) => void;
   clickRow: (thread: Thread, event: React.MouseEvent<HTMLButtonElement>, onOpen?: () => void) => void;
 };
+
+// User chat previews contain the first prompt. Worker previews may contain private setup instructions.
+function chatHint(thread: Thread, name: string, parent: string | null) {
+  const text = isAgent(thread) || isAgentRun(thread)
+    ? thread.workflowTaskTitle || taskOf(thread)
+    : thread.preview;
+  const prompt = text?.replace(/\s+/g, " ").trim();
+  const hint = prompt && prompt !== name ? (prompt.length > 240 ? prompt.slice(0, 239).trimEnd() + "…" : prompt) : "";
+  return [hint, parent].filter(Boolean).join(" · ") || undefined;
+}
 
 export function createSidebarThreadRow({
   model,
@@ -264,7 +274,7 @@ export function createSidebarThreadRow({
                 }
               }}
               onClick={event => clickRow(thread, event, () => model.setOpenedRunId(run?.id))}
-              title={depth && parentLabel ? `${name} · ${parentLabel}` : name}
+              title={chatHint(thread, name, depth ? parentLabel : null)}
             >
               <ImprovementMark threadId={thread.id} />
               <>
@@ -282,7 +292,7 @@ export function createSidebarThreadRow({
                     {...(role !== undefined ? { role } : {})}
                   />
                 ) : (
-                  <span className="thread-title" title={name}>{name}</span>
+                  <span className="thread-title">{name}</span>
                 )}
               </>
               {!depth && parentLabel && (

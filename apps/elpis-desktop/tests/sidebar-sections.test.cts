@@ -383,7 +383,7 @@ test('long sidebar lists keep every visible chat row and heading whole at rest, 
         await chooseTheme(page, 'dark');
         await settledSidebar(page);
         await checkRows('after theme change');
-        for (const [size, pixels] of [['Small', 34], ['Medium', 38], ['Large', 42]] as const) {
+        for (const [size, pixels] of [['Small', 38], ['Medium', 42], ['Large', 46]] as const) {
           await openSettings(page, 'Appearance');
           await page.getByRole('radiogroup', { name: 'Interface size', exact: true })
             .getByRole('radio', { name: size, exact: true }).click();

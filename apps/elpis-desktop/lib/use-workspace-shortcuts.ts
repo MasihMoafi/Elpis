@@ -7,6 +7,7 @@ import { OPEN_CHARACTER_PICKER } from "@/lib/theme-characters";
 import type { useSidePanel } from "@/components/side-panel";
 
 type Inputs = {
+  zen: boolean;
   shortcutAction: RefObject<(id: string, index?: number) => void>;
   selected: Thread | null;
   ordered: Thread[];
@@ -49,6 +50,7 @@ type Inputs = {
 };
 
 export function useWorkspaceShortcuts({
+  zen,
   shortcutAction,
   selected,
   ordered,
@@ -119,6 +121,7 @@ export function useWorkspaceShortcuts({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   shortcutAction.current = (id, index) => {
+    if (zen) return;
     const at = selected ? ordered.findIndex(t => t.id === selected.id) : -1;
     if (id === "new-chat") newChat();
     else if (id === "command-menu") {

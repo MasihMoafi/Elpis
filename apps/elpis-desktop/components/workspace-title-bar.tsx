@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { createChatNavigation } from "@/lib/chat-navigation";
 import type { useNavHistory } from "@/lib/nav-history";
-import { savePreferences, type useAppPreferences } from "@/lib/preferences";
+import type { useAppPreferences } from "@/lib/preferences";
 import type { createProjectActions } from "@/lib/project-actions";
 import { shortcutTitle } from "@/lib/shortcuts";
 import type { View } from "@/lib/workspace-types";
@@ -19,6 +19,7 @@ import type { View } from "@/lib/workspace-types";
 type Props = {
   chatExpanded: boolean;
   showZen: boolean;
+  zenSession: { active: boolean; toggle: () => void };
   noticeCount: number;
   setReadingHost: (host: HTMLSpanElement | null) => void;
   desktop: boolean;
@@ -58,6 +59,7 @@ export function ReadingControls() {
 export function WorkspaceTitleBar({
   chatExpanded,
   showZen,
+  zenSession,
   noticeCount,
   setReadingHost,
   desktop,
@@ -79,17 +81,18 @@ export function WorkspaceTitleBar({
   const zen = showZen && (
     <Tooltip
       side="bottom"
-      content={preferences.zenMode ? "Turn off Zen" : "Turn on Zen"}
-      detail={preferences.zenMode ? "Unpin this window" : "Pin this window and quiet routine alerts"}
+      content={zenSession.active ? "Turn off Zen" : "Turn on Zen"}
+      detail={zenSession.active ? "Return to the previous view" : "Show one chat and hide workspace controls"}
     >
       <Button
-        variant={preferences.zenMode ? "secondary" : "ghost"}
+        variant={zenSession.active ? "secondary" : "ghost"}
         size="icon-sm"
         aria-label="Zen"
-        aria-pressed={preferences.zenMode}
-        onClick={() => savePreferences({ zenMode: !preferences.zenMode })}
+        aria-pressed={zenSession.active}
+        onClick={zenSession.toggle}
+        className="zen-session-toggle"
       >
-        <ZenLeaf enabled={preferences.zenMode} />
+        <ZenLeaf enabled={zenSession.active} />
       </Button>
     </Tooltip>
   );

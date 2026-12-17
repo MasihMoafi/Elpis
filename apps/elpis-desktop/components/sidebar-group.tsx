@@ -1,8 +1,8 @@
 "use client";
 
 import type { HTMLAttributes, ReactElement, ReactNode } from "react";
-import { ChevronRight, Folders, Globe, History, Pin, Workflow } from "lucide-react";
-import { AgentsIcon, LoveSpotIcon } from "@/components/elpis-icons";
+import { ChevronRight, Folders, History } from "lucide-react";
+import { AgentsIcon, BrowserIcon, LoveSpotIcon, PinIcon, WorkflowsIcon } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 
 /** The class names each kind adds beside the shared `sidebar-group*` ones (a project's are the ones it always had). */
@@ -95,11 +95,11 @@ export function SidebarGroup({
 }
 
 const sectionHeadings = {
-  pinned: ["Pinned", Pin],
+  pinned: ["Pinned", PinIcon],
   projects: ["Projects", Folders],
-  browser: ["Browser", Globe],
+  browser: ["Browser", BrowserIcon],
   love: ["Love Spot", LoveSpotIcon],
-  workflows: ["Workflows", Workflow],
+  workflows: ["Workflows", WorkflowsIcon],
   recents: ["Recents", History],
   agentRuns: ["Agent runs", AgentsIcon],
 } as const;

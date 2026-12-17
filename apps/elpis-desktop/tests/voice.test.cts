@@ -67,9 +67,9 @@ test('Dictate with changes the open composer without recording, sending or switc
       ? { available: true, backend: voice.backend, label: voice.backend === 'codex' ? 'ChatGPT sign-in' : 'OpenRouter' }
       : { available: false, reason: 'Missing provider transcription' },
     '/api/models': (_body, url) => {
-      if (url.searchParams.get('inputModality') !== 'audio') return { data: [] };
+      if (url.searchParams.get('outputModality') !== 'transcription') return { data: [] };
       catalogs++;
-      return { data: [{ id: 'models/audio', model: 'models/audio', displayName: 'Audio model' }] };
+      return { data: [{ id: 'openai/whisper', model: 'openai/whisper', displayName: 'Audio model' }] };
     },
   } });
   try {
@@ -86,7 +86,7 @@ test('Dictate with changes the open composer without recording, sending or switc
       if (choice === 'ChatGPT') assert.equal(catalogs, 0);
       if (choice === 'OpenRouter') {
         assert.equal(await save.isDisabled(), true);
-        await chooseOption(page.getByRole('combobox', { name: 'OpenRouter transcription model', exact: true }), 'models/audio');
+        await chooseOption(page.getByRole('combobox', { name: 'OpenRouter transcription model', exact: true }), 'openai/whisper');
       }
       await save.click();
       await page.getByText('Transcription settings saved.', { exact: true }).waitFor();
@@ -94,13 +94,13 @@ test('Dictate with changes the open composer without recording, sending or switc
       await eventually(async () => assert.ok((await mic.getAttribute('title'))?.includes(title)));
       assert.equal(await f.composer.inputValue(), 'Preserve this draft');
     }
-    assert.deepEqual(voice, { backend: null, model: 'models/audio', everyChat: false });
+    assert.deepEqual(voice, { backend: null, model: 'openai/whisper', everyChat: false });
     assert.equal(f.posts.some(post => post.path === '/api/tools/transcription'), false);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
 
-test('Voice lets a user choose and save a public audio model while dictation still needs a key', async () => {
+test('Voice lets a user choose and save a public Whisper model while dictation still needs a key', async () => {
   let selected: string | null = 'audio/first';
   const f = await fixture({ colorScheme: 'dark', routes: {
     '/api/voice': () => ({ available: false }),
@@ -111,8 +111,8 @@ test('Voice lets a user choose and save a public audio model while dictation sti
         { name: 'whispertype', whispertype: { backend: 'openrouter', everyChat: true, model: selected } },
       ] };
     },
-    '/api/models': (_body, url) => url.searchParams.get('provider') === 'openrouter' && url.searchParams.get('inputModality') === 'audio'
-      ? { data: [{ id: 'audio/second', model: 'audio/second', displayName: 'Second audio model' }] }
+    '/api/models': (_body, url) => url.searchParams.get('provider') === 'openrouter' && url.searchParams.get('outputModality') === 'transcription'
+      ? { data: [{ id: 'vendor/whisper-large-v3', model: 'vendor/whisper-large-v3', displayName: 'Whisper Large V3' }] }
       : { data: [] },
   } });
   try {
@@ -125,7 +125,7 @@ test('Voice lets a user choose and save a public audio model while dictation sti
     await warning.waitFor();
     assert.match(await form.innerText(), /Add your OpenRouter API key in Models & accounts/);
     await form.getByText('Used for dictation in every chat.', { exact: true }).waitFor();
-    await chooseOption(model, 'audio/second');
+    await chooseOption(model, 'vendor/whisper-large-v3');
     assert.equal(await save.isEnabled(), true);
     for (const width of [1240, 545]) {
       await page.setViewportSize({ width, height: 900 });
@@ -140,12 +140,12 @@ test('Voice lets a user choose and save a public audio model while dictation sti
     }
     await save.click();
     await form.getByText('Transcription settings saved.', { exact: true }).waitFor();
-    assert.equal(selected, 'audio/second');
+    assert.equal(selected, 'vendor/whisper-large-v3');
     await page.setViewportSize({ width: 1240, height: 900 });
     await page.reload();
     await openSettings(page, 'Voice');
     await warning.waitFor();
-    assert.equal(await controlValue(model), 'audio/second');
+    assert.equal(await controlValue(model), 'vendor/whisper-large-v3');
     assert.doesNotMatch(await form.innerText(), /Configured|OPENROUTER_API_KEY|ELPIS_/);
     assert.equal(f.posts.some(post => post.path === '/api/tools/transcription'), false);
     assert.deepEqual(f.errors, []);
@@ -170,9 +170,9 @@ test('Voice distinguishes a catalog outage from missing credentials and recovers
       ] };
     },
     '/api/models': async (_body, url, response) => {
-      if (url.searchParams.get('inputModality') !== 'audio') return { data: [] };
+      if (url.searchParams.get('outputModality') !== 'transcription') return { data: [] };
       await catalog.promise;
-      if (catalogAvailable) return { data: [{ id: 'models/mic', model: 'models/mic', displayName: 'Audio model' }] };
+      if (catalogAvailable) return { data: [{ id: 'openai/whisper-1', model: 'openai/whisper-1', displayName: 'Audio model' }] };
       response.writeHead(502, { 'Content-Type': 'application/json' });
       response.end(JSON.stringify({
         error: 'OpenRouter audio catalog temporarily unavailable.',
@@ -193,10 +193,10 @@ test('Voice distinguishes a catalog outage from missing credentials and recovers
     await router.click();
     assert.equal(await router.getAttribute('aria-checked'), 'true');
     await form.getByText('Model needed', { exact: true }).waitFor();
-    await form.getByText('Loading OpenRouter audio models…', { exact: true }).waitFor();
+    await form.getByText('Loading Whisper models…', { exact: true }).waitFor();
     assert.doesNotMatch(await form.innerText(), /Configured|ChatGPT sign-in/);
     catalog.resolve();
-    await form.getByRole('status').filter({ hasText: 'Couldn’t load audio models.' }).waitFor();
+    await form.getByRole('status').filter({ hasText: 'Couldn’t load Whisper models.' }).waitFor();
     assert.doesNotMatch(await form.innerText(), /Configured|ChatGPT sign-in|API key needed|temporarily unavailable|ELPIS_|ea8e53c0/);
     assert.ok(await save.isDisabled() && await model.isDisabled());
     await form.getByText('Technical details', { exact: true }).press('Enter');
@@ -208,7 +208,7 @@ test('Voice distinguishes a catalog outage from missing credentials and recovers
     catalogAvailable = true;
     await router.click();
     await form.getByText('Model needed', { exact: true }).waitFor();
-    await chooseOption(model, 'models/mic');
+    await chooseOption(model, 'openai/whisper-1');
     await form.getByText('Not saved', { exact: true }).waitFor();
     await save.click();
     await form.getByRole('status').filter({ hasText: 'Saving…' }).waitFor();
@@ -277,8 +277,8 @@ test('Voice refreshes account and MCP setup while preserving unsaved transcripti
   const f = await fixture({ routes: {
     '/api/voice': () => ({ available: signedIn, voices: signedIn ? ['cove', 'arbor'] : [], voice: selectedVoice }),
     '/api/voice/choice': async body => { selectedVoice = body.voice; const result = { available: signedIn, voices: ['cove', 'arbor'], voice: selectedVoice }; voiceStarted(); await voiceGate; return result; },
-    '/api/models': (_body, url) => url.searchParams.get('inputModality') === 'audio'
-      ? catalogFailed ? { __http: 503, error: 'Audio catalog temporarily unavailable' } : { data: [{ id: 'catalog/audio', model: 'catalog/audio', displayName: 'Recovered audio model' }] }
+    '/api/models': (_body, url) => url.searchParams.get('outputModality') === 'transcription'
+      ? catalogFailed ? { __http: 503, error: 'Audio catalog temporarily unavailable' } : { data: [{ id: 'catalog/whisper', model: 'catalog/whisper', displayName: 'Recovered Whisper model' }] }
       : { data: [{ id: 'sol', model: 'sol', displayName: 'GPT-6.1-Sol' }] },
     '/api/mcp': body => {
       if (body) {
@@ -299,7 +299,7 @@ test('Voice refreshes account and MCP setup while preserving unsaved transcripti
     await panel.getByText('WhisperType is disabled.', { exact: true }).waitFor();
     assert.equal(await voice.isDisabled(), true);
     await panel.getByText('Advanced: transcription', { exact: true }).click();
-    await panel.getByRole('status').filter({ hasText: 'Couldn’t load audio models.' }).waitFor();
+    await panel.getByRole('status').filter({ hasText: 'Couldn’t load Whisper models.' }).waitFor();
     assert.doesNotMatch(await panel.innerText(), /Audio catalog temporarily unavailable/);
     await panel.getByText('Technical details', { exact: true }).click();
     await panel.getByText('Audio catalog temporarily unavailable', { exact: true }).waitFor();
@@ -310,7 +310,7 @@ test('Voice refreshes account and MCP setup while preserving unsaved transcripti
     await eventually(async () => assert.equal(await voice.isEnabled(), true, 'account changes refresh the visible Voice settings'));
     assert.equal(await model.inputValue(), 'my/unsaved-audio-model');
     await panel.getByRole('combobox', { name: 'OpenRouter transcription model', exact: true }).click();
-    await page.getByRole('option', { name: 'Recovered audio model', exact: true }).waitFor();
+    await page.getByRole('option', { name: 'Recovered Whisper model', exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await voice.click(); await page.getByRole('option', { name: 'Arbor', exact: true }).waitFor(); await page.keyboard.press('Escape');
     await voice.focus();
@@ -373,10 +373,10 @@ test('Voice refreshes account and MCP setup while preserving unsaved transcripti
     const latestSave = f.posts.filter(post => post.path === '/api/mcp').at(-1); assert.ok(latestSave); assert.equal(latestSave.body.version, currentVersion, 'the next save uses the newer config version');
     await model.evaluate(input => {
       const form = (input as HTMLInputElement).form; if (!form) throw Error('Input form is missing'); const autofill = form.querySelector('input[aria-hidden="true"]'); if (!autofill) throw Error('Autofill field is missing');
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set; if (!setter) throw Error('Input setter is missing'); setter.call(autofill, 'catalog/audio');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set; if (!setter) throw Error('Input setter is missing'); setter.call(autofill, 'catalog/whisper');
       autofill.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await eventually(async () => assert.equal(await model.inputValue(), 'catalog/audio', 'native autofill still edits the shared select'));
+    await eventually(async () => assert.equal(await model.inputValue(), 'catalog/whisper', 'native autofill still edits the shared select'));
     assert.deepEqual(f.errors, []);
   } finally { releaseVoice?.(); releaseStatus?.(); await f.close(); }
 });

@@ -1,5 +1,6 @@
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import { Bell, Check, X } from "lucide-react";
+import { Check, X } from "lucide-react";
+import { BellIcon } from "@/components/elpis-icons";
 import { createContext, useContext, type CSSProperties } from "react";
 import { AgentTaskTooltip } from "@/components/agent-task";
 import { agentColor } from "@/lib/canvas";
@@ -35,7 +36,7 @@ export function SessionNode({ id, data }: NodeProps<Node<MapNode>>) {
       <span className="agent-node-mark" data-check={status} role="img" aria-label={data.state ?? "unknown"}>
         {status === "succeeded" && <Check size={12} />}
         {status === "failed" && <X size={12} />}
-        {status === "blocked" && <Bell size={12} />}
+        {status === "blocked" && <BellIcon size={12} />}
         {status === "unknown" && "?"}
       </span>
       <Handle type="source" position={Position.Right} isConnectable={false} />

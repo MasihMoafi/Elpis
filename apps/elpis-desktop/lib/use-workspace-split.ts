@@ -46,7 +46,7 @@ export function useWorkspaceSplit({
   setAgentsPanelState,
 }: Inputs) {
   const { selected } = session,
-    { text, composerRef } = composer,
+    { editor, composerRef } = composer,
     { attachments, setAttachments } = attachmentState;
   const { saveAttachments } = drafts,
     { ready, connected } = runtime,
@@ -54,7 +54,7 @@ export function useWorkspaceSplit({
   const { side, panelShown } = workspacePanels,
     { holdAgentPanel } = children;
   const split = useSessionSplit(
-    { thread: selected, text, attachments },
+    { thread: selected, editor, attachments },
     () => composerRef.current?.focus(),
     remaining => {
       const restore = () => {

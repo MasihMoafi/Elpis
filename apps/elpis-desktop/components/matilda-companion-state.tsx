@@ -4,8 +4,6 @@ import { useMood, useHerVoice } from "./matilda-voice";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMatildaMiniChat } from "@/components/matilda-mini-chat";
 import { useMatildaProfile } from "./matilda-profile-switch";
-import { usePreferences } from "@/lib/preferences";
-import { pinnedCharacterId } from "@/lib/use-love-chat-characters";
 import { useThemeCharacter } from "@/lib/theme-characters";
 import { api, signedIn } from "@/lib/api";
 import { MATILDA_CHANGED } from "@/lib/matilda";
@@ -21,9 +19,8 @@ export function useCompanionState() {
   const outreach = useMatildaMiniChat(chatOpen && profile === "outreach", "outreach");
   const mini = profile === "bb" ? bb : outreach;
   const voice = useHerVoice(profile);
-  const preferences = usePreferences();
-  const pinnedIdentity = chatOpen || (state?.pinned && (preferences.pinnedCharacter || preferences.selectedCharacter));
-  const character = useThemeCharacter(pinnedIdentity ? pinnedCharacterId(preferences) : undefined);
+  // Pinning and opening the panel change placement, never the active portrait.
+  const character = useThemeCharacter();
   const mood = useMood(
     mini.posting || mini.conversation.busy,
     mini.conversation.entries.filter(entry => entry.item.type === "agentMessage").length,
@@ -128,7 +125,6 @@ export function useCompanionState() {
     profile,
     voice,
     character,
-    pinnedIdentity: !!pinnedIdentity,
     mood,
     suppressClick,
     faceRef,

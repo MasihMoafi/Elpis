@@ -407,3 +407,16 @@
 .app-shell[data-chat-expanded] .workspace > :is(.workspace-header, .split-session),
 .app-shell[data-chat-expanded] .workspace-body > .side-panel,
 .app-shell[data-chat-expanded] .chat-split > .team-panel { display:none; }
+
+/* Hide controls without unmounting drafts, split panes or ongoing calls. */
+.app-shell[data-zen] .title-bar > :not(.title-bar-actions),
+.app-shell[data-zen] .title-bar-actions > :not(.zen-session-toggle),
+.app-shell[data-zen] :is(.prompt-rail, .message-actions, .composer-meta, .composer-tray, .composer-background-dock),
+.app-shell[data-zen] .composer-controls > :not(.composer-right),
+.app-shell[data-zen] .composer-right > :not(.composer-actions),
+.app-shell[data-zen] .composer-actions > :not(.send-button, .stop-button),
+body:has(.app-shell[data-zen]) > .matilda-float {
+  display:none;
+}
+.app-shell[data-zen] .title-bar { background:var(--canvas); }
+.app-shell[data-zen] .title-bar-actions { padding-inline-end:var(--shell-inset); }

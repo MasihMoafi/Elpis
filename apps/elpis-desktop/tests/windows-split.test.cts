@@ -105,8 +105,6 @@ test('Zen is one click and an optional expand shortcut keeps both chat drafts', 
     await f.open('chat-a');
     const zen = page.getByRole('button', { name: 'Zen', exact: true });
     assert.equal(await zen.innerText(), '');
-    await zen.click();
-    assert.equal(await zen.getAttribute('aria-pressed'), 'true');
     await composer.fill('Draft in the main chat');
     await split(page);
     const right = secondary(page).getByRole('textbox', { name: 'Message Elpis', exact: true });
@@ -121,9 +119,50 @@ test('Zen is one click and an optional expand shortcut keeps both chat drafts', 
     await frame.waitFor({ state: 'visible' });
     assert.equal(await composer.inputValue(), 'Draft in the main chat');
     assert.ok(await right.evaluate(el => (el as HTMLTextAreaElement).value === 'Draft in the split chat'));
+    await zen.click();
     assert.equal(await zen.getAttribute('aria-pressed'), 'true');
+    await frame.waitFor({ state: 'hidden' });
+    assert.equal(await composer.inputValue(), 'Draft in the main chat');
     await zen.click();
     assert.equal(await zen.getAttribute('aria-pressed'), 'false');
+    await frame.waitFor({ state: 'visible' });
+    assert.ok(await right.evaluate(el => (el as HTMLTextAreaElement).value === 'Draft in the split chat'));
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
+test('Zen opens Math alone and returns to the previous draft without changing chat names', async () => {
+  const threads = [THREADS[0], { ...THREADS[1], name: 'Math' }, { ...THREADS[2], name: 'Mathematics' }];
+  const f = await fixture({ width: 1400, height: 850, threads });
+  const { page, composer } = f;
+  try {
+    await f.open('chat-a');
+    await composer.fill('Keep this draft');
+    const leaf = page.getByRole('button', { name: 'Zen', exact: true });
+    const isolated = async () => {
+      await page.locator('.chat-scroll[data-thread="chat-b"]').waitFor();
+      assert.equal(await page.locator('.title-bar button:visible').count(), 1);
+      const extras = ['aside.sidebar', '.app-menu-trigger', '.workspace-header', '.team-panel', '.prompt-rail',
+        '.side-panel', '.matilda-float', '.message-actions', '.composer-meta', '.composer-plus', '.model-controls'];
+      for (const selector of extras) assert.equal(await page.locator(selector + ':visible').count(), 0, selector);
+      assert.equal(await leaf.getAttribute('aria-pressed'), 'true');
+      assert.ok(await composer.isVisible());
+    };
+    await leaf.click();
+    await isolated();
+    await composer.fill('sqrt2 ** sqrt2');
+    await composer.press('Control+t');
+    await isolated();
+    await leaf.click();
+    await page.locator('.chat-scroll[data-thread="chat-a"]').waitFor();
+    assert.equal(await composer.inputValue(), 'Keep this draft');
+    assert.ok(await page.locator('aside.sidebar').isVisible());
+    await leaf.click();
+    await isolated();
+    assert.equal(await composer.inputValue(), 'sqrt2 ** sqrt2');
+    await leaf.click();
+    await page.locator('.chat-scroll[data-thread="chat-a"]').waitFor();
+    assert.equal(await page.locator('.thread-row[data-thread-id="chat-b"] .thread-title').innerText(), 'Math');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
@@ -163,7 +202,7 @@ test('the desktop Zen leaf stays centered and keyboard accessible as the title b
     await zen.hover();
     const tip = page.getByRole('tooltip').filter({ hasText: 'Turn off Zen' });
     await tip.waitFor();
-    assert.match(await tip.innerText(), /Unpin this window/);
+    assert.match(await tip.innerText(), /Return to the previous view/);
     await page.keyboard.press('Escape');
     await tip.waitFor({ state: 'hidden' });
     await zen.press('Space');

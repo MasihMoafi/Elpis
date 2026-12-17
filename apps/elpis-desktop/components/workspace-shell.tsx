@@ -36,7 +36,7 @@ import { ImprovementActivityProvider } from "@/components/improvement-activity";
 
 /** The workspace page's layout. */
 export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }) {
-  const expanded = workspace.chatExpanded;
+  const expanded = workspace.zen.active || workspace.chatExpanded;
   const panelShown = !expanded && workspace.panelShown;
   const fullView = !expanded && workspace.fullView;
   const [readingHost, setReadingHost] = useState<HTMLSpanElement | null>(null);
@@ -92,6 +92,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
           <div
             data-workspace={workspace.view}
             data-chat-expanded={expanded || undefined}
+            data-zen={workspace.zen.active || undefined}
             data-desktop={workspace.desktop || undefined}
             data-starting={!workspace.capabilitiesReady || undefined}
             className={`app-shell${workspace.split.pane ? " session-pane" : ""}${!expanded && workspace.split.thread && workspace.view === "chat" ? " session-split" : ""}${workspace.dark ? " dark" : ""} has-title-bar${workspace.sidebarCollapsed ? " sidebar-collapsed" : ""}${workspace.view === "settings" ? " settings-mode" : ""}${panelShown ? " panel-active" : ""}`}
@@ -109,6 +110,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
             <MatildaZen workspace={workspace}>
               <WorkspaceTitleBar
                 chatExpanded={expanded}
+                zenSession={workspace.zen}
                 showZen={workspace.view === "chat" && !workspace.split.pane}
                 noticeCount={workspace.loveActivity.noticeCount}
                 setReadingHost={setReadingHost}
@@ -312,7 +314,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                 chatTab={workspace.chatTab}
                 chatActions={workspace.chatActions}
               />
-              {workspace.outsideChatApprovals.length > 0 && workspace.pendingInputOpen && (
+              {!workspace.zen.active && workspace.outsideChatApprovals.length > 0 && workspace.pendingInputOpen && (
                 <PendingInputPanel
                   approvals={workspace.outsideChatApprovals}
                   threads={workspace.threads}

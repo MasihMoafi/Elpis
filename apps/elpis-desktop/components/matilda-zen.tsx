@@ -1,12 +1,12 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
-import { ChevronRight, MessageSquare } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { agentState } from "@/lib/agents";
 import { title, type Thread } from "@/lib/api";
 import { workflowBlockers, type WorkflowBlocker } from "@/lib/workflow-blockers";
 import { savePreferences } from "@/lib/preferences";
-import { ZenLeaf } from "@/components/elpis-icons";
+import { ChatIcon, ZenLeaf } from "@/components/elpis-icons";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenuGroup, DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -32,10 +32,11 @@ export function useZen() {
 export function MatildaZen({ workspace, children }: { workspace: WorkspaceController; children: ReactNode }) {
   const { preferences, sidebarModel, attention, waitingIds, openThread } = workspace;
   const { workflowRuns, sidebarThreads, setOpenedRunId } = sidebarModel;
+  const quiet = workspace.zen.active || preferences.zenMode;
   const chatId = workspace.view === "chat" ? workspace.selected?.id ?? null : null;
   useEffect(() => {
-    window.elpisDesktop?.setZenFocus?.(preferences.zenMode, chatId);
-  }, [preferences.zenMode, chatId]);
+    window.elpisDesktop?.setZenFocus?.(workspace.zen.active, chatId);
+  }, [workspace.zen.active, chatId]);
   const blockers = useMemo(() => workflowBlockers(workflowRuns), [workflowRuns]);
   const digest = useMemo(() => {
     const decisions: Entry[] = [], blocked: Entry[] = [], replies: Entry[] = [];
@@ -54,14 +55,14 @@ export function MatildaZen({ workspace, children }: { workspace: WorkspaceContro
       else if (goals.has(thread.id)) decisions.push({ thread, reason: "Goal blocked", blocker });
       else if (blocker) blocked.push({ thread, reason: blocker.reason, blocker });
       else if (state === "error") blocked.push({ thread, reason: "Error" });
-      else if (!preferences.zenMode && state === "unread") replies.push({ thread, reason: "New reply" });
+      else if (!quiet && state === "unread") replies.push({ thread, reason: "New reply" });
     }
     const open: Digest["open"] = ({ thread, blocker }) => {
       if (blocker && thread.id === blocker.root) setOpenedRunId(blocker.runId);
       void openThread(thread);
     };
-    return { listed, enabled: preferences.zenMode, decisions, blocked, replies, open };
-  }, [preferences.zenMode, sidebarThreads, attention, waitingIds, openThread, blockers, setOpenedRunId]);
+    return { listed, enabled: quiet, decisions, blocked, replies, open };
+  }, [quiet, sidebarThreads, attention, waitingIds, openThread, blockers, setOpenedRunId]);
   return <Zen.Provider value={digest}>{children}</Zen.Provider>;
 }
 
@@ -136,7 +137,7 @@ export function ZenDigest({ close }: { close: () => void }) {
         <span className="flex min-w-0 items-center gap-2">
           <bdi className="truncate">{name}</bdi>
           <span className="ms-auto shrink-0 text-muted-foreground">{reason}</span>
-          <MessageSquare aria-hidden="true" />
+          <ChatIcon aria-hidden="true" />
         </span>
         {blocker && (
           <span className="flex min-w-0 flex-col text-muted-foreground">

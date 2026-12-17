@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppearance } from "@/lib/use-appearance";
-import { useComposerHeight } from "@/lib/use-composer-height";
 import { useTranscriptHistory } from "@/lib/use-transcript-history";
 import { useConversationList } from "@/lib/use-conversation-list";
 import { useRuntimeState } from "@/lib/use-runtime-state";
@@ -124,7 +123,7 @@ export function useWorkspaceState() {
   } = panels;
   const shortcutAction = useRef<(id: string, index?: number) => void>(() => {});
   const composer = useComposerState();
-  const { text, setText, shellMode, textRef, composerRef, caret, setCaret, pickedMentions, dictating, voiceBusy } =
+  const { menuText, setText, shellMode, textRef, composerRef, caret, setCaret, pickedMentions, dictating, voiceBusy } =
     composer;
   const [agentRunsOpen, setAgentRunsOpen] = useState(false);
   const [messageEdits, setMessageEdits] = useMessageEdits(setError);
@@ -163,7 +162,6 @@ export function useWorkspaceState() {
     showChat: () => showChat(),
     send: () => forward.send(),
   });
-  useComposerHeight(composerRef, [text, selected?.id, view]);
   const speakerFor = useLoveChatCharacters(threads, selected, preferences);
   const speaker = useMemo(() => speakerFor(selected), [speakerFor, selected]);
   const { loveActivity, selectedLoveChat, loveSpotAudioReason } = useLoveWorkspace(
@@ -355,7 +353,7 @@ export function useWorkspaceState() {
     sideRequests,
     shortcutAction,
     composer,
-    text,
+    menuText,
     shellMode,
     textRef,
     composerRef,

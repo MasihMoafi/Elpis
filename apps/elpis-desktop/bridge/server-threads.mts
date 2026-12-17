@@ -1,4 +1,4 @@
-import { cachedCodebaseReport } from "./codebase.mts";
+import { cachedCodebaseReport, savedCodebaseReport } from "./codebase.mts";
 import { codebaseProjects, repositoryOf, type CodebaseProject } from "./codebase-projects.mts";
 import { elpisHome } from "./client-paths.mts";
 import { elpisChatRefusal } from "./router/mother-agent.mts";
@@ -112,7 +112,11 @@ async function scanCodebaseProjects(client: Client) {
   return projects;
 }
 
-async function readCodebase(folder: string, home: string, subject: string) {
+async function readCodebase(folder: string, home: string, subject: string, query: URLSearchParams) {
+  if (query.get("preferSaved") === "1") {
+    const saved = await savedCodebaseReport(folder, home);
+    if (saved) return saved;
+  }
   return cachedCodebaseReport(folder, home).catch(async (cause: unknown) => {
     // A folder that is gone fails to start git at all, with no words from git (it read "Could not read the project: ").
     if (!(await stat(folder).then(info => info.isDirectory(), () => false)))
@@ -122,7 +126,7 @@ async function readCodebase(folder: string, home: string, subject: string) {
       /not a git repository/i.test(said)
         ? `${subject} is not a Git project, so there is nothing to measure.`
         : `Could not read the project: ${said.trim().split("\n")[0]}`,
-      409,
+      /not a git repository/i.test(said) ? 409 : 503,
     );
   });
 }
@@ -257,9 +261,12 @@ export async function handleThreadRoutes(
     const listed = (projects: { root: string }[]) => projects.some(project => project.root === root);
     if (!listed(codebaseProjectsSeen.get(client) ?? []) && !listed(await knownCodebaseProjects(client)))
       throw new BridgeError("None of your chats works in this project.", 404);
-    json(response, 200, url.pathname === "/api/codebase/ledger"
-      ? await client.projectLedger(root)
-      : await readCodebase(root, options.elpisHome ?? elpisHome(), "This folder"));
+    if (url.pathname === "/api/codebase/ledger") {
+      json(response, 200, await client.projectLedger(root));
+    } else {
+      const home = options.elpisHome ?? elpisHome();
+      json(response, 200, await readCodebase(root, home, "This folder", url.searchParams));
+    }
     return true;
   }
   // The Codebase page of Observability: the project of the chat he picked (docs/specs/codebase-dashboard.md).
@@ -267,7 +274,7 @@ export async function handleThreadRoutes(
   if (codebase && method === "GET") {
     const thread = await client.readThreadMetadata(decodeURIComponent(codebase[1] ?? ""));
     if (typeof thread.cwd !== "string" || !thread.cwd) throw new BridgeError("This chat has no folder.", 409);
-    json(response, 200, await readCodebase(thread.cwd, options.elpisHome ?? elpisHome(), "This chat's folder"));
+    json(response, 200, await readCodebase(thread.cwd, options.elpisHome ?? elpisHome(), "This chat's folder", url.searchParams));
     return true;
   }
   const contextFiles = url.pathname.match(/^\/api\/threads\/([^/]+)\/context-files$/);

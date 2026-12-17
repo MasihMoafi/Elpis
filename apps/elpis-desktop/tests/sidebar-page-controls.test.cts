@@ -37,7 +37,7 @@ async function sidebarPages(t: TestContext) {
   const check = async (expected: string[]) => {
     await sidebar.locator('section[aria-label="Pinned"] [data-thread-id="chat-b"]').waitFor();
     await sidebar.locator('section[aria-label="Recents"] [data-thread-id="chat-a"]').waitFor();
-    assert.deepEqual(await nav.getByRole('button').allTextContents(), ['New chat', ...expected]);
+    assert.deepEqual(await nav.getByRole('button').allTextContents(), ['New chat', ...expected.map(name => name === 'Schedule' ? '' : name)]);
   };
   const quickMenu = async () => {
     await sidebar.getByRole('button', { name: 'Sidebar sections', exact: true }).click();
@@ -124,7 +124,7 @@ test('Pages submenu restores individual pages and resets page order without rese
   await page.keyboard.press('Escape');
   await check(pages.filter(name => name !== 'Lab'));
   await settings();
-  assert.equal(await display('Schedule').innerText(), 'Icon and text');
+  assert.equal(await display('Schedule').innerText(), 'Icon only');
   assert.equal(await page.getByRole('switch', { name: 'Show Projects in the sidebar', exact: true }).getAttribute('aria-checked'), 'false');
 });
 
@@ -144,7 +144,7 @@ test('keyboard display choices survive reload, retain page access and reset to l
   };
   await keyboardChoice('Lab', ['Home', 'ArrowDown'], 'Icon only');
   await keyboardChoice('Customize', ['End'], 'Hidden');
-  await choose('Schedule', 'Icon only');
+  assert.equal(await display('Schedule').innerText(), 'Icon only');
   await leaveSettings(page);
   await page.reload();
   await page.locator('.startup-splash').waitFor({ state: 'detached' });

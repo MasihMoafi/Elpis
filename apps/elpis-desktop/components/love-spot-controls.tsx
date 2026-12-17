@@ -4,8 +4,8 @@ import type { BoardPage, PageList } from "./love-spot-types.ts";
 
 import { type KeyboardEvent as ReactKeyboardEvent } from "react";
 
-import { Check, ChevronDown, Pin, Trash2 } from "lucide-react";
-import { PlusIcon, ModelsIcon } from "@/components/elpis-icons";
+import { Check, ChevronDown, Trash2 } from "lucide-react";
+import { ModelsIcon, PinIcon, PlusIcon } from "@/components/elpis-icons";
 
 import { Button } from "@/components/ui/button";
 
@@ -145,7 +145,7 @@ export function LoveSpotControls({
             </DropdownMenuItem>
             {page && (
               <DropdownMenuItem onClick={() => void changePage(currentKept ? "release" : "keep", page.name)}>
-                <Pin aria-hidden="true" fill={currentKept ? "currentColor" : "none"} />
+                <PinIcon aria-hidden="true" className={currentKept ? "text-primary" : "text-muted-foreground"} />
                 {currentKept ? "Kept" : "Keep this page"}
               </DropdownMenuItem>
             )}
@@ -181,7 +181,7 @@ export function LoveSpotControls({
                         : ""}
                   </time>
                 </span>
-                {item.kept && <Pin aria-label="Kept" className="shrink-0" fill="currentColor" />}
+                {item.kept && <PinIcon aria-hidden="false" aria-label="Kept" className="shrink-0" fill="currentColor" />}
                 <Button
                   variant="ghost"
                   size="icon-xs"

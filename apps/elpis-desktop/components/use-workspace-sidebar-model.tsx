@@ -8,6 +8,7 @@ import { createChatDeletion } from "@/lib/chat-deletion";
 import { useChatReorder } from "@/lib/use-chat-reorder";
 import { useSidebarThreads } from "@/lib/use-sidebar-threads";
 import { createSidebarPlacement } from "@/lib/sidebar-placement";
+import { useZenSession } from "./use-zen-session";
 import { useWorkspaceShortcuts } from "@/lib/use-workspace-shortcuts";
 import { createSidebarChatSelection } from "@/lib/sidebar-chat-selection";
 import { useWorkspaceOrder } from "@/lib/use-workspace-order";
@@ -166,7 +167,9 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
     recentChats,
     ordered,
   } = sidebarModel;
+  const zen = useZenSession(previous, sidebarThreads, workflowRoots);
   const chatExpanded = useWorkspaceShortcuts({
+    zen: zen.active,
     shortcutAction,
     selected,
     ordered,
@@ -386,6 +389,7 @@ export function useWorkspaceSidebarModel(previous: WorkspaceActions) {
   forward.revealPlacement = revealPlacement;
   return {
     ...previous,
+    zen,
     chatExpanded,
     sidebarModel,
     sidebarThreads,

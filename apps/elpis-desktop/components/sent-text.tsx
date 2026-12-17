@@ -1,8 +1,9 @@
 "use client";
 
-import { Fragment, memo } from "react";
+import { Fragment, memo, useDeferredValue } from "react";
 import katex from "katex";
 import { displaySentEmoji } from "@/components/custom-emoji";
+import { chatMath } from "@/lib/chat-math";
 import { copyMath } from "@/lib/copy-math";
 import { codeRanges, isCurrency } from "@/lib/dollar-math";
 
@@ -14,18 +15,6 @@ const explicit = new RegExp([
   /(?<!\\)\$\$([^$]+)\$\$/.source,
   /(?<![\\$])\$(?![\s$])([^$\n]+?)(?<![\\\s])\$(?![\d$])/.source,
 ].join("|"), "giu");
-
-// Only infer complete, short expressions. A single "<" can be part of a face or ordinary text.
-const expression = new RegExp(
-  /(?<![\p{L}\p{N}_.\\$^]|\*\*)/u.source +
-  "(?:" + [
-    /([a-zA-Z]|\d+|\([a-zA-Z0-9+\- ]{1,40}\))[ \t]*(?:\*\*|\^)[ \t]*(-?\d+|[a-zA-Z]|\([a-zA-Z0-9+\- ]{1,40}\))/.source,
-    /[a-zA-Z][ \t]*(>=|<=)[ \t]*-?\d+(?:\.\d+)?/.source,
-    /[a-zA-Z][ \t]*\*[ \t]*\([ \t]*[a-zA-Z][ \t]*[+\-][ \t]*(?:[a-zA-Z]|\d+)[ \t]*\)/.source,
-  ].join("|") + ")" +
-  /(?![\p{L}\p{N}_]|\.\d|\*\*|\^)/u.source,
-  "gu",
-);
 
 function math(source: string, fallback: string, displayMode: boolean) {
   if (!source.trim()) return null;
@@ -43,15 +32,10 @@ type Part = { raw: string; literal?: boolean; source?: string; display?: boolean
 
 function* inferred(text: string): Generator<Part> {
   let at = 0;
-  for (const match of text.matchAll(expression)) {
-    const [raw, base, exponent, comparison] = match;
-    if (/[a-z]{2}|\( *\)/i.test(raw)) continue;
-    const source = base ? base + "^{" + exponent + "}"
-      : comparison ? raw.replace(comparison, comparison === ">=" ? "\\ge " : "\\le ")
-      : raw.replace("*", "\\cdot ");
-    if (at < match.index) yield { raw: text.slice(at, match.index) };
+  for (const { index, raw, source } of chatMath(text)) {
+    if (at < index) yield { raw: text.slice(at, index) };
     yield { raw, source };
-    at = match.index + raw.length;
+    at = index + raw.length;
   }
   if (at < text.length) yield { raw: text.slice(at) };
 }
@@ -79,34 +63,43 @@ function* messageParts(text: string): Generator<Part> {
 }
 
 // Keep the native textarea in charge of selection, undo, copying and sending.
-// Preview just the nearest formula on the caret line, even in a long pasted draft.
-export const DraftMath = memo(function DraftMath({ text, caret }: { text: string; caret: number }) {
-  if (!/[*^$\\]|[<>]=/.test(text)) return null;
+// Bound the cost of large pastes while showing related expressions together.
+type PreviewDraft = { text: string; caret: number };
+
+export function DraftMath({ draft }: { draft: PreviewDraft }) {
+  const preview = useDeferredValue(draft);
+  return <FormulaLine {...preview} />;
+}
+
+const FormulaLine = memo(function FormulaLine({ text, caret }: PreviewDraft) {
+  if (!/sqrt|√|[*^$\\]|[<>]=/i.test(text)) return null;
   const start = text.slice(0, caret).lastIndexOf("\n") + 1;
   const newline = text.indexOf("\n", caret);
   const end = newline < 0 ? text.length : newline;
   let at = 0;
-  let nearest: Part | undefined;
-  let distance = Infinity;
+  const parts: { offset: number; source: string; raw: string }[] = [];
   for (const part of messageParts(text)) {
     const after = at + part.raw.length;
     if (part.source && after > start && at < end) {
-      const gap = Math.max(at - caret, caret - after, 0);
-      if (gap < distance) {
-        nearest = part;
-        distance = gap;
+      if (parts.length === 8) {
+        if (at >= caret) break;
+        parts.shift();
       }
+      parts.push({ offset: at, source: part.source, raw: part.raw });
     }
     at = after;
-    if (at >= end || distance === 0) break;
+    if (at >= end) break;
   }
-  if (!nearest?.source) return null;
-  const preview = math(nearest.source, nearest.raw, false);
-  return preview && (
-    <div role="group" onCopy={copyMath} aria-label="Math preview" dir="ltr" className="mb-1 max-h-20 overflow-auto py-1 text-sm">
-      {preview}
+  const previews = parts.map(({ offset, source, raw }) => {
+    const result = math(source, raw, false);
+    return result && <Fragment key={offset}>{result}</Fragment>;
+  });
+  return previews.some(Boolean) ? (
+    <div role="group" onCopy={copyMath} aria-label="Math preview" dir="ltr"
+      className="mb-1 flex max-h-24 flex-wrap items-center gap-x-4 gap-y-1 overflow-auto py-1 text-sm">
+      {previews}
     </div>
-  );
+  ) : null;
 });
 
 export const SentText = memo(function SentText({ text }: { text: string }) {

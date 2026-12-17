@@ -2,12 +2,12 @@
 
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { CodebaseReport } from "@/bridge/codebase.mts";
+import type { CodebaseReport, SavedReport } from "@/bridge/codebase.mts";
 import type { LedgerView } from "@/components/ledger-navigation";
 import { ProjectLedger } from "@/components/project-ledger";
 import { Choice } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
+import { api, retryableReadError } from "@/lib/api";
 import { followWindowTheme } from "@/lib/use-appearance";
 import { Churn, Code, Docs, Duplicates, Readiness, Review, Worktrees } from "./reports";
 import "./report.css";
@@ -22,7 +22,7 @@ const pages = [
   { id: "dups", title: "Duplicates", View: Duplicates },
 ] as const;
 
-function Project({ report, hidden }: { report: CodebaseReport; hidden: boolean }) {
+function Project({ report, hidden, notice }: { report: CodebaseReport; hidden: boolean; notice: React.ReactNode }) {
   const [active, setActive] = useState(() => pages.find(p => p.id === location.hash.slice(1)) ?? pages[0]);
   const content = useRef<HTMLElement>(null);
   const entry = useRef<HTMLButtonElement>(null);
@@ -63,7 +63,7 @@ function Project({ report, hidden }: { report: CodebaseReport; hidden: boolean }
         }>Activity</Button>}
       </div></nav>
       <main ref={content} aria-label={active.title} tabIndex={0}>
-        <div className="report-body"><active.View report={report} /></div>
+        <div className="report-body">{notice}<active.View report={report} /></div>
       </main>
     </div>
   );
@@ -100,6 +100,7 @@ export default function ReportPage() {
   const [report, setReport] = useState<CodebaseReport | null>(null);
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
+  const [savedAt, setSavedAt] = useState<number>();
   const back = useRef<HTMLButtonElement>(null);
   const openedHere = useRef(false);
   useEffect(followAppearance, []);
@@ -113,21 +114,37 @@ export default function ReportPage() {
     window.addEventListener("hashchange", navigate);
     return () => window.removeEventListener("hashchange", navigate);
   }, []);
+  // Hash navigation should neither cancel a refresh nor request a second scan.
+  const path = route?.root ? "/codebase/report?root=" + encodeURIComponent(route.root)
+    : route?.thread ? "/threads/" + encodeURIComponent(route.thread) + "/codebase" : "";
+  const started = useRef("");
+  const shouldRead = !!route && (!route.ledger || !route.root || started.current === path);
   useEffect(() => {
-    // A direct Ledger link only needs the task list. A thread link must resolve its project first.
-    if (!route || report || (route.ledger && route.root)) return;
-    const { root, thread } = route;
-    if (!root && !thread) { setError("Choose a project."); return; }
-    const path = root ? "/codebase/report?root=" + encodeURIComponent(root) : "/threads/" + encodeURIComponent(thread ?? "") + "/codebase";
+    if (!shouldRead) return;
+    if (!path) { setError("Choose a project."); return; }
+    started.current = path;
     setError("");
     const controller = new AbortController();
-    api<CodebaseReport>(path, undefined, controller.signal).then(result => {
-      if (!controller.signal.aborted) setReport(result);
-    }).catch((cause: unknown) => {
-      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not read the project.");
+    const { signal } = controller;
+    async function read() {
+      const first = await api<CodebaseReport | SavedReport>(path + (!attempt ? (path.includes("?") ? "&" : "?") + "preferSaved=1" : ""), undefined, signal);
+      if (signal.aborted) return;
+      if ("savedAt" in first) {
+        setReport(first.report);
+        setSavedAt(first.savedAt);
+        const current = await api<CodebaseReport>(path, undefined, signal);
+        if (signal.aborted) return;
+        setReport(current);
+      } else setReport(first);
+      setSavedAt(undefined);
+    }
+    void read().catch((cause: unknown) => {
+      if (signal.aborted) return;
+      if (!retryableReadError(cause)) { setReport(null); setSavedAt(undefined); }
+      setError(cause instanceof Error ? cause.message : "Could not read the project.");
     });
     return () => controller.abort();
-  }, [attempt, route, report]);
+  }, [attempt, path, shouldRead]);
   const root = report?.root ?? route?.root;
   const ledger = root && route?.ledger;
   useEffect(() => {
@@ -144,7 +161,12 @@ export default function ReportPage() {
       </div></nav>
       <ProjectLedger key={ledger} root={root} initialView={ledger} />
     </div>}
-    {report && <Project report={report} hidden={!!ledger} />}
+    {report && <Project report={report} hidden={!!ledger} notice={savedAt !== undefined && (
+      <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <time dateTime={new Date(savedAt).toISOString()}>Saved {new Date(savedAt).toLocaleString()}</time>
+        {error ? <>Refresh failed. <Button variant="outline" size="sm" onClick={() => retry(n => n + 1)}>Retry</Button></> : "Refreshing…"}
+      </div>
+    )} />}
   </>;
   return <div className="flex items-center gap-2 p-4">
     <p role="status">{error || "Reading the project…"}</p>

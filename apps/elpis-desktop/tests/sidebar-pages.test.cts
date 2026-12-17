@@ -17,9 +17,10 @@ test('a saved order with Observability keeps its place, and a saved Observabilit
     for (let reload = 0; reload < 2; reload++) {
       if (reload) await f.page.reload();
       await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
-      const pages = order.flatMap(id => id === 'canvas' ? [names[id], 'Schedule'] : [names[id]]);
+      const pages = order.flatMap(id => id === 'canvas' ? [names[id], ''] : [names[id]]);
       assert.deepEqual(await labels(f.page), ['New chat', ...pages, 'Ledger', 'Elpis'],
         'Ledger follows the saved pages and Schedule stays with Workflows');
+      assert.equal(await f.page.locator('aside.sidebar nav [aria-label="Schedule"] svg').count(), 1);
       await f.open('chat-a');
       assert.equal(await f.composer.isVisible(), true);
     }
