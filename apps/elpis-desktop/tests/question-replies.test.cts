@@ -320,8 +320,11 @@ test('a late question stays actionable after completion and accepts a custom ans
   emitItem(f, ask);
   emitItem(f, ask);
   const card = cardOf(f);
-  await card.getByRole('radio', { name: 'Other' }).click();
-  await card.getByRole('textbox', { name: 'Other answer: Which audience?' }).fill('همکاران');
+  const answer = card.getByRole('textbox', { name: 'Other answer: Which audience?' });
+  await answer.waitFor({ state: 'visible' });
+  assert.equal(await card.getByRole('button', { name: 'Submit' }).evaluate(node => node.matches(':disabled')), true);
+  await answer.fill('همکاران');
+  assert.equal(await card.getByRole('radio', { name: 'Other' }).evaluate(node => node.getAttribute('aria-checked')), 'true');
   await submitAnswer(f, 'turns');
   await f.page.locator('.message.user').last().getByText('همکاران', { exact: true }).waitFor();
   assert.deepEqual(f.posts.filter(post => post.path.endsWith('/turns')).map(post => post.body.text),

@@ -422,7 +422,7 @@ export function QuestionCard({
         return;
       }
       const group = groups.current[next];
-      const control = group?.querySelector("input") ?? group?.querySelector<HTMLButtonElement>('[role="radio"]');
+      const control = group?.querySelector<HTMLButtonElement>('[role="radio"]') ?? group?.querySelector("input");
       focusAnswer(control);
     });
   }
@@ -445,7 +445,7 @@ export function QuestionCard({
     } else {
       onChange(question.id, [OTHER_ANSWER, `user_note: ${state.other}`]);
       setActive(at);
-      if (keyboard) requestAnimationFrame(() => focusAnswer(groups.current[at]?.querySelector("input")));
+      requestAnimationFrame(() => focusAnswer(groups.current[at]?.querySelector("input")));
     }
   }
   const current = questions[active],
@@ -540,11 +540,11 @@ export function QuestionCard({
                 />
               )}
             </div>
-            {state.choice === "other" && (
+            {state.otherOffered && (
               <div className="decision-other">
                 <Input
                   aria-label={`Other answer: ${question.question}`}
-                  placeholder="Type your own answer here"
+                  placeholder="Your answer"
                   title=""
                   onFocus={event => revealAnswer(event.currentTarget)}
                   type={question.isSecret ? "password" : "text"}
