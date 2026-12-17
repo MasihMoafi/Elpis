@@ -10,7 +10,7 @@ export { moodFromWords } from "./matilda-voice";
 import { createPortal } from "react-dom";
 
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu";
-import { PinIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
+import { PinIcon, MusicIcon, MusicOffIcon } from "@/components/elpis-icons";
 
 import { ContextMenu, ContextMenuContent } from "@/components/ui/context-menu";
 import { DropdownMenuGroup, DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -252,7 +252,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
             disabled={busy}
             onClick={() => void act("toggle-mute")}
           >
-            {track.muted ? <SoundOffIcon size={16} /> : <SoundIcon size={16} />}
+            {track.muted ? <MusicOffIcon size={16} /> : <MusicIcon size={16} />}
           </Button>
         )}
         <HerVoiceControls voice={voice} threadId={callTarget} />

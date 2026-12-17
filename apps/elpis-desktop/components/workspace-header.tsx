@@ -2,7 +2,7 @@ import type { AgentPanelState } from "@/lib/use-chat-team";
 import type React from "react";
 import { PanelLeft, PanelRightClose, PanelRightOpen, X } from "lucide-react";
 import { BrandWordmark } from "@/components/brand-wordmark";
-import { AgentsIcon, LoveSpotIcon, PlusIcon } from "@/components/elpis-icons";
+import { AgentsIcon, ChatIcon, LoveSpotIcon, PlusIcon } from "@/components/elpis-icons";
 import { DesktopTextMenu } from "@/components/desktop-text-menu";
 import { ImproveElpis } from "@/components/improve-elpis";
 import { PendingInputTrigger } from "@/components/pending-input";
@@ -222,6 +222,12 @@ export function WorkspaceHeader({
           </div>
         ) : metadata}
       </div>
+      {(view === "canvas" || view === "observability" || view === "ledger") && (
+        <Button type="button" variant="ghost" size="sm" className="shrink-0"
+          title={selected ? title(selected) : "Back to chat"} onClick={() => show("chat")}>
+          <ChatIcon size={16} aria-hidden="true" />Back to chat
+        </Button>
+      )}
       {view === "loveSpot" && <div ref={setLoveToolbarHost} className="love-spot-toolbar-host" />}
       {view === "chat" && desktop && (
         <Button

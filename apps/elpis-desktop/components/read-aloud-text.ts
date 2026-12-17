@@ -28,6 +28,7 @@ export type Speech = {
   background?: boolean;
   paused: boolean;
   canPause: boolean;
+  pinVoiceChoice?: boolean;
   error: { id: string; message: string } | null;
   play: (id: string, text: string, literal?: boolean) => Promise<void>;
   stream: (id: string) => void;
@@ -73,7 +74,7 @@ export function speakablePrefix(pending: string, writing: boolean) {
     const complete = word.length < match[0].length;
     const size = end - ready;
     if (/[.!?؟。！]["')\]”’]*$/u.test(word) ||
-        (complete && (size >= FIRST_PIECE || (size >= MIN_CLAUSE && /[,;:،؛]$/u.test(word)))))
+        (complete && (size >= (ready ? FIRST_PIECE : MIN_CLAUSE) || (size >= MIN_CLAUSE && /[,;:،؛]$/u.test(word)))))
       ready = end;
   }
   return plain.slice(0, ready);
@@ -164,7 +165,7 @@ export function replayBuffer() {
 }
 
 /** The chosen read-aloud source; refresh after Settings changes it. */
-type ReaderStatus = { available: boolean; pending?: boolean; revision?: string; streaming?: boolean; nativeTempo?: boolean; preferredSpeed?: number };
+type ReaderStatus = { pinVoiceChoice?: boolean; available: boolean; pending?: boolean; revision?: string; streaming?: boolean; nativeTempo?: boolean; preferredSpeed?: number };
 export function useReadAloudSource() {
   const [source, setSource] = useState<ReaderStatus>({ available: false, pending: true });
   useEffect(() => {

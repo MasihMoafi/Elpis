@@ -147,7 +147,7 @@ test('one click edits the active prompt without stopping the reply or sending a 
   assert.deepEqual(f.posts.filter(post => /\/(turns|interrupt|revert)$/.test(post.path)), []);
 }));
 
-test('draft, sent message and inline edit keep the same text insets', t => using(t, {}, async ({ page, composer }) => {
+test('only the draft has extra room around its text', t => using(t, {}, async ({ page, composer }) => {
   const geometry = (field: Locator) => field.evaluate(element => {
     const frame = element.closest('.composer, .message.user')!.getBoundingClientRect();
     const box = element.getBoundingClientRect(), style = getComputedStyle(element);
@@ -160,15 +160,16 @@ test('draft, sent message and inline edit keep the same text insets', t => using
   });
   await composer.fill(PROMPT);
   const draft = await geometry(composer);
-  assert.deepEqual(draft, { left: 14, right: 14, top: 12, lineHeight: '22px', fontSize: '14px' });
+  const compact = { left: 14, right: 14, top: 12, lineHeight: '22px', fontSize: '14px' };
+  assert.deepEqual(draft, { ...compact, left: 18, right: 18, top: 16 });
   const sent = page.locator('.user-turn').filter({ hasText: PROMPT }).locator('.message-body');
-  assert.deepEqual(await geometry(sent), draft);
+  assert.deepEqual(await geometry(sent), compact);
   await sent.dblclick();
   const edit = page.getByRole('textbox', { name: 'Edited message', exact: true });
   assert.equal(await edit.inputValue(), PROMPT);
-  assert.deepEqual(await geometry(edit), draft);
+  assert.deepEqual(await geometry(edit), compact);
   await edit.press('Escape');
-  assert.deepEqual(await geometry(sent), draft);
+  assert.deepEqual(await geometry(sent), compact);
 }));
 
 test('a complete recent Claude turn edits with an older cursor; Cancel/Escape and failed Send preserve input', t => using(t, {}, async (f, control) => {

@@ -68,6 +68,7 @@ export function createReadAloudProvider({
     canStream?: (voice: string | null) => boolean;
     stream?: (text: string, voice: string | null, signal?: AbortSignal, speed?: number) => Promise<Readable>;
     nativeTempo?: boolean;
+    hasJessica?: boolean;
     preferredSpeed?: number;
   };
   provider: (source: string) => Promise<{ baseUrl: string; key: string }>;
@@ -156,6 +157,7 @@ export function createReadAloudProvider({
       return {
         ...choice, revision: revision(choice), available: true,
         streaming: !!kokoro.stream && !!kokoro.canStream?.(choice.voice),
+        ...(kokoro.hasJessica && (choice.voice ?? kokoro.defaultVoice) === "af_ChatGPT" ? { pinVoiceChoice: true } : {}),
         ...(kokoro.nativeTempo ? { nativeTempo: true, preferredSpeed: kokoro.preferredSpeed } : {}),
       };
     }
@@ -176,7 +178,8 @@ export function createReadAloudProvider({
     }
     const installed = await kokoro.voices?.() ?? [];
     const qwen = ["qwen_serena", "qwen_vivian", "qwen_sohee", "qwen_ono_anna"];
-    const kokoroVoices = ["af_heart", ...installed.filter(name => /^[ab]f_/.test(name))];
+    // The shared ChatGPT reader is a provider alias, even though its name begins with af_.
+    const kokoroVoices = ["af_jessica", "af_heart", ...installed.filter(name => /^[ab]f_[a-z0-9]+$/.test(name))];
     const current = choice.voice ?? kokoro.defaultVoice;
     const preferred = current?.startsWith("qwen_") ? [...qwen, ...kokoroVoices] : [...kokoroVoices, ...qwen];
     if (current && preferred.includes(current)) preferred.unshift(current);

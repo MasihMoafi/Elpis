@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cachedCodebaseReport, savedCodebaseReport, codebaseReport } from "./codebase.mts";
+import { cachedCodebaseReport, openingCodebaseReport, savedCodebaseReport, codebaseReport } from "./codebase.mts";
 
 function project() {
   const root = mkdtempSync(join(tmpdir(), "codebase-")),
@@ -196,9 +196,15 @@ test("opening a project coalesces scans and stores only that project's report in
   const p = project();
   t.after(p.done);
   assert.equal(await savedCodebaseReport(p.root, p.home), undefined);
+  const preview = openingCodebaseReport(p.root, p.home);
   const first = cachedCodebaseReport(p.root, p.home);
   assert.equal(cachedCodebaseReport(p.root, p.home), first);
+  const early = await preview;
+  assert.ok("overview" in early);
   const report = await first;
+  assert.deepEqual(early.overview.code, report.code);
+  assert.deepEqual(early.overview.docs, report.docs);
+  assert.equal(await openingCodebaseReport(p.root, p.home), report);
   assert.equal(await cachedCodebaseReport(p.root, p.home), report);
   const other = join(p.home, "other");
   assert.equal(await savedCodebaseReport(p.root, other), undefined);

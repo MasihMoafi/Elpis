@@ -255,6 +255,7 @@
 :root { --code-ink:#b3261e; --sh-command:#1f5fbf; --sh-string:#1a7f37; --sh-variable:#8241c8; }
 .dark { --code-ink:#ff8b7d; --sh-command:#7cb7ff; --sh-string:#8bd49c; --sh-variable:#c9a2ff; }
 .activity-group { margin-bottom:var(--chat-action-gap); }
+.activity-group > summary:has(.activity-thumb) { column-gap:var(--chat-control-gap); }
 .activity-group > summary { width:fit-content; max-width:100%; min-height:var(--row-h); padding:3px var(--disclosure-inset); margin-inline-start:calc(-1 * var(--disclosure-inset)); font-size:var(--text-base); color:var(--muted-foreground); transition:color .12s, background .12s; }
 /* Lucide's 24-unit chevron starts at x=9 (y=6 rotated), minus one unit for its round cap.
  * Move the glyph only, keeping the summary's padded hit area and the label's position. */
@@ -391,13 +392,17 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
   border-top-left-radius:0; border-top-right-radius:0;
 }
 
-/* Sent and edited text follow the composer. Its toolbar has a separate inset. */
+/* Sent and edited messages keep the compact inset. The draft gets an extra spacing step. */
 .message.user { padding:var(--chat-content-block) var(--chat-content-inset); }
-.composer { --toolbar-inset:var(--chat-control-gap); padding:var(--chat-content-block) var(--toolbar-inset) var(--toolbar-inset) var(--chat-content-inset); }
+.composer {
+  --draft-inset:calc(var(--chat-content-inset) + var(--spacing));
+  --toolbar-inset:var(--chat-control-gap);
+  padding:calc(var(--chat-content-block) + var(--spacing)) var(--toolbar-inset) var(--toolbar-inset) var(--draft-inset);
+}
 /* Scroll long attachment lists independently so the draft and toolbar stay in view. */
 .composer > [data-slot="attachment-chips"] {
-  padding:0 calc(var(--chat-content-inset) - var(--toolbar-inset)) 0 0;
-  margin-bottom:var(--chat-action-gap);
+  padding:0 calc(var(--draft-inset) - var(--toolbar-inset)) 0 0;
+  margin-bottom:calc(var(--chat-action-gap) + var(--spacing));
   max-height:min(25dvh, 12.5rem); overflow-y:auto; scroll-padding-block:var(--chat-control-gap);
 }
 .message.user.editing > textarea { border:0; padding-block:0; background:transparent; }
@@ -408,7 +413,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
   border-radius:0; font-size:var(--transcript-size, 14px); line-height:22px;
 }
 :is(.composer, .message.user.editing) > textarea { width:calc(100% + 2 * var(--text-bleed)); }
-.composer > textarea { padding-right:calc(var(--text-bleed) + var(--chat-content-inset) - var(--toolbar-inset)); }
+.composer > textarea { padding-right:calc(var(--text-bleed) + var(--draft-inset) - var(--toolbar-inset)); }
 .empty-state h2 { font-family:var(--ui-font); font-weight:300; letter-spacing:.01em; }
 .dark .empty-state .empty-mark { filter:drop-shadow(0 0 18px color-mix(in srgb, var(--primary) 35%, transparent)); }
 .composer-controls { margin-top:12px; }

@@ -1,4 +1,4 @@
-import { cachedCodebaseReport, savedCodebaseReport } from "./codebase.mts";
+import { cachedCodebaseReport, openingCodebaseReport, savedCodebaseReport } from "./codebase.mts";
 import { codebaseProjects, repositoryOf, type CodebaseProject } from "./codebase-projects.mts";
 import { elpisHome } from "./client-paths.mts";
 import { elpisChatRefusal } from "./router/mother-agent.mts";
@@ -117,7 +117,8 @@ async function readCodebase(folder: string, home: string, subject: string, query
     const saved = await savedCodebaseReport(folder, home);
     if (saved) return saved;
   }
-  return cachedCodebaseReport(folder, home).catch(async (cause: unknown) => {
+  const read = query.get("overview") === "1" ? openingCodebaseReport : cachedCodebaseReport;
+  return read(folder, home).catch(async (cause: unknown) => {
     // A folder that is gone fails to start git at all, with no words from git (it read "Could not read the project: ").
     if (!(await stat(folder).then(info => info.isDirectory(), () => false)))
       throw new BridgeError(`${subject} no longer exists.`, 409);

@@ -585,7 +585,11 @@ export type SavedReport = { savedAt: number; report: CodebaseReport };
 const snapshots = (home: string, root: string) =>
   path.join(home, "codebase-reports", createHash("sha256").update(root).digest("hex") + ".json");
 const recent = new Map<string, SavedReport>();
-const pending = new Map<string, Promise<CodebaseReport>>();
+export type CodebaseOverview = Pick<CodebaseReport, "root" | "name" | "commit" | "date" | "code" | "docs">;
+const pending = new Map<string, {
+  full: Promise<CodebaseReport>;
+  overview: Promise<{ overview: CodebaseOverview }>;
+}>();
 const FRESH_MS = 60_000;
 
 async function persistReport(file: string, value: SavedReport) {
@@ -619,10 +623,11 @@ export async function savedCodebaseReport(root: string, home: string): Promise<S
 export function cachedCodebaseReport(cwd: string, home: string, now = Date.now()): Promise<CodebaseReport> {
   const key = snapshots(home, cwd);
   const running = pending.get(key);
-  if (running) return running;
+  if (running) return running.full;
   const kept = recent.get(key);
   if (kept && now - kept.savedAt < FRESH_MS) return Promise.resolve(kept.report);
-  const result = codebaseReport(cwd, home).then(async report => {
+  const first = Promise.withResolvers<{ overview: CodebaseOverview }>();
+  const result = codebaseReport(cwd, home, overview => first.resolve({ overview })).then(async report => {
     const saved = { report, savedAt: Date.now() };
     recent.delete(key);
     recent.set(key, saved);
@@ -631,12 +636,19 @@ export function cachedCodebaseReport(cwd: string, home: string, now = Date.now()
     await persistReport(snapshots(home, report.root), saved).catch(() => {});
     return report;
   }).finally(() => pending.delete(key));
-  pending.set(key, result);
+  pending.set(key, { full: result, overview: first.promise });
   return result;
 }
 
+/** Cold opens share the full scan. A failed scan must also release a reader waiting for its first section. */
+export function openingCodebaseReport(cwd: string, home: string) {
+  const full = cachedCodebaseReport(cwd, home);
+  const scan = pending.get(snapshots(home, cwd));
+  return scan ? Promise.race([scan.overview, full]) : full;
+}
+
 /** The report for the Git project that holds `cwd`. `home` is the Elpis home, where earlier reports are kept. */
-export async function codebaseReport(cwd: string, home: string): Promise<CodebaseReport> {
+export async function codebaseReport(cwd: string, home: string, onOverview?: (value: CodebaseOverview) => void): Promise<CodebaseReport> {
   const root = (await git(cwd, "rev-parse", "--show-toplevel")).trim();
   const [tracked, head] = await Promise.all([
     git(root, "ls-files", "-z"), git(root, "log", "-1", "--format=%h %cs").catch(() => ""),
@@ -644,23 +656,20 @@ export async function codebaseReport(cwd: string, home: string): Promise<Codebas
   const files = tracked.split("\0").filter(Boolean);
   const [commit = "", date = ""] = head.trim().split(" ");
   const lines = await lineCounts(root, files);
+  const overview = { name: path.basename(root), root, commit, date, code: codeByArea(lines), docs: docsByFolder(lines) };
+  onOverview?.(overview);
   const dups = await duplicates(root);
   const pillars = await readiness(root, files);
   const scan = await reviewCode(root, files);
   const inventory = await gitInventory(root);
   const verified = await verification(root, commit);
   return {
-    name: path.basename(root),
-    commit,
-    date,
-    code: codeByArea(lines),
-    docs: docsByFolder(lines),
+    ...overview,
     ...(commit ? await churn(root, lines) : { churnFiles: [], churnLog: [] }),
     dups,
     worktrees: inventory.rows,
     git: inventory.details,
     ...verified,
-    root,
     pillars,
     ...(await remember(home, root, commit, pillars, scan)),
   };

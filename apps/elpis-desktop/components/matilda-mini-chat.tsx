@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bubble } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
+import { Choice } from "@/components/settings/rows";
+import { appStorage } from "@/lib/projects";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { AttachmentChips } from "@/components/attachment-chips";
@@ -359,7 +361,11 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     speechRef = useRef(speech);
   speechRef.current = speech;
   const preferences = usePreferences();
-  const speaker = bb && pinnedCharacterId(preferences) !== "elpis" ? "default" : "matilda";
+  const [pinReader, setPinReader] = useState<"default" | "matilda">(() => {
+    try { return appStorage().getItem("elpis-pin-reader") === "default" ? "default" : "matilda"; }
+    catch { return "matilda"; }
+  });
+  const speaker = speech?.pinVoiceChoice ? pinReader : "matilda";
   const voice = chat.voice;
   const sharedVoice = useMatildaSpeech();
   const voiceLoaded = useRef(false);
@@ -465,6 +471,15 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
   return (
     <div className="matilda-mini-chat" data-profile={chat.profile} role="dialog" aria-label={`Small chat with ${name}`}>
       <div className="matilda-mini-bar">
+        {speech?.pinVoiceChoice && (
+          <Choice label="Pinned voice" value={pinReader}
+            options={[{ value: "matilda", label: "Jessica" }, { value: "default", label: "ChatGPT" }]}
+            onChange={(value: "default" | "matilda") => {
+              setPinReader(value);
+              try { appStorage().setItem("elpis-pin-reader", value); }
+              catch { setVoiceError("Voice changed for this session only."); }
+            }} />
+        )}
         {bb && onNavigate && <ZenToggle />}
         <Button
           type="button"

@@ -12,6 +12,12 @@ for (const colorScheme of ['light', 'dark']) test(`viewed images keep replies ou
     const summary = page.locator('.activity-group > summary');
     await summary.getByText('Viewed 3 images').waitFor();
     assert.equal(await summary.locator('img.activity-thumb').count(), 3);
+    const gaps = await summary.evaluate((row: Element) => {
+      const label = row.querySelector('.activity-group-label')!;
+      const boxes = [label, ...row.querySelectorAll('img.activity-thumb')].map(el => el.getBoundingClientRect());
+      return boxes.slice(1).map((box, i) => box.left - boxes[i]!.right);
+    });
+    assert.ok(gaps.every((gap: number) => gap >= 8), 'separate the label and each thumbnail');
     const reply = summary.getByRole('button', { name: 'Reply to image: image-1.png' });
     assert.equal(await summary.getByRole('button', { name: /^Reply to image:/ }).count(), 3);
     assert.equal(await reply.evaluate((button: Element) => getComputedStyle(button).opacity), '0', 'thumbnail reply is hidden until hover or focus');

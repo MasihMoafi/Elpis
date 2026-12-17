@@ -168,3 +168,22 @@ test("Matilda's streaming and file readings use an installed feminine voice with
   assert.equal((await reader.read()).voice, "qwen_aiden");
   await assert.rejects(reader.prepare({ ...reply, speaker: "unknown" }), /speaker/);
 });
+
+test("a pin can stream Jessica even when the shared ChatGPT reader uses an af_ alias", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-pin-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const spoken: (string | null)[] = [];
+  const reader = createReadAloudProvider({ home, kokoro: {
+    available: () => true, defaultVoice: "af_ChatGPT", hasJessica: true,
+    voices: async () => ["af_ChatGPT", "af_jessica"], canStream: () => true,
+    stream: async (_text, voice) => { spoken.push(voice); return Readable.from([]); },
+    speak: async () => { throw Error("Must stream"); },
+  }, provider: async () => { throw Error("No provider expected"); } });
+  const status = await reader.status();
+  assert.ok("pinVoiceChoice" in status && status.pinVoiceChoice);
+  for (const request of [{ text: "One.", speaker: "matilda" }, { text: "Two." }]) {
+    const ticket = await reader.prepare(request);
+    await reader.stream(ticket.url.split("/").at(-1)!, new AbortController().signal);
+  }
+  assert.deepEqual(spoken, ["af_jessica", "af_ChatGPT"]);
+});

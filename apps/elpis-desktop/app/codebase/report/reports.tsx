@@ -1,6 +1,6 @@
 import { CalendarDays } from "lucide-react";
 import { useId, useMemo, useState, type ReactNode } from "react";
-import type { CodebaseReport } from "@/bridge/codebase.mts";
+import type { CodebaseOverview, CodebaseReport } from "@/bridge/codebase.mts";
 import { DatePicker } from "@/components/schedule-pickers";
 import { Segmented, SettingsEmpty, SettingsGroup } from "@/components/settings/rows";
 import { Button } from "@/components/ui/button";
@@ -53,21 +53,21 @@ function Bar({ value, max, label }: { value: number; max: number; label?: string
   </span>;
 }
 
-export function Code({ report }: ProjectReport) {
+export function Code({ report }: { report: CodebaseReport | CodebaseOverview }) {
   const total = report.code.reduce((sum, item) => sum + item.v, 0), top = report.code[0];
   const share = top && total ? ` · ${Math.round(100 * top.v / total)}% is in ${top.k}` : "";
   return <>
     <Heading title={`${report.name} holds ${count(total, "line")} of code and data${share}`}>
       Tracked files in the working copy. Markdown, lock files, media and build output are excluded.
     </Heading>
-    {top && <ChangeTimeline report={report} />}
+    {top && "churnLog" in report && <ChangeTimeline report={report} />}
     {top ? <ReportTable label="Code by folder" headers={[pathColumn("Folder"), numberColumn("Files"), numberColumn("Lines")]}
       rows={report.code.map(item => [item.k, item.d.replace(/^1 files$/, "1 file"), <Bar key={item.k} value={item.v} max={top.v} />])} />
       : <SettingsEmpty title="No tracked code">Track a source file to see its size here.</SettingsEmpty>}
   </>;
 }
 
-export function Docs({ report }: ProjectReport) {
+export function Docs({ report }: { report: CodebaseOverview }) {
   const lines = report.docs.reduce((sum, row) => sum + row[2], 0);
   const files = report.docs.reduce((sum, row) => sum + row[1], 0);
   const largest = Math.max(0, ...report.docs.map(row => row[2]));

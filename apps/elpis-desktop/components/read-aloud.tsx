@@ -541,6 +541,7 @@ export function ReadAloud({
               background,
               paused,
               canPause: !!local.current,
+              pinVoiceChoice: source.pinVoiceChoice === true,
               error,
               play: (id, text, literal) => play(id, text, literal),
               stream: id => void play(id),

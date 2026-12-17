@@ -59,3 +59,38 @@ test('a saved report stays sortable during a failed refresh and retries in the s
     assert.deepEqual(f.errors, []);
   } finally { wait.resolve(); await f.close(); }
 });
+
+test('on a first visit the file counts and navigation work before history finishes', async () => {
+  const wait = Promise.withResolvers<void>();
+  const { root, name, code, docs, date, commit } = report('demo');
+  const f = await fixture({ width: 1320, height: 780, routes: {
+    ...routes(PROJECTS, root),
+    '/api/codebase/report': async (_: unknown, url: URL) => {
+      if (url.searchParams.get('overview') === '1') return { overview: { root, name, code, docs, date, commit } };
+      await wait.promise;
+      return report('demo');
+    },
+  } });
+  try {
+    const { page } = f;
+    await page.locator('aside.sidebar .thread-row').first().click();
+    const draft = page.locator('.composer > textarea').first();
+    await draft.fill('Keep this draft');
+    const nav = page.locator('.nav-list');
+    await nav.getByRole('button', { name: 'Observability', exact: true }).click();
+    await page.getByRole('radio', { name: 'Codebase', exact: true }).click();
+    const frame = page.frameLocator('iframe[title="Codebase"]');
+    await frame.getByRole('table', { name: 'Code by folder' }).waitFor();
+    await frame.getByRole('button', { name: 'Docs', exact: true }).click();
+    await frame.getByRole('table', { name: 'Documents by folder' }).waitFor();
+    await frame.getByRole('button', { name: 'Churn', exact: true }).click();
+    assert.equal(await frame.getByRole('table').count(), 0, 'no invented history');
+    wait.resolve();
+    await frame.getByRole('table', { name: 'Size today against churn' }).waitFor();
+    await nav.getByRole('button', { name: 'Workflows', exact: true }).click();
+    await page.getByRole('button', { name: 'Back to chat', exact: true }).click();
+    await draft.waitFor();
+    assert.equal(await draft.inputValue(), 'Keep this draft');
+    assert.deepEqual(f.errors, []);
+  } finally { wait.resolve(); await f.close(); }
+});

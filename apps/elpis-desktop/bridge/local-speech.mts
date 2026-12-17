@@ -61,6 +61,7 @@ export function createLocalSpeech(env: NodeJS.ProcessEnv = process.env) {
       const value = Number(preference("speed"));
       return Number.isFinite(value) && value >= 0.5 && value <= 2 ? value : 1;
     },
+    hasJessica: !!library?.voices.includes("af_jessica"),
     nativeTempo: !!library,
     format: (voice: string | null) => canStream(voice) ? "audio/mpeg" : "audio/wav",
     async speak(text: string, voice: string | null, signal?: AbortSignal) {

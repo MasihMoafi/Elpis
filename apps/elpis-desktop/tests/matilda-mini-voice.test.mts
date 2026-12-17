@@ -74,7 +74,7 @@ test("long prose streams whole words and a repeated final snapshot never replays
         done: Promise.resolve(),
       }),
     });
-  for (const cut of ["word50", "word100", "word150"]) {
+  for (const cut of ["word7", "word50", "word100", "word150"]) {
     const before = played.length;
     update(prose.slice(0, prose.indexOf(cut) + 3), true);
     assert.ok(played.length > before, "the reader keeps speaking while the reply grows");

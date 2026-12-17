@@ -9,6 +9,7 @@
 .matilda-mini-chat:not(:has(.matilda-mini-messages)) .matilda-mini-bar { margin-bottom:auto; }
 .matilda-mini-chat { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; font-size:min(var(--text-sm), var(--transcript-size, 14px)); }
 .matilda-mini-bar { display:flex; flex:none; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; }
+.matilda-mini-bar .settings-choice { min-width:0; max-width:7rem; width:auto; }
 .matilda-mini-inbox { display:flex; flex-direction:column; gap:var(--mini-gap); min-height:0; max-height:9rem; margin-top:var(--mini-section); padding-bottom:var(--mini-section); border-bottom:1px solid var(--hairline); overflow:auto; overscroll-behavior:contain; }
 .matilda-mini-inbox > button { min-height:var(--row-h); }
 /* Short panels keep the inline controls so the history still has room to scroll. */

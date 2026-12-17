@@ -134,7 +134,7 @@ test('pasting five files attaches all five, the same five a drop or the chooser 
     const files = input.closest('.composer')!.querySelector('[data-slot="attachment-chips"]')!;
     return input.getBoundingClientRect().top - files.getBoundingClientRect().bottom;
   });
-  assert.equal(gap, 12, 'keep the image row clear of the draft text');
+  assert.equal(gap, 16, 'keep the image row clear of the draft text');
 }));
 
 test('pasting an image keeps the empty conversation visible above the draft', () => using({}, async f => {

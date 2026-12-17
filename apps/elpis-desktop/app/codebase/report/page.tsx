@@ -2,7 +2,7 @@
 
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { CodebaseReport, SavedReport } from "@/bridge/codebase.mts";
+import type { CodebaseOverview, CodebaseReport, SavedReport } from "@/bridge/codebase.mts";
 import type { LedgerView } from "@/components/ledger-navigation";
 import { ProjectLedger } from "@/components/project-ledger";
 import { Choice } from "@/components/settings/rows";
@@ -22,7 +22,12 @@ const pages = [
   { id: "dups", title: "Duplicates", View: Duplicates },
 ] as const;
 
-function Project({ report, hidden, notice }: { report: CodebaseReport; hidden: boolean; notice: React.ReactNode }) {
+function Project({ report, root, hidden, notice }: {
+  report: CodebaseReport | CodebaseOverview | null;
+  root: string | null | undefined;
+  hidden: boolean;
+  notice: React.ReactNode;
+}) {
   const [active, setActive] = useState(() => pages.find(p => p.id === location.hash.slice(1)) ?? pages[0]);
   const content = useRef<HTMLElement>(null);
   const entry = useRef<HTMLButtonElement>(null);
@@ -58,12 +63,17 @@ function Project({ report, hidden, notice }: { report: CodebaseReport; hidden: b
           if (window.parent === window) location.hash = "ledger";
           else window.parent.dispatchEvent(new Event("elpis:project-ledger"));
         }}>Ledger</Button>
-        {window.parent !== window && <Button variant="ghost" size="sm" aria-label="Project activity" onClick={() =>
-          window.parent.dispatchEvent(new CustomEvent("elpis:project-activity", { detail: report.root }))
+        {root && window.parent !== window && <Button variant="ghost" size="sm" aria-label="Project activity" onClick={() =>
+          window.parent.dispatchEvent(new CustomEvent("elpis:project-activity", { detail: root }))
         }>Activity</Button>}
       </div></nav>
       <main ref={content} aria-label={active.title} tabIndex={0}>
-        <div className="report-body">{notice}<active.View report={report} /></div>
+        <div className="report-body">
+          {notice}
+          {report && ("churnLog" in report ? <active.View report={report} />
+            : active.id === "code" ? <Code report={report} />
+            : active.id === "docs" ? <Docs report={report} /> : null)}
+        </div>
       </main>
     </div>
   );
@@ -97,7 +107,7 @@ function currentRoute() {
 
 export default function ReportPage() {
   const [route, setRoute] = useState<ReturnType<typeof currentRoute>>();
-  const [report, setReport] = useState<CodebaseReport | null>(null);
+  const [report, setReport] = useState<CodebaseOverview | CodebaseReport | null>(null);
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
   const [savedAt, setSavedAt] = useState<number>();
@@ -127,11 +137,13 @@ export default function ReportPage() {
     const controller = new AbortController();
     const { signal } = controller;
     async function read() {
-      const first = await api<CodebaseReport | SavedReport>(path + (!attempt ? (path.includes("?") ? "&" : "?") + "preferSaved=1" : ""), undefined, signal);
+      const first = await api<CodebaseReport | SavedReport | { overview: CodebaseOverview }>(path + (!attempt ? (path.includes("?") ? "&" : "?") + "preferSaved=1&overview=1" : ""), undefined, signal);
       if (signal.aborted) return;
-      if ("savedAt" in first) {
-        setReport(first.report);
-        setSavedAt(first.savedAt);
+      if ("savedAt" in first || "overview" in first) {
+        if ("savedAt" in first) {
+          setReport(first.report);
+          setSavedAt(first.savedAt);
+        } else setReport(first.overview);
         const current = await api<CodebaseReport>(path, undefined, signal);
         if (signal.aborted) return;
         setReport(current);
@@ -151,7 +163,7 @@ export default function ReportPage() {
     document.title = (report ? report.name + " · " : "") + (ledger ? "Ledger" : "Codebase");
     if (ledger) back.current?.focus();
   }, [ledger, report]);
-  if (report || ledger) return <>
+  if (report || ledger || (root && !error)) return <>
     {ledger && root && <div className="codebase">
       <nav aria-label="Project navigation"><div>
         <Button ref={back} variant="ghost" size="sm" onClick={() => {
@@ -161,12 +173,15 @@ export default function ReportPage() {
       </div></nav>
       <ProjectLedger key={ledger} root={root} initialView={ledger} />
     </div>}
-    {report && <Project report={report} hidden={!!ledger} notice={savedAt !== undefined && (
-      <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-        <time dateTime={new Date(savedAt).toISOString()}>Saved {new Date(savedAt).toLocaleString()}</time>
-        {error ? <>Refresh failed. <Button variant="outline" size="sm" onClick={() => retry(n => n + 1)}>Retry</Button></> : "Refreshing…"}
-      </div>
-    )} />}
+    {(!ledger || report) && <Project report={report} root={root} hidden={!!ledger} notice={
+      (savedAt !== undefined || !report || !("churnLog" in report)) && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          {savedAt !== undefined && <time dateTime={new Date(savedAt).toISOString()}>Saved {new Date(savedAt).toLocaleString()}</time>}
+          {error ? <>{error} <Button variant="outline" size="sm" onClick={() => retry(n => n + 1)}>Retry</Button></>
+            : savedAt !== undefined ? "Refreshing…" : report ? "Loading the remaining sections…" : "Counting tracked files…"}
+        </div>
+      )
+    } />}
   </>;
   return <div className="flex items-center gap-2 p-4">
     <p role="status">{error || "Reading the project…"}</p>
