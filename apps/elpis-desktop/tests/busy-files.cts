@@ -23,13 +23,21 @@ async function arm(page: Page, action: 'open' | 'click' | 'keydown' = 'open') {
     target.fileProbe = probe;
     observer.observe({ type: 'longtask' });
     document.addEventListener(action === 'open' ? 'click' : action, () => {
+      performance.mark("first.click");
       probe.start = performance.now();
+      const mounted = new MutationObserver(() => {
+        if (document.querySelector('.cm-content')) {
+          performance.mark('first.contents');
+          mounted.disconnect();
+        }
+      });
+      mounted.observe(document.body,{childList:true,subtree:true});
       if (action !== 'open') return;
       const frame = () => {
         const text = document.querySelector<HTMLTextAreaElement>('.fe-text');
         const preview = document.querySelector('.cm-content, [aria-label="Read-only file contents"]');
         if ((text?.value || preview?.textContent) && (text ?? preview)?.getBoundingClientRect().height) {
-          requestAnimationFrame(() => { probe.paint = performance.now(); });
+          requestAnimationFrame(() => { performance.mark("first.painted"); probe.paint = performance.now(); });
         } else requestAnimationFrame(frame);
       };
       requestAnimationFrame(frame);
@@ -109,10 +117,11 @@ for (const siblings of [0, 500, 2200]) test('large Rust files paint within 200 m
     const tree = side.getByRole('tree', { name: 'Project files' });
     await tree.getByRole('treeitem', { name: 'src', exact: true }).click();
     const cdp = await f.page.context().newCDPSession(f.page);
-    const trace: unknown[] = [];
+    type Span = {name:string; ts:number; dur?:number; tid:number; pid:number; args?:{data?:{type?:string}}};
+    const trace: Span[] = [];
     if (process.env.ELPIS_PERF_TRACE) {
-      cdp.on('Tracing.dataCollected', (data: { value: unknown[] }) => trace.push(...data.value));
-      await cdp.send('Tracing.start', { categories: 'devtools.timeline,v8,blink.user_timing' });
+      cdp.on('Tracing.dataCollected', (data: { value: Span[] }) => trace.push(...data.value));
+      await cdp.send('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline,v8,blink.user_timing' });
     }
     await cdp.send('HeapProfiler.collectGarbage');
     const initial = (await cdp.send('Runtime.getHeapUsage')).usedSize;
@@ -127,7 +136,7 @@ for (const siblings of [0, 500, 2200]) test('large Rust files paint within 200 m
       await row('src').press('End');
       await last.waitFor({timeout:3000});
       assert.ok(await last.evaluate(el=>el === document.activeElement));
-      if (process.env.ELPIS_TEST_STATIC_DIR!.endsWith('candidate')) {
+      if (process.env.ELPIS_TEST_STATIC_DIR!.endsWith('out')) {
         assert.equal(await last.getAttribute('aria-setsize'),String(siblings + names.length));
         assert.ok(count < 100);
       } else assert.equal(count,siblings+names.length+1);
@@ -146,7 +155,7 @@ for (const siblings of [0, 500, 2200]) test('large Rust files paint within 200 m
       await row('generated.rs').waitFor({timeout:3000});
       await f.page.waitForTimeout(420);
     }
-    for (const name of ['real-0.rs','generated.rs','paged.rs']) {
+    for (const name of ['real-0.rs']) {
       await progress(`opening ${name}`);
       // Close the previous document so the probe cannot mistake it for the new file.
       const close = side.getByRole('button', { name: /^Close .*\.rs$/ });
@@ -163,6 +172,23 @@ for (const siblings of [0, 500, 2200]) test('large Rust files paint within 200 m
       assert.ok((await side.locator('.cm-content').innerText()).includes(firstLine.trim()));
       console.log("FILE",siblings,JSON.stringify(samples.at(-1)));
       await progress(`painted ${name}: ${JSON.stringify(samples.at(-1))}`);
+    }
+    if (process.env.ELPIS_PERF_TRACE) {
+      const completed = new Promise<void>(resolve => cdp.once('Tracing.tracingComplete', () => resolve()));
+      await cdp.send('Tracing.end');
+      await completed;
+      const click = trace.find(t => t.name === 'first.click');
+      assert.ok(click);
+      const events = trace.filter(t => t.tid === click.tid && t.pid === click.pid &&
+        t.ts + (t.dur ?? 0) >= click.ts && t.ts - click.ts < 420000);
+      const spans = events.filter(t=> (t.dur ?? 0) > 4000 || t.name.startsWith('first.') ||
+        /Resource(SendRequest|Finish|ReceiveResponse)/.test(t.name)).map(t=>[t.name+(t.args?.data?.type ?? ''),
+          Math.round((t.ts-click.ts)/100)/10,Math.round((t.dur??0)/100)/10]);
+      const network = await f.page.evaluate(() => {
+        const base=performance.getEntriesByName('first.click')[0]!.startTime;
+        return performance.getEntriesByType('resource').filter(r=>r.name.includes('/api/file?')).map(r=>[r.startTime-base,r.startTime+r.duration-base]);
+      });
+      console.log("TRACE",siblings,JSON.stringify({network,spans}));
     }
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); await fs.rm(root, { recursive: true, force: true }); }

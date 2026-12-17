@@ -1,11 +1,11 @@
-name: Check editing and the first file before another release build
+name: Trace the first file, with and without a crowded folder
 on:
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
-  edit-and-undo:
+  opening:
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     defaults:
@@ -21,18 +21,19 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: 50161275634
+          run-id: 50162152516
           name: renderer-unverified
           path: apps/elpis-desktop/out
-      - name: Exercise real keyboard selection, editing and undo in isolation
+      - name: Trace the first click, file data and painted content
         env:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
         run: |
-          test "$(cat out/.commit)" = "130a6bc6b427d112dad2706989fa5194c80fb75e"
+          test "$(cat out/.commit)" = "0d0af183e999d5087de805991096879f0e91bcbd"
           npm ci --ignore-scripts --no-audit --no-fund
           npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           export ELPIS_HOME="$RUNNER_TEMP/test-home"
           mkdir -p "$ELPIS_HOME"
-          node --test --test-name-pattern='typing around math|plain roots|immediate Send' tests/composer-keys.test.cts
-          node --test tests/file-opening-performance.test.cts
+          export ELPIS_PERF_TRACE=1
+          export ELPIS_TEST_STATIC_DIR="$PWD/out"
+          for pair in 1 2 3; do node --test tests/busy-files.cts; done
