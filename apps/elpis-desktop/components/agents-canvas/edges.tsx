@@ -26,6 +26,10 @@ export function KeepSpeakersVisible({ source, target }: Pick<CanvasEdge, "source
 /** The Mother's first segment is shared; one label names what every first-wave agent receives. */
 export function MotherEdge({ id, sourceX, sourceY, targetX, targetY, markerEnd, data }: EdgeProps) {
   const split = sourceX + 32;
+  const rail = data?.rail;
+  const path = typeof rail === "number" && targetX - split > 180
+    ? `M ${split},${sourceY} V ${rail} H ${targetX - 24} V ${targetY} H ${targetX}`
+    : `M ${split},${sourceY} V ${targetY} H ${targetX}`;
   return (
     <>
       {data?.trunk === true && (
@@ -44,7 +48,7 @@ export function MotherEdge({ id, sourceX, sourceY, targetX, targetY, markerEnd, 
       )}
       <BaseEdge
         id={id}
-        path={`M ${split},${sourceY} V ${targetY} H ${targetX}`}
+        path={path}
         {...(markerEnd === undefined ? {} : { markerEnd })}
       />
     </>

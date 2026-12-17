@@ -46,7 +46,7 @@ export function parents(graph: CanvasGraph): {
     agents = agentsOf(graph).map((node, index) => ({ id: node.id, wave: order.get(node.id) ?? Infinity, index }));
   const ranked = agents.sort((a, b) => a.wave - b.wave || a.index - b.index).map(item => item.id);
   // A Ledger batch shares one project claim and review. Splitting would auto-merge its first half.
-  return graph.template === "recursive" || agentsOf(graph).some(node => node.data.ledgerTaskId)
+  return graph.template === "recursive" || agentsOf(graph).some(node => node.data.ledgerTaskId || node.data.ledgerReview)
     ? { mother: ranked, father: [] }
     : { mother: ranked.slice(0, PER_PARENT), father: ranked.slice(PER_PARENT) };
 }
@@ -234,6 +234,18 @@ export function arrange(graph: CanvasGraph): CanvasGraph {
         .map(edge => rank.get(edge.source)!);
       return before.length ? before.reduce((sum, at) => sum + at, 0) / before.length : node.position.y / ROW;
     };
+    // Independent Ledger work shares a leader. Wrap the column before fitting the view
+    // so more tasks do not reduce every card to a few pixels of text.
+    if (ordered.length === 1 && column.length > 5 && column.every(node => node.data.ledgerReview)) {
+      const across = Math.ceil(Math.sqrt(column.length / 2));
+      const rows = Math.ceil(column.length / across);
+      column.sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y);
+      column.forEach((node, i) => position.set(node.id, {
+        x: (1 + Math.floor(i / rows)) * COLUMN,
+        y: Math.round((i % rows - (rows - 1) / 2) * ROW),
+      }));
+      continue;
+    }
     column.sort((a, b) =>
       level <= 1 ? a.position.y - b.position.y : mean(a) - mean(b) || a.position.y - b.position.y,
     );

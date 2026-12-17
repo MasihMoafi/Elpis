@@ -358,6 +358,9 @@ test('Drawing opens beside the current draft and shares one saved scene with Lov
     await board.locator('canvas').first().waitFor();
     const [chat, box] = await Promise.all([draft.boundingBox(), board.boundingBox()]);
     assert.ok(chat && box && chat.x + chat.width <= box.x && box.width >= 400);
+    const tools = side.locator('.love-spot-tools');
+    assert.ok(await tools.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await tools.getByRole('switch', { name: 'Matilda', exact: true }).click();
     await page.mouse.click(box.x + 185, box.y + 250);
     await page.keyboard.press('r');
     await page.mouse.move(box.x + 185, box.y + 250);

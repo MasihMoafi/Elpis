@@ -166,7 +166,8 @@ export function promptFor(
       'would merge or drop them; mode is then "team". An agent it names that only reads or checks writes what it ' +
       "finds to a markdown file.",
     "Every agent writes: code or, for research and decisions, a markdown file in its own folder.",
-    "Elpis assigns each agent its own report path at run time. Never invent or reuse a report path. For a report alone use an empty folders list and describe the evidence to collect.",
+    "Elpis assigns each agent its report path at run time. Never invent or reuse one. " +
+      "For a report alone, use an empty folders list and describe the evidence to collect.",
     "Split by independent parts, not by role. An agent handling a feature also handles its tests. Never add a separate tester, reviewer or planner agent.",
     'folders: copy them from the folder list, the narrowest ones the agent writes; never the whole project, except "." for an agent that must write a file directly in the project root (such as a file the goal names there), which then runs alone. Two agents that run at the same time must not share a folder. Every agent also gets its own folder for its report, so an agent that changes no project files needs none.',
     "waitsFor: the keys of the agents this one builds on (a DAG, no loops). Agents that build on nothing wait for nothing, so they run in parallel.",

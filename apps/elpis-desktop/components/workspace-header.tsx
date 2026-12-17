@@ -222,10 +222,10 @@ export function WorkspaceHeader({
           </div>
         ) : metadata}
       </div>
-      {(view === "canvas" || view === "observability" || view === "ledger") && (
+      {(view === "canvas" || view === "observability" || view === "ledger" || view === "loveSpot") && (
         <Button type="button" variant="ghost" size="sm" className="order-2 shrink-0"
-          title="Back to chat" onClick={() => show("chat")}>
-          <ChatIcon size={16} aria-hidden="true" />Back to chat
+          aria-label="Back to chat" title="Back to chat" onClick={() => show("chat")}>
+          <ChatIcon size={16} aria-hidden="true" /><span className={view === "loveSpot" ? "hidden xl:inline" : ""}>Back to chat</span>
         </Button>
       )}
       {view === "loveSpot" && <div ref={setLoveToolbarHost} className="love-spot-toolbar-host" />}

@@ -198,6 +198,10 @@ export function useCanvasElements({
   // A selected wire sits above the agents so its ends can be dragged to reconnect (af885eb49). Only the wire itself:
   // React Flow's elevateEdgesOnSelect also lifts every wire of a selected agent, and those then cover the dot of the
   // agent at their other end, so a new wire could not be drawn from it.
+  // Use one rail across the parallel columns. A wire through a sibling looks like a dependency.
+  const rail = agents.length > 5 && agents.every(node => node.data.ledgerReview && order.get(node.id) === 1)
+    ? Math.min(...agents.map(node => node.position.y)) - 14
+    : undefined;
   const edges = useMemo<Edge[]>(
     () => [
       // The Mother's wires: she starts every agent of the first wave.
@@ -215,7 +219,7 @@ export function useCanvasElements({
           reconnectable: false,
           focusable: false,
           selected: wireMenu?.edge.id === `${MOTHER}->${node.id}`,
-          data: { trunk: index === 0, label: graph.motherFlow, live: states[node.id]?.status === "running" },
+          data: { trunk: index === 0, rail, label: graph.motherFlow, live: states[node.id]?.status === "running" },
         })),
       // The Father's wires: he starts his agents that wait for none of his others.
       ...fatherRoots.map(node => ({
@@ -268,7 +272,7 @@ export function useCanvasElements({
         };
       }),
     ],
-    [graph.edges, graph.nodes, graph.motherFlow, states, order, wireMenu, flowLabels, insertWire, selection],
+    [graph.edges, graph.nodes, graph.motherFlow, rail, states, order, wireMenu, flowLabels, insertWire, selection],
   );
   return { sizes, setFatherSize, frames, nodes, edges };
 }

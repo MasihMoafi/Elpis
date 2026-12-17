@@ -1,4 +1,4 @@
-import { agent, arrange, withMother, type CanvasGraph } from "@/lib/canvas";
+import { agent, arrange, MAX_AGENTS, withMother, type CanvasGraph } from "@/lib/canvas";
 import { ledgerFlow, type LedgerFlowTask } from "@/lib/ledger-flow";
 import { wire } from "@/lib/canvas-graph";
 
@@ -29,6 +29,7 @@ export function ledgerPlan(base: CanvasGraph, source: unknown, root: string): Ca
     ].join("\n"), {
       muted: onHold(task),
       reportOnly: true,
+      ...(base.mother?.model ? { model: base.mother.model, provider: base.mother.provider } : {}),
       ledgerReview: { id: task.id, root, revision: revision(task) },
       acceptanceCriteria: [
         `The report identifies the actual status of ${task.id} with reproducible evidence or a specific blocker.`,
@@ -40,6 +41,7 @@ export function ledgerPlan(base: CanvasGraph, source: unknown, root: string): Ca
   return arrange(withMother({
     ...base,
     name: "Ledger review",
+    maxAgents: base.maxAgents ?? Math.max(MAX_AGENTS, cards.size),
     replan: false,
     nodes: [...cards.values()],
     edges: pending.flatMap(task => task.blockers.map(id => wire(cards.get(id)!, cards.get(task.id)!))),

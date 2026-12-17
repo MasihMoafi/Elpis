@@ -845,3 +845,26 @@ test('the Ledger shortcut handles missing and cyclic work before drawing held de
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('a large Ledger fits readable columns and launches exactly the checks it drew on one Board', async () => {
+  const f = await openCanvas({ tools: false, width: 1300, height: 900 });
+  const tasks = Array.from({ length: 15 }, (_, i) => ({
+    id: 'BOX' + i, title: 'Review view ' + i, area: 'Project', status: 'Verify', priority: 1, needs: [], note: 'Inspect the view',
+  }));
+  try {
+    await f.page.route('**/api/codebase/ledger?**', r => r.fulfill({ json: { tasks } }));
+    await f.canvas.getByRole('button', { name: 'Draw from Ledger' }).click();
+    await f.agentCount(15, 'all pending items');
+    await f.page.waitForFunction(() => {
+      const tiles = Array.from(document.querySelectorAll('.react-flow__node-agent')).map(el => el.getBoundingClientRect());
+      return tiles.length === 15 && tiles.every(tile => tile.width > 110) && new Set(tiles.map(tile => Math.round(tile.x))).size === 3;
+    });
+    assert.equal(f.runs.length, 0);
+    const sent = f.page.waitForRequest(r => r.url().endsWith('/api/workflows/run') && r.method() === 'POST');
+    await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
+    const body = (await sent).postDataJSON() as RecordedBody;
+    assert.equal(body.tasks.length, 30);
+    assert.ok(body.tasks.every(task => task.writeScopes.length === 1 && required(task.writeScopes[0]).startsWith('agents/')));
+    assert.equal(f.plans.length, 0);
+  } finally { await f.close(); }
+});
