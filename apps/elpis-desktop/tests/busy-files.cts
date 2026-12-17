@@ -117,14 +117,17 @@ for (const siblings of [0, 500, 2200]) test('large Rust files paint within 200 m
     const tree = side.getByRole('tree', { name: 'Project files' });
     await tree.getByRole('treeitem', { name: 'src', exact: true }).click();
     const cdp = await f.page.context().newCDPSession(f.page);
-    type Span = {name:string; ts:number; dur?:number; tid:number; pid:number; args?:{data?:{type?:string}}};
+    type Span = {name:string; ts:number; dur:number; tid:number; pid:number};
     const trace: Span[] = [];
     if (process.env.ELPIS_PERF_TRACE) {
       cdp.on('Tracing.dataCollected', ({value}) => {
         for (const event of value) {
-          const { name,ts,tid,pid,dur,args } = event;
+          const fields: Record<string, unknown> = event;
+          const { name,ts,tid,pid,dur,args } = fields;
           if (typeof name !== 'string' || typeof ts !== 'number' || typeof tid !== 'number' || typeof pid !== 'number') continue;
-          trace.push({name,ts,tid,pid,args,...(typeof dur === 'number' ? {dur} : {})});
+          const data = args && typeof args === 'object' && 'data' in args ? args.data : null;
+          const type = data && typeof data === 'object' && 'type' in data ? data.type : null;
+          trace.push({name:typeof type === 'string' ? name + type : name,ts,tid,pid,dur:typeof dur === 'number' ? dur : 0});
         }
       });
       await cdp.send('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline,v8,blink.user_timing' });
@@ -186,10 +189,10 @@ for (const siblings of [0, 500, 2200]) test('large Rust files paint within 200 m
       const click = trace.find(t => t.name === 'first.click');
       assert.ok(click);
       const events = trace.filter(t => t.tid === click.tid && t.pid === click.pid &&
-        t.ts + (t.dur ?? 0) >= click.ts && t.ts - click.ts < 420000);
-      const spans = events.filter(t=> (t.dur ?? 0) > 4000 || t.name.startsWith('first.') ||
-        /Resource(SendRequest|Finish|ReceiveResponse)/.test(t.name)).map(t=>[t.name+(t.args?.data?.type ?? ''),
-          Math.round((t.ts-click.ts)/100)/10,Math.round((t.dur??0)/100)/10]);
+        t.ts + t.dur >= click.ts && t.ts - click.ts < 420000);
+      const spans = events.filter(t=> t.dur > 4000 || t.name.startsWith('first.') ||
+        /Resource(SendRequest|Finish|ReceiveResponse)/.test(t.name)).map(t=>[t.name,
+          Math.round((t.ts-click.ts)/100)/10,Math.round(t.dur/100)/10]);
       const network = await f.page.evaluate(() => {
         const base=performance.getEntriesByName('first.click')[0]!.startTime;
         return performance.getEntriesByType('resource').filter(r=>r.name.includes('/api/file?')).map(r=>[r.startTime-base,r.startTime+r.duration-base]);
