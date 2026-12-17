@@ -10,10 +10,11 @@ export function useTreeWindow(
   box: RefObject<HTMLDivElement | null>,
   rows: Row[],
   enabled: boolean,
-  stop: string | undefined,
+  stop: string | null | undefined,
   focus: string | null,
 ): (Row | Gap)[] {
   const [range, setRange] = useState({ start: 0, end: 40 });
+  const firstPath = rows[0]?.kind === "entry" ? rows[0].path : undefined;
   useLayoutEffect(() => {
     const list = box.current;
     const first = list?.firstElementChild;
@@ -37,7 +38,7 @@ export function useTreeWindow(
       observer.disconnect();
       list.removeEventListener("scroll", update);
     };
-  }, [box, enabled, rows.length, rows[0]?.kind === "entry" ? rows[0].path : undefined]);
+  }, [box, enabled, rows.length, firstPath]);
 
   if (!enabled) return rows;
   const visible: (Row | Gap)[] = [];
