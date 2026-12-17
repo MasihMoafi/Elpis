@@ -13,7 +13,7 @@ const sideRoom = () => 280 + GAP + EDGE;
 const reserved = '.composer > [role="alert"], .composer-controls';
 
 export function useCompanionPlacement(previous: CompanionState) {
-  const { setError, suppressClick, state, profile } = previous;
+  const { setError, suppressClick, state } = previous;
   // `place` is where she was put, and is what is saved. `shown` fits it to the window and keeps her off native browser
   // pages (they sit above the app renderer); fitting never rewrites `place`, so she goes back to it when there is room.
   const [place, setPlace] = useState(savedPlace),
@@ -252,12 +252,12 @@ export function useCompanionPlacement(previous: CompanionState) {
     const capture = window.elpisDesktop?.screenCapture;
     if (!capture) return;
     void capture
-      .setSession(state?.pinned && profile === "bb" ? (state.threadId ?? null) : null)
+      .setSession(state?.pinned ? (state.threadId ?? null) : null)
       .catch(cause => setError(errorText(cause, "Page capture could not connect.")));
     return () => {
       void capture.setSession(null).catch(() => {});
     };
-  }, [state?.pinned, state?.threadId, profile]);
+  }, [state?.pinned, state?.threadId]);
   useEffect(() => () => document.documentElement.classList.remove("matilda-dragging"), []);
   const track = state?.music;
   const size = place.size,

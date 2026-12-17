@@ -20,13 +20,12 @@ import { isSendKey, readPreferences, usePreferences } from "@/lib/preferences";
 import { setMatildaMuted, useMatildaSpeech } from "@/lib/matilda-speech";
 import { useReadAloud, useReadAloudPending } from "@/components/read-aloud";
 import { NoticeSource, ZenDigest, ZenToggle } from "@/components/matilda-zen";
-import { herReplies, miniVoice, shownReply, speakReplies } from "@/components/matilda-mini-voice";
+import { herReplies, miniVoice, shownReply, speakReplies, type MatildaProfile } from "@/components/matilda-mini-voice";
 import { AttachIcon, SendIcon, SoundIcon, SoundOffIcon } from "@/components/elpis-icons";
 import { MarkdownText } from "@/components/markdown-text";
 import { api, unreadable, type Entry } from "@/lib/api";
 import { acknowledgeNotices, MATILDA_CHANGED, MATILDA_CHAT_SHOWN, readNoticeIds, savedPersona } from "@/lib/matilda";
 import { pinnedTalk } from "@/lib/love-spot-talk-events";
-import type { MatildaProfile } from "./matilda-profile-switch";
 import { HEART_REACTION, talkHeartReaction } from "@/lib/heart-reactions";
 import { BOARD_NOTES_HEADER, loveSpotContextIndices } from "@/lib/love-spot-context.mts";
 import { fileAttachment } from "@/components/chat-message-parts";
@@ -86,7 +85,7 @@ export function useMatildaMiniChat(open: boolean, profile: MatildaProfile = "bb"
     try {
       if (draft) window.sessionStorage.setItem(draftKey, draft);
       else window.sessionStorage.removeItem(draftKey);
-    } catch { /* The in-memory draft still survives profile switches. */ }
+    } catch { /* The in-memory draft still survives closing the popup. */ }
   }, [draftKey, draft]);
   const [conversation, setConversation] = useState<Conversation>({ entries: [], busy: false });
   const [error, setError] = useState(""),
@@ -393,7 +392,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     },
     [setDictating, stopSpeech],
   );
-  // Switching profiles stops the player. Keep its spoken word counts so a
+  // Closing the popup stops the player. Keep its spoken word counts so a
   // still-growing reply resumes without replaying the beginning.
   useEffect(() => () => {
     stopPlayback();

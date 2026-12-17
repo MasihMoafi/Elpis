@@ -5,8 +5,7 @@ import { Pause, Phone, PhoneOff, Play } from "lucide-react";
 import { SoundIcon } from "@/components/elpis-icons";
 import { useLiveVoice } from "@/components/live-voice";
 import { useReadAloud } from "@/components/read-aloud";
-import { readingProfile } from "./matilda-mini-voice";
-import type { MatildaProfile } from "./matilda-profile-switch";
+import { readingProfile, type MatildaProfile } from "./matilda-mini-voice";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { setMatildaMuted } from "@/lib/matilda-speech";
@@ -105,7 +104,6 @@ export function useHerVoice(profile: MatildaProfile = "bb") {
   const call = live?.call?.persistent ? live.call : null;
   const reading = !!speech?.active && readingProfile(speech.active) === profile;
   const speaking = (profile === "bb" && call?.activity === "speaking" && !call.herMuted && !call.paused) || reading;
-  // A BB call remains controllable when the user switches to Outreach.
   return { live, call, speech, speaking, shown: !!call || reading, profile };
 }
 

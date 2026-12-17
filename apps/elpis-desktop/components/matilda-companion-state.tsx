@@ -3,7 +3,6 @@
 import { useMood, useHerVoice } from "./matilda-voice";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMatildaMiniChat } from "@/components/matilda-mini-chat";
-import { useMatildaProfile } from "./matilda-profile-switch";
 import { useThemeCharacter } from "@/lib/theme-characters";
 import { api, signedIn } from "@/lib/api";
 import { MATILDA_CHANGED } from "@/lib/matilda";
@@ -13,12 +12,8 @@ import type { Companion } from "./matilda-companion-shared";
 export function useCompanionState() {
   const [state, setState] = useState<Companion | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
-  const profile = useMatildaProfile();
-  // Keep each draft and pending send mounted. Only the visible conversation subscribes.
-  const bb = useMatildaMiniChat(chatOpen && profile === "bb", "bb");
-  const outreach = useMatildaMiniChat(chatOpen && profile === "outreach", "outreach");
-  const mini = profile === "bb" ? bb : outreach;
-  const voice = useHerVoice(profile);
+  const mini = useMatildaMiniChat(chatOpen);
+  const voice = useHerVoice();
   // Pinning and opening the panel change placement, never the active portrait.
   const character = useThemeCharacter();
   const mood = useMood(
@@ -126,7 +121,6 @@ export function useCompanionState() {
     chatOpen,
     setChatOpen,
     mini,
-    profile,
     voice,
     character,
     mood,

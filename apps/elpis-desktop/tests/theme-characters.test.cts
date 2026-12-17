@@ -295,7 +295,7 @@ for (const [saved, name, next] of [
   } finally { await f.close(); }
 });
 
-test('the floating portrait follows Violet without redirecting BB or Outreach messages', async () => {
+test('the floating portrait follows Violet and keeps the original Matilda conversation', async () => {
   const { fixture, CWD } = require('./parity-fixture.cts');
   const sent: { profile: string; text: string; persona?: string; portrait?: string }[] = [];
   const f = await fixture({
@@ -311,14 +311,13 @@ test('the floating portrait follows Violet without redirecting BB or Outreach me
       '/api/love-spot/talk': (body: { text: string } | null, url: URL) => {
         const profile = url.searchParams.get('profile') ?? 'bb';
         if (body) sent.push({ profile, ...body });
-        const text = profile === 'bb' ? 'Earlier reflection.' : 'Earlier follow-up.';
-        const recent = sent.find(item => item.profile === profile);
-        return { busy: false, thread: { id: profile === 'bb' ? 'original-bb' : 'outreach' },
+        const recent = sent.at(-1);
+        return { busy: false, thread: { id: 'original-bb' },
           entries: [
-            { turnId: 'earlier', item: { id: 'answer', type: 'agentMessage', text } },
+            { turnId: 'earlier', item: { id: 'answer', type: 'agentMessage', text: 'Earlier reflection.' } },
             ...(recent ? [
               { turnId: 'new', item: { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: recent.text }] } },
-              { turnId: 'new', item: { id: 'reply', type: 'agentMessage', text: profile === 'bb' ? 'Reflection ready.' : 'Follow-up ready.' } },
+              { turnId: 'new', item: { id: 'reply', type: 'agentMessage', text: 'Reflection ready.' } },
             ] : []),
           ] };
       },
@@ -350,23 +349,12 @@ test('the floating portrait follows Violet without redirecting BB or Outreach me
     assert.match(sent[0]?.persona ?? '', /White Book/);
     assert.equal(sent[0]?.portrait, undefined);
     await pin.getByRole('button', { name: 'Chat with Matilda', exact: true }).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Open Outreach', exact: true }).click();
-    const outreach = pin.getByRole('dialog', { name: 'Small chat with Outreach' });
-    await outreach.getByText('Earlier follow-up.').waitFor();
-    await page.getByRole('button', { name: 'Chat with Outreach' }).locator('.matilda-outreach-face').waitFor();
-    assert.equal(await outreach.getByRole('log').getByRole('img').count(), 0);
-    await outreach.getByRole('textbox').fill('Review the next contact');
-    await outreach.getByRole('button', { name: 'Send to Outreach' }).click();
-    await outreach.getByText('Follow-up ready.').waitFor();
-    assert.equal(sent[1]?.profile, 'outreach');
-    assert.equal(sent[1]?.persona, undefined);
-    assert.equal(sent[1]?.portrait, undefined);
-    await pin.getByRole('button', { name: 'Chat with Outreach', exact: true }).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Open Matilda', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Hide', exact: true }).waitFor();
+    assert.equal(await page.getByRole('menuitem', { name: /Outreach|Open Matilda/ }).count(), 0);
+    await page.keyboard.press('Escape');
     await bb.getByText('Reflection ready.').waitFor();
-    assert.equal(await bb.getByText('Follow-up ready.').count(), 0);
     await portrait.waitFor();
-    assert.equal(await pin.locator('.matilda-outreach-face').count(), 0);
+    assert.equal(sent.length, 1);
     assert.equal(await violet.locator('.speaker').innerText(), 'Violet');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
