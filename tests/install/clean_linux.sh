@@ -25,7 +25,8 @@ test ! -e /root/.codex
 if [[ -d /artifacts ]]; then
     ELPIS_INSTALL_DIR=/usr/local/bin bash /install.sh /artifacts/elpis /artifacts/bwrap
 else
-    dpkg -i /artifacts
+    # Minimal Ubuntu images exclude documentation during unpacking.
+    dpkg --path-include='/usr/share/doc/elpis/*' -i /artifacts
     (cd /originals && sha256sum LICENSE NOTICE bubblewrap.COPYING) |
         (cd /usr/share/doc/elpis && sha256sum --check -)
 fi
