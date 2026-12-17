@@ -247,7 +247,7 @@ test('Zen hides routine replies, keeps decisions and conversation, and survives 
         above: heading.top - header.bottom,
         below: digest.bottom - (last?.getBoundingClientRect().bottom ?? heading.bottom),
         afterDivider: composer.top - digest.bottom,
-        clearance: Math.max(avatar.top - panel.bottom, panel.top - avatar.bottom),
+        clearance: Math.max(avatar.top - panel.bottom, panel.top - avatar.bottom, avatar.left - panel.right, panel.left - avatar.right),
         smallest: Math.min(...controls.map(button => Math.min(button.width, button.height))),
         fits: panel.left >= 0 && panel.right <= innerWidth && panel.top >= rect('.title-bar').bottom &&
           panel.bottom <= innerHeight && composer.bottom <= panel.bottom && dialog.scrollWidth <= dialog.clientWidth,
