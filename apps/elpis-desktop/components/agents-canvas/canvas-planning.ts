@@ -119,13 +119,14 @@ export function canvasPlanning({
     const pattern = automatic ? "auto" : graph.planningPattern;
     const readyWorkflow = newWorkflow && readyMade(pattern);
     if (readyWorkflow) return buildReadyMade(readyWorkflow, goal);
-    if (!modelAvailable(mother.model, mother.provider)) {
+    const chosenPattern = newWorkflow ? TEMPLATES.find(item => item.id === pattern) : undefined;
+    const local = newWorkflow && !chosenPattern && wantsLedgerBoard(goal);
+    if (!local && !modelAvailable(mother.model, mother.provider)) {
       setNotice(
         `Mother agent's model, ${mother.model || mother.provider}, is unavailable. Choose an available model before designing.`,
       );
       return null;
     }
-    const chosenPattern = newWorkflow ? TEMPLATES.find(item => item.id === pattern) : undefined;
     const starter = chosenPattern?.build();
     const base = newWorkflow
       ? withMother({
@@ -155,7 +156,6 @@ export function canvasPlanning({
     planStop.current = stop;
     let receivedPlan = false;
     try {
-      const local = newWorkflow && !chosenPattern && wantsLedgerBoard(goal);
       const review = local
         ? ledgerPlan(base, await api<unknown>(`/codebase/ledger?root=${encodeURIComponent(cwd)}`, undefined, stop.signal), cwd)
         : undefined;
@@ -176,7 +176,7 @@ export function canvasPlanning({
       receivedPlan = true;
       if (!current()) return null;
       stop.signal.throwIfAborted();
-      if (!modelAvailable(mother.model, mother.provider))
+      if (!local && !modelAvailable(mother.model, mother.provider))
         throw Error("Mother agent’s model is no longer available. Choose an available model before designing.");
       if (editKey(latest.current) !== editKey(graph))
         throw Error("The current workflow changed while Elpis was designing. Your changes are kept; try again.");

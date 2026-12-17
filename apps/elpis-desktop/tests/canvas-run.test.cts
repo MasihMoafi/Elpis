@@ -171,3 +171,19 @@ test('a missing writer model blocks the run before opening a chat or filling a b
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('drawing a local Ledger works before model discovery but execution waits for the selected provider', async () => {
+  const mother = { brief: plannedBoard.request, model: 'gpt-6.1-sol', provider: 'unavailable-credits' };
+  const f: import('./canvas-fixture.cts').CanvasFixture = await openCanvas({ tools: false, graph: { ...plannedBoard, mother } });
+  try {
+    const item = { id: 'NOTE', title: 'Review notes', status: 'Open', area: 'Chat', note: 'Inspect the draft', priority: 1, needs: [] };
+    await f.page.route('**/api/codebase/ledger?**', r => r.fulfill({ json: { tasks: [item] } }));
+    const request = f.canvas.getByRole('textbox', { name: 'Workflow request' });
+    await request.fill('Draw a graph from the Ledger.');
+    await request.press('Enter');
+    await f.node('NOTE · Review notes').waitFor();
+    await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).click();
+    await f.canvas.getByText(/Mother agent's model.*is unavailable/).waitFor();
+    assert.deepEqual(f.posts.filter(post => ['/api/threads', '/api/canvas/plan', '/api/workflows/run'].includes(post.path)), []);
+  } finally { await f.close(); }
+});
