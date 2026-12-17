@@ -12,6 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: 8c0d54ce08f7730db675e664f1665cfe3432a743
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -40,4 +41,7 @@ jobs:
           cmp LICENSE dist/LICENSE
           cmp NOTICE dist/NOTICE
           cmp codex-rs/vendor/bubblewrap/COPYING dist/bubblewrap.COPYING
+          docker run --rm --network none ubuntu:24.04 grep -r /usr/share/doc /etc/dpkg/dpkg.cfg.d
+          dpkg-deb -x dist/*.deb unpacked
+          for file in LICENSE NOTICE bubblewrap.COPYING; do cmp "dist/$file" "unpacked/usr/share/doc/elpis/$file"; done
           bash tests/install/clean_linux.sh dist/*.deb
