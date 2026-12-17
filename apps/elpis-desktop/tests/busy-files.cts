@@ -71,7 +71,7 @@ async function finish(page: Page) {
   });
 }
 
-for (const siblings of [0, 500, 2200]) test('record the first Rust open through visible text and verify file contents', async () => {
+for (const siblings of [500, 2200, 4900]) test('record the first Rust open through visible text and verify file contents', async () => {
   const progress = (phase: string) => process.env.ELPIS_PERF_REPORT ? fs.appendFile(`${process.env.ELPIS_PERF_REPORT}.log`, `${Date.now()} ${phase}\n`) : Promise.resolve();
   await progress('preparing');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'elpis-file-open-'));
@@ -186,6 +186,34 @@ for (const siblings of [0, 500, 2200]) test('record the first Rust open through 
         });
         document.addEventListener('click',()=>mo.observe(document.body,{attributes:true,childList:true,subtree:true}),{capture:true,once:true});
       });
+      await f.page.evaluate(() => {
+        type Item = {name?:string;kind?:string;path?:string};
+        const inspect = (list: Item[]) => list.length >= 500 && list[0]?.name === 'generated.rs';
+        const now = () => performance.now();
+        const store: [string,number,number][] = [];
+        Object.defineProperty(window,'__reads',{value:store});
+        // Only wrap this disposable page. Count the directory walk and work on the derived rows separately.
+        const proto = Array.prototype;
+        const entries=proto.entries;
+        Object.defineProperty(proto,'entries',{configurable:true,writable:true,value:function(this:Item[]){
+          if(!inspect(this)) return entries.call(this);
+          const start = now(), length=this.length;
+          function* time(list:Item[]){
+            try {yield* entries.call(list)}
+            finally {store.push(['directory',length,now()-start])}
+          }
+          return time(this);
+        }});
+        for (const key of ['filter','forEach','map'] as const) {
+          const method=proto[key];
+          Object.defineProperty(proto,key,{configurable:true,writable:true,value:function(this:Item[],...args:unknown[]){
+            if(this.length<500 || this[0]?.kind!=='entry' || this[0]?.path!=='src')return Reflect.apply(method,this,args);
+            const start=now();
+            try {return Reflect.apply(method,this,args)}
+            finally {store.push([key,this.length,now()-start])}
+          }});
+        }
+      });
       await arm(f.page);
       await tree.getByRole('treeitem', { name, exact: true }).click();
       await f.page.waitForFunction(() => (window as ProbeWindow).fileProbe?.paint);
@@ -197,6 +225,15 @@ for (const siblings of [0, 500, 2200]) test('record the first Rust open through 
       const firstLine=(await fs.readFile(path.join(root,'src',name),'utf8')).split('\n').find(line=>line.trim())!;
       assert.ok((await side.locator('.cm-content').innerText()).includes(firstLine.trim()));
       console.log("FILE",siblings,JSON.stringify(samples.at(-1)));
+      const report=async (action:string)=>console.log("LIST",siblings,action,JSON.stringify(await f.page.evaluate(()=>Reflect.get(window,'__reads').splice(0))));
+      await report("open");
+      const editor=side.locator('.cm-content');
+      await editor.click();
+      await f.page.keyboard.press("Control+End");
+      await f.page.keyboard.type('precise');
+      await f.page.waitForTimeout(350);
+      assert.ok((await editor.innerText()).includes('precise'));
+      await report('seven keys');
       await progress(`painted ${name}: ${JSON.stringify(samples.at(-1))}`);
     }
     if (process.env.ELPIS_PERF_TRACE) {

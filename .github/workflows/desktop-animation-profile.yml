@@ -1,4 +1,4 @@
-name: Compare first file opens at regular and reduced renderer speed
+name: Locate full directory passes during selection and editing
 on:
   workflow_dispatch:
 permissions:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rate: [1, 2]
+        rate: [2]
     defaults:
       run:
         working-directory: apps/elpis-desktop
@@ -34,7 +34,7 @@ jobs:
           run-id: 50171830230
           name: renderer-unverified
           path: ${{ runner.temp }}/candidate
-      - name: Compare the same files on the two packaged renderers
+      - name: Count full directory passes on the candidate
         env:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
           ELPIS_CPU_RATE: ${{ matrix.rate }}
@@ -48,58 +48,7 @@ jobs:
           test "$(cat "$RUNNER_TEMP/candidate/.commit")" = "f7a90cedef5b72c45e668aa105261a3a3f67a6e1"
           uptime
           nproc
-          for run in 1 2 3 4 5; do
-            for renderer in "$PWD/out" "$RUNNER_TEMP/candidate"; do
-              echo "PAIR $run $(basename "$renderer")"
-              ELPIS_TEST_STATIC_DIR="$renderer" node --test tests/busy-files.cts
-            done
-          done
-          uptime
-          ELPIS_TEST_STATIC_DIR="$RUNNER_TEMP/candidate" ELPIS_PERF_TRACE=1 node --test tests/busy-files.cts
-
-  files:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 7
-    defaults:
-      run:
-        working-directory: apps/elpis-desktop
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: '26.1.0'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50166014791
-          name: renderer
-          path: apps/elpis-desktop
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50171830230
-          name: renderer-unverified
-          path: ${{ runner.temp }}/candidate
-      - name: Check closing the last file and switching widths
-        env:
-          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
-          ELPIS_CHROMIUM: /usr/bin/google-chrome
-        run: |
-          test "$(cat out/.commit)" = "286e5c8b91fca3018126d9853922f06531eceff2"
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
-          export ELPIS_HOME="$RUNNER_TEMP/test-home"
-          mkdir -p "$ELPIS_HOME"
-          test "$(cat "$RUNNER_TEMP/candidate/.commit")" = "f7a90cedef5b72c45e668aa105261a3a3f67a6e1"
-          export ELPIS_TEST_STATIC_DIR="$PWD/out"
-          if node --test --test-name-pattern="Files returns to the list" tests/files-pane.test.cts > "$RUNNER_TEMP/old.log" 2>&1; then
-            echo "Baseline unexpectedly passed"
-            exit 1
-          fi
-          cat "$RUNNER_TEMP/old.log"
-          grep 'Project files' "$RUNNER_TEMP/old.log"
           export ELPIS_TEST_STATIC_DIR="$RUNNER_TEMP/candidate"
-          node --test --test-name-pattern="Files returns to the list" tests/files-pane.test.cts
-          node --test tests/file-opening-performance.test.cts
+          for run in 1 2; do
+            node --test tests/busy-files.cts
+          done
