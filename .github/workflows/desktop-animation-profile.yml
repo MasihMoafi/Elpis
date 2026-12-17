@@ -36,4 +36,7 @@ jobs:
           mkdir -p "$ELPIS_HOME"
           export ELPIS_PERF_TRACE=1
           export ELPIS_TEST_STATIC_DIR="$PWD/out"
-          for pair in 1 2 3; do node --test tests/busy-files.cts; done
+          for run in 1 2 3; do
+            echo "First open $run"
+            node --test tests/busy-files.cts
+          done

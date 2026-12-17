@@ -120,7 +120,13 @@ for (const siblings of [0, 500, 2200]) test('large Rust files paint within 200 m
     type Span = {name:string; ts:number; dur?:number; tid:number; pid:number; args?:{data?:{type?:string}}};
     const trace: Span[] = [];
     if (process.env.ELPIS_PERF_TRACE) {
-      cdp.on('Tracing.dataCollected', (data: { value: Span[] }) => trace.push(...data.value));
+      cdp.on('Tracing.dataCollected', ({value}) => {
+        for (const event of value) {
+          const { name,ts,tid,pid,dur,args } = event;
+          if (typeof name !== 'string' || typeof ts !== 'number' || typeof tid !== 'number' || typeof pid !== 'number') continue;
+          trace.push({name,ts,tid,pid,args,...(typeof dur === 'number' ? {dur} : {})});
+        }
+      });
       await cdp.send('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline,v8,blink.user_timing' });
     }
     await cdp.send('HeapProfiler.collectGarbage');
