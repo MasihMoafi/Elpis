@@ -25,7 +25,7 @@ export function useCompanionPlacement(previous: CompanionState) {
   // A Workflows side panel goes over her: she stays where she was put and is cut off at its edge, so its Done and Run
   // buttons stay clickable (1 Nov: she covered them). Pages keep her place (the stays-put rule).
   const [hidden, setHidden] = useState(0);
-  const [chatBottom, setChatBottom] = useState<number | null>(null);
+  const [toolbarInset, setToolbarInset] = useState(EDGE);
   const drag = useRef<{
     x: number;
     y: number;
@@ -63,7 +63,9 @@ export function useCompanionPlacement(previous: CompanionState) {
     // Fit against the actual composer without overwriting the saved position.
     // The safe height belongs to the window. Moving the portrait must never resize the chat.
     const bar = document.querySelector(".composer-wrap .composer-controls")?.getBoundingClientRect();
-    setChatBottom(bar?.height ? Math.floor(bar.top) - 8 : null);
+    // Keep the last measured clearance across pages without a composer. Store
+    // the distance from the bottom so a resize still follows the window edge.
+    if (bar?.height) setToolbarInset(innerHeight - Math.floor(bar.top) + 8);
     if (!drag.current?.moved && !previous.chatOpen) {
       for (const form of document.querySelectorAll(".composer-wrap .composer")) {
         const box = form.getBoundingClientRect();
@@ -265,8 +267,8 @@ export function useCompanionPlacement(previous: CompanionState) {
   const viewportWidth = typeof window === "undefined" ? 0 : innerWidth;
   const viewportHeight = typeof window === "undefined" ? 0 : innerHeight;
   const ceiling = chrome + EDGE;
-  const reserveControls = chatBottom !== null && chatBottom - ceiling >= size + GAP + PANEL_HEIGHT;
-  const floor = reserveControls ? Math.min(viewportHeight - EDGE, chatBottom) : viewportHeight - EDGE;
+  const toolbarTop = viewportHeight - toolbarInset;
+  const floor = toolbarTop - ceiling >= size + GAP + PANEL_HEIGHT ? toolbarTop : viewportHeight - EDGE;
   const available = Math.max(0, floor - ceiling);
   const ratio = phone.width / phone.height;
   const naturalWidth = Math.min(phone.width, Math.max(280, Math.floor(available * ratio)));
@@ -284,9 +286,10 @@ export function useCompanionPlacement(previous: CompanionState) {
     left: Math.max(EDGE - Math.min(0, offsetX), Math.min(left, viewportWidth - EDGE - Math.max(size, offsetX + width))),
     top: Math.max(ceiling - Math.min(0, offsetY), Math.min(top, floor - size)),
   });
-  // Only the open phone needs the full toolbar clearance. The closed portrait
-  // already avoids controls directly beneath it in fit().
-  const anchor = previous.chatOpen ? dock(shown.left, shown.top) : shown;
+  // Use one lower edge so opening the phone cannot move her away from a second click.
+  const anchor = previous.chatOpen
+    ? dock(shown.left, shown.top)
+    : { left: shown.left, top: Math.min(shown.top, Math.max(chrome, floor - size)) };
   const chatPlace = () => {
     if (previous.chatOpen) return { left: offsetX, top: offsetY, width, maxHeight: height };
     // A standalone alert should fit beside the closed portrait without moving her.
