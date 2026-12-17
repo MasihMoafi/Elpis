@@ -51,6 +51,48 @@ const GOLD_ACCENT = { accent: "#ffda39", accentForeground: "#191306" };
 
 /** Built-in full palettes use the same saved-theme tokens as user-created palettes. */
 export const BUILT_IN_THEMES: CustomTheme[] = [
+  {
+    id: "palette-graphite",
+    name: "Graphite",
+    light: {
+      ...STARTER_THEME.light,
+      background: "#f7f7f6", foreground: "#1d1e20", muted: "#5f6267",
+      surface: "#ffffff", sidebar: "#ededeb", accent: "#34383f", context: "#536073",
+    },
+    dark: {
+      ...STARTER_THEME.dark,
+      background: "#151619", foreground: "#ebebec", muted: "#a7a9ae",
+      surface: "#202125", sidebar: "#101113", accent: "#d8dce2", context: "#b1bdcf",
+    },
+  },
+  {
+    id: "palette-linen",
+    name: "Linen",
+    light: {
+      ...STARTER_THEME.light,
+      background: "#f9f6ef", foreground: "#302b25", muted: "#695f52",
+      surface: "#fffdf9", sidebar: "#f0eade", accent: "#8c422b", context: "#746032",
+    },
+    dark: {
+      ...STARTER_THEME.dark,
+      background: "#1e1b19", foreground: "#f3eadc", muted: "#bbb0a1",
+      surface: "#292520", sidebar: "#171513", accent: "#eead85", context: "#dac594",
+    },
+  },
+  {
+    id: "palette-spruce",
+    name: "Spruce",
+    light: {
+      ...STARTER_THEME.light,
+      background: "#f5f8f6", foreground: "#172d2a", muted: "#506760",
+      surface: "#ffffff", sidebar: "#e7efeb", accent: "#226355", context: "#386a60",
+    },
+    dark: {
+      ...STARTER_THEME.dark,
+      background: "#101d1c", foreground: "#e0eeea", muted: "#9cb6af",
+      surface: "#192a28", sidebar: "#0b1514", accent: "#94cfb9", context: "#b5d6be",
+    },
+  },
   // Ice uses Silver's colours (SPEC 40). Keep the id so saved Ice choices and legacy Silver choices still open as Ice.
   {
     id: "palette-paper",

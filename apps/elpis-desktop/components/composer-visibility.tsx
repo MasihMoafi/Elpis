@@ -66,8 +66,9 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
     }
   }
 
+  if (frame && !zen) return <div className={className}>{children}</div>;
   return (
-    <ContextMenu disabled={frame && !zen} onOpenChange={() => setError(null)}>
+    <ContextMenu onOpenChange={() => setError(null)}>
       <ContextMenuTrigger
         className={className}
         customizeEmptySelection={frame && zen}

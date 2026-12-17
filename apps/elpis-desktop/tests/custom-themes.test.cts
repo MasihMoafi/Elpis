@@ -111,9 +111,10 @@ test('built-in palettes change both modes, persist, and can be copied without ed
     await page.getByRole('radiogroup', { name: 'Theme', exact: true }).getByRole('radio', { name: mode, exact: true }).click();
     const backgrounds = new Set();
     const paletteEdges = new Set<number>();
-    for (const id of ['palette-paper', 'palette-midnight', 'palette-plum']) {
+    const presets = ['palette-graphite', 'palette-linen', 'palette-spruce', 'palette-paper', 'palette-midnight', 'palette-plum'];
+    for (const id of presets) {
       await chooseOption(page.getByLabel('Theme palette', { exact: true }), id);
-      await page.waitForFunction(() => document.documentElement.hasAttribute('data-custom-palette'));
+      await page.waitForFunction((id: string) => document.documentElement.dataset.customPalette === id, id);
       const palette = page.getByLabel('Theme palette', { exact: true });
       paletteEdges.add(await palette.evaluate((node: HTMLElement) => Math.round(node.getBoundingClientRect().right)));
       const background = await token(page, '--canvas'); backgrounds.add(background);
@@ -121,7 +122,7 @@ test('built-in palettes change both modes, persist, and can be copied without ed
       assert.equal(await page.getByLabel('Theme name', { exact: true }).count(), 0, 'built-in palettes do not expose a mutable editor');
     }
     assert.equal(paletteEdges.size, 1, 'the palette control stays in place across different names');
-    assert.equal(backgrounds.size, 3, `${mode}: every preset has its own canvas`);
+    assert.equal(backgrounds.size, presets.length, `${mode}: every preset has its own canvas`);
     await page.reload(); await f.composer.waitFor(); await appearance(page);
     assert.equal(await page.getByLabel('Theme palette', { exact: true }).getAttribute('data-value'), 'palette-plum');
   }

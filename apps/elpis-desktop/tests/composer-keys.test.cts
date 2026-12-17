@@ -138,11 +138,14 @@ test('plain roots, powers and fractions stay together in the draft and the sent 
   await composer.fill(sentence);
   await eventually(async () => assert.deepEqual(await read(draft), expected));
   assert.equal(await composer.inputValue(), sentence);
-  const field = (await composer.boundingBox())!;
-  for (const item of await draft.locator(".katex-html").all()) {
-    const bounds = (await item.boundingBox())!;
-    assert.ok(bounds.y >= field.y - 1 && bounds.y + bounds.height <= field.y + field.height + 1);
-  }
+  assert.ok(await composer.evaluate(input => {
+    const field = input.getBoundingClientRect();
+    const formulas = input.parentElement!.querySelectorAll(".draft-ink .katex-html");
+    return formulas.length === 4 && Array.from(formulas).every(item => {
+      const bounds = item.getBoundingClientRect();
+      return bounds.top >= field.top - 1 && bounds.bottom <= field.bottom + 1;
+    });
+  }), "all four formulas appear within the draft itself");
   const repeated = 'I assumed n**2 is divisible, then wrote n**2 again';
   await composer.fill(repeated);
   await eventually(async () => assert.deepEqual(await read(draft), ['n^{2}', 'n^{2}']));
