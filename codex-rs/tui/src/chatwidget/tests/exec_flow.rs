@@ -1203,12 +1203,8 @@ async fn overlapping_user_shell_commands_commit_only_finished_rows() {
     for reverse in [false, true] {
         let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
         handle_turn_started(&mut chat, "turn-1");
-        let first = begin_exec_with_source(
-            &mut chat,
-            "first",
-            "sleep 35",
-            ExecCommandSource::UserShell,
-        );
+        let first =
+            begin_exec_with_source(&mut chat, "first", "sleep 35", ExecCommandSource::UserShell);
         let second = begin_exec_with_source(
             &mut chat,
             "second",
