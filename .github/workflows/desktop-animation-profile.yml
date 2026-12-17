@@ -1,4 +1,4 @@
-name: Check typing and file opening on the packaged renderer
+name: Check file opening on the packaged renderer without tracing
 on:
   workflow_dispatch:
 permissions:
@@ -29,7 +29,7 @@ jobs:
           run-id: 50109667216
           name: renderer-unverified
           path: candidate/apps/elpis-desktop/out
-      - name: Trace the same release with test data
+      - name: Repeat file opening with tracing disabled
         env:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
@@ -42,41 +42,19 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           mkdir -p "$ELPIS_SPEED_EVIDENCE"
           export ELPIS_HOME="$RUNNER_TEMP/fixture-home"
-          export ELPIS_PERF_TRACE="$ELPIS_SPEED_EVIDENCE/files.trace"
-          export ELPIS_PERF_REPORT="$ELPIS_SPEED_EVIDENCE/files.json"
           mkdir -p "$ELPIS_HOME"
-          python3 - <<'PY'
-          from pathlib import Path
-          source = Path('tests/file-opening-performance.test.cts').read_text()
-          def inject(anchor, extra):
-              global source
-              assert source.count(anchor)==1
-              source=source.replace(anchor,extra+'\n'+anchor)
-          inject("    await cdp.send('HeapProfiler.collectGarbage');\n    const initial", """
-              await cdp.send('Performance.enable');
-              const origin = (await cdp.send('Performance.getMetrics')).metrics.find(m=>m.name==='NavigationStart').value*1e6;
-              await cdp.send('Profiler.enable');
-              await cdp.send('Profiler.start');""")
-          inject("      rows: document.querySelectorAll", "      start: probe.start, tasks,")
-          inject("      await fs.writeFile(process.env.ELPIS_PERF_TRACE,", """
-                const {profile} = await cdp.send('Profiler.stop');
-                await fs.writeFile(process.env.ELPIS_PERF_TRACE+'.cpu',JSON.stringify({profile,origin}));""")
-          Path('tests/diagnose-file.cts').write_text(source)
-          PY
           failed=0
           for n in 1 2 3 4 5 6; do
-            export ELPIS_SPEED_LABEL="chat-$n"
-            export ELPIS_SPEED_LARGE=$((n % 2))
-            if (( n < 3 )); then testfile=file-opening-performance.test.cts; else testfile=diagnose-file.cts; fi
-            rm -f "$ELPIS_PERF_REPORT" "$ELPIS_PERF_TRACE" "$ELPIS_PERF_TRACE.cpu"
-            if ! node --test "tests/$testfile" > "$RUNNER_TEMP/file.tap" 2>&1; then
-              grep -E '^not ok|^  error: |^  failureType:' "$RUNNER_TEMP/file.tap" | cut -c1-160 || true
+            export ELPIS_PERF_REPORT="$ELPIS_SPEED_EVIDENCE/files-$n.json"
+            if ! node --test tests/file-opening-performance.test.cts > "$RUNNER_TEMP/file.tap" 2>&1; then
+              tail -32 "$RUNNER_TEMP/file.tap" | cut -c1-180
               failed=1
             fi
-            if ! node --test tests/speed-chat.test.cts > "$RUNNER_TEMP/chat.tap" 2>&1; then
-              grep -E 'not ok|^  error: |^  failureType:' "$RUNNER_TEMP/chat.tap" | cut -c1-160 || true
-              failed=1
-            fi
-            python3 "$GITHUB_WORKSPACE/.github/trace-summary.py"
+            python3 - <<'PYTHON'
+          import json,os
+          d=json.load(open(os.environ["ELPIS_PERF_REPORT"]))
+          print('open',[(s['name'],round(s['paintMs'],1),s['longestTaskMs']) for s in d['samples']])
+          print('actions',[(s['name'],s['longestTaskMs']) for s in d['interactions']])
+          PYTHON
           done
           exit "$failed"
