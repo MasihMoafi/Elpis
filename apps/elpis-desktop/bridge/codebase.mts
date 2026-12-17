@@ -99,7 +99,7 @@ function codeByArea(lines: Map<string, number>): CodebaseReport["code"] {
     const entry = sum.get(area(file)) ?? { lines: 0, files: 0 };
     sum.set(area(file), { lines: entry.lines + count, files: entry.files + 1 });
   }
-  const rows = [...sum].sort((a, b) => b[1].lines - a[1].lines);
+  const rows = [...sum].sort((a, b) => b[1].lines - a[1].lines || a[0].localeCompare(b[0], "en"));
   const top = rows.slice(0, 8).map(([k, entry]) => ({ k, v: entry.lines, d: `${entry.files.toLocaleString("en-US")} files` }));
   const rest = rows.slice(8);
   if (rest.length)
@@ -125,7 +125,7 @@ function docsByFolder(lines: Map<string, number>): CodebaseReport["docs"] {
   }
   return [...sum]
     .map(([folder, [files, total]]): [string, number, number] => [folder, files, total])
-    .sort((a, b) => b[2] - a[2]);
+    .sort((a, b) => b[2] - a[2] || a[0].localeCompare(b[0], "en"));
 }
 
 /** True when a workflow file itself enables the push trigger, not merely when some workflow does. */
