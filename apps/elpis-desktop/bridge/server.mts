@@ -41,7 +41,7 @@ import {
   serveStaticAsset,
 } from "./server-http.mts";
 import { handleLoveSpotRoutes } from "./server-love-spot.mts";
-import { handleVoiceRoutes } from "./server-voice.mts";
+import { handleVoiceRoutes, readingAudioPath } from "./server-voice.mts";
 import { handleFileRoutes } from "./server-files.mts";
 import { handleSettingsRoutes } from "./server-settings.mts";
 import { createWorkflowDispatcher, followChats, handleWorkflowRoutes } from "./server-workflows.mts";
@@ -263,9 +263,10 @@ export async function startDesktopServer(rawOptions: Record<string, unknown> = {
         request.headers["sec-fetch-site"] === "cross-site"
       )
         throw new BridgeError("Local application origin required", 403);
-      if (!request.method || !["GET", "POST", "PUT"].includes(request.method))
-        throw new BridgeError("Method is not allowed", 405);
       const url = new URL(request.url ?? "/", origin);
+      const cancelReading = request.method === "DELETE" && readingAudioPath.test(url.pathname);
+      if (!request.method || (!cancelReading && !["GET", "POST", "PUT"].includes(request.method)))
+        throw new BridgeError("Method is not allowed", 405);
       const requestedArea = url.pathname.split("/")[2] ?? "";
       if (ERROR_AREAS.has(requestedArea)) area = requestedArea;
       if (url.origin !== origin) throw new BridgeError("Local application origin required", 403);

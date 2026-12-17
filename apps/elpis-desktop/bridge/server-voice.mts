@@ -4,6 +4,8 @@ import { recordVoiceCall } from "./voice.mts";
 import { body, json } from "./server-http.mts";
 import { pipeline } from "node:stream/promises";
 
+export const readingAudioPath = /^\/api\/read-aloud\/audio\/([a-f0-9-]{36})$/;
+
 export async function handleVoiceRoutes(
   state: import("./server-http.mts").ServerState,
   request: import("node:http").IncomingMessage,
@@ -16,7 +18,7 @@ export async function handleVoiceRoutes(
     json(response, 200, await readAloud.prepare(await body(request)));
     return true;
   }
-  const audio = url.pathname.match(/^\/api\/read-aloud\/audio\/([a-f0-9-]{36})$/);
+  const audio = url.pathname.match(readingAudioPath);
   if (audio && method === "DELETE") {
     readAloud.release(audio[1]!);
     response.writeHead(204); response.end();

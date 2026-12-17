@@ -12,6 +12,41 @@ import { createTestTempDir, removeTestTempDir } from "../tests/temp-root.cts";
 
 const enabledAudio = { available: true };
 
+test("muting a reading discards queued audio without allowing unrelated deletes", async t => {
+  const home = createTestTempDir(path.join(os.tmpdir(), "reading-cancel-"));
+  const app = await startDesktopServer({
+    client: Object.assign(new EventEmitter(), { connected: true, pendingApprovals: [], close() {} }),
+    elpisHome: home,
+    trashFile: path.join(home, "trash.json"),
+    loveSpot: { directory: path.join(home, "board"), screenshots: path.join(home, "shots") },
+    kokoro: {
+      available: () => true, canStream: () => true, close() {},
+      stream: async () => { throw Error("Cancelled audio reached the reader"); },
+    },
+  });
+  t.after(async () => { await app.close(); removeTestTempDir(home); });
+  const url = new URL(app.url);
+  const headers = { origin: url.origin, "Content-Type": "application/json" };
+  const auth = await fetch(new URL("/api/session", url), {
+    method: "POST", headers, body: JSON.stringify({ token: new URLSearchParams(url.hash.slice(1)).get("token") }),
+  });
+  const cookie = required(required(auth.headers.get("set-cookie")).split(";")[0]);
+  const signed = { ...headers, cookie };
+  const prepared = await fetch(new URL("/api/read-aloud/prepare", url), {
+    method: "POST", headers: signed, body: JSON.stringify({ text: "A queued sentence." }),
+  });
+  assert.equal(prepared.status, 200);
+  const ticket: unknown = await prepared.json();
+  assert.ok(ticket && typeof ticket === "object" && "url" in ticket && typeof ticket.url === "string");
+  const clip = new URL(ticket.url, url);
+  const cancel = { method: "DELETE", headers: signed };
+  assert.equal((await fetch(clip, { ...cancel, headers })).status, 401);
+  assert.equal((await fetch(new URL("/api/read-aloud/settings", url), cancel)).status, 405);
+  assert.equal((await fetch(clip, cancel)).status, 204);
+  assert.equal((await fetch(clip, cancel)).status, 204);
+  assert.equal((await fetch(clip, { headers: signed })).status, 404);
+});
+
 test("Matilda's live call uses Juniper without changing the saved Cove voice for the next chat reading", async t => {
   const f = await fixture(t, { loveSpotAudio: enabledAudio });
   f.state.voice = "cove";
