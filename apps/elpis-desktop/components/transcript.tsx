@@ -323,7 +323,8 @@ function Turn({
   const folded = foldEnd > 0 ? work.slice(0, foldEnd) : [];
   const visible = foldEnd > 0 ? work.slice(foldEnd) : work;
   return (
-    <section ref={section} className="turn" aria-label="Turn" data-working={active || undefined} data-prompt={users.length > 0 ? "" : undefined}>
+    <section ref={section} className="turn" aria-label="Turn" data-working={active || undefined}
+      data-submitted={turn.clientKey ? "" : undefined} data-prompt={users.length > 0 ? "" : undefined}>
       {users.map(renderItem)}
       {folded.length > 0 && (
         <Disclosure

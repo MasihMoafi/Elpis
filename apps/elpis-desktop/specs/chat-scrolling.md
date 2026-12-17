@@ -31,7 +31,7 @@ Whole-app rules: [ui-behaviour.md](ui-behaviour.md) items 8–10.
 | C5 | Opening a chat shows the newest message. Returning shows the newest reply on the first painted frame, keeping loaded history. | Scroll up, switch away and back. Check the position across consecutive frames while the saved chat is refreshed. | `tests/chat-switch-rendering.test.cts` and `tests/chat-scroll-follow.test.cts` |
 | C6 | Wheel and keyboard scroll at the platform's speed; PageUp/PageDown move one screen less one line; Home/End reach the ends. | Key presses move by clientHeight − line height. | todo |
 | C7 | The scrollbar is thin and reserves its gutter, so text never shifts when it appears. | Message left edge equal with a short and a long chat. | pass (tests/chat-scroll-follow.test.cts, 10 Nov) |
-| C8 | Sending a message pins to the bottom, wherever the reader was. | Scroll up, send: the new message is in view and C1 holds. | pass (tests/chat-scroll-follow.test.cts, 10 Nov) |
+| C8 | Sending a new turn places the prompt near the top. | Scroll up and send. The prompt stays in place during a short reply. Once the reply fills the view, C1 and C2 apply. | `tests/chat-scroll-follow.test.cts` |
 
 Plan: move pinning to the browser (bottom-up layout as ChatGPT, or `overflow-anchor` on a bottom sentinel), delete the
 resize-driven `scrollTo`, then rerun C1–C8. Load-earlier, prompt rail and find-in-chat depend on the

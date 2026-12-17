@@ -382,6 +382,10 @@ button:disabled { cursor:not-allowed; }
 /* Settings → Appearance sets the transcript text size and the columns' width (lib/reading.ts); these are the defaults. */
 .chat-content { max-width:var(--transcript-width, 740px); min-width:0; margin:auto; line-height:1.625;
   font-size:var(--transcript-size, 14px); overflow-wrap:anywhere; }
+/* The newest sent turn fills the available chat height. Once it outgrows that
+   space, normal bottom following takes over. Older turns keep their natural size. */
+.chat-scroll:has(> .chat-content > .turn[data-submitted]:last-of-type) { container-type:size; }
+.chat-content > .turn[data-submitted]:last-of-type { min-height:calc(100cqh - var(--chat-step-gap)); margin-bottom:0; }
 /* A page of collapsed work can be shorter than the viewport. Fill the space above
    it so loading its prefix leaves the latest reply at the same bottom inset. */
 .chat-content[data-paged] { display:flow-root; min-height:100%; align-content:end; }
