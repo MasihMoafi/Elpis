@@ -35,6 +35,7 @@ async function main() {
     methods.push(msg.method);
     let result;
     if (msg.method === 'initialize') result = {};
+    else if (msg.method === 'config/read') result = { config: { features: { multi_agent: true } } };
     else if (msg.method === 'thread/start') {
       const id = `helper-${++nextThread}`;
       const thread = { id, source: 'appServer', parentThreadId: msg.params.elpisParentThreadId,

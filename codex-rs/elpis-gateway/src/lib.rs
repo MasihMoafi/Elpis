@@ -376,9 +376,13 @@ async fn serve_responses(
     let request: Value = serde_json::from_slice(body)
         .map_err(|error| GatewayError::bad_request(format!("the request is not JSON: {error}")))?;
     let conversation = Conversation::from_request(&request)?;
+    let thread_id = headers
+        .get("thread-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|id| !id.trim().is_empty());
     let vendor_body = match route.wire {
         GatewayWire::Chat => chat::request(&conversation),
-        GatewayWire::AnthropicMessages => anthropic::request(&conversation)?,
+        GatewayWire::AnthropicMessages => anthropic::request(&conversation, thread_id)?,
         GatewayWire::GeminiGenerateContent => gemini::request(&conversation)?,
     };
     let key = keys::resolve(&state.home, &route, |name| std::env::var(name).ok());
@@ -405,9 +409,11 @@ async fn serve_responses(
         return Err(GatewayError::from_vendor(status, &text, &route.provider_id));
     }
     let mut translation = Translation::new(route.wire, conversation.tool_map);
-    if route.wire == GatewayWire::AnthropicMessages {
+    if route.wire == GatewayWire::AnthropicMessages
+        && let Some(thread_id) = thread_id
+    {
         let sent = vendor_body["messages"].as_array().map_or(0, Vec::len);
-        translation.bind_thinking(anthropic::thinking_binding(&vendor_body, sent));
+        translation.bind_thinking(anthropic::thinking_binding(&vendor_body, sent, thread_id));
     }
     Ok(stream_response(response, translation))
 }
