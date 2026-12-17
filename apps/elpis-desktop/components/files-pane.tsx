@@ -369,7 +369,8 @@ export function FilesPane({ cwd }: { cwd: string }) {
             />
           </>
         )}
-        <TabStrip label="Open files" add={null} activeKey={pane.active}>
+        {/* A single tab fits in the wide pane. Scrolling it forces layout during the opening click. */}
+        <TabStrip label="Open files" add={null} activeKey={narrow || pane.open.length > 1 ? pane.active : null}>
           {pane.open.map(file => {
             const name = nameOf(file.path),
               Icon = files.docs[docKey(cwd, file.path)]?.status === "folder" ? FolderIcon : fileKind(name).Icon,
