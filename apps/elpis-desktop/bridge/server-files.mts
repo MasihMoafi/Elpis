@@ -1,3 +1,5 @@
+import { elpisHome } from "./client-paths.mts";
+import { responseUsage } from "./response-usage.mts";
 import { extractZip } from "./attachment-zip.mts";
 import { BridgeError, object } from "./validate.mts";
 import { ATTACHMENT_BODY_LIMIT, PDF_BODY_LIMIT, extractPdf } from "./attachments.mts";
@@ -30,6 +32,11 @@ export async function handleFileRoutes(
   }
   if (url.pathname === "/api/import-chats" && method === "POST") {
     json(response, 200, await importChats.run(await body(request)));
+    return true;
+  }
+  if (url.pathname === "/api/response-usage" && method === "GET") {
+    const home = options.elpisHome ?? (process.env.CODEX_SQLITE_HOME || elpisHome());
+    json(response, 200, { days: await responseUsage(home) });
     return true;
   }
   // Observability (5 Nov): the selected chat's rollout projected as the TUI's /dashboard does (bridge/trajectory-projection.mts).

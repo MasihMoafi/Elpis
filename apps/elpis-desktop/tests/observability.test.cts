@@ -246,3 +246,34 @@ test('a Smart Prune report opened from chat closes by mouse or Escape without le
     }
   } finally { await f.close(); }
 });
+
+test('Tokens separates session types, filters dates and distinguishes missing history from zero', async () => {
+  const days = [
+    { day: '2026-12-17', agent: 0, requests: 2, cached: 80, fresh: 70, output: 18 },
+    { day: '2026-12-17', agent: 1, requests: 1, cached: 200, fresh: 0, output: 4 },
+    { day: '2026-11-30', agent: 0, requests: 1, cached: 0, fresh: 10, output: 2 },
+  ];
+  let report: { days: typeof days | null } = { days };
+  const f = await parityFixture({ clockTime: '2026-12-17T12:00:00', routes: { '/api/response-usage': () => report } });
+  try {
+    const { page } = f;
+    await page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true }).click();
+    const choose = (name: string) => page.getByRole('radio', { name, exact: true }).click();
+    await choose('Tokens');
+    const usage = page.getByRole('region', { name: 'Token usage' });
+    await usage.getByText('372', { exact: true }).first().waitFor();
+    await usage.getByText('280', { exact: true }).waitFor();
+    await choose('Subagents');
+    await usage.getByText('204', { exact: true }).first().waitFor();
+    await choose('Main');
+    await choose('30 days');
+    await usage.getByText('180', { exact: true }).waitFor();
+    report = { days: [] };
+    await usage.getByRole('button', { name: 'Refresh' }).click();
+    await usage.getByText('No recorded responses in this selection.').waitFor();
+    report = { days: null };
+    await usage.getByRole('button', { name: 'Refresh' }).click();
+    await usage.getByText(/Check for an engine update/).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

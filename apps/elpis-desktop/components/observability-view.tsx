@@ -14,6 +14,7 @@ import {
   ComboboxTrigger,
 } from "@/components/ui/combobox";
 import { CodebaseProjectPicker, useCodebaseProject } from "@/components/codebase-project-picker";
+import { ResponseUsage } from "@/components/response-usage";
 import { SmartPruneLog } from "@/components/smart-prune-log";
 import { api, title, type Thread } from "@/lib/api";
 
@@ -137,7 +138,7 @@ export function ObservabilityView({
 }: { threadId?: string; chats: Thread[]; ledgerOnly?: boolean }) {
   const [picked, setPicked] = useState(threadId);
   // Trajectory shows what the chat did; Codebase shows the project it works in (11 Nov, Masih: "see that to the end").
-  const [page, setPage] = useState<"trajectory" | "codebase" | "ledger" | "prune">(ledgerOnly ? "ledger" : "trajectory");
+  const [page, setPage] = useState<"trajectory" | "codebase" | "ledger" | "prune" | "usage">(ledgerOnly ? "ledger" : "trajectory");
   useEffect(() => {
     if (threadId) setPicked(threadId);
   }, [threadId]);
@@ -163,6 +164,7 @@ export function ObservabilityView({
             { value: "trajectory", label: "Trajectory" },
             { value: "codebase", label: "Codebase" },
             { value: "ledger", label: "Ledger" },
+            { value: "usage", label: "Tokens" },
             { value: "prune", label: "Smart Prune" },
           ]}
         />}
@@ -172,6 +174,7 @@ export function ObservabilityView({
           <CodebaseProjectPicker projects={codebase.projects} root={codebase.root} onChoose={codebase.choose} />
         )}
       </div>
+      {page === "usage" && <ResponseUsage />}
       {page === "prune" && <SmartPruneLog />}
       {projectPage && (
         codebase.root ? (
