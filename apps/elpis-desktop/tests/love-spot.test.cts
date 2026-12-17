@@ -54,7 +54,8 @@ for (const colorScheme of ['light']) test(`embedded Love Spot keeps the sidebar 
         const box = (selector: string) => { const element = document.querySelector(selector); if (!element) throw Error(`Missing ${selector}`); const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom }; };
         const navigation = document.querySelector('.sidebar > .nav-list');
         if (!navigation) throw Error('Missing navigation');
-        const text = [...navigation.querySelectorAll('button')].map(button => {
+        const text = [...navigation.querySelectorAll('button')].flatMap(button => {
+          if (button.ariaLabel === 'Schedule' && !button.textContent?.trim()) return [];
           const node = [...button.childNodes].find(n => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
           if (!node) throw Error('Missing button text');
           const range = document.createRange(); range.selectNodeContents(node);

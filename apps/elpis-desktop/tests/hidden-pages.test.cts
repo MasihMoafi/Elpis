@@ -35,7 +35,9 @@ test('with hiddenPages empty, every page shows, as before', async () => {
   const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({ hiddenPages: '' }) } });
   try {
     await f.page.locator('.startup-splash').waitFor({ state: 'detached' });
-    assert.deepEqual(await nav(f.page).getByRole('button').allTextContents(),
-      ['New chat', 'Lab', 'Workflows', 'Schedule', 'Love Spot', 'Ledger', 'Elpis', 'Observability', 'Customize']);
+    const buttons = nav(f.page).getByRole('button');
+    assert.deepEqual(await buttons.allTextContents(),
+      ['New chat', 'Lab', 'Workflows', '', 'Love Spot', 'Ledger', 'Elpis', 'Observability', 'Customize']);
+    assert.equal(await f.page.getByRole('button', { name: 'Schedule', exact: true }).count(), 1);
   } finally { await f.close(); }
 });

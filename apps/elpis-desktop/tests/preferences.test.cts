@@ -80,7 +80,7 @@ function browser({ focused = true } = {}) {
   const values = new Map<string, string>(), shown: Notice[] = [], posts: { url: string; body: { text?: string } | undefined }[] = [];
   let fetchResult: (count: number) => MockResponse = () => ({ ok: true, json: async () => ({}) });
   Reflect.set(global, 'window', { addEventListener() {}, removeEventListener() {}, focus() {}, localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, String(value)), removeItem: (key: string) => values.delete(key) } });
-  Reflect.set(global, 'document', { visibilityState: 'visible', hasFocus: () => focused });
+  Reflect.set(global, 'document', { visibilityState: 'visible', hasFocus: () => focused, querySelector: () => null });
   class FixtureNotification { static permission = 'granted'; title: string; options: NotificationOptions; constructor(title: string, options: NotificationOptions) { this.title = title; this.options = options; shown.push(this); } close() {} }
   Reflect.set(global, 'Notification', FixtureNotification);
   Reflect.set(global, 'AudioContext', class { currentTime = 0; destination = {}; createOscillator() { return { frequency: {}, connect: (node: object) => node, start() {}, stop() {} }; } createGain() { const gain = { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: (node: object) => node }; return gain; } });

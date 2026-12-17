@@ -90,7 +90,16 @@
 .matilda-mini-error { display:flex; align-items:center; gap:var(--mini-gap); color:var(--destructive); }
 /* Pinned Matilda floats over the app (matilda-companion.tsx): her face moves her, the corner handle resizes her, and
    Mute and Unpin show while she is hovered or focused. */
-.matilda-float { position:fixed; z-index:40; }
+.matilda-float { position:fixed; z-index:40; border-radius:0; }
+/* Keep the diagonal route from the face to an end button inside the hover target.
+   The bridge is behind the controls and disappears as soon as the pointer leaves. */
+.matilda-float:hover:not(:has(.matilda-mini-popup:hover, .matilda-alert-popup:hover))::before {
+  content:""; position:absolute; inset:0; z-index:-1;
+}
+.matilda-float[data-controls="left"]:hover::before { left:-36px; }
+.matilda-float[data-controls="right"]:hover::before { right:-36px; }
+.matilda-float[data-controls="above"]:hover::before { top:-36px; }
+.matilda-float[data-controls="below"]:hover::before { bottom:-36px; }
 /* Electron moves the window from any part of the title bar that nothing claims; she and her chat claim their own. */
 .matilda-float, .matilda-float *, .matilda-mini-popup { app-region:no-drag; -webkit-app-region:no-drag; }
 /* While she is held, the pointer carries her and selects no text on the way. */
@@ -112,9 +121,7 @@ html.matilda-dragging { user-select:none; -webkit-user-select:none; }
 .matilda-float-controls { position:absolute; right:0; bottom:calc(100% + 4px); display:flex; align-items:center; gap:2px; padding:2px; border:1px solid var(--hairline); background:var(--background); }
 .matilda-float[data-controls="below"] .matilda-float-controls { top:calc(100% + 4px); bottom:auto; }
 .matilda-float :is(.matilda-resize, .matilda-float-controls) { opacity:0; pointer-events:none; transition:opacity 120ms; }
-/* A focused draft must not prevent hovering the portrait. Hidden controls leave the chat underneath clickable. */
-/* The pointer crosses the transparent corners of the portrait on its way to the end buttons.
-   Keep the full square as the hover target, excluding the separate chat and alert panels. */
+/* A focused draft still permits hovering. Hidden controls leave the chat underneath clickable. */
 .matilda-float:is(:hover:not(:has(.matilda-mini-popup:hover, .matilda-alert-popup:hover)),
   :has(:is(.matilda-face, .matilda-resize, .matilda-float-controls):focus-within))
   :is(.matilda-resize, .matilda-float-controls) { opacity:1; pointer-events:auto; }

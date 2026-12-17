@@ -292,7 +292,9 @@ export function createSidebarThreadRow({
                     {...(role !== undefined ? { role } : {})}
                   />
                 ) : (
-                  <span className="thread-title">{name}</span>
+                  <span className="thread-title" title={thread.preview?.trim() === name ? name : undefined}>
+                    {name}
+                  </span>
                 )}
               </>
               {!depth && parentLabel && (

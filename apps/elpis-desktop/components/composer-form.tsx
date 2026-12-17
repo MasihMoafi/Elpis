@@ -193,7 +193,7 @@ export function ComposerForm({
         </p>
       )}
       {!shellMode && promptKeys.status && <PromptStatusLine status={promptKeys.status} />}
-      {!shellMode && draft.text && <DraftMath key={draftOwner} draft={draft} />}
+      {!shellMode && draft.text && <DraftMath key={`math-${draftOwner}`} draft={draft} />}
       <MessageInput
         emoji={!shellMode && !slash.open && !mention.open}
         key={draftOwner}

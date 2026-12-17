@@ -268,8 +268,10 @@ test("the agents a work graph may use follow Elpis: 256 in a graph, and at once 
   const { settingsSnapshot } = await import("./elpis-features.mts");
   const allowed = (config: NonNullable<NonNullable<Parameters<typeof settingsSnapshot>[0]>["config"]>) =>
     settingsSnapshot({ config, layers: [] }, { requirements: {} }).agents;
-  assert.deepEqual(allowed({}), { graph: 256, atOnce: 6, source: "Elpis default" });
-  assert.deepEqual(allowed({ agents: { max_threads: 3 } }), { graph: 256, atOnce: 3, source: "agents.max_threads" });
+  assert.deepEqual(allowed({}), { graph: 256, atOnce: 6, source: "Elpis default", chatDefault: 6 });
+  assert.deepEqual(allowed({ agents: { max_threads: 3 } }), {
+    graph: 256, atOnce: 3, source: "agents.max_threads", chatDefault: 6,
+  });
   assert.equal(allowed({ agents: { max_threads: 50 } }).atOnce, 32);
   // Multi-agent v2 counts the chat itself among its threads per session (4 by default).
   assert.equal(allowed({ features: { multi_agent_v2: true } }).atOnce, 3);

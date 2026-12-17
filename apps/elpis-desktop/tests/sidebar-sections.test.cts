@@ -64,15 +64,15 @@ for (const thread of threads) {
   routes[`/api/threads/${thread.id}/resume`] = () => ({ thread, activeTurnId: null });
 }
 
-test('sidebar actions stay in one column when Schedule gains its label and the list starts scrolling', async () => {
-  const f = await fixture({ height: 1280, showScrollbars: true, routes, storage: { 'elpis-sidebar-width': '200' } });
+test('sidebar actions stay in one column with the Schedule icon when the list starts scrolling', async () => {
+  const f = await fixture({ height: 1500, showScrollbars: true, routes, storage: { 'elpis-sidebar-width': '200' } });
   try {
     const { page } = f;
     const sidebar = page.locator('aside.sidebar');
     const row = sidebar.locator('.thread-row').first();
     const check = async (width: number, scrolling: boolean) => {
       assert.equal((await sidebar.boundingBox()).width, width);
-      assert.equal(await sidebar.getByRole('button', { name: 'Schedule', exact: true }).innerText(), width === 200 ? '' : 'Schedule');
+      assert.equal(await sidebar.getByRole('button', { name: 'Schedule', exact: true }).innerText(), '');
       await settledSidebar(page);
       const positions = await sidebar.evaluate((root: HTMLElement) => {
         const list = root.querySelector('.thread-list')!;
@@ -460,7 +460,7 @@ test('command ink aligns with the reply and the sidebar keeps its centered arrow
     });
     assert.ok(Math.abs(inkLeft - replyLeft) <= .5, `command ink ${inkLeft} aligns with reply ${replyLeft}`);
     const check = async () => {
-      assert.deepEqual(await spacing(row, 'button[aria-expanded] svg', '.conversation-state-slot'), [14, 8, 12, 12, 2]);
+      assert.deepEqual(await spacing(row, 'button[aria-expanded] svg', '.conversation-state-slot'), [14, 8, 14, 14, 2]);
       const targets = await row.evaluate((element: HTMLElement) => {
         const slot = element.querySelector('.conversation-state-slot')!.getBoundingClientRect();
         const link = element.querySelector('.thread-link')!.getBoundingClientRect();

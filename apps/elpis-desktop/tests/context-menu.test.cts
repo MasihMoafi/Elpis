@@ -16,7 +16,7 @@ const { chromium }: { chromium: BrowserType } = require(process.env.ELPIS_PLAYWR
 const root = path.resolve(__dirname, '../out');
 const CWD = '/tmp/elpis-rclick-fixture';
 // Colour follows Bookmark in sidebar and tab menus (577d5a5ad; R84, SPEC C8: Masih, 27 Oct, a colour for any conversation).
-const CHAT_ACTIONS = ['Rename', 'Pin', 'Bookmark', 'Colour', 'Organize', 'Mark as unread', 'Open in', 'Archive', 'Delete'];
+const CHAT_ACTIONS = ['Archive', 'Rename', 'Pin', 'Bookmark', 'Colour', 'Organize', 'Mark as unread', 'Open in', 'Delete'];
 async function eventually<T>(check: () => Promise<T>): Promise<T> {
   const deadline = Date.now() + 4000;
   for (;;) { try { return await check(); } catch (error) { if (Date.now() >= deadline) throw error; await new Promise(resolve => setTimeout(resolve, 40)); } }
@@ -119,7 +119,7 @@ test('right-click on a chat inside a Ctrl/Shift selection acts on the whole sele
   const link = (id: string) => row(id).locator('.thread-link');
   await link('alpha').click(); await link('charlie').click({ modifiers: ['Control'] }); await link('delta').click({ modifiers: ['Control'] });
   await row('charlie').click({ button: 'right' });
-  assert.deepEqual(await items(), ['Organize', 'Archive 3 chats', 'Delete 3 chats', 'Change this…']);
+  assert.deepEqual(await items(), ['Archive 3 chats', 'Organize', 'Delete 3 chats', 'Change this…']);
   await page.getByRole('menuitem', { name: 'Organize', exact: true }).hover();
   const organization = page.getByRole('menu', { name: 'Organize', exact: true }); await organization.waitFor();
   assert.deepEqual(await organization.getByRole('menuitem').allTextContents(), ['Put under…', 'Move to project…', 'New project from 3 chats…']);
@@ -129,7 +129,7 @@ test('right-click on a chat inside a Ctrl/Shift selection acts on the whole sele
   await shot('chat-selection-right-click');
   await closeMenu();
   await row('charlie').hover(); await row('charlie').getByRole('button', { name: 'Actions for Charlie', exact: true }).click();
-  assert.deepEqual(await items(), ['Organize', 'Archive 3 chats', 'Delete 3 chats'], 'the "…" of a selected chat is the same list');
+  assert.deepEqual(await items(), ['Archive 3 chats', 'Organize', 'Delete 3 chats'], 'the "…" of a selected chat is the same list');
   assert.deepEqual(await popup(), fromRightClick);
   await closeMenu();
   await row('delta').click({ button: 'right' }); await page.getByRole('menuitem', { name: 'Delete 3 chats', exact: true }).click();

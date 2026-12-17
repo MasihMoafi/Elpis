@@ -51,10 +51,10 @@ test("a project's code, docs, churn, copies and readiness are read from its Git,
     report.code.map(row => [row.k, row.v, row.d]),
     [
       ["src", 7, "2 files"],
+      ["(top level)", 1, "1 files"],
       ["tests", 1, "1 files"],
-      ["(top level)", 0, "1 files"],
     ],
-    "lock files and Markdown are left out; the folder inside the project still reads the whole project",
+    "package.json counts as one line without a trailing newline; lock files and Markdown are excluded",
   );
   assert.deepEqual(report.docs, [
     ["docs", 1, 5],
