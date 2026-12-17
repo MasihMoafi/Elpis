@@ -106,6 +106,7 @@ export const productionFiles = [
   "bridge/client-wire.mts",
   "bridge/client-mcp.mts",
   "bridge/client-context.mts",
+  "lib/goal-objective.mts",
   "bridge/client-workflow-runs.mts",
   "bridge/client-options.mts",
   "bridge/client-connect.mts",
