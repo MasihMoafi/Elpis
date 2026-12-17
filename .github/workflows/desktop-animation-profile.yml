@@ -1,4 +1,4 @@
-name: Compare typing and file opening on two renderers
+name: Type with Files open beside a streaming chat
 on:
   workflow_dispatch:
 permissions:
@@ -45,7 +45,7 @@ jobs:
             for renderer in "$PWD/out" "$RUNNER_TEMP/candidate"; do
               export ELPIS_TEST_STATIC_DIR="$renderer"
               echo "PAIR $pair $(cat "$renderer/.commit")"
-              for test in busy-files busy-input; do
+              for test in busy-joint; do
                 node --test "tests/$test.cts" || echo "Failed $test" >> "$RUNNER_TEMP/failures"
               done
             done
