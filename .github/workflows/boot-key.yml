@@ -1,4 +1,4 @@
-name: Check typing in the installed terminal
+name: Reopen history in the installed terminal
 on:
   push:
     branches: [verify/installed-key-1217]
@@ -12,6 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: c8ff80402d4dd6920ee7f4be27176c703b32fb68
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -28,7 +29,21 @@ jobs:
           chmod +x elpis codex-code-mode-host bwrap
           install -Dm755 bwrap codex-resources/bwrap
           echo "$PWD/codex-resources" >> "$GITHUB_PATH"
-      - name: Check that the selected chat keeps the first character
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Check two cold resumptions on the installed engine and its reading catalog
         run: |
-          command -v tmux || sudo -n apt-get install -y --no-install-recommends tmux
-          python3 .github/verify-boot.py runtime/elpis
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p=Path('scripts/history-settings-runtime.test.cts')
+          s=p.read_text()
+          mark="server.send({ method: 'initialized' });"
+          assert s.count(mark)==1
+          p.write_text(s.replace(mark,mark+"""
+              const { voices } = await server.request('thread/realtime/listVoices', {});
+              assert(voices.v1.includes('sol') && voices.v1.includes('juniper'));
+              if (index===0) console.log('The shipped reader catalog includes Sol and Juniper.');
+          """))
+          PYTHON
+          node scripts/history-settings-runtime.test.cts "$PWD/runtime/elpis"
