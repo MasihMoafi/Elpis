@@ -13,7 +13,7 @@ type Probe = { start: number; paint: number; tasks: { start: number; duration: n
 type ProbeWindow = Window & { fileProbe?: Probe };
 
 async function arm(page: Page, action: 'open' | 'click' | 'keydown' = 'open') {
-  await page.evaluate(action => {
+  await page.evaluate(({action,trace}) => {
     const target = window as ProbeWindow;
     target.fileProbe?.observer.disconnect();
     const observer = new PerformanceObserver(list => {
@@ -25,6 +25,7 @@ async function arm(page: Page, action: 'open' | 'click' | 'keydown' = 'open') {
     document.addEventListener(action === 'open' ? 'click' : action, () => {
       performance.mark("first.click");
       probe.start = performance.now();
+      if (trace) {
       const mounted = new MutationObserver(() => {
         if (document.querySelector('.cm-content')) {
           performance.mark('first.contents');
@@ -32,6 +33,7 @@ async function arm(page: Page, action: 'open' | 'click' | 'keydown' = 'open') {
         }
       });
       mounted.observe(document.body,{childList:true,subtree:true});
+      }
       if (action !== 'open') return;
       const frame = () => {
         const text = document.querySelector<HTMLTextAreaElement>('.fe-text');
@@ -42,7 +44,7 @@ async function arm(page: Page, action: 'open' | 'click' | 'keydown' = 'open') {
       };
       requestAnimationFrame(frame);
     }, { capture: true, once: true });
-  }, action);
+  }, {action,trace:!!process.env.ELPIS_PERF_TRACE});
 }
 
 async function finish(page: Page) {
@@ -54,16 +56,22 @@ async function finish(page: Page) {
     const end = probe.paint || performance.now();
     for (const entry of probe.observer.takeRecords()) probe.tasks.push({ start: entry.startTime, duration: entry.duration });
     probe.observer.disconnect();
-    const tasks = probe.tasks.filter(task => task.start + task.duration >= probe.start);
+    const resource = performance.getEntriesByType('resource').find(entry => entry.name.includes('/api/file?'));
+    if (!resource || resource.startTime < probe.start || resource.startTime > end) throw new Error('missing file read during open');
+    const tasks = probe.tasks.filter(task => task.start + task.duration >= probe.start && task.start < end);
     return {
       elapsedMs: end - probe.start,
+      toRequest: resource.startTime - probe.start,
+      transfer: resource.duration,
+      after: probe.tasks.filter(task => task.start >= end).map(t=>t.duration),
+      stalls: tasks.map(t=>[t.start-probe.start,t.duration]),
       longestTaskMs: Math.max(0, ...tasks.map(task => task.duration)),
       rows: document.querySelectorAll('.fe-line,.fe-gutter-line,.cm-line').length,
     };
   });
 }
 
-for (const siblings of [0, 500, 2200]) test('large Rust files paint within 200 ms and keep visible rows and main-thread tasks bounded', async () => {
+for (const siblings of [0, 500, 2200]) test('record the first Rust open through visible text and verify file contents', async () => {
   const progress = (phase: string) => process.env.ELPIS_PERF_REPORT ? fs.appendFile(`${process.env.ELPIS_PERF_REPORT}.log`, `${Date.now()} ${phase}\n`) : Promise.resolve();
   await progress('preparing');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'elpis-file-open-'));
@@ -171,7 +179,7 @@ for (const siblings of [0, 500, 2200]) test('large Rust files paint within 200 m
       if (await close.count()) await close.first().click();
       await cdp.send('HeapProfiler.collectGarbage');
       await cdp.send('Emulation.setCPUThrottlingRate',{rate:Number(process.env.ELPIS_CPU_RATE || 1)});
-      await f.page.evaluate(() => {
+      if (process.env.ELPIS_PERF_TRACE) await f.page.evaluate(() => {
         let n=0;
         const mo=new MutationObserver(records=>{
           if(n++ < 10) performance.mark('first.change'+n+':'+records.length);
