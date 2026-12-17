@@ -152,6 +152,27 @@ test('switching back opens the latest reply; sending leaves room below the promp
   } finally { await f.close(); }
 });
 
+test('a failed send keeps the error next to its prompt', async () => {
+  const f = await fixture({ width: 900, height: 750, colorScheme: 'dark' });
+  try {
+    await f.open('chat-a');
+    const page: Page = f.page;
+    await f.composer.fill('Check the chart');
+    await f.composer.press('Enter');
+    await page.getByText('Check the chart', { exact: true }).waitFor();
+    await page.locator('.turn[data-working]').waitFor();
+    f.emit('message', { method: 'turn/completed', params: { threadId: 'chat-a',
+      turn: { id: 't-new', status: 'failed', error: { message: 'Connection ended.', codexErrorInfo: 'other' } } } });
+    await page.locator('.failed-turn-card').waitFor();
+    const gap = await page.evaluate(() => {
+      const prompt = Array.from(document.querySelectorAll('.chat-scroll .user-turn')).at(-1)!;
+      return document.querySelector('.failed-turn-card')!.getBoundingClientRect().top - prompt.getBoundingClientRect().bottom;
+    });
+    assert.ok(gap >= 0 && gap < 80, `Error follows the prompt without a blank screen (${gap}px)`);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('PageUp/PageDown move one screen less one line; End and Ctrl+End reach the newest message (C6)', async () => {
   const chat = Array.from({ length: 30 }, (_, i) => [`k${i}`, `Key prompt ${i}`, `Key reply ${i}: ${'text that fills a line '.repeat(12)}`]);
   const f = await fixture({ width: 1100, height: 750, chat });

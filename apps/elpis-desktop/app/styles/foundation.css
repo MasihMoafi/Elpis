@@ -383,7 +383,10 @@ button:disabled { cursor:not-allowed; }
 /* The newest sent turn fills the available chat height. Once it outgrows that
    space, normal bottom following takes over. Older turns keep their natural size. */
 .chat-scroll:has(> .chat-content > .turn[data-submitted]:last-of-type) { container-type:size; }
-.chat-content > .turn[data-submitted]:last-of-type { min-height:calc(100cqh - var(--chat-step-gap)); margin-bottom:0; }
+/* An error, approval or other notice must sit directly below the reply. */
+.chat-content > .turn[data-submitted]:nth-last-child(1 of :not(.workspace-notices:empty)) {
+  min-height:calc(100cqh - var(--chat-step-gap)); margin-bottom:0;
+}
 /* A page of collapsed work can be shorter than the viewport. Fill the space above
    it so loading its prefix leaves the latest reply at the same bottom inset. */
 .chat-content[data-paged] { display:flow-root; min-height:100%; align-content:end; }
