@@ -336,17 +336,13 @@ impl ChatWidget {
         self.pending_image_submission.is_some()
             || self.input_queue.user_turn_pending_start
             || self.turn_lifecycle.agent_turn_running
+            || !self.transcript.user_shells.is_empty()
             || self.review.is_review_mode
             || (self.bottom_pane.is_task_running() && self.mcp_startup_status.is_none())
     }
 
     pub(super) fn only_user_shell_commands_running(&self) -> bool {
-        self.turn_lifecycle.agent_turn_running
-            && !self.running_commands.is_empty()
-            && self
-                .running_commands
-                .values()
-                .all(|command| command.source == ExecCommandSource::UserShell)
+        !self.transcript.user_shells.is_empty() && self.running_commands.is_empty()
     }
 
     /// Rebuild and update the bottom-pane pending-input preview.

@@ -53,6 +53,16 @@ impl ChatWidget {
     }
 
     pub(super) fn on_exec_command_output_delta(&mut self, call_id: &str, delta: &str) {
+        if self
+            .transcript
+            .user_shells
+            .iter_mut()
+            .any(|cell| cell.append_output(call_id, delta))
+        {
+            self.bump_active_cell_revision();
+            self.request_redraw();
+            return;
+        }
         self.track_unified_exec_output_chunk(call_id, delta.as_bytes());
         if !self.bottom_pane.is_task_running() {
             return;
@@ -256,6 +266,27 @@ impl ChatWidget {
         // Ensure the status indicator is visible while the command runs.
         self.bottom_pane.ensure_status_indicator();
         let parsed_cmd = self.annotate_skill_reads_in_parsed_cmd(parsed_cmd);
+        if source == ExecCommandSource::UserShell {
+            self.last_unified_wait = None;
+            if !self
+                .transcript
+                .user_shells
+                .iter()
+                .any(|cell| cell.iter_calls().any(|call| call.call_id == id))
+            {
+                self.transcript.user_shells.push(new_active_exec_command(
+                    id,
+                    command,
+                    parsed_cmd,
+                    source,
+                    /*interaction_input*/ None,
+                    self.local_settings.tui.animations && self.local_settings.tui.effects.progress,
+                ));
+                self.bump_active_cell_revision();
+                self.request_redraw();
+            }
+            return;
+        }
         self.running_commands.insert(
             id.clone(),
             RunningCommand {
@@ -370,6 +401,35 @@ impl ChatWidget {
         let is_unified_exec_interaction =
             matches!(source, ExecCommandSource::UnifiedExecInteraction);
         let is_user_shell = source == ExecCommandSource::UserShell;
+        let mut output = if is_unified_exec_interaction {
+            CommandOutput::new(exit_code, String::new())
+        } else {
+            CommandOutput::new(exit_code, aggregated_output)
+        };
+
+        if status == codex_app_server_protocol::CommandExecutionStatus::Declined {
+            output.unfinished_label = Some("Declined");
+        }
+
+        if is_user_shell
+            && let Some(index) = self
+                .transcript
+                .user_shells
+                .iter()
+                .position(|cell| cell.iter_calls().any(|call| call.call_id == id))
+        {
+            let mut cell = self.transcript.user_shells.remove(index);
+            let completed = cell.complete_call(&id, output, duration);
+            debug_assert!(completed);
+            self.bump_active_cell_revision();
+            self.app_event_tx
+                .send(AppEvent::InsertHistoryCell(Box::new(cell)));
+            self.request_pending_usage_output_insertion();
+            self.request_redraw();
+            self.maybe_send_next_queued_input();
+            return;
+        }
+
         // Completion-only replay has no begin event to join adjacent exploration. Extend only
         // a finished, compatible group; an unrelated running group must retain orphan routing.
         if let Some(cell) = self
@@ -409,16 +469,6 @@ impl ChatWidget {
             },
             None => ExecEndTarget::NewCell,
         };
-
-        let mut output = if is_unified_exec_interaction {
-            CommandOutput::new(exit_code, String::new())
-        } else {
-            CommandOutput::new(exit_code, aggregated_output)
-        };
-
-        if status == codex_app_server_protocol::CommandExecutionStatus::Declined {
-            output.unfinished_label = Some("Declined");
-        }
 
         match end_target {
             ExecEndTarget::ActiveTracked => {
