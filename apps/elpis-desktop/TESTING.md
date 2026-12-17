@@ -9,6 +9,8 @@ Masih, 24 Oct: "make sure all the issues are fixed not just addressed and also e
 3. **F.I.R.S.T.** Tests are fast, independent (one failure never cascades), repeatable (wait for states, never for luck; a busy machine must not fail them), self-validating (pass or fail, no log reading) and written first.
 4. **The whole gate is green.** `npx tsc --noEmit -p .`, `npm test` (fast, bridge, desktop and every UI file) and every opt-in runtime test the change touches, run on the integrated commit before any install.
 
+For [interaction feedback](SPEC.md#interaction-feedback), identify the installed revision and check a delayed action, a failed save and two choices completed out of order. Record the visible state before and after reopening. Distinguish sample responses from live service results.
+
 ## The gate
 
 `test-inventory.json` owns every app test exactly once: **fast** (helpers and component contracts), **bridge**, **desktop** (main/preload contracts), **ui** (browser journeys) or **opt-in** (native/engine). The gate scans app sources, including legacy files importing `node:test`; unassigned, duplicate and missing files fail before any test runs. Add new tests to the inventory.

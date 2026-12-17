@@ -2,6 +2,12 @@
 
 These are the required behaviors, numbered 1–91 without gaps; refer to one as "SPEC item N". The IDs in parentheses are the older request IDs that code, tests and REQUESTS.md still cite. [ES.md](../../ES.md) records current state and open decisions; [REQUESTS.md](../../REQUESTS.md) records requests. Project rules are in [MASIH-RULES.md](../../docs/MASIH-RULES.md), the design system in [DESIGN.md](DESIGN.md), and verification in [TESTING.md](TESTING.md).
 
+## Interaction feedback
+
+Every action gives visible feedback on input. Keep typing and navigation available while work runs.
+Show a new choice immediately and distinguish a pending save from a confirmed change. Only the latest selection may update the display.
+On failure preserve the draft, show what took effect and offer a retry. Keep routing and permissions on confirmed values until the save succeeds.
+
 ## Sidebar and chat list
 
 Sidebar section headings use the theme accent and show their item counts when folded. Labelled icons identify sections by default. Turn off Use section icons in the sidebar menu to show section names. Both modes keep chat names, counts and fold controls. Empty Projects offers Add project; empty Recents is hidden. Working chats use the rotating hexagon with six visible vertex-to-center spokes. The current chat follows the [shared selection design](DESIGN.md) in the sidebar and top strip. Chat and browser tabs share Ctrl/Cmd toggle, Shift range, Ctrl/Cmd+Shift additive range, and Close other tabs. Closing tabs never archives their chats.

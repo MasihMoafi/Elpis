@@ -1,9 +1,11 @@
 # Elpis desktop: the design system
 
-Desktop tokens, components and layout. Requirements are in [SPEC.md](SPEC.md), project rules in [MASIH-RULES.md](../../docs/MASIH-RULES.md), general UI rules in `~/Desktop/p/skills/web-dev/UI-RULES.md`.
+Desktop tokens, components and layout. See [interaction requirements](SPEC.md#interaction-feedback) and [installed checks](TESTING.md#definition-of-done).
 
 ## 1. Stack
-Next 16 static export (`app/page.tsx` is the one page shell), React 19, Tailwind 4 in `app/globals.css`, shadcn/ui "base-nova" on Base UI (`components/ui`, `components.json`), original Elpis icons, Electron 44. The look is "HUD": bevelled corners, accent ticks, 12 px mono labels. No daisyUI; do not add it.
+
+The Next 16 static export uses React 19, Tailwind 4 and shadcn/ui base-nova on Base UI in Electron 44.
+Choose the existing [shared control](components/ui) for each role. Add missing variants there so every screen inherits the same keyboard, focus, pending and error behavior. Use the same control in full and pinned views, with spacing and text size set by tokens.
 
 ### Icon sources
 
@@ -22,16 +24,16 @@ In `app/globals.css` (`:root` and `.dark`). Never use a literal where a token ex
 | Colour | `--canvas` `--ink` `--background` `--foreground` `--card` `--border` `--hairline` `--hover` `--selected` `--muted-foreground` `--subtle-foreground` `--destructive` |
 | Accent | `--primary` (set by `data-accent`: amber default, blue, teal, green, violet, rose, orange), `--accent-text` |
 | Type | three sizes, as ChatGPT: `--text-xs` 12 (`--text-small`, the floor), `--text-sm` 13, `--text-base` 14 (Tailwind `text-xs/sm/base` read them); every CSS `font-size` uses one of them, except titles; Inter by default, with separate interface and chat choices in Appearance (`--ui-font` and `--chat-font` follow `lib/reading.ts`), and an independent `--mono` for code and `.hud-label`; thread text `--transcript-size` (Medium 14, Small 13, Large 16; `lib/reading.ts`); replies that need the tighter reading rhythm use `--reply-line-height` 1.45 and `--reply-paragraph-gap` .725em |
-| Size | `--icon-size` 16 (one per row and in every `Button`; the one smaller glyph is a 14 px disclosure chevron); chat spacing follows Tailwind `--spacing` (4 px at Medium); `--text-title` 28 for page titles; `--control-h` 28 (the `.composer-controls` row: plus, pills, model, effort, mic, send, stop); `--row-h` 34 for navigation and Settings tabs, with chat list rows scaled by interface size (34/38/42); `--header-h` 52 (`.workspace-header`, 14 px title); pages (`.page-scroll`: Settings, Customize, the Guide) `--page-pad` 48 32 64, `--page-content-width` 860, `--page-head-gap` 20, `--page-section-gap` 24 |
-| Composer | `.composer`: border 1, padding 5/8/8/12, textarea 66, 12 gap, 28 row, 121 tall. Drafts and sent messages share the transcript text size, 22 px lines, 5 px top inset and 12 px side insets. Surface one step above the chat: `--composer`, `--composer-edge`, `--elevation-composer`; light `#fff` with an 8% ink ring, dark `#17191d` (chat `#0a0b0d`) with a 14% ink ring. It keeps the Elpis bevel; the gold edge shows only on focus |
-| Shape | `--cut-sm` 4 px, `--cut` 7 px, `--cut-lg` 10 px; `.hud-cut` on controls, `.hud-cut-sm` on controls 24 px or less, `--cut-lg` on panels. Round only dots, rings, switches |
+| Size | `--icon-size` 16 (one per row and in every `Button`; the one smaller glyph is a 14 px disclosure chevron); chat spacing follows Tailwind `--spacing` (4 px at Medium); `--text-title` 28 for page titles; `--control-h` 28 (the `.composer-controls` row: plus, pills, model, effort, mic, send, stop); `--row-h` 34 for navigation and Settings tabs, with chat list rows sized by [the shared foundation](app/styles/foundation.css); `--header-h` 52 (`.workspace-header`, 14 px title); pages (`.page-scroll`: Settings, Customize, the Guide) `--page-pad` 48 32 64, `--page-content-width` 860, `--page-head-gap` 20, `--page-section-gap` 24 |
+| Composer | `.composer`: border 1, padding 5/8/8/12, textarea 66, 12 gap, 28 row, 121 tall. Drafts and sent messages share the transcript text size, 22 px lines, 5 px top inset and 12 px side insets. Surface one step above the chat: `--composer`, `--composer-edge`, `--elevation-composer`; light `#fff` with an 8% ink ring, dark `#17191d` (chat `#0a0b0d`) with a 14% ink ring. The focus edge uses the theme accent and follows the selected shape |
+| Shape | `--cut-sm` 4 px, `--cut` 7 px, `--cut-lg` 10 px; `.hud-cut` on controls, `.hud-cut-sm` on controls 24 px or less, `--cut-lg` on panels. Respect the selected corner style on the surface, hover and focus states |
 | Motion | `--motion-fast` .12 s, `--motion` .2 s, `--ease` |
 
 The context chart uses bright, distinct category colours shared by its bar and legend; categories retain their colours across theme accents. The surrounding controls still follow the theme.
 
 Usage stays in the sidebar and Usage & limits settings; do not duplicate it in the chat box.
 
-The current chat has the same two-pixel accent outline and angled corners in the sidebar and the tab strip. Its outline pulses only while working and stays steady with reduced motion. Other tabs in a multiple selection use a secondary fill.
+The current chat has the same two-pixel accent outline and selected corner style in the sidebar and the tab strip. Its outline pulses only while working and stays steady with reduced motion. Other tabs in a multiple selection use a secondary fill.
 
 ### The chat thread follows the ChatGPT app
 Masih, 29 Oct: "map every style feature of chatgpt app into a clear spec that's reusable and make our design match it". [specs/chatgpt-chat-style.md](specs/chatgpt-chat-style.md) holds ChatGPT's measured thread values and maps its scale to the tokens above ("Shared scale"). The thread tokens `--thread-tertiary`, `--thread-hairline`, `--thread-inset`, `--thread-edge-fade` and `--shadow-xl` carry them; change a value there and in the spec together. The Elpis marks stay: your messages are bevelled cards with the gold right edge (Masih, 29 Oct: "That needs to come back.").

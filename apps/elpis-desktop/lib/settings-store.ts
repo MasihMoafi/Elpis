@@ -63,7 +63,9 @@ type SettingsPatch = {
   options?: Partial<ConfigOptions> & { automaticPruning?: boolean };
   features?: Record<string, boolean>;
 };
-type PrunerPatch = Pick<ElpisSettings["smartPrune"]["explicitOverride"], "model" | "provider" | "reasoningEffort"> & {
+type PrunerPatch = Required<
+  Pick<ElpisSettings["smartPrune"]["explicitOverride"], "model" | "provider" | "reasoningEffort">
+> & {
   version: string | undefined;
 };
 type Save = ["/settings", SettingsPatch] | ["/pruner", PrunerPatch];
