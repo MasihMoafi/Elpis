@@ -1,0 +1,52 @@
+name: Verify queued typing after resume
+on:
+  push:
+    branches: [verify/boot-1217]
+permissions:
+  contents: read
+jobs:
+  boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CODEX_SKIP_BWRAP_BUILD: '1'
+      CARGO_BUILD_JOBS: '3'
+      CARGO_INCREMENTAL: '0'
+      RUST_TEST_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Confirm production source and set up tools
+        run: |
+          test "$(git rev-parse HEAD^)" = 4dc0d3e460351f588f24fde84187b74b87fb2513
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/verify-boot.py' ':!.github/workflows/boot-key.yml'
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config tmux
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+      - name: Download and verify the pinned sandbox V8
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          directory="$RUNNER_TEMP/elpis-v8"
+          mkdir -p "$directory"
+          archive=librusty_v8_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.a.gz
+          binding=src_binding_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.rs
+          gh release download rusty-v8-v150.4.0 -R openai/codex -D "$directory" -p "$archive" -p "$binding"
+          printf '%s  %s\n' a35c75d1f26e6a983885a45b33490a4ebe54f05050568b32b89cfb421b30b583 "$archive" \
+            7727826ae479bdb645e807239fb12d1f8e2e23de7a6cf16f5ee592690d1d8506 "$binding" > "$directory/SHA256SUMS"
+          (cd "$directory" && sha256sum -c SHA256SUMS)
+          echo "RUSTY_V8_ARCHIVE=$directory/$archive" >> "$GITHUB_ENV"
+          echo "RUSTY_V8_SRC_BINDING_PATH=$directory/$binding" >> "$GITHUB_ENV"
+      - name: Build terminal
+        working-directory: codex-rs
+        run: cargo build --profile dev-small --locked -p codex-cli --bin codex
+      - name: Check Enter and Z together while the server is held
+        run: python3 .github/verify-boot.py codex-rs/target/dev-small/codex
+      - name: Check startup drafts
+        if: ${{ !cancelled() }}
+        working-directory: codex-rs
+        run: cargo test --profile dev-small --locked -p codex-tui --lib startup_draft::
