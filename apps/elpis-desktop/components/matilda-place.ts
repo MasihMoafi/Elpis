@@ -4,7 +4,7 @@ import { appStorage } from "../lib/projects.ts";
  * her corner to resize her, like Dot. Where and how big are saved as distances from the window's bottom right. */
 export const FLOAT_KEY = "elpis-matilda-float-v1";
 
-export type Place = { right: number; bottom: number; size: number };
+export type Place = { right: number; bottom: number; size: number; corner?: "left" | "right" };
 
 export const SIZE = { min: 40, max: 256, step: 8 };
 
@@ -15,7 +15,8 @@ function storedPlace(): Place | null {
   try {
     const p = JSON.parse(appStorage().getItem(FLOAT_KEY) || "null");
     if (p && [p.right, p.bottom, p.size].every(Number.isFinite))
-      return { right: p.right, bottom: p.bottom, size: sized(p.size) };
+      return { right: p.right, bottom: p.bottom, size: sized(p.size),
+        ...(p.corner === "left" || p.corner === "right" ? { corner: p.corner } : {}) };
   } catch {}
   return null;
 }

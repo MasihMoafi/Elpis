@@ -72,8 +72,8 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
     </span>
   );
   const panel = state?.pinned && chatOpen ? chatPlace() : undefined;
-  // A chat directly above or below the portrait occupies the usual toolbar position.
-  const horizontal = panel && (side === "top" || side === "bottom");
+  // The stacked phone occupies the usual toolbar position above the portrait.
+  const horizontal = panel && side === "top";
   const controls = horizontal
     ? (shown.left > (innerWidth - size) / 2 ? "left" : "right")
     : (shown.top - chrome < 40 ? "below" : "above");

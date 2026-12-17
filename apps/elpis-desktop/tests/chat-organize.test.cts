@@ -401,8 +401,7 @@ test('middle drag nests every marked chat; edge and keyboard moves reorder; cycl
     await drag(page, 'chat-g', 'chat-c', 'top');
     await eventually(async () => { const list = await ids(recents(page)); assert.equal(list.indexOf('chat-g') + 1, list.indexOf('chat-c')); });
     assert.equal(await row(page, 'chat-g').getAttribute('class').then(value => required(value).includes('child')), true, 'edge reorder inside a parent keeps nesting');
-    await row(page, 'chat-g').locator('.thread-link').focus();
-    await page.keyboard.press('Alt+ArrowDown');
+    await row(page, 'chat-g').locator('.thread-link').press('Alt+ArrowDown');
     await eventually(async () => { const list = await ids(recents(page)); assert.equal(list.indexOf('chat-c') + 1, list.indexOf('chat-g')); });
     await mark(page);
     await action(page, children[0], 'Take out');

@@ -6,7 +6,7 @@ import { errorText } from "@/lib/error-text.mts";
 import type { CompanionState } from "./matilda-companion-state";
 import { savedPlace, chromeBottom, BEHIND, sized, FLOAT_KEY, SIZE, watchSavedPlace } from "./matilda-companion-shared";
 
-const phone = { width: 390, height: 844 };
+const phone = { width: 320, height: 658 };
 
 const PANEL_HEIGHT = 180, GAP = 12, EDGE = 4;
 const sideRoom = () => 280 + GAP + EDGE;
@@ -64,7 +64,7 @@ export function useCompanionPlacement(previous: CompanionState) {
     // The safe height belongs to the window. Moving the portrait must never resize the chat.
     const bar = document.querySelector(".composer-wrap .composer-controls")?.getBoundingClientRect();
     setChatBottom(bar?.height ? Math.floor(bar.top) - 8 : null);
-    if (!drag.current?.moved) {
+    if (!drag.current?.moved && !previous.chatOpen) {
       for (const form of document.querySelectorAll(".composer-wrap .composer")) {
         const box = form.getBoundingClientRect();
         if (!box.width || !box.height || box.left >= left + size || box.right <= left) continue;
@@ -104,17 +104,21 @@ export function useCompanionPlacement(previous: CompanionState) {
     shownRef.current = { left, top };
     setShown(shownRef.current);
   };
-  // A drag or a key puts her somewhere new (or makes her bigger), starting from where she is shown.
+  // Drag the whole open phone. Moving the closed portrait picks a new side for the next opening.
   const put = (left: number, top: number, size = placeRef.current.size) => {
-    const next = { ...placeRef.current, right: Math.round(innerWidth - left - size), bottom: Math.round(innerHeight - top - size), size };
+    const point = previous.chatOpen ? dock(left, top) : { left, top };
+    const next = {
+      right: Math.round(innerWidth - point.left - size), bottom: Math.round(innerHeight - point.top - size), size,
+      ...(previous.chatOpen ? { corner } : {}),
+    };
     placeRef.current = next;
     setPlace(next);
     fit();
   };
-  const move = (x: number, y: number) => put(shownRef.current.left + x, shownRef.current.top + y);
+  const move = (x: number, y: number) => put(anchor.left + x, anchor.top + y);
   // Resizing keeps her bottom-right corner where it is, so she grows up and to the left, towards the handle.
   const resize = (size: number) => {
-    const { left, top } = shownRef.current,
+    const { left, top } = anchor,
       now = placeRef.current.size,
       next = sized(size);
     put(left + now - next, top + now - next, next);
@@ -205,24 +209,24 @@ export function useCompanionPlacement(previous: CompanionState) {
   };
   useLayoutEffect(() => {
     if (state?.pinned) fit();
-  }, [state?.pinned]);
+  }, [state?.pinned, previous.chatOpen]);
   useEffect(() => {
     const resized = () => { fit(); refreshWindow(n => n + 1); };
     window.addEventListener("resize", resized);
     return () => window.removeEventListener("resize", resized);
-  }, []);
+  }, [previous.chatOpen]);
   // Where and how big he last put her, in whichever window; never while he holds her here.
   useEffect(
     () =>
       watchSavedPlace(next => {
         const now = placeRef.current;
         if (drag.current) return;
-        if (next.right === now.right && next.bottom === now.bottom && next.size === now.size) return;
+        if (next.right === now.right && next.bottom === now.bottom && next.size === now.size && next.corner === now.corner) return;
         placeRef.current = next;
         setPlace(next);
         fit();
       }),
-    [],
+    [previous.chatOpen],
   );
   useEffect(() => {
     if (!state?.pinned) return;
@@ -243,7 +247,7 @@ export function useCompanionPlacement(previous: CompanionState) {
       changed.disconnect();
       resized.disconnect();
     };
-  }, [state?.pinned]);
+  }, [state?.pinned, previous.chatOpen]);
   useEffect(() => {
     const capture = window.elpisDesktop?.screenCapture;
     if (!capture) return;
@@ -266,28 +270,26 @@ export function useCompanionPlacement(previous: CompanionState) {
   const available = Math.max(0, floor - ceiling);
   const ratio = phone.width / phone.height;
   const naturalWidth = Math.min(phone.width, Math.max(280, Math.floor(available * ratio)));
-  const narrow = viewportWidth < size + 2 * (naturalWidth + GAP + EDGE);
-  const room = narrow ? Math.max(PANEL_HEIGHT, available - size - GAP) : available;
+  const stacked = viewportWidth < size + naturalWidth + GAP + 2 * EDGE;
+  const room = stacked ? Math.max(PANEL_HEIGHT, available - size - GAP) : available;
   const width = Math.min(viewportWidth - 24, naturalWidth, Math.max(280, Math.floor(room * ratio)));
   const height = Math.min(phone.height, room, Math.round(width / ratio));
-  const right = viewportWidth - shown.left - size;
-  const beside = Math.max(shown.left, right) >= width + GAP + EDGE;
-  const center = shown.top + size / 2;
-  const above = center > (ceiling + floor) / 2;
-  const side = beside ? (shown.left >= right ? "left" : "right") : above ? "top" : "bottom";
-  // Stack only in a narrow window. Keep the saved portrait position intact when the panel closes.
-  const stackedTop = above
-    ? Math.max(shown.top, ceiling + height + GAP)
-    : Math.min(shown.top, floor - height - GAP - size);
-  const anchor = beside || !previous.chatOpen ? shown
-    : { ...shown, top: Math.max(ceiling, Math.min(stackedTop, viewportHeight - size - EDGE)) };
+
+  const corner: "left" | "right" = place.corner ?? (place.right + size / 2 < viewportWidth / 2 ? "right" : "left");
+  const onRight = corner === "right";
+  const side = stacked ? "top" : onRight ? "left" : "right";
+  const offsetX = stacked ? (onRight ? size - width : 0) : onRight ? -width - GAP : size + GAP;
+  const offsetY = stacked ? -height - GAP : size - height;
+  const dock = (left: number, top: number) => ({
+    left: Math.max(EDGE - Math.min(0, offsetX), Math.min(left, viewportWidth - EDGE - Math.max(size, offsetX + width))),
+    top: Math.max(ceiling - Math.min(0, offsetY), Math.min(top, floor - size)),
+  });
+  const anchor = previous.chatOpen ? dock(shown.left, shown.top) : shown;
   const chatPlace = () => {
-    const left = beside
-      ? (side === "left" ? -width - GAP : size + GAP)
-      : Math.max(EDGE, Math.min(shown.left + size - width, viewportWidth - width - EDGE)) - shown.left;
-    const target = beside ? center - height / 2 : above ? anchor.top - GAP - height : anchor.top + size + GAP;
-    const top = Math.max(ceiling, Math.min(Math.round(target), floor - height)) - anchor.top;
-    return { left, top, width, maxHeight: height };
+    if (previous.chatOpen) return { left: offsetX, top: offsetY, width, maxHeight: height };
+    // A standalone alert should fit beside the closed portrait without moving her.
+    const pos = dock(shown.left, shown.top);
+    return { left: pos.left + offsetX - shown.left, top: pos.top + offsetY - shown.top, width, maxHeight: height };
   };
   return { ...previous, panelHeight: height, shown: anchor, hidden, drag, put, grab, pull, release, keys, track, size, chrome, side, chatPlace };
 }

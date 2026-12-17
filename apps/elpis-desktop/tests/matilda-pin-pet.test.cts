@@ -589,12 +589,13 @@ test('both pinned assistants keep the chat controls reachable with and without a
         await page.setViewportSize({ width: 1200, height: 800 });
         await portrait.click({ trial: true });
         assert.equal(await portrait.getAttribute('aria-expanded'), 'true');
-        assert.deepEqual(await pin.boundingBox(), restingPlace, 'return to the saved corner when the gutter fits again');
+        await checkClear(true);
         assert.equal(await field.inputValue(), draft);
         await open('Matilda');
         assert.equal(await home.getByRole('textbox').inputValue(), 'Matilda draft at ' + viewport.width);
         await page.keyboard.press('Escape');
         await home.waitFor({ state: 'hidden' });
+        assert.deepEqual(await pin.boundingBox(), restingPlace, 'closing the phone restores the saved portrait position');
       }
     }
   }
@@ -616,7 +617,13 @@ test('double-clicking the pin opens one phone-sized chat that keeps its draft wh
   const panel = page.locator('.matilda-mini-popup');
   const size = () => panel.evaluate(node => [node.getBoundingClientRect().width, node.getBoundingClientRect().height]);
   const start = await size();
-  assert.deepEqual(start, [390, 844]);
+  assert.deepEqual(start, [320, 658]);
+  const corner = () => panel.evaluate(n => {
+    const frame = n.getBoundingClientRect();
+    const avatar = document.querySelector('.matilda-face')!.getBoundingClientRect();
+    return [avatar.left - frame.right, avatar.bottom - frame.bottom].map(Math.round);
+  });
+  assert.deepEqual(await corner(), [12, 0]);
   await panel.locator('textarea').fill('A draft\nwith three\nlines');
   for (const [x, y] of [[720, 550], [70, 120], [1370, 1000], [1180, 380]] as const) {
     const rect = (await face.boundingBox())!;
@@ -625,8 +632,10 @@ test('double-clicking the pin opens one phone-sized chat that keeps its draft wh
     await page.mouse.move(x, y, { steps: 8 });
     await page.waitForFunction(() => document.documentElement.classList.contains('matilda-dragging'));
     assert.deepEqual(await size(), start, 'the phone keeps its dimensions throughout the drag');
+    assert.deepEqual(await corner(), [12, 0], 'the portrait stays at the same lower corner during a drag');
     await page.mouse.up();
     assert.deepEqual(await size(), start, 'dropping the pin does not resize its chat');
+    assert.deepEqual(await corner(), [12, 0], 'the portrait remains aligned on release');
     const box = (await panel.boundingBox())!;
     assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1440 && box.y + box.height <= 1100);
   }
@@ -636,13 +645,14 @@ test('double-clicking the pin opens one phone-sized chat that keeps its draft wh
   await panel.waitFor({ state: 'hidden' });
   await face.click();
   assert.deepEqual(await size(), start);
+  assert.deepEqual(await corner(), [12, 0], 'reopening restores the same portrait corner');
   await page.setViewportSize({ width: 360, height: 600 });
   await page.waitForFunction(() => {
     const box = document.querySelector('.matilda-mini-popup')!.getBoundingClientRect();
     return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
   });
   await page.setViewportSize({ width: 1440, height: 1100 });
-  await page.waitForFunction(() => document.querySelector('.matilda-mini-popup')!.getBoundingClientRect().width === 390);
+  await page.waitForFunction(() => document.querySelector('.matilda-mini-popup')!.getBoundingClientRect().width === 320);
   assert.deepEqual(await size(), start);
   assert.equal(await panel.locator('textarea').inputValue(), 'A draft\nwith three\nlines');
 });
