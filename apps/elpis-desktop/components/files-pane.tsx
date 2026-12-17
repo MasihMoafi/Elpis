@@ -294,10 +294,9 @@ export function FilesPane({ cwd }: { cwd: string }) {
     return () => watch.disconnect();
   }, [cwd, pane.active]);
   const active = pane.open.find(file => file.path === pane.active) ?? null;
-  // Side by side the tree stays; one at a time, a file asked for takes the room.
-  useEffect(() => {
-    if (narrow && active && pane.showTree) setShowTree(cwd, false);
-  }, [narrow, active?.path, active?.focus]);
+  // A compact pane shows either the file or its tree. Opening a file must
+  // never turn that temporary choice into a request to hide the tree.
+  const [browsing, setBrowsing] = useState<OpenFile | null>(null);
   if (!cwd && !active)
     return (
       <div className="files-pane">
@@ -321,7 +320,17 @@ export function FilesPane({ cwd }: { cwd: string }) {
   const empty = pane.showTree
     ? "Pick a file in the tree, or click a file path in the conversation."
     : "Click a file path in the conversation to open it.";
-  const treeShown = !!cwd && pane.showTree;
+  const treeShown = !!cwd && pane.showTree && (!narrow || !active || browsing === active);
+  const toggleTree = () => {
+    if (narrow && active) {
+      setBrowsing(treeShown ? null : active);
+      if (!pane.showTree) setShowTree(cwd, true);
+    } else setShowTree(cwd, !treeShown);
+  };
+  const revealFile = (file: OpenFile) => {
+    if (narrow) setBrowsing(active);
+    reveal(cwd, file.path);
+  };
   const treeMenu: MenuAction[] = [
     {
       id: "hidden",
@@ -342,7 +351,7 @@ export function FilesPane({ cwd }: { cwd: string }) {
           aria-pressed={treeShown}
           aria-label={treeShown ? "Hide file tree" : "Show file tree"}
           title={treeShown ? "Hide file tree" : "Show file tree"}
-          onClick={() => setShowTree(cwd, !treeShown)}
+          onClick={toggleTree}
         >
           {treeShown ? <PanelLeftClose size={16} /> : <PanelLeft size={16} />}
         </Button>
@@ -376,7 +385,7 @@ export function FilesPane({ cwd }: { cwd: string }) {
               Icon = files.docs[docKey(cwd, file.path)]?.status === "folder" ? FolderIcon : fileKind(name).Icon,
               dirty = isDirty(files.docs[docKey(cwd, file.path)]);
             const actions: MenuAction[] = [
-              ...(cwd ? [{ id: "reveal", label: "Reveal in file tree", run: () => reveal(cwd, file.path) }] : []),
+              ...(cwd ? [{ id: "reveal", label: "Reveal in file tree", run: () => revealFile(file) }] : []),
               { id: "close", label: "Close file", run: () => close([file.path]) },
               {
                 id: "others",
