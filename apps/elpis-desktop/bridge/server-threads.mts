@@ -213,7 +213,7 @@ export async function handleThreadRoutes(
         return true;
       }
     }
-    json(response, 201, await client.createThread(await body(request)));
+    json(response, 201, await client.createThread(await body(request), "composer"));
     return true;
   }
   const sideChat = url.pathname.match(/^\/api\/side-chats\/([^/]+)\/(turns|close)$/);

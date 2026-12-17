@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { PERMISSIONS, modeOf, permissionMode, permissionSetting } from "./client-permissions.mts";
 import { SOURCE_KINDS, internal_decorate, internal_forget, internal_itemsPage } from "./client-thread-list.mts";
 import { internal_browserOptions, internal_rpc, internal_forkOwned } from "./client-rpc.mts";
-import { internal_current, type ForkableThread } from "./client-rewind.mts";
+import { internal_current, internal_selectThread, type ForkableThread } from "./client-rewind.mts";
 import { internal_folderOf } from "./client-changes.mts";
 import { internal_mutate } from "./client-mutation.mts";
 import { internal_providerModel } from "./client-context.mts";
@@ -65,7 +65,8 @@ async function internal_appendChatMessage(
 
 /** `agents`: the chat runs the agents canvas's graph, so the multi-agent runtime is on for it alone; the Ledger's
  * SUBAGENTS switch (features.multi_agent) keeps deciding whether a model may delegate in every other chat. */
-export async function impl_createThread(this: DesktopClient, clientState: ClientState, raw?: unknown) {
+export async function impl_createThread(this: DesktopClient, clientState: ClientState, raw?: unknown, surface?: "composer") {
+  const priorSelection = clientState.opened;
   const body = object(raw, [
     "cwd",
     "model",
@@ -140,6 +141,9 @@ export async function impl_createThread(this: DesktopClient, clientState: Client
   }
   clientState.browserConfig?.bind?.(browserSession, result.thread.id);
   clientState.owned.add(result.thread.id);
+  // New chats skip resume. Without a selection the first completion detaches the visible chat.
+  if (surface === "composer" && !body.agents && !body.automatic && clientState.opened === priorSelection)
+    internal_selectThread.call(this, clientState, result.thread.id);
   if (name) {
     await internal_rpc(this, clientState, "thread/name/set", { threadId: result.thread.id, name });
     result.thread.name = name;

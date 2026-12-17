@@ -391,8 +391,7 @@ export async function impl_resume(this: DesktopClient, clientState: ClientState,
     (metadata.status?.type !== "active" && !metadata.desktopAccess.writable)
   ) {
     const joined = await internal_attach.call(this, clientState, id, metadata);
-    clientState.opened = id as string;
-    void internal_releaseLeft.call(this, clientState, id);
+    internal_selectThread.call(this, clientState, id as string);
     const turns = await internal_rpc(this, clientState, "thread/turns/list", {
       threadId: id,
       limit: 1,
@@ -423,8 +422,7 @@ export async function impl_resume(this: DesktopClient, clientState: ClientState,
           initialTurnsPage: { limit: 1, sortDirection: "desc", itemsView: "summary" },
           ...internal_browserOptions.call(this, clientState, id as string),
         }).catch(() => null));
-  clientState.opened = id as string;
-  void internal_releaseLeft.call(this, clientState, id);
+  internal_selectThread.call(this, clientState, id as string);
   if (result) {
     const active = (result.initialTurnsPage?.data ?? result.thread.turns ?? []).find(
       (turn: { status?: string }) => turn.status === "inProgress",
@@ -455,6 +453,11 @@ export async function impl_resume(this: DesktopClient, clientState: ClientState,
     thread: internal_decorate.call(this, clientState, thread),
     activeTurnId: turns.data?.find((turn: { status?: string }) => turn.status === "inProgress")?.id ?? null,
   };
+}
+
+export function internal_selectThread(this: DesktopClient, state: ClientState, id: string) {
+  state.opened = id;
+  void internal_releaseLeft.call(this, state, id);
 }
 
 /** Stops following the idle chats left behind, so Elpis can unload them and end their tool

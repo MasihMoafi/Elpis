@@ -387,3 +387,28 @@ test("opening a chat and finishing background work release idle chats, keeping s
   const reopened = await client.resume(CREATED, {});
   assert.equal(reopened.thread.id, CREATED, "the released chat can be resumed from its durable history");
 });
+
+test("five ordinary sends keep the same delegation instructions from the first visible turn", async t => {
+  const { client, socket, threads } = fixture();
+  t.after(() => client.close());
+  await client.initialize();
+  await client.models();
+  await client.createThread({ model: MODEL }, "composer");
+  const instructions = new Set<string>();
+  for (let i = 0; i < 5; i++) {
+    await client.send(CREATED, { text: "Next message", model: MODEL });
+    const params = required(socket.sent.findLast(row => row.method === "turn/start")?.params);
+    instructions.add(required(params.additionalContext?.["elpis.subagents"]).value);
+    required(threads.get(CREATED)).status = { type: "idle" };
+    socket.emit("message", JSON.stringify({
+      method: "turn/completed",
+      params: { threadId: CREATED, turn: { id: "new-turn", status: "completed", items: [] } },
+    }));
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(instructions.size, 1);
+  assert.equal(socket.sent.some(row => row.method === "thread/unsubscribe"), false);
+  await client.resume(ROOT, {});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(socket.sent.some(row => row.method === "thread/unsubscribe" && row.params?.threadId === CREATED));
+});
