@@ -10,20 +10,25 @@ jobs:
     timeout-minutes: 12
     defaults:
       run:
-        working-directory: apps/elpis-desktop
+        working-directory: candidate/apps/elpis-desktop
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: candidate
+          ref: 5373bba8d58a21ebc05d3ab3acac265f56b125ce
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: 50095711220
+          run-id: 50109667216
           name: renderer-unverified
-          path: apps/elpis-desktop/out
+          path: candidate/apps/elpis-desktop/out
       - name: Trace the same release with test data
         env:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
@@ -31,7 +36,7 @@ jobs:
           ELPIS_SPEED_LARGE: '1'
           ELPIS_SPEED_EVIDENCE: ${{ runner.temp }}/measure
         run: |
-          test "$(cat out/.commit)" = 7854fbf5a7fbd5753f7c3926ff3d555ea18526c8
+          test "$(cat out/.commit)" = 5373bba8d58a21ebc05d3ab3acac265f56b125ce
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
           npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
