@@ -1,19 +1,23 @@
+import type { Locator, Page } from 'playwright-core';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./parity-fixture.cts');
 
+type KeySample = { t: number; handled: number; first: number; second: number };
+type TypingPage = typeof window & { timings: KeySample[]; firstGlyphs: Element[] };
+
 test('compare visible draft interaction with different formula counts', async () => {
   const f = await fixture({ staticDir: process.env.ELPIS_TEST_STATIC_DIR, desktop: true, width: 1440, height: 900, chat: [['ready','Review','Ready.']] });
-  const { page, composer } = f;
+  const { page, composer }: { page: Page; composer: Locator } = f;
   try {
     await f.open('chat-a');
     await page.evaluate(() => {
-      window.timings = [];
+      (window as TypingPage).timings = [];
       const times = new Map();
       document.addEventListener('input', event => {
-        if (!event.target.matches('.composer textarea')) return;
+        if (!(event.target instanceof HTMLTextAreaElement) || !event.target.matches('.composer textarea')) return;
         const t = performance.now();
-        const a = window.timings;
+        const a = (window as TypingPage).timings;
         const row = {t, handled: 0, first: 0, second: 0};
         times.set(event, row);
         a.push(row);
@@ -33,18 +37,18 @@ test('compare visible draft interaction with different formula counts', async ()
       const rendered = await page.locator('.draft-ink [data-sent-source]').count();
       assert.equal(rendered,n);
       await page.evaluate(()=>{
-        window.firstGlyphs=Array.from(document.querySelectorAll('.draft-ink .katex'));
-        window.timings=[];
+        (window as TypingPage).firstGlyphs=Array.from(document.querySelectorAll('.draft-ink .katex'));
+        (window as TypingPage).timings=[];
       });
       await page.keyboard.type(suffix, {delay: 35});
       await page.waitForTimeout(250);
       assert.equal(await composer.inputValue(),lead+suffix);
-      const kept=await page.evaluate(()=>Array.from(document.querySelectorAll('.draft-ink .katex')).filter((el,i)=>window.firstGlyphs[i]===el).length);
+      const kept=await page.evaluate(()=>Array.from(document.querySelectorAll('.draft-ink .katex')).filter((el,i)=>(window as TypingPage).firstGlyphs[i]===el).length);
       assert.equal(await page.locator('.draft-ink [data-sent-source]').count(),n);
-      const samples=await page.evaluate(()=>window.timings);
+      const samples=await page.evaluate(()=>(window as TypingPage).timings);
       assert.equal(samples.length,suffix.length);
       assert(samples.every(s=>s.handled>0 && s.second>0));
-      const stats=k=>samples.map(x=>Math.round(x[k]*10)/10).sort((a,b)=>a-b).filter((_,i)=>[0,9,17,18].includes(i));
+      const stats=(k:keyof KeySample)=>samples.map(x=>Math.round(x[k]*10)/10).sort((a,b)=>a-b).filter((_,i)=>[0,9,17,18].includes(i));
       console.log('DRAFT', JSON.stringify({n,rendered,kept,keys:samples.length,handled:stats('handled'),frame:stats('first'),paint:stats('second')}));
     }
     assert.deepEqual(f.errors,[]);

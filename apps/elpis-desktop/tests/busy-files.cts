@@ -98,12 +98,6 @@ for (const siblings of [0, 500, 2200]) test('large Rust files paint within 200 m
   });
   await progress('fixture ready');
   const samples: Sample[] = [];
-  const interactions: { name: string; elapsedMs: number; longestTaskMs: number; rows: number }[] = [];
-  async function measure(name: string, event: 'click' | 'keydown', run: () => Promise<void>) {
-    await arm(f.page, event);
-    await run();
-    interactions.push({ name, ...await finish(f.page) });
-  }
   try {
     await f.open('chat-a');
     await progress('chat ready');
