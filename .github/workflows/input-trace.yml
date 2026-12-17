@@ -1,0 +1,54 @@
+name: Check typing and file opening on the packaged renderer
+on:
+  push:
+    branches: [verify/input-1217]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  interactions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50075038078
+          name: renderer-unverified
+          path: apps/elpis-desktop/out
+      - name: Trace the same release with test data
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          ELPIS_SPEED_LARGE: '1'
+          ELPIS_SPEED_EVIDENCE: ${{ runner.temp }}/measure
+        run: |
+          test "$(cat out/.commit)" = db3a21a0f18a9464df8f1a77fe70cc6d093c98ae
+          npm ci --ignore-scripts --no-audit --no-fund
+          node bridge/build-resources.mts
+          npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          mkdir -p "$ELPIS_SPEED_EVIDENCE"
+          failed=0
+          for n in 1 2 3; do
+            ELPIS_SPEED_LABEL="candidate-$n" node --test tests/speed-chat.test.cts || failed=1
+            ELPIS_PERF_TRACE="$RUNNER_TEMP/trace-$n.json" ELPIS_PERF_REPORT="$ELPIS_SPEED_EVIDENCE/files-$n.json" node --test tests/file-opening-performance.test.cts || failed=1
+          done
+          python3 - <<'PY'
+          import json, pathlib, os
+          for path in pathlib.Path(os.environ["RUNNER_TEMP"]).glob("trace-*.json"):
+              trace = json.loads(path.read_bytes())["traceEvents"]
+              tasks = sorted((e for e in trace if e.get("dur",0)>=40000 and e.get("ph")=="X"),key=lambda e:-e['dur'])[:5]
+              for task in tasks:
+                  sub = [e for e in trace if e.get('tid')==task['tid'] and e.get('pid')==task['pid'] and task['ts']<=e['ts']<task['ts']+task['dur'] and e.get('dur',0)>1000 and e is not task]
+                  print(path.name,task['name'],task['dur'],[(e['name'],e['dur']) for e in sorted(sub,key=lambda e:-e['dur'])[:7]])
+          PY
+          exit "$failed"
