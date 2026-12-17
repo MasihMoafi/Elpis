@@ -38,9 +38,12 @@ test('plain text while a long chat streams with Files beside it', {timeout: 1000
     const update=()=>{if(sent>=120)return;const delta='word'+(++sent)+' ';body+=delta;f.emit('message',{method:'item/agentMessage/delta',params:{threadId,turnId,itemId,delta}})};
     update();
     await page.locator('.message.agent').last().filter({hasText:'word1'}).waitFor();
-    const timer=setInterval(update,35);
     const start=await page.evaluate(()=>performance.now());
-    try{await page.keyboard.type(suffix,{delay:35})}finally{clearInterval(timer)}
+    for(const letter of suffix) {
+      update();
+      await page.keyboard.type(letter,{delay:35});
+    }
+    assert.equal(sent,suffix.length+1);
     const end=await page.evaluate(()=>performance.now());
     await page.waitForFunction(count=>window.paints.length===count,suffix.length);
     assert.equal(await composer.inputValue(),suffix);
