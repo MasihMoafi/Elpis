@@ -89,11 +89,19 @@ test('real engine and Claude adapter goal set/get/clear through authenticated de
       await panel.getByText(`Packaged ${thread.model} condition`, { exact: true }).waitFor();
       const currentGoal = await client.goal(thread.id); assert.ok(currentGoal && typeof currentGoal === 'object' && 'goal' in currentGoal && currentGoal.goal && typeof currentGoal.goal === 'object' && 'objective' in currentGoal.goal);
       assert.equal(currentGoal.goal.objective, `Packaged ${thread.model} condition`);
+      await panel.getByRole('button', { name: 'Edit goal', exact: true }).click();
+      const revised = `Edited ${thread.model} condition`;
+      await panel.getByRole('textbox', { name: 'Goal objective' }).fill(revised);
+      await panel.getByRole('button', { name: 'Save', exact: true }).click();
+      await panel.getByText(revised, { exact: true }).waitFor();
+      const edited = await client.goal(thread.id);
+      assert.ok(edited && typeof edited === 'object' && 'goal' in edited && edited.goal && typeof edited.goal === 'object' && 'objective' in edited.goal);
+      assert.equal(edited.goal.objective, revised);
       await panel.getByRole('button', { name: 'Clear goal', exact: true }).click(); await panel.getByText('No goal set.', { exact: true }).waitFor();
       const clearedGoal = await client.goal(thread.id); assert.ok(clearedGoal && typeof clearedGoal === 'object' && 'goal' in clearedGoal);
       assert.equal(clearedGoal.goal, null);
       await composer.fill('/goal'); await composer.press('Enter'); await panel.getByText('No goal set.', { exact: true }).waitFor();
-      evidence.push(`${thread.model}: packaged Electron keyboard /goal set/read and real Clear click`);
+      evidence.push(`${thread.model}: packaged Electron /goal set, inline edit, read and clear`);
     }
     await panel.getByText('DURABLE MEMORY', { exact: true }).waitFor();
     assert.equal(await panel.getByText('ES.md', { exact: true }).count(), 0);

@@ -602,7 +602,14 @@ test('double-clicking the pin opens one phone-sized chat that keeps its draft wh
     assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1440 && box.y + box.height <= 1100);
   }
   assert.deepEqual(await size(), start);
-  assert.equal(await panel.getByRole('button', { name: 'Resize chat' }).count(), 0);
+  const grip = panel.getByRole('button', { name: 'Resize chat', exact: true });
+  await grip.press('ArrowLeft');
+  await grip.press('ArrowDown');
+  assert.deepEqual(await size(), [336, 642]);
+  assert.deepEqual(await corner(), [12, 0]);
+  await grip.press('Enter');
+  assert.deepEqual(await size(), start);
+  await panel.locator('textarea').focus();
   await page.keyboard.press('Escape');
   await panel.waitFor({ state: 'hidden' });
   await face.click();
@@ -627,6 +634,79 @@ test('double-clicking the pin opens one phone-sized chat that keeps its draft wh
   await face.dblclick();
   assert.deepEqual(await size(), start, 'fitting the phone below the title bar must not lose the second click');
   assert.equal(await panel.locator('textarea').inputValue(), 'A draft\nwith three\nlines');
+});
+
+for (const corner of ['left', 'right']) test(`resizing opposite the ${corner} portrait keeps the pin attached`, async (t: import('node:test').TestContext) => {
+  const f = await fixture({ width: 1440, height: 1100, colorScheme: corner === 'left' ? 'light' : 'dark',
+    storage: { 'elpis-matilda-float-v1': JSON.stringify({ right: corner === 'left' ? 1280 : 96, bottom: 160, size: 64,
+      corner, panel: { width: 376, height: 416 } }) },
+    routes: { '/api/love-spot/companion': legacyPin, '/api/love-spot/talk': () => ({ busy: false, entries: [] }) },
+  });
+  t.after(() => f.close());
+  const page: import('playwright-core').Page = f.page;
+  await f.open('chat-a');
+  const face = page.getByRole('button', { name: 'Chat with Matilda', exact: true });
+  await face.click();
+  const panel = page.locator('.matilda-mini-popup');
+  const grip = panel.getByRole('button', { name: 'Resize chat', exact: true });
+  const field = panel.getByRole('textbox');
+  await field.fill('Keep this draft');
+  const portrait = (await face.boundingBox())!;
+  const check = async (width: number, height: number) => {
+    const box = (await panel.boundingBox())!;
+    assert.deepEqual([box.width, box.height], [width, height]);
+    assert.deepEqual(await face.boundingBox(), portrait);
+    assert.equal(box.y + height, portrait.y + portrait.height);
+    assert.equal(corner === 'left' ? box.x - portrait.x - portrait.width : portrait.x - box.x - width, 12);
+    assert.equal(await field.inputValue(), 'Keep this draft');
+  };
+  await check(376, 416);
+  const pull = async () => {
+    const handle = (await grip.boundingBox())!;
+    const x = handle.x + handle.width / 2, y = handle.y + handle.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + (corner === 'left' ? 64 : -64), y - 48, { steps: 4 });
+    await check(440, 464);
+  };
+  await pull();
+  await grip.dispatchEvent('pointercancel', { pointerId: 1 });
+  await page.mouse.up();
+  await check(376, 416);
+  await pull();
+  await page.mouse.up();
+  await check(440, 464);
+  await grip.press(corner === 'left' ? 'ArrowRight' : 'ArrowLeft');
+  await grip.press('ArrowUp');
+  await check(456, 480);
+  await grip.press(corner === 'left' ? 'ArrowLeft' : 'ArrowRight');
+  await grip.press('ArrowDown');
+  await check(440, 464);
+  await page.setViewportSize({ width: 360, height: 450 });
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.matilda-mini-popup')!.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+  });
+  await grip.click({ trial: true });
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await page.waitForFunction(() => document.querySelector('.matilda-mini-popup')!.getBoundingClientRect().width === 440);
+  await check(440, 464);
+  await grip.dblclick();
+  await check(320, 658);
+  await grip.press('ArrowDown');
+  await face.press('ArrowRight');
+  const moved = (await face.boundingBox())!;
+  assert.equal(moved.x, portrait.x + 10);
+  assert.equal(await field.inputValue(), 'Keep this draft');
+  await page.reload();
+  await page.locator('.startup-splash').waitFor({ state: 'detached' });
+  await face.click();
+  await grip.waitFor();
+  assert.deepEqual(await face.boundingBox(), moved);
+  const reopened = (await panel.boundingBox())!;
+  assert.deepEqual([reopened.width, reopened.height], [320, 642]);
+  assert.equal(f.posts.some((post: { path: string }) => post.path === '/api/love-spot/talk'), false);
+  assert.deepEqual(f.errors, []);
 });
 
 test('a growing pinned draft keeps the last line visible without taking over a scrolled conversation', async (t: import('node:test').TestContext) => {

@@ -1,7 +1,13 @@
-/* The chat keeps its phone dimensions when space permits. Only the conversation scrolls. */
+/* The chat keeps its chosen dimensions when space permits. Only the conversation scrolls. */
 :root { --matilda-panel:var(--recessed); }
 .dark { --matilda-panel:var(--card); }
 .hud-popover.matilda-mini-popup { container:mini-panel / size; --mini-gap:var(--chat-control-gap); --mini-section:var(--chat-action-gap); position:absolute; z-index:1; display:flex; flex-direction:column; padding:var(--mini-section) 16px var(--mini-gap); overflow:hidden; background:var(--matilda-panel); }
+.matilda-mini-popup .matilda-chat-grip { position:absolute; inset:4px auto auto 4px; cursor:nwse-resize; touch-action:none; }
+.matilda-chat-grip::after { content:""; width:11px; height:11px; border:2px solid currentColor; border-width:2px 0 0 2px; border-top-left-radius:var(--radius-sm); }
+.matilda-mini-popup[data-corner="left"] .matilda-chat-grip { left:auto; right:4px; cursor:nesw-resize; }
+.matilda-mini-popup[data-corner="left"] .matilda-chat-grip::after { transform:scaleX(-1); }
+.matilda-mini-popup[data-corner="left"] :is(.matilda-mini-bar, .matilda-alert) { padding-right:16px; }
+.matilda-mini-popup[data-corner="right"] :is(.matilda-mini-bar, .matilda-alert) { padding-left:16px; }
 .matilda-mini-chat:not(:has(.matilda-mini-messages)) .matilda-mini-bar { margin-bottom:auto; }
 .matilda-mini-chat { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; font-size:min(var(--text-sm), var(--transcript-size, 14px)); }
 .matilda-mini-bar { display:flex; flex:none; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; }

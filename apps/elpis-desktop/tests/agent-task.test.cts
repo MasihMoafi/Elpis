@@ -110,6 +110,33 @@ test('Map keeps the graph keyboard target and opens its agent only on activation
   } finally { await f.close(); }
 });
 
+test('Agent summaries distinguish waiting, starting and searching and clear finished actions', async () => {
+  const f = await openTeam();
+  try {
+    const threadId = unnamed.id;
+    const turnId = 'tasks';
+    f.emit('message', { method: 'turn/started', params: { threadId, turn: { id: turnId, status: 'inProgress', items: [] } } });
+    await f.page.locator('.team-row[data-thread-id="check_dates"]').hover();
+    const tip = f.page.getByRole('tooltip').filter({ hasText: 'Assigned · Check dates' });
+    await tip.getByText('Now · Thinking…', { exact: true }).waitFor();
+    for (const [item, label] of [
+      [{ id: 'a', type: 'collabAgentToolCall', tool: 'wait', receiverThreadIds: ['worker'] }, 'Waiting for agents'],
+      [{ id: 'b', type: 'collabAgentToolCall', tool: 'spawnAgent', prompt: 'PRIVATE_TASK' }, 'Starting an agent'],
+      [{ id: 'c', type: 'collabAgentToolCall', tool: 'sendInput', prompt: 'PRIVATE_MESSAGE' }, 'Using a tool'],
+      [{ id: 'd', type: 'webSearch', query: 'PRIVATE_QUERY' }, 'Searching the web'],
+    ] as const) {
+      f.emit('message', { method: 'item/started', params: { threadId, turnId, item: { ...item, status: 'inProgress' } } });
+      await tip.getByText(`Now · ${label}`, { exact: true }).waitFor();
+      assert.doesNotMatch(await tip.innerText(), /PRIVATE_/);
+      f.emit('message', { method: 'item/completed', params: { threadId, turnId, item: { ...item, status: 'completed' } } });
+      await tip.getByText(/^Now ·/).waitFor({ state: 'hidden' });
+      assert.doesNotMatch(await tip.innerText(), /Now ·|PRIVATE_/);
+    }
+    assert.deepEqual(workerReads(f), []);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Agent summaries ignore private previews, command arguments, stale plans and inactive work', async () => {
   const f = await openTeam();
   const { page } = f;

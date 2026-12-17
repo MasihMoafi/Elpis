@@ -47,6 +47,8 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
     side,
     chatPlace,
     panelHeight,
+    panelGrip,
+    corner,
     mini,
     track,
     busy,
@@ -212,9 +214,12 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
         </ContextMenuContent>
       </ContextMenu>
       {chatOpen ? (
-        <div className="hud-popover matilda-mini-popup accent-scope" data-side={side} style={{ ...panel, height: panelHeight }}>
+        <div className="hud-popover matilda-mini-popup accent-scope" data-side={side} data-corner={corner} style={{ ...panel, height: panelHeight }}>
           {alert}
           <MatildaMiniChat chat={mini} onNavigate={() => setChatOpen(false)} />
+          <Tooltip content="Resize chat" detail="Drag this corner or move it with arrow keys. Double-click or press Enter to reset.">
+            <Button type="button" variant="ghost" size="icon-xs" className="matilda-chat-grip" aria-label="Resize chat" {...panelGrip} />
+          </Tooltip>
         </div>
       ) : (
         alert && (

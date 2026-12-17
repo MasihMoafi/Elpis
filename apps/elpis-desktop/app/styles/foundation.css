@@ -58,13 +58,15 @@ html { font-size:var(--interface-size, 16px); }
  * in Settings' rhythm (48px top, 20px under the header, 24px between sections, one 860px column). */
 :root { --text-xs:0.75rem; --text-sm:0.8125rem; --text-base:0.875rem; --text-heading:1.125rem; --text-title:1.75rem; --icon-size:16px; --control-h:28px; --scrollbar-size:8px; --row-h:34px; --header-h:52px; --heading-row-gap:15px;
   --disclosure-size:14px; --disclosure-gap:2px; --icon-label-gap:10px; --disclosure-inset:8px;
-  --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:20px; --page-section-gap:24px;
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:20px; --space-6:24px;
+  --workspace-inset:var(--space-4); --page-row-pad:var(--space-3) var(--space-4);
+  --page-inset:32px; --page-pad:48px var(--page-inset) 64px; --page-content-width:860px; --page-head-gap:var(--space-5); --page-section-gap:var(--space-6);
   --draft-attachment-gap:calc(var(--chat-action-gap) + var(--spacing));
   --chat-content-inset:13px; --chat-content-block:11px; --chat-control-gap:8px;
   --chat-message-gap:calc(7 * var(--spacing)); --chat-action-gap:calc(3 * var(--spacing)); --chat-step-gap:calc(2 * var(--spacing));
   --reply-line-height:1.45; --reply-paragraph-gap:.725em;
   --elevation-composer:0 2px 8px #0000000a, 0 4px 40px 8px #00000006; }
-.composer { --draft-space:var(--chat-step-gap); }
+.composer { --draft-space:var(--chat-step-gap); --draft-min:2lh; }
 .matilda-mini-composer { --draft-space:var(--chat-action-gap); }
 .composer, .matilda-mini-composer {
   --draft-inset:calc(var(--chat-content-inset) + var(--draft-space));
@@ -347,7 +349,7 @@ button:disabled { cursor:not-allowed; }
  .app-shell.panel-active .mobile-menu { display:inline-flex; }
 }
 @media(max-width:760px) { .panel-open > .workspace-content { display:none; } .side-panel { width:100%!important; max-width:none; min-width:0; } .side-resize { display:none; } }
-.workspace-header { padding:0 16px; min-height:var(--header-h); border-bottom:1px solid var(--hairline); display:flex; align-items:center; gap:12px; flex-shrink:0; background:var(--background); position:relative; z-index:5; }
+.workspace-header { padding:0 var(--workspace-inset); min-height:var(--header-h); border-bottom:1px solid var(--hairline); display:flex; align-items:center; gap:12px; flex-shrink:0; background:var(--background); position:relative; z-index:5; }
 .header-titles { display:flex; align-items:baseline; flex-wrap:wrap; column-gap:12px; row-gap:var(--spacing); padding:6px 0; }
 /* Beside the taller view switch the title is centred, so it sits where every other page's title sits. */
 .header-titles:has(> .workflow-view-switch) { align-items:center; }
@@ -437,8 +439,8 @@ button:disabled { cursor:not-allowed; }
 .dictation-buttons { display:flex; flex-shrink:0; align-items:center; }
 .dictation-status { font-size:var(--text-small); color:var(--muted-foreground); overflow-wrap:anywhere; line-height:1.4; }
 .dictation-error { color:var(--destructive); }
-.composer textarea { field-sizing:content; height:auto; overflow-y:hidden; border:0; box-shadow:none; background:transparent; min-height:66px; max-height:240px; resize:none; padding:0; }
-.composer textarea:placeholder-shown { block-size:66px!important; min-block-size:66px!important; }
+.composer textarea { field-sizing:content; height:auto; overflow-y:hidden; border:0; box-shadow:none; background:transparent; min-height:var(--draft-min); max-height:240px; resize:none; padding:0; }
+.composer textarea:placeholder-shown { block-size:var(--draft-min)!important; min-block-size:var(--draft-min)!important; }
 .dark .composer textarea { background:transparent; }
 .composer textarea:focus-visible { outline:none; box-shadow:none; }
 .composer-controls { --composer-control-gap:var(--chat-control-gap); display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:var(--composer-control-gap); margin-top:4px; }
@@ -458,11 +460,11 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
   .page-scroll { padding-inline:16px; }
 }
 /* Section controls keep the heading's edge. The optional selector and status can wrap below. */
-.section-toolbar { flex:none; display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px 12px; padding:8px 16px; border-bottom:1px solid var(--hairline); }
+.section-toolbar { flex:none; display:flex; flex-wrap:wrap; align-items:flex-start; gap:var(--space-2) var(--space-3); padding:var(--space-2) var(--workspace-inset); border-bottom:1px solid var(--hairline); }
 .section-toolbar > .segmented { flex:none; flex-wrap:nowrap; max-width:100%; }
 .section-toolbar > .segmented > button { height:var(--control-h); }
 @container workspace (width < 360px) {
-  .section-toolbar { padding-inline:12px; }
+  .section-toolbar { --workspace-inset:var(--space-3); }
   .section-toolbar > .segmented { flex-wrap:wrap; }
 }
 /* A page scrolls only for content, never for trailing space: the last section's own bottom margin is dropped (Masih, 31 Oct:
@@ -471,7 +473,7 @@ span.model-select { display:inline-flex; align-items:center; background-image:no
 /* Page surfaces reserve scrollbar space; Settings owns its scroll inside the layout. */
 .workspace-body.no-browser > .workspace-content > :not(:has(> .settings-layout)), .settings-page { scrollbar-gutter:stable; }
 .status-line { display:flex; gap:6px; align-items:center; } .status-dot { width:6px; height:6px; border-radius:50%; background:var(--muted-foreground); } .status-dot.connected { background:var(--success); }
-@media(max-width:760px) { .app-shell { --workspace-left:var(--shell-radius); grid-template-columns:minmax(0,1fr); } .sidebar { display:none; } .sidebar.open { display:flex; position:fixed; inset:0 auto 0 0; width:280px; z-index:30; box-shadow:0 0 0 100vmax #0008; } .mobile-menu { display:inline-flex; } .workspace-header { padding:0 12px; } .chat-scroll { --chat-top-inset:20px; padding:var(--chat-top-inset) 16px var(--chat-foot); } .page-scroll { padding:18px; } .empty-state h2 { font-size:var(--text-title); } .composer-hint, .composer-meta:not(:has(button)) { display:none; } }
+@media(max-width:760px) { .app-shell { --workspace-left:var(--shell-radius); grid-template-columns:minmax(0,1fr); } .sidebar { display:none; } .sidebar.open { display:flex; position:fixed; inset:0 auto 0 0; width:280px; z-index:30; box-shadow:0 0 0 100vmax #0008; } .mobile-menu { display:inline-flex; } :root { --workspace-inset:var(--space-3); } .chat-scroll { --chat-top-inset:20px; padding:var(--chat-top-inset) 16px var(--chat-foot); } .page-scroll { padding:18px; } .empty-state h2 { font-size:var(--text-title); } .composer-hint, .composer-meta:not(:has(button)) { display:none; } }
 
 /* Conversation and activity surfaces share the same quiet hierarchy. */
 .chat-view { display:flex; flex-direction:column; flex:1; min-height:0; }

@@ -5,7 +5,7 @@ const { fixture } = require('./parity-fixture.cts');
 const { files, contextRoutes } = require('./context-files-fixture.cts');
 const { assertUiFit } = require('./ui-fit.cts');
 
-for (const colorScheme of ['light']) test(`goal slash and right Context tab: set, read, clear, errors, file editing and missing intent (${colorScheme})`, async () => {
+for (const colorScheme of ['light', 'dark']) test(`goal slash and right Context tab: set, read, edit, clear, errors, file editing and missing intent (${colorScheme})`, async () => {
   let goal: { objective: string; status: string } | null = null;
   let reject = false, content = '# Session intent\n\nKeep this project focused.', mtimeMs = 1;
   const rows = files();
@@ -15,15 +15,19 @@ for (const colorScheme of ['light']) test(`goal slash and right Context tab: set
   };
   rows.push({ name: 'Selected skill', path: '/tmp/parity-fixture/skills/selected/SKILL.md', group: 'skills', estimatedTokens: 120, included: true, selectable: false, reason: 'Loaded in this chat' });
   const f = await fixture({ desktop: true, width: 1440, height: 900, colorScheme, routes: { ...contextRoutes(),
-    '/api/threads/chat-a/goal': (body: { clear?: boolean; objective: string; status?: string } | null) => {
+    '/api/threads/chat-a/goal': (body: { clear?: boolean; objective: string; status?: string; edit?: { objective: string; expectedObjective: string } } | null) => {
       if (body && reject) return { __http: 409, error: 'Goal changed elsewhere. Retry.' };
       if (body?.clear) { const cleared = !!goal; goal = null; return { cleared }; }
-      if (body?.status && goal) goal = { ...goal, status: body.status };
+      if (body?.edit && goal) {
+        assert.equal(body.edit.expectedObjective, goal.objective);
+        goal = { ...goal, objective: body.edit.objective };
+      } else if (body?.status && goal) goal = { ...goal, status: body.status };
       else if (body) goal = { objective: body.objective, status: 'active' };
       return { goal };
     },
     '/api/threads/chat-a/session-context': () => ({ goal, files: rows }),
     '/api/threads/chat-b/session-context': () => ({ goal: null, files: [] }),
+    '/api/threads/chat-b/goal': () => ({ goal: null }),
     '/api/file': (body: { content: string } | null) => { if (body) { content = body.content; return { mtimeMs: ++mtimeMs }; } return { content, size: content.length, mtimeMs }; },
     '/api/files/dir': () => ({ data: [] }),
   } });
@@ -67,6 +71,46 @@ for (const colorScheme of ['light']) test(`goal slash and right Context tab: set
     await panel.getByRole('button', { name: 'Retry context files', exact: true }).click(); await panel.getByRole('alert').waitFor({ state: 'hidden' });
     await assertUiFit(panel, `Context ${colorScheme}`);
     await captureReview(f.page, `goal-${colorScheme}`);
+    const edit = panel.getByRole('button', { name: 'Edit goal', exact: true });
+    const draft = panel.getByRole('textbox', { name: 'Goal objective' });
+    const save = panel.getByRole('button', { name: 'Save', exact: true });
+    await f.composer.fill('Unsent message');
+    await edit.click();
+    assert.equal(await draft.inputValue(), 'Finish the parser and verify Persian متن wrapping.');
+    await draft.fill('Discard me');
+    await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await edit.click();
+    assert.equal(await draft.inputValue(), 'Finish the parser and verify Persian متن wrapping.');
+    await draft.fill('   ');
+    assert.equal(await save.isDisabled(), true);
+    await draft.fill('Revised متن');
+    await draft.press('Enter');
+    await draft.pressSequentially('second line');
+    const revised = 'Revised متن\nsecond line';
+    assert.equal(await draft.inputValue(), revised);
+    await assertUiFit(panel, `Edit goal ${colorScheme}`);
+    await captureReview(f.page, `edit-goal-${colorScheme}`);
+    reject = true;
+    await save.click();
+    await panel.getByRole('alert').waitFor();
+    assert.equal(await draft.inputValue(), revised);
+    reject = false;
+    await save.click();
+    await panel.getByText('Revised متن second line', { exact: true }).waitFor();
+    assert.equal(await f.composer.inputValue(), 'Unsent message');
+    await edit.click();
+    await draft.fill('My local draft');
+    goal = { objective: '  Changed outside the panel  ', status: 'paused' };
+    await f.page.evaluate(() => window.dispatchEvent(new CustomEvent('elpis:goal-updated', { detail: { threadId: 'chat-a' } })));
+    await panel.getByText('Changed outside the panel', { exact: true }).waitFor();
+    assert.equal(await draft.inputValue(), 'My local draft');
+    assert.equal(await save.isDisabled(), true);
+    await panel.getByRole('button', { name: 'Keep my draft' }).click();
+    assert.equal(goal.objective, '  Changed outside the panel  ');
+    await save.click();
+    await panel.getByText('My local draft', { exact: true }).waitFor();
+    assert.deepEqual(goal, { objective: 'My local draft', status: 'paused' });
+    await f.composer.fill('');
     for (const file of rows.slice(1)) {
       const displayedPath = file.path.replace(/^\/tmp\/parity-fixture\//, '');
       await panel.getByRole('tab', { name: 'Context', exact: true }).click();
@@ -79,7 +123,14 @@ for (const colorScheme of ['light']) test(`goal slash and right Context tab: set
     await panel.getByRole('button', { name: 'Clear goal', exact: true }).click(); await panel.getByText('No goal set.', { exact: true }).waitFor();
     await command('/goal A second goal'); await panel.getByText('A second goal', { exact: true }).waitFor();
     await command('/goal clear'); await panel.getByText('No goal set.', { exact: true }).waitFor();
-    await f.open('chat-b'); assert.equal(await panel.getByText('Finish the parser and verify Persian متن wrapping.', { exact: true }).count(), 0);
+    await command('/goal Original thread only');
+    await edit.click();
+    await draft.fill('Private draft for the first thread');
+    await f.open('chat-b');
+    await command('/goal');
+    await panel.getByText('No goal set.', { exact: true }).waitFor();
+    assert.equal(await draft.count(), 0);
+    assert.equal(await panel.getByText('Original thread only', { exact: true }).count(), 0);
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

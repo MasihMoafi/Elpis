@@ -12,7 +12,7 @@ const ID = "00000000-0000-0000-0000-0000000000a1";
 const scratch = os.tmpdir();
 function runtime(cwd: string, writable = true, transcript?: string) {
   let goal: { threadId: string; objective: string; status: string } | null = null;
-  const calls: { method: string }[] = [];
+  const calls: { method: string; params?: unknown }[] = [];
   const socket = Object.assign(new EventEmitter(), {
     close() {},
     send(raw: string) {
@@ -88,8 +88,15 @@ test("authenticated goal routes preserve runtime state and reject invalid writes
   assert.equal((await get()).goal.objective, "Pass the focused checks.");
   await post({ status: "paused" });
   assert.equal((await get()).goal.status, "paused");
+  const edit = { objective: "Check متن again.", expectedObjective: "Pass the focused checks." };
+  assert.equal((await post({ edit })).status, 200);
+  assert.deepEqual(await get(), { goal: { threadId: ID, objective: edit.objective, status: "paused" } });
+  assert.deepEqual(calls.findLast(call => call.method === "thread/goal/set")?.params, {
+    threadId: ID, objective: edit.objective, origin: "user",
+  });
+  assert.equal((await post({ edit: { ...edit, objective: "Stale edit" } })).status, 409);
   await post({ status: "active" });
-  assert.equal((await get()).goal.objective, "Pass the focused checks.");
+  assert.equal((await get()).goal.objective, edit.objective);
   assert.equal((await get()).goal.status, "active");
   complete();
   assert.equal((await post({ status: "active" })).status, 409);
@@ -98,6 +105,9 @@ test("authenticated goal routes preserve runtime state and reject invalid writes
   const before = calls.length;
   for (const body of [
     { objective: " " },
+    { edit: { ...edit, objective: " " } },
+    { edit: { ...edit, status: "active" } },
+    { edit: { objective: "Missing original" } },
     { objective: "x", extra: true },
     { clear: "yes" },
     { status: "complete" },
@@ -107,6 +117,7 @@ test("authenticated goal routes preserve runtime state and reject invalid writes
     assert.equal((await post(body)).status, 400);
   assert.equal(calls.length, before);
   assert.deepEqual(await (await post({ clear: true })).json(), { cleared: true });
+  assert.equal((await post({ edit })).status, 409);
   assert.deepEqual(await get(), { goal: null });
   assert.deepEqual(await (await post({ clear: true })).json(), { cleared: false });
 });
@@ -126,6 +137,7 @@ test("session context never invents a project checkpoint, even if an old file ex
   await readonly.client.initialize();
   assert.equal((await readonly.client.sessionContext(ID)).writable, false);
   await assert.rejects(readonly.client.setGoal(ID, { objective: "A child must not change its goal" }), /parent/);
+  await assert.rejects(readonly.client.setGoal(ID, { edit: { expectedObjective: "Old", objective: "New" } }), /parent/);
   assert.equal(
     readonly.calls.some(call => call.method === "thread/goal/set"),
     false,

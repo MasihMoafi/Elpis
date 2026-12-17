@@ -35,35 +35,43 @@ export async function impl_goal(this: DesktopClient, clientState: ClientState, i
 
 export async function impl_setGoal(this: DesktopClient, clientState: ClientState, id: unknown, raw: unknown) {
   threadId(id);
-  const input = object(raw, ["objective", "clear", "status"]) as {
-    objective?: string; clear?: boolean; status?: "active" | "paused";
-  };
+  const input = object(raw, ["objective", "clear", "status", "edit"]);
   if (Object.keys(input).length !== 1) throw new BridgeError("Choose one goal action");
-  if (input.clear !== undefined && input.clear !== true) throw new BridgeError("Invalid clear action");
-  if (input.status !== undefined && input.status !== "active" && input.status !== "paused")
+  const clear = "clear" in input;
+  if (clear && input.clear !== true) throw new BridgeError("Invalid clear action");
+  const status = "status" in input ? input.status : undefined;
+  if (status !== undefined && status !== "active" && status !== "paused")
     throw new BridgeError("Choose pause or resume");
-  if (!input.clear && !input.status) text(input.objective, "goal", 32000);
+  const edit = "edit" in input ? object(input.edit, ["objective", "expectedObjective"]) : undefined;
+  const expected = edit ? text("expectedObjective" in edit ? edit.expectedObjective : undefined, "original goal") : undefined;
+  const target = edit ?? input;
+  const objective = clear || status ? undefined : text("objective" in target ? target.objective : undefined, "goal").trim();
   return internal_mutate(clientState, id, async () => {
     const { thread } = await internal_rpc(this, clientState, "thread/read", { threadId: id, includeTurns: false });
     if (thread?.id !== id) throw new BridgeError("Elpis returned another thread", 502);
     if (!internal_decorate.call(this, clientState, thread).desktopAccess.writable)
       throw new BridgeError("Only this agent’s parent can change its goal.", 409);
-    if (input.status) {
+    if (status || edit) {
       const { goal } = await internal_rpc(this, clientState, "thread/goal/get", { threadId: id });
       if (!goal) throw new BridgeError("No goal set.", 409);
+      if (edit) {
+        if (typeof goal !== "object" || !("objective" in goal) || goal.objective !== expected)
+          throw new BridgeError("The goal changed elsewhere. Review the latest version before saving.", 409);
+        return internal_rpc(this, clientState, "thread/goal/set", { threadId: id, objective, origin: "user" });
+      }
       if (typeof goal !== "object" || !("status" in goal) || typeof goal.status !== "string")
         throw new BridgeError("The goal status is unavailable.", 502);
-      if (goal.status === input.status) return { goal };
-      const allowed = input.status === "paused" ? ["active"] : ["blocked", "paused", "usageLimited", "usage_limited"];
+      if (goal.status === status) return { goal };
+      const allowed = status === "paused" ? ["active"] : ["blocked", "paused", "usageLimited", "usage_limited"];
       if (!allowed.includes(goal.status)) throw new BridgeError("This goal cannot change to that state.", 409);
       // A status-only update preserves the engine's objective, usage and token budget.
-      return internal_rpc(this, clientState, "thread/goal/set", { threadId: id, status: input.status, origin: "user" });
+      return internal_rpc(this, clientState, "thread/goal/set", { threadId: id, status, origin: "user" });
     }
-    return input.clear
+    return clear
       ? internal_rpc(this, clientState, "thread/goal/clear", { threadId: id })
       : internal_rpc(this, clientState, "thread/goal/set", {
           threadId: id,
-          objective: (input.objective as string).trim(),
+          objective,
           status: "active",
         });
   });

@@ -22,7 +22,27 @@ for (const colorScheme of ['light']) for (const width of [900]) test(`Customize 
       await page.mouse.move(0, 0);
       await tooltip.waitFor({ state: 'hidden' });
       await assertUiFit(page.locator('.customize'), `${section} descriptions fit at ${width}px`);
+      const gap = await page.locator('.customize-note + .customize-list').evaluate((list: HTMLElement) =>
+        list.getBoundingClientRect().top - list.previousElementSibling!.getBoundingClientRect().bottom);
+      assert.equal(gap, 8, `${section} leaves one gap between the description and its list`);
     }
+    await page.getByRole('radio', { name: 'Connectors', exact: true }).click();
+    const empty = page.locator('.customize .settings-empty');
+    await empty.waitFor();
+    const spacing = await empty.evaluate((card: HTMLElement) => {
+      const section = card.closest('section')!;
+      const note = section.querySelector('.customize-note')!.getBoundingClientRect();
+      const buttons = section.querySelectorAll('.customize-actions button');
+      return {
+        gap: card.getBoundingClientRect().top - note.bottom,
+        actions: buttons[1]!.getBoundingClientRect().left - buttons[0]!.getBoundingClientRect().right,
+        inset: getComputedStyle(card).padding,
+        titleInset: getComputedStyle(card.querySelector('strong')!).padding,
+        descriptionGap: getComputedStyle(card).rowGap,
+      };
+    });
+    assert.deepEqual(spacing, { gap: 8, actions: 8, inset: '24px 16px', titleInset: '0px', descriptionGap: '4px' },
+      'Empty Connectors keeps the same section gap and gives the title no extra row padding');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });

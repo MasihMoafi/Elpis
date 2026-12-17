@@ -34,8 +34,7 @@ export function agentAction(activity?: string) {
   if (/^(Thinking…|Writing…|Changing \d+ files?)$/.test(activity)) return activity;
   if (activity.startsWith("Running:")) return "Running a command";
   if (activity.startsWith("Using ")) return "Using a tool";
-  if (activity.startsWith("Starting agent:")) return "Starting an agent";
-  if (activity.startsWith("Searching:")) return "Searching the web";
+  if (activity === "Starting an agent" || activity === "Waiting for agents" || activity === "Searching the web") return activity;
 }
 
 function useTask(id: string, selected?: Thread) {

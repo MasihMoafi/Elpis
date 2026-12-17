@@ -237,7 +237,7 @@ test('Observability shows the selected chat as the Trajectory page, names it, an
 
 test('a long branch leaves the trajectory and the last project count reachable in a short narrow window', async () => {
   const branch = 'feature/' + 'long-segment/'.repeat(15) + 'review';
-  const f = await parityFixture({ width: 1280, routes: {
+  const f = await parityFixture({ width: 1280, storage: { 'elpis-sidebar-width': '480' }, routes: {
     '/api/threads/chat-a/git': () => ({ branch, uncommitted: 3, worktrees: 2, unmerged: { local: 1, remote: 4 }, stashes: 7 }),
   } });
   try {
@@ -246,7 +246,18 @@ test('a long branch leaves the trajectory and the last project count reachable i
     await page.locator('.nav-list').getByRole('button', { name: 'Observability', exact: true }).click();
     const health = page.locator('.observability-health');
     await health.getByText(branch, { exact: true }).waitFor();
-    await page.setViewportSize({ width: 390, height: 480 });
+    const bar = page.locator('.observability-bar');
+    for (const [width, headerInset, switchInset] of [[1280, 16, 16], [820, 16, 12], [390, 12, 12]] as const) {
+      await page.setViewportSize({ width, height: 480 });
+      const insets = await bar.evaluate((el: HTMLElement) => {
+        const header = el.closest('.workspace')!.querySelector('.workspace-header')!;
+        const pages = el.querySelector('[role="radiogroup"]')!;
+        return [parseFloat(getComputedStyle(header).paddingInlineStart),
+          pages.getBoundingClientRect().left - el.getBoundingClientRect().left];
+      });
+      assert.deepEqual(insets, [headerInset, switchInset],
+        `At ${width}px the switch follows the header unless the sidebar leaves a pane below 360px`);
+    }
     const trajectory = page.locator('iframe[title="Trajectory"]');
     const box = await trajectory.boundingBox();
     assert.ok(box && box.height >= 100 && box.y + box.height <= 481, 'The trajectory stays in view');

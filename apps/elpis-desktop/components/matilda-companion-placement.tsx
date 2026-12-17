@@ -5,11 +5,12 @@ import { appStorage } from "@/lib/projects";
 import { errorText } from "@/lib/error-text.mts";
 import type { CompanionState } from "./matilda-companion-state";
 import { savedPlace, chromeBottom, BEHIND, sized, FLOAT_KEY, SIZE, watchSavedPlace } from "./matilda-companion-shared";
+import { minPanelWidth, panelSize, type PanelSize } from "./matilda-place";
 
 const phone = { width: 320, height: 658 };
 
 const PANEL_HEIGHT = 180, GAP = 12, EDGE = 4;
-const sideRoom = () => 280 + GAP + EDGE;
+const sideRoom = () => minPanelWidth + GAP + EDGE;
 const reserved = '.composer > [role="alert"], .composer-controls';
 
 export function useCompanionPlacement(previous: CompanionState) {
@@ -19,6 +20,8 @@ export function useCompanionPlacement(previous: CompanionState) {
   const [place, setPlace] = useState(savedPlace),
     [shown, setShown] = useState({ left: 0, top: 0 });
   const placeRef = useRef(place);
+  const sizing = useRef<{ id: number; x: number; y: number; box: PanelSize } | null>(null);
+  const [preview, setPreview] = useState<PanelSize>();
   const [, refreshWindow] = useState(0);
   placeRef.current = place;
   const shownRef = useRef(shown);
@@ -111,6 +114,7 @@ export function useCompanionPlacement(previous: CompanionState) {
     const point = previous.chatOpen ? dock(left, top) : { left, top };
     const next = {
       right: Math.round(innerWidth - point.left - size), bottom: Math.round(innerHeight - point.top - size), size,
+      panel: placeRef.current.panel,
       ...(previous.chatOpen ? { corner } : {}),
     };
     placeRef.current = next;
@@ -136,7 +140,7 @@ export function useCompanionPlacement(previous: CompanionState) {
     }
   };
   const grab = (resizing: boolean) => (event: PointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || sizing.current) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = {
@@ -210,6 +214,10 @@ export function useCompanionPlacement(previous: CompanionState) {
     void save();
   };
   useLayoutEffect(() => {
+    if (!previous.chatOpen) {
+      sizing.current = null;
+      setPreview(undefined);
+    }
     if (state?.pinned) fit();
   }, [state?.pinned, previous.chatOpen]);
   useEffect(() => {
@@ -222,8 +230,9 @@ export function useCompanionPlacement(previous: CompanionState) {
     () =>
       watchSavedPlace(next => {
         const now = placeRef.current;
-        if (drag.current) return;
-        if (next.right === now.right && next.bottom === now.bottom && next.size === now.size && next.corner === now.corner) return;
+        if (drag.current || sizing.current) return;
+        const samePanel = next.panel?.width === now.panel?.width && next.panel?.height === now.panel?.height;
+        if (samePanel && next.right === now.right && next.bottom === now.bottom && next.size === now.size && next.corner === now.corner) return;
         placeRef.current = next;
         setPlace(next);
         fit();
@@ -271,11 +280,14 @@ export function useCompanionPlacement(previous: CompanionState) {
   const floor = toolbarTop - ceiling >= size + GAP + PANEL_HEIGHT ? toolbarTop : viewportHeight - EDGE;
   const available = Math.max(0, floor - ceiling);
   const ratio = phone.width / phone.height;
-  const naturalWidth = Math.min(phone.width, Math.max(280, Math.floor(available * ratio)));
+  const naturalWidth = Math.min(phone.width, Math.max(minPanelWidth, Math.floor(available * ratio)));
   const stacked = viewportWidth < size + naturalWidth + GAP + 2 * EDGE;
-  const room = stacked ? Math.max(PANEL_HEIGHT, available - size - GAP) : available;
-  const width = Math.min(viewportWidth - 24, naturalWidth, Math.max(280, Math.floor(room * ratio)));
-  const height = Math.min(phone.height, room, Math.round(width / ratio));
+  const room = stacked ? Math.max(0, available - size - GAP) : available;
+  // Only the window and portrait decide whether to stack. A wider chat must not jump above her mid-drag.
+  const limit = Math.min(viewportWidth - 24, stacked ? viewportWidth : viewportWidth - size - GAP - 2 * EDGE);
+  const panel = previous.chatOpen ? preview ?? place.panel : undefined;
+  const width = Math.min(limit, panel?.width ?? Math.min(naturalWidth, Math.max(minPanelWidth, Math.floor(room * ratio))));
+  const height = Math.min(room, panel?.height ?? Math.min(phone.height, Math.round(width / ratio)));
 
   const corner: "left" | "right" = place.corner ?? (place.right + size / 2 < viewportWidth / 2 ? "right" : "left");
   const onRight = corner === "right";
@@ -296,5 +308,52 @@ export function useCompanionPlacement(previous: CompanionState) {
     const pos = dock(shown.left, shown.top);
     return { left: pos.left + offsetX - shown.left, top: pos.top + offsetY - shown.top, width, maxHeight: height };
   };
-  return { ...previous, panelHeight: height, shown: anchor, hidden, drag, put, grab, pull, release, keys, track, size, chrome, side, chatPlace };
+  const commitPanel = (panel?: PanelSize) => {
+    placeRef.current = { ...placeRef.current, corner, panel };
+    setPlace(placeRef.current);
+    void save();
+  };
+  // Arrow keys and pointer movement both move the visible corner.
+  const adjust = (box: PanelSize, dx: number, dy: number) => panelSize(
+    dx ? Math.min(limit, box.width + (onRight ? -dx : dx)) : place.panel?.width ?? box.width,
+    dy ? Math.min(room, box.height - dy) : place.panel?.height ?? box.height,
+  );
+  const dragSize = (event: PointerEvent<HTMLButtonElement>) => {
+    const start = sizing.current;
+    if (start?.id !== event.pointerId) return;
+    const dx = event.clientX - start.x, dy = event.clientY - start.y;
+    return dx || dy ? adjust(start.box, dx, dy) : undefined;
+  };
+  const cancel = () => {
+    sizing.current = null;
+    setPreview(undefined);
+  };
+  const panelGrip = {
+    onPointerDown(event: PointerEvent<HTMLButtonElement>) {
+      if (event.button !== 0 || sizing.current || drag.current) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      sizing.current = { id: event.pointerId, x: event.clientX, y: event.clientY, box: { width, height } };
+    },
+    onPointerMove(event: PointerEvent<HTMLButtonElement>) {
+      if (sizing.current?.id === event.pointerId) setPreview(dragSize(event));
+    },
+    onPointerUp(event: PointerEvent<HTMLButtonElement>) {
+      if (sizing.current?.id !== event.pointerId) return;
+      const next = dragSize(event);
+      if (next) commitPanel(next);
+      cancel();
+    },
+    onPointerCancel: cancel,
+    onLostPointerCapture: cancel,
+    onDoubleClick() { commitPanel(); },
+    onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+      const dx = event.key === "ArrowRight" ? 16 : event.key === "ArrowLeft" ? -16 : 0;
+      const dy = event.key === "ArrowDown" ? 16 : event.key === "ArrowUp" ? -16 : 0;
+      if (!dx && !dy && event.key !== "Enter") return;
+      event.preventDefault();
+      event.stopPropagation();
+      commitPanel(dx || dy ? adjust({ width, height }, dx, dy) : undefined);
+    },
+  };
+  return { ...previous, panelGrip, corner, panelHeight: height, shown: anchor, hidden, drag, put, grab, pull, release, keys, track, size, chrome, side, chatPlace };
 }

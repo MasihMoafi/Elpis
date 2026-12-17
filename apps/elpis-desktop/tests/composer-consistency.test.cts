@@ -6,16 +6,20 @@ test('the draft has space above and beside its first line, including inline math
   const f = await fixture();
   try {
     await f.open('chat-a');
-    for (const text of ['A short thought', 'A longer thought that wraps. '.repeat(12), 'I reached n**2 and sqrt2']) {
+    for (const text of ['', 'A short thought', 'A longer thought that wraps. '.repeat(12), 'I reached n**2 and sqrt2', 'خط اول\nSecond line\nThird line']) {
       await f.composer.fill(text);
       if (text.includes('sqrt')) await f.page.locator('.composer .draft-ink .katex').first().waitFor();
-      const gaps = await f.page.locator('.composer').evaluate((form: HTMLElement) => {
+      const { gaps, lines } = await f.page.locator('.composer').evaluate((form: HTMLElement) => {
         const field = form.querySelector<HTMLElement>('.draft-ink') ?? form.querySelector('textarea')!;
         const box = form.getBoundingClientRect(), ink = field.getBoundingClientRect(), style = getComputedStyle(field);
-        return [ink.left - box.left + parseFloat(style.paddingLeft), box.right - ink.right + parseFloat(style.paddingRight),
+        const gaps = [ink.left - box.left + parseFloat(style.paddingLeft), box.right - ink.right + parseFloat(style.paddingRight),
           ink.top - box.top + parseFloat(style.paddingTop)].map(Math.round);
+        return { gaps, lines: ink.height / parseFloat(style.lineHeight) };
       });
       assert.deepEqual(gaps, [22, 22, 20]);
+      if (text.includes('\n')) assert.equal(lines, 3);
+      else if (text.length < 45) assert.equal(lines, 2, 'empty, short and inline drafts reserve two lines');
+      else assert.ok(lines > 2, 'wrapped text grows past the minimum');
     }
   } finally { await f.close(); }
 });

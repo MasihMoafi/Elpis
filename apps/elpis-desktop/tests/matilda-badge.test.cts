@@ -380,7 +380,12 @@ test('Zen keeps the chat resizable and the draft intact without offering full sc
     assert.equal(await toggle.getAttribute('aria-checked'), expected);
     assert.equal(await mini.getByRole('button', { name: /full screen/i }).count(), 0);
     assert.equal(await input.inputValue(), 'Still typing');
-    assert.equal(await pin.getByRole('button', { name: 'Resize chat' }).count(), 0);
+    const grip = pin.getByRole('button', { name: 'Resize chat', exact: true });
+    const panel = pin.locator('.matilda-mini-popup');
+    const before = (await panel.boundingBox())!;
+    await grip.press('ArrowLeft');
+    assert.equal((await panel.boundingBox())!.width, before.width + 16);
+    assert.equal(await input.inputValue(), 'Still typing');
   }
   assert.equal(f.turns.length, 0);
   assert.deepEqual(f.errors, []);

@@ -17,7 +17,7 @@ The registry icon setting is an installation default. Replace supplied glyphs be
 Do not add new entries.
 
 ## 2. Tokens
-In `app/globals.css` (`:root` and `.dark`). Never use a literal where a token exists.
+Use the shared tokens in [foundation.css](app/styles/foundation.css), imported by [globals.css](app/globals.css).
 
 | Concept | Tokens |
 | --- | --- |
@@ -25,7 +25,7 @@ In `app/globals.css` (`:root` and `.dark`). Never use a literal where a token ex
 | Accent | `--primary` (set by `data-accent`: amber default, blue, teal, green, violet, rose, orange), `--accent-text` |
 | Type | three sizes, as ChatGPT: `--text-xs` 12 (`--text-small`, the floor), `--text-sm` 13, `--text-base` 14 (Tailwind `text-xs/sm/base` read them); every CSS `font-size` uses one of them, except titles; Inter by default, with separate interface and chat choices in Appearance (`--ui-font` and `--chat-font` follow `lib/reading.ts`), and an independent `--mono` for code and `.hud-label`; thread text `--transcript-size` (Medium 14, Small 13, Large 16; `lib/reading.ts`); replies that need the tighter reading rhythm use `--reply-line-height` 1.45 and `--reply-paragraph-gap` .725em |
 | Size | `--icon-size` 16 (one per row and in every `Button`; the one smaller glyph is a 14 px disclosure chevron); chat spacing follows Tailwind `--spacing` (4 px at Medium); `--text-title` 28 for page titles; `--control-h` 28 (the `.composer-controls` row: plus, pills, model, effort, mic, send, stop); `--row-h` 34 for navigation and Settings tabs, with chat list rows sized by [the shared foundation](app/styles/foundation.css); `--header-h` 52 (`.workspace-header`, 14 px title); pages (`.page-scroll`: Settings, Customize, the Guide) `--page-pad` 48 32 64, `--page-content-width` 860, `--page-head-gap` 20, `--page-section-gap` 24 |
-| Composer | The draft gets one extra spacing step above and beside the text. Leave four steps between the attachment row and the draft. Sent messages and inline edits retain the compact padding. See [conversation styles](app/styles/conversation.css). Surface one step above the chat: `--composer`, `--composer-edge`, `--elevation-composer`; light `#fff` with an 8% ink ring, dark `#17191d` (chat `#0a0b0d`) with a 14% ink ring. The focus edge uses the theme accent and follows the selected shape |
+| Composer | See [page and chat spacing](#page-and-chat-spacing) for text insets and attachment spacing. Surface one step above the chat: `--composer`, `--composer-edge`, `--elevation-composer`; light `#fff` with an 8% ink ring, dark `#17191d` (chat `#0a0b0d`) with a 14% ink ring. The focus edge uses the theme accent and follows the selected shape |
 | Shape | `--cut-sm` 4 px, `--cut` 7 px, `--cut-lg` 10 px; `.hud-cut` on controls, `.hud-cut-sm` on controls 24 px or less, `--cut-lg` on panels. Respect the selected corner style on the surface, hover and focus states |
 | Motion | `--motion-fast` .12 s, `--motion` .2 s, `--ease` |
 
@@ -34,6 +34,26 @@ The context chart uses bright, distinct category colours shared by its bar and l
 Usage stays in the sidebar and Usage & limits settings; do not duplicate it in the chat box.
 
 The current chat has the same two-pixel accent outline and selected corner style in the sidebar and the tab strip. Its outline pulses only while working and stays steady with reduced motion. Other tabs in a multiple selection use a secondary fill.
+
+### Page and chat spacing
+
+The [page scale](app/styles/foundation.css) stays fixed across interface text sizes.
+
+| Space | Use |
+| --- | --- |
+| `--space-1` | A title and its description, including [empty lists](components/settings/settings.css) |
+| `--space-2` | Adjacent actions, a button and its status, or items in a [Customize section](app/styles/conversation.css) |
+| `--space-3` | Separate control groups in a [toolbar](components/workflow-roadmap.css) |
+| `--space-4`, `--space-5`, `--space-6` | Insets for popovers, dialogs and the top and bottom of empty lists, respectively |
+| `--page-row-pad` | Shared vertical and horizontal insets for Settings and [Customize rows](components/customize.css) |
+| `--workspace-inset` | The workspace header and section toolbar. A narrow pane can reduce its own toolbar inset. |
+| `--page-head-gap`, `--page-section-gap` | Space after a page heading and between sections. [Settings](app/styles/conversation.css) reduces both in short windows. |
+
+Chat uses [text-relative steps](app/styles/foundation.css). Sent messages and inline edits use the compact inset.
+The [main draft](app/styles/conversation.css) adds two steps above and beside the text. An empty field reserves two lines and grows with the draft. Plain text and inline math share that minimum.
+The [pinned draft](components/matilda-mini-chat.css) adds three when the editor has its own row.
+Both keep four steps between attachments and draft text.
+[Message actions](components/message-actions.css) reserve the space after a final reply, including the frame inset for rounded corners.
 
 ### The chat thread follows the ChatGPT app
 Masih, 29 Oct: "map every style feature of chatgpt app into a clear spec that's reusable and make our design match it". [specs/chatgpt-chat-style.md](specs/chatgpt-chat-style.md) holds ChatGPT's measured thread values and maps its scale to the tokens above ("Shared scale"). The thread tokens `--thread-tertiary`, `--thread-hairline`, `--thread-inset`, `--thread-edge-fade` and `--shadow-xl` carry them; change a value there and in the spec together. The Elpis marks stay: your messages are bevelled cards with the gold right edge (Masih, 29 Oct: "That needs to come back.").
@@ -59,7 +79,7 @@ The accepted Working status: `WorkingPlacement` portals `WorkingStatus` into `.c
 
 The prompt rail keeps a 28 px target inside the existing 32 px gutter, so showing it does not resize the transcript.
 
-Keep five spacing units between speakers, three between commentary and a tool group or between a message and its own actions, and two between tool steps. The shared gaps live in `app/styles/foundation.css`. Align the leading stroke of transcript disclosure arrows with the text edge.
+Use [the shared chat gaps](app/styles/foundation.css) for speaker changes, message actions and tool steps. Align the leading stroke of transcript disclosure arrows with the text edge.
 
 Message actions (reply, copy, read aloud, "More") show under his every message and under each turn's final reply all the time, never only on hover (Masih, 13 Nov: "show for all messages all the time"). They hang in the room the message keeps under it, so nothing moves when the pointer does; `--subtle-foreground` at rest, `--foreground` while the message is hovered or the row holds focus. A reply still arriving shows none; a reply in the middle of a turn offers them in its right-click menu.
 
@@ -91,7 +111,7 @@ The table below tracks outstanding measurements in `ui-check.known.json`. Static
 | --- | --- | --- |
 | R2 | `/` brand row | The 73×36 wordmark and the 28 px Close sidebar button share a centre line; equal boxes means clipping the wordmark or a 38 px hover box on Close |
 | R2 | `/` sidebar nav rows (7 keys) | New chat, Lab, Workflows, Love Spot, Elpis, Observability and Customize are 34 px. Rule R2 arrived on 12 Nov 2026 from the shared system; Elpis's pass to the shared heights (32, 36, 40 px) is a design change Masih sees first |
-| R2 | `/` sidebar chat rows (3 keys) | Each chat row is 34 px. Same reason: R2 arrived on 12 Nov 2026; the pass to the shared heights waits for Masih |
+| R2 | `/` sidebar chat rows (3 keys) | Chat rows use [the thread list height](app/styles/foundation.css). Section headings and rows share a scroll snap interval. |
 | R2 | `/` usage summary (1 key) | "Usage unavailable" at the sidebar foot is 34 px. Same reason |
 | R2 | `/` composer chips and triggers (7 keys) | Local, Work in a project, Full access, the permissions chip on the phone (icon only), the model picker, Add files and the context gauge are 28 px. Same reason |
 | R2 | `/` feature chips (3 keys) | Smart Prune, Subagents and RAG under the composer are 28 px. Same reason |

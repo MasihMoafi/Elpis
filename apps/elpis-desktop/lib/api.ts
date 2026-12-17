@@ -345,9 +345,12 @@ export function activityOf(method: string, params: Record<string, unknown>): str
     case "fileChange":
       return `${done ? "Changed" : "Changing"} ${Array.isArray(item.changes) ? item.changes.length : ""} file${Array.isArray(item.changes) && item.changes.length === 1 ? "" : "s"}`;
     case "collabAgentToolCall":
-      return `${done ? "Agent" : "Starting agent"}: ${firstLine(item.prompt) || firstLine(item.tool)}`;
+      if (done) return "Agent activity ended";
+      if (item.tool === "wait" || item.tool === "wait_agent") return "Waiting for agents";
+      if (item.tool === "spawnAgent" || item.tool === "spawn_agent") return "Starting an agent";
+      return "Using a tool";
     case "webSearch":
-      return `Searching: ${firstLine(item.query)}`;
+      return done ? "Search ended" : "Searching the web";
     case "reasoning":
       return done ? null : "Thinking…";
     case "agentMessage":

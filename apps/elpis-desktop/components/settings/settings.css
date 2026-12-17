@@ -4,7 +4,7 @@
 /* A page action (Refresh, Add) sits level with the title. */
 .settings-page-header > :not(.settings-page-heading) { flex-shrink:0; margin-top:2px; }
 .settings-page-header h2 { font:400 var(--text-title)/1.2 var(--ui-font); letter-spacing:-.01em; }
-.settings-page-header p { margin-top:4px; font-size:var(--text-sm); color:var(--muted-foreground); }
+.settings-page-header p { margin-top:var(--space-1); font-size:var(--text-sm); color:var(--muted-foreground); }
 .settings-group { margin-bottom:var(--page-section-gap); min-width:0; }
 .settings-group-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 8px; min-height:24px; }
 .settings-group-description { font-size:var(--text-sm); color:var(--muted-foreground); margin:-4px 0 10px; }
@@ -19,11 +19,11 @@
 .settings-rows { border:1px solid var(--border); background:var(--card); min-width:0; overflow:hidden; }
 /* Anything in a card that is not a row (action buttons, an alert) keeps the rows' inset, never touching the card's edge
    (1 Nov: Delete theme and Save theme sat on the card's corner). */
-.settings-rows > :not([data-slot="settings-row"]):not(:has([data-slot="settings-row"])) { padding:12px 16px; }
-.settings-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 16px; min-height:66px; min-width:0; border-top:1px solid var(--hairline); margin-top:-1px; }
+.settings-rows:where(:not(.settings-empty)) > :not([data-slot="settings-row"]):not(:has([data-slot="settings-row"])) { padding:var(--page-row-pad); }
+.settings-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:var(--page-row-pad); min-height:66px; min-width:0; border-top:1px solid var(--hairline); margin-top:-1px; }
 .settings-disclosure > summary {
   display:grid; grid-template-columns:auto minmax(0,1fr) fit-content(45%); gap:4px 8px;
-  min-height:var(--header-h); padding:12px 16px; font-size:var(--text-sm); font-weight:500;
+  min-height:var(--header-h); padding:var(--page-row-pad); font-size:var(--text-sm); font-weight:500;
 }
 .settings-disclosure > summary > span:last-child { font-size:var(--text-xs); font-weight:400; }
 .settings-disclosure > .settings-row:not(:has(.settings-row-description)) { min-height:var(--header-h); }
@@ -60,12 +60,12 @@
 .settings-badge.ok { color:var(--success); border-color:color-mix(in oklch, var(--success), transparent 55%); }
 .settings-code { font:var(--text-xs)/1.45 var(--mono); background:var(--muted); color:var(--foreground); padding:1px 5px; border-radius:5px; overflow-wrap:anywhere; }
 .settings-page .search-field { margin-bottom:16px; }
-.settings-empty { padding:24px 16px; text-align:center; font-size:var(--text-sm); color:var(--muted-foreground); }
-.settings-empty strong { display:block; color:var(--foreground); font-weight:500; margin-bottom:2px; }
+.settings-empty { display:grid; gap:var(--space-1); padding:var(--space-6) var(--space-4); text-align:center; font-size:var(--text-sm); color:var(--muted-foreground); }
+.settings-empty strong { color:var(--foreground); font-weight:500; }
 /* Keep the shared group edge for alignment with forms and bulk actions. Only the row dividers show. */
 .settings-mode .settings-page .settings-group > .settings-rows { background:transparent; border-color:transparent; }
 .settings-mode .settings-page .settings-row:not(.settings-actions) { min-height:68px; }
-.settings-mode .settings-page .settings-row-description { margin-top:4px; }
+.settings-mode .settings-page .settings-row-description { margin-top:var(--space-1); }
 /* A sidebar or split pane can leave much less room than the window width suggests.
    Keep compact switches beside their descriptions, even when larger fields need a line. */
 .settings-page > [role="tabpanel"] { container:settings-panel / inline-size; }
@@ -106,7 +106,7 @@
   .settings-theme-color { grid-template-columns:auto minmax(0,1fr); }
   .settings-theme-color > span { grid-column:1 / -1; }
 }
-.settings-actions { min-height:52px; }
+.settings-actions { min-height:var(--header-h); }
 .settings-actions .settings-notice { margin:0; }
 /* Cards: an account, a server or a form on a Settings page. Stacked cards keep one gap. */
 .settings-card, .settings-form, .settings-stack { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; }
@@ -131,7 +131,7 @@
   .archived-row .settings-row-control { grid-column:1 / -1; }
 }
 /* Fields and segmented groups use the shared Button height. Switches and icon actions keep their own shape. */
-.settings-page { --settings-control-h:var(--page-control-h); --settings-field-gap:8px; }
+.settings-page { --settings-control-h:var(--page-control-h); --settings-field-gap:var(--space-2); }
 .settings-page .segmented { max-width:100%; }
 .settings-field-stack { display:grid; min-width:0; gap:var(--settings-field-gap); }
 .settings-row.stacked .settings-field-stack { width:100%; }
