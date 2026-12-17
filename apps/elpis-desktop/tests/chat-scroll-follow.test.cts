@@ -105,7 +105,7 @@ test('a streaming reply follows only a reader at the bottom', async () => {
   } finally { await f.close(); }
 });
 
-test('switching back opens the latest reply; sending pins to the bottom; the gutter is reserved', async () => {
+test('switching back opens the latest reply; sending leaves room below the prompt; the gutter is reserved', async () => {
   const chat = Array.from({ length: 30 }, (_, i) => [`s${i}`, `Scroll prompt ${i}`, `Scroll reply ${i}: ${'text that fills a line '.repeat(12)}`]);
   const f = await fixture({ width: 1100, height: 750, chat });
   try {
@@ -128,12 +128,26 @@ test('switching back opens the latest reply; sending pins to the bottom; the gut
     await page.locator('.chat-scroll').evaluate((s: HTMLElement) => { s.scrollTop -= 300; });
     await page.waitForTimeout(300);
     assert.ok((await view(page)).gap > 200);
-    // C8: sending from anywhere shows the new message at the bottom.
+    // C8: The reply fills the space below the prompt before the transcript moves.
     await f.composer.fill('Pinned after sending');
     await f.composer.press('Enter');
     await page.getByText('Pinned after sending', { exact: true }).waitFor();
-    await page.waitForTimeout(600);
-    assert.ok((await view(page)).gap <= 2, `C8: a sent message pins to the bottom (${JSON.stringify(await view(page))})`);
+    const promptTop = () => page.evaluate(() => {
+      const scroller = document.querySelector('.chat-scroll')!;
+      return Array.from(scroller.querySelectorAll('.message.user')).at(-1)!
+        .getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    });
+    const first = await promptTop();
+    assert.ok(first >= 0 && first < 80, `C8: prompt starts near the top (${first}px)`);
+    const ids = { threadId: 'chat-a', turnId: 't-new' };
+    f.emit('message', { method: 'item/started', params: { ...ids, item: { id: 'answer', type: 'agentMessage', text: '', status: 'inProgress' } } });
+    const append = (delta: string) => f.emit('message', { method: 'item/agentMessage/delta', params: { ...ids, itemId: 'answer', delta } });
+    append('A short reply.');
+    await page.getByText('A short reply.', { exact: true }).waitFor();
+    assert.ok(Math.abs(await promptTop() - first) <= 2, 'The first lines leave the prompt in place');
+    append('\n\n' + 'Longer paragraph.\n\n'.repeat(50) + 'Last line.');
+    await page.getByText('Last line.', { exact: true }).waitFor();
+    assert.ok(await promptTop() < 0 && (await view(page)).gap <= 2, 'The last line stays visible after the reply fills the viewport');
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
