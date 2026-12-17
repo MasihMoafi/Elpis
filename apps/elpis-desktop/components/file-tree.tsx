@@ -11,6 +11,7 @@ import { fileKind } from "@/components/file-cards";
 import { SearchField } from "@/components/ui/search-field";
 import { api } from "@/lib/api";
 import {
+  dirKey,
   loadDir,
   loadNames,
   openFile,
@@ -362,7 +363,7 @@ const FileTreeContent = memo(function FileTreeContent({
       );
   } else if (!rows.length)
     body = note(
-      files.dirs[`${cwd}\0\0${hidden ? 1 : 0}`]?.status === "error" ? "Couldn’t read this folder." : "Loading…",
+      dirs[dirKey(cwd, "", hidden)]?.status === "error" ? "Couldn’t read this folder." : "Loading…",
     );
   else
     body = visible.map(row =>
