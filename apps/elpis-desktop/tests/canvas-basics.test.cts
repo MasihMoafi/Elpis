@@ -803,6 +803,13 @@ test('drawing Ledger work keeps the cards editable and refuses changed records a
     await f.agentCount(2, 'one card per pending item');
     await f.wires.first().waitFor();
     assert.deepEqual(await f.titles(), ['BOX · Measure the draft', 'FIT · Check the fit']);
+    const layout = await f.canvas.locator('.react-flow__node .agent-node').evaluateAll(cards => cards.map(card => {
+      const row = card.querySelector('.agent-node-meta')!;
+      return { height: card.clientHeight, cropped: row.scrollWidth > row.clientWidth + 1 };
+    }));
+    assert.equal(layout.length, 3);
+    assert.ok(layout.every(card => Math.abs(card.height - layout[0]!.height) <= 1), 'one- and two-line cards share a centre line');
+    assert.ok(layout.every(card => !card.cropped), 'the status beside the model is readable');
     const drawn = await f.saved();
     const [a, b] = drawn.nodes.filter(node => node.type === 'agent');
     assert.deepEqual(drawn.edges.map(edge => [edge.source, edge.target]), [[a?.id, b?.id]]);
