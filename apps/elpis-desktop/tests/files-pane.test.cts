@@ -198,6 +198,28 @@ test('Files returns to the list after compact browsing and respects an explicit 
   } finally { await f.close(); }
 });
 
+test('editing a preview keeps the file while its folder changes on disk', async () => {
+  const f = await open();
+  try {
+    await openFilesTab(f);
+    await f.row('src').click();
+    await f.row('app.ts').click();
+    const editor = f.editor('src/app.ts');
+    const changed = '// keep this draft';
+    await editor.fill(changed);
+    await editor.press('End');
+    await f.page.keyboard.type(' while refreshing');
+    await fs.writeFile(path.join(CWD, 'src/new.ts'), '// new sibling');
+    await f.side.getByRole('button', { name: 'Refresh files' }).click();
+    await f.row('new.ts').click();
+    assert.equal(await f.editor('src/new.ts').inputValue(), '// new sibling');
+    await f.tabs.getByRole('tab', { name: /app\.ts/ }).click();
+    assert.equal(await editor.inputValue(), changed + ' while refreshing');
+    assert.equal(await fs.readFile(path.join(CWD, 'src/app.ts'), 'utf8'), PROJECT['src/app.ts']);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Markdown opens as a document; source editing and relative links/images keep their file context', async () => {
   for (const colorScheme of ['light']) {
     const f = await open({ colorScheme });

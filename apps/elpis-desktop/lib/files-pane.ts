@@ -418,6 +418,7 @@ export function setFileView(cwd: string, path: string, view: "source" | "preview
 }
 /** The tab stays; a preview that is edited or double-clicked is kept. */
 export function keep(cwd: string, path: string) {
+  if (!paneOf(cwd).open.some(file => file.path === path && file.preview)) return;
   patchPane(cwd, pane => ({ open: pane.open.map(file => (file.path === path ? { ...file, preview: false } : file)) }));
 }
 function checkpoint(key: string, discard = false) {
@@ -510,7 +511,7 @@ export type Row =
       siblings: number;
     }
   | { kind: "note"; key: string; depth: number; text: string };
-export function treeRows(cwd: string, pane: Pane, dirs: Record<string, Listing>): Row[] {
+export function treeRows(cwd: string, pane: Pick<Pane, "hidden" | "expanded">, dirs: Record<string, Listing>): Row[] {
   const rows: Row[] = [];
   const walk = (dir: string, depth: number) => {
     const listing = dirs[dirKey(cwd, dir, pane.hidden)];

@@ -21,6 +21,9 @@ import {
   toggleDir,
   treeRows,
   useFiles,
+  type FilesState,
+  type Names,
+  type Pane,
   type Row,
 } from "@/lib/files-pane";
 import { isAudioPath } from "@/lib/audio-path.mts";
@@ -117,13 +120,33 @@ function marked(text: string, query: string) {
   return [...parts, text.slice(at)];
 }
 
-/** The Files tab's left side: a filter that finds by name (and by contents after "?") and the project's tree, one folder read at
- * a time. The tree is Claude's: folders open and close, arrows move, Right and Left open and close, a path asked for from a
- * reply is opened on the way to it, selected and brought into view. */
-export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path: string, keep: boolean, line?: number) => void }) {
-  const files = useFiles(),
-    pane = paneIn(files, cwd),
-    { hidden } = pane;
+type TreeProps = { cwd: string; onOpenFile?: (path: string, keep: boolean, line?: number) => void };
+type TreeContent = TreeProps & Pick<Pane, "hidden" | "expanded" | "selected" | "active" | "reveal"> & {
+  dirs: FilesState["dirs"];
+  names: Names | undefined;
+};
+
+/** Document edits change the Files store, but the tree only needs the listing and navigation state. */
+export function FileTree(props: TreeProps) {
+  const files = useFiles();
+  const { hidden, expanded, selected, active, reveal } = paneIn(files, props.cwd);
+  return (
+    <FileTreeContent
+      {...props}
+      hidden={hidden}
+      expanded={expanded}
+      selected={selected}
+      active={active}
+      reveal={reveal}
+      dirs={files.dirs}
+      names={files.names[props.cwd]}
+    />
+  );
+}
+
+const FileTreeContent = memo(function FileTreeContent({
+  cwd, onOpenFile, hidden, expanded, selected, active, reveal, dirs, names,
+}: TreeContent) {
   const [filter, setFilter] = useState(""),
     [problem, setProblem] = useState(""),
     [focus, setFocus] = useState<string | null>(null),
@@ -138,8 +161,8 @@ export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path:
     refresh(cwd);
   }, [cwd]);
   useEffect(() => {
-    for (const dir of ["", ...pane.expanded]) void loadDir(cwd, dir, hidden);
-  }, [cwd, hidden, pane.expanded]);
+    for (const dir of ["", ...expanded]) void loadDir(cwd, dir, hidden);
+  }, [cwd, hidden, expanded]);
   useEffect(() => {
     if (mode === "names") void loadNames(cwd);
   }, [mode, cwd]);
@@ -163,26 +186,25 @@ export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path:
     };
   }, [mode, query, cwd]);
 
-  const rows = useMemo(() => treeRows(cwd, pane, files.dirs), [cwd, pane, files.dirs]);
-  const names = files.names[cwd],
-    ranked = useMemo(
-      () => (mode === "names" && Array.isArray(names) ? rankFiles(names, filter) : []),
-      [mode, names, filter],
-    );
+  const rows = useMemo(() => treeRows(cwd, { expanded, hidden }, dirs), [cwd, expanded, hidden, dirs]);
+  const ranked = useMemo(
+    () => (mode === "names" && Array.isArray(names) ? rankFiles(names, filter) : []),
+    [mode, names, filter],
+  );
 
   // A file asked for from a reply: bring its row into view once the folders on the way have been read, and mark it for a moment.
   useEffect(() => {
-    if (!pane.reveal || done.current === pane.reveal || !pane.selected || mode !== "tree") return;
+    if (!reveal || done.current === reveal || !selected || mode !== "tree") return;
     const row = [...(box.current?.querySelectorAll<HTMLElement>("[data-path]") ?? [])].find(
-      item => item.dataset.path === pane.selected,
+      item => item.dataset.path === selected,
     );
     if (!row) return;
-    done.current = pane.reveal;
+    done.current = reveal;
     row.scrollIntoView({ block: "nearest" });
-    setFlash(pane.selected);
+    setFlash(selected);
     const timer = setTimeout(() => setFlash(null), 1200);
     return () => clearTimeout(timer);
-  }, [pane.reveal, pane.selected, rows, mode]);
+  }, [reveal, selected, rows, mode]);
 
   const open = useCallback(
     (path: string, dir: boolean, keep: boolean, line?: number) => {
@@ -199,11 +221,14 @@ export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path:
   );
   const onError = useCallback((text: string) => setProblem(text), []);
 
-  const entries = rows.filter((row): row is Extract<Row, { kind: "entry" }> => row.kind === "entry");
+  const entries = useMemo(
+    () => rows.filter((row): row is Extract<Row, { kind: "entry" }> => row.kind === "entry"),
+    [rows],
+  );
   const stop =
     mode === "tree"
-      ? pane.selected && entries.some(row => row.path === pane.selected)
-        ? pane.selected
+      ? selected && entries.some(row => row.path === selected)
+        ? selected
         : entries[0]?.path
       : focus;
   const windowed = mode === "tree" && rows.length > 100;
@@ -262,8 +287,8 @@ export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path:
       name={path.slice(path.lastIndexOf("/") + 1)}
       depth={0}
       dir={false}
-      selected={pane.selected === path}
-      current={pane.active === path}
+      selected={selected === path}
+      current={active === path}
       flash={false}
       tab={false}
       {...(where === undefined ? {} : { where })}
@@ -358,8 +383,8 @@ export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path:
           siblings={row.siblings}
           dir={row.dir}
           expanded={row.expanded}
-          selected={pane.selected === row.path}
-          current={pane.active === row.path}
+          selected={selected === row.path}
+          current={active === row.path}
           flash={flash === row.path}
           tab={stop === row.path}
           onError={onError}
@@ -412,4 +437,4 @@ export function FileTree({ cwd, onOpenFile }: { cwd: string; onOpenFile?: (path:
       )}
     </>
   );
-}
+});
