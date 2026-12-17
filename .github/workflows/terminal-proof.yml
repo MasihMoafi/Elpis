@@ -1,4 +1,4 @@
-name: Terminal and reconnect checks
+name: Phone placement and keyboard checks
 on:
   push:
     branches: [verify/terminal-1217]
@@ -6,9 +6,12 @@ permissions:
   contents: read
   actions: read
 jobs:
-  verify:
+  interactions:
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -19,44 +22,16 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: 50072796691
-          name: unverified-diagnostic-runtime
-          path: candidate
-      - name: Check packaged runtime source and hashes
-        id: provenance
-        working-directory: candidate
-        run: |
-          test "$(cat runtime-source.txt)" = d771450df01e93f345d3c54f4c4fcfd6baa660c5
-          sha256sum --check runtime-SHA256SUMS
-          chmod +x elpis bwrap codex-code-mode-host
-          mkdir -p codex-resources
-          ln -s ../bwrap codex-resources/bwrap
-          echo "$PWD" >> "$GITHUB_PATH"
-          command -v tmux || sudo -n apt-get install -y --no-install-recommends tmux
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50083965138
+          run-id: 50086679876
           name: renderer-unverified
           path: apps/elpis-desktop/out
-      - name: Check and prepare the isolated desktop and browser
-        if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
-        working-directory: apps/elpis-desktop
+      - name: Trace the same release with test data
         env:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
         run: |
-          test "$(cat out/.commit)" = 669467178b6e504584c9e38b0e2581b60d97f6a8
-          npm ci --ignore-scripts --no-audit --no-fund --prefix ../../tools/elpis-claude
+          test "$(cat out/.commit)" = a8c07a3d7b2e1ee517a406dd8a1c5d99ef31643a
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
           npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
-      - name: Drop the connection while a long-running tool owns a receipt
-        if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
-        working-directory: apps/elpis-desktop
-        env:
-          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
-          ELPIS_CHROMIUM: /usr/bin/google-chrome
-          CHECK_LONG_TRANSFER: '1'
-        run: timeout 120s node tests/app-fix-2.runtime.mts "$GITHUB_WORKSPACE/candidate/elpis" --only-follow
+          node --test --test-concurrency=1 --test-name-pattern='phone-sized|both pinned assistants|short replies|text menu fits|Zen hides routine' tests/matilda-pin-pet.test.cts tests/matilda-badge.test.cts tests/app-menus.test.cts
