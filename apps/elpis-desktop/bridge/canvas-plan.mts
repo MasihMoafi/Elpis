@@ -170,13 +170,12 @@ export function promptFor(
     // State the requested agent count explicitly to prevent the planner from collapsing a team into one agent.
     "The team the goal names wins. When the goal says how many agents to use, or what each one does, build exactly " +
       "that team: one agent for each one it names, with the job and the order it gives, even where a rule below " +
-      'would merge or drop them; mode is then "team". An agent it names that only reads or checks writes what it ' +
-      "finds to a markdown file.",
-    "Every agent writes: code or, for research and decisions, a markdown file in its own folder.",
-    "Elpis assigns each agent its report path at run time. Never invent or reuse one. " +
-      "For a report alone, use an empty folders list and describe the evidence to collect.",
+      'would merge or drop them; mode is then "team".',
+    "Assign project folders only to the agents editing project files. For an inspection or check, use an empty folders list. " +
+      "When the plan edits project files, checks return their evidence in the run without writing files. " +
+      "For a plan entirely about reports, Elpis assigns each report folder. Never invent or reuse a report path.",
     "Split by independent parts, not by role. An agent handling a feature also handles its tests. Never add a separate tester, reviewer or planner agent.",
-    'folders: copy them from the folder list, the narrowest ones the agent writes; never the whole project, except "." for an agent that must write a file directly in the project root (such as a file the goal names there), which then runs alone. Two agents that run at the same time must not share a folder. Every agent also gets its own folder for its report, so an agent that changes no project files needs none.',
+    'folders: copy them from the folder list, the narrowest ones the agent writes; never the whole project, except "." for an agent that must write a file directly in the project root (such as a file the goal names there), which then runs alone. Two agents that run at the same time must not share a folder.',
     "waitsFor: the keys of the agents this one builds on (a DAG, no loops). Agents that build on nothing wait for nothing, so they run in parallel.",
     "prompt: short and concrete (what to build, where, what to leave alone). title: plain language, 6 words at most. doneWhen: one to three checks anyone can verify. key: a short lowercase word with dashes. name: two to five plain words for the team.",
     models.length

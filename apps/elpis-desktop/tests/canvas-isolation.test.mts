@@ -9,11 +9,13 @@ const two = [task('a', 'implement'), task('a-check', 'verify'), task('b', 'imple
 const one = [task('a', 'implement'), task('a-check', 'verify')];
 const KEPT = 'Kept for inspection: /p/demo-elpis/g1/a (branch elpis/g1/a), /p/demo-elpis/g1/b (branch elpis/g1/b).';
 
-test('a plain Board run carries isolation "worktree" only in a git repository and with more than one writing agent', () => {
+test('a multi-agent project edit uses separate worktrees in a Git repository', () => {
   assert.deepEqual(runPayload('root', 'Team', two, 3, true), { rootThreadId: 'root', name: 'Team', tasks: two, maxConcurrency: 3, isolation: 'worktree' });
   // Not a repository (or not known to be one): the engine would refuse the run, so isolation is left out.
   assert.deepEqual(runPayload('root', 'Team', two, 3, false), { rootThreadId: 'root', name: 'Team', tasks: two, maxConcurrency: 3 });
-  // One writer has no one to clash with; the checks are not writers.
+  const reviewed = [...one, { ...one[0]!, id: 'editor-review', kind: 'explore', writeScopes: [] }];
+  assert.equal(runPayload('root', 'Team', reviewed, 3, true).isolation, 'worktree');
+  // A single agent plus its standard check keeps the existing one-agent behavior.
   assert.equal('isolation' in runPayload('root', 'Team', one, 3, true), false);
 });
 

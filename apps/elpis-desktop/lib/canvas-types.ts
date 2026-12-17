@@ -106,7 +106,7 @@ export type TaskStatus = "pending" | "running" | "succeeded" | "failed" | "block
 export type RunTask = {
   ledgerTaskId?: string;
   id: string;
-  kind: "implement" | "verify" | "join";
+  kind: "implement" | "explore" | "verify" | "join";
   parts?: string[];
   output?: string;
   flow?: boolean;

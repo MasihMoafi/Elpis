@@ -3,7 +3,9 @@ type IsolationTask = { kind: string; ledgerTaskId?: string };
 export const requiresIsolation = (tasks: IsolationTask[]) => tasks.some(task => task.ledgerTaskId);
 
 export const wantsIsolation = (tasks: IsolationTask[]) =>
-  requiresIsolation(tasks) || tasks.filter(task => task.kind === "implement").length > 1;
+  requiresIsolation(tasks) ||
+  (tasks.some(task => task.kind === "implement") &&
+    tasks.filter(task => task.kind === "implement" || task.kind === "explore").length > 1);
 
 /** Ledger work stays separate from the project until review, even for one writer. */
 export function worktreesEnabled(tasks: IsolationTask[], repository: boolean) {

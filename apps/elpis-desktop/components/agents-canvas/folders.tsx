@@ -91,7 +91,7 @@ export function FolderPicker({
             {folders === null
               ? "Loading the project's folders…"
               : !value.length && reportOnly
-                ? "Report folder only"
+                ? (own ? "Report folder only" : "Read only · evidence in chat")
                 : !value.length && folders.length
                   ? "Auto or choose a project folder…"
                   : left.length

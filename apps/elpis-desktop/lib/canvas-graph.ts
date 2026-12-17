@@ -74,7 +74,12 @@ export const WHOLE_PROJECT = ".";
 export function ownFolders(graph: CanvasGraph): Map<string, string> {
   const taken = new Set<string>(),
     folders = new Map<string, string>();
-  for (const node of agentsOf(graph)) {
+  const agents = agentsOf(graph);
+  // A planned project edit delivers the selected files. Its evidence belongs to the run.
+  // Report boards and templates (which can join files from these folders) still need files.
+  if (!graph.template && agents.some(node => node.data.reportOnly !== undefined && node.data.writeScopes.length > 0) &&
+      !agents.some(node => node.data.join || node.data.ledgerTaskId || node.data.ledgerReview)) return folders;
+  for (const node of agents) {
     const base =
       node.data.title
         .normalize("NFKD")

@@ -257,7 +257,7 @@ export function AgentDashboard({
         </div>
         <div>
           <dt>May write</dt>
-          <dd>{[own, ...data.writeScopes.map(folderLabel)].join(", ")}</dd>
+          <dd>{[own, ...data.writeScopes.map(folderLabel)].filter(Boolean).join(", ") || "Read only"}</dd>
         </div>
         <div>
           <dt>Prompt</dt>

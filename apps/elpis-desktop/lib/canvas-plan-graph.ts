@@ -19,9 +19,7 @@ import {
   arrange,
 } from "./canvas-graph.ts";
 
-/** The graph as the tasks Elpis runs, or what is missing first. Notes are not sent. Each agent is a writer followed by
- * its own check (a verify task, which Elpis requires after every writer, writing only its report); an agent wired after it waits
- * for that check and the original result, so it receives both the answer and its verification. */
+/** Each wired successor receives both the previous answer and its verification. Notes stay on the canvas. */
 /** The run in its parts: the Mother's tasks, and the Father agent's (empty within PER_PARENT agents). The Father's part
  * starts after hers has succeeded, so waiting on her agents is dropped from his tasks. */
 export function runParts(graph: CanvasGraph):
@@ -100,16 +98,24 @@ export function runTasks(graph: CanvasGraph):
       };
   }
   const own = ownFolders(graph);
+  const scopesFor = (node: (typeof agents)[number]) => {
+    const folder = own.get(node.id);
+    return folder ? [...node.data.writeScopes.filter(scope => scope !== folder), folder] : node.data.writeScopes;
+  };
   const brief = graph.mother?.brief.trim();
   return {
     tasks: agents.flatMap((node): RunTask[] => {
       const title = node.data.title.trim(),
         prompt = node.data.instruction.trim();
-      const folder = own.get(node.id)!,
-        scopes = [...node.data.writeScopes.filter(scope => scope !== folder), folder];
+      const folder = own.get(node.id), scopes = scopesFor(node);
+      const output = folder
+        ? `Save your result as files inside your allowed folders. ${report(folder, false)} Include the answer and file paths in your final answer so the next agent can use them.`
+        : scopes.length
+          ? "Edit only the requested project files. Give paths and evidence in your final answer. Do not write an extra report."
+          : "Read only. Give your findings and evidence in your final answer. Do not create or change files.";
       const partners = beside(node.id).map(
         other =>
-          `“${other.data.title}” (writes ${[...other.data.writeScopes, own.get(other.id)].join(", ")}): ${other.data.instruction.trim().split("\n")[0]}`,
+          `“${other.data.title}” (${scopesFor(other).join(", ") || "read only"}): ${other.data.instruction.trim().split("\n")[0]}`,
       );
       const alongside = partners.length
         ? `Working alongside you, at the same time:\n${partners.map(line => `- ${line}`).join("\n")}\nDo not write in their folders; leave them what they need as files in yours.`
@@ -149,18 +155,18 @@ export function runTasks(graph: CanvasGraph):
             ...(node.data.join.flow ? { flow: true } : {}),
           } satisfies RunTask,
         ];
-      const work = [
+      const work: RunTask[] = [
         // Every writer receives the shared brief and its own prompt. Its final ACP answer feeds its check and successors.
         {
           id: node.id,
-          kind: "implement" as const,
+          kind: scopes.length ? "implement" : "explore",
           ...(node.data.ledgerTaskId ? { ledgerTaskId: node.data.ledgerTaskId } : {}),
           title,
           instruction: [
             brief && `Goal of the whole run: ${brief}`,
             receives.join("\n"),
             prompt,
-            `Save your result as files inside your allowed folders. ${report(folder, false)} Include the answer and file paths in your final answer so the next agent can use them.`,
+            output,
             graph.template === "voting" && node.id === agents.at(-1)?.id
               ? "Compare the connected agents’ independent answers. Give the majority conclusion and explain disagreements with evidence."
               : "",
@@ -192,9 +198,9 @@ export function runTasks(graph: CanvasGraph):
           id: checkOf(node.id),
           kind: "verify" as const,
           title: `Check: ${title}`.slice(0, 256),
-          instruction: `Check the work of “${title}”. Its prompt was:\n${prompt}\n\n${node.data.check?.trim() || "Run what proves it (the build, the tests, or reading what it wrote) and show the output."} Say plainly whether each of these holds: ${criteria.join("; ")}\n\nChange nothing of its work. ${report(`${folder}/check`, true)}`,
+          instruction: `Check the work of “${title}”. Its prompt was:\n${prompt}\n\n${node.data.check?.trim() || "Run what proves it (the build, the tests, or reading what it wrote) and show the output."} Say plainly whether each of these holds: ${criteria.join("; ")}\n\nChange nothing of its work. ${folder ? report(`${folder}/check`, true) : "Give evidence in your verdict. Do not write files."}`,
           dependsOn: [node.id],
-          writeScopes: [`${folder}/check`],
+          writeScopes: folder ? [`${folder}/check`] : [],
           acceptanceCriteria: [`Each of “${title}”'s criteria is shown to hold or not, with evidence`],
           ...model,
         },

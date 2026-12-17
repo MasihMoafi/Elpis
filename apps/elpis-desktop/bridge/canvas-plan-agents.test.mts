@@ -65,8 +65,8 @@ test("the prompt carries the goal, the folder list, the limit and the planning r
   assert.match(prompt, /Build a small notes app/);
   for (const folder of FOLDERS) assert.match(prompt, new RegExp(`^- ${folder}$`, "m"));
   assert.match(prompt, /at most 4 agents/i);
-  assert.match(prompt, /Every agent writes/);
-  assert.match(prompt, /markdown file in its (own )?folder/i);
+  assert.match(prompt, /checks return their evidence in the run without writing files/i);
+  assert.match(prompt, /Elpis assigns each report folder/i);
   assert.match(prompt, /split by independent parts, not by role/i);
   assert.match(prompt, /its tests/i);
   assert.match(prompt, /never the whole project/i);

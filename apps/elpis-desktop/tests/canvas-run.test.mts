@@ -103,3 +103,21 @@ test('starter and added agents get distinctive, unique names', async () => {
   assert.equal(new Set(added.map(node => node.data.title)).size, 8);
   assert.equal(new Set(added.map(node => `${node.position.x},${node.position.y}`)).size, 8, 'eight additions never overlap');
 });
+
+test('a project edit with a separate reviewer delivers the requested file without extra report files', async () => {
+  const { agent, wire } = await import('../lib/canvas-graph.ts');
+  const writer = agent('Write guide', 'Update guide/Workflows.md', { writeScopes: ['guide'], reportOnly: false });
+  const reader = agent('Read guide', 'Compare the guide with the button labels.', { reportOnly: true });
+  const graph = { name: 'Board guide', nodes: [writer, reader], edges: [wire(writer, reader)] };
+  const result = runTasks(graph);
+  if ('error' in result) assert.fail(result.error);
+  const [write, verify, review] = result.tasks;
+  assert.deepEqual(result.tasks.map(t => [t.kind, t.writeScopes]), [
+    ['implement', ['guide']], ['verify', []], ['explore', []], ['verify', []],
+  ]);
+  assert.deepEqual(review!.dependsOn, [write!.id, verify!.id]);
+  for (const step of result.tasks) assert.doesNotMatch(step.instruction, /report\.md|undefined\/check/);
+  const reports = runTasks({ ...graph, nodes: [reader], edges: [] });
+  if ('error' in reports) assert.fail(reports.error);
+  assert.deepEqual(reports.tasks.map(t => t.writeScopes), [['agents/read-guide'], ['agents/read-guide/check']]);
+});
