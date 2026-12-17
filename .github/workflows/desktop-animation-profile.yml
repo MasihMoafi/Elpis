@@ -1,4 +1,4 @@
-name: Check typing and file opening on the packaged renderer
+name: Measure file tab scrolling and synchronous layout
 on:
   workflow_dispatch:
 permissions:
@@ -15,30 +15,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: ca5b6a00f7579ac61023fc778557af75e80bd337
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26.1.0'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: 50095711220
+          run-id: 50100654588
           name: renderer-unverified
           path: apps/elpis-desktop/out
       - name: Trace the same release with test data
         env:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
-          ELPIS_SPEED_LARGE: '1'
-          ELPIS_SPEED_EVIDENCE: ${{ runner.temp }}/measure
         run: |
-          test "$(cat out/.commit)" = 7854fbf5a7fbd5753f7c3926ff3d555ea18526c8
+          test "$(cat out/.commit)" = ca5b6a00f7579ac61023fc778557af75e80bd337
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
           npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
-          mkdir -p "$ELPIS_SPEED_EVIDENCE"
           export ELPIS_HOME="$RUNNER_TEMP/fixture-home"
-          export ELPIS_PERF_TRACE="$ELPIS_SPEED_EVIDENCE/files.trace"
-          export ELPIS_PERF_REPORT="$ELPIS_SPEED_EVIDENCE/files.json"
+          export ELPIS_PERF_TRACE="$RUNNER_TEMP/files.trace"
+          export ELPIS_PERF_REPORT="$RUNNER_TEMP/files.json"
           mkdir -p "$ELPIS_HOME"
           python3 - <<'PY'
           from pathlib import Path
@@ -47,31 +45,38 @@ jobs:
               global source
               assert source.count(anchor)==1
               source=source.replace(anchor,extra+'\n'+anchor)
-          inject("    await cdp.send('HeapProfiler.collectGarbage');\n    const initial", """
-              await cdp.send('Performance.enable');
-              const origin = (await cdp.send('Performance.getMetrics')).metrics.find(m=>m.name==='NavigationStart').value*1e6;
-              await cdp.send('Profiler.enable');
-              await cdp.send('Profiler.start');""")
-          inject("      rows: document.querySelectorAll", "      start: probe.start, tasks,")
-          inject("      await fs.writeFile(process.env.ELPIS_PERF_TRACE,", """
-                const {profile} = await cdp.send('Profiler.stop');
-                await fs.writeFile(process.env.ELPIS_PERF_TRACE+'.cpu',JSON.stringify({profile,origin}));""")
+          inject('    const cdp = ', """
+              await f.page.evaluate(skipSingle => {
+                const original = Element.prototype.scrollIntoView;
+                Element.prototype.scrollIntoView = function(...args) {
+                  const probe = window.fileProbe;
+                  if (!probe?.start) return original.apply(this,args);
+                  const files = this.matches('.files-bar .task-tab.active');
+                  const only = files && this.parentElement.childElementCount === 1;
+                  const start = performance.now();
+                  if (!(skipSingle && only)) original.apply(this,args);
+                  (probe.calls ??= []).push([+files, +only, performance.now()-start]);
+                };
+                window.addEventListener('click', () => {
+                  const p = window.fileProbe;
+                  if (p?.start) p.bubble = performance.now()-p.start;
+                });
+              }, process.env.SKIP_SINGLE === '1');""")
+          inject("      rows: document.querySelectorAll", "      calls: probe.calls, bubble: probe.bubble,")
           Path('tests/diagnose-file.cts').write_text(source)
           PY
           failed=0
-          for n in 1 2 3 4 5 6; do
-            export ELPIS_SPEED_LABEL="chat-$n"
-            export ELPIS_SPEED_LARGE=$((n % 2))
-            if (( n < 3 )); then testfile=file-opening-performance.test.cts; else testfile=diagnose-file.cts; fi
-            rm -f "$ELPIS_PERF_REPORT" "$ELPIS_PERF_TRACE" "$ELPIS_PERF_TRACE.cpu"
-            if ! node --test "tests/$testfile" > "$RUNNER_TEMP/file.tap" 2>&1; then
-              grep -E '^not ok|^  error: |^  failureType:' "$RUNNER_TEMP/file.tap" | cut -c1-160 || true
-              failed=1
-            fi
-            if ! node --test tests/speed-chat.test.cts > "$RUNNER_TEMP/chat.tap" 2>&1; then
-              grep -E 'not ok|^  error: |^  failureType:' "$RUNNER_TEMP/chat.tap" | cut -c1-160 || true
-              failed=1
-            fi
-            python3 "$GITHUB_WORKSPACE/.github/trace-summary.py"
+          for n in 0 1 1 0 0 1 1 0; do
+            export SKIP_SINGLE="$n"
+            rm -f "$ELPIS_PERF_REPORT" "$ELPIS_PERF_TRACE"
+            node --test tests/diagnose-file.cts > "$RUNNER_TEMP/test.tap" 2>&1 || failed=1
+            python3 - <<'PY'
+          import json, os
+          data = json.load(open(os.environ['ELPIS_PERF_REPORT']))
+          for i, sample in enumerate(data['samples']):
+              print('single-tab',int(os.environ['SKIP_SINGLE']),i,
+                    round(sample['paintMs'],2),sample['longestTaskMs'],round(sample.get('bubble',-1),2),
+                    [[a,b,round(c,2)] for a,b,c in sample.get('calls',[])])
+          PY
           done
           exit "$failed"
