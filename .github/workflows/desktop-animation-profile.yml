@@ -1,13 +1,13 @@
-name: Trace the first file, with and without a crowded folder
+name: Verify folder navigation and typing in a streaming chat
 on:
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
-  opening:
+  interactions:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 18
     defaults:
       run:
         working-directory: apps/elpis-desktop
@@ -21,22 +21,65 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: 50162152516
+          run-id: 50149063769
+          name: renderer
+          path: apps/elpis-desktop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50165554807
           name: renderer-unverified
-          path: apps/elpis-desktop/out
-      - name: Trace the first click, file data and painted content
+          path: ${{ runner.temp }}/candidate
+      - name: Trace keyboard input and file opening on the packaged renderer
         env:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
         run: |
-          test "$(cat out/.commit)" = "0d0af183e999d5087de805991096879f0e91bcbd"
+          test "$(cat out/.commit)" = afc913505096ec8e35b5ca957d291805a370fad7
           npm ci --ignore-scripts --no-audit --no-fund
           npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           export ELPIS_HOME="$RUNNER_TEMP/test-home"
           mkdir -p "$ELPIS_HOME"
-          export ELPIS_PERF_TRACE=1
-          export ELPIS_TEST_STATIC_DIR="$PWD/out"
-          for run in 1 2 3; do
-            echo "First open $run"
-            node --test tests/busy-files.cts
+          test "$(cat "$RUNNER_TEMP/candidate/.commit")" = 05a360d7371c00242cea98255ff8f508ca99be2b
+          for pair in 1 2 3 4 5; do
+            for renderer in "$PWD/out" "$RUNNER_TEMP/candidate"; do
+              export ELPIS_TEST_STATIC_DIR="$renderer"
+              echo "PAIR $pair $(cat "$renderer/.commit")"
+              for test in busy-files busy-input busy-joint; do
+                node --test "tests/$test.cts" || echo "Failed $test" >> "$RUNNER_TEMP/failures"
+              done
+            done
           done
+          test ! -f "$RUNNER_TEMP/failures"
+  edit-and-undo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: apps/elpis-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 05a360d7371c00242cea98255ff8f508ca99be2b
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50165554807
+          name: renderer-unverified
+          path: apps/elpis-desktop/out
+      - name: Exercise real keyboard selection, editing and undo in isolation
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+        run: |
+          test "$(cat out/.commit)" = "$(git rev-parse HEAD)"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          export ELPIS_HOME="$RUNNER_TEMP/test-home"
+          mkdir -p "$ELPIS_HOME"
+          node --test --test-name-pattern='typing around math|plain roots|immediate Send' tests/composer-keys.test.cts
+          node --test tests/file-opening-performance.test.cts
