@@ -45,7 +45,7 @@ jobs:
         if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
         with:
           github-token: ${{ github.token }}
-          run-id: 50075038078
+          run-id: 50080547661
           name: renderer-unverified
           path: apps/elpis-desktop/out
       - name: Follow the original child after closing and reopening the desktop server
@@ -55,7 +55,7 @@ jobs:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
         run: |
-          test "$(cat out/.commit)" = db3a21a0f18a9464df8f1a77fe70cc6d093c98ae
+          test "$(cat out/.commit)" = 5d026018fdcbf17fa4e4bd13149558ca21710e97
           npm ci --ignore-scripts --no-audit --no-fund --prefix ../../tools/elpis-claude
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
