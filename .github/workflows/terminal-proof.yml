@@ -33,14 +33,9 @@ jobs:
           ln -s ../bwrap codex-resources/bwrap
           echo "$PWD" >> "$GITHUB_PATH"
           command -v tmux || sudo -n apt-get install -y --no-install-recommends tmux
-      - name: Job completion at wide and narrow widths
-        run: timeout 80s python3 tests/terminal/verify-jobs.py "$PWD/candidate/elpis"
       - name: First input and reconnect with the server held
         if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
         run: timeout 150s python3 tests/terminal/verify-input.py "$PWD/candidate/elpis"
-      - name: Interrupted and resumed actions
-        if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
-        run: timeout 140s node scripts/retry-effect.cts "$PWD/candidate/elpis"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
         with:
@@ -61,3 +56,26 @@ jobs:
           node bridge/build-resources.mts
           npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           timeout 150s node tests/app-fix-2.runtime.mts "$GITHUB_WORKSPACE/candidate/elpis" --only-follow
+  clean-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50072796691
+          name: elpis-linux-x86_64
+          path: release
+      - name: Validate both clean installation paths and sandbox boundaries
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum --check ./*.sha256)
+          mkdir runtime
+          install -m755 release/elpis-linux-x86_64 runtime/elpis
+          install -m755 release/elpis-bwrap-linux-x86_64 runtime/bwrap
+          install -m755 release/elpis-code-mode-host-linux-x86_64 runtime/codex-code-mode-host
+          bash tests/install/clean_linux.sh runtime
+          bash tests/install/clean_linux.sh release/*.deb

@@ -218,6 +218,15 @@ export async function check(name: string, run: () => Promise<void>) {
   try { await run(); results.push({ name, ok: true }); console.log(`PASS ${name}`); }
   catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (followOnly) {
+      console.log("FOLLOW", message.slice(0, 380), error instanceof Error ? error.stack?.split("\n").filter(line => line.includes("runtime.mts")).slice(0, 2) : "");
+      console.log("FOLLOW view", await page.evaluate(() => ({
+        rows: document.querySelectorAll(".thread-row").length,
+        parents: document.querySelectorAll(".thread-disclosure").length,
+        links: Array.from(document.querySelectorAll(".thread-relation")).map(n => [n.getAttribute("aria-label")?.split(":")[0], n.getClientRects().length]),
+        active: document.querySelector(".composer textarea")?.getAttribute("placeholder"),
+      })).catch(() => null));
+    }
     results.push({ name, ok: false, error: String(message).split('\n')[0] }); console.log(`FAIL ${name}: ${String(message).split('\n')[0]}`);
     await page?.screenshot({ path: path.join(root, `failed-${results.length}.png`) }).catch(() => {});
     await page?.keyboard.press('Escape').catch(() => {});

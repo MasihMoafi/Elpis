@@ -147,7 +147,11 @@ trust_level = "trusted"
         return tm("capture-pane", "-p", "-t", "test")
 
     def shown(label, predicate):
-        wait(label, lambda: predicate(screen()))
+        try:
+            wait(label, lambda: predicate(screen()))
+        except RuntimeError:
+            print(label, "visible rows", [s.strip()[:160] for s in screen().splitlines() if s.strip()][-12:])
+            raise
 
     def keys(*args):
         tm("send-keys", "-t", "test", *args)
@@ -171,6 +175,7 @@ trust_level = "trusted"
             if not relay.blocked.is_set():
                 raise RuntimeError(case + " no app-server response held")
             print(f"{case} no_visible_edit_after_ms={(now()-start)*1000:.1f} while blocked", flush=True)
+            print(case, "blocked rows", [s.strip()[:160] for s in screen().splitlines() if s.strip()][-12:], flush=True)
             late.append(case)
             relay.flow.set()
             shown(case + " retained after release", lambda s: draft(s, expected))
@@ -211,7 +216,9 @@ trust_level = "trusted"
         print(f"BOOT_PICKER launch_to_picker_ms={(now()-launched)*1000:.1f}", flush=True)
         hold()
         selected = now()
-        measure("BOOT_SELECTION", selected, "Z", "Enter", "Z")
+        keys("Enter")
+        shown("selected composer", lambda s: "Resuming session" in s and any(x.startswith("› ") for x in s.splitlines()))
+        measure("BOOT_SELECTION", selected, "Z", "Z")
         shown("restored history and retained edit", lambda s: reply in s and draft(s, "Z"))
         print(f"BOOT_SELECTION selection_to_history_including_hold_ms={(now()-selected)*1000:.1f}", flush=True)
         keys("BSpace")
