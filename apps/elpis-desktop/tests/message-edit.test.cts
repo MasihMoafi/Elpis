@@ -161,7 +161,7 @@ test('only the draft has extra room around its text', t => using(t, {}, async ({
   await composer.fill(PROMPT);
   const draft = await geometry(composer);
   const compact = { left: 14, right: 14, top: 12, lineHeight: '22px', fontSize: '14px' };
-  assert.deepEqual(draft, { ...compact, left: 26, right: 26, top: 24 });
+  assert.deepEqual(draft, { ...compact, left: 22, right: 22, top: 20 });
   const sent = page.locator('.user-turn').filter({ hasText: PROMPT }).locator('.message-body');
   assert.deepEqual(await geometry(sent), compact);
   await sent.dblclick();

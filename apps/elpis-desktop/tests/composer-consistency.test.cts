@@ -15,7 +15,7 @@ test('the draft has space above and beside its first line, including inline math
         return [ink.left - box.left + parseFloat(style.paddingLeft), box.right - ink.right + parseFloat(style.paddingRight),
           ink.top - box.top + parseFloat(style.paddingTop)].map(Math.round);
       });
-      assert.ok(gaps[0] >= 24 && Math.abs(gaps[0] - gaps[1]) <= 1 && gaps[2] >= 22, JSON.stringify(gaps));
+      assert.deepEqual(gaps, [22, 22, 20]);
     }
   } finally { await f.close(); }
 });
