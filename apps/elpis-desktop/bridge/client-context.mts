@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { hasGoalText } from "../lib/goal-objective.mts";
 export { internal_withTurnModels } from "./client-rollout-cache.mts";
 import { BridgeError, object, text, threadId } from "./validate.mts";
 import {
@@ -46,6 +47,7 @@ export async function impl_setGoal(this: DesktopClient, clientState: ClientState
   const expected = edit ? text("expectedObjective" in edit ? edit.expectedObjective : undefined, "original goal") : undefined;
   const target = edit ?? input;
   const objective = clear || status ? undefined : text("objective" in target ? target.objective : undefined, "goal").trim();
+  if (objective !== undefined && !hasGoalText(objective)) throw new BridgeError("Enter a visible goal.");
   return internal_mutate(clientState, id, async () => {
     const { thread } = await internal_rpc(this, clientState, "thread/read", { threadId: id, includeTurns: false });
     if (thread?.id !== id) throw new BridgeError("Elpis returned another thread", 502);

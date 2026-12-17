@@ -81,8 +81,10 @@ for (const colorScheme of ['light', 'dark']) test(`Context goals: set, edit, cle
     await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
     await edit.click();
     assert.equal(await draft.inputValue(), 'Finish the parser and verify Persian متن wrapping.');
-    await draft.fill('   ');
-    assert.equal(await save.isDisabled(), true);
+    for (const blank of ['   ', '\u200b', ' \u200c\u2066\u2069 ']) {
+      await draft.fill(blank);
+      assert.equal(await save.isDisabled(), true);
+    }
     await draft.fill('Revised متن');
     await draft.press('Enter');
     await draft.pressSequentially('second line');

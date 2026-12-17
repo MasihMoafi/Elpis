@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { hasGoalText } from "@/lib/goal-objective.mts";
 import { openRef } from "@/lib/files-pane";
 import { isAudioPath } from "@/lib/audio-path.mts";
 import { errorText } from "@/lib/error-text.mts";
@@ -186,7 +187,7 @@ export function ContextFiles({
       await api(`${base}/goal`, action);
       return readContext<unknown>(endpoint);
     });
-  const objective = edit?.draft.trim();
+  const objective = edit && hasGoalText(edit.draft) ? edit.draft.trim() : "";
   const latest = sources?.goal?.objective;
   const changed = edit && latest !== edit.original;
   const canSave = edit && objective && objective !== edit.original && !changed &&

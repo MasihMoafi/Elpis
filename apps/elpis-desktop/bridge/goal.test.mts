@@ -88,7 +88,7 @@ test("authenticated goal routes preserve runtime state and reject invalid writes
   assert.equal((await get()).goal.objective, "Pass the focused checks.");
   await post({ status: "paused" });
   assert.equal((await get()).goal.status, "paused");
-  const edit = { objective: "Check متن again.", expectedObjective: "Pass the focused checks." };
+  const edit = { objective: "Check هدف\u200cها again.", expectedObjective: "Pass the focused checks." };
   assert.equal((await post({ edit })).status, 200);
   assert.deepEqual(await get(), { goal: { threadId: ID, objective: edit.objective, status: "paused" } });
   assert.deepEqual(calls.findLast(call => call.method === "thread/goal/set")?.params, {
@@ -105,6 +105,8 @@ test("authenticated goal routes preserve runtime state and reject invalid writes
   const before = calls.length;
   for (const body of [
     { objective: " " },
+    { objective: "\u200b" },
+    { edit: { ...edit, objective: " \u200c\u2066\u2069 " } },
     { edit: { ...edit, objective: " " } },
     { edit: { ...edit, status: "active" } },
     { edit: { objective: "Missing original" } },
