@@ -113,6 +113,9 @@ test('a power previews while typing, edits natively and sends the original expre
   await page.keyboard.type('8');
   await eventually(async () => assert.equal(await formula(), '2^{8}'));
   await page.keyboard.press('Control+z');
+  assert.equal(await composer.inputValue(), prefix + '4');
+  // Undo restores the replaced selection. Native selection shows editable source until it collapses.
+  await page.keyboard.press('ArrowRight');
   await eventually(async () => assert.equal(await formula(), '2^{4}'));
   assert.equal(turnsSent(f).length, 0);
   await page.keyboard.press('Enter');
