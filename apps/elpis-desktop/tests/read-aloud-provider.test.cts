@@ -89,7 +89,7 @@ test('read aloud plays an MP3 response through the shared audio player', async (
     assert.deepEqual(played, ['blob:fixture']);
     await view.render(true).props.value!.play('reply', 'Hello.');
     await view.render(true).props.value!.play('reply', 'Hello.');
-    assert.deepEqual(requests, [{ text: 'Hello.' }, { text: 'Hello.', speaker: 'matilda' }], 'replay stays with its speaker');
+    assert.deepEqual(requests, [{ text: 'Hello.' }], 'the same selected voice reuses the same clip across faces');
     assert.equal(view.render().props.value?.error, null);
   } finally { view.dispose(); global.fetch = originalFetch; global.Audio = originalAudio; URL.createObjectURL = create; URL.revokeObjectURL = revoke; }
 });

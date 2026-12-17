@@ -2,14 +2,14 @@
 
 import { scrollOffsets } from "./love-spot-scene.ts";
 import type { Saved } from "./love-spot-types.ts";
-import { useCallback, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { convertToExcalidrawElements, viewportCoordsToSceneCoords } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
 import { appStorage } from "@/lib/projects";
 import { selectedBoardPortrait } from "@/lib/theme-characters";
 import { useMatilda } from "@/components/love-spot-matilda";
-import { api, chatProvider, subscriptionOf, SUBSCRIPTIONS, type Model } from "@/lib/api";
+import { api, chatProvider, subscriptionOf, SUBSCRIPTIONS, type Entry, type Model } from "@/lib/api";
 import { catalogFor, useProviderCatalogs } from "@/lib/model-catalog";
 import { modelSelection } from "@/lib/model-selection";
 import { LOVE_SPOT_MODEL, loveSpotEffort, preferLoveSpotAstra } from "@/lib/love-spot-model.cts";
@@ -19,7 +19,10 @@ import { lightImage } from "@/lib/love-spot";
 import { told } from "@/lib/matilda";
 import type { LoveBoardPages } from "./love-board-pages";
 import { standaloneApp, SUBSCRIPTION_CHOICE, REPLIES_KEY } from "./love-board-shared";
-import type { MatildaVoice } from "./love-board-shared";
+import { pinnedTalk } from "@/lib/love-spot-talk-events";
+import { useSpokenTurn } from "./matilda-auto-voice";
+
+type BoardReply = { thread?: { id: string }; entries?: Entry[]; busy?: boolean; turn?: { id: string }; waitingForPicture?: boolean };
 
 export function useLoveBoardMatilda(previous: LoveBoardPages) {
   const {
@@ -37,7 +40,6 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
     speech,
     setError,
     sendWithBoard,
-    voice,
     mounted,
     noticeStyle,
     persistChange,
@@ -154,15 +156,23 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
     }
     void shared.update({ replies: on }).catch(report);
   };
-  const boardTurn = useRef<string | null>(null);
-  const latestVoice = useRef(voice);
-  latestVoice.current = voice;
-  const wasMuted = useRef(voice.muted);
+  const [boardReply, setBoardReply] = useState<BoardReply | null>(null);
+  const boardTurn = boardReply?.turn?.id;
+  const readingError = useSpokenTurn({
+    threadId: boardReply?.thread?.id, turnId: boardTurn ?? null, busy: !!boardReply?.busy,
+    entries: boardReply?.entries ?? [], disabled: !replies || calling,
+  });
+  useEffect(() => { if (readingError) setError(readingError); }, [readingError, setError]);
   useEffect(() => {
-    if (wasMuted.current && voice.enabled && voice.turnId && voice.turnId === boardTurn.current)
-      speech?.stream("matilda");
-    wasMuted.current = voice.muted;
-  }, [voice, speech]);
+    if (!boardTurn || !boardReply?.busy) return;
+    return pinnedTalk.bb.subscribe(event => {
+      try {
+        const snapshot: BoardReply = JSON.parse(event.data);
+        if (!Array.isArray(snapshot.entries) || !snapshot.entries.some(entry => entry.turnId === boardTurn)) return;
+        setBoardReply(previous => previous?.turn?.id === boardTurn ? { ...previous, ...snapshot } : previous);
+      } catch { /* A later snapshot will carry the full reply. */ }
+    });
+  }, [boardTurn, boardReply?.busy]);
   const matilda = useMatilda({
     ...(page?.session === undefined ? {} : { context: page.session }),
     enabled: () => repliesRef.current,
@@ -189,10 +199,10 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
     },
     send: (text, persona, isCurrent, drawingOnly) =>
       sendWithBoard(async (revision, pageSession) => {
-        boardTurn.current = null;
+        setBoardReply(null);
         // 5 Nov: a board change must not cut her voice. `ready` holds the next turn until she has finished speaking.
         // Her model is the one shared setting (lib/matilda-settings.ts); the bridge applies it to every message.
-        const reply = await api<{ voice: MatildaVoice; turn?: { id: string }; waitingForPicture?: boolean }>("/love-spot/talk", {
+        const reply = await api<BoardReply>("/love-spot/talk", {
           text,
           persona,
           portrait: await selectedBoardPortrait(),
@@ -201,9 +211,7 @@ export function useLoveBoardMatilda(previous: LoveBoardPages) {
           ...(pageSession ? { pageSession } : {}),
         });
         window.dispatchEvent(new Event(MATILDA_CHANGED));
-        boardTurn.current = reply.turn?.id ?? null;
-        if (mounted.current && !reply.waitingForPicture && !latestVoice.current.muted && reply.voice.enabled)
-          speech?.stream("matilda");
+        if (mounted.current && !reply.waitingForPicture) setBoardReply(reply);
         return !reply.waitingForPicture;
       }, isCurrent),
   });

@@ -4,8 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Message, MessageContent } from "@/components/ui/message";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { Choice } from "@/components/settings/rows";
-import { appStorage } from "@/lib/projects";
+import { ReadAloudVoice } from "@/components/read-aloud-voice";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { AttachmentChips } from "@/components/attachment-chips";
@@ -362,12 +361,6 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     speechRef = useRef(speech);
   speechRef.current = speech;
   const preferences = usePreferences();
-  const readerKey = bb ? "elpis-pin-reader" : "elpis-pin-reader-outreach";
-  const [pinReader, setPinReader] = useState<"default" | "matilda">(() => {
-    try { return appStorage().getItem(readerKey) === "default" ? "default" : "matilda"; }
-    catch { return "matilda"; }
-  });
-  const speaker = speech?.pinVoiceChoice ? pinReader : "matilda";
   const voice = chat.voice;
   const sharedVoice = useMatildaSpeech();
   const voiceLoaded = useRef(false);
@@ -397,7 +390,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
   useEffect(() => () => {
     stopPlayback();
     voice.current.suppress = false;
-  }, [stopPlayback, voice]);
+  }, [stopPlayback, voice, speech?.revision]);
   useEffect(() => {
     // The initial muted value is a placeholder. Keep early words until the saved setting arrives.
     // Later pending changes are deliberate mute actions and must stop playback immediately.
@@ -409,14 +402,14 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     const unavailable = speakReplies(voice.current, replies, {
       busy: chat.conversation.busy,
       enabled: !sharedVoice.muted,
-      open: id => speech?.live(id, speaker) ?? null,
+      open: id => speech?.live(id, chat.conversation.thread?.id) ?? null,
     });
     // Said once per opening, not after every reply while the voice stays unavailable.
     if (unavailable && !toldUnavailable.current) {
       toldUnavailable.current = true;
       setVoiceError("The selected read aloud source is unavailable. Check Models & accounts.");
     }
-  }, [speaker, chat.conversation, chat.earlier, chat.profile, sharedVoice.muted, sharedVoice.pending, readerPending, speech, voice]);
+  }, [chat.conversation, chat.earlier, chat.profile, sharedVoice.muted, sharedVoice.pending, readerPending, speech, voice]);
   useEffect(() => {
     if (speech?.error && voice.current.said.has(speech.error.id)) setVoiceError(speech.error.message);
   }, [speech?.error, voice]);
@@ -482,16 +475,7 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
   return (
     <div className="matilda-mini-chat" data-profile={chat.profile} role="dialog" aria-label={`Small chat with ${name}`}>
       <div className="matilda-mini-bar">
-        {speech?.pinVoiceChoice && (
-          <Choice label="Pinned voice" value={pinReader}
-            options={[{ value: "matilda", label: "Jessica" }, { value: "default", label: "ChatGPT" }]}
-            onChange={(value: "default" | "matilda") => {
-              stopPlayback();
-              setPinReader(value);
-              try { appStorage().setItem(readerKey, value); }
-              catch { setVoiceError("Voice changed for this session only."); }
-            }} />
-        )}
+        <ReadAloudVoice />
         {bb && onNavigate && <ZenToggle />}
         <Button
           type="button"

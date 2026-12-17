@@ -66,7 +66,7 @@ test("Matilda's live call uses Juniper without changing the saved Cove voice for
 });
 
 for (const speaker of ["matilda", undefined] as const) {
-  test(`board reading uses ${speaker ? "Juniper for Matilda" : "saved Cove for another character"}`, async t => {
+  test(`board reading uses Sol for ${speaker ?? "another character"}`, async t => {
     const f = await fixture(t, { loveSpotAudio: enabledAudio });
     f.state.voice = "cove";
     Object.assign(f.client, {
@@ -77,10 +77,11 @@ for (const speaker of ["matilda", undefined] as const) {
       send: async () => ({ turn: { id: "board-turn" } }),
     });
     assert.equal((await f.post("love-spot/talk", { text: "Hello", model: "text", provider: "openai" })).status, 200);
+    assert.equal((await f.post("read-aloud/settings", { source: "chatgpt", model: null, voice: "sol" })).status, 200);
     const reading = await f.post("love-spot/voice", { sdp: offer, speaker });
     assert.equal(reading.status, 200);
     await until(() => f.controls.some(event => event.type === "sdp"));
-    assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, speaker ? "juniper" : "cove");
+    assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, "sol");
     await reading.body.cancel();
   });
 }

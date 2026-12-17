@@ -27,14 +27,38 @@ test("a speech thread warmed when a chat's reply actions show is used by its nex
 test("saving another voice retires a warmed reader before the next reply", async t => {
   const f = await fixture(t);
   await f.post("voice/read-aloud/warm", { threadId: CHAT });
-  assert.equal(await f.client.savedReadingVoice(), "juniper");
+  assert.equal((await f.client.voiceStatus()).voice, "juniper");
   assert.equal((await f.post("voice/choice", { voice: "sol" })).status, 200);
-  assert.equal(await f.client.savedReadingVoice(), "sol");
+  assert.equal((await f.client.voiceStatus()).voice, "sol");
   await until(() => f.methods("thread/unsubscribe").length === 1);
   const { controller, reader, next } = await f.open("Read with Sol.");
   await next();
   assert.equal((await next()).type, "sdp");
   assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, "sol");
+  controller.abort();
+  await reader.cancel().catch(() => {});
+});
+
+test("Sol reads a growing reply without changing the saved Juniper call voice", async t => {
+  const f = await fixture(t);
+  const choice = { source: "chatgpt", model: null, voice: "sol" };
+  assert.equal((await f.post("read-aloud/settings", { ...choice, voice: "unknown" })).status, 400);
+  assert.equal((await f.post("read-aloud/settings", choice)).status, 200);
+  assert.equal((await f.client.voiceStatus()).voice, "juniper");
+  const { controller, reader, next } = await f.open("First.", { streaming: true });
+  const session = await next();
+  assert.equal((await next()).type, "sdp");
+  assert.equal(required(f.methods("thread/realtime/start")[0]).params.voice, "sol");
+  await f.post("voice/read-aloud/ready", { id: session.id });
+  await until(() => f.methods("thread/realtime/appendSpeech").length === 1);
+  f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text: "First." });
+  assert.equal((await f.post("voice/read-aloud/more", { id: session.id, text: "Second." })).status, 200);
+  await until(() => f.methods("thread/realtime/appendSpeech").length === 2);
+  assert.equal((await f.post("voice/read-aloud/more", { id: session.id, done: true })).status, 200);
+  f.notify("thread/realtime/transcript/done", { threadId: SPEECH, role: "assistant", text: "Second." });
+  assert.equal((await next()).type, "complete");
+  assert.deepEqual(f.methods("thread/realtime/appendSpeech").map(row => row.params.text), ["First.", "Second."]);
+  assert.equal(f.methods("config/batchWrite").length, 0);
   controller.abort();
   await reader.cancel().catch(() => {});
 });

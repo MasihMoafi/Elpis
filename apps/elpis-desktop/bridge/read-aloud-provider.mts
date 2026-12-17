@@ -56,6 +56,7 @@ export function createReadAloudProvider({
   home,
   kokoro,
   provider,
+  subscription,
   fetchImpl = fetch,
 }: {
   home: string;
@@ -72,6 +73,7 @@ export function createReadAloudProvider({
     preferredSpeed?: number;
   };
   provider: (source: string) => Promise<{ baseUrl: string; key: string }>;
+  subscription?: () => Promise<{ available: boolean; voices?: string[] }>;
   fetchImpl?: typeof fetch;
 }) {
   const file = path.join(home, "read-aloud.json");
@@ -86,7 +88,10 @@ export function createReadAloudProvider({
     const value = object(input, ["source", "model", "voice"]) as Record<string, unknown>;
     if (typeof value.source !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(value.source))
       throw new BridgeError("Choose a read aloud source.");
-    if (value.source === "local") {
+    if (value.source === "chatgpt") {
+      if (value.model !== null || typeof value.voice !== "string" || !ID.test(value.voice))
+        throw new BridgeError("Choose a ChatGPT reading voice.");
+    } else if (value.source === "local") {
       if (value.model !== null || (value.voice !== null && (typeof value.voice !== "string" || !ID.test(value.voice))))
         throw new BridgeError("Choose a local voice.");
     } else {
@@ -118,9 +123,22 @@ export function createReadAloudProvider({
       throw new BridgeError("Read aloud settings could not be read. Choose a source again.", 500);
     }
   }
+  async function checkSubscription(voice: string | null) {
+    const status = await subscription?.();
+    if (!status?.available) throw new BridgeError("Sign in to ChatGPT to use this reading voice.", 403);
+    if (!voice || !status.voices?.includes(voice)) throw new BridgeError("Choose an available ChatGPT reading voice.");
+    return voice;
+  }
+  async function readingVoice(expected?: unknown) {
+    const choice = await read();
+    if (expected !== undefined && (choice.source !== "chatgpt" || expected !== revision(choice)))
+      throw new BridgeError("The reading voice changed. Read the reply again.", 409);
+    return choice.source === "chatgpt" ? checkSubscription(choice.voice) : undefined;
+  }
   async function save(input: unknown) {
     const choice = validate(input);
-    if (choice.source !== "local") await provider(choice.source);
+    if (choice.source === "chatgpt") await checkSubscription(choice.voice);
+    else if (choice.source !== "local") await provider(choice.source);
     else if (choice.voice && !(await kokoro.voices?.())?.includes(choice.voice))
       throw new BridgeError("Choose an installed local voice.");
     const task = writing
@@ -142,63 +160,30 @@ export function createReadAloudProvider({
     writing = task;
     return task;
   }
-  async function status(savedVoice?: () => Promise<string | null>) {
+  async function status() {
     const choice = await read();
+    const base = { ...choice, revision: revision(choice), ...(kokoro.hasJessica ? { hasJessica: true } : {}) };
     if (choice.source === "local") {
-      if (!kokoro.available())
-        return {
-          ...choice,
-          revision: revision(choice),
-          available: false,
-          reason: "The local GPU voice is unavailable on this computer.",
-        };
-      // Only the shared ChatGPT alias follows the saved chat voice. An explicit
-      // alias keeps the installed reader, including its independent pin voices.
-      const sharedChatGPT = kokoro.defaultVoice === "af_ChatGPT" && (!choice.voice || choice.voice === "af_ChatGPT");
-      const chatReader = sharedChatGPT && !choice.voice && savedVoice
-        ? await savedVoice().catch(() => ({ unavailable: true }))
-        : null;
-      // Status runs when a reply becomes visible. Enumerating some voice libraries
-      // starts their GPU worker; playback and explicit voice selection own that work.
+      if (!kokoro.available()) return { ...base, available: false, reason: "The local GPU voice is unavailable on this computer." };
       return {
-        ...choice, revision: revision(choice), available: true,
-        ...(sharedChatGPT ? { chatReader } : {}),
+        ...base, available: true,
         streaming: !!kokoro.stream && !!kokoro.canStream?.(choice.voice),
-        ...(kokoro.hasJessica && (choice.voice ?? kokoro.defaultVoice) === "af_ChatGPT" ? { pinVoiceChoice: true } : {}),
         ...(kokoro.nativeTempo ? { nativeTempo: true, preferredSpeed: kokoro.preferredSpeed } : {}),
       };
     }
     try {
-      await provider(choice.source);
-      return { ...choice, revision: revision(choice), available: true };
+      if (choice.source === "chatgpt") await checkSubscription(choice.voice);
+      else await provider(choice.source);
+      return { ...base, available: true };
     } catch (error) {
-      return { ...choice, revision: revision(choice), available: false, reason: (error as Error).message };
+      return { ...base, available: false, reason: (error as Error).message };
     }
   }
-  async function playbackVoice(choice: Awaited<ReturnType<typeof read>>, speaker: unknown, streaming = false) {
-    if (speaker === undefined) return choice.voice;
-    if (speaker !== "matilda") throw new BridgeError("Unknown speaker.");
-    if (choice.source !== "local") {
-      if (speechPcmRate(choice.model!)) return "Kore";
-      if (/^(?:openai\/)?(?:tts-1(?:-hd)?|gpt-4o-mini-tts)(?::.*)?$/.test(choice.model!)) return "nova";
-      return choice.voice;
-    }
-    const installed = await kokoro.voices?.() ?? [];
-    const qwen = ["qwen_serena", "qwen_vivian", "qwen_sohee", "qwen_ono_anna"];
-    // The shared ChatGPT reader is a provider alias, even though its name begins with af_.
-    const kokoroVoices = ["af_jessica", "af_heart", ...installed.filter(name => /^[ab]f_[a-z0-9]+$/.test(name))];
-    const current = choice.voice ?? kokoro.defaultVoice;
-    if (current === "af_ChatGPT" && kokoro.hasJessica) {
-      if (!installed.includes("af_jessica") || (streaming && !kokoro.canStream?.("af_jessica")))
-        throw new BridgeError("Jessica is unavailable. Check the installed reader or choose ChatGPT in the pin.");
-      return "af_jessica";
-    }
-    const preferred = current?.startsWith("qwen_") ? [...qwen, ...kokoroVoices] : [...kokoroVoices, ...qwen];
-    if (current && preferred.includes(current)) preferred.unshift(current);
-    const match = preferred.find(name => installed.includes(name) && (!streaming || kokoro.canStream?.(name)));
-    if (!match && current === "af_ChatGPT")
-      throw new BridgeError("No local voice is available for this reply. Check the installed reader.");
-    return match ?? choice.voice;
+  // Older windows may still identify the character. It never overrides the selected reader.
+  function playbackVoice(choice: Awaited<ReturnType<typeof read>>, speaker: unknown) {
+    if (speaker !== undefined && speaker !== "matilda") throw new BridgeError("Unknown speaker.");
+    if (choice.source === "chatgpt") throw new BridgeError("Use the ChatGPT reading connection.", 409);
+    return choice.voice;
   }
   async function speak(raw: unknown, signal?: AbortSignal) {
     const input = object(raw, ["text", "revision", "speaker"]) as Record<string, unknown>;
@@ -207,7 +192,7 @@ export function createReadAloudProvider({
     const choice = await read();
     if (input.revision !== undefined && input.revision !== revision(choice))
       throw new BridgeError("Read aloud source changed. Try again with the selected source.", 409);
-    const voice = await playbackVoice(choice, input.speaker);
+    const voice = playbackVoice(choice, input.speaker);
     if (choice.source === "local") return { audio: await kokoro.speak(value, voice, signal), type: kokoro.format?.(voice) ?? "audio/wav" };
     const connection = await provider(choice.source);
     const rate = speechPcmRate(choice.model as string);
@@ -274,7 +259,7 @@ export function createReadAloudProvider({
       throw new BridgeError("Choose an installed streaming voice.");
     if (input.revision !== undefined && input.revision !== revision(choice))
       throw new BridgeError("Read aloud source changed. Try again.", 409);
-    const voice = await playbackVoice(choice, input.speaker, true);
+    const voice = playbackVoice(choice, input.speaker);
     for (const [id, job] of prepared) if (Date.now() - job.at > 120_000) prepared.delete(id);
     if (prepared.size >= 24) throw new BridgeError("Stop the previous reading before starting another.", 429);
     const id = randomUUID();
@@ -291,5 +276,5 @@ export function createReadAloudProvider({
     return kokoro.stream(job.text, job.voice, signal, job.speed);
   }
   const release = (id: string) => { prepared.delete(id); };
-  return { read, save, status, speak, prepare, stream, release };
+  return { read, save, status, readingVoice, speak, prepare, stream, release };
 }

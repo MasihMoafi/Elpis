@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useReadAloudSource } from "@/components/read-aloud-text";
+import { ReadAloudVoice } from "@/components/read-aloud-voice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
@@ -320,8 +320,6 @@ const named = (voice: string) => voice.charAt(0).toUpperCase() + voice.slice(1);
 /** The voice a voice chat speaks in: the voices the ChatGPT connection offers, saved as Elpis's `realtime.voice` and used from the next call
  * (Masih, 23 Oct: "make it configurable, the voice that is"). Without a ChatGPT sign-in there is nothing to choose, and the row says so. */
 function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: number }) {
-  const reader = useReadAloudSource(active);
-  const [pendingReader, setPendingReader] = useState<string | null>(null);
   const [speaking, setSpeaking] = useState<Speaking | null>(null);
   const [pendingVoice, setPendingVoice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false),
@@ -358,7 +356,6 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
     setSaved(false);
     try {
       const value = await api<Speaking>("/voice/choice", { voice });
-      window.dispatchEvent(new Event("elpis-read-aloud-settings"));
       if (write === request.current) setSpeaking(value);
       else if (showing.current) await load();
       setSaved(true);
@@ -366,22 +363,6 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
       if (write === request.current) setError(message(e));
     } finally {
       setPendingVoice(null);
-      setBusy(false);
-    }
-  }
-  async function chooseReader(value: string) {
-    setPendingReader(value);
-    setBusy(true);
-    setError("");
-    setSaved(false);
-    try {
-      await api("/read-aloud/settings", { source: "local", model: null, voice: value === "installed" ? "af_ChatGPT" : null });
-      window.dispatchEvent(new Event("elpis-read-aloud-settings"));
-      setSaved(true);
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setPendingReader(null);
       setBusy(false);
     }
   }
@@ -411,27 +392,9 @@ function VoiceChoice({ active, refreshKey }: { active: boolean; refreshKey: numb
           )}
         </OptionSelect>
       </SettingRow>
-      {reader.chatReader !== undefined && (
-        <SettingRow
-          title="Read aloud"
-          description={reader.voice ? "The installed reader uses its own voice."
-            : typeof reader.chatReader === "object" && reader.chatReader ? "The saved voice is unavailable."
-            : reader.chatReader ? "ChatGPT reads replies with your saved voice. Pinned chats keep their own voice."
-            : "The installed reader stays active until you save a ChatGPT voice above."}
-        >
-          <OptionSelect
-            aria-label="Read aloud voice"
-            className="settings-choice"
-            value={pendingReader ?? (reader.voice ? "installed" : "saved")}
-            aria-busy={pendingReader !== null}
-            disabled={busy}
-            onChange={event => void chooseReader(event.target.value)}
-          >
-            <option value="saved">Follow voice setting</option>
-            <option value="installed">Installed reader</option>
-          </OptionSelect>
-        </SettingRow>
-      )}
+      <SettingRow title="Read aloud" description="The same voice reads replies in every chat, the pin and Love Spot. Sol and Juniper use ChatGPT.">
+        <ReadAloudVoice active={active} voices={voices} />
+      </SettingRow>
       {(busy || error || saved) && (
         <SettingsActions
           feedback={

@@ -21,14 +21,12 @@ export const useReadAloudPending = () => useContext(ReaderPending);
 /** One player with generated silence as input. Closing its request also retires its native session. */
 export function ReadAloud({
   threadId,
-  matilda = false,
   enabled,
   available = READ_ALOUD_AUDIO.available,
   unavailableReason,
   children,
 }: {
   threadId?: string;
-  matilda?: boolean;
   enabled: boolean;
   available?: boolean;
   unavailableReason?: string | undefined;
@@ -58,24 +56,25 @@ export function ReadAloud({
     try { appStorage().setItem(speedKey, String(value)); } catch { /* Applies for this session. */ }
   }
   const call = useRef<Playback | null>(null);
-  const voice = useMatildaSpeech(call.current?.chatReader === null);
+  const voice = useMatildaSpeech(!!call.current?.automatic);
   useEffect(() => {
-    if (call.current?.chatReader === null && voice.muted && !voice.pending) stop();
+    if (call.current?.automatic && voice.muted && !voice.pending) stop();
   }, [voice]);
   const [replay] = useState(replayBuffer);
   const local = useRef<{
     controller: AbortController;
     audio: HTMLAudioElement;
     generatedSpeed: number;
+    revision: string | undefined;
     threadId: string | undefined;
   } | null>(null);
   /** One live reading: text may keep arriving while earlier pieces play; the next pieces are voiced ahead of playback. */
-  function openLive(id: string, literal = false, asMatilda = matilda): LiveSpeech {
+  function openLive(id: string, literal = false): LiveSpeech {
     stop();
     setError(null);
     const controller = new AbortController(),
       audio = new Audio(),
-      mine = { controller, audio, generatedSpeed: 1, threadId };
+      mine = { controller, audio, generatedSpeed: 1, threadId, revision: source.revision };
     local.current = mine;
     setActive(id);
     audio.preservesPitch = true;
@@ -83,8 +82,8 @@ export function ReadAloud({
     type Clip = { key: string; url: string; speed: number; stream?: Promise<Response>; file?: Blob };
     const voice = async (piece: string): Promise<Clip> => {
       const generatedSpeed = source.streaming && source.nativeTempo ? speedRef.current : 1;
-      const key = JSON.stringify([threadId, asMatilda, source.revision, generatedSpeed, piece]);
-      const request = { text: piece, ...(asMatilda ? { speaker: "matilda" } : {}), ...(source.revision ? { revision: source.revision } : {}) };
+      const key = JSON.stringify([threadId, source.revision, generatedSpeed, piece]);
+      const request = { text: piece, ...(source.revision ? { revision: source.revision } : {}) };
       const cached = replay.get(key);
       if (cached) return { key, url: URL.createObjectURL(cached), speed: generatedSpeed };
       if (source.streaming) {
@@ -271,28 +270,62 @@ export function ReadAloud({
     if ((!enabled || unavailableReason) && call.current) stop();
   }, [enabled, unavailableReason]);
 
-  const chatReader = matilda || threadId === "love-spot" ? null : source.chatReader;
+  const chatReader = source.source === "chatgpt" ? source.voice : null;
   useEffect(() => {
-    if (call.current?.chatReader && call.current.chatReader !== chatReader) stop();
-    if (chatReader && local.current && !matilda && local.current.threadId === threadId) stop();
-  }, [chatReader]);
+    if ((call.current && call.current.chatReader !== chatReader) || (local.current && local.current.revision !== source.revision)) stop();
+  }, [source.revision, chatReader]);
 
-  async function play(id: string, text?: string, literal = false) {
+  // A growing reply can outpace connection setup. Serialize its remaining sentences
+  // behind the session acknowledgement, and retire late writes with that session.
+  function openSubscription(id: string, chatId: string): LiveSpeech {
+    const session = Promise.withResolvers<Playback | null>();
+    const finished = Promise.withResolvers<void>();
+    let started = false, ended = false;
+    let queue = session.promise;
+    function append(text?: string) {
+      queue = queue.then(async current => {
+        if (!current || call.current !== current) return null;
+        try {
+          await api("/voice/read-aloud/more", { id: current.session, ...(text ? { text } : { done: true }) }, current.controller.signal);
+          return current;
+        } catch (cause) {
+          if (call.current === current) {
+            stop();
+            setError({ id, message: errorText(cause, "Read aloud stopped.") });
+          }
+          return null;
+        }
+      });
+    }
+    return {
+      done: finished.promise,
+      feed(text) {
+        if (ended || !text.trim()) return;
+        if (started) return append(text);
+        started = true;
+        void play(id, text, true, chatId, session.resolve).finally(() => {
+          session.resolve(null);
+          finished.resolve();
+        });
+      },
+      end() {
+        if (ended) return;
+        ended = true;
+        if (started) append();
+        else finished.resolve();
+      },
+    };
+  }
+  async function play(id: string, text: string, literal = false, chatId = threadId, onSession?: (current: Playback) => void) {
     if (unavailableReason) return;
-    if (text !== undefined && !chatReader) {
-      if (source.available) return speakFile(id, text, literal);
-      setError({ id, message: "The selected read aloud source is unavailable. Check Models & accounts." });
+    if (!source.available) {
+      setError({ id, message: source.reason || "The selected read aloud source is unavailable. Check Settings → Voice." });
       return;
     }
-    if (text === undefined && !available) return;
-    if (text !== undefined && typeof chatReader !== "string") {
-      setError({ id, message: "Couldn’t load the saved voice. Check Settings → Voice." });
-      return;
-    }
-    const selected = text !== undefined && typeof chatReader === "string" ? chatReader : null;
+    if (!chatReader) return speakFile(id, text, literal);
     const open = call.current;
     // A call kept open after a read takes this reply's text; it reads it as soon as it arrives.
-    if (open?.idle && open.chatReader === selected && open.session && text !== undefined && enabled && threadId) {
+    if (!onSession && open?.idle && !open.automatic && open.chatReader === chatReader && open.session && enabled && chatId) {
       if (open.timer) clearTimeout(open.timer);
       Object.assign(open, { idle: false, complete: false, audible: false, draining: false, timer: null, reply: id });
       setError(null);
@@ -310,12 +343,13 @@ export function ReadAloud({
     }
     stop();
     setError(null);
-    if (!enabled || !threadId) {
+    if (!enabled || !chatId) {
       setError({ id, message: "Reconnect to Elpis before using Read aloud." });
       return;
     }
     const current: Playback = {
-      chatReader: selected,
+      chatReader,
+      automatic: !!onSession,
       controller: new AbortController(),
       peer: null,
       audio: null,
@@ -344,6 +378,7 @@ export function ReadAloud({
       current.draining = true;
       current.timer = setTimeout(() => {
         if (call.current !== current) return;
+        if (current.automatic) return stop();
         current.idle = true;
         setActive(null);
         current.timer = setTimeout(() => {
@@ -485,11 +520,11 @@ export function ReadAloud({
       });
       await sessionReady();
       if (call.current !== current) return;
-      const response = await fetch(text === undefined ? "/api/love-spot/voice" : "/api/voice/read-aloud", {
+      const response = await fetch("/api/voice/read-aloud", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...(text !== undefined ? { threadId, text } : matilda ? { speaker: "matilda" } : {}),
+          threadId: chatId, text, revision: source.revision, ...(onSession ? { streaming: true } : {}),
           sdp: peer.localDescription?.sdp,
         }),
         signal: current.controller.signal,
@@ -516,6 +551,7 @@ export function ReadAloud({
             const event = JSON.parse(line) as { type: string; id?: string; sdp?: string; message?: string };
             if (event.type === "session") {
               current.session = event.id;
+              if (event.id) onSession?.(current);
               ready();
             }
             if (event.type === "sdp" && event.sdp) await peer.setRemoteDescription({ type: "answer", sdp: event.sdp });
@@ -553,12 +589,12 @@ export function ReadAloud({
               background,
               paused,
               canPause: !!local.current,
-              pinVoiceChoice: source.pinVoiceChoice === true,
+              revision: source.revision,
               error,
               play: (id, text, literal) => play(id, text, literal),
-              stream: id => void play(id),
-              live: (id, speaker) => {
-                if (source.available) return openLive(id, false, speaker === undefined ? matilda : speaker === "matilda");
+              live: (id, chatId = threadId) => {
+                if (source.available && !chatReader) return openLive(id);
+                if (source.available && chatReader && chatId && chatId !== "love-spot") return openSubscription(id, chatId);
                 setError({ id, message: "The selected read aloud source is unavailable. Check Models & accounts." });
                 return null;
               },

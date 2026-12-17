@@ -44,7 +44,7 @@ type Call = {
   startComplete?: boolean;
   completedAt?: number;
   readyForSpeech?: () => void;
-  more?: (value: string) => void;
+  more?: (value: string | null) => void;
 };
 type Relay = {
   turnId: string | null;
@@ -110,7 +110,7 @@ export async function recordVoiceCall(home: string, body: Record<string, unknown
 
 // All desktop windows share the engine. A call keeps its owner until native cleanup finishes.
 let owner: Call | undefined;
-export function createVoice(client: DesktopClient) {
+export function createVoice(client: DesktopClient, readingVoice?: (revision?: unknown) => Promise<string | undefined>) {
   let call: Call | undefined;
   async function close() {
     if (call) await call.stop();
@@ -125,8 +125,9 @@ export function createVoice(client: DesktopClient) {
     }: { readAloud?: boolean; source?: Source; conversation?: Conversation } = {},
   ) {
     readAloud ||= !!source;
-    object(input, conversation ? ["sdp"] : source ? ["sdp", "speaker"] : readAloud ? ["threadId", "sdp", "text"] : ["threadId", "sdp", "speaker"]);
+    object(input, conversation ? ["sdp"] : source ? ["sdp", "speaker", "revision"] : readAloud ? ["threadId", "sdp", "text", "revision", "streaming"] : ["threadId", "sdp", "speaker"]);
     if (input.speaker !== undefined && input.speaker !== "matilda") throw new BridgeError("Unknown speaker.");
+    if (input.streaming !== undefined && input.streaming !== true) throw new BridgeError("Invalid streaming request.");
     const chatId = conversation ? undefined : threadId(source?.threadId ?? input.threadId);
     const sdp = text(input.sdp, "voice offer", 64000);
     if (readAloud && !source) text(input.text, "speech text", 2_000_000);
@@ -149,7 +150,7 @@ export function createVoice(client: DesktopClient) {
       speech: null,
       ready: false,
       pending: false,
-      finished: !source,
+      finished: !source && !input.streaming,
       complete: false,
       source,
       conversation,
@@ -293,7 +294,8 @@ export function createVoice(client: DesktopClient) {
     // An open call reads a further reply (the window keeps it open a minute after a read) without a new call.
     if (readAloud && !source)
       current.more = value => {
-        chunks.push(...speechChunks(value));
+        if (value === null) current.finished = true;
+        else chunks.push(...speechChunks(value));
         current.complete = false;
         append();
       };
@@ -401,9 +403,12 @@ export function createVoice(client: DesktopClient) {
       : readAloud
         ? Promise.resolve().then(async () => {
             if (current.stopped) return;
+            const selected = await readingVoice?.(input.revision);
+            if (current.stopped) return;
             current.speech = await client.takeSpeechThread(chatId);
             if (current.stopped) return;
-            await client.startSpeechThread(current.speech, input.sdp, { matilda: input.speaker === "matilda" });
+            if (selected) current.speech.voice = selected;
+            await client.startSpeechThread(current.speech, input.sdp);
             current.startComplete = true;
             append();
           })
@@ -459,12 +464,12 @@ export function createVoice(client: DesktopClient) {
     return { ok: true };
   }
   function more(input: Record<string, unknown>) {
-    object(input, ["id", "text"]);
+    object(input, input.done === true ? ["id", "done"] : ["id", "text"]);
     text(input.id, "speech session", 64);
-    text(input.text, "speech text", 2_000_000);
+    if (input.done !== true) text(input.text, "speech text", 2_000_000);
     if (!call || call.stopped || !call.more || call.id !== input.id)
       throw new BridgeError("This Read aloud session has ended.", 409);
-    call.more(input.text as string);
+    call.more(input.done === true ? null : input.text as string);
     return { ok: true };
   }
   return {

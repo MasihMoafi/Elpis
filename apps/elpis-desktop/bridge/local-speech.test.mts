@@ -120,97 +120,36 @@ test("a missing Qwen installation rejects before starting a subprocess", async (
   reader.close();
 });
 
-test("Matilda keeps a selected feminine voice and uses a file-only alternative only for file playback", async t => {
-  const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-matilda-file-"));
+test("the selected reader owns every reply, including Matilda, and a switch invalidates old tickets", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-shared-"));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   const spoken: (string | null)[] = [];
-  let installed = ["qwen_aiden", "qwen_serena", "qwen_vivian", "af_heart"];
   const reader = createReadAloudProvider({ home, kokoro: {
-    available: () => true, voices: async () => installed, canStream: voice => !!voice?.startsWith("qwen_"),
+    available: () => true, defaultVoice: "af_ChatGPT", hasJessica: true,
+    voices: async () => ["af_ChatGPT", "af_jessica", "qwen_aiden"], canStream: () => true,
     stream: async (_text, voice) => { spoken.push(voice); return Readable.from([]); },
     speak: async (_text, voice) => { spoken.push(voice); return Buffer.from("audio"); },
-  }, provider: async () => { throw Error("No provider expected"); } });
-  const reply = { text: "Hello.", speaker: "matilda" };
-  await reader.save({ source: "local", model: null, voice: "qwen_vivian" });
-  await reader.speak(reply);
-  assert.deepEqual(spoken, ["qwen_vivian"]);
-
-  installed = ["qwen_aiden", "af_heart"];
-  await reader.save({ source: "local", model: null, voice: "qwen_aiden" });
-  await reader.speak(reply);
-  const ticket = await reader.prepare(reply);
-  await reader.stream(ticket.url.split("/").at(-1)!, new AbortController().signal);
-  await reader.speak({ text: reply.text });
-  assert.deepEqual(spoken, ["qwen_vivian", "af_heart", "qwen_aiden", "qwen_aiden"]);
-});
-
-test("Matilda's streaming and file readings use an installed feminine voice without changing the shared reader", async t => {
-  const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-matilda-"));
-  t.after(() => fs.rm(home, { recursive: true, force: true }));
-  const spoken: (string | null)[] = [];
-  let installed = ["qwen_aiden", "qwen_serena", "af_heart"];
-  const reader = createReadAloudProvider({ home, kokoro: {
-    available: () => true, voices: async () => installed, canStream: () => true,
-    stream: async (_text, voice) => { spoken.push(voice); return Readable.from([]); },
-    speak: async (_text, voice) => { spoken.push(voice); return Buffer.from("audio"); },
-  }, provider: async () => { throw Error("No provider expected"); } });
-  await reader.save({ source: "local", model: null, voice: "qwen_aiden" });
-  const reply = { text: "Hello.", speaker: "matilda", revision: (await reader.status()).revision };
-  const ticket = await reader.prepare(reply);
-  await reader.stream(ticket.url.split("/").at(-1)!, new AbortController().signal);
-  await reader.speak(reply);
-  await reader.speak({ text: reply.text });
-  installed = ["qwen_aiden", "af_heart"];
-  await reader.speak(reply);
-  installed = ["qwen_aiden"];
-  await reader.speak(reply);
-  assert.deepEqual(spoken, ["qwen_serena", "qwen_serena", "qwen_aiden", "af_heart", "qwen_aiden"]);
-  assert.equal((await reader.read()).voice, "qwen_aiden");
-  await assert.rejects(reader.prepare({ ...reply, speaker: "unknown" }), /speaker/);
-});
-
-test("a pin can stream Jessica even when the shared ChatGPT reader uses an af_ alias", async t => {
-  const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-pin-"));
-  t.after(() => fs.rm(home, { recursive: true, force: true }));
-  const spoken: string[] = [];
-  const defaultVoice = "af_ChatGPT";
-  let jessicaAvailable = true;
-  const reader = createReadAloudProvider({ home, kokoro: {
-    available: () => true, defaultVoice, hasJessica: true,
-    voices: async () => [defaultVoice, "af_jessica"], canStream: voice => voice !== "af_jessica" || jessicaAvailable,
-    stream: async (_text, voice) => { spoken.push(voice ?? defaultVoice); return Readable.from([]); },
-    speak: async () => { throw Error("Must stream"); },
-  }, provider: async () => { throw Error("No provider expected"); } });
-  const status = await reader.status(async () => "juniper");
-  assert.ok("chatReader" in status && status.chatReader === "juniper");
-  assert.ok("pinVoiceChoice" in status && status.pinVoiceChoice);
-  for (const request of [{ text: "One.", speaker: "matilda" }, { text: "Two." }]) {
-    const ticket = await reader.prepare(request);
+  }, subscription: async () => ({ available: true, voices: ["sol", "juniper"] }),
+  provider: async () => { throw Error("No key-based provider expected"); } });
+  for (const voice of ["qwen_aiden", "af_jessica"]) {
+    await reader.save({ source: "local", model: null, voice });
+    const reply = { text: "Hello.", speaker: "matilda", revision: (await reader.status()).revision };
+    const ticket = await reader.prepare(reply);
     await reader.stream(ticket.url.split("/").at(-1)!, new AbortController().signal);
+    await reader.speak(reply);
+    await reader.speak({ text: reply.text });
+    assert.deepEqual(spoken.splice(0), [voice, voice, voice]);
+    await assert.rejects(reader.prepare({ ...reply, speaker: "unknown" }), /speaker/);
   }
-  assert.deepEqual(spoken, ["af_jessica", "af_ChatGPT"]);
-  jessicaAvailable = false;
-  await assert.rejects(reader.prepare({ text: "Private.", speaker: "matilda" }), /Jessica/);
-  assert.deepEqual(spoken, ["af_jessica", "af_ChatGPT"], "a failed Jessica request cannot start ChatGPT");
-  const unsaved = await reader.status(async () => null);
-  assert.ok("chatReader" in unsaved && unsaved.chatReader === null);
-  await reader.save({ source: "local", model: null, voice: "af_ChatGPT" });
-  const installed = await reader.status(async () => "sol");
-  assert.ok("chatReader" in installed && installed.chatReader === null);
-  await reader.save({ source: "local", model: null, voice: "af_jessica" });
-  assert.equal("chatReader" in await reader.status(async () => "sol"), false);
-});
-
-test("an installation with just the ChatGPT alias cannot send a private pin reply to it as a fallback", async t => {
-  const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-pin-local-"));
-  t.after(() => fs.rm(home, { recursive: true, force: true }));
-  const reader = createReadAloudProvider({ home, kokoro: {
-    available: () => true, defaultVoice: "af_ChatGPT", hasJessica: false,
-    voices: async () => ["af_ChatGPT"], canStream: () => true,
-    stream: async () => { throw Error("Unexpected alias stream"); },
-    speak: async () => { throw Error("Unexpected alias synthesis"); },
-  }, provider: async () => { throw Error("Unexpected provider"); } });
-  const reply = { text: "Private.", speaker: "matilda" };
-  await assert.rejects(reader.prepare(reply), /No local voice/);
-  await assert.rejects(reader.speak(reply), /No local voice/);
+  const ticket = await reader.prepare({ text: "Private." });
+  await reader.save({ source: "chatgpt", model: null, voice: "sol" });
+  await assert.rejects(reader.stream(ticket.url.split("/").at(-1)!, new AbortController().signal), /source changed/);
+  await assert.rejects(reader.speak({ text: "Private." }), /ChatGPT/);
+  const sol = await reader.status();
+  assert.equal(sol.source, "chatgpt");
+  assert.equal(sol.voice, "sol");
+  assert.equal(sol.available, true);
+  await reader.save({ source: "chatgpt", model: null, voice: "juniper" });
+  assert.notEqual((await reader.status()).revision, sol.revision);
+  assert.deepEqual(spoken, []);
 });

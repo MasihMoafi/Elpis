@@ -33,7 +33,7 @@ test("Use for read aloud sends the selected OpenRouter model and saved key and r
   const openai = { source: "openrouter", model: "openai/gpt-4o-mini-tts", voice: "onyx" };
   assert.equal((await request("/read-aloud/settings", openai)).status, 200);
   assert.equal((await request("/read-aloud", { text: "Hello.", speaker: "matilda" })).status, 200);
-  assert.equal(JSON.parse(required(f.fetches[2]).options.body).voice, "nova");
+  assert.equal(JSON.parse(required(f.fetches[2]).options.body).voice, "onyx");
   assert.deepEqual(await (await request("/read-aloud/settings")).json(), openai);
 });
 
@@ -63,7 +63,7 @@ test("Use for converts documented Gemini PCM into a playable WAV without changin
   assert.deepEqual(JSON.parse(required(f.fetches[0]).options.body), {
     model: "google/gemini-3.8-flash-tts",
     input: "Hello.",
-    voice: "Kore",
+    voice: "Charon",
     response_format: "pcm",
   });
   assert.deepEqual(f.local, []);

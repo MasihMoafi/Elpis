@@ -271,11 +271,11 @@ export async function fixture(t: TestContext, { loveSpotAudio }: { loveSpotAudio
   const auth = await post("session", { token });
   cookie = required(required(auth.headers.get("set-cookie")).split(";")[0]);
   const methods = (name: string) => socket.sent.filter(row => row.method === name);
-  const open = async (text: string | null = "Read these words exactly.", { live = false } = {}) => {
+  const open = async (text: string | null = "Read these words exactly.", { live = false, streaming = false } = {}) => {
     const controller = new AbortController();
     const response = await post(
       live ? "voice" : text === null ? "love-spot/voice" : "voice/read-aloud",
-      live ? { threadId: CHAT, sdp: offer } : text === null ? { sdp: offer } : { threadId: CHAT, text, sdp: offer },
+      live ? { threadId: CHAT, sdp: offer } : text === null ? { sdp: offer } : { threadId: CHAT, text, sdp: offer, ...(streaming ? { streaming } : {}) },
       controller.signal,
     );
     assert.equal(response.status, 200);

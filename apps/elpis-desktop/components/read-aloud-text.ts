@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { api, sessionReady } from "@/lib/api";
 
 export type Playback = {
-  chatReader: string | null;
+  chatReader: string;
+  automatic: boolean;
   controller: AbortController;
   peer: RTCPeerConnection | null;
   audio: HTMLAudioElement | null;
@@ -29,11 +30,10 @@ export type Speech = {
   background?: boolean;
   paused: boolean;
   canPause: boolean;
-  pinVoiceChoice?: boolean;
+  revision?: string | undefined;
   error: { id: string; message: string } | null;
   play: (id: string, text: string, literal?: boolean) => Promise<void>;
-  stream: (id: string) => void;
-  live: (id: string, speaker?: "matilda" | "default") => LiveSpeech | null;
+  live: (id: string, chatId?: string) => LiveSpeech | null;
   stop: () => void;
   pause: () => void;
   resume: () => void;
@@ -167,8 +167,8 @@ export function replayBuffer() {
 
 /** The chosen read-aloud source; refresh after Settings changes it. */
 type ReaderStatus = {
-  chatReader?: string | null | { unavailable: boolean }; voice?: string | null;
-  pinVoiceChoice?: boolean; available: boolean; pending?: boolean; revision?: string;
+  source?: string; voice?: string | null; hasJessica?: boolean; reason?: string;
+  available: boolean; pending?: boolean; revision?: string;
   streaming?: boolean; nativeTempo?: boolean; preferredSpeed?: number;
 };
 export function useReadAloudSource(enabled = true) {
@@ -191,10 +191,13 @@ export function useReadAloudSource(enabled = true) {
         );
     };
     load();
+    const channel = typeof window.BroadcastChannel === "function" ? new BroadcastChannel("elpis-read-aloud-settings") : null;
+    if (channel) channel.onmessage = load;
     window.addEventListener("elpis-read-aloud-settings", load);
     window.addEventListener("focus", load);
     return () => {
       active = false;
+      channel?.close();
       window.removeEventListener("elpis-read-aloud-settings", load);
       window.removeEventListener("focus", load);
     };

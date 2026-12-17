@@ -282,10 +282,6 @@ export class DesktopClient extends EventEmitter {
   async resetMemories(body?: unknown) {
     return clientSettings.impl_resetMemories.call(this, this.#state, body);
   }
-  async savedReadingVoice() {
-    const read = await internal_rpc(this, this.#state, "config/read", { includeLayers: false });
-    return read.config?.realtime?.voice ?? null;
-  }
   async voiceStatus(options0: Parameters<typeof clientVoice.impl_voiceStatus>[1] = {}) {
     return clientVoice.impl_voiceStatus.call(this, this.#state, options0);
   }

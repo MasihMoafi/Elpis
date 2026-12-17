@@ -10,7 +10,7 @@ test('a saved ChatGPT reader uses the speech connection and reports failure with
   const requests: string[] = [];
   try {
     await f.page.route('**/api/read-aloud', (route: import('playwright-core').Route) => {
-      if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, chatReader: 'juniper' } });
+      if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, source: 'chatgpt', voice: 'juniper' } });
       requests.push('installed');
       return route.fulfill({ contentType: 'audio/wav', body: silentWav() });
     });
@@ -276,7 +276,7 @@ for (const activation of ['mouse', 'keyboard']) test(`Read aloud accepts a selec
   } finally { await f.close(); }
 });
 
-test('Read aloud on a Love Spot reply requests Matilda from the streaming reader', async () => {
+test('Read aloud on a Love Spot reply uses the shared streaming reader', async () => {
   const requests: unknown[] = [];
   const f = await fixture({
     threads: [{ id: 'chat-a', name: 'Love Spot', model: 'sol', modelProvider: 'openai', status: { type: 'idle' }, desktopAccess: { writable: true, mode: 'direct' } }],
@@ -295,7 +295,7 @@ test('Read aloud on a Love Spot reply requests Matilda from the streaming reader
     await reply.hover();
     await reply.getByRole('button', { name: 'Read aloud', exact: true }).click();
     await reply.getByText('Reader stopped before playback.', { exact: true }).waitFor();
-    assert.deepEqual(requests, [{ text: 'Good morning.', revision: 'local', speaker: 'matilda' }]);
+    assert.deepEqual(requests, [{ text: 'Good morning.', revision: 'local' }]);
   } finally { await f.close(); }
 });
 

@@ -49,6 +49,44 @@ for (const colorScheme of ['light']) test(`Settings → Voice saves a catalog ch
   } finally { await f.close(); }
 });
 
+test('Read aloud switches between Sol, Jessica and Juniper without changing the live call', async () => {
+  let reader = { source: 'local', voice: 'af_jessica' };
+  const f = await fixture({ routes: {
+    '/api/voice': () => ({ available: true, voices: ['sol', 'juniper', 'cove'], voice: 'cove' }),
+    '/api/read-aloud': () => ({ ...reader, available: true, hasJessica: true }),
+    '/api/read-aloud/settings': body => {
+      reader = { source: body.voice === 'af_jessica' ? 'local' : 'chatgpt', voice: body.voice };
+      return { ...reader, model: null };
+    },
+    '/api/mcp': () => ({ version: '1', write: { available: true }, servers: [] }),
+    '/api/tools/transcription': () => ({ available: false }),
+  } });
+  try {
+    await openSettings(f.page, 'Voice');
+    const picker = f.page.getByRole('combobox', { name: 'Read aloud voice', exact: true });
+    const call = f.page.getByRole('combobox', { name: 'Voice chat voice', exact: true });
+    await call.filter({ hasText: 'Cove' }).waitFor();
+    for (const voice of ['sol', 'af_jessica', 'juniper']) {
+      await chooseOption(picker, voice);
+      await eventually(async () => {
+        assert.equal(reader.voice, voice);
+        assert.equal(await controlValue(picker), voice);
+        assert.equal(await controlValue(call), 'cove');
+      });
+    }
+    assert.deepEqual(f.posts.filter(row => row.path === '/api/read-aloud/settings').map(row => row.body), [
+      { source: 'chatgpt', model: null, voice: 'sol' },
+      { source: 'local', model: null, voice: 'af_jessica' },
+      { source: 'chatgpt', model: null, voice: 'juniper' },
+    ]);
+    assert.ok(!f.posts.some(row => row.path === '/api/voice/choice'));
+    await f.page.reload();
+    await openSettings(f.page, 'Voice');
+    await picker.filter({ hasText: 'Juniper' }).waitFor();
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('Dictate with changes the open composer without recording, sending or switching chats', async () => {
   let version = 0, catalogs = 0;
   let voice: { backend: string | null; model: string | null; everyChat: boolean } = { backend: null, model: null, everyChat: false };
