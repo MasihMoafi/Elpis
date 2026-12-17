@@ -53,7 +53,7 @@ export function WorkspaceAlertArea({
       rewind={
         selected &&
         rewindActions[selected.id] && (
-          <div className="error-banner notice" role="status">
+          <div className="error-banner notice rewind-notice" role="status">
             <span className="min-w-0 flex-1">Your files stay as they are.</span>
             <Button
               variant="outline"

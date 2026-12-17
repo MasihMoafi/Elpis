@@ -362,7 +362,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 /* The rounded editor sits inside a continuous rim and footer. Read-only notices
    and the other corner styles keep their existing independent surfaces. */
 :root[data-corners="rounded"] { --editor-radius:calc(2 * var(--corner-radius-lg)); }
-:root[data-corners="rounded"] :is(.composer-frame > .composer, .chat-content .message.user) {
+:root[data-corners="rounded"] :is(.composer-frame > .composer, .chat-content .message.user, .rewind-notice) {
   border-radius:var(--editor-radius);
 }
 .composer-frame { display:contents; }

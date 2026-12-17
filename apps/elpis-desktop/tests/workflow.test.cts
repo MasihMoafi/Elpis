@@ -126,7 +126,8 @@ test('a transient launch sign-in recovers automatically without replacing the re
  reconnectFixture={thread:{id:'reconnect',name:'Restored launch chat',model:'fixture-model',modelProvider:'fixture',status:{type:'idle'},desktopAccess:{writable:true}},reply:'History after sign-in',rewind:'undo',calls:[],auth};
  const context=await browser.newContext({viewport:{width:1440,height:1000}});
  await guardDesktopStore(context);await context.addInitScript(fakeDesktop);
- await context.addInitScript(()=>{localStorage.setItem('elpis-last-chat','reconnect');localStorage.setItem('elpis-draft-v1:reconnect','Saved before launch');});
+ await context.addInitScript(()=>{localStorage.setItem('elpis-last-chat','reconnect');localStorage.setItem('elpis-draft-v1:reconnect','Saved before launch');
+  localStorage.setItem('elpis-preferences-v1',JSON.stringify({cornerStyle:'rounded'}));});
  const page=await context.newPage();page.setDefaultTimeout(5000);
  try{
   await page.goto(`${url}/#token=launch-fixture-token`);
@@ -143,6 +144,13 @@ test('a transient launch sign-in recovers automatically without replacing the re
   await page.getByText('History after sign-in',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Undo rewind',exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Undo rewind',exact:true}).isEnabled(),true,'recovery restores the idle chat’s saved rewind action');
+  const corners=await page.getByRole('button',{name:'Undo rewind',exact:true}).evaluate(button=>{
+   const style=getComputedStyle(button.closest('[role="status"]')!);
+   const editor=getComputedStyle(document.querySelector('.composer')!);
+   return {editor:editor.borderTopLeftRadius,notice:[style.borderTopLeftRadius,style.borderTopRightRadius,style.borderBottomRightRadius,style.borderBottomLeftRadius]};
+  });
+  assert.ok(parseFloat(corners.editor)>0);
+  assert.deepEqual(corners.notice,Array(4).fill(corners.editor),'Smooth rounds all four corners of the rewind notice');
   await eventually(async()=>assert.equal(await page.getByRole('button',{name:'Send message',exact:true}).isEnabled(),true));
   assert.equal(await controlValue(composer),edited,'the initial restoration cannot replace an edit after authentication');
   assert.equal(await page.evaluate(()=>localStorage.getItem('elpis-draft-v1:reconnect')),edited,'the edit stays bound to the restored chat');
