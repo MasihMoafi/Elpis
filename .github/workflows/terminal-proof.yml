@@ -1,0 +1,63 @@
+name: Terminal and reconnect checks
+on:
+  push:
+    branches: [verify/terminal-1217]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.1.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50072796691
+          name: unverified-diagnostic-runtime
+          path: candidate
+      - name: Check packaged runtime source and hashes
+        id: provenance
+        working-directory: candidate
+        run: |
+          test "$(cat runtime-source.txt)" = d771450df01e93f345d3c54f4c4fcfd6baa660c5
+          sha256sum --check runtime-SHA256SUMS
+          chmod +x elpis bwrap codex-code-mode-host
+          mkdir -p codex-resources
+          ln -s ../bwrap codex-resources/bwrap
+          echo "$PWD" >> "$GITHUB_PATH"
+          command -v tmux || sudo -n apt-get install -y --no-install-recommends tmux
+      - name: Job completion at wide and narrow widths
+        run: timeout 80s python3 tests/terminal/verify-jobs.py "$PWD/candidate/elpis"
+      - name: First input and reconnect with the server held
+        if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
+        run: timeout 150s python3 tests/terminal/verify-input.py "$PWD/candidate/elpis"
+      - name: Interrupted and resumed actions
+        if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
+        run: timeout 140s node scripts/retry-effect.cts "$PWD/candidate/elpis"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50075038078
+          name: renderer-unverified
+          path: apps/elpis-desktop/out
+      - name: Follow the original child after closing and reopening the desktop server
+        if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
+        working-directory: apps/elpis-desktop
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+        run: |
+          test "$(cat out/.commit)" = db3a21a0f18a9464df8f1a77fe70cc6d093c98ae
+          npm ci --ignore-scripts --no-audit --no-fund --prefix ../../tools/elpis-claude
+          npm ci --ignore-scripts --no-audit --no-fund
+          node bridge/build-resources.mts
+          npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          timeout 150s node tests/app-fix-2.runtime.mts "$GITHUB_WORKSPACE/candidate/elpis" --only-follow
