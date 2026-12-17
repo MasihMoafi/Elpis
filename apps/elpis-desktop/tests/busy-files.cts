@@ -161,13 +161,13 @@ for (const siblings of [500, 2200, 4900]) test('record the first Rust open throu
       assert.ok(await row('src').evaluate(el=>el === document.activeElement));
       await row('generated.rs').waitFor({timeout:3000});
       await tree.hover();
-      await f.page.mouse.wheel(0,90000);
+      await f.page.mouse.wheel(0,240000);
       await f.page.waitForFunction(()=> {
         const tree=document.querySelector('[aria-label="Project files"][role="tree"]')!;
         return tree.scrollHeight - tree.clientHeight - tree.scrollTop < 2;
       },null,{timeout:3500});
       await last.waitFor({timeout:3000});
-      await f.page.mouse.wheel(0,-90000);
+      await f.page.mouse.wheel(0,-240000);
       await f.page.waitForFunction(()=>document.querySelector('[aria-label="Project files"][role="tree"]')!.scrollTop===0,null,{timeout:3500});
       await row('generated.rs').waitFor({timeout:3000});
       await f.page.waitForTimeout(420);
