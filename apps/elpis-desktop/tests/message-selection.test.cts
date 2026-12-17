@@ -16,6 +16,9 @@ test('rounded cards leave the full selection visible inside draft, folded messag
   const { page, composer } = f;
   await page.locator('html[data-corners="rounded"]').waitFor();
 
+  const editorRadius = await page.locator('.composer-frame > .composer').evaluate((node: Element) => getComputedStyle(node).borderRadius);
+  assert.ok(parseFloat(editorRadius) > 0, 'the editor uses rounded corners');
+
   async function checkSelection(field: Locator, expected: string) {
     await field.focus();
     if (await field.evaluate(node => node instanceof HTMLTextAreaElement)) await field.press('Control+a');
@@ -28,7 +31,8 @@ test('rounded cards leave the full selection visible inside draft, folded messag
         selected: node instanceof HTMLTextAreaElement
           ? node.value.slice(node.selectionStart, node.selectionEnd)
           : window.getSelection()?.toString(),
-        outerRadius: parseFloat(getComputedStyle(card).borderBottomRightRadius),
+        outerRadius: getComputedStyle(card).borderRadius,
+        outlineRadius: getComputedStyle(card, '::before').borderRadius,
         innerRadius: style.borderRadius,
         clearance: Math.min(parseFloat(style.paddingLeft), parseFloat(style.paddingRight)),
         inset: [box.left - frame.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
@@ -38,7 +42,8 @@ test('rounded cards leave the full selection visible inside draft, folded messag
     });
     assert.equal(result.selected, expected);
     assert.ok(result.clearance > 0, 'both ends of a line have room inside the clipping boundary');
-    assert.ok(result.outerRadius > 0, 'the card keeps its rounded corners');
+    assert.equal(result.outerRadius, editorRadius, 'draft, sent bubble and edit keep the same corners');
+    assert.equal(result.outlineRadius, editorRadius, 'the visible edge follows the card');
     assert.equal(result.innerRadius, '0px', 'the scrollable text area cannot crop the selection corners');
     const [left, right, top] = result.inset;
     assert.equal(left, right);

@@ -361,10 +361,13 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 
 /* The rounded editor sits inside a continuous rim and footer. Read-only notices
    and the other corner styles keep their existing independent surfaces. */
+:root[data-corners="rounded"] { --editor-radius:calc(2 * var(--corner-radius-lg)); }
+:root[data-corners="rounded"] :is(.composer-frame > .composer, .chat-content .message.user) {
+  border-radius:var(--editor-radius);
+}
 .composer-frame { display:contents; }
 :root[data-corners="rounded"] .composer-wrap:has(> .composer-frame > .composer) {
   --frame-inset:6px;
-  --editor-radius:calc(2 * var(--corner-radius-lg));
   --frame-radius:calc(var(--editor-radius) + var(--frame-inset));
   --composer-rim:color-mix(in srgb, var(--scroll-thumb) 38%, var(--canvas));
 }
@@ -379,7 +382,7 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 }
 :root[data-corners="rounded"] .composer-tray:has(+ .composer-working:empty + .composer-frame > .composer)::before { content:none; }
 :root[data-corners="rounded"] .composer-frame > .composer {
-  border-radius:var(--editor-radius); box-shadow:0 1px 2px var(--thread-hairline);
+  box-shadow:0 1px 2px var(--thread-hairline);
 }
 :root[data-corners="rounded"] .composer-frame > .composer + .composer-meta {
   margin-top:0; padding:var(--chat-control-gap) 0 2px; border:0; background:transparent;

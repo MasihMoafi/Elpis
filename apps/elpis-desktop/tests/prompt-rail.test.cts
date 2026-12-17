@@ -403,8 +403,9 @@ test('shrinking a one-turn chat leaves the lower corner clear', async () => {
     assert.equal(await mine.count(), 0);
     await f.page.setViewportSize({ width: 740, height: 470 });
     await f.page.waitForFunction(latestReplyVisible);
+    // The arrow follows the scroll position on the next animation frame.
+    await down.waitFor({ state: 'detached', timeout: 1000 });
     assert.equal(await mine.count(), 0);
-    assert.equal(await down.count(), 0);
     if (process.env.ELPIS_REVIEW_SHOTS) await f.page.screenshot({ path: `${process.env.ELPIS_REVIEW_SHOTS}/one-prompt.png` });
     await f.page.setViewportSize({ width: 900, height: 1100 });
     assert.equal(await mine.count(), 0);
