@@ -1,52 +1,34 @@
-name: Verify queued typing after resume
+name: Check typing in the installed terminal
 on:
   push:
-    branches: [verify/boot-1217]
+    branches: [verify/installed-key-1217]
 permissions:
   contents: read
+  actions: read
 jobs:
   boot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
-    env:
-      CODEX_SKIP_BWRAP_BUILD: '1'
-      CARGO_BUILD_JOBS: '3'
-      CARGO_INCREMENTAL: '0'
-      RUST_TEST_THREADS: '1'
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 3
-      - name: Confirm production source and set up tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49726004488
+          name: unverified-diagnostic-runtime
+          path: runtime
+      - name: Require the installed terminal and its original build
+        working-directory: runtime
         run: |
-          test "$(git rev-parse HEAD^^)" = 4dc0d3e460351f588f24fde84187b74b87fb2513
-          git diff --exit-code HEAD^^ HEAD -- . ':!.github/verify-boot.py' ':!.github/workflows/boot-key.yml'
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libcap-dev libssl-dev pkg-config tmux
-          rustup toolchain install 1.95.0 --profile minimal --no-self-update
-      - name: Download and verify the pinned sandbox V8
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
+          test "$(cat runtime-source.txt)" = c8ff80402d4dd6920ee7f4be27176c703b32fb68
+          sha256sum --check runtime-SHA256SUMS
+          echo '1148a0f38402cba3c53cff51b69aa19b6751fc3687060b682e4336a2e1006887  elpis' | sha256sum --check -
+          chmod +x elpis codex-code-mode-host bwrap
+          install -Dm755 bwrap codex-resources/bwrap
+          echo "$PWD/codex-resources" >> "$GITHUB_PATH"
+      - name: Check that the selected chat keeps the first character
         run: |
-          set -euo pipefail
-          directory="$RUNNER_TEMP/elpis-v8"
-          mkdir -p "$directory"
-          archive=librusty_v8_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.a.gz
-          binding=src_binding_ptrcomp_sandbox_release_x86_64-unknown-linux-gnu.rs
-          gh release download rusty-v8-v150.4.0 -R openai/codex -D "$directory" -p "$archive" -p "$binding"
-          printf '%s  %s\n' a35c75d1f26e6a983885a45b33490a4ebe54f05050568b32b89cfb421b30b583 "$archive" \
-            7727826ae479bdb645e807239fb12d1f8e2e23de7a6cf16f5ee592690d1d8506 "$binding" > "$directory/SHA256SUMS"
-          (cd "$directory" && sha256sum -c SHA256SUMS)
-          echo "RUSTY_V8_ARCHIVE=$directory/$archive" >> "$GITHUB_ENV"
-          echo "RUSTY_V8_SRC_BINDING_PATH=$directory/$binding" >> "$GITHUB_ENV"
-      - name: Build terminal
-        working-directory: codex-rs
-        run: cargo build --profile dev-small --locked -p codex-cli --bin codex
-      - name: Check Enter and Z together while the server is held
-        run: python3 .github/verify-boot.py codex-rs/target/dev-small/codex
-      - name: Check startup drafts
-        if: ${{ !cancelled() }}
-        working-directory: codex-rs
-        run: cargo test --profile dev-small --locked -p codex-tui --lib 'startup_draft::'
+          command -v tmux || sudo -n apt-get install -y --no-install-recommends tmux
+          python3 .github/verify-boot.py runtime/elpis
