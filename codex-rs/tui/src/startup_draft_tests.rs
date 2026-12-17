@@ -881,6 +881,35 @@ async fn startup_draft_waits_for_session_picker_before_accepting_input() {
 }
 
 #[tokio::test]
+async fn startup_draft_keeps_input_queued_behind_picker_confirmation() -> std::io::Result<()> {
+    let target = crate::resume_picker::SessionTarget {
+        path: None,
+        thread_id: codex_protocol::ThreadId::new(),
+        cwd: None,
+        history_mode: None,
+    };
+    for selection in [
+        SessionSelection::Resume(target.clone()),
+        SessionSelection::Fork(target),
+    ] {
+        // The picker already consumed Enter from the same terminal read.
+        let mut pump = startup_test_pump(std::iter::once(TuiEvent::Key(KeyEvent::new(
+            KeyCode::Char('Z'),
+            KeyModifiers::SHIFT,
+        ))));
+        pump.initial_screen = StartupDraftInitialScreen::SessionPicker;
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+
+        pump.update_session_selection(&mut tui, &selection)?;
+        pump.flush_pending_events(&mut tui).await?;
+
+        assert_eq!(pump.take_draft().text, "Z");
+        assert!(!pump.take_submission_intent());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn startup_draft_allows_cancellation_before_session_picker_appears() {
     let mut pump = startup_test_pump(std::iter::once(TuiEvent::Key(KeyEvent::new(
         KeyCode::Char('c'),
