@@ -55,7 +55,7 @@ async function finish(page: Page) {
   });
 }
 
-for (const siblings of [0, 500, 2200, 0, 2200]) test('large Rust files paint within 200 ms and keep visible rows and main-thread tasks bounded', async () => {
+for (const siblings of [0, 500, 2200]) test('large Rust files paint within 200 ms and keep visible rows and main-thread tasks bounded', async () => {
   const progress = (phase: string) => process.env.ELPIS_PERF_REPORT ? fs.appendFile(`${process.env.ELPIS_PERF_REPORT}.log`, `${Date.now()} ${phase}\n`) : Promise.resolve();
   await progress('preparing');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'elpis-file-open-'));
@@ -140,7 +140,8 @@ for (const siblings of [0, 500, 2200, 0, 2200]) test('large Rust files paint wit
       await side.locator('.cm-content [class*="hljs-"]').first().waitFor();
       const { elapsedMs: paintMs, ...measured } = await finish(f.page);
       samples.push({ name, paintMs, ...measured, heapBytes: (await cdp.send('Runtime.getHeapUsage')).usedSize - initial });
-      assert.ok((await side.locator('.cm-content').innerText()).trim().length>0);
+      const firstLine=(await fs.readFile(path.join(root,'src',name),'utf8')).split('\n').find(line=>line.trim())!;
+      assert.ok((await side.locator('.cm-content').innerText()).includes(firstLine.trim()));
       console.log("FILE",siblings,JSON.stringify(samples.at(-1)));
       await progress(`painted ${name}: ${JSON.stringify(samples.at(-1))}`);
     }
