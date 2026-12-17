@@ -143,6 +143,11 @@ function parseRequest(value: unknown): Request {
 
 // ---- The prompt ----------------------------------------------------------------------------------------------
 
+// An explicit request for reports only must never confer a project write scope.
+function reportsOnly(goal: string) {
+  return /\b(?:reports?-only|(?:write|save) only (?:in|to|inside) (?:the |their |your )?(?:assigned |own )?reports? folders?)\b/i.test(goal);
+}
+
 export function promptFor(
   { goal, folders, agents, maxAgents }: Request,
   { models = [], preferences = "" }: { models?: ModelRoute[]; preferences?: string } = {},
@@ -160,7 +165,8 @@ export function promptFor(
       "that team: one agent for each one it names, with the job and the order it gives, even where a rule below " +
       'would merge or drop them; mode is then "team". An agent it names that only reads or checks writes what it ' +
       "finds to a markdown file.",
-    "Every agent writes: code or, for research and decisions, a markdown file in its own folder. No agent only reads or reports.",
+    "Every agent writes: code or, for research and decisions, a markdown file in its own folder.",
+    "Elpis assigns each agent its own report path at run time. Never invent or reuse a report path. For a report alone use an empty folders list and describe the evidence to collect.",
     "Split by independent parts, not by role. An agent handling a feature also handles its tests. Never add a separate tester, reviewer or planner agent.",
     'folders: copy them from the folder list, the narrowest ones the agent writes; never the whole project, except "." for an agent that must write a file directly in the project root (such as a file the goal names there), which then runs alone. Two agents that run at the same time must not share a folder. Every agent also gets its own folder for its report, so an agent that changes no project files needs none.',
     "waitsFor: the keys of the agents this one builds on (a DAG, no loops). Agents that build on nothing wait for nothing, so they run in parallel.",
@@ -177,7 +183,9 @@ export function promptFor(
   return [
     "You are the Mother agent, given this goal on a canvas. First decide whether to do it yourself or to split it into a team of agents; then give the smallest plan that achieves it. Answer only with the JSON the schema asks for. Use no tools: work from what is below.",
     `Goal:\n${goal}`,
-    folders.length
+    reportsOnly(goal)
+      ? "Only reports are requested. For every agent set folders to []. Do not name a destination in the prompt."
+      : folders.length
       ? `Project folders (repository-relative). An agent's folders must be copied from this list, exactly:\n${folders.map(folder => `- ${folder}`).join("\n")}`
       : 'No folder list was given, so every agent\'s folders must be an empty list, or "." for an agent that writes a file directly in the project root.',
     agents.length
@@ -423,7 +431,13 @@ export async function planCanvas(
       if (!canRetryMother(error, signal)) break;
       continue;
     }
-    return checkPlan(answer, { ...request, models: options.models });
+    const plan = checkPlan(answer, { ...request, models: options.models });
+    if (reportsOnly(request.goal) && plan.agents.some(agent =>
+      agent.folders.length || (agent.prompt.match(/\bagents\/[\w-]+\/[\w.-]+\.md\b/gi) ?? [])
+        .some(file => !request.goal.includes(file)))) {
+      throw refuse("Reports get their own folders. Remove project write access and extra report destinations.");
+    }
+    return plan;
   }
   throw new CanvasPlanningFailure(failures, status, attempts);
 }

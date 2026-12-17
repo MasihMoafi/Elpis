@@ -280,6 +280,7 @@ export function applyPlan(graph: CanvasGraph, plan: Plan): CanvasGraph {
         check: data.check || "",
         title: item.title || data.title,
         instruction: item.prompt || data.instruction,
+        reportOnly: !item.folders.length && !data.writeScopes.length,
         writeScopes: item.folders.length ? item.folders : data.writeScopes,
         acceptanceCriteria: item.doneWhen.length ? item.doneWhen : data.acceptanceCriteria,
       },

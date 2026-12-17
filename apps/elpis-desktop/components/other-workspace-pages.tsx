@@ -1,4 +1,5 @@
 import dynamic from "next/dynamic";
+import { LoveSpot } from "./love-spot-view";
 import type React from "react";
 import { AgentsGuide } from "@/components/agents-guide";
 import { CustomizeView } from "@/components/customize-view";
@@ -11,10 +12,6 @@ import { ViewBoundary } from "@/components/view-boundary";
 import type { Thread } from "@/lib/api";
 import type { View } from "@/lib/workspace-types";
 
-const LoveSpot = dynamic(() => import("@/components/love-spot"), {
-  ssr: false,
-  loading: () => <p role="status">Opening Love Spot…</p>,
-});
 const MotherPage = dynamic(() => import("@/components/mother"), {
   ssr: false,
   loading: () => <p role="status">Opening Mother…</p>,

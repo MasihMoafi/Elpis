@@ -414,6 +414,7 @@ export function WorkspaceShell({ workspace }: { workspace: WorkspaceController }
                 {workspace.desktop && (
                   <SidePanel
                     panel={workspace.side}
+                    chatVisible={workspace.view === "chat"}
                     browser={workspace.browser}
                     hasTerminal={workspace.hasTerminal}
                     dark={workspace.dark}

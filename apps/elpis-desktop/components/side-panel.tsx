@@ -8,8 +8,9 @@ import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type 
 import { SmartPruneDetail } from "@/components/smart-prune";
 
 import { Maximize2, Minimize2, Scissors, X, ListTree } from "lucide-react";
+import { LoveSpot } from "./love-spot-view";
 import { ContextPanel } from "@/components/context-usage";
-import { BrowserIcon, FileEditIcon, FolderIcon, PlusIcon, SoundOffIcon, TerminalIcon } from "@/components/elpis-icons";
+import { BrowserIcon, FileEditIcon, FolderIcon, LoveSpotIcon, PlusIcon, SoundOffIcon, TerminalIcon } from "@/components/elpis-icons";
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ type Props = {
   browser: Browser;
   hasTerminal: boolean;
   dark: boolean;
+  chatVisible: boolean;
   /** The folder a new shell starts in: the open chat's. */
   cwd: string;
   /** The open chat, whose changes the Changes tab shows, and whether a turn is running in it. */
@@ -58,6 +60,7 @@ export function SidePanel({
   browser,
   hasTerminal,
   dark,
+  chatVisible,
   cwd,
   threadId,
   running = false,
@@ -290,15 +293,15 @@ export function SidePanel({
                   onClose={close}
                 />
               );
-            if (item.kind === "context")
+            if (item.kind === "context" || item.kind === "drawing")
               return (
                 <Tab
                   key={item.key}
-                  icon={<ListTree size={16} />}
-                  label="Context"
-                  title="This chat's goal and context files"
+                  icon={item.kind === "drawing" ? <LoveSpotIcon size={16} /> : <ListTree size={16} />}
+                  label={item.kind === "drawing" ? "Drawing" : "Context"}
+                  title={item.kind === "drawing" ? "Love Spot drawing" : "This chat's goal and context files"}
                   active={active}
-                  closeLabel="Close Context tab"
+                  closeLabel={item.kind === "drawing" ? "Close Drawing tab" : "Close Context tab"}
                   actions={[{ id: "close", label: "Close tab", run: close }]}
                   onSelect={select}
                   onClose={close}
@@ -419,6 +422,7 @@ export function SidePanel({
           )}
           {shown?.kind === "changes" && <ChangesPanel threadId={threadId} running={running} />}
           {shown?.kind === "files" && <FilesPane cwd={cwd} />}
+          {shown?.kind === "drawing" && chatVisible && panel.open && <LoveSpot dark={dark} />}
           {shown?.kind === "context" && <ContextPanel {...(threadId === undefined ? {} : { threadId })} />}
           {shown?.kind === "browser" && (
             <BrowserPanel

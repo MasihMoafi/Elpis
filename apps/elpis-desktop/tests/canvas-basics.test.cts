@@ -262,7 +262,7 @@ for (const colorScheme of ['light']) test(`workflows start in their sandbox with
     'elpis-projects-v1': JSON.stringify({ projects: [], selectedId: null }),
   }, routes: {
     '/api/workflows/workspace': () => ({ cwd: sandbox }),
-    '/api/folders': () => ({ data: [] }),
+    '/api/folders': () => ({ data: ['agents/previous', 'src'] }),
     '/api/canvas/plan': reportPlan,
     '/api/threads': body => body ? { thread: root } : { data: THREADS.map(thread => ({ ...thread, cwd: '' })), nextCursor: null },
     '/api/repository': () => ({ repository: false }),
@@ -287,6 +287,7 @@ for (const colorScheme of ['light']) test(`workflows start in their sandbox with
     const run = required(f.posts.find(post => post.path === '/api/workflows/run')).body;
     // The session's agents-at-once limit: Elpis's default 6 when settings name none (components/agents-canvas.tsx `allowed`).
     assert.equal(run.maxConcurrency, 6); assert.equal(run.isolation, undefined);
+    assert.equal(f.posts.filter(post => post.path === '/api/canvas/plan').length, 1, 'running keeps the reviewed folder choices');
     assert.ok(run.tasks.every(task => task.writeScopes.length === 1 && required(task.writeScopes[0]).startsWith('agents/')), 'review tasks write only their own report/check folders');
     assert.equal(await request.inputValue(), goal);
     assert.equal(f.posts.filter(post => post.path === '/api/workflows/workspace').length, 1);

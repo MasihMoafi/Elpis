@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onPruneRequest, type PruneTarget } from "@/lib/smart-prune";
 import { ListTree } from "lucide-react";
-import { BrowserIcon, FileEditIcon, FolderIcon, TerminalIcon } from "@/components/elpis-icons";
+import { BrowserIcon, FileEditIcon, FolderIcon, LoveSpotIcon, TerminalIcon } from "@/components/elpis-icons";
 import { type Browser } from "@/components/browser-panel";
 import { endTerminal } from "@/components/terminal-view";
 import { onRequest, useHasActiveFile } from "@/lib/files-pane";
@@ -20,7 +20,8 @@ export type Item =
   | { key: string; kind: "browser"; page: BrowserTab }
   | { key: string; kind: "changes" }
   | { key: string; kind: "files" }
-  | { key: string; kind: "context" };
+  | { key: string; kind: "context" }
+  | { key: string; kind: "drawing" };
 
 /** The Changes tab (components/changes-panel.tsx) is one tab for the open chat's folder, so it has one key. */
 export const CHANGES = "c:changes";
@@ -30,6 +31,7 @@ export const FILES = "f:files";
 
 export const PRUNE = "p:prune";
 
+const DRAWING = "x:drawing";
 export const CONTEXT = "x:context";
 
 /** It opens as wide as the left sidebar and narrows as far as the sidebar can; a browser page needs 380px to keep its
@@ -48,6 +50,8 @@ export function useSidePanel(browser: Browser, cwd = "") {
   const [terminals, setTerminals] = useState<TerminalTab[]>([]),
     [changes, setChanges] = useState(false),
     [filesTab, setFilesTab] = useState(false);
+  const [drawingWidth, setDrawingWidth] = useState<number | null>(null);
+  const [drawingTab, setDrawingTab] = useState(false);
   const [contextTab, setContextTab] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [full, setFull] = useState(false),
@@ -66,6 +70,7 @@ export function useSidePanel(browser: Browser, cwd = "") {
       ...(filesTab ? [FILES] : []),
       ...(prune ? [PRUNE] : []),
       ...(contextTab ? [CONTEXT] : []),
+      ...(drawingTab ? [DRAWING] : []),
     ],
     pages.map(page => `b:${page.id}`),
   );
@@ -73,6 +78,7 @@ export function useSidePanel(browser: Browser, cwd = "") {
     if (key === PRUNE && prune) return [{ key, kind: "smartPrune", target: prune }];
     if (key === CHANGES) return [{ key, kind: "changes" }];
     if (key === FILES) return [{ key, kind: "files" }];
+    if (key === DRAWING) return [{ key, kind: "drawing" }];
     if (key === CONTEXT) return [{ key, kind: "context" }];
     const terminal = key.startsWith("t:") && terminals.find(tab => `t:${tab.key}` === key),
       page = key.startsWith("b:") && pages.find(tab => `b:${tab.id}` === key);
@@ -171,6 +177,10 @@ export function useSidePanel(browser: Browser, cwd = "") {
     setFilesTab(true);
     select(FILES);
   }, [select]);
+  const openDrawing = useCallback(() => {
+    setDrawingTab(true);
+    select(DRAWING);
+  }, [select]);
   const openContext = useCallback(() => {
     setContextTab(true);
     select(CONTEXT);
@@ -187,6 +197,7 @@ export function useSidePanel(browser: Browser, cwd = "") {
       else if (key === CHANGES) setChanges(false);
       else if (key === FILES) setFilesTab(false);
       else if (key === CONTEXT) setContextTab(false);
+      else if (key === DRAWING) setDrawingTab(false);
       else if (key.startsWith("t:")) {
         setTerminals(previous => previous.filter(tab => `t:${tab.key}` !== key));
         endTerminal(key.slice(2));
@@ -235,8 +246,8 @@ export function useSidePanel(browser: Browser, cwd = "") {
   return {
     open,
     full,
-    width: emptyFiles ? emptyFilesWidth : shown ? (width ?? (shown.kind === "files" ? 640 : null)) : emptyWidth,
-    setWidth: emptyFiles ? setEmptyFilesWidth : shown ? setWidth : setEmptyWidth,
+    width: shown?.kind === "drawing" ? (drawingWidth ?? 600) : emptyFiles ? emptyFilesWidth : shown ? (width ?? (shown.kind === "files" ? 640 : null)) : emptyWidth,
+    setWidth: shown?.kind === "drawing" ? setDrawingWidth : emptyFiles ? setEmptyFilesWidth : shown ? setWidth : setEmptyWidth,
     chatCollapsed,
     setChatCollapsed,
     toggleFull,
@@ -251,6 +262,7 @@ export function useSidePanel(browser: Browser, cwd = "") {
     openChanges,
     openFiles,
     openContext,
+    openDrawing,
     toggleFiles,
     toggleTerminal,
   };
@@ -269,6 +281,7 @@ export function kindsOf(panel: SidePanelState, browser: Browser, hasTerminal: bo
       : []),
     ...(hasChat ? [{ id: "changes", label: "Changes", icon: <FileEditIcon size={16} />, run: panel.openChanges }] : []),
     ...(hasChat ? [{ id: "context", label: "Context", icon: <ListTree size={16} />, run: panel.openContext }] : []),
+    { id: "drawing", label: "Drawing", icon: <LoveSpotIcon size={16} />, run: panel.openDrawing },
     ...(cwd ? [{ id: "files", label: "Files", icon: <FolderIcon size={16} />, run: panel.openFiles }] : []),
   ];
 }

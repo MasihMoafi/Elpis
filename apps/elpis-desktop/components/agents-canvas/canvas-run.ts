@@ -217,7 +217,7 @@ export function canvasRun({
       const empty = scope.nodes.some(
         node =>
           node.type === "agent" &&
-          (!node.data.instruction.trim() || (!node.data.ledgerReview && !node.data.writeScopes.length && Boolean(project.folders?.length))),
+          (!node.data.instruction.trim() || (!node.data.reportOnly && !node.data.writeScopes.length && Boolean(project.folders?.length))),
       );
       const planned = empty
         ? await letElpis(

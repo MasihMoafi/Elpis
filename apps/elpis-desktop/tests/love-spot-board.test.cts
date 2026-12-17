@@ -343,3 +343,39 @@ test('the Matilda replies switch keeps her quiet while he draws, and she answers
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Drawing opens beside the current draft and shares one saved scene with Love Spot', { timeout: 50000 }, async () => {
+  const f = await loveSpotFixture();
+  const { page } = f;
+  try {
+    const draft = page.getByRole('textbox', { name: 'Message Elpis', exact: true });
+    const text = 'Keep this draft beside the drawing.';
+    await draft.fill(text);
+    const side = page.getByRole('region', { name: 'Side panel', exact: true });
+    await page.getByRole('button', { name: 'Show side panel' }).click();
+    await side.getByRole('button', { name: 'Drawing', exact: true }).click();
+    const board = side.locator('.excalidraw');
+    await board.locator('canvas').first().waitFor();
+    const [chat, box] = await Promise.all([draft.boundingBox(), board.boundingBox()]);
+    assert.ok(chat && box && chat.x + chat.width <= box.x && box.width >= 400);
+    await page.mouse.click(box.x + 185, box.y + 250);
+    await page.keyboard.press('r');
+    await page.mouse.move(box.x + 185, box.y + 250);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 290, box.y + 320, { steps: 6 });
+    await page.mouse.up();
+    const scene = await f.waitFor(s => s.elements.some(e => e.type === 'rectangle' && !e.isDeleted), 'rectangle not saved');
+    const id = scene.elements.find(e => e.type === 'rectangle' && !e.isDeleted)?.id;
+    assert.ok(id);
+    assert.equal(await draft.inputValue(), text);
+    await f.open(page);
+    assert.equal(await side.locator('.excalidraw').count(), 0, 'only one editor may own the board');
+    await page.getByRole('button', { name: 'Back to chat', exact: true }).click();
+    await board.locator('canvas').first().waitFor();
+    await page.getByRole('button', { name: 'Close Drawing tab', exact: true }).click();
+    await side.waitFor({ state: 'hidden' });
+    assert.equal(await draft.inputValue(), text);
+    assert.ok((await f.scene()).elements.some(e => e.id === id && !e.isDeleted));
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

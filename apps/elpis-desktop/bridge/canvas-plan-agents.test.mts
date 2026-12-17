@@ -608,3 +608,18 @@ test("a failing release does not hide the plan", async () => {
   });
   assert.deepEqual(await planCanvas(client, BODY), PLAN);
 });
+
+test("report-only planning keeps existing reports out of new assignments", async () => {
+  const prior = "agents/old-review";
+  const request = { ...BODY, folders: [prior, "api"], goal: "Inspect both features. Write only in the assigned report folder." };
+  const answer = { ...PLAN, agents: PLAN.agents.map(agent => ({ ...agent, folders: [] as string[], prompt: "Inspect " + agent.key })) };
+  const { client, result } = await plan({ answer }, {}, request);
+  const input = client.sent.find(row => row.method === "turn/start")!.params.input[0]!.text;
+  assert.ok(!input.includes(prior));
+  assert.deepEqual(result.agents.map(agent => agent.folders), [[], []]);
+  answer.agents[0]!.folders = [prior];
+  await refused(plan({ answer }, {}, request), 502, /own folders/);
+  answer.agents[0]!.folders = [];
+  answer.agents[0]!.prompt = "Write only " + prior + "/evidence.md";
+  await refused(plan({ answer }, {}, request), 502, /extra report destinations/);
+});

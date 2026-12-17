@@ -181,7 +181,7 @@ export function WorkspaceHeader({
               size="xs"
               className="thread-origin"
               data-origin="Love Spot"
-              onClick={() => show("loveSpot")}
+              onClick={() => desktop ? side.openDrawing() : show("loveSpot")}
             >
               <LoveSpotIcon size={13} />
               Love Spot

@@ -210,6 +210,7 @@ export function canvasPlanning({
                     data: {
                       ...node.data,
                       instruction: node.data.instruction.trim() ? node.data.instruction : item.prompt,
+                      reportOnly: !node.data.writeScopes.length && !item.folders.length,
                       writeScopes: node.data.writeScopes.length ? node.data.writeScopes : item.folders,
                       acceptanceCriteria: node.data.acceptanceCriteria.length
                         ? node.data.acceptanceCriteria

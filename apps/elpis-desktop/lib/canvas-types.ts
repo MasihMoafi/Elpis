@@ -7,6 +7,7 @@ import type { MOTHER } from "./canvas-graph";
 /** `provider` is null for the engine's own provider; `effort` is the thinking level (sent per task); `writeScopes` are the project's
  * folders the agent may write ("." is the whole project) besides its own folder (`ownFolders`). */
 export type AgentData = {
+  reportOnly?: boolean;
   ledgerReview?: { id: string; root: string; revision: string };
   ledgerTaskId?: string;
   character?: string;

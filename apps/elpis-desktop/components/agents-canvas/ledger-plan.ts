@@ -28,6 +28,7 @@ export function ledgerPlan(base: CanvasGraph, source: unknown, root: string): Ca
       title, task.note,
     ].join("\n"), {
       muted: onHold(task),
+      reportOnly: true,
       ledgerReview: { id: task.id, root, revision: revision(task) },
       acceptanceCriteria: [
         `The report identifies the actual status of ${task.id} with reproducible evidence or a specific blocker.`,
