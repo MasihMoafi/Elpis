@@ -37,10 +37,19 @@ for (const [name, width, atBottom] of cases) test(`working status keeps the layo
     const replyToComposer = () => page.locator('.chat-content [data-reply-end] .message-actions').last().evaluate(row => {
       const frame = document.querySelector('.composer-frame')!;
       const box = frame.getClientRects()[0] ?? frame.querySelector('form.composer')!.getBoundingClientRect();
-      return box.top - row.getBoundingClientRect().bottom;
+      // A scroller stops on a device pixel. The final row can end between pixels.
+      const scroll = row.closest('.chat-scroll')!;
+      const end = scroll.getBoundingClientRect().bottom - parseFloat(getComputedStyle(scroll).paddingBottom);
+      const offset = end - row.closest('.chat-content')!.getBoundingClientRect().bottom;
+      return { distance: box.top - row.getBoundingClientRect().bottom, offset, pixel: 1 / devicePixelRatio };
     });
+    const checkClearance = async () => {
+      const { distance, offset, pixel } = await replyToComposer();
+      assert.ok(Math.abs(offset) <= pixel, `the latest reply is ${offset}px from the end of the scroll area`);
+      assert.equal(Math.round(distance - offset), 34, 'the last reply keeps its original clearance above the composer');
+    };
     const before = await geometry();
-    if (atBottom) assert.equal(Math.round(await replyToComposer()), 34, 'the last reply keeps its original clearance above the composer');
+    if (atBottom) await checkClearance();
     f.emit('message', { method: 'turn/started', params: { threadId: 'chat-a', turn: { id: 't19' } } });
     await page.locator('.composer-working .turn-working').waitFor();
     await page.waitForTimeout(300);
@@ -53,7 +62,7 @@ for (const [name, width, atBottom] of cases) test(`working status keeps the layo
     await page.locator('.composer-working .turn-working').waitFor({ state: 'detached' });
     await page.waitForTimeout(300);
     const ended = await geometry();
-    if (atBottom) assert.equal(Math.round(await replyToComposer()), 34, 'the same clearance returns when work ends');
+    if (atBottom) await checkClearance();
     assert.equal(ended.height, before.height, 'ending work does not resize the transcript');
     assert.equal(ended.composer, before.composer, 'ending work does not move the composer');
     if (!atBottom) assert.equal(ended.top, before.top, 'ending work preserves the reading place');
