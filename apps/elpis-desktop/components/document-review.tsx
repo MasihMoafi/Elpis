@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -29,7 +29,8 @@ export function DocumentReviewProvider({
   const [draft, setDraft] = useState<Review | null>(null),
     [pending, setPending] = useState(false),
     [error, setError] = useState("");
-  const open = (path: string, action: ReviewAction, quote = "") => {
+  // Every file row subscribes to this action. Opening one file must not rebuild every sibling menu.
+  const open = useCallback((path: string, action: ReviewAction, quote = "") => {
     setError("");
     setDraft({
       path,
@@ -43,7 +44,7 @@ export function DocumentReviewProvider({
             ? "Update this document as follows:"
             : "Review this document and the marked passage.",
     });
-  };
+  }, []);
   async function attach() {
     if (!draft || pending) return;
     setPending(true);

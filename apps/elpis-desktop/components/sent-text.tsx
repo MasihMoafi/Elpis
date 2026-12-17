@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, memo, useLayoutEffect, useMemo, useRef } from "react";
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import katex from "katex";
 import { displaySentEmoji } from "@/components/custom-emoji";
 import { chatMath } from "@/lib/chat-math";
@@ -65,13 +65,30 @@ function* messageParts(text: string): Generator<Part> {
 // Paint the whole sentence in its place. Reveal source inside a formula for fine edits.
 type PreviewDraft = { text: string; caret: number };
 
-function draftParts(text: string) {
+// Only reuse formulas from this editor's preceding draft. A fresh HTML object makes
+// React replace the typeset subtree, forcing a layout even for edits in adjacent prose.
+function createDraftParser() {
+  let previous = new Map<string, ReturnType<typeof math>>();
+  return (text: string) => {
+    const next = new Map<string, ReturnType<typeof math>>();
+    const parts = draftParts(text, previous, next);
+    previous = next;
+    return parts;
+  };
+}
+
+function draftParts(text: string, previous: ReadonlyMap<string, ReturnType<typeof math>>, next: Map<string, ReturnType<typeof math>>) {
   if (text.length > 12000 || !/sqrt|√|[*^$\\]|[<>]=/i.test(text)) return [];
   let at = 0, count = 0;
   const spans = [];
   for (const { raw, source } of messageParts(text)) {
-    const rendered = source && source.length <= 256 && count < 48 ? math(source, raw, false) : null;
-    if (rendered) count++;
+    const rendered = source && source.length <= 256 && count < 48
+      ? previous.get(raw) ?? math(source, raw, false)
+      : null;
+    if (rendered) {
+      next.set(raw, rendered);
+      count++;
+    }
     spans.push({ at, raw, rendered });
     at += raw.length;
   }
@@ -79,7 +96,8 @@ function draftParts(text: string) {
 }
 
 export const DraftMath = memo(function DraftMath({ draft: { text, caret } }: { draft: PreviewDraft }) {
-  const spans = useMemo(() => draftParts(text), [text]);
+  const [parse] = useState(createDraftParser);
+  const spans = useMemo(() => parse(text), [parse, text]);
   const ink = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const host = ink.current;
@@ -93,11 +111,11 @@ export const DraftMath = memo(function DraftMath({ draft: { text, caret } }: { d
   const cursor = <span className="draft-caret" />;
   return (
     <div className="draft-ink" aria-hidden="true" ref={ink}>
-      {spans.map(({ at, raw, rendered }) => {
+      {spans.map(({ at, raw, rendered }, index) => {
         const offset = caret - at;
         const editing = offset > 0 && offset < raw.length;
         return (
-          <span key={at} data-offset={at}>
+          <span key={index} data-offset={at}>
             {offset === 0 && cursor}
             {editing ? <>{raw.slice(0, offset)}{cursor}{raw.slice(offset)}</> : rendered ?? raw}
           </span>
