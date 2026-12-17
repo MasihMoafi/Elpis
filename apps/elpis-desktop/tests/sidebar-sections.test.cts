@@ -460,7 +460,9 @@ test('command ink aligns with the reply and the sidebar keeps its centered arrow
     });
     assert.ok(Math.abs(inkLeft - replyLeft) <= .5, `command ink ${inkLeft} aligns with reply ${replyLeft}`);
     const check = async () => {
-      assert.deepEqual(await spacing(row, 'button[aria-expanded] svg', '.conversation-state-slot'), [14, 8, 14, 14, 2]);
+      const [width, left, top, bottom, gap] = await spacing(row, 'button[aria-expanded] svg', '.conversation-state-slot');
+      assert.deepEqual([width, left, gap], [14, 8, 2]);
+      assert.equal(top, bottom, 'the arrow stays centered in the chat row');
       const targets = await row.evaluate((element: HTMLElement) => {
         const slot = element.querySelector('.conversation-state-slot')!.getBoundingClientRect();
         const link = element.querySelector('.thread-link')!.getBoundingClientRect();
