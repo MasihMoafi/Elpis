@@ -155,18 +155,48 @@ async function open({ editors = [], ...options }: Options & { editors?: Editor[]
 }
 async function openWidePanel(f: FileView) {
   await f.page.getByRole('button', { name: 'Show side panel' }).click();
-  // A217 opens at the sidebar's width; widen before opening a file so its tree stays visible.
   await widenSidePanel(f.page, 600);
 }
-async function openFilesTab(f: FileView) {
+async function openFilesTab(f: FileView, width = 600) {
   await f.page.getByRole('button', { name: 'Show side panel' }).click();
   await f.side.getByRole('button', { name: 'New side panel tab', exact: true }).click();
   await f.page.getByRole('menuitem', { name: 'Files', exact: true }).click();
   await f.tree.waitFor();
   // The empty chooser has its own width; widen the actual Files content before opening a file.
-  await widenSidePanel(f.page, 600);
+  if (width) await widenSidePanel(f.page, width);
 }
 const lit = (f: FileView) => f.side.locator('.fe-line.hit').evaluateAll(lines => lines.map(line => line.textContent));
+
+test('Files returns to the list after compact browsing and respects an explicit hide', async () => {
+  const f = await open();
+  try {
+    await openFilesTab(f, 0);
+    const divider = f.side.getByRole('separator', { name: 'Resize side panel' });
+    const close = f.tabs.getByRole('button', { name: 'Close package.json' });
+    const file = f.editor('package.json');
+    await f.row('package.json').click();
+    await file.waitFor();
+    await f.tree.waitFor();
+    assert.equal(await file.inputValue(), PROJECT['package.json']);
+    // Narrow the viewer until the tree and file take turns. The list still belongs to this project.
+    for (let i = 0; i < 5; i++) await divider.press('ArrowRight');
+    await f.tree.waitFor({ state: 'hidden' });
+    await f.side.getByRole('button', { name: 'Show file tree' }).click();
+    await f.row('package.json').press('Enter');
+    await file.waitFor();
+    await close.click();
+    await f.row('package.json').waitFor();
+    await f.row('package.json').click();
+    await file.waitFor();
+    await widenSidePanel(f.page, 620);
+    await f.tree.waitFor();
+    await f.side.getByRole('button', { name: 'Hide file tree' }).click();
+    await divider.press('ArrowLeft');
+    assert.equal(await f.tree.count(), 0, 'resizing does not undo Hide file tree');
+    assert.equal(await file.inputValue(), PROJECT['package.json']);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
 
 test('Markdown opens as a document; source editing and relative links/images keep their file context', async () => {
   for (const colorScheme of ['light']) {
