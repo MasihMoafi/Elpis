@@ -368,7 +368,8 @@ test('pinned chat accepts text and images during a reply', async (t: import('nod
       text.top - frame.top - box.clientTop + field.clientTop + parseFloat(style.paddingTop),
     ].map(Math.round);
   });
-  assert.deepEqual(insets, [...editor, 0, 16], 'the pinned composer shares the editor inset and image gap');
+  assert.deepEqual(editor, [21, 19], 'the main draft uses the smaller inset inside its border');
+  assert.deepEqual(insets, [25, 23, 0, 16], 'the pin keeps its roomier inset, aligned text and image gap');
   const second = post();
   await send.click();
   const body = (await second).postDataJSON();
