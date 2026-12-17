@@ -436,8 +436,8 @@ export class DesktopClient extends EventEmitter {
   async runWorkflow(body?: unknown) {
     return clientWorkflows.impl_runWorkflow.call(this, this.#state, body);
   }
-  async createThread(body?: unknown) {
-    return clientThreadActions.impl_createThread.call(this, this.#state, body);
+  async createThread(body?: unknown, surface?: "composer") {
+    return clientThreadActions.impl_createThread.call(this, this.#state, body, surface);
   }
   async deleteThread(id?: unknown, body?: unknown) {
     return clientThreadActions.impl_deleteThread.call(this, this.#state, id, body);
