@@ -140,7 +140,7 @@ test('plain roots, powers and fractions stay together in the draft and the sent 
   assert.equal(await composer.inputValue(), sentence);
   await page.keyboard.press('Enter');
   await eventually(() => assert.deepEqual(turnsSent(f).map(post => (post.body as { text: string }).text), [sentence]));
-  await eventually(async () => assert.deepEqual(await read(page.locator('.message.user .message-body').first()), expected));
+  await eventually(async () => assert.deepEqual(await read(page.locator('.message.user .message-body:has(math)')), expected));
 }));
 
 test('immediate Send includes the last keystroke before a deferred math preview', () => using({}, async f => {

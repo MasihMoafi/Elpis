@@ -93,7 +93,7 @@
 .matilda-float { position:fixed; z-index:40; border-radius:0; }
 /* Keep the diagonal route from the face to an end button inside the hover target.
    The bridge is behind the controls and disappears as soon as the pointer leaves. */
-.matilda-float:hover:not(:has(.matilda-mini-popup:hover, .matilda-alert-popup:hover))::before {
+.matilda-float:where(:hover:not(:has(.matilda-mini-popup:hover, .matilda-alert-popup:hover)))::before {
   content:""; position:absolute; inset:0; z-index:-1;
 }
 .matilda-float[data-controls="left"]:hover::before { left:-36px; }
