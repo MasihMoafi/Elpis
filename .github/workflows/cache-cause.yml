@@ -1,0 +1,65 @@
+name: Isolated Rust cache diagnostic
+on:
+  push:
+    branches: [verify/cache-cause-1217]
+    paths: [.github/workflows/cache-cause.yml]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '256'
+      CARGO_PROFILE_RELEASE_DEBUG: 'none'
+      CARGO_PROFILE_RELEASE_STRIP: 'symbols'
+    steps:
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - uses: lockyer-labs/setup-build-caching@3a847ce6490f96158e387405f5a0ef551369aadf
+        with:
+          backend: gha
+          gha-version: elpis-release-v1
+          version: '0.21.0'
+          token: ''
+          summary: 'false'
+      - name: Cold, repeat, new server, source change and restored source
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          export SCCACHE_LOG=debug SCCACHE_ERROR_LOG="$RUNNER_TEMP/cache.log"
+          export RUSTUP_TOOLCHAIN=1.95.0
+          trap 'sccache --stop-server >/dev/null 2>&1 || true' EXIT
+          cargo new --offline --lib --vcs none cache_probe
+          cd cache_probe
+          for phase in cold repeat restart changed restored; do
+            echo "Case $phase"
+            if [[ "$phase" == restart ]]; then
+              sccache --stop-server >/dev/null 2>&1
+            fi
+            value=7
+            if [[ "$phase" == changed ]]; then value=8; fi
+            echo "pub fn answer() -> u32 { $value }" > src/lib.rs
+            cargo clean --offline
+            cargo build --offline --release 2>>"$RUNNER_TEMP/build.log"
+            sleep 3
+            sccache --show-stats 2>/dev/null | grep -Eo '^(Cache (hits|misses)( \(Rust\))?|Cache (read |write )?errors|Cache timeouts) +[0-9]+$'
+          done
+      - name: Count known failure categories without printing diagnostic text
+        if: always()
+        shell: python
+        run: |
+          import os, pathlib, re
+          for name in ['cache.log', 'build.log']:
+              path = pathlib.Path(os.environ['RUNNER_TEMP']) / name
+              if not path.exists():
+                  continue
+              data = path.read_text(errors='replace').lower()
+              for pattern in ['400', '401', '403', '404', '409', '413', '429', '500', '502', '503', '504']:
+                  print(name, pattern, len(re.findall(r'(?:status(?: code)?[=: ]+|http/[12.0]+ )'+pattern+r'\b', data)))
+              for pattern in ['already exists', 'alreadyexists', 'conflict', 'rate limit', 'too many requests', 'quota', 'storage limit', 'read-only', 'permission denied', 'timeout', 'failed to write', 'cache write error', 'reserve', 'failed to upload', 'connection reset']:
+                  print(name, pattern, data.count(pattern))
