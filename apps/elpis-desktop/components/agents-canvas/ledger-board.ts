@@ -68,7 +68,6 @@ export function ledgerBoard(tasks: LedgerFlowTask[]): CanvasGraph {
   return arrange(withMother({
     name: `Ledger · ${tasks[0]!.id}`,
     request,
-    mother: { brief: request, model: null, provider: null },
     maxAgents: Math.max(MAX_AGENTS, nodes.length),
     replan: false,
     nodes,

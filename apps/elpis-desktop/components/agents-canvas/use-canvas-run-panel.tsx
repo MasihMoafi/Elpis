@@ -192,7 +192,7 @@ export function useCanvasRunPanel(previous: CanvasInteractions) {
       undefined,
       motherDefaultLabel,
       catalog.filter(item => !subscriptionOf(item.model)),
-      defaultMother ? "Default" : "Claude is not listed. Choose an available model.",
+      defaultMother ? "Automatic Claude selection" : "Claude is not listed. Choose an available model.",
     );
   const subscriptionOptions = (prefix: string) =>
     subscriptions

@@ -18,6 +18,27 @@ const { fixture, THREADS }: { fixture(options?: ParityOptions): Promise<ParityFi
 function required<T>(value: T | null | undefined): T { assert(value !== null && value !== undefined); return value; }
 const reportPlan = (body: PlanBody) => ({ name: 'Harbor review', agents: [{ key: 'evidence', title: 'Review evidence', prompt: body.goal, folders: [], doneWhen: ['Return the observed findings'], waitsFor: [] }] });
 
+test('the Mother starts on ChatGPT Astra and uses the selected route for the next plan', async () => {
+  const astra = { id: 'astra', model: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra' };
+  const sol = { id: 'sol', model: 'gpt-6.1-sol', displayName: 'Sol 6.1' };
+  const f = await openCanvas({ tools: false, providerModels: { openai: [sol, astra] },
+    settings: { main: { provider: 'openai', model: astra.model } } });
+  try {
+    const picker = f.canvas.getByRole('combobox', { name: 'Mother agent model', exact: true });
+    const request = f.canvas.getByRole('textbox', { name: 'Workflow request', exact: true });
+    await picker.getByText(astra.displayName, { exact: true }).waitFor();
+    for (const [index, model] of [astra, sol, astra].entries()) {
+      if (index) await chooseOption(picker, 'openai|' + model.model);
+      await request.fill('Design option ' + index + ' from scratch');
+      const [response] = await Promise.all([f.page.waitForResponse('**/api/canvas/plan'), request.press('Enter')]);
+      assert.deepEqual(response.request().postDataJSON().motherModel, { model: model.model, provider: 'openai' });
+      await f.canvas.getByRole('button', { name: 'Run graph', exact: true }).waitFor();
+    }
+    assert.equal(f.runs.length, 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});
+
 test('a new Board plans directly from one request and waits for an explicit run', async () => {
   const f = await openCanvas({ tools: false, width: 960, height: 750 });
   try {

@@ -31,6 +31,8 @@ import { useCanvasRunState } from "./use-canvas-run-state";
 import { useCanvasModels } from "./use-canvas-models";
 import type { CanvasForward } from "./canvas-forward";
 
+const ASTRA = "gpt-6.3-astra";
+
 export function useCanvasState({
   models,
   cwd,
@@ -285,14 +287,20 @@ export function useCanvasState({
     selected = chosen.length === 1 ? chosen[0] : undefined;
   // The Father is her twin: a click on him opens her panel, which tells his part.
   const motherOpen = selection.length === 1 && (selection[0] === MOTHER || selection[0] === FATHER),
-    mother = graph.mother ?? { brief: "", model: null, provider: null };
+    preferAstra = !recordedRun && !scheduled && settings?.main.provider === "openai" &&
+      (settings.main.model === ASTRA || catalog.some(item => item.provider === "openai" && item.model === ASTRA)),
+    mother = graph.mother ?? {
+      brief: draft ? requestText : "",
+      model: preferAstra ? ASTRA : null,
+      provider: preferAstra ? "openai" : null,
+    };
   const inspecting = motherOpen || chosen.length > 0;
   const panelOpen = boxDrag.current?.panelOpen ?? (inspecting ? inspectorOpen : patternsOpen);
   const showPanel = inspecting ? setInspectorOpen : showPatterns;
   const setMother = (patch: Partial<MotherSettings>) =>
     setGraph(current => ({
       ...current,
-      mother: { ...(current.mother ?? { brief: "", model: null, provider: null }), ...patch },
+      mother: { ...(current.mother ?? mother), ...patch },
     }));
   // Loading an architecture replaces the board; Undo, offered for a while, puts the old one back.
   const [undoLoad, setUndoLoad] = useState<{ loaded: string; previous: CanvasGraph } | null>(null);
