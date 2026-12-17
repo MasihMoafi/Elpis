@@ -312,10 +312,16 @@ impl StartupDraftPump {
         }
         self.resolved_selection = Some(session_selection.clone());
         self.session_action = session_action;
-        if self.initial_screen == StartupDraftInitialScreen::Composer {
-            self.draw(tui, tui.terminal.last_known_screen_size)?;
+        // The next input flush can already contain text typed alongside the picker's Enter.
+        if self.initial_screen == StartupDraftInitialScreen::SessionPicker
+            && matches!(
+                session_selection,
+                SessionSelection::Resume(_) | SessionSelection::Fork(_)
+            )
+        {
+            return self.show(tui);
         }
-        Ok(())
+        self.redraw_if_visible(tui)
     }
 
     /// Poll one existing startup future alongside the original terminal input stream.
