@@ -6,7 +6,7 @@ import { errorText } from "@/lib/error-text.mts";
 import type { CompanionState } from "./matilda-companion-state";
 import { savedPlace, chromeBottom, BEHIND, sized, FLOAT_KEY, SIZE, watchSavedPlace } from "./matilda-companion-shared";
 
-const phone = { width: 390, height: 780 };
+const phone = { width: 390, height: 844 };
 
 const PANEL_HEIGHT = 180, GAP = 12, EDGE = 4;
 const sideRoom = () => 280 + GAP + EDGE;
@@ -35,8 +35,6 @@ export function useCompanionPlacement(previous: CompanionState) {
     resize: boolean;
     moved: boolean;
   } | null>(null);
-  // While she is held her chat keeps the side it opened on, so it moves with her instead of jumping across her.
-  const [heldSide, setHeldSide] = useState<"top" | "bottom" | null>(null);
   const fit = () => {
     const { right, bottom, size } = placeRef.current;
     const whole = (value: number, min: number, max: number) =>
@@ -63,7 +61,9 @@ export function useCompanionPlacement(previous: CompanionState) {
     }
     // The sidebar, zoom and chat width can leave no gutter even in a wide window.
     // Fit against the actual composer without overwriting the saved position.
-    let limit: number | null = null;
+    // The safe height belongs to the window. Moving the portrait must never resize the chat.
+    const bar = document.querySelector(".composer-wrap .composer-controls")?.getBoundingClientRect();
+    setChatBottom(bar?.height ? Math.floor(bar.top) - 8 : null);
     if (!drag.current?.moved) {
       for (const form of document.querySelectorAll(".composer-wrap .composer")) {
         const box = form.getBoundingClientRect();
@@ -82,11 +82,9 @@ export function useCompanionPlacement(previous: CompanionState) {
           if (top + size > ceiling) top = chrome + EDGE;
           continue;
         }
-        limit = Math.min(limit ?? ceiling, ceiling);
         top = Math.min(top, Math.max(chrome, (overDraft - chrome >= needed ? overDraft : ceiling) - size));
       }
     }
-    setChatBottom(limit);
     let under = 0;
     for (const element of document.querySelectorAll(BEHIND)) {
       const pane = element.getBoundingClientRect();
@@ -138,7 +136,7 @@ export function useCompanionPlacement(previous: CompanionState) {
     drag.current = {
       x: event.clientX,
       y: event.clientY,
-      ...shownRef.current,
+      ...anchor,
       size: placeRef.current.size,
       resize: resizing,
       moved: false,
@@ -156,7 +154,6 @@ export function useCompanionPlacement(previous: CompanionState) {
       dy = event.clientY - start.y;
     if (!start.moved && Math.hypot(dx, dy) >= 4) {
       start.moved = true;
-      setHeldSide(side);
       document.documentElement.classList.add("matilda-dragging");
     }
     if (!start.moved) return;
@@ -172,7 +169,6 @@ export function useCompanionPlacement(previous: CompanionState) {
     const start = drag.current;
     drag.current = null;
     if (!start?.moved) return;
-    setHeldSide(null);
     document.documentElement.classList.remove("matilda-dragging");
     fit();
     suppressClick.current = true;
@@ -262,26 +258,36 @@ export function useCompanionPlacement(previous: CompanionState) {
   const track = state?.music;
   const size = place.size,
     chrome = chromeBottom();
-  const above = shown.top - chrome,
-    below = typeof window === "undefined" ? 0 : (chatBottom ?? innerHeight) - shown.top - size;
-  const side = heldSide ?? (above < phone.height + GAP + EDGE && below > above ? "bottom" : "top");
-  // Her chat sits above her (below her near the top), right edges together, inside the window and below the title bar.
+  const viewportWidth = typeof window === "undefined" ? 0 : innerWidth;
+  const viewportHeight = typeof window === "undefined" ? 0 : innerHeight;
+  const ceiling = chrome + EDGE;
+  const reserveControls = chatBottom !== null && chatBottom - ceiling >= size + GAP + PANEL_HEIGHT;
+  const floor = reserveControls ? Math.min(viewportHeight - EDGE, chatBottom) : viewportHeight - EDGE;
+  const available = Math.max(0, floor - ceiling);
+  const ratio = phone.width / phone.height;
+  const naturalWidth = Math.min(phone.width, Math.max(280, Math.floor(available * ratio)));
+  const narrow = viewportWidth < size + 2 * (naturalWidth + GAP + EDGE);
+  const room = narrow ? Math.max(PANEL_HEIGHT, available - size - GAP) : available;
+  const width = Math.min(viewportWidth - 24, naturalWidth, Math.max(280, Math.floor(room * ratio)));
+  const height = Math.min(phone.height, room, Math.round(width / ratio));
+  const right = viewportWidth - shown.left - size;
+  const beside = Math.max(shown.left, right) >= width + GAP + EDGE;
+  const center = shown.top + size / 2;
+  const above = center > (ceiling + floor) / 2;
+  const side = beside ? (shown.left >= right ? "left" : "right") : above ? "top" : "bottom";
+  // Stack only in a narrow window. Keep the saved portrait position intact when the panel closes.
+  const stackedTop = above
+    ? Math.max(shown.top, ceiling + height + GAP)
+    : Math.min(shown.top, floor - height - GAP - size);
+  const anchor = beside || !previous.chatOpen ? shown
+    : { ...shown, top: Math.max(ceiling, Math.min(stackedTop, viewportHeight - size - EDGE)) };
   const chatPlace = () => {
-    const width = Math.min(phone.width, innerWidth - 24), gap = GAP, edge = EDGE;
-    if (chatBottom !== null && side === "top" && above < PANEL_HEIGHT + gap + edge) {
-      const room = sideRoom();
-      const right = innerWidth - shown.left - size;
-      const available = Math.max(shown.left, right);
-      if (available >= room) {
-        const fitWidth = Math.min(width, available - gap - edge);
-        const left = shown.left >= right ? -fitWidth - gap : size + gap;
-        return { left, width: fitWidth, bottom: 0, maxHeight: above + size - edge };
-      }
-    }
-    const left = Math.min(Math.max(shown.left + size - width, edge), innerWidth - edge - width) - shown.left;
-    return side === "top"
-      ? { left, width, bottom: size + gap, maxHeight: above - gap - edge }
-      : { left, width, top: size + gap, maxHeight: below - gap - edge };
+    const left = beside
+      ? (side === "left" ? -width - GAP : size + GAP)
+      : Math.max(EDGE, Math.min(shown.left + size - width, viewportWidth - width - EDGE)) - shown.left;
+    const target = beside ? center - height / 2 : above ? anchor.top - GAP - height : anchor.top + size + GAP;
+    const top = Math.max(ceiling, Math.min(Math.round(target), floor - height)) - anchor.top;
+    return { left, top, width, maxHeight: height };
   };
-  return { ...previous, panelHeight: phone.height, shown, hidden, drag, put, grab, pull, release, keys, track, size, chrome, side, chatPlace };
+  return { ...previous, panelHeight: height, shown: anchor, hidden, drag, put, grab, pull, release, keys, track, size, chrome, side, chatPlace };
 }

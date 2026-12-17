@@ -616,8 +616,20 @@ test('double-clicking the pin opens one phone-sized chat that keeps its draft wh
   const panel = page.locator('.matilda-mini-popup');
   const size = () => panel.evaluate(node => [node.getBoundingClientRect().width, node.getBoundingClientRect().height]);
   const start = await size();
-  assert.deepEqual(start, [390, 780]);
+  assert.deepEqual(start, [390, 844]);
   await panel.locator('textarea').fill('A draft\nwith three\nlines');
+  for (const [x, y] of [[720, 550], [70, 120], [1370, 1000], [1180, 380]] as const) {
+    const rect = (await face.boundingBox())!;
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 8 });
+    await page.waitForFunction(() => document.documentElement.classList.contains('matilda-dragging'));
+    assert.deepEqual(await size(), start, 'the phone keeps its dimensions throughout the drag');
+    await page.mouse.up();
+    assert.deepEqual(await size(), start, 'dropping the pin does not resize its chat');
+    const box = (await panel.boundingBox())!;
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1440 && box.y + box.height <= 1100);
+  }
   assert.deepEqual(await size(), start);
   assert.equal(await panel.getByRole('button', { name: 'Resize chat' }).count(), 0);
   await page.keyboard.press('Escape');
