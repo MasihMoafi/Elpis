@@ -33,7 +33,8 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[tokio::test]
-    async fn response_usage_survives_without_thread_and_counts_retries_once() -> anyhow::Result<()> {
+    async fn response_usage_survives_without_thread_and_counts_retries_once() -> anyhow::Result<()>
+    {
         let runtime = StateRuntime::init(
             crate::SqliteConfig::new_for_testing(unique_temp_dir().as_path().abs()),
             "test-provider".to_string(),
