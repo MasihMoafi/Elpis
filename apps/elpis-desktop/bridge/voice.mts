@@ -125,7 +125,11 @@ export function createVoice(client: DesktopClient, readingVoice?: (revision?: un
     }: { readAloud?: boolean; source?: Source; conversation?: Conversation } = {},
   ) {
     readAloud ||= !!source;
-    object(input, conversation ? ["sdp"] : source ? ["sdp", "speaker", "revision"] : readAloud ? ["threadId", "sdp", "text", "revision", "streaming"] : ["threadId", "sdp", "speaker"]);
+    const fields = conversation ? ["sdp"]
+      : source ? ["sdp", "speaker", "revision"]
+      : readAloud ? ["threadId", "sdp", "text", "revision", "streaming"]
+      : ["threadId", "sdp", "speaker"];
+    object(input, fields);
     if (input.speaker !== undefined && input.speaker !== "matilda") throw new BridgeError("Unknown speaker.");
     if (input.streaming !== undefined && input.streaming !== true) throw new BridgeError("Invalid streaming request.");
     const chatId = conversation ? undefined : threadId(source?.threadId ?? input.threadId);
