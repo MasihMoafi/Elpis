@@ -396,8 +396,11 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 .message.user { padding:var(--chat-content-block) var(--chat-content-inset); }
 .composer {
   --toolbar-inset:var(--chat-control-gap);
-  padding:var(--draft-block) var(--toolbar-inset) var(--toolbar-inset) var(--draft-inset);
+  --toolbar-start:calc(var(--chat-content-inset) + var(--spacing));
+  padding:var(--draft-block) var(--toolbar-inset) var(--toolbar-inset) var(--toolbar-start);
 }
+/* Extra writing room must not squeeze the controls below the editor. */
+.composer > :is(.draft-editor, [data-slot="attachment-chips"]) { margin-left:calc(var(--draft-inset) - var(--toolbar-start)); }
 /* Scroll long attachment lists independently so the draft and toolbar stay in view. */
 .composer > [data-slot="attachment-chips"] {
   padding:0 calc(var(--draft-inset) - var(--toolbar-inset)) 0 0;

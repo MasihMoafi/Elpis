@@ -101,7 +101,9 @@ test('composer fits multiline text and wrapping, then scrolls at its height limi
     assert.equal(wrapped.overflow, 'hidden');
     assert.deepEqual([wrapped.start, wrapped.end, wrapped.value], [4, 17, draft]);
 
-    await f.composer.fill('Long line to keep the draft scrollable.\n'.repeat(50));
+    // Check an exact scroll offset with one visual row per line at both widths.
+    // Wrapped text changes the offset of the same visible line.
+    await f.composer.fill('Another line of the draft.\n'.repeat(50));
     await waitForDraftFit(f.page);
     const capped = await f.composer.evaluate((input: HTMLTextAreaElement) => {
       input.scrollTop = input.scrollHeight;
@@ -113,8 +115,10 @@ test('composer fits multiline text and wrapping, then scrolls at its height limi
     await f.composer.evaluate((input: HTMLTextAreaElement) => { input.setSelectionRange(10, 10); input.scrollTop = 100; });
     await f.page.locator('.composer').evaluate((element: HTMLElement) => { element.style.width = '300px'; });
     await waitForDraftFit(f.page);
-    const afterResize = await f.composer.evaluate((input: HTMLTextAreaElement) => ({ scrollTop: input.scrollTop, caret: input.selectionStart }));
-    assert.deepEqual(afterResize, { scrollTop: 100, caret: 10 });
+    const afterResize = await f.composer.evaluate((input: HTMLTextAreaElement) => ({
+      scrollTop: input.scrollTop, scrollHeight: input.scrollHeight, caret: input.selectionStart,
+    }));
+    assert.deepEqual(afterResize, { scrollTop: 100, scrollHeight: capped.scrollHeight, caret: 10 });
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
