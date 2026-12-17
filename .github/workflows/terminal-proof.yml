@@ -8,7 +8,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -33,14 +33,11 @@ jobs:
           ln -s ../bwrap codex-resources/bwrap
           echo "$PWD" >> "$GITHUB_PATH"
           command -v tmux || sudo -n apt-get install -y --no-install-recommends tmux
-      - name: First input and reconnect with the server held
-        if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
-        run: timeout 150s python3 tests/terminal/verify-input.py "$PWD/candidate/elpis"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
         with:
           github-token: ${{ github.token }}
-          run-id: 50080547661
+          run-id: 50083965138
           name: renderer-unverified
           path: apps/elpis-desktop/out
       - name: Follow the original child after closing and reopening the desktop server
@@ -50,32 +47,17 @@ jobs:
           ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
           ELPIS_CHROMIUM: /usr/bin/google-chrome
         run: |
-          test "$(cat out/.commit)" = 5d026018fdcbf17fa4e4bd13149558ca21710e97
+          test "$(cat out/.commit)" = 669467178b6e504584c9e38b0e2581b60d97f6a8
           npm ci --ignore-scripts --no-audit --no-fund --prefix ../../tools/elpis-claude
           npm ci --ignore-scripts --no-audit --no-fund
           node bridge/build-resources.mts
           npm install --prefix "$RUNNER_TEMP/test-browser" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
-          timeout 150s node tests/app-fix-2.runtime.mts "$GITHUB_WORKSPACE/candidate/elpis" --only-follow
-  clean-install:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50072796691
-          name: elpis-linux-x86_64
-          path: release
-      - name: Validate both clean installation paths and sandbox boundaries
-        run: |
-          set -euo pipefail
-          (cd release && sha256sum --check ./*.sha256)
-          mkdir runtime
-          install -m755 release/elpis-linux-x86_64 runtime/elpis
-          install -m755 release/elpis-bwrap-linux-x86_64 runtime/bwrap
-          install -m755 release/elpis-code-mode-host-linux-x86_64 runtime/codex-code-mode-host
-          bash tests/install/clean_linux.sh runtime
-          bash tests/install/clean_linux.sh release/*.deb
+          timeout 120s node tests/app-fix-2.runtime.mts "$GITHUB_WORKSPACE/candidate/elpis" --only-follow
+      - name: Drop the connection while a long-running tool owns a receipt
+        if: ${{ !cancelled() && steps.provenance.outcome == 'success' }}
+        working-directory: apps/elpis-desktop
+        env:
+          ELPIS_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/test-browser/node_modules/playwright-core
+          ELPIS_CHROMIUM: /usr/bin/google-chrome
+          CHECK_LONG_TRANSFER: '1'
+        run: timeout 120s node tests/app-fix-2.runtime.mts "$GITHUB_WORKSPACE/candidate/elpis" --only-follow

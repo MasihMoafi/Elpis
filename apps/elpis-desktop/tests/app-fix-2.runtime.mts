@@ -13,6 +13,15 @@ try {
   // Setup: one root conversation that spawns one real multi-agent v2 child.
   const marker = path.join(root, 'child-approved.txt');
   reply('SPAWN_4242', spawnChild, message('ROOT_SPAWN_DONE_4242'));
+  const long = followOnly && process.env.CHECK_LONG_TRANSFER === "1";
+  const receipt = path.join(root, "workspace", "transfer-receipt");
+  const release = path.join(root, "workspace", "release-transfer");
+  const effect = async () => fs.readFile(receipt, "utf8").catch(() => "");
+  if (long) fixture.child.push(request => {
+    const call = exec("long_transfer", "printf started >> transfer-receipt; for i in $(seq 1 400); do if test -f release-transfer; then printf finished >> transfer-receipt; exit 0; fi; sleep 0.1; done; exit 1")(request);
+    if (call.name === "exec_command") call.arguments = JSON.stringify({ ...JSON.parse(call.arguments), yield_time_ms: 50000 });
+    return call;
+  });
   if (followOnly) fixture.child.push({ gate: new Promise<void>(resolve => { followGate(resolve); }), item: message('CHILD_FOLLOW_LIVE_4242') });
   else fixture.child.push(exec('child_approval', `printf approved > '${marker}'`, true), exec('child_sleep', 'sleep 8'), HANG);
   await send('SPAWN_4242 spawn the fixture child');
@@ -31,7 +40,8 @@ try {
 
   if (followOnly) {
     await check('read-only child reconnects live without refreshing and keeps its history and parent draft', async () => {
-      await until(() => fixture.gated, 'child output held', 30000);
+      if (long) await until(async () => await effect() === "started", "busy child recorded its first effect", 18000);
+      else await until(() => fixture.gated, 'child output held', 30000);
       await composer().fill('Parent draft survives reconnect');
       const showChild = async () => {
         const rootRow = page.locator(`aside.sidebar .thread-row[data-thread-id="${rootThread.id}"]`).first();
@@ -55,7 +65,15 @@ try {
       assert.equal(await page.getByText(/Not following live/).count(), 0);
       const port = Number(new URL(app.url).port);
       assert.equal(app.restartBlocker(), null, 'a shared agent can keep working while the desktop restarts');
+      if (long) assert.equal(await effect(), "started");
+      // A new launch has a new document. Changing only #token on the old page never runs startup.
+      if (!long) await page.goto("about:blank");
       await app.close();
+      if (long) {
+        await wait(850);
+        assert.equal(await effect(), "started");
+        await page.goto("about:blank");
+      }
       setApp(await startApp(port));
       await page.goto(app.url);
       await page.locator('.status-dot.connected').waitFor({ state: 'attached' });
@@ -72,6 +90,13 @@ try {
       assert.equal(historyReads, reads, 'following a child does not poll its history');
       assert.equal(loaded.count, pageLoads, 'the page does not refresh');
       assert.equal(await page.getByText(/Not following live/).count(), 0);
+      if (long) {
+        assert.equal(await effect(), "started");
+        await fs.writeFile(release, "done");
+        await until(() => fixture.gated, "child completed after reconnect", 15000);
+        assert.equal(await effect(), "startedfinished");
+        console.log("LONG one start through disconnect and one finish after reconnect");
+      }
       assert(releaseFollow); releaseFollow();
       await page.getByText('CHILD_FOLLOW_LIVE_4242', { exact: true }).waitFor({ timeout: 30000 });
       assert.equal(await page.getByText('CHILD_FOLLOW_LIVE_4242', { exact: true }).count(), 1);
@@ -84,7 +109,8 @@ try {
       await page.locator(`.thread-row[data-thread-id="${childThread.id}"] .thread-link`).click();
       await page.getByText('CHILD_FOLLOW_LIVE_4242', { exact: true }).waitFor();
       assert.equal(await page.getByText('CHILD_FOLLOW_LIVE_4242', { exact: true }).count(), 1, 'completed history has one copy');
-      assert.equal(requestsOf('child').length, 1, 'reopening never resubmits the agent task');
+      assert.equal(requestsOf('child').length, long ? 2 : 1, 'reopening never resubmits the agent task');
+      if (long) assert.equal(await effect(), "startedfinished");
       const bridgeRequests = wireRequests.filter(request => request?.params?.threadId === childThread.id);
       assert(bridgeRequests.some(request => request.method === 'thread/subscribe'), 'viewer uses the native read-only subscription');
       assert.equal(bridgeRequests.some(request => ['thread/resume', 'thread/settings/update', 'turn/start', 'turn/interrupt'].includes(request.method)), false, 'viewer sends no child mutation or resume');
