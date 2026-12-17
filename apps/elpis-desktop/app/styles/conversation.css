@@ -418,8 +418,9 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
   position:relative; min-height:66px; max-height:240px; overflow:auto;
   font-family:var(--chat-font, var(--ui-font)); white-space:pre-wrap; overflow-wrap:anywhere; unicode-bidi:plaintext;
 }
-.draft-ink [data-sent-source] { unicode-bidi:isolate; }
-.draft-ink .katex { font-size:1.04em; }
+.draft-ink [data-sent-source] { unicode-bidi:isolate; display:inline-block; max-width:100%; padding-block:.25em; vertical-align:baseline; }
+/* Inline fractions use 70% script size. Bring their digits back to the draft text size. */
+.draft-ink .katex:has(.mfrac) { font-size:calc(1em / .7); }
 .composer .draft-editor:has(.draft-ink) > textarea {
   position:absolute; inset:0; height:100%; opacity:0;
 }

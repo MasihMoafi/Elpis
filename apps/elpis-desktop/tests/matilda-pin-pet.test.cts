@@ -647,6 +647,45 @@ test('double-clicking the pin opens one phone-sized chat that keeps its draft wh
   assert.equal(await panel.locator('textarea').inputValue(), 'A draft\nwith three\nlines');
 });
 
+test('a growing pinned draft keeps the last line visible without taking over a scrolled conversation', async (t: import('node:test').TestContext) => {
+  const f = await fixture({ width: 1200, height: 900, routes: {
+    '/api/love-spot/companion': legacyPin,
+    '/api/love-spot/talk': () => ({ busy: false, entries: [
+      { turnId: 'one', item: { id: 'a', type: 'agentMessage', text: 'Here is one long reply. '.repeat(130) + 'Last line.' } },
+    ] }),
+  } });
+  t.after(() => f.close());
+  await f.open('chat-a');
+  const page: import('playwright-core').Page = f.page;
+  await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+  const panel = page.locator('.matilda-mini-popup');
+  const field = panel.getByRole('textbox');
+  const log = panel.getByRole('log');
+  await log.getByText(/Last line\./).waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const settled = () => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const endGap = () => log.evaluate(n => n.scrollHeight - n.scrollTop - n.clientHeight);
+  const text = 'One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight\nNine';
+  await field.fill(text);
+  await field.press('Control+End');
+  await settled();
+  assert.ok(await endGap() <= 2, 'latest reply stays above the growing draft');
+  const geometry = await field.evaluate(input => {
+    const box = input.closest('form')!.getBoundingClientRect(), rect = input.getBoundingClientRect();
+    const lines = input.clientHeight / parseFloat(getComputedStyle(input).lineHeight);
+    return { lines, insets: [rect.left - box.left, box.right - rect.right].map(Math.round) };
+  });
+  assert.ok(Math.abs(geometry.lines - Math.round(geometry.lines)) < .06, JSON.stringify(geometry));
+  assert.equal(geometry.insets[0], geometry.insets[1]);
+  await field.fill('Hi');
+  const place = await log.evaluate(n => n.scrollTop = Math.floor(n.scrollHeight / 3));
+  await settled();
+  await field.fill(text);
+  await settled();
+  assert.ok(Math.abs(await log.evaluate(n => n.scrollTop) - place) <= 1, 'earlier reading position stays put');
+  assert.equal(await field.inputValue(), text);
+});
+
 test('Matilda fits short replies, wraps long messages and leaves an empty draft one line tall', async (t: import('node:test').TestContext) => {
   const long = 'Review the overnight checks and keep an eye on internet use. '.repeat(3);
   const f = await fixture({ width: 1200, height: 900, storage: {

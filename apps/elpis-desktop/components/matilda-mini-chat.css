@@ -45,9 +45,9 @@
     padding:var(--draft-block) var(--toolbar-inset) var(--toolbar-inset) var(--draft-inset);
     & > [data-slot="attachment-chips"] { margin-right:calc(var(--draft-inset) - var(--toolbar-inset)); }
     & > textarea {
-      grid-column:1 / -1; grid-row:1; padding:0;
+      grid-column:1 / -1; grid-row:1; width:auto; justify-self:stretch; padding:0; border-radius:0;
       margin:0 calc(var(--draft-inset) - var(--toolbar-inset)) var(--chat-control-gap) 0;
-      max-height:min(24cqh, 96px);
+      max-height:round(down, min(24cqh, 5lh), 1lh);
     }
     & > button:first-of-type { justify-self:start; }
     &:has(> [data-slot="attachment-chips"]) > textarea { grid-row:2; }

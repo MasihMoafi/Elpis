@@ -149,6 +149,23 @@ test('plain roots, powers and fractions stay together in the draft and the sent 
       return bounds.top >= field.top - 1 && bounds.bottom <= field.bottom + 1;
     });
   }), "all four formulas appear within the draft itself");
+  const fraction = 'I reached 6**a / b = 2 \nThen n**2';
+  await composer.fill(fraction);
+  await eventually(async () => assert.deepEqual(await read(draft), ['\\frac{6^{a}}{b} = 2', 'n^{2}']));
+  const size = await draft.evaluate(field => {
+    const digits = [...field.querySelectorAll('.katex-html .mord')].filter(n => n.childElementCount === 0);
+    const pixelSize = (node: Element) => parseFloat(getComputedStyle(node).fontSize);
+    const symbol = (text: string) => digits.find(n => n.textContent === text)!;
+    return {
+      prose: pixelSize(field), base: pixelSize(symbol('6')), denominator: pixelSize(symbol('b')),
+      exponent: pixelSize(symbol('a')),
+      gap: symbol('n').getBoundingClientRect().top - symbol('b').getBoundingClientRect().bottom,
+      top: symbol('a').getBoundingClientRect().top - field.getBoundingClientRect().top,
+    };
+  });
+  assert.ok(Math.min(size.base, size.denominator) >= size.prose - 0.1, JSON.stringify(size));
+  assert.ok(size.exponent >= size.prose * 0.68 && size.top >= -1 && size.gap > 0, JSON.stringify(size));
+  assert.equal(await composer.inputValue(), fraction);
   const repeated = 'I assumed n**2 is divisible, then wrote n**2 again';
   await composer.fill(repeated);
   await eventually(async () => assert.deepEqual(await read(draft), ['n^{2}', 'n^{2}']));

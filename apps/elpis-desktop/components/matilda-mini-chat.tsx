@@ -33,6 +33,7 @@ import { fileAttachment } from "@/components/chat-message-parts";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { noticeOf } from "@/lib/workflow-notice";
 import { isPortraitInstruction } from "@/bridge/matilda-face.cts";
+import { followEnd, stillAtEnd } from "@/lib/scroll-intent";
 import { LoadOnScroll } from "@/components/load-on-scroll";
 import "@/components/matilda-mini-chat.css";
 import { errorText } from "@/lib/error-text.mts";
@@ -468,8 +469,17 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
   const last = entries.at(-1),
     newest = last ? `${last.turnId}:${last.item.id}:${message(last).length}` : "";
   useLayoutEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+    if (log.current) followEnd(log.current);
   }, [newest, chat.history]);
+  const hasMessages = entries.length > 0;
+  useLayoutEffect(() => {
+    const list = log.current;
+    if (!list) return;
+    // A growing draft or attachment takes space from the conversation.
+    const resize = new ResizeObserver(() => stillAtEnd(list, true));
+    resize.observe(list);
+    return () => resize.disconnect();
+  }, [hasMessages]);
   return (
     <div className="matilda-mini-chat" data-profile={chat.profile} role="dialog" aria-label={`Small chat with ${name}`}>
       <div className="matilda-mini-bar">
@@ -513,9 +523,10 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
         )}
       </div>
       {bb && onNavigate && <ZenDigest close={onNavigate} />}
-      {!!entries.length && (
+      {hasMessages && (
         <div
           ref={log}
+          onScroll={event => stillAtEnd(event.currentTarget, true)}
           className="matilda-mini-messages"
           role="log"
           aria-label={`${name} conversation`}
