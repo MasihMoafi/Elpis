@@ -7,6 +7,7 @@ import { useCompanionPlacement } from "./matilda-companion-placement";
 import { MOODS, HerVoiceControls } from "./matilda-voice";
 export { moodFromWords } from "./matilda-voice";
 
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu";
@@ -72,6 +73,14 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
     </span>
   );
   const panel = state?.pinned && chatOpen ? chatPlace() : undefined;
+  // Near the top, fitting the phone below the title bar can move the portrait.
+  // Keep the second press of a double-click from landing on the app underneath.
+  const [opening, setOpening] = useState<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!opening) return;
+    const timeout = window.setTimeout(() => setOpening(null), 500);
+    return () => window.clearTimeout(timeout);
+  }, [opening]);
   // The stacked phone occupies the usual toolbar position above the portrait.
   const horizontal = panel && side === "top";
   const controls = horizontal
@@ -96,6 +105,11 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
           : {}),
       }}
     >
+      {chatOpen && opening && (opening.x < shown.left || opening.x > shown.left + size ||
+        opening.y < shown.top || opening.y > shown.top + size) && (
+        <span aria-hidden="true" className="fixed z-10 size-3" style={{ left: opening.x - 6, top: opening.y - 6 }}
+          onPointerLeave={() => setOpening(null)} />
+      )}
       {/* The portrait trigger keeps Electron's image menu out. */}
       <ContextMenu>
         <ContextMenuPrimitive.Trigger className="contents">
@@ -119,6 +133,7 @@ export function MatildaCompanion({ noticeCount }: { noticeCount: number }) {
               onClick={event => {
                 if (suppressClick.current) return;
                 if (important) selectMatildaProfile("bb");
+                setOpening(!chatOpen && event.detail === 1 ? { x: event.clientX, y: event.clientY } : null);
                 const double = event.detail > 1;
                 setChatOpen(open => double || !open);
               }}

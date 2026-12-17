@@ -655,6 +655,16 @@ test('double-clicking the pin opens one phone-sized chat that keeps its draft wh
   await page.waitForFunction(() => document.querySelector('.matilda-mini-popup')!.getBoundingClientRect().width === 320);
   assert.deepEqual(await size(), start);
   assert.equal(await panel.locator('textarea').inputValue(), 'A draft\nwith three\nlines');
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  const point = (await face.boundingBox())!;
+  await page.mouse.move(point.x + point.width / 2, point.y + point.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(110, 150, { steps: 8 });
+  await page.mouse.up();
+  await face.dblclick();
+  assert.deepEqual(await size(), start, 'fitting the phone below the title bar must not lose the second click');
+  assert.equal(await panel.locator('textarea').inputValue(), 'A draft\nwith three\nlines');
 });
 
 test('a growing pinned draft keeps the last line visible without taking over a scrolled conversation', async (t: import('node:test').TestContext) => {

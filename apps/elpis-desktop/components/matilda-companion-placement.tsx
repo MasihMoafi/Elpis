@@ -284,7 +284,11 @@ export function useCompanionPlacement(previous: CompanionState) {
     left: Math.max(EDGE - Math.min(0, offsetX), Math.min(left, viewportWidth - EDGE - Math.max(size, offsetX + width))),
     top: Math.max(ceiling - Math.min(0, offsetY), Math.min(top, floor - size)),
   });
-  const anchor = previous.chatOpen ? dock(shown.left, shown.top) : shown;
+  // Keep the resting portrait at the same lower edge as the open phone. A first
+  // click must not shift her out from under the second one.
+  const anchor = previous.chatOpen
+    ? dock(shown.left, shown.top)
+    : { left: shown.left, top: Math.min(shown.top, Math.max(chrome, floor - size)) };
   const chatPlace = () => {
     if (previous.chatOpen) return { left: offsetX, top: offsetY, width, maxHeight: height };
     // A standalone alert should fit beside the closed portrait without moving her.
