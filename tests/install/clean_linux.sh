@@ -16,6 +16,8 @@ fi
 docker run --rm --network none --cap-add SYS_ADMIN \
     --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
     -v "$artifacts:/artifacts:ro" -v "$installer:/install.sh:ro" \
+    -v "$PWD/LICENSE:/originals/LICENSE:ro" -v "$PWD/NOTICE:/originals/NOTICE:ro" \
+    -v "$PWD/codex-rs/vendor/bubblewrap/COPYING:/originals/bubblewrap.COPYING:ro" \
     -i ubuntu:24.04 bash -s <<'CONTAINER'
 set -euo pipefail
 test ! -e /root/.elpis
@@ -24,6 +26,8 @@ if [[ -d /artifacts ]]; then
     ELPIS_INSTALL_DIR=/usr/local/bin bash /install.sh /artifacts/elpis /artifacts/bwrap
 else
     dpkg -i /artifacts
+    (cd /originals && sha256sum LICENSE NOTICE bubblewrap.COPYING) |
+        (cd /usr/share/doc/elpis && sha256sum --check -)
 fi
 elpis --version
 command -v codex-code-mode-host

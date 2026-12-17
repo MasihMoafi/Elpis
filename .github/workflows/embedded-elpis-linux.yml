@@ -507,7 +507,9 @@ jobs:
           install -m 0755 dist/elpis-linux-x86_64 package/usr/bin/elpis
           install -m 0755 dist/elpis-code-mode-host-linux-x86_64 package/usr/bin/codex-code-mode-host
           install -m 0755 dist/elpis-bwrap-linux-x86_64 package/usr/bin/codex-resources/bwrap
-          cp codex-rs/vendor/bubblewrap/COPYING dist/bubblewrap.COPYING
+          install -m 0644 LICENSE NOTICE dist/
+          install -m 0644 codex-rs/vendor/bubblewrap/COPYING dist/bubblewrap.COPYING
+          install -Dm 0644 -t package/usr/share/doc/elpis dist/LICENSE dist/NOTICE dist/bubblewrap.COPYING
           cat > package/DEBIAN/control <<CONTROL
           Package: elpis
           Version: $ELPIS_VERSION
