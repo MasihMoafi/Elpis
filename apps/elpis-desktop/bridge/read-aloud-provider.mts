@@ -188,9 +188,17 @@ export function createReadAloudProvider({
     // The shared ChatGPT reader is a provider alias, even though its name begins with af_.
     const kokoroVoices = ["af_jessica", "af_heart", ...installed.filter(name => /^[ab]f_[a-z0-9]+$/.test(name))];
     const current = choice.voice ?? kokoro.defaultVoice;
+    if (current === "af_ChatGPT" && kokoro.hasJessica) {
+      if (!installed.includes("af_jessica") || (streaming && !kokoro.canStream?.("af_jessica")))
+        throw new BridgeError("Jessica is unavailable. Check the installed reader or choose ChatGPT in the pin.");
+      return "af_jessica";
+    }
     const preferred = current?.startsWith("qwen_") ? [...qwen, ...kokoroVoices] : [...kokoroVoices, ...qwen];
     if (current && preferred.includes(current)) preferred.unshift(current);
-    return preferred.find(name => installed.includes(name) && (!streaming || kokoro.canStream?.(name))) ?? choice.voice;
+    const match = preferred.find(name => installed.includes(name) && (!streaming || kokoro.canStream?.(name)));
+    if (!match && current === "af_ChatGPT")
+      throw new BridgeError("No local voice is available for this reply. Check the installed reader.");
+    return match ?? choice.voice;
   }
   async function speak(raw: unknown, signal?: AbortSignal) {
     const input = object(raw, ["text", "revision", "speaker"]) as Record<string, unknown>;

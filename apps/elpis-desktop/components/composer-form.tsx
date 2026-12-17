@@ -8,7 +8,7 @@ import { PromptStatusLine } from "@/components/prompt-status";
 import { SlashMenu, type useSlashMenu } from "@/components/slash-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { DraftMath } from "@/components/sent-text";
+import { DraftMath, draftOffset } from "@/components/sent-text";
 import { MessageInput } from "@/components/message-input";
 import type { Thread } from "@/lib/api";
 import { ATTACHMENT_ACCEPT, transferFiles } from "@/lib/attachments";
@@ -125,6 +125,8 @@ export function ComposerForm({
   // The page's HTML shows this box before its script runs, and starting replaces the text with the chat's saved draft:
   // what was typed before then was lost (a split pane typed in at once). The box takes typing only once the window has
   // started; this effect's update renders after every start-up effect of the same commit.
+  const dragging = useRef(false);
+  const [literal, setLiteral] = useState(false);
   const [started, setStarted] = useState(false);
   useEffect(() => setStarted(true), []);
   return (
@@ -193,30 +195,69 @@ export function ComposerForm({
         </p>
       )}
       {!shellMode && promptKeys.status && <PromptStatusLine status={promptKeys.status} />}
-      {!shellMode && draft.text && <DraftMath key={`math-${draftOwner}`} draft={draft} />}
-      <MessageInput
-        emoji={!shellMode && !slash.open && !mention.open}
-        key={draftOwner}
-        ref={bindComposer}
-        aria-label="Message Elpis"
-        {...(mention.open ? mention.inputProps : slash.inputProps)}
-        onBlur={() => {
-          editedBox.current = null;
-          slash.close();
-          mention.close();
-          promptKeys.cancel();
-        }}
-        onSelect={e => setCaret(e.currentTarget.selectionStart)}
-        placeholder={composerPlaceholder}
-        onChange={event => {
-          editedBox.current = event.currentTarget;
-          onComposerChange(event);
-        }}
-        onPaste={onComposerPaste}
-        aria-busy={projectChanging}
-        readOnly={!started}
-        onKeyDown={event => onComposerKeyDown(event, editedBox.current === event.currentTarget)}
-      />
+      <div className="draft-editor">
+        {!shellMode && !literal && draft.text.length > 0 && <DraftMath draft={draft} />}
+        <MessageInput
+          emoji={!shellMode && !slash.open && !mention.open}
+          key={draftOwner}
+          ref={bindComposer}
+          aria-label="Message Elpis"
+          {...(mention.open ? mention.inputProps : slash.inputProps)}
+          onBlur={() => {
+            setLiteral(false);
+            editedBox.current = null;
+            slash.close();
+            mention.close();
+            promptKeys.cancel();
+          }}
+          onWheel={event => {
+            const ink = event.currentTarget.parentElement?.querySelector(".draft-ink");
+            if (ink) ink.scrollTop += event.deltaY;
+          }}
+          onCompositionStart={() => setLiteral(true)}
+          onCompositionEnd={() => setLiteral(false)}
+          onMouseDown={event => {
+            if (event.button !== 0 || event.detail !== 1 || event.shiftKey) return;
+            const field = event.currentTarget;
+            const offset = draftOffset(field, event.clientX, event.clientY);
+            if (offset === null) return;
+            event.preventDefault();
+            dragging.current = true;
+            field.focus({ preventScroll: true });
+            field.setSelectionRange(offset, offset);
+            setCaret(offset);
+            const drag = (move: MouseEvent) => {
+              if (!(move.buttons & 1)) return;
+              const end = draftOffset(field, move.clientX, move.clientY);
+              if (end !== null) field.setSelectionRange(Math.min(offset, end), Math.max(offset, end), end < offset ? "backward" : "forward");
+            };
+            const finish = () => {
+              dragging.current = false;
+              window.removeEventListener("mousemove", drag);
+              window.removeEventListener("blur", finish);
+              window.removeEventListener("mouseup", finish);
+              setLiteral(field.selectionStart !== field.selectionEnd);
+            };
+            window.addEventListener("mousemove", drag);
+            window.addEventListener("mouseup", finish);
+            window.addEventListener("blur", finish);
+          }}
+          onSelect={event => {
+            const field = event.currentTarget;
+            if (!dragging.current) setLiteral(field.selectionStart !== field.selectionEnd);
+            setCaret(field.selectionStart);
+          }}
+          placeholder={composerPlaceholder}
+          onChange={event => {
+            editedBox.current = event.currentTarget;
+            onComposerChange(event);
+          }}
+          onPaste={onComposerPaste}
+          aria-busy={projectChanging}
+          readOnly={!started}
+          onKeyDown={event => onComposerKeyDown(event, editedBox.current === event.currentTarget)}
+        />
+      </div>
       {composerNotice && (
         <div className="flex min-w-0 items-start gap-2 py-1 text-sm text-destructive" role="alert">
           <span className="max-h-[min(15dvh,5rem)] min-w-0 overflow-y-auto whitespace-pre-line wrap-anywhere">{composerNotice}</span>

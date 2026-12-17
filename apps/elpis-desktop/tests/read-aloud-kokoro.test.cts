@@ -298,3 +298,48 @@ test('Read aloud on a Love Spot reply requests Matilda from the streaming reader
     assert.deepEqual(requests, [{ text: 'Good morning.', revision: 'local', speaker: 'matilda' }]);
   } finally { await f.close(); }
 });
+
+test('Zen reads the chosen reply from its context menu and stops by keyboard without showing toolbars', async () => {
+  const f = await fixture({ chat: [
+    ['first', 'First question.', 'Read this reply.'],
+    ['second', 'Second question.', 'Leave this reply silent.'],
+  ] });
+  const voiced: string[] = [];
+  type AudioWindow = typeof window & { reading?: HTMLAudioElement };
+  try {
+    const { page } = f;
+    await page.route('**/api/read-aloud', (route: import('playwright-core').Route) => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { available: true } });
+      voiced.push(route.request().postDataJSON().text);
+      return route.fulfill({ contentType: 'audio/wav', body: silentWav(15) });
+    });
+    await page.addInitScript(() => {
+      const play = HTMLAudioElement.prototype.play;
+      HTMLAudioElement.prototype.play = function (this: HTMLAudioElement) {
+        this.muted = true;
+        (window as AudioWindow).reading = this;
+        return play.call(this);
+      };
+    });
+    await page.reload();
+    await f.open('chat-a');
+    const reply = page.locator('.message.agent').filter({ hasText: 'Read this reply.' });
+    const read = reply.getByRole('button', { name: 'Read aloud', exact: true });
+    await read.waitFor();
+    const leaf = page.getByRole('button', { name: 'Zen', exact: true });
+    await leaf.click();
+    assert.equal(await reply.evaluate((node: HTMLElement) => node.tabIndex), 0);
+    await reply.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Read aloud', exact: true }).click();
+    await page.waitForFunction(() => ((window as AudioWindow).reading?.currentTime ?? 0) > 0.05);
+    assert.deepEqual(voiced, ['Read this reply.']);
+    assert.equal(await page.locator('.message-actions:visible, .title-bar-actions button:visible:not(.zen-session-toggle)').count(), 0);
+    await reply.press('Shift+F10');
+    await page.getByRole('menuitem', { name: 'Stop reading aloud', exact: true }).press('Enter');
+    await page.waitForFunction(() => (window as AudioWindow).reading?.paused === true);
+    await leaf.click();
+    await read.waitFor();
+    assert.equal(await reply.evaluate((node: HTMLElement) => node.tabIndex), -1);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

@@ -33,6 +33,10 @@ function fakeDesktop({ tabs: initial = [], quickEntry: quick = {} }: Options = {
   const { refuse = [], failSave = [], ...status } = { supported: true, shortcut: 'Ctrl+Alt+Space', problem: null, ...quick };
   const changes: string[] = target.__shortcuts = [];
   target.elpisDesktop = {
+    onZenExit: callback => {
+      target.addEventListener('elpis:zen-exit', callback);
+      return () => target.removeEventListener('elpis:zen-exit', callback);
+    },
     onNewChat: callback => { target.__newChat = callback; return () => { target.__newChat = undefined; }; },
     quickEntry: {
       status: async () => ({ ...status }),

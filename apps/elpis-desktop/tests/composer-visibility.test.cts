@@ -145,3 +145,59 @@ test('right-click in the text field keeps native editing and keyboard users can 
     assert.deepEqual(f.errors, []);
   } finally { await f.close(); }
 });
+
+test('Zen customizes the plain composer separately and resets to no controls', async () => {
+  const f = await fixture({ storage: { 'elpis-preferences-v1': JSON.stringify({
+    hiddenComposerControls: 'send', composerControlLabels: JSON.stringify({ add: true }),
+  }) } });
+  try {
+    const { page, composer } = f;
+    await f.open('chat-a');
+    const leaf = page.getByRole('button', { name: 'Zen', exact: true });
+    const menu = page.getByRole('menu', { name: 'Chat controls', exact: true });
+    const labels = page.getByRole('menu', { name: 'Show labels', exact: true });
+    const item = (name: string) => menu.getByRole('menuitem', { name, exact: true });
+    const send = page.locator('.composer .send-button');
+    const add = page.locator('.composer .composer-plus');
+    const customize = async () => {
+      await composer.click({ button: 'right' });
+      await menu.waitFor();
+    };
+    await composer.fill('Draft پیش‌نویس');
+    await leaf.click();
+    await customize();
+    assert.equal(await menu.locator('[role="menuitemcheckbox"][aria-checked="true"]').count(), 0);
+    await item('Show labels').click();
+    await labels.waitFor();
+    assert.equal(await labels.locator('[role="menuitemcheckbox"][aria-checked="true"]').count(), 0);
+    await page.keyboard.press('Escape');
+    await labels.waitFor({ state: 'hidden' });
+    const row = menu.getByRole('menuitemcheckbox', { name: 'Send', exact: true });
+    await row.click();
+    assert.equal(await row.getAttribute('aria-checked'), 'true');
+    assert.equal((await send.innerText()).trim(), '');
+    await item('Show labels').click();
+    await labels.getByRole('menuitemcheckbox', { name: 'Send', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    assert.equal((await send.innerText()).trim(), 'Send');
+    assert.equal(await add.count(), 0);
+    await leaf.click();
+    assert.equal(await send.count(), 0);
+    assert.equal((await add.innerText()).trim(), 'Add');
+    await leaf.click();
+    assert.equal((await send.innerText()).trim(), 'Send');
+    await send.click({ button: 'right' });
+    await item('Show all controls').click();
+    await add.waitFor();
+    await page.locator('.composer-meta .feature-chip').first().waitFor();
+    await customize();
+    await item('Reset controls').click();
+    await page.locator('.composer-controls').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('.composer-meta button:visible').count(), 0);
+    assert.equal(await composer.inputValue(), 'Draft پیش‌نویس');
+    await customize();
+    assert.equal(await menu.locator('[role="menuitemcheckbox"][aria-checked="true"]').count(), 0);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.close(); }
+});

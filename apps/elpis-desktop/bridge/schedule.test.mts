@@ -285,6 +285,85 @@ test("a pin reminder fires once after reopening, without a model, chat or Telegr
   assert.deepEqual([h.reads, h.made, h.sent], [[], [], []]);
 });
 
+test("a completed private check stays quiet on restart and waits for the next scheduled occurrence", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-review-restart-"));
+  const h = harness(at(2026, 11, 4, 8));
+  const notices: string[] = [];
+  const options = {
+    file: path.join(directory, "tasks.json"), now: h.now, timers: h.timers,
+    client: { ...h.client, async send(id: string, body: Parameters<typeof h.client.send>[1]) {
+      await h.client.send(id, body);
+      return { turn: { id: "check" } };
+    } },
+    queueNotice: async (message: string) => { notices.push(message); },
+  };
+  let schedule = createSchedule(options);
+  t.after(async () => {
+    await schedule.close();
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const task = await schedule.create({
+    title: "Check", prompt: "Review", target: "reuse", rule: rule("20261104T090000", "FREQ=HOURLY;INTERVAL=2"),
+  });
+  await schedule.close();
+  await fs.mkdir(path.join(directory, "matilda-review"));
+  await fs.writeFile(path.join(directory, "matilda-review", "owner.json"), JSON.stringify({ automationId: task.id }));
+  schedule = createSchedule(options);
+  h.watch(schedule);
+  await schedule.list();
+  await h.advance(at(2026, 11, 4, 9));
+  await schedule.event({ method: "turn/completed", params: {
+    threadId: "chat-1", turn: { id: "check", status: "completed" },
+  } });
+  await schedule.close();
+  schedule = createSchedule(options);
+  h.watch(schedule);
+  const [restored] = await schedule.list();
+  await h.advance(at(2026, 11, 4, 10));
+  assert.equal(restored?.runs[0]?.result, "completed");
+  assert.equal(restored?.nextRunAt, at(2026, 11, 4, 11));
+  assert.deepEqual(await schedule.backgroundThreadIds(), new Set(["chat-1"]));
+  assert.equal(h.sent.length, 1);
+  assert.deepEqual(notices, []);
+});
+
+test("retrying a delivered pin reminder after a crash reuses the notice, but its next due time is distinct", async t => {
+  const { createLoveSpot } = await import("./love-spot-store.cts");
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-notice-retry-"));
+  const file = path.join(directory, "tasks.json"), inbox = path.join(directory, "inbox");
+  const h = harness(at(2026, 11, 4, 8));
+  const store = createLoveSpot({ directory, screenshots: path.join(directory, "shots") });
+  const options = { client: h.client, file, now: h.now, timers: h.timers, queueNotice: store.queueNotice };
+  let schedule = createSchedule(options);
+  t.after(async () => {
+    await schedule.close();
+    await store.close();
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const source = "12345678-4321-4321-8321-000000000001";
+  const prompt = "Choose a release day.";
+  await schedule.create({
+    title: "Decision", prompt, target: "matilda", rule: rule("20261104T200000", "FREQ=DAILY"),
+  }, source);
+  const pending = await fs.readFile(file);
+  h.watch(schedule);
+  await h.advance(at(2026, 11, 4, 20));
+  await schedule.close();
+  const first = await fs.readdir(inbox);
+  assert.equal(first.length, 1);
+  // A crash left the notice durable and the schedule still pointing at the same due time.
+  await fs.writeFile(file, pending);
+  schedule = createSchedule(options);
+  h.watch(schedule);
+  await schedule.list();
+  await h.advance(at(2026, 11, 4, 21));
+  assert.deepEqual(await fs.readdir(inbox), first);
+  assert.equal((await store.noticeLookup())(first[0]!.slice(0, -4), prompt), source);
+  await h.advance(at(2026, 11, 5, 20));
+  assert.equal((await fs.readdir(inbox)).length, 2);
+  assert.deepEqual([h.reads, h.made, h.sent], [[], [], []]);
+});
+
 test("Telegram uses the local check across pause, restart and retry without a chat or model", async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "elpis-telegram-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

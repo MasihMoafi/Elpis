@@ -36,8 +36,8 @@ async function fixture(run: (args: FixtureArgs) => Promise<void>, { width = 1320
     { id: 'chat-three', name: 'Plan the release', preview: 'Plan the release', cwd: '/work/release', model: 'gpt-6-luna', modelProvider: 'openai', status: { type: 'idle' } },
   ];
   if (duplicateTitles) {
-    Object.assign(threads[0]!, { name: 'Elpis', preview: 'Please fix the Elpis sidebar scrolling' });
-    Object.assign(threads[1]!, { name: 'Elpis', preview: '## Open tabs: file.ts\n## My request for Codex:\nPlease fix the Elpis صفحه‌کلید فارسی' });
+    Object.assign(threads[0]!, { name: 'Elpis', preview: 'Inspect the scroll position after closing a panel' });
+    Object.assign(threads[1]!, { name: 'Elpis', preview: '## Open tabs: file.ts\n## My request for Codex:\nDo not expose this editor request' });
     Object.assign(threads[2]!, { name: 'elpis', preview: 'Hey, can you organize these notes?' });
   }
   const posts: string[] = [], reads: string[] = [];
@@ -67,6 +67,12 @@ async function fixture(run: (args: FixtureArgs) => Promise<void>, { width = 1320
     const errors: string[] = []; page.on('pageerror', (error: Error) => errors.push(error.message));
     await guardDesktopStore(page);
     await page.addInitScript(fakeDesktop);
+    if (duplicateTitles) await page.addInitScript(() => {
+      localStorage.setItem('elpis-matilda-summaries-v1', JSON.stringify({
+        'chat-one': 'Sidebar scrolling',
+        'chat-two': 'صفحه‌کلید فارسی',
+      }));
+    });
     await page.goto(`http://127.0.0.1:${address.port}/#token=fixture`);
     await page.locator('.thread-row[data-thread-id="chat-one"] .thread-link').waitFor();
     const link = (id: string) => page.locator(`.thread-row[data-thread-id="${id}"] .thread-link`);
@@ -81,9 +87,11 @@ async function fixture(run: (args: FixtureArgs) => Promise<void>, { width = 1320
 }
 
 test('only exact duplicate names get topic hints and rename edits just the saved name', () => fixture(async ({ page, link, names, shoot }) => {
-  const labels = ['Elpis · sidebar scrolling', 'Elpis · صفحه‌کلید فارسی', 'elpis'];
+  const labels = ['Elpis · Sidebar scrolling', 'Elpis · صفحه‌کلید فارسی', 'elpis'];
+  const hints = ['Sidebar scrolling', 'صفحه‌کلید فارسی', null];
   for (const [index, id] of ['chat-one', 'chat-two', 'chat-three'].entries()) {
     const row = link(id);
+    assert.deepEqual(await row.evaluateAll(links => links.map(item => item.getAttribute('title'))), [hints[index]]);
     assert.deepEqual(await row.evaluateAll(links => links.map(item => item.querySelector('.thread-title')?.textContent)), [labels[index]]);
     await row.click(index ? { button: 'middle' } : {});
   }

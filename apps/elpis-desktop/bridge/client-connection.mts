@@ -98,6 +98,7 @@ function internal_disconnect(this: DesktopClient, clientState: ClientState) {
   clientState.historyOnly.clear();
   clientState.attaching.clear();
   clientState.context.clear();
+  clientState.delegationContexts.clear();
   clientState.models.clear();
   clientState.turnRevisions.clear();
   clientState.catalog = null;
@@ -253,6 +254,13 @@ function internal_receive(this: DesktopClient, clientState: ClientState, raw: un
     return;
   }
   const id = message.params?.threadId ?? message.params?.thread?.id;
+  const completedItem = message.method === "item/completed" ? message.params.item : null;
+  const endedStatus = message.method === "turn/completed" ? message.params.turn?.status : null;
+  if (id && (message.method === "thread/compacted" ||
+    (completedItem && typeof completedItem === "object" && "type" in completedItem && completedItem.type === "contextCompaction") ||
+    endedStatus === "failed" || endedStatus === "interrupted" ||
+    message.method === "thread/settings/updated" || message.method === "model/rerouted"))
+    clientState.delegationContexts.delete(id);
   if (id && ["turn/started", "turn/completed", "thread/status/changed"].includes(message.method))
     clientState.turnRevisions.set(id, (clientState.turnRevisions.get(id) ?? 0) + 1);
   // A dynamic tool call belongs to the connection that registered the tool (the router's sessions); this window has none.

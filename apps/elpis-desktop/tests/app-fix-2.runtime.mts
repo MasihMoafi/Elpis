@@ -34,17 +34,27 @@ try {
       await until(() => fixture.gated, 'child output held', 30000);
       await composer().fill('Parent draft survives reconnect');
       const showChild = async () => {
-        const rootRow = page.locator(`.thread-row[data-thread-id="${rootThread.id}"]`).first();
-        await rootRow.getByRole('button', { name: /^Actions for / }).click();
-        const agentsItem = page.getByRole('menuitem', { name: /^(Show|Hide) agents$/ });
-        if ((await agentsItem.innerText()).startsWith('Show')) await agentsItem.click(); else await page.keyboard.press('Escape');
-        await page.locator(`.thread-row[data-thread-id="${childThread.id}"] .thread-link`).click();
-        await page.getByRole('heading', { level: 1, name: childTitle }).waitFor();
+        const rootRow = page.locator(`aside.sidebar .thread-row[data-thread-id="${rootThread.id}"]`).first();
+        const disclosure = rootRow.locator('.thread-disclosure');
+        await disclosure.waitFor();
+        if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
+        await page.locator(`aside.sidebar .thread-row[data-thread-id="${childThread.id}"] .thread-link`).first().click();
+        await page.getByRole('button', { name: /^Open parent: / }).waitFor();
       };
-      await showChild();
+      const followChild = async () => {
+        const [response] = await Promise.all([
+          page.waitForResponse(response => new URL(response.url()).pathname === `/api/threads/${childThread.id}/resume` && response.ok()),
+          showChild(),
+        ]);
+        const live: unknown = await response.json();
+        assert.ok(live && typeof live === 'object' && 'activeTurnId' in live && typeof live.activeTurnId === 'string' && live.activeTurnId);
+        return live.activeTurnId;
+      };
+      const turn = await followChild();
       assert.equal(await composer().count(), 0, 'active child is read-only');
       assert.equal(await page.getByText(/Not following live/).count(), 0);
       const port = Number(new URL(app.url).port);
+      assert.equal(app.restartBlocker(), null, 'a shared agent can keep working while the desktop restarts');
       await app.close();
       setApp(await startApp(port));
       await page.goto(app.url);
@@ -53,9 +63,9 @@ try {
       page.on('request', request => {
         if (request.method() === 'GET' && new URL(request.url()).pathname === `/api/threads/${childThread.id}`) historyReads++;
       });
-      const followed = page.waitForResponse(response => new URL(response.url()).pathname === `/api/threads/${childThread.id}/resume` && response.status() === 200);
-      await showChild();
-      await followed;
+      await page.locator(`aside.sidebar .thread-row[data-thread-id="${rootThread.id}"] .thread-link`).first().click();
+      await composer().waitFor();
+      assert.equal(await followChild(), turn, 'the reopened desktop follows the original running turn');
       await wait(500);
       const reads = historyReads, pageLoads = loaded.count;
       await wait(3500);
@@ -74,9 +84,10 @@ try {
       await page.locator(`.thread-row[data-thread-id="${childThread.id}"] .thread-link`).click();
       await page.getByText('CHILD_FOLLOW_LIVE_4242', { exact: true }).waitFor();
       assert.equal(await page.getByText('CHILD_FOLLOW_LIVE_4242', { exact: true }).count(), 1, 'completed history has one copy');
+      assert.equal(requestsOf('child').length, 1, 'reopening never resubmits the agent task');
       const bridgeRequests = wireRequests.filter(request => request?.params?.threadId === childThread.id);
       assert(bridgeRequests.some(request => request.method === 'thread/subscribe'), 'viewer uses the native read-only subscription');
-      assert.equal(bridgeRequests.some(request => ['thread/resume', 'thread/settings/update', 'turn/start'].includes(request.method)), false, 'viewer sends no child mutation or resume');
+      assert.equal(bridgeRequests.some(request => ['thread/resume', 'thread/settings/update', 'turn/start', 'turn/interrupt'].includes(request.method)), false, 'viewer sends no child mutation or resume');
     });
   } else {
   await check('child approval is answered from the app (expanded, with session option)', async () => {

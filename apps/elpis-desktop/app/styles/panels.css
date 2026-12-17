@@ -408,15 +408,29 @@
 .app-shell[data-chat-expanded] .workspace-body > .side-panel,
 .app-shell[data-chat-expanded] .chat-split > .team-panel { display:none; }
 
-/* Hide controls without unmounting drafts, split panes or ongoing calls. */
+/* Keep the conversation and draft mounted. Only the leaf floats above the page. */
+.app-shell[data-zen] {
+  --shell-inset:0px; --shell-radius:0px;
+  grid-template-rows:minmax(0,1fr);
+}
+.app-shell[data-zen] .title-bar {
+  position:fixed; top:4px; inset-inline-end:calc(var(--scrollbar-size) + 4px); z-index:10;
+  height:auto; padding:0; background:transparent;
+}
+.app-shell[data-zen] .zen-session-toggle:not(:hover) { background:transparent; }
 .app-shell[data-zen] .title-bar > :not(.title-bar-actions),
 .app-shell[data-zen] .title-bar-actions > :not(.zen-session-toggle),
-.app-shell[data-zen] :is(.prompt-rail, .message-actions, .composer-meta, .composer-tray, .composer-background-dock),
-.app-shell[data-zen] .composer-controls > :not(.composer-right),
-.app-shell[data-zen] .composer-right > :not(.composer-actions),
-.app-shell[data-zen] .composer-actions > :not(.send-button, .stop-button),
+.app-shell[data-zen] :is(.elpis-band, .prompt-rail, .scroll-to-bottom, .message-actions, .message-fold,
+  .turn-time, .worked-for, .activity-group,
+  .turn-working, .turn-changes, .turn .context-event:not([role]), .file-cards, .file-cards-more, .task-list,
+  .composer-working, .composer-background-dock),
+.app-shell[data-zen] :is(.composer-controls, .composer-meta):not(:has(button)),
+.app-shell[data-zen] .code-block > :is(.code-block-bar, [aria-label="Diagram actions"]),
+.app-shell[data-zen] .empty-state:has(.empty-mark),
 body:has(.app-shell[data-zen]) > .matilda-float {
   display:none;
 }
-.app-shell[data-zen] .title-bar { background:var(--canvas); }
-.app-shell[data-zen] .title-bar-actions { padding-inline-end:var(--shell-inset); }
+.app-shell[data-zen] .message.user .message-body[data-clamped] { max-height:none; overflow:visible; mask-image:none; }
+.app-shell[data-zen] .composer-frame:has(> .composer) { display:contents; }
+.app-shell[data-zen] :is(.composer, .message.user)::before { animation:none; }
+.app-shell[data-zen] .composer { padding-bottom:var(--draft-block); }

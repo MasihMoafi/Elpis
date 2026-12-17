@@ -1,10 +1,9 @@
 "use client";
 
-import { Fragment, memo, useDeferredValue } from "react";
+import { Fragment, memo, useLayoutEffect, useMemo, useRef } from "react";
 import katex from "katex";
 import { displaySentEmoji } from "@/components/custom-emoji";
 import { chatMath } from "@/lib/chat-math";
-import { copyMath } from "@/lib/copy-math";
 import { codeRanges, isCurrency } from "@/lib/dollar-math";
 
 // Only the display changes. Never send normalized text back into editing, history or the model.
@@ -62,45 +61,77 @@ function* messageParts(text: string): Generator<Part> {
   yield* prose(text.slice(at));
 }
 
-// Keep the native textarea in charge of selection, undo, copying and sending.
-// Bound the cost of large pastes while showing related expressions together.
+// Keep the native edit buffer, undo history, and clipboard in source coordinates.
+// Paint the whole sentence in its place. Reveal source inside a formula for fine edits.
 type PreviewDraft = { text: string; caret: number };
 
-export function DraftMath({ draft }: { draft: PreviewDraft }) {
-  const preview = useDeferredValue(draft);
-  return <FormulaLine {...preview} />;
+function draftParts(text: string) {
+  if (text.length > 12000 || !/sqrt|√|[*^$\\]|[<>]=/i.test(text)) return [];
+  let at = 0, count = 0;
+  const spans = [];
+  for (const { raw, source } of messageParts(text)) {
+    const rendered = source && source.length <= 256 && count < 48 ? math(source, raw, false) : null;
+    if (rendered) count++;
+    spans.push({ at, raw, rendered });
+    at += raw.length;
+  }
+  return count ? spans : [];
 }
 
-const FormulaLine = memo(function FormulaLine({ text, caret }: PreviewDraft) {
-  if (!/sqrt|√|[*^$\\]|[<>]=/i.test(text)) return null;
-  const start = text.slice(0, caret).lastIndexOf("\n") + 1;
-  const newline = text.indexOf("\n", caret);
-  const end = newline < 0 ? text.length : newline;
-  let at = 0;
-  const parts: { offset: number; source: string; raw: string }[] = [];
-  for (const part of messageParts(text)) {
-    const after = at + part.raw.length;
-    if (part.source && after > start && at < end) {
-      if (parts.length === 8) {
-        if (at >= caret) break;
-        parts.shift();
-      }
-      parts.push({ offset: at, source: part.source, raw: part.raw });
-    }
-    at = after;
-    if (at >= end) break;
-  }
-  const previews = parts.map(({ offset, source, raw }) => {
-    const result = math(source, raw, false);
-    return result && <Fragment key={offset}>{result}</Fragment>;
-  });
-  return previews.some(Boolean) ? (
-    <div role="group" onCopy={copyMath} aria-label="Math preview" dir="ltr"
-      className="mb-1 flex max-h-24 flex-wrap items-center gap-x-4 gap-y-1 overflow-auto py-1 text-sm">
-      {previews}
+export const DraftMath = memo(function DraftMath({ draft: { text, caret } }: { draft: PreviewDraft }) {
+  const spans = useMemo(() => draftParts(text), [text]);
+  const ink = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const host = ink.current;
+    const mark = host?.querySelector<HTMLElement>(".draft-caret");
+    if (!host || !mark || host.scrollHeight <= host.clientHeight) return;
+    if (mark.offsetTop < host.scrollTop) host.scrollTop = mark.offsetTop;
+    else if (mark.offsetTop + mark.offsetHeight > host.scrollTop + host.clientHeight)
+      host.scrollTop = mark.offsetTop + mark.offsetHeight - host.clientHeight;
+  }, [text, caret]);
+  if (!spans.some(({ at, raw, rendered }) => rendered && (caret <= at || caret >= at + raw.length))) return null;
+  const cursor = <span className="draft-caret" />;
+  return (
+    <div className="draft-ink" aria-hidden="true" ref={ink}>
+      {spans.map(({ at, raw, rendered }) => {
+        const offset = caret - at;
+        const editing = offset > 0 && offset < raw.length;
+        return (
+          <span key={at} data-offset={at}>
+            {offset === 0 && cursor}
+            {editing ? <>{raw.slice(0, offset)}{cursor}{raw.slice(offset)}</> : rendered ?? raw}
+          </span>
+        );
+      })}
+      {caret === text.length && cursor}
     </div>
-  ) : null;
+  );
 });
+
+// A fraction can be much narrower than its source. Use the visible glyph for a click.
+export function draftOffset(field: HTMLTextAreaElement, x: number, y: number) {
+  const ink = field.parentElement?.querySelector(".draft-ink");
+  if (!ink) return null;
+  field.style.pointerEvents = "none";
+  const point = document.caretRangeFromPoint(x, y);
+  field.style.removeProperty("pointer-events");
+  if (!point || !ink.contains(point.startContainer)) return null;
+  const node = point.startContainer;
+  const element = node instanceof Element ? node : node.parentElement;
+  const part = element?.closest<HTMLElement>("[data-offset]");
+  if (!part) return null;
+  const start = Number(part.dataset.offset);
+  const formula = part.querySelector<HTMLElement>("[data-sent-source]");
+  if (formula) {
+    const rect = formula.getBoundingClientRect();
+    const length = formula.dataset.sentSource!.length;
+    return start + Math.round(length * Math.min(1, Math.max(0, (x - rect.left) / rect.width)));
+  }
+  const range = document.createRange();
+  range.setStart(part, 0);
+  range.setEnd(node, point.startOffset);
+  return start + range.toString().length;
+}
 
 export const SentText = memo(function SentText({ text }: { text: string }) {
   return <>{Array.from(messageParts(text), ({ raw, source, display, literal }, index) => (

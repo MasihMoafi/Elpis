@@ -526,8 +526,8 @@ function createLoveSpotImpl({
       return (id: string, text: string) => sources[noticeKey(id, text)];
     },
     // Commit the source before the watcher can observe the plain inbox file.
-    async queueNotice(message: string, sourceThreadId?: string) {
-      const id = "notice-" + randomUUID().replaceAll("-", "");
+    async queueNotice(message: string, sourceThreadId?: string, occurrence?: string) {
+      const id = "notice-" + (occurrence ? hash(occurrence).slice(0, 32) : randomUUID().replaceAll("-", ""));
       if (sourceThreadId) await locked(async () => {
         const sources = await noticeSources();
         sources[noticeKey(id, noticeText(message))] = sourceThreadId;

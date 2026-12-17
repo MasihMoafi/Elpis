@@ -411,6 +411,38 @@ test("a new painting leaves a right-to-left stroke drawn during the turn intact 
   assert.ok(added.every(e => e.y > stroke.y), "the whole reply clears the stroke");
 });
 
+test("finishing a painting clears an image added to the preview group and keeps its original file", async t => {
+  const f = await fixture(t);
+  await f.talk.send({ text: "Add a flower", model: "text" });
+  await f.store.reply("turn-1", "I added", agentColor, undefined, [], { preview: true });
+  const preview = (await f.store.read()).scene.elements.find(e => e.id === "love-reply-turn-1");
+  assert.ok(preview?.groupIds?.length);
+  const image = {
+    id: "garden",
+    type: "image",
+    fileId: "garden-file",
+    strokeColor: "transparent",
+    version: 1,
+    versionNonce: 1,
+    groupIds: preview.groupIds,
+    x: preview.x,
+    y: preview.y + preview.height + 10,
+    width: 120,
+    height: 120,
+  };
+  const file = { id: image.fileId, mimeType: "image/png", dataURL: `data:image/png;base64,${PNG}` };
+  await f.store.save({ elements: [image], files: { [file.id]: file } });
+  f.finish("turn-1", "completed", `I added a flower.\n\`\`\`excalidraw\n${JSON.stringify(flower)}\n\`\`\``);
+  await f.talk.idle();
+  const { elements, files } = (await f.store.read()).scene;
+  assert.deepEqual(files[file.id], file);
+  assert.deepEqual(elements.find(e => e.id === image.id), image);
+  const added = elements.filter(e => !e.isDeleted && e.id !== image.id);
+  assert.deepEqual(added.filter(e => e.id.startsWith("love-reply-")).map(e => e.originalText), ["I added a flower."]);
+  assert.equal(added.filter(e => e.id.startsWith("love-paint-")).length, flower.length);
+  assert.ok(added.every(e => e.y >= image.y + image.height), "the final reply clears the image");
+});
+
 test("Matilda paints: a fenced excalidraw block is drawn beneath her note, checked, grouped, and kept out of the note and the panel", async t => {
   const f = await fixture(t);
   await f.talk.send({ text: "Hello", model: "text" });
@@ -684,6 +716,57 @@ test("a reminder keeps its source on board recovery, even beside identical inbox
   assert.equal(await verify(recovered), id);
   assert.equal(f.sent.length, 0);
   assert.equal(f.created.length, 0);
+});
+
+test("restarting between a decision's chat append and board write restores one linked pin entry without a turn", async t => {
+  const { ElpisChatHistory } = await import("./router/sources/elpis-chat-history.mts");
+  const f = await fixture(t);
+  const owner = "12345678-4321-4321-8321-000000000001";
+  const text = "Which release day works?";
+  const inbox = path.join(f.directory, "inbox");
+  await f.store.chat(async () => "chat");
+  await f.store.queueNotice(text, owner);
+  const [file] = await fs.readdir(inbox);
+  const id = file!.slice(0, -4);
+  new ElpisChatHistory(f.directory).append("chat", { id, text }, "");
+  f.talk.close();
+  await f.store.close();
+  for (const replay of [true, false]) {
+    const store = createLoveSpot({ directory: f.directory, screenshots: path.join(f.directory, "shots") });
+    const history = new ElpisChatHistory(f.directory);
+    let attempts = 0;
+    Object.assign(f.client, {
+      readThread: async () => ({
+        thread: { id: "chat", cwd: f.directory }, data: history.merge("chat", { data: [] }), nextCursor: null,
+      }),
+      async appendAssistant(threadId: string, reply: { id: string; text: string }) {
+        attempts++;
+        const entry = history.append(threadId, reply, "");
+        f.client.emit("event", { type: "message", data: {
+          method: "item/completed", params: { threadId, ...entry },
+        } });
+      },
+    });
+    const talk = createLoveSpotTalk({
+      client: f.client as unknown as Parameters<typeof createLoveSpotTalk>[0]["client"], store,
+    });
+    try {
+      await store.start();
+      for (let wait = 0; wait < 300 && (await fs.readdir(inbox)).length; wait++) await delay(25);
+      assert.deepEqual(await fs.readdir(inbox), []);
+      assert.equal(attempts, replay ? 1 : 0);
+      assert.equal(history.merge("chat", { data: [] }).length, 1);
+      const pin = await talk.read();
+      assert.equal(pin.thread?.id, "chat");
+      assert.deepEqual(pin.entries.map(({ item }) => [item.id, item.text, "noticeSource" in item && item.noticeSource]),
+        [[id, text, owner]]);
+      assert.equal((await store.read()).scene.elements.filter(e => e.id === "love-reply-" + id).length, 1);
+    } finally {
+      talk.close();
+      await store.close();
+    }
+  }
+  assert.deepEqual([f.sent, f.created], [[], []]);
 });
 
 test("local notices reach the existing small chat and board once, without a model turn", async t => {

@@ -174,6 +174,7 @@ declare global {
       openInEditor?: (target: string, editor: string, line?: number) => Promise<void>;
       openFolder?: (folder: string) => Promise<void>;
       terminal?: DesktopTerminal;
+      onZenExit?: (callback: () => void) => () => void;
       setZenFocus?: (enabled: boolean, threadId: string | null) => void;
       onOpenThread?: (callback: (threadId: string) => void) => () => void;
       /** A new chat from Quick Entry (sent with its text) or the tray's New chat (empty). */

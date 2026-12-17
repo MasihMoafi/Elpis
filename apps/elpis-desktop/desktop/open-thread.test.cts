@@ -157,11 +157,17 @@ test("Zen pins one window, follows an explicit chat change and releases the comm
   const file = require("node:path").join(home, "zen-focus.json");
   const focus = createZenFocus(home);
   const windowFor = (focused: boolean) => ({
+    fullScreen: false, isFullScreen() { return this.fullScreen; },
+    setFullScreen(value: boolean) { this.fullScreen = value; },
     pinned: false, isDestroyed: () => false, isFocused: () => focused,
     setAlwaysOnTop(value: boolean) { this.pinned = value; },
   });
   const a = windowFor(true), b = windowFor(false);
   try {
+    b.fullScreen = true;
+    focus.update(a, true, id);
+    assert.equal(a.fullScreen, true);
+    focus.update(a, true, null);
     focus.update(a, true, id);
     focus.update(b, true, "background");
     assert.equal(a.pinned, true);
@@ -177,10 +183,18 @@ test("Zen pins one window, follows an explicit chat change and releases the comm
     assert.equal(focus.allows("background"), false);
     focus.update(b, false, null);
     assert.equal(b.pinned, false);
+    assert.equal(b.fullScreen, true, "Zen must preserve an existing full-screen window");
     assert.equal(focus.allows(id), true);
     assert.equal(fs.existsSync(file), false);
     focus.update(a, true, id);
     focus.release(a);
+    assert.equal(a.fullScreen, false, "changing chat must preserve the initial window state");
+    assert.equal(fs.existsSync(file), false);
+    focus.update(a, true, id);
+    a.fullScreen = false;
+    assert.equal(focus.leftFullScreen(a), true);
+    assert.equal(a.pinned, false);
+    assert.equal(focus.leftFullScreen(a), false);
     assert.equal(fs.existsSync(file), false);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });

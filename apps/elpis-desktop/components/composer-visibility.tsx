@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   DropdownMenuCheckboxItem,
@@ -12,8 +12,11 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ZenSession } from "@/components/use-zen-session";
 import { recordChatStep } from "@/lib/chat-undo";
 import {
+  composerDisplay,
+  composerPatch,
   composerLabel,
   composerVisibility,
   controls,
@@ -27,14 +30,22 @@ import { DEFAULT_PREFERENCES, readPreferences, savePreferences, usePreferences, 
 
 export { composerVisibility };
 
+export function useComposerDisplay() {
+  return composerDisplay(usePreferences(), useContext(ZenSession));
+}
+
 const rowControls = {
+  "composer-frame": [],
   "composer-controls": ["add", "plan", "permissions", "context", "model", "effort", "fast", "voice", "dictation", "stop", "send"],
   "composer-tray": ["environment", "project"],
   "composer-meta": ["project", "branch", "smartPrune", "subagents", "rag"],
 } satisfies Record<string, Control[]>;
 
 export function ComposerRow({ className, children }: { className: keyof typeof rowControls; children: ReactNode }) {
-  const preferences = usePreferences();
+  const zen = useContext(ZenSession);
+  const frame = className === "composer-frame";
+  const preferences = useComposerDisplay();
+  const current = () => composerDisplay(readPreferences(), zen);
   const visible = composerVisibility(preferences);
   const shown = controls.filter(([key]) => visible(key));
   const iconsOnly = shown.length > 0 && shown.every(([key]) => !(composerLabel(preferences, key) ?? defaultComposerLabel(key)));
@@ -46,7 +57,7 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
 
   function save(patch: Partial<Preferences>, menu: "visibility" | "labels" = "visibility") {
     try {
-      savePreferences(patch);
+      savePreferences(composerPatch(readPreferences(), zen, patch));
       setError(null);
       return true;
     } catch {
@@ -56,9 +67,10 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
   }
 
   return (
-    <ContextMenu onOpenChange={() => setError(null)}>
+    <ContextMenu disabled={frame && !zen} onOpenChange={() => setError(null)}>
       <ContextMenuTrigger
         className={className}
+        customizeEmptySelection={frame && zen}
         data-labeled-controls={keysFor(true)}
         data-icon-controls={keysFor(false)}
         {...(main ? {
@@ -66,7 +78,7 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
           role: "group",
           "aria-label": "Chat controls",
           "aria-keyshortcuts": "Shift+F10",
-          title: "Right-click to customize chat controls",
+          title: zen ? undefined : "Right-click to customize chat controls",
           style: { minHeight: "var(--control-h)" },
         } : {})}
       >
@@ -81,7 +93,7 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
               checked={visible(key)}
               closeOnClick={false}
               onCheckedChange={checked => {
-                save(setComposerVisible(readPreferences(), key, checked));
+                save(setComposerVisible(current(), key, checked));
               }}
             >
               {label}
@@ -92,15 +104,15 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
         <DropdownMenuItem
           disabled={!shown.length}
           onClick={event => {
-            const prefs = readPreferences();
+            const prefs = current();
             const next = visibleComposerLabels(prefs, iconsOnly);
             if (!save(next)) return event.preventDefault();
             const previous = { composerControlLabels: prefs.composerControlLabels };
             recordChatStep({
               kind: "visibility",
               label: iconsOnly ? "showed chat control labels" : "hid chat control labels",
-              undo: () => Promise.resolve(savePreferences(previous)),
-              redo: () => Promise.resolve(savePreferences(next)),
+              undo: () => Promise.resolve(savePreferences(composerPatch(readPreferences(), zen, previous))),
+              redo: () => Promise.resolve(savePreferences(composerPatch(readPreferences(), zen, next))),
             });
           }}
         >
@@ -115,7 +127,7 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
                 checked={composerLabel(preferences, key) ?? defaultComposerLabel(key)}
                 closeOnClick={false}
                 onCheckedChange={checked => {
-                  save(setComposerLabel(readPreferences(), key, checked), "labels");
+                  save(setComposerLabel(current(), key, checked), "labels");
                 }}
               >
                 {label}
@@ -133,7 +145,7 @@ export function ComposerRow({ className, children }: { className: keyof typeof r
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={event => {
-            const { hiddenComposerControls, showContextUsage, composerControlLabels } = DEFAULT_PREFERENCES;
+            const { hiddenComposerControls, showContextUsage, composerControlLabels } = composerDisplay(DEFAULT_PREFERENCES, zen);
             if (!save({ hiddenComposerControls, showContextUsage, composerControlLabels })) event.preventDefault();
           }}
         >

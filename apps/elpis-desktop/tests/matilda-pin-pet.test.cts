@@ -1,6 +1,7 @@
 // Pinning Matilda keeps her chat available even when replies on the board are off.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { chooseOption, controlValue } = require('./controls.cts');
 const { fixture, PNG } = require('./parity-fixture.cts');
 const { FACE_DATA_URL } = require('../bridge/matilda-face.cts');
 
@@ -162,7 +163,7 @@ for (const muted of [false, true]) test(
   const page = f.page;
   const settings = Promise.withResolvers<void>(), reader = Promise.withResolvers<void>();
   t.after(async () => { settings.resolve(); reader.resolve(); await f.close(); });
-  const spoken: string[] = [];
+  const spoken: string[] = [], speakers: (string | undefined)[] = [];
   await page.route('**/api/love-spot/voice/settings', async (route: import('playwright-core').Route) => {
     await settings.promise;
     const enabled = route.request().method() === 'POST' ? route.request().postDataJSON().enabled : undefined;
@@ -171,9 +172,10 @@ for (const muted of [false, true]) test(
   await page.route('**/api/read-aloud', async (route: import('playwright-core').Route) => {
     if (route.request().method() === 'GET') {
       await reader.promise;
-      return route.fulfill({ json: { available: true } });
+      return route.fulfill({ json: { available: true, pinVoiceChoice: true, chatReader: 'juniper' } });
     }
     spoken.push(route.request().postDataJSON().text);
+    speakers.push(route.request().postDataJSON().speaker);
     await route.fulfill({ contentType: 'audio/wav', body: 'audio' });
   });
   await page.addInitScript(installPlayback);
@@ -195,6 +197,10 @@ for (const muted of [false, true]) test(
   } else {
     await page.locator('body[data-played="1"]').waitFor();
     assert.deepEqual(spoken, [first], 'the first sentence plays before the turn finishes');
+    const picker = mini.getByRole('combobox', { name: 'Pinned voice' });
+    assert.equal(await controlValue(picker), 'matilda');
+    await chooseOption(picker, { label: 'ChatGPT' });
+    assert.equal(await controlValue(picker), 'default', 'selecting the portaled option keeps the chat open');
   }
   await listening;
   const last = 'One more sentence.';
@@ -202,6 +208,7 @@ for (const muted of [false, true]) test(
   await mini.getByText(`${first} ${last}`, { exact: true }).waitFor();
   await page.locator(`body[data-played="${muted ? 1 : 2}"]`).waitFor();
   assert.deepEqual(spoken, muted ? [last] : [first, last]);
+  assert.deepEqual(speakers, muted ? ['matilda'] : ['matilda', undefined], 'a changed reader takes only the remaining words');
   assert.deepEqual(f.errors, []);
 });
 
@@ -454,11 +461,11 @@ test('a late BB send cannot replace or read over an Outreach conversation', { ti
   const spoken: { text: string; speaker: string }[] = [];
   const sent: { query: string; text: string; persona?: string; portrait?: string }[] = [];
   const histories = new Map<string, { turnId: string; item: object }[]>();
-  const f = await fixture({ storage: { 'elpis-matilda-persona': 'Private reflection instructions.' }, routes: {
+  const f = await fixture({ storage: { 'elpis-matilda-persona': 'Private reflection instructions.', 'elpis-pin-reader': 'default' }, routes: {
     '/api/love-spot/companion': legacyPin,
     '/api/love-spot/voice/settings': () => ({ muted: false, enabled: false }),
     '/api/read-aloud': (body: { text: string; speaker: string } | null) => {
-      if (!body) return { available: true };
+      if (!body) return { available: true, pinVoiceChoice: true, chatReader: 'juniper' };
       spoken.push(body);
       return { __asset: { mimeType: 'audio/wav', bytes: Buffer.from('audio') } };
     },
@@ -479,6 +486,7 @@ test('a late BB send cannot replace or read over an Outreach conversation', { ti
   await page.evaluate(installPlayback);
   const { open, home, away } = profileControls(page);
   await page.getByRole('button', { name: 'Chat with Matilda', exact: true }).click();
+  assert.equal(await controlValue(home.getByRole('combobox', { name: 'Pinned voice' })), 'default');
   await home.getByRole('textbox').fill('Review the reflection');
   const sentBB = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/love-spot/talk'));
   await home.getByRole('button', { name: 'Send to Matilda' }).click();
@@ -486,6 +494,7 @@ test('a late BB send cannot replace or read over an Outreach conversation', { ti
   const stream = page.waitForRequest(request => request.url().endsWith('/api/love-spot/talk/events?profile=outreach'));
   await open('Outreach');
   await stream;
+  assert.equal(await controlValue(away.getByRole('combobox', { name: 'Pinned voice' })), 'matilda');
   await away.getByRole('textbox').fill('Review the introduction');
   await away.getByRole('button', { name: 'Send to Outreach' }).click();
   await away.getByText('Introduction ready.').waitFor();

@@ -150,6 +150,11 @@ contextBridge.exposeInMainWorld("elpisDesktop", {
       return () => ipcRenderer.removeListener("elpis:updates:changed", listener);
     },
   },
+  onZenExit: callback => {
+    const listener = () => callback();
+    ipcRenderer.on("elpis:zen-exit", listener);
+    return () => { ipcRenderer.removeListener("elpis:zen-exit", listener); };
+  },
   setZenFocus: (enabled, threadId) => ipcRenderer.send("elpis:zen-focus", enabled, threadId),
   openSessionWindow: threadId => ipcRenderer.invoke("elpis:session-window", threadId).then(checked),
   ...(typeof process !== "undefined" && process.platform === "linux" && { windowControls: {

@@ -1,4 +1,4 @@
-import { ComposerRow, composerVisibility } from "@/components/composer-visibility";
+import { ComposerRow, composerVisibility, useComposerDisplay } from "@/components/composer-visibility";
 import { useEffect, useState, type RefObject } from "react";
 import { LoaderCircle, Zap } from "lucide-react";
 import { PermissionsMenu, PlanPill, PlusMenu, type PermissionMode } from "@/components/composer-controls";
@@ -120,7 +120,8 @@ function ControlsRow({
     composer;
   const { attachments, attaching } = attachmentsState;
   const { projectChanging } = projectState;
-  const visible = composerVisibility(preferences);
+  const display = useComposerDisplay();
+  const visible = composerVisibility(display);
   const { requestedPicker, setRequestedPicker } = composer;
   useEffect(() => {
     if (!requestedPicker) return;
@@ -136,8 +137,8 @@ function ControlsRow({
     }
     return openControl(trigger, () => composerRef.current, () => setRequestedPicker(null));
   }, [composerRef, requestedPicker, setRequestedPicker]);
-  const sendLabel = composerLabel(preferences, "send");
-  const stopLabel = composerLabel(preferences, "stop");
+  const sendLabel = composerLabel(display, "send");
+  const stopLabel = composerLabel(display, "stop");
   const followUp = !!activeTurn && !continues && !shellMode;
   const defaultModel = selected ? null : providerSettings?.main.model;
   return (
@@ -245,7 +246,7 @@ function ControlsRow({
             onClick={() => void chooseFast(fastOn ? "off" : "on")}
           >
             <Zap size={16} fill={fastAvailable && fastOn ? "currentColor" : "none"} aria-hidden="true" />
-            {composerLabel(preferences, "fast") && <span data-control-label="">Fast</span>}
+            {composerLabel(display, "fast") && <span data-control-label="">Fast</span>}
           </Button>
         )}
         <div className="composer-actions">
@@ -257,7 +258,7 @@ function ControlsRow({
               persistent={selectedLoveChat}
               {...(loveSpotAudioReason !== undefined ? { unavailableReason: loveSpotAudioReason } : {})}
               statusHost={statusHost}
-              showLabel={composerLabel(preferences, "voice") === true}
+              showLabel={composerLabel(display, "voice") === true}
               onBusy={setVoiceBusy}
             />
           )}
@@ -267,7 +268,7 @@ function ControlsRow({
               provider={dictationProvider}
               disabled={!ready || !connected || busy || projectChanging || voiceBusy}
               statusHost={statusHost}
-              showLabel={composerLabel(preferences, "dictation") === true}
+              showLabel={composerLabel(display, "dictation") === true}
               onBusy={setDictating}
               selection={() => ({
                 text: textRef.current,

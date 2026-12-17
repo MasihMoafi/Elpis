@@ -2,8 +2,7 @@
 
 import { BookOpen, Scissors, UsersRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { composerVisibility } from "@/components/composer-visibility";
-import { usePreferences } from "@/lib/preferences";
+import { composerVisibility, useComposerDisplay } from "@/components/composer-visibility";
 import { switchLocked, switchRows, useContextSwitches } from "@/components/context-usage";
 
 const featureIcons = { smartPrune: Scissors, subagents: UsersRound, rag: BookOpen };
@@ -14,7 +13,7 @@ const featureIcons = { smartPrune: Scissors, subagents: UsersRound, rag: BookOpe
  * subagents option ... because they are on by default"). */
 export function ElpisFeatures({ subagents = true }: { subagents?: boolean }) {
   const { state, saving, error, save } = useContextSwitches();
-  const visible = composerVisibility(usePreferences());
+  const visible = composerVisibility(useComposerDisplay());
   const rows = state && switchRows(state).filter(row => visible(row.field) && (subagents || row.field !== "subagents"));
   if (!state || !rows?.length) return null;
   return (

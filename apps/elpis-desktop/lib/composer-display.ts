@@ -91,3 +91,25 @@ export function setComposerLabel(prefs: Visibility & Labels, key: Control, show:
     composerControlLabels: JSON.stringify(labels),
   };
 }
+
+/** The normal toolbar defaults to visible. Zen opts in per control, including future additions. */
+export function composerDisplay(prefs: Preferences, zen: boolean): Preferences {
+  if (!zen) return prefs;
+  const enabled = parseLabels(prefs.zenComposerControls);
+  const hidden = controls.filter(([key]) => enabled[key] === undefined).map(([key]) => key);
+  return {
+    ...prefs,
+    hiddenComposerControls: hidden.join(","),
+    showContextUsage: enabled.context !== undefined,
+    composerControlLabels: JSON.stringify(Object.fromEntries(controls.map(([key]) => [key, enabled[key] ?? false]))),
+  };
+}
+
+export function composerPatch(prefs: Preferences, zen: boolean, patch: Partial<Preferences>): Partial<Preferences> {
+  if (!zen) return patch;
+  const next = { ...composerDisplay(prefs, true), ...patch };
+  const visible = composerVisibility(next);
+  const enabled: Overrides = {};
+  for (const [key] of controls) if (visible(key)) enabled[key] = composerLabel(next, key) ?? false;
+  return { zenComposerControls: JSON.stringify(enabled) };
+}

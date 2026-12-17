@@ -74,7 +74,7 @@ test('on a first visit the file counts and navigation work before history finish
   try {
     const { page } = f;
     await page.locator('aside.sidebar .thread-row').first().click();
-    const draft = page.locator('.composer > textarea').first();
+    const draft = page.locator('.composer textarea').first();
     await draft.fill('Keep this draft');
     const nav = page.locator('.nav-list');
     await nav.getByRole('button', { name: 'Observability', exact: true }).click();

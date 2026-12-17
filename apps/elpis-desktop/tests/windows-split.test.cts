@@ -143,8 +143,13 @@ test('Zen opens Math alone and returns to the previous draft without changing ch
       await page.locator('.chat-scroll[data-thread="chat-b"]').waitFor();
       assert.equal(await page.locator('.title-bar button:visible').count(), 1);
       const extras = ['aside.sidebar', '.app-menu-trigger', '.workspace-header', '.team-panel', '.prompt-rail',
-        '.side-panel', '.matilda-float', '.message-actions', '.composer-meta', '.composer-plus', '.model-controls'];
+        '.side-panel', '.matilda-float', '.message-actions', '.composer-meta', '.composer-controls', '.composer-tray',
+        '.composer-working', '.composer button', '.scroll-to-bottom', '.turn-time', '.worked-for', '.turn .context-event'];
       for (const selector of extras) assert.equal(await page.locator(selector + ':visible').count(), 0, selector);
+      assert.deepEqual(await page.locator('main.workspace').evaluate((main: HTMLElement) => {
+        const { top, left, right, bottom } = main.getBoundingClientRect();
+        return [top, left, innerWidth - right, innerHeight - bottom, getComputedStyle(main).borderRadius];
+      }), [0, 0, 0, 0, '0px']);
       assert.equal(await leaf.getAttribute('aria-pressed'), 'true');
       assert.ok(await composer.isVisible());
     };
@@ -160,7 +165,12 @@ test('Zen opens Math alone and returns to the previous draft without changing ch
     await leaf.click();
     await isolated();
     assert.equal(await composer.inputValue(), 'sqrt2 ** sqrt2');
-    await leaf.click();
+    const sent = page.waitForResponse((response: { url(): string }) => response.url().endsWith('/threads/chat-b/turns'));
+    await composer.press('Enter');
+    await sent;
+    // The native window reports that F11 already left full screen.
+    await page.evaluate(() => window.dispatchEvent(new Event('elpis:zen-exit')));
+    await page.locator('.composer-controls').waitFor();
     await page.locator('.chat-scroll[data-thread="chat-a"]').waitFor();
     assert.equal(await page.locator('.thread-row[data-thread-id="chat-b"] .thread-title').innerText(), 'Math');
     assert.deepEqual(f.errors, []);
@@ -168,10 +178,18 @@ test('Zen opens Math alone and returns to the previous draft without changing ch
 });
 
 test('the desktop Zen leaf stays centered and keyboard accessible as the title bar narrows', async () => {
-  const f = await fixture({ width: 1400, height: 850 });
+  const chat = [['t1', 'Find the answer.', 'The answer is 42.', [
+    { id: 'tool', type: 'webSearch', query: 'answer' },
+    { id: 'compact', type: 'contextCompaction', status: 'completed' },
+  ]]];
+  const f = await fixture({ width: 1400, height: 850, chat });
   const { page } = f;
   try {
     await f.open('chat-a');
+    const work = page.locator('.worked-for > summary');
+    const compact = page.locator('.turn .context-event');
+    await work.waitFor();
+    await compact.waitFor();
     const zen = page.getByRole('button', { name: 'Zen', exact: true });
     const check = async (pressed: boolean) => {
       assert.equal(await zen.getAttribute('aria-pressed'), String(pressed));
@@ -197,6 +215,8 @@ test('the desktop Zen leaf stays centered and keyboard accessible as the title b
     await page.getByRole('tooltip').filter({ hasText: 'Turn on Zen' }).waitFor();
     await zen.click();
     await check(true);
+    assert.ok(!await work.isVisible() && !await compact.isVisible());
+    assert.ok(await page.getByText('The answer is 42.', { exact: true }).isVisible());
     await page.setViewportSize({ width: 545, height: 436 });
     await check(true);
     await zen.hover();
@@ -207,6 +227,7 @@ test('the desktop Zen leaf stays centered and keyboard accessible as the title b
     await tip.waitFor({ state: 'hidden' });
     await zen.press('Space');
     await check(false);
+    assert.ok(await work.isVisible() && await compact.isVisible());
     assert.ok(await zen.evaluate((button: HTMLElement) => button === document.activeElement));
     await page.setViewportSize({ width: 1200, height: 800 });
     await check(false);

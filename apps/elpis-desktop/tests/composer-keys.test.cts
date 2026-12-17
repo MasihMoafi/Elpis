@@ -123,7 +123,7 @@ test('a power previews while typing, edits natively and sends the original expre
 
 test('plain roots, powers and fractions stay together in the draft and the sent bubble', () => using({}, async f => {
   const { page, composer } = f;
-  const draft = page.locator('.composer [aria-label="Math preview"]');
+  const draft = page.locator('.composer .draft-ink');
   const read = (part: Locator) => part.evaluate(el =>
     Array.from(el.querySelectorAll('math annotation'), node => node.textContent));
   for (const raw of ['sqrt', 'sqrt(', 'sqrt()', 'sqrtLength', 'src/sqrt2.js', 'https://example.org/sqrt2', '~~~\nsqrt 2']) {
@@ -138,12 +138,24 @@ test('plain roots, powers and fractions stay together in the draft and the sent 
   await composer.fill(sentence);
   await eventually(async () => assert.deepEqual(await read(draft), expected));
   assert.equal(await composer.inputValue(), sentence);
+  const field = (await composer.boundingBox())!;
+  for (const item of await draft.locator(".katex-html").all()) {
+    const bounds = (await item.boundingBox())!;
+    assert.ok(bounds.y >= field.y - 1 && bounds.y + bounds.height <= field.y + field.height + 1);
+  }
+  const repeated = 'I assumed n**2 is divisible, then wrote n**2 again';
+  await composer.fill(repeated);
+  await eventually(async () => assert.deepEqual(await read(draft), ['n^{2}', 'n^{2}']));
+  assert.equal(await page.locator('[aria-label="Math preview"]').count(), 0);
+  assert.match(await draft.innerText(), /I assumed/);
+  assert.equal(await composer.inputValue(), repeated);
+  await composer.fill(sentence);
   await page.keyboard.press('Enter');
   await eventually(() => assert.deepEqual(turnsSent(f).map(post => (post.body as { text: string }).text), [sentence]));
   await eventually(async () => assert.deepEqual(await read(page.locator('.message.user .message-body:has(math)')), expected));
 }));
 
-test('immediate Send includes the last keystroke before a deferred math preview', () => using({}, async f => {
+test('immediate Send includes the last keystroke with inline math', () => using({}, async f => {
   const { page, composer } = f;
   const draft = 'ریاضی sqrt2 ** sqrt';
   await composer.fill(draft);
@@ -151,7 +163,7 @@ test('immediate Send includes the last keystroke before a deferred math preview'
   await page.keyboard.press('Enter');
   await eventually(() => assert.deepEqual(turnsSent(f).map(post => (post.body as { text: string }).text), [draft + '2']));
   await eventually(async () => assert.equal(await composer.inputValue(), ''));
-  assert.equal(await page.locator('.composer [aria-label="Math preview"]').count(), 0);
+  assert.equal(await page.locator('.composer .draft-ink').count(), 0);
 }));
 
 test('emoji suggestions respect the caret and preserve literal punctuation', () => using({

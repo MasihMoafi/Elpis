@@ -362,8 +362,9 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
     speechRef = useRef(speech);
   speechRef.current = speech;
   const preferences = usePreferences();
+  const readerKey = bb ? "elpis-pin-reader" : "elpis-pin-reader-outreach";
   const [pinReader, setPinReader] = useState<"default" | "matilda">(() => {
-    try { return appStorage().getItem("elpis-pin-reader") === "default" ? "default" : "matilda"; }
+    try { return appStorage().getItem(readerKey) === "default" ? "default" : "matilda"; }
     catch { return "matilda"; }
   });
   const speaker = speech?.pinVoiceChoice ? pinReader : "matilda";
@@ -476,8 +477,9 @@ export function MatildaMiniChat({ chat, onNavigate }: { chat: ReturnType<typeof 
           <Choice label="Pinned voice" value={pinReader}
             options={[{ value: "matilda", label: "Jessica" }, { value: "default", label: "ChatGPT" }]}
             onChange={(value: "default" | "matilda") => {
+              stopPlayback();
               setPinReader(value);
-              try { appStorage().setItem("elpis-pin-reader", value); }
+              try { appStorage().setItem(readerKey, value); }
               catch { setVoiceError("Voice changed for this session only."); }
             }} />
         )}

@@ -204,6 +204,9 @@ function createSessionWindowsImpl({
         zen.update(window, enabled, id);
     };
     ipcMain.on("elpis:zen-focus", reportZen);
+    window.on("leave-full-screen", () => {
+      if (zen.leftFullScreen(window)) window.webContents.send("elpis:zen-exit");
+    });
     const threads = createThreadOpener(threadId, zen.allows);
     const newChats = createNewChatOpener();
     openers.set(window, { threads, newChats, loveSpot, workflows });

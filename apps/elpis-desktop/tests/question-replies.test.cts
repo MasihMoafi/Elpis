@@ -20,6 +20,7 @@ type Locator = {
   boundingBox(): Promise<Bounds | null>
 };
 type Page = Locator & {
+  setViewportSize(size: { width: number; height: number }): Promise<void>;
   waitForResponse(predicate: (response: { url(): string }) => boolean): Promise<unknown>;
   screenshot(options: { path: string }): Promise<void>;
   waitForFunction(fn: () => boolean): Promise<void>
@@ -209,7 +210,9 @@ test('an async choice sends only on Submit, steering the running chat without cl
 });
 
 for (const width of [1280, 480]) test('different option lengths keep aligned number columns at ' + width, async t => {
-  const f = await using(t, { width, height: 900 });
+  // Open the chat before narrowing the window hides the sidebar.
+  const f = await using(t, { height: 900 });
+  await f.page.setViewportSize({ width, height: 900 });
   emitItem(f, { ...ask, questions: [{ title: 'Choose a destination', options: [
     'Near the park', 'Across the street from the station', 'A little further along the river',
   ] }] });

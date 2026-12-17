@@ -182,7 +182,10 @@ async function replyMoved(
     if (page) samePage(page, scene.page);
     const previousFace = scene.elements.find(e => e.id === `love-face-${turnId}`);
     if (previousFace && !previousFace.customData?.streaming) return;
-    const live = scene.elements.filter(e => !e.isDeleted && !e.groupIds?.includes(`love-reply-group-${turnId}`));
+    // A user can add artwork to the group while the preview is streaming.
+    const live = scene.elements.filter(
+      e => !e.isDeleted && e.id !== previousFace?.id && e.id !== `love-reply-${turnId}`,
+    );
     const anchor = live
       .filter(e => e.type === "text" && !agentColor(e.strokeColor, e.id))
       .sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))[0];

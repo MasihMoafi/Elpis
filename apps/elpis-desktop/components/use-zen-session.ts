@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useEffect, useEffectEvent, useState } from "react";
 import { isAgent, isAgentRun, type Thread } from "@/lib/api";
 import type { WorkspaceActions } from "./use-workspace-actions";
+
+export const ZenSession = createContext(false);
 
 type Focus = { previousTab: string; focusedTab: string };
 
@@ -14,6 +16,11 @@ export function useZenSession(workspace: WorkspaceActions, listed: Thread[], wor
   useEffect(() => {
     if (focus && !active) setFocus(null);
   }, [active, focus]);
+
+  const exitFromWindow = useEffectEvent(() => {
+    if (active) toggle();
+  });
+  useEffect(() => window.elpisDesktop?.onZenExit?.(() => exitFromWindow()), []);
 
   function toggle() {
     if (focus) {

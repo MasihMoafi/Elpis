@@ -133,6 +133,7 @@ export class ClientState {
   restored: Map<unknown, Cached<Awaited<ReturnType<typeof restoredTokenUsage>>>> = new BoundedCache(16);
   shares: Map<unknown, Cached<Awaited<ReturnType<typeof rolloutShares>>>> = new BoundedCache(16);
   turnModels: Map<unknown, Cached<Awaited<ReturnType<typeof rolloutTurnModels>>>> = new BoundedCache(16);
+  readonly delegationContexts = new BoundedCache<unknown, { revision: string; model: unknown; effort: unknown }>(64);
   liveTurnModels = new Map<string, string>();
   side = new Set<unknown>();
   sideChats = new Map<

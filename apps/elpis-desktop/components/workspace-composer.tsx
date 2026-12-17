@@ -1,5 +1,4 @@
-import { ComposerRow, composerVisibility } from "@/components/composer-visibility";
-import { usePreferences } from "@/lib/preferences";
+import { ComposerRow, composerVisibility, useComposerDisplay } from "@/components/composer-visibility";
 import { AsyncQuestions } from "@/components/async-questions";
 import type React from "react";
 import { BackgroundProcesses } from "@/components/background-processes";
@@ -99,7 +98,7 @@ export function WorkspaceComposer({
   moveChatToFolder,
   children,
 }: Props) {
-  const visible = composerVisibility(usePreferences());
+  const visible = composerVisibility(useComposerDisplay());
   const { selected, busy, loading } = session;
   const { ready, connected, plans, activeTurns, historyOnly } = runtime;
   const { projects, project } = projectState;
@@ -217,7 +216,7 @@ export function WorkspaceComposer({
         }}
         onEdit={editQueued}
       />
-      <div className="composer-frame">
+      <ComposerRow className="composer-frame">
         {readOnlyRun ? (
           <div
             className="mx-auto flex w-full max-w-[var(--transcript-width,740px)] flex-col gap-3 rounded-lg border p-4 text-sm text-muted-foreground"
@@ -268,7 +267,7 @@ export function WorkspaceComposer({
           </span>
           <ElpisFeatures subagents={!selected?.motherAgent} />
         </ComposerRow>
-      </div>
+      </ComposerRow>
     </div>
   );
 }

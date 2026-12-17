@@ -49,7 +49,9 @@ function wantsDesktopMenu(event: MouseEvent<HTMLElement>) {
   );
 }
 
-function ContextMenuTrigger({ onContextMenuCapture, ...props }: ContextMenuPrimitive.Trigger.Props) {
+function ContextMenuTrigger({ onContextMenuCapture, customizeEmptySelection, ...props }: ContextMenuPrimitive.Trigger.Props & {
+  customizeEmptySelection?: boolean;
+}) {
   return (
     <ContextMenuPrimitive.Trigger
       data-slot="context-menu-trigger"
@@ -57,6 +59,8 @@ function ContextMenuTrigger({ onContextMenuCapture, ...props }: ContextMenuPrimi
         onContextMenuCapture?.(event);
         // Base UI cancels every right-click in its area from a document listener; stopping the event here
         // lets the desktop collect spelling suggestions and editing actions.
+        if (customizeEmptySelection && event.target instanceof HTMLTextAreaElement &&
+          event.target.selectionStart === event.target.selectionEnd) return;
         if (wantsDesktopMenu(event)) {
           event.stopPropagation();
           event.nativeEvent.stopImmediatePropagation();

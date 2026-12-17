@@ -37,7 +37,11 @@ export function useCompanionState() {
   useEffect(() => {
     if (!chatOpen) return;
     const menus = "[data-matilda-character-menu], [data-matilda-portrait-menu], [data-matilda-notice-menu]";
-    const inMenu = (event: Event) => event.composedPath().some(node => node instanceof Element && node.matches(menus));
+    const inMenu = (event: Event) => {
+      // The pinned voice list lives in a portal outside the floating chat.
+      const list = floatRef.current?.querySelector('[data-slot="select-trigger"][aria-controls]')?.getAttribute("aria-controls");
+      return event.composedPath().some(node => node instanceof Element && (node.matches(menus) || node.id === list));
+    };
     const key = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
         if (inMenu(event) || document.querySelector(`:is(${menus})[data-open]`)) return;

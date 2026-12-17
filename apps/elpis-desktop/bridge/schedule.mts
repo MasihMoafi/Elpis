@@ -110,7 +110,7 @@ export function createSchedule({
   dispatchWorkflow?: (job: object) => Promise<{ threadId: string }>;
   cancelWorkflow?: (taskId: string) => void;
   reviewTelegram?: () => Promise<void>;
-  queueNotice?: (message: string, sourceThreadId?: string) => Promise<void>;
+  queueNotice?: (message: string, sourceThreadId?: string, occurrence?: string) => Promise<void>;
 }) {
   let tasks: Task[] = [],
     timer: object | undefined,
@@ -301,7 +301,10 @@ export function createSchedule({
     check();
     if (task.target === "matilda") {
       if (!queueNotice) throw new Error("Matilda’s pin is unavailable in this window.");
-      await queueNotice(task.prompt, task.sourceThreadId);
+      // The inbox write can survive a crash before save() advances nextRunAt.
+      // Manual runs are independent, even when they happen in the same millisecond.
+      const occurrence = record.scheduledFor === null ? undefined : JSON.stringify([task.id, record.scheduledFor]);
+      await queueNotice(task.prompt, task.sourceThreadId, occurrence);
       return null;
     }
     if (task.target === "telegram") {

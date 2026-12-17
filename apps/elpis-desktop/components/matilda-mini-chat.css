@@ -33,10 +33,9 @@
 }
 .matilda-mini-composer textarea {
   min-width:0; min-height:var(--control-h); max-height:96px; padding:3px 4px; resize:none;
-  font-family:var(--chat-font, var(--ui-font)); line-height:1.5; border:0; box-shadow:none; background:transparent;
+  font-family:var(--chat-font, var(--ui-font)); font-size:inherit; line-height:1.5; border:0; box-shadow:none; background:transparent;
 }
 .matilda-mini-composer textarea:focus-visible { outline:none; }
-.matilda-mini-composer textarea { font-size:inherit; }
 .matilda-mini-composer textarea::placeholder { white-space:nowrap; text-overflow:ellipsis; }
 @container mini-panel (min-height: 280px) {
   .matilda-mini-composer {

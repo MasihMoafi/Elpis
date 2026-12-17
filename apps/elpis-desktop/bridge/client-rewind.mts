@@ -50,6 +50,7 @@ export async function impl_revert(this: DesktopClient, clientState: ClientState,
     if (rewind && thread.status?.type === "active")
       throw new BridgeError("Stop the running turn before replacing an earlier message.", 409);
     if (rewind) {
+      clientState.delegationContexts.delete(id);
       await internal_rpc(this, clientState, "thread/revert", { threadId: id, beforeTurnId });
       return { rewound: true, beforeTurnId };
     }
@@ -131,6 +132,7 @@ export async function impl_revert(this: DesktopClient, clientState: ClientState,
       };
     };
     try {
+      clientState.delegationContexts.delete(id);
       await internal_rpc(this, clientState, "thread/revert", { threadId: id, beforeTurnId });
     } catch (error) {
       // Reload runs after commit and can report -32601 for an unsupported store read.
@@ -303,6 +305,7 @@ export async function impl_rewind(this: DesktopClient, clientState: ClientState,
           inherited = versions.map(version => version.turnId).filter(id => retained.has(id));
         }
       }
+      clientState.delegationContexts.delete(id);
       const result = await clientState.rewindHistory.restore(
         thread as Parameters<typeof clientState.rewindHistory.restore>[0],
         turn,
@@ -322,22 +325,32 @@ export async function impl_rewind(this: DesktopClient, clientState: ClientState,
 }
 
 /** Both new turns and follow-ups need the setting that was saved at send time. */
-export async function delegationContext(client: DesktopClient, state: ClientState, recipient: string, source?: "inbox") {
+export async function delegationContext(
+  client: DesktopClient, state: ClientState, recipient: string,
+  turn?: { model: unknown; effort: unknown; inbox: boolean },
+) {
   const { config } = await internal_rpc(client, state, "config/read", { includeLayers: false });
-  if (source === "inbox" && config?.features?.multi_agent === false) throw new BridgeError("Subagents are off.", 409);
+  if (turn?.inbox && config?.features?.multi_agent === false) throw new BridgeError("Subagents are off.", 409);
+  // The engine merges equal application entries per thread. Keep sending the full policy
+  // on every request, refreshing it after history or native mode changes.
+  let context = state.delegationContexts.get(recipient);
+  if (!context || (turn && (turn.model !== context.model || turn.effort !== context.effort))) {
+    context = { revision: randomUUID(), model: turn?.model, effort: turn?.effort };
+    state.delegationContexts.set(recipient, context);
+  }
   const policy = [
     config?.features?.multi_agent === false ? SUBAGENT_POLICY.disabled : SUBAGENT_POLICY.enabled,
     inboxNotice(state.profileHome, recipient),
   ].filter(Boolean).join(" ");
   return {
-    "elpis.subagents": { kind: "application", value: `${policy}\nApplies to turn request ${randomUUID()}.` },
+    "elpis.subagents": { kind: "application", value: `${policy}\nContext revision: ${context.revision}.` },
   };
 }
 
 export async function internal_startTurn(
   this: DesktopClient,
   clientState: ClientState,
-  thread: { id: string; cwd?: string | undefined; model?: unknown },
+  thread: { id: string; cwd?: string | undefined; model?: unknown; reasoningEffort?: unknown },
   params: Record<string, unknown> & { model?: unknown; additionalContext?: Record<string, unknown> | undefined },
   source?: "inbox" | "send",
 ) {
@@ -350,11 +363,13 @@ export async function internal_startTurn(
   } catch {
     /* Preview reports unavailable. */
   }
-  const additionalContext = await delegationContext(this, clientState, thread.id, source === "inbox" ? source : undefined);
+  const model = typeof params.model === "string" && params.model.trim() ? params.model : thread.model;
+  const additionalContext = await delegationContext(this, clientState, thread.id, {
+    model, effort: params.effort ?? thread.reasoningEffort, inbox: source === "inbox",
+  });
   const result = await internal_rpc(this, clientState, "turn/start", {
     ...params, additionalContext: { ...params.additionalContext, ...additionalContext },
   });
-  const model = typeof params.model === "string" && params.model.trim() ? params.model : thread.model;
   if (result.turn?.id && typeof model === "string" && model.trim())
     clientState.liveTurnModels.set(`${thread.id}:${result.turn.id}`, model);
   const continuation = await clientState.rewindHistory.invalidate(thread.id);

@@ -426,9 +426,9 @@ export function useSidebarThreads({
   });
   const topics = useMemo(
     () => chatTopics(sidebarThreads.filter(thread =>
-      !isAgent(thread) && !isAgentRun(thread) && !originOf(thread) && speakerFor(thread).kind === "agent",
-    )),
-    [sidebarThreads, workflowRoots, workflowSteps, loveActivity.threads, speakerFor],
+      !isAgent(thread) && !isAgentRun(thread) && !originOf(thread) && !privateChat(thread),
+    ), summaries),
+    [sidebarThreads, workflowRoots, workflowSteps, loveActivity.threads, speakerFor, summaries, searchedThreads],
   );
   const sidebarTitle = (thread: Thread) => {
     const speaker = speakerFor(thread);
@@ -446,7 +446,7 @@ export function useSidebarThreads({
       if (privateChat(thread)) return undefined;
       const line = summaries.get(thread.id);
       if (line) return line;
-      return isAgent(thread) ? thread.workflowTaskTitle?.trim() || taskOf(thread) : undefined;
+      return isAgent(thread) ? thread.workflowTaskTitle?.trim() || taskOf(thread) || undefined : undefined;
     },
     workflowCatalog,
     workflowRuns,

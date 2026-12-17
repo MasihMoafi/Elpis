@@ -12,7 +12,7 @@ import { ContextFiles, readContext } from "@/components/context-files";
 import { api } from "@/lib/api";
 import { CONTEXT_CHANGED } from "@/lib/live-events";
 import { composerLabel } from "@/lib/composer-display";
-import { usePreferences } from "@/lib/preferences";
+import { useComposerDisplay } from "@/components/composer-visibility";
 import { errorText } from "@/lib/error-text.mts";
 
 /** The bridge's Context Ledger for a chat (bridge/elpis-features.mjs `contextLedger`): `used` and `window` are
@@ -105,7 +105,7 @@ export function ContextRingIcon({ pct, size = 16 }: { pct: number; size?: number
  * the breakdown above it and a second one closes it, as does Escape or a click elsewhere. /context opens it even when the
  * ring is off (Settings → General → Show context window usage). */
 export function ContextUsage({ threadId }: { threadId?: string }) {
-  const preferences = usePreferences();
+  const preferences = useComposerDisplay();
   const { showContextUsage } = preferences;
   const triggerId = useId();
   const ringRef = useRef<HTMLButtonElement>(null);

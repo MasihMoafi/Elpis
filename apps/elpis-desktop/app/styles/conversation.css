@@ -406,13 +406,29 @@ button.image-open:not(.chat-image-frame) { padding:0; border:0; }
 }
 .message.user.editing > textarea { border:0; padding-block:0; background:transparent; }
 /* Keep the bevel on the card. Give glyphs and selections room on either side without moving the text. */
-.composer > textarea, .message.user > :is(.message-body, textarea) {
+.composer .draft-editor > :is(textarea, .draft-ink), .message.user > :is(.message-body, textarea) {
   --text-bleed:4px;
   margin-inline:calc(-1 * var(--text-bleed)); padding-inline:var(--text-bleed);
   border-radius:0; font-size:var(--transcript-size, 14px); line-height:22px;
 }
-:is(.composer, .message.user.editing) > textarea { width:calc(100% + 2 * var(--text-bleed)); }
-.composer > textarea { padding-right:calc(var(--text-bleed) + var(--draft-inset) - var(--toolbar-inset)); }
+.draft-editor > :is(textarea, .draft-ink), .message.user.editing > textarea { width:calc(100% + 2 * var(--text-bleed)); }
+.composer .draft-editor > :is(textarea, .draft-ink) { padding-right:calc(var(--text-bleed) + var(--draft-inset) - var(--toolbar-inset)); }
+.draft-editor { position:relative; min-width:0; }
+.draft-ink {
+  position:relative; min-height:66px; max-height:240px; overflow:auto;
+  font-family:var(--chat-font, var(--ui-font)); white-space:pre-wrap; overflow-wrap:anywhere; unicode-bidi:plaintext;
+}
+.draft-ink [data-sent-source] { unicode-bidi:isolate; }
+.draft-ink .katex { font-size:1.04em; }
+.composer .draft-editor:has(.draft-ink) > textarea {
+  position:absolute; inset:0; height:100%; opacity:0;
+}
+.draft-caret { display:inline-block; width:0; height:1em; vertical-align:text-bottom; }
+.draft-editor:focus-within .draft-caret { box-shadow:1px 0 currentColor; border-left:1px solid; margin-right:-1px; }
+@media (prefers-reduced-motion:no-preference) {
+  .draft-editor:focus-within .draft-caret { animation:draft-blink 1.1s step-end infinite; }
+  @keyframes draft-blink { 50% { opacity:0; } }
+}
 .empty-state h2 { font-family:var(--ui-font); font-weight:300; letter-spacing:.01em; }
 .dark .empty-state .empty-mark { filter:drop-shadow(0 0 18px color-mix(in srgb, var(--primary) 35%, transparent)); }
 .composer-controls { margin-top:12px; }

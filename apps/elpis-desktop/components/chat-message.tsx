@@ -32,7 +32,8 @@ export { CommandStep } from "./chat-message-parts";
 import { TextOutput, ToolResult } from "@/components/tool-result";
 import { Disclosure, DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { SmartPruneLine } from "@/components/smart-prune";
-import { useRef } from "react";
+import { useContext, useRef } from "react";
+import { ZenSession } from "@/components/use-zen-session";
 import { BranchIcon, PlanIcon, StopIcon } from "@/components/elpis-icons";
 import { BrowserComments } from "@/components/browser-comments";
 import { BROWSER_COMMENTS, DRAWING_NOTE } from "@/lib/browser-notes";
@@ -138,6 +139,7 @@ export function ChatMessage({
   activityLabel?: string;
 }) {
   const speech = useReadAloud();
+  const zen = useContext(ZenSession);
   const selectedSpeech = useRef("");
   const notice = noticeOf(item);
   if (notice) return <WorkflowNoticeStep notice={notice} />;
@@ -311,12 +313,14 @@ export function ChatMessage({
     if (speaking && speech?.canPause) speechAction.push({
       id: "stop-read-aloud", label: "Stop reading aloud", icon: <StopIcon size={14} />, run: speech.stop,
     });
+    const zenReader = zen && speechAction.length > 0;
     const actions: MessageAction[] = item.text
       ? [
+          ...(zenReader ? speechAction : []),
           ...replyAction(onReply),
           copyTextAction(() => item.text || ""),
           copyAction("Copy reply", () => item.text || ""),
-          ...speechAction,
+          ...(!zenReader ? speechAction : []),
           ...(onRegenerate
             ? [
                 {
@@ -391,7 +395,8 @@ export function ChatMessage({
             className={speaker.kind !== "agent" ? "message agent matilda-message flow-root" : "message agent"}
             id={reference ? messageDomId(reference) : undefined}
             data-message-reference={onReply ? reference : undefined}
-            tabIndex={reference ? -1 : undefined}
+            tabIndex={zenReader ? 0 : reference ? -1 : undefined}
+            aria-keyshortcuts={zenReader ? "Shift+F10" : undefined}
             {...(speechAction.length
               ? {
                   onPointerEnter: speech?.warm,

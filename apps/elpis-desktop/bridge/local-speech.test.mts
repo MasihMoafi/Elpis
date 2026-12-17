@@ -127,7 +127,7 @@ test("Matilda keeps a selected feminine voice and uses a file-only alternative o
   let installed = ["qwen_aiden", "qwen_serena", "qwen_vivian", "af_heart"];
   const reader = createReadAloudProvider({ home, kokoro: {
     available: () => true, voices: async () => installed, canStream: voice => !!voice?.startsWith("qwen_"),
-    stream: async (_text, voice) => { spoken.push(voice ?? "af_ChatGPT"); return Readable.from([]); },
+    stream: async (_text, voice) => { spoken.push(voice); return Readable.from([]); },
     speak: async (_text, voice) => { spoken.push(voice); return Buffer.from("audio"); },
   }, provider: async () => { throw Error("No provider expected"); } });
   const reply = { text: "Hello.", speaker: "matilda" };
@@ -172,11 +172,13 @@ test("Matilda's streaming and file readings use an installed feminine voice with
 test("a pin can stream Jessica even when the shared ChatGPT reader uses an af_ alias", async t => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-pin-"));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
-  const spoken: (string | null)[] = [];
+  const spoken: string[] = [];
+  const defaultVoice = "af_ChatGPT";
+  let jessicaAvailable = true;
   const reader = createReadAloudProvider({ home, kokoro: {
-    available: () => true, defaultVoice: "af_ChatGPT", hasJessica: true,
-    voices: async () => ["af_ChatGPT", "af_jessica"], canStream: () => true,
-    stream: async (_text, voice) => { spoken.push(voice); return Readable.from([]); },
+    available: () => true, defaultVoice, hasJessica: true,
+    voices: async () => [defaultVoice, "af_jessica"], canStream: voice => voice !== "af_jessica" || jessicaAvailable,
+    stream: async (_text, voice) => { spoken.push(voice ?? defaultVoice); return Readable.from([]); },
     speak: async () => { throw Error("Must stream"); },
   }, provider: async () => { throw Error("No provider expected"); } });
   const status = await reader.status(async () => "juniper");
@@ -187,6 +189,9 @@ test("a pin can stream Jessica even when the shared ChatGPT reader uses an af_ a
     await reader.stream(ticket.url.split("/").at(-1)!, new AbortController().signal);
   }
   assert.deepEqual(spoken, ["af_jessica", "af_ChatGPT"]);
+  jessicaAvailable = false;
+  await assert.rejects(reader.prepare({ text: "Private.", speaker: "matilda" }), /Jessica/);
+  assert.deepEqual(spoken, ["af_jessica", "af_ChatGPT"], "a failed Jessica request cannot start ChatGPT");
   const unsaved = await reader.status(async () => null);
   assert.ok("chatReader" in unsaved && unsaved.chatReader === null);
   await reader.save({ source: "local", model: null, voice: "af_ChatGPT" });
@@ -194,4 +199,18 @@ test("a pin can stream Jessica even when the shared ChatGPT reader uses an af_ a
   assert.ok("chatReader" in installed && installed.chatReader === null);
   await reader.save({ source: "local", model: null, voice: "af_jessica" });
   assert.equal("chatReader" in await reader.status(async () => "sol"), false);
+});
+
+test("an installation with just the ChatGPT alias cannot send a private pin reply to it as a fallback", async t => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "speech-pin-local-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const reader = createReadAloudProvider({ home, kokoro: {
+    available: () => true, defaultVoice: "af_ChatGPT", hasJessica: false,
+    voices: async () => ["af_ChatGPT"], canStream: () => true,
+    stream: async () => { throw Error("Unexpected alias stream"); },
+    speak: async () => { throw Error("Unexpected alias synthesis"); },
+  }, provider: async () => { throw Error("Unexpected provider"); } });
+  const reply = { text: "Private.", speaker: "matilda" };
+  await assert.rejects(reader.prepare(reply), /No local voice/);
+  await assert.rejects(reader.speak(reply), /No local voice/);
 });

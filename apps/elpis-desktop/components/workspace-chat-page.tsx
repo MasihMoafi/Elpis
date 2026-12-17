@@ -5,6 +5,7 @@ import { useConversationColour } from "@/components/conversation-colour";
 import type { ReactNode } from "react";
 import { ViewBoundary } from "@/components/view-boundary";
 import { WorkspaceTranscript } from "@/components/workspace-transcript";
+import { ZenSession } from "@/components/use-zen-session";
 import { WorkspaceComposer } from "@/components/workspace-composer";
 import { WorkspaceComposerInput } from "@/components/workspace-composer-input";
 import { ChatTeamPanel } from "@/components/chat-team-panel";
@@ -113,6 +114,7 @@ export function WorkspaceChatPage({
   const { colour } = useConversationColour(selected?.id ?? "");
   return (
     <ViewBoundary label="Chat" resetKey={selected?.id}>
+      <ZenSession value={workspace.zen.active}>
       <div className="chat-split">
         <div
           className={`chat-view${!selected && !shownEntries.length ? " empty-chat" : ""}`}
@@ -256,6 +258,7 @@ export function WorkspaceChatPage({
           />
         )}
       </div>
+      </ZenSession>
     </ViewBoundary>
   );
 }

@@ -287,11 +287,7 @@ test("Subagents permits optional delegation and refreshes its policy on the next
       }
       assert.equal(required(required(required(params).input)[0]).text, "Please solve this task");
     }
-    assert.equal(
-      policies.size,
-      4,
-      "native mode hints changing between turns cannot leave a deduplicated, stale policy",
-    );
+    assert.equal(policies.size, 2, "only the on and off instructions differ across unchanged turns");
     assert.equal(
       socket.sent.filter(row => row.method === "thread/resume").length,
       1,
@@ -302,6 +298,39 @@ test("Subagents permits optional delegation and refreshes its policy on the next
       false,
       "sending does not change global settings",
     );
+  } finally {
+    client.close();
+  }
+});
+
+test("unchanged Subagents instructions survive steering and refresh only in the compacted chat", async () => {
+  const { client, socket, threads } = fixture();
+  threads.set(CREATED, { ...required(threads.get(ROOT)), id: CREATED });
+  const policy = () => required(socket.sent.findLast(row =>
+    row.method === "turn/start" || row.method === "turn/steer")?.params?.additionalContext?.["elpis.subagents"]).value;
+  const send = async (id: string, effort = "medium") => {
+    required(threads.get(id)).status = { type: "idle" };
+    await client.send(id, { text: "Continue", effort });
+    return policy();
+  };
+  try {
+    await client.initialize();
+    const first = await send(ROOT);
+    await client.steer(ROOT, { expectedTurnId: "new-turn", text: "Also check the result" });
+    assert.equal(policy(), first);
+    const other = await send(CREATED);
+    socket.emit("message", JSON.stringify({
+      method: "item/completed",
+      params: { threadId: ROOT, turnId: "new-turn", item: { type: "contextCompaction", id: "compact" } },
+    }));
+    assert.equal(await send(CREATED), other);
+    const refreshed = await send(ROOT);
+    assert.notEqual(refreshed, first);
+    assert.match(refreshed, /Subagents are enabled/);
+    assert.equal(await send(ROOT), refreshed);
+    const ultra = await send(ROOT, "ultra");
+    assert.notEqual(ultra, refreshed, "a different native delegation hint needs a fresh override");
+    assert.equal(await send(ROOT, "ultra"), ultra);
   } finally {
     client.close();
   }

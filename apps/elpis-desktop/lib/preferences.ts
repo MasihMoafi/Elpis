@@ -21,6 +21,8 @@ export type Preferences = {
   hiddenComposerControls: string;
   /** Per-control label overrides as JSON. Empty keeps the responsive toolbar defaults. */
   composerControlLabels: string;
+  /** Zen stores only visible controls. Each value says whether its label is shown. */
+  zenComposerControls: string;
   showAgentRuns: boolean;
   colorfulChats: boolean;
   sidebarSectionIcons: boolean;
@@ -98,6 +100,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   showContextUsage: true,
   hiddenComposerControls: "",
   composerControlLabels: "",
+  zenComposerControls: "",
   showAgentRuns: false,
   colorfulChats: false,
   sidebarSectionIcons: true,
